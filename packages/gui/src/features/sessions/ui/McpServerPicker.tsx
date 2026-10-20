@@ -223,7 +223,7 @@ export function McpServerPicker({
               </span>
             </section>
           ) : (
-            "Inspect a server for status. This does not add anything to your message."
+            "Select a server to see its status."
           )}
           <button
             type="button"

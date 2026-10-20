@@ -19,7 +19,6 @@ import type { HarnessEvent } from "../../core/types"
 import { JsonRpcClient, type JsonRpcId } from "../../core/jsonRpc"
 import { prepareCodexAssistantContext } from "./codexStore"
 import type { TextPromptInput } from "../../core/registry"
-
 import { mergeStream, streamTextDelta } from "../../core/streamText"
 
 const TEXT_CHILD_ID = "supercode-codex-text"
@@ -97,7 +96,7 @@ export function warmupCodexText(cwd: string): Promise<void> {
   return run.catch(() => undefined)
 }
 
-/** Codex app-server turn that reuses a warm process, like Cursor text generation. */
+/** Codex app-server turn that reuses a warm process. */
 export async function runCodexTextPrompt(input: TextPromptInput): Promise<string> {
   if (input.model !== undefined && !input.model.trim()) {
     throw new Error("The selected Codex model is unavailable.")

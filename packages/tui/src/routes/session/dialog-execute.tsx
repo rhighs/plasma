@@ -211,10 +211,7 @@ function wrappedRows(text: string | undefined, width: number) {
   return text.split("\n").reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / width)), 0)
 }
 
-// `<line_number>` right-aligns digits in a gutter sized to that block alone, so
-// the column "1" starts on depends on the line count and differs between calls.
-// One shared left-aligned gutter keeps the title and every line number on the
-// same column, and keeps code and output on one content column.
+// One shared left-aligned gutter keeps the title, line numbers and content on the same columns.
 function GutteredCode(props: {
   content: string
   filetype: "typescript" | "json"

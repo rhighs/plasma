@@ -1,10 +1,8 @@
 import type { TreeSitterClient } from "@opentui/core"
 
-// Tree-sitter reparses the whole document on every request in one shared worker. Streaming code
-// stays hidden until its first highlight arrives, so a request the worker never answers used to
-// hide text indefinitely. Oversized or slow requests now resolve without highlights (plain text).
-export const HIGHLIGHT_MAX_LENGTH = 64 * 1024
-export const HIGHLIGHT_TIMEOUT = 2_000
+// Streaming text stays hidden until its first highlight, so oversized or slow requests resolve as plain text.
+const HIGHLIGHT_MAX_LENGTH = 64 * 1024
+const HIGHLIGHT_TIMEOUT = 2_000
 
 const bounded = new WeakSet<TreeSitterClient>()
 

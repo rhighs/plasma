@@ -37,7 +37,7 @@ function write(rootID: string, state: DockState) {
   } catch {}
 }
 
-export function createWorkerDockStore(rootID: string): WorkerDockStore {
+function createWorkerDockStore(rootID: string): WorkerDockStore {
   let state = read(rootID)
   const subs = new Set<() => void>()
   const set = (next: DockState) => {

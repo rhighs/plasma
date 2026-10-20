@@ -1,5 +1,5 @@
 import type { HighlightResult } from "@streamdown/code"
-import * as shiki from "shiki"
+import { createHighlighter } from "shiki"
 import type { BundledLanguage } from "shiki"
 import { createJavaScriptRegexEngine } from "shiki/engine/javascript"
 import { describe, expect, it, vi } from "vitest"
@@ -28,7 +28,7 @@ describe("bounded code highlight plugin", () => {
   it("matches plaintext fallback highlighting with blank lines and CRLF", async () => {
     const plugin = createBoundedCodePlugin()
     const result = await highlight(plugin, "a\r\n\r\nb", "not-a-language")
-    const highlighter = await shiki.createHighlighter({
+    const highlighter = await createHighlighter({
       themes: plugin.getThemes(),
       langs: [],
       engine: createJavaScriptRegexEngine({ forgiving: true }),
@@ -47,7 +47,7 @@ describe("bounded code highlight plugin", () => {
 
   it("keeps interleaved sources correct when the checkpoint or themes change", async () => {
     const plugin = createBoundedCodePlugin()
-    const highlighter = await shiki.createHighlighter({
+    const highlighter = await createHighlighter({
       themes: ["github-light", "github-dark", "nord", "min-light"],
       langs: ["typescript"],
       engine: createJavaScriptRegexEngine({ forgiving: true }),
@@ -89,7 +89,7 @@ describe("bounded code highlight plugin", () => {
     "matches full %s highlighting as multiline syntax streams",
     async (language, source) => {
       const plugin = createBoundedCodePlugin()
-      const highlighter = await shiki.createHighlighter({
+      const highlighter = await createHighlighter({
         themes: plugin.getThemes(),
         langs: [language as BundledLanguage],
         engine: createJavaScriptRegexEngine({ forgiving: true }),
@@ -131,12 +131,12 @@ describe("bounded code highlight plugin", () => {
   it("shares one highlight run across concurrent requests and notifies every callback", async () => {
     const plugin = createBoundedCodePlugin()
     const source = "const shared = 1;"
-    const highlighter = await shiki.createHighlighter({
+    const highlighter = await createHighlighter({
       themes: plugin.getThemes(),
       langs: [],
       engine: createJavaScriptRegexEngine({ forgiving: true }),
     })
-    const createHighlighter = vi.mocked(shiki.createHighlighter).mockClear().mockResolvedValueOnce(highlighter)
+    const createMock = vi.mocked(createHighlighter).mockClear().mockResolvedValueOnce(highlighter)
     const codeToTokens = vi.spyOn(highlighter, "codeToTokens")
 
     try {
@@ -153,7 +153,7 @@ describe("bounded code highlight plugin", () => {
       )
       const results = await Promise.all(requests)
 
-      expect(createHighlighter).toHaveBeenCalledTimes(1)
+      expect(createMock).toHaveBeenCalledTimes(1)
       expect(codeToTokens).toHaveBeenCalledTimes(1)
       expect(text(results[0])).toBe(source)
       for (let i = 0; i < callbacks.length; i += 1) {
@@ -171,7 +171,7 @@ describe("bounded code highlight plugin", () => {
       ).toBe(results[0])
       expect(codeToTokens).toHaveBeenCalledTimes(1)
     } finally {
-      createHighlighter.mockReset()
+      createMock.mockReset()
       codeToTokens.mockRestore()
       highlighter.dispose()
     }

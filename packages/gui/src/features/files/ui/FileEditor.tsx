@@ -1277,12 +1277,7 @@ function mergeLineRanges(ranges: LineRange[]): LineRange[] {
   return merged
 }
 
-/**
- * SVG is text, so it stays editable in CodeMirror and renders through an
- * `<img>` rather than inline. In that context the webview runs no script and
- * fetches no external reference the document asks for, which is what makes it
- * safe to preview a file the agent may have just written.
- */
+/** Rendered through an `<img>`, so the SVG runs no script and loads no external references. */
 function SvgPreview({ source }: { source: string }) {
   const [url, setUrl] = useState<string | null>(null)
 

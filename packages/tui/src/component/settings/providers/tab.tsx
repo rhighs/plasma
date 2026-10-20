@@ -28,7 +28,7 @@ export const search: readonly SearchEntry[] = [
     tab: "providers",
     group: "Connected",
     label: "Connect an integration",
-    description: "Sign in to a catalog provider such as OpenAI, Anthropic or GitHub Copilot.",
+    description: "Sign in to a provider such as OpenAI, Anthropic or GitHub Copilot.",
     keywords: ["login", "api key", "oauth", "integration", "credential"],
   },
 ]

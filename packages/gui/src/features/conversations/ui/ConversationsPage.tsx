@@ -272,9 +272,7 @@ function Conversations({
             <header className="flex min-w-0 items-center gap-2">
               <h3 className="min-w-0 flex-1 truncate text-[14px] font-medium text-content">{title}</h3>
               <span className="shrink-0 text-[12px] text-content/55" data-mode={channel ? "write" : "read-only"}>
-                {channel
-                  ? `${conv.members.length} member${conv.members.length === 1 ? "" : "s"}`
-                  : "Read only: agent messages are observed, not sent from here"}
+                {channel ? `${conv.members.length} member${conv.members.length === 1 ? "" : "s"}` : "Read only"}
               </span>
               {conv.unread > 0 ? (
                 <>
@@ -369,7 +367,7 @@ function Conversations({
                     <span className="whitespace-pre-wrap break-words">{intent.text}</span>
                     <span className="ml-2 text-[11px]">
                       {intent.state === "sending" ? "Sending…" : null}
-                      {intent.state === "unknown" ? "Not confirmed. It may or may not have been delivered." : null}
+                      {intent.state === "unknown" ? "Not confirmed." : null}
                       {intent.state === "refused" ? `Not sent: ${intent.error}` : null}
                     </span>
                     {intent.state === "unknown" ? (
@@ -400,7 +398,7 @@ function Conversations({
                 onClick={latest}
                 className="self-center rounded-md bg-content/10 px-2.5 py-1 text-[12px] text-content"
               >
-                ↓ {unseen} new below · Jump to latest
+                ↓ {unseen} new below
               </button>
             ) : null}
             {channel ? (

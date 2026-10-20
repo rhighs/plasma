@@ -12,14 +12,11 @@ import { basename } from "../../../platform/tauri/fs"
 import { projectKey } from "../../../shared/lib/paths"
 import { looksLikeProject } from "../../projects/model/recents"
 import { loadTabGroupLabels, resolveTabGroupLabel, subscribeTabGroupLabels } from "../../workspace/model/tabGroups"
-import { loadGridArcadeEnabled, subscribeGridArcadeEnabled } from "../../settings/model/settings"
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll"
-import { TerminalGridBackground } from "../../terminal/ui/TerminalGridBackground"
 
 type Props = {
   cwd: string
   composer?: ReactNode
-  hasChatBackground?: boolean
 }
 
 function useNoModels() {
@@ -34,9 +31,8 @@ function useNoModels() {
   )
 }
 
-export function EmptySession({ cwd, composer, hasChatBackground }: Props) {
+export function EmptySession({ cwd, composer }: Props) {
   const lockOverscroll = useLockOverscroll<HTMLDivElement>()
-  const arcadeEnabled = useSyncExternalStore(subscribeGridArcadeEnabled, loadGridArcadeEnabled, () => true)
   const getProjectLabel = () =>
     looksLikeProject(cwd) ? resolveTabGroupLabel(projectKey(cwd), loadTabGroupLabels(), basename(cwd)) : null
   const project = useSyncExternalStore(subscribeTabGroupLabels, getProjectLabel, getProjectLabel)
@@ -46,7 +42,6 @@ export function EmptySession({ cwd, composer, hasChatBackground }: Props) {
 
   return (
     <div ref={lockOverscroll} className="relative flex h-full min-h-0 overflow-y-auto overscroll-none">
-      {arcadeEnabled && !hasChatBackground ? <TerminalGridBackground /> : null}
       {composer ? (
         // Same box as the docked composer (max-w-4xl, p-1.5), so the input
         // keeps its width when the first message docks it.

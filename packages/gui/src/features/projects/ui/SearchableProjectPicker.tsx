@@ -19,7 +19,7 @@ import { AssistantRailMascot } from "../../assistants/ui/AssistantRailMascot"
 import { ASSISTANT_STATUS_LABEL, type AssistantStatus } from "../../assistants/model/assistant"
 
 /** An Assistant the picker offers beside the projects. */
-export type PickerAssistant = {
+type PickerAssistant = {
   id: string
   name: string
   mascot: string

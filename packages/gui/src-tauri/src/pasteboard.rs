@@ -1,7 +1,5 @@
-//! The webview only sees text on paste. Finder puts file URLs on the native
-//! pasteboard as `public.file-url` items, one per file, and screenshot tools
-//! put image data there, so pasted images are read from the native clipboard
-//! instead of the paste event.
+//! The webview only sees text on paste, so files and images are read from the
+//! native clipboard instead.
 
 #[cfg(target_os = "macos")]
 fn write_file_to(pb: &objc2_app_kit::NSPasteboard, path: &std::path::Path) -> Result<(), String> {
@@ -56,11 +54,7 @@ fn file_paths_from(pb: &objc2_app_kit::NSPasteboard) -> Vec<String> {
         .collect()
 }
 
-/// A Wayland clipboard read through the normal data-device offer.
-///
-/// arboard's data-control protocol is not implemented by Mutter, so on GNOME
-/// it falls back to X11 and misses the Wayland clipboard entirely. `wl-paste`
-/// reads the offer a focused client is allowed to see.
+/// Mutter lacks arboard's data-control protocol, so GNOME needs `wl-paste`.
 enum WlPaste {
     /// Bytes of the requested type.
     Got(Vec<u8>),
@@ -130,9 +124,7 @@ fn wl_paste(mime: &str) -> WlPaste {
 }
 
 /// File paths from a `text/uri-list`, skipping comments and non-file URIs.
-///
-/// macOS reads `public.file-url` instead, so this stays out of that library
-/// build. `cargo clippy --all-targets` still typechecks it via the tests.
+/// macOS reads `public.file-url` instead, so this is compiled out there except in tests.
 #[cfg(any(test, not(target_os = "macos")))]
 fn paths_from_uri_list(bytes: &[u8]) -> Vec<String> {
     let text = String::from_utf8_lossy(bytes);
@@ -165,15 +157,8 @@ fn wayland_file_paths() -> WlPaths {
     }
 }
 
-/// Paths for files copied in a file manager, empty when it holds none.
-///
-/// A file manager puts a URI list on the clipboard (`text/uri-list` on X11 and
-/// Wayland, `public.file-url` on macOS, `CF_HDROP` on Windows) that a paste
-/// event does not surface, so the webview sees nothing to attach.
-///
-/// An empty clipboard is an empty list, not a failure: only a clipboard that
-/// cannot be read at all is an error, so the caller can tell "nothing was
-/// copied" from "the clipboard is unreachable" without inspecting a message.
+/// Paths for files copied in a file manager. An empty clipboard is `Ok(vec![])`;
+/// only an unreadable clipboard is an error.
 #[tauri::command(async)]
 pub fn clipboard_file_paths() -> Result<Vec<String>, String> {
     #[cfg(target_os = "macos")]
@@ -238,13 +223,8 @@ pub fn copy_file_to_clipboard(path: String) -> Result<(), String> {
     }
 }
 
-/// Read an image off the native clipboard as PNG bytes.
-///
-/// Screenshot tools put `image/png` on the system clipboard, which the
-/// webview's paste event never surfaces as a file, so `clipboardData.files`
-/// stays empty and the paste looks like a no-op. This is the fallback for
-/// that: callers only reach it when the paste event carried no file, so a
-/// clipboard without an image just reports the empty clipboard.
+/// Reads a clipboard image as PNG bytes. Screenshot tools put `image/png` on the
+/// clipboard without a paste-event file, so this is the fallback for that paste.
 #[tauri::command]
 pub async fn clipboard_image() -> Result<tauri::ipc::Response, String> {
     let bytes = tauri::async_runtime::spawn_blocking(clipboard_png)

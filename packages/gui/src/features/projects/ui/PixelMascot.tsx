@@ -2,7 +2,7 @@ import type { CSSProperties } from "react"
 import { BULB, PIXEL_GRID, pixelLayers, type PixelLayers, type PixelRect } from "../model/pixelMascots"
 
 /** What a mascot's agent is doing: idle bobs, working hops, waiting gets an idea. */
-export type PixelMascotStatus = "idle" | "working" | "needs-you"
+type PixelMascotStatus = "idle" | "working" | "needs-you"
 
 type Props = {
   /** Project mascot name; see `projectMascots`. */

@@ -25,16 +25,13 @@ export type JsonRpcHandlers = {
   onRequest?: (id: JsonRpcId, method: string, params: unknown) => void | Promise<void>
 }
 
-export type JsonRpcClientOptions = {
+type JsonRpcClientOptions = {
   /** Include `"jsonrpc":"2.0"` on outbound messages. Default true (ACP). Codex omits it. */
   includeJsonrpc?: boolean
   label?: string
 }
 
-/**
- * Bidirectional JSON-RPC / JSONL client over a harness child process stdin/stdout.
- * Supports numeric and string request ids; Codex app-server uses headerless frames.
- */
+/** JSON-RPC / JSONL client over a harness child's stdio. Codex omits the jsonrpc header. */
 export class JsonRpcClient {
   private nextId = 1
   private readonly pending = new Map<string, Pending>()

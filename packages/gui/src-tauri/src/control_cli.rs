@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-const USAGE: &str = r#"Supercode local control — supervise this orchestration run from the lead agent.
+const USAGE: &str = r#"Supercode local control. Supervise this orchestration run from the lead agent.
 
 Usage: {exe} control ACTION [--json JSON | --input FILE|-] [--request-id ID]
 
@@ -116,7 +116,7 @@ const APP_ACTIONS: [&str; 32] = [
     "habits.remove",
     "chat.card",
 ];
-const APP_USAGE: &str = r#"Supercode app access — use in a thread enabled by /operator.
+const APP_USAGE: &str = r#"Supercode app access. Use in a thread enabled by /operator.
 
 Usage: {exe} app ACTION [--json JSON | --input FILE|-] [--request-id ID]
 
@@ -257,7 +257,7 @@ Actions:
                   {"type":"choices","options":["First choice","Second choice"]}
                   {"type":"habit","name":"...","instructions":"...",
                    "schedule":{"kind":"daily","time":"09:00"}}
-                  choices accepts 1–4 options. A habit card is a suggestion;
+                  choices accepts 1 to 4 options. A habit card is a suggestion;
                   the user must start it before it is scheduled.
 
 The output is one JSON line: {"ok":true,"result":...} or {"ok":false,"error":"..."}.

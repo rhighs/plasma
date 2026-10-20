@@ -4,18 +4,7 @@ import { RemoteFrame } from "@supercode/schema/remote-frame"
 import { Context, Effect, Layer, Schema } from "effect"
 import { SecurityLog } from "./security/log.js"
 
-/**
- * Live client connections.
- *
- * A client subscribes to a machine (its session list) or to one session (its
- * live transcript). Subscriptions are the fan-out key, so a machine's events
- * reach only the clients that asked for them.
- *
- * A subscription also carries the last message the client holds — its replay
- * anchor — and this service is where that anchor lives for as long as the
- * subscription does. The anchor is not a second cursor format: it is the
- * client's own message id, stored so a refetch can name where to resume from.
- */
+/** Live client connections. Each subscription holds its client's last message id as a replay anchor. */
 export interface ClientData {
   /** Bun allows one websocket handler per server, so both kinds declare which they are. */
   readonly kind: "client"
@@ -28,13 +17,7 @@ export interface ClientData {
   lastPong: number
   /** Consecutive frames the runtime refused to buffer. */
   dropped: number
-  /**
-   * Subscription keys with a hole the client has not been told about yet.
-   *
-   * A hole belongs to a subscription, not to a connection: refusing one
-   * session's frame says nothing about the machine list the same socket is
-   * also watching, so the notices are tracked per key and one is sent for each.
-   */
+  /** Subscription keys with a hole the client has not been told about yet. */
   holes: Set<string>
   heartbeat: ReturnType<typeof setInterval> | undefined
 }
@@ -79,11 +62,7 @@ export interface Interface {
     sessionID?: string,
   ) => Effect.Effect<number>
   readonly presence: (machineID: string, status: RemoteFrame.Presence["status"]) => Effect.Effect<void>
-  /**
-   * Closes every socket opened by one login session, so revoking a device
-   * stops its stream now rather than at token expiry. The close code says the
-   * credential is gone; the reason says which credential.
-   */
+  /** Closes every socket opened by one login session, so a revoked device stops streaming now. */
   readonly revokeSession: (loginSessionID: string, reason: string) => Effect.Effect<number>
   /** Closes every socket subscribed to a machine, for unpairing. */
   readonly revokeMachine: (machineID: string, reason: string) => Effect.Effect<number>
@@ -102,11 +81,7 @@ const ticketTTLSeconds = 60
 /** Consecutive frames the runtime refused to buffer before the client is closed. */
 export const dropBudget = 8
 
-/**
- * A hole in the whole socket rather than in one subscription. Every subscriber
- * heals it the same way — by refetching from its own anchor — so the notice
- * carries no session.
- */
+/** A hole in the whole socket rather than one subscription; the notice carries no session. */
 export const socketWideHole = "*"
 
 export const sessionKey = (machineID: string, sessionID: string) => `${machineID}/${sessionID}`
@@ -155,18 +130,7 @@ export function make(): Effect.Effect<Interface, never> {
         else socket.data.anchors.set(key, anchor)
       })
 
-    /**
-     * Sends one frame, and treats the runtime's own backpressure signal as the
-     * bound. `sendText` reports a negative status when the frame could not be
-     * buffered, and a frame that was not buffered will never reach the client:
-     * from that moment its view has a hole, so the hole is announced with
-     * `resync_required` and a client that keeps missing frames is closed rather
-     * than fed a stream it is silently not receiving.
-     *
-     * The announcement is retried rather than assumed — the queue that refused
-     * a frame can refuse the notice too — and it is made once per burst, not
-     * once per dropped frame.
-     */
+    /** Sends a resync notice. `sendText` reports a negative status when the queue refuses it. */
     const notice = (socket: Bun.ServerWebSocket<ClientData>, sessionID?: string) =>
       socket.sendText(
         JSON.stringify({
@@ -176,12 +140,7 @@ export function make(): Effect.Effect<Interface, never> {
         } satisfies RemoteFrame.ResyncRequired),
       ) >= 0
 
-    /**
-     * Announces every hole this socket has not been told about yet, and forgets
-     * the ones that got through. The queue that refused a frame can refuse the
-     * notice too, so a notice that does not land stays queued for the next
-     * chance rather than being lost.
-     */
+    /** Announces unannounced holes; a notice the full queue refuses stays pending for the next attempt. */
     const flushHoles = (socket: Bun.ServerWebSocket<ClientData>) => {
       for (const holed of Array.from(socket.data.holes)) {
         if (notice(socket, sessionOfKey(holed))) socket.data.holes.delete(holed)
@@ -337,14 +296,7 @@ export const layer = Layer.effect(Service, make())
 
 const decodeFromClient = Schema.decodeUnknownOption(RemoteFrame.FromClient)
 
-/**
- * Runs one frame's work without letting it end the connection.
- *
- * A rejected promise out of a Bun message handler closes the socket, and the
- * client is left with a dead link and no reason — which is exactly what an
- * Effect that throws during construction used to do here. One bad frame is a
- * bad frame, not a broken session.
- */
+/** Runs one frame's work so a failure cannot close the socket: a rejected Bun message handler kills the link silently. */
 const keepAlive = (effect: Effect.Effect<unknown, unknown>) =>
   SecurityLog.runIsolated(
     effect.pipe(Effect.catchCause((cause) => Effect.logWarning("Client frame failed", { cause }))),

@@ -1,11 +1,6 @@
 import { Schema } from "effect"
 
-/**
- * Host-supplied session annotations, durable and opaque to core except for
- * `goal` (see SessionGoal). Keys are arbitrary; values must be
- * JSON-serializable. Children and forks inherit the parent's current
- * metadata unless the creator supplies its own.
- */
+/** Host-supplied Session annotations, opaque to core except `goal`. Children and forks inherit them unless overridden. */
 export const SessionMetadata = Schema.Record(Schema.String, Schema.Json).annotate({
   identifier: "Session.Metadata",
 })

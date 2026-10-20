@@ -34,7 +34,7 @@ import {
   type Session,
 } from "../../sessions/model/session"
 
-export type WorkspaceSessionStub = {
+type WorkspaceSessionStub = {
   inboxAsk?: InboxAskContext
   id: string
   cwd: string
@@ -50,7 +50,7 @@ export type WorkspaceSessionStub = {
   worktreeRemoved?: boolean
 }
 
-export type WorkspaceSnapshot = {
+type WorkspaceSnapshot = {
   tabs: WorkspaceTab[]
   sessions: WorkspaceSessionStub[]
   activeTabId: string

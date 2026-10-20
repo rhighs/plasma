@@ -122,13 +122,7 @@ export function UsageFooter({
   )
 }
 
-/**
- * The provider usage chips and their refresh button, for the session footer
- * and anywhere else a conversation shows how much of its plan is left.
- * `accountPicker` off keeps the chips to usage alone, for a conversation
- * whose account is not switched from here. `variant` `composer` matches
- * the tool buttons under an Assistant's composer instead of the footer.
- */
+/** Usage chips plus refresh. `accountPicker` off hides account switching. */
 export function UsageChips({
   providers,
   session,
@@ -145,7 +139,6 @@ export function UsageChips({
   onSelectAccount?: (provider: ProviderAccountProvider, accountId: string) => void
   onManageAccounts?: (provider: ProviderAccountProvider) => void
   accountPicker?: boolean
-  /** Shown when there is no usage to show. */
   fallback?: ReactNode
   variant?: UsageChipVariant
 }) {
@@ -466,7 +459,7 @@ function RunningTerminalChip({
         : `Show ${terminals[0]?.process}`
       : panelOpen
         ? "Hide running terminals"
-        : `${terminals.length} terminals are running processes`
+        : `${terminals.length} terminals running`
 
   const toggle = (fileId: string) => {
     setMenuOpen(false)

@@ -115,7 +115,7 @@ const statusError = (response: HttpClientResponse.HttpClientResponse) =>
     })
   })
 
-/** Preserve HTTP diagnostics for executor and externally captured failures alike. */
+/** Builds an HTTP failure that keeps the response diagnostics. */
 export const httpFailure = (input: {
   readonly message: string
   readonly url?: string | undefined
@@ -255,7 +255,7 @@ export const layer: Layer.Layer<Service, never, HttpClient.HttpClient> = Layer.e
 
 export const fetchLayer = layer.pipe(Layer.provide(FetchHttpClient.layer))
 
-/** Run `fn` on every request: it sees the raw response before status classification, inside middleware already on `executor`, and outside per-call middleware. */
+/** Runs `fn` on every response before status classification. */
 export const middleware = (fn: HttpMiddleware, executor: Layer.Layer<Service> = fetchLayer): Layer.Layer<Service> =>
   Layer.effect(
     Service,

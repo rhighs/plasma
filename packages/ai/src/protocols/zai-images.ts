@@ -10,10 +10,6 @@ export const DEFAULT_BASE_URL = "https://api.z.ai/api/paas/v4"
 export const PATH = "/images/generations"
 const OUTPUT_RETENTION = Duration.days(30)
 
-// ---------------------------------------------------------------------------
-// 1. Public model input
-// ---------------------------------------------------------------------------
-
 /** Provider-native options. The common `size` field lives on the request. */
 export type ZAIImageOptions = {
   readonly quality?: OpenString<"hd" | "standard">
@@ -21,10 +17,6 @@ export type ZAIImageOptions = {
 } & Record<string, unknown>
 
 export type Request = ImageRequestFor<ZAIImageOptions>
-
-// ---------------------------------------------------------------------------
-// 2. Response schema
-// ---------------------------------------------------------------------------
 
 const ZAIImageResponse = Schema.Struct({
   created: Schema.optional(Schema.Int),
@@ -41,10 +33,6 @@ const ZAIImageResponse = Schema.Struct({
   ),
 })
 
-// ---------------------------------------------------------------------------
-// 5. Request body construction
-// ---------------------------------------------------------------------------
-
 const nativeOptions = (options: ZAIImageOptions | undefined) => {
   if (!options) return undefined
   const { userID, ...native } = options
@@ -60,10 +48,6 @@ const fromRequest = Effect.fn("ZAIImages.fromRequest")(function* (request: Reque
     ) ?? {},
   )
 })
-
-// ---------------------------------------------------------------------------
-// 6. Response decoding
-// ---------------------------------------------------------------------------
 
 const decodeDocument = route.decodeJson(ZAIImageResponse)
 
@@ -98,10 +82,6 @@ const decodeResponse = Effect.fn("ZAIImages.decodeResponse")(function* (
     },
   })
 })
-
-// ---------------------------------------------------------------------------
-// 7. Protocol and route
-// ---------------------------------------------------------------------------
 
 export const protocol = MediaProtocol.inline<Request, ImageResponse>(route, {
   unsupported: ["images", "mask", "n", "aspectRatio", "seed", "format"],

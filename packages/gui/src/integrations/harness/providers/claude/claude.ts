@@ -77,11 +77,7 @@ import type {
   SteerTurnInput,
 } from "../../core/types"
 
-/**
- * A PermissionRequest hook can decide before the user touches the prompt; Claude
- * then cancels the control request out from under us. That is not a rejection,
- * so it gets its own outcome instead of being folded into "deny".
- */
+/** A PermissionRequest hook can decide before the user answers; that is its own outcome, not a rejection. */
 type ApprovalOutcome = ApprovalDecision | "cancelled"
 
 type PendingApproval = {
@@ -132,11 +128,7 @@ type Live = {
   toolsByIndex: Map<number, InFlightTool>
   toolsById: Map<string, InFlightTool>
   agentTasks: Map<string, LiveAgentTask>
-  /**
-   * Every task Claude still runs for this session, by id: subagents, shells it
-   * backgrounded, monitors. Each one ends in a notification that wakes Claude
-   * for another turn, so the Supercode turn stays open until they are done.
-   */
+  /** Every task Claude still runs for this session. Each one that finishes wakes Claude for another turn. */
   backgroundTasks: Map<string, BackgroundTask>
   /** Rows shown for tasks still running when Claude yielded, by task id. */
   backgroundRows: Map<string, string>
@@ -174,30 +166,16 @@ type Resume = {
 }
 
 const INIT_TIMEOUT_MS = 8_000
-/**
- * How long a finished background task may take to wake Claude before the turn
- * is let go anyway. The follow-up turn normally starts within a second or two.
- */
+/** How long a finished background task may hold the turn open while Claude wakes for its follow-up. */
 const RESUME_GRACE_MS = 15_000
 
 const liveByThread = new Map<string, Live>()
 const resumeByThread = new Map<string, Resume>()
-/**
- * Claude task lists outlive a Live: a restart that resumes the conversation
- * keeps its task ids, so later TaskUpdate calls must find earlier tasks. Task
- * ids belong to one Claude conversation, so each map records which one.
- */
+/** Task ids outlive a restart and belong to one Claude conversation, so each map records which one. */
 const tasksByThread = new Map<string, { providerSessionId: string; tasks: Map<string, TaskListItem> }>()
 /** Task-list block key for TaskCreate/TaskUpdate items. */
 const CLAUDE_TASKS_KEY = "claude-tasks"
 const cancelledThreads = new Set<string>()
-
-let resolveClaudeBinaryImpl: () => Promise<{ path: string }> = resolveClaudeBinary
-
-/** Test seam. */
-export function setClaudeBinaryResolver(fn: () => Promise<{ path: string }>): void {
-  resolveClaudeBinaryImpl = fn
-}
 
 export async function sendClaudeTurn(input: SendTurnInput): Promise<void> {
   let live: Live
@@ -361,11 +339,7 @@ export function bindClaudeSession(
   }
 }
 
-/**
- * Seed the task map from a restored session's persisted panel. After an app
- * restart only the transcript survives, and a resumed conversation still
- * refers to its earlier task ids.
- */
+/** Seed the task map from a restored panel; resumed conversations still refer to their earlier task ids. */
 export function restoreClaudeTaskLists(threadId: string, lists: TaskListMeta[]): void {
   if (!threadId || tasksByThread.has(threadId)) return
   // Only a list produced by the conversation bound to this thread applies.
@@ -417,7 +391,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
   ) {
     resumeByThread.delete(input.sessionId)
   }
-  const { path } = await resolveClaudeBinaryImpl()
+  const { path } = await resolveClaudeBinary()
   const liveRef: { current: Live | null } = { current: null }
   const claudeSessionId = canResume && resume ? resume.sessionId : crypto.randomUUID()
   const retained = tasksByThread.get(input.sessionId)
@@ -868,7 +842,7 @@ function handleUser(live: Live, rec: Record<string, unknown>): void {
       live.onEvent({
         type: "tasks.updated",
         key: CLAUDE_TASKS_KEY,
-        // The map is the source of truth, so a TaskUpdate subject is a rename.
+        // The map holds the labels, so a TaskUpdate subject is a rename.
         authoritative: true,
         providerSessionId: live.claudeSessionId,
         items: [...live.claudeTasks.values()],
@@ -889,12 +863,7 @@ function handleUser(live: Live, rec: Record<string, unknown>): void {
   }
 }
 
-/**
- * A subagent that was never backgrounded reports back on the parent's own tool
- * result, and Claude sends no task record for one that ended inline. Without
- * this its task would keep the turn open for good: the reply reads as finished
- * while the composer and the plan's Build button stay disabled until a restart.
- */
+/** A subagent that never backgrounded reports on the parent tool result with no task record; without this its turn never settles. */
 function settleInlineAgentTask(live: Live, toolUseId: string): void {
   let settled = false
   for (const [taskId, task] of [...live.agentTasks]) {
@@ -1219,10 +1188,7 @@ function handleToolProgress(live: Live, rec: Record<string, unknown>): void {
   }
 }
 
-/**
- * The Agent call a subagent message belongs to, or nothing when the message
- * came from somewhere the parent transcript has no row for.
- */
+/** The Agent call a subagent message belongs to, or nothing when the parent transcript has no row for it. */
 function subagentParent(live: Live, rec: Record<string, unknown>): InFlightTool | undefined {
   const parentId = stringField(rec, "parent_tool_use_id")
   if (!parentId) return undefined
@@ -1231,11 +1197,7 @@ function subagentParent(live: Live, rec: Record<string, unknown>): InFlightTool 
   return parent
 }
 
-/**
- * A call a subagent made, mirrored onto the Agent row that spawned it. The
- * parent keeps its own "still running" status; the step is what the panel
- * under that row reads back.
- */
+/** A subagent's call, mirrored onto the Agent row that spawned it; the parent keeps its own status. */
 function noteSubagentTool(
   live: Live,
   rec: Record<string, unknown>,
@@ -1270,11 +1232,7 @@ function noteSubagentTool(
   })
 }
 
-/**
- * What a subagent said and thought on its way through the work. Its prose
- * never joins the parent transcript — that would read as the main agent
- * talking — but it is the most legible thing in the panel for its own row.
- */
+/** What a subagent said on its way through the work; shown on its own row, never in the parent transcript. */
 function noteSubagentNarration(live: Live, rec: Record<string, unknown>): void {
   const parent = subagentParent(live, rec)
   if (!parent) return
@@ -1400,11 +1358,7 @@ function completeAgentTask(live: Live, taskId: string, status: string, detail?: 
   maybeFinishTurn(live)
 }
 
-/**
- * A task is done. If Claude had already yielded, the notification about it
- * starts a follow-up turn, so hold the Supercode turn open for that too rather
- * than settling in the gap between the two.
- */
+/** A finished task wakes Claude when it already yielded, so the turn stays open for that follow-up. */
 function finishBackgroundTask(live: Live, taskId: string): void {
   if (!live.backgroundTasks.delete(taskId)) return
   if (live.turnResultSeen && live.activeTurn && !live.awaitingResume) {
@@ -1418,11 +1372,7 @@ function finishBackgroundTask(live: Live, taskId: string): void {
   syncBackgroundWait(live)
 }
 
-/**
- * Claude began another turn inside this Supercode turn: woken by a finished
- * task, or by a follow-up written in while it waited. Its own result, not the
- * earlier one, decides when the Supercode turn ends.
- */
+/** Claude began another turn inside this Supercode turn; its own result decides when the turn ends. */
 function noteClaudeTurnStarted(live: Live): void {
   if (!live.activeTurn || !live.turnResultSeen) return
   live.turnResultSeen = false
@@ -1443,11 +1393,7 @@ function noteClaudeTurnStarted(live: Live): void {
   syncBackgroundWait(live)
 }
 
-/**
- * Claude yielded with commands still running. Each gets a live row under the
- * message it left off with, like any call in flight, until it finishes.
- * Subagents already have a row of their own.
- */
+/** Claude yielded with commands still running; each gets a live row until it finishes. */
 function showBackgroundRows(live: Live): void {
   if (!live.activeTurn || live.cancelled) return
   for (const [taskId, task] of live.backgroundTasks) {
@@ -1479,10 +1425,7 @@ function settleBackgroundRow(live: Live, taskId: string, status: string, detail?
   })
 }
 
-/**
- * What Claude was told when a task finished. A command's row takes the
- * summary; a subagent's is kept for the trail until Claude picks back up.
- */
+/** What Claude was told when a task finished; a command row takes the summary. */
 function noteTaskNotification(live: Live, notice: ClaudeAgentTaskNotification): void {
   if (!live.activeTurn) return
   if (live.backgroundRows.has(notice.taskId)) {
@@ -1501,10 +1444,7 @@ function clearAwaitingResume(live: Live): void {
   live.awaitingResume = null
 }
 
-/**
- * Tells the UI what the turn is waiting on once Claude has yielded with work
- * still running, and clears it when Claude picks the thread back up.
- */
+/** Shows what the turn waits on once Claude yields with work still running; cleared when it resumes. */
 function syncBackgroundWait(live: Live): void {
   const waiting =
     live.activeTurn && live.turnResultSeen && !live.cancelled

@@ -9,7 +9,7 @@ export type WorkerSource = {
   archived?: number
 }
 
-export type WorkerLive = {
+type WorkerLive = {
   running: ReadonlySet<string>
   approvals: ReadonlySet<string>
 }
@@ -28,7 +28,7 @@ export type WorkerNode = {
   children: WorkerNode[]
 }
 
-export type WorkerRow = {
+type WorkerRow = {
   node: WorkerNode
   expanded: boolean
   rollup: { running: number; unread: number; approval: number }
@@ -38,7 +38,7 @@ export type WorkerView = {
   collapsed: string[]
 }
 
-export type PaneChain = {
+type PaneChain = {
   hidden: WorkerNode[]
   visible: WorkerNode[]
 }

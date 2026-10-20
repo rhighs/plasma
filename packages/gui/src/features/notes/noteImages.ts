@@ -2,14 +2,14 @@ import { invoke } from "@tauri-apps/api/core"
 import { attachmentsFromFiles, attachmentsFromPaths, revokeAttachment } from "../sessions/model/attachments"
 import type { Attachment } from "../sessions/model/session"
 
-export const NOTE_IMAGE_PREFIX = "/note-assets/"
+const NOTE_IMAGE_PREFIX = "/note-assets/"
 
 export type NoteImageAsset = {
   name: string
   markdownPath: string
 }
 
-export type MarkdownInsertion = {
+type MarkdownInsertion = {
   value: string
   cursor: number
 }

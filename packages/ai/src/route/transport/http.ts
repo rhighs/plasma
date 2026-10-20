@@ -1,10 +1,10 @@
 import { Effect } from "effect"
 import { Headers, HttpClientRequest } from "effect/unstable/http"
 import { Auth } from "../auth.js"
-import { render as renderEndpoint } from "../endpoint.js"
+import { render } from "../endpoint.js"
 import { Framing } from "../framing.js"
 import type { HttpMiddleware, Transport, TransportPrepareInput } from "./index.js"
-import * as ProviderShared from "../../protocols/shared.js"
+import { encodeJson, invalidRequest, isRecord, jsonPost } from "../../protocols/shared.js"
 import { mergeJsonRecords, type LLMRequest } from "../../schema/index.js"
 import { RequestExecutor } from "../executor.js"
 
@@ -33,17 +33,17 @@ const applyQuery = (url: string, query: Record<string, string> | undefined) => {
 const bodyWithOverlay = <Body>(body: Body, request: LLMRequest, encodeBody: (body: Body) => string) =>
   Effect.gen(function* () {
     if (request.http?.body === undefined) return { jsonBody: body, bodyText: encodeBody(body) }
-    if (ProviderShared.isRecord(body)) {
+    if (isRecord(body)) {
       const overlaid = mergeJsonRecords(body, request.http.body) ?? {}
-      return { jsonBody: overlaid, bodyText: ProviderShared.encodeJson(overlaid) }
+      return { jsonBody: overlaid, bodyText: encodeJson(overlaid) }
     }
-    return yield* ProviderShared.invalidRequest("http.body can only overlay JSON object request bodies")
+    return yield* invalidRequest("http.body can only overlay JSON object request bodies")
   })
 
 export const jsonRequestParts = <Body>(input: JsonRequestInput<Body>) =>
   Effect.gen(function* () {
     const url = applyQuery(
-      renderEndpoint(input.endpoint, { request: input.request, body: input.body }).toString(),
+      render(input.endpoint, { request: input.request, body: input.body }).toString(),
       input.request.http?.query,
     )
     const body = yield* bodyWithOverlay(input.body, input.request, input.encodeBody)
@@ -76,7 +76,7 @@ export const httpJson = <Body, Frame>(input: HttpJsonInput<Body, Frame>): HttpJs
   prepare: (prepareInput) =>
     Effect.gen(function* () {
       const parts = yield* jsonRequestParts({ ...prepareInput })
-      const request = ProviderShared.jsonPost({
+      const request = jsonPost({
         url: parts.url,
         body: parts.bodyText,
         headers: parts.headers,

@@ -58,5 +58,3 @@ export async function refreshSupercodeCatalog(transport: SupercodeTransport, dir
     catalog.defaultModel ? `supercode:${catalog.defaultModel.providerID}/${catalog.defaultModel.id}` : undefined,
   )
 }
-
-export const SUPERCODE_FALLBACK_MODELS: AgentModel[] = []

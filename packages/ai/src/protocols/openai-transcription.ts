@@ -21,10 +21,6 @@ const route = MediaProtocol.identity({ id: "openai-transcription", name: "OpenAI
 export const DEFAULT_BASE_URL = "https://api.openai.com/v1"
 export const PATH = "/audio/transcriptions"
 
-// ---------------------------------------------------------------------------
-// 1. Public model input
-// ---------------------------------------------------------------------------
-
 export type OpenAITranscriptionOptions = {
   readonly chunking_strategy?:
     | "auto"
@@ -42,10 +38,6 @@ export type OpenAITranscriptionOptions = {
 } & Record<string, unknown>
 
 export type Request = TranscriptionRequestFor<OpenAITranscriptionOptions>
-
-// ---------------------------------------------------------------------------
-// 3. Streaming event schema
-// ---------------------------------------------------------------------------
 
 const Segment = Schema.Struct({
   text: Schema.String,
@@ -101,18 +93,10 @@ const decodeTranscript = route.decodeFrame(Transcript)
 
 type Frame = string | { readonly document: string }
 
-// ---------------------------------------------------------------------------
-// 4. Parser state
-// ---------------------------------------------------------------------------
-
 interface State {
   readonly segments: Array<TranscriptionSegment>
   readonly transcript?: Transcript
 }
-
-// ---------------------------------------------------------------------------
-// 5. Request body construction
-// ---------------------------------------------------------------------------
 
 interface Capabilities {
   readonly stream: boolean
@@ -199,10 +183,6 @@ const fromRequest = Effect.fn("OpenAITranscription.fromRequest")(function* (requ
   return MediaProtocol.multipart(form)
 })
 
-// ---------------------------------------------------------------------------
-// 6. Stream parsing
-// ---------------------------------------------------------------------------
-
 const segment = (value: Schema.Schema.Type<typeof Segment>): TranscriptionSegment => ({
   text: value.text.trim(),
   startSeconds: value.start,
@@ -260,10 +240,6 @@ const finish = (state: State) => {
     }),
   ])
 }
-
-// ---------------------------------------------------------------------------
-// 7. Protocol and route
-// ---------------------------------------------------------------------------
 
 export const protocol = MediaProtocol.stream<Request, TranscriptionEvent, Frame, State>(route, {
   unsupported: ["speakers"],

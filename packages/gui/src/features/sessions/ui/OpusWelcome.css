@@ -21,7 +21,6 @@
   animation: opus-glow-breathe var(--opus-duration) ease-in-out both;
 }
 
-/* Rising motes: small thoughts drifting up while the phrase is written. */
 .opus-mote {
   position: absolute;
   left: var(--mote-x);
@@ -106,7 +105,6 @@
   transform: rotate(-22deg);
 }
 
-/* Each note rings once as it lands, like a key being struck. */
 .opus-note::before {
   content: "";
   position: absolute;

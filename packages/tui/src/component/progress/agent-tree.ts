@@ -20,10 +20,7 @@ export type AgentRow = {
 
 export type AgentTree = { rows: AgentRow[] }
 
-/**
- * Rows for running child sessions the task list has not reported yet, so the roster never hides
- * a child behind missing task data. With an agent we show "agent | title"; otherwise just the title.
- */
+/** Rows for running child sessions the task list has not reported yet, so the roster never hides one. */
 export function appendUnlistedSessions(
   rows: readonly AgentRow[],
   sessions: readonly { id: string; parentID?: string | null; agent?: string; title?: string }[],

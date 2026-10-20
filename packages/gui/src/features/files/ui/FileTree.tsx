@@ -706,7 +706,6 @@ export const FileTree = memo(function FileTree({
         return true
     }
 
-    // Type a name prefix to jump to the next matching row.
     if (e.metaKey || e.key.length !== 1 || e.key === " ") return false
     const now = performance.now()
     const buffer = typeahead.current

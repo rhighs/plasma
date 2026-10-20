@@ -497,6 +497,8 @@ const Root = Spec.make(typeof SUPERCODE_CLI_NAME === "string" ? SUPERCODE_CLI_NA
         Spec.make("restart", { description: "Restart the background server" }),
         Spec.make("status", { description: "Show background server status" }),
         Spec.make("stop", { description: "Stop the background server" }),
+        Spec.make("install", { description: "Start the background server at login and keep it running (macOS)" }),
+        Spec.make("uninstall", { description: "Remove the login service for the background server (macOS)" }),
         Spec.make("get", {
           description: "Get service configuration",
           params: {

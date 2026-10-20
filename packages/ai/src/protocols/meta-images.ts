@@ -11,10 +11,6 @@ import { MediaInput } from "./utils/media-input.js"
 const route = MediaProtocol.identity({ id: "meta-images", name: "Meta Images", provider: "meta" })
 export const DEFAULT_BASE_URL = "https://api.meta.ai/v1"
 
-// ---------------------------------------------------------------------------
-// 1. Public model input
-// ---------------------------------------------------------------------------
-
 /** Provider-native options. Common fields (`n`, `size`, `format`, `images`) live on the request. */
 export type ImageOptions = {
   readonly responseFormat?: OpenString<"b64_json" | "url">
@@ -28,10 +24,6 @@ export type ImageOptions = {
 }
 
 export type Request = ImageRequestFor<ImageOptions>
-
-// ---------------------------------------------------------------------------
-// 2. Request body and response schemas
-// ---------------------------------------------------------------------------
 
 const Body = Schema.StructWithRest(
   Schema.Struct({
@@ -61,10 +53,6 @@ const Response = Schema.Struct({
   ),
 })
 
-// ---------------------------------------------------------------------------
-// 5. Request body construction
-// ---------------------------------------------------------------------------
-
 const isEdit = (request: Request) => (request.images?.length ?? 0) > 0
 
 // Meta has no file handles: refs are rejected even when they name this provider.
@@ -93,10 +81,6 @@ const fromRequest = Effect.fn("MetaImages.fromRequest")(function* (request: Requ
   )
   return MediaProtocol.json(payload)
 })
-
-// ---------------------------------------------------------------------------
-// 6. Response decoding
-// ---------------------------------------------------------------------------
 
 const decodeDocument = route.decodeJson(Response)
 
@@ -130,10 +114,6 @@ const decodeResponse = Effect.fn("MetaImages.decodeResponse")(function* (
     providerMetadata: { meta: { outputFormat: format } },
   })
 })
-
-// ---------------------------------------------------------------------------
-// 7. Protocol and route
-// ---------------------------------------------------------------------------
 
 export const protocol = MediaProtocol.inline<Request, ImageResponse>(route, {
   unsupported: ["mask", "aspectRatio", "seed"],

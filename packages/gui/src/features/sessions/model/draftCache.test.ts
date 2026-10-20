@@ -14,11 +14,7 @@ describe("draftCache", () => {
   })
 
   it("gives back the last text set for a session, across separate reads", () => {
-    // This is the actual bug: SessionPane used to keep the composer's text
-    // in a component-local ref, so closing a session's pane (unmounting
-    // SessionPane) and reopening it - a fresh component instance calling
-    // getComposerDraft again - lost whatever was typed. A module-level
-    // cache has to answer the same text back on a later, independent read.
+    // A component-local ref would lose the text when the pane remounts.
     setComposerDraft("s1", "half-typed message")
 
     expect(getComposerDraft("s1")).toBe("half-typed message")

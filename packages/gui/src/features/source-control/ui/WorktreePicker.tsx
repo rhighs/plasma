@@ -221,7 +221,7 @@ export function WorktreePicker({
                   </span>
                   <span className="block truncate text-[10px] text-content/40">
                     {tree.isMain ? "Project folder" : prettyCwd(tree.path)}
-                    {tree.missing ? " · Missing" : ""}
+                    {tree.missing ? " (missing)" : ""}
                   </span>
                 </span>
                 {!worktreeRemoved && pathKey(tree.path) === pathKey(executionCwd) && <Check className="size-3.5" />}

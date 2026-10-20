@@ -197,7 +197,7 @@ test("counts separate done, running, waiting, blocked and failed units", () => {
 test("freshness reports the write age, and a broken connection as unverified", () => {
   expect(freshnessLabel("connected", NOW - 2_000, NOW)).toBe("updated 2s ago")
   expect(freshnessLabel("reconnecting", NOW - 300_000, NOW)).toBe("reconnecting · last state 5m ago")
-  expect(freshnessLabel("reconnecting", undefined, NOW)).toBe("reconnecting · state unverified")
+  expect(freshnessLabel("reconnecting", undefined, NOW)).toBe("reconnecting · no state yet")
   expect(freshnessLabel("connected", undefined, NOW)).toBe("no state observed")
 })
 

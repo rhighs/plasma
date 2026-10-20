@@ -44,7 +44,7 @@ export const isCheckpoint = (
 ): message is SessionMessage.CompactionCompleted & { readonly providerContext: Info } =>
   message.type === "compaction" && message.status === "completed" && message.providerContext !== undefined
 
-/** Stores the canonical replacement, not a local summary or transport continuation.
+/** Stores the replacement itself, not a local summary or transport continuation.
  * Provider and attachment metadata can contain optional undefined entries, which the Schema JSON
  * codec rejects, so use JSON's omission semantics; `Media.Asset.toJSON` keeps binary media as base64.
  */

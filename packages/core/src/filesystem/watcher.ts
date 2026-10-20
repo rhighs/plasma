@@ -226,7 +226,7 @@ export const nativeLayer = Layer.succeed(
   }),
 )
 
-export const nativeNode = makeGlobalNode({ service: Native, layer: nativeLayer, deps: [] })
+const nativeNode = makeGlobalNode({ service: Native, layer: nativeLayer, deps: [] })
 
 export function configured(options?: Options) {
   return makeGlobalNode({ service: Service, layer: layer(options), deps: [nativeNode] })

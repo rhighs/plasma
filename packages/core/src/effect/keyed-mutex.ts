@@ -7,16 +7,7 @@ export interface KeyedMutex<in Key> {
   readonly withLock: (key: Key) => <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
 }
 
-/**
- * Creates an in-memory mutex with one lock per key. Entries are removed when no
- * holder or waiter remains.
- *
- *   same key      -> queue
- *   different key -> run independently
- *
- * `users` counts holders and waiters so an entry is not removed while a waiter
- * will reuse it.
- */
+/** One lock per key: same key queues, different keys run independently. Entries drop once no holder or waiter remains. */
 export const makeUnsafe = <Key>(): KeyedMutex<Key> => {
   const locks = new Map<Key, { readonly semaphore: Semaphore.Semaphore; users: number }>()
 

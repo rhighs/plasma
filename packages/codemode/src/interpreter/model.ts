@@ -28,7 +28,6 @@ export type GeneratorRequestKind = "next" | "return" | "throw"
 
 export const AsyncIteratorSymbol: unique symbol = Symbol("codemode.async-iterator")
 export const IteratorSymbol: unique symbol = Symbol("codemode.iterator")
-export const IteratorSymbols = [AsyncIteratorSymbol, IteratorSymbol] as const
 
 export class Throw {
   constructor(readonly value: Value) {}
@@ -40,10 +39,7 @@ export class GeneratorReturn {
 
 export const OptionalShortCircuit: unique symbol = Symbol("codemode.optional-short-circuit")
 
-/**
- * A failure raised by the interpreter or a built-in. It travels as a defect and becomes one program Error object
- * the first time a handler observes it, so every observer of the same failure sees the same value.
- */
+/** A failure raised by the interpreter or a built-in; becomes one program Error on first observation. */
 export class PendingThrow {
   node?: AstNode
   value?: ErrorObj
@@ -71,7 +67,7 @@ export const syntaxError = failure("SyntaxError")
 export const uriError = failure("URIError")
 
 // Orient the agent rather than enumerate JavaScript; interpreter-support.md is the full matrix.
-export const supportedSyntaxMessage =
+const supportedSyntaxMessage =
   "This is a restricted JavaScript-like language. Supported: plain and async functions, data literals, destructuring, standard control flow, await and Promise, and built-ins such as Array, Object, Math, JSON, Date, RegExp, Map, Set, and URL. Unsupported: classes, getters/setters, BigInt, and custom Symbols. Use plain functions and data objects instead."
 
 export const unsupportedSyntax = (kind: string, node: AstNode): PendingThrow =>

@@ -12,54 +12,29 @@ import {
 import { useTheme, type Theme } from "../theme/index.js"
 
 /**
- * The live transcript.
- *
- * The shape is the reference's (MIT; see the repository NOTICE): a turn is one
- * prompt, the work it produced folded behind a single line, and the answer —
- * so a settled turn reads as prompt, answer, receipt. Two things below are
- * ours, because a remote transcript arrives over a socket that is allowed to
- * lose frames:
- *
- *   - Messages are applied by identity. A replay window that carries messages
- *     the client already holds updates them where they stand; it never appends
- *     a second copy, so a refetched window cannot render a message twice.
- *   - A hole is its own row. The control plane says when a client's window
- *     cannot be served, and that notice becomes a gap marker between the
- *     messages either side of it instead of letting them read as neighbours,
- *     so the page never presents a hole as continuity.
- *
- * Everything above the components is pure, so the stream rules are testable
- * without a renderer.
+ * The live transcript. A turn is a prompt, its work folded behind one line, and the answer.
+ * Messages are applied by identity, and a gap in the stream is its own row.
  */
 
-/**
- * Why the stream is not continuous at one point.
- *
- * The three machine reasons are the control plane's own vocabulary for a
- * subscription it could not serve; `missing` is for a client that rebuilt its
- * own window and knows something in it did not arrive.
- */
-export type TranscriptGapReason = "anchor_unavailable" | "queue_overflow" | "machine_restarted" | "missing"
+/** Why the stream is not continuous at one point. `missing` is a gap the client detected itself. */
+type TranscriptGapReason = "anchor_unavailable" | "queue_overflow" | "machine_restarted" | "missing"
 
-export interface TranscriptMessageEntry {
+interface TranscriptMessageEntry {
   readonly kind: "message"
   readonly id: string
   /** The wire message verbatim: the relay hands the machine's JSON over undecoded. */
   readonly payload: unknown
 }
 
-export interface TranscriptGapEntry {
+interface TranscriptGapEntry {
   readonly kind: "gap"
   readonly id: string
   readonly reason: TranscriptGapReason
 }
 
-export type TranscriptEntry = TranscriptMessageEntry | TranscriptGapEntry
+type TranscriptEntry = TranscriptMessageEntry | TranscriptGapEntry
 
-/**
- * What the reader holds: every message the stream delivered, in stream order,
- * with the gaps it announced kept in place among them.
- */
+/** What the reader holds: delivered messages in stream order, with announced gaps in place. */
 export interface TranscriptState {
   readonly entries: ReadonlyArray<TranscriptEntry>
   /** The highest live sequence applied. A frame at or behind it is a duplicate. */
@@ -67,7 +42,7 @@ export interface TranscriptState {
 }
 
 /** One replay window: the control plane's answer to a subscription's anchor. */
-export interface ReplayWindow {
+interface ReplayWindow {
   readonly messages: ReadonlyArray<unknown>
   readonly anchor?: string
 }
@@ -76,24 +51,13 @@ export function emptyTranscript(): TranscriptState {
   return { entries: [] }
 }
 
-/**
- * The message id, or nothing when the value is not a message.
- *
- * A relayed page is opaque JSON (`RemoteFrame.Response.data` is `Unknown`), so
- * this is the one narrowing the transcript does at its own boundary.
- */
+/** The message id, or nothing when the value is not a message. The relayed page is opaque JSON. */
 function idOf(payload: unknown): string | undefined {
   const id = messageOf(payload)?.["id"]
   return typeof id === "string" && id !== "" ? id : undefined
 }
 
-/**
- * The message inside whatever carried it.
- *
- * A window's entries are messages. A live event may carry its message directly
- * or name it under `message`, and the transcript takes either rather than
- * making the stream pump's shape this module's problem.
- */
+/** The message inside whatever carried it: a live event may name it under `message`. */
 function messageOf(payload: unknown): Record<string, unknown> | undefined {
   const record = asRecord(payload)
   if (record === undefined) return undefined
@@ -102,11 +66,7 @@ function messageOf(payload: unknown): Record<string, unknown> | undefined {
   return wrapped !== undefined && typeof wrapped["id"] === "string" ? wrapped : record
 }
 
-/**
- * A window is detected by shape, not by its type name: it is the one event that
- * carries `messages`, and the client never needs to spell a control-plane
- * string to recognise it.
- */
+/** A window is detected by its `messages` field, not by its event name. */
 export function windowOf(event: unknown): ReplayWindow | undefined {
   const record = asRecord(event)
   if (record === undefined || !Array.isArray(record["messages"])) return undefined
@@ -114,14 +74,7 @@ export function windowOf(event: unknown): ReplayWindow | undefined {
   return { messages: record["messages"], ...(typeof anchor === "string" ? { anchor } : {}) }
 }
 
-/**
- * Merges a replay window into what the reader holds.
- *
- * A message already held is replaced where it stands, because a refetched
- * window and the live stream may both carry it and the visible order is the one
- * the stream established first. This is the rule the "duplicate window renders
- * nothing twice" property rests on.
- */
+/** Merges a replay window. A held message is replaced in place, so a duplicate window renders nothing twice. */
 export function applyWindow(state: TranscriptState, replay: ReplayWindow): TranscriptState {
   const entries = state.entries.slice()
   const held = indexOf(entries)
@@ -140,19 +93,8 @@ export function applyWindow(state: TranscriptState, replay: ReplayWindow): Trans
 }
 
 /**
- * Applies one live message.
- *
- * `seq` is the stream's own sequence. A frame at or behind the high-water mark
- * is a duplicate or an out-of-order replay — the control plane drops those, and
- * dropping them here too is what keeps the page from showing a frame in a
- * position the ordered stream never had.
- *
- * A skipped sequence is deliberately *not* read as a hole. The control plane
- * answers a hole by refetching the missed range and publishing it as a window
- * before the next live frame, and a window carries no sequence, so a jump here
- * is as likely to mean "the window in between filled it" as anything else. A
- * hole is only ever recorded from the control plane's own notice, through
- * `noteGap`.
+ * Applies one live message. A frame at or behind the high-water mark is a duplicate and is dropped.
+ * A skipped sequence is not a hole: a window in between may have filled it. Holes come only from `noteGap`.
  */
 export function applyMessage(state: TranscriptState, payload: unknown, seq?: number): TranscriptState {
   const id = idOf(payload)
@@ -165,14 +107,7 @@ export function applyMessage(state: TranscriptState, payload: unknown, seq?: num
   return { entries, seq: seq === undefined ? state.seq : Math.max(state.seq ?? seq, seq) }
 }
 
-/**
- * Records that the reader's window is not continuous here.
- *
- * This is what a `resync_required` frame becomes: the one signal that a client
- * necessarily learns about, because the machine could not serve its anchor. A
- * notice for a hole already marked at the very end is the same hole — the
- * control plane may report a resync twice — so the marker is not stacked.
- */
+/** Records a hole from a `resync_required` frame. A repeated notice for the same hole is not stacked. */
 export function noteGap(state: TranscriptState, reason: TranscriptGapReason): TranscriptState {
   const last = state.entries[state.entries.length - 1]
   if (last !== undefined && last.kind === "gap") return state
@@ -206,14 +141,14 @@ export interface TranscriptChange {
   readonly status: "added" | "deleted" | "modified"
 }
 
-export interface PromptRow {
+interface PromptRow {
   readonly kind: "prompt"
   readonly id: string
   readonly at?: number
   readonly text: string
 }
 
-export interface ReplyRow {
+interface ReplyRow {
   readonly kind: "reply"
   readonly id: string
   readonly at?: number
@@ -222,7 +157,7 @@ export interface ReplyRow {
   readonly streaming: boolean
 }
 
-export interface ThinkingRow {
+interface ThinkingRow {
   readonly kind: "thinking"
   readonly id: string
   readonly at?: number
@@ -246,7 +181,7 @@ export interface ToolRow {
   readonly background?: boolean
 }
 
-export interface NoteRow {
+interface NoteRow {
   readonly kind: "note"
   readonly id: string
   readonly at?: number
@@ -254,7 +189,7 @@ export interface NoteRow {
   readonly tone: "info" | "warning" | "danger"
 }
 
-export interface GapRow {
+interface GapRow {
   readonly kind: "gap"
   readonly id: string
   readonly reason: TranscriptGapReason
@@ -262,7 +197,7 @@ export interface GapRow {
 
 export type TranscriptRow = PromptRow | ReplyRow | ThinkingRow | ToolRow | NoteRow | GapRow
 
-/** The transcript's rows, in stream order, with gap markers where they belong. */
+/** The transcript's rows in stream order, with gap markers. */
 export function rowsOf(state: TranscriptState): ReadonlyArray<TranscriptRow> {
   return state.entries.flatMap((entry) =>
     entry.kind === "gap" ? [gapRow(entry)] : rowsOfMessage(entry.id, entry.payload),
@@ -303,8 +238,7 @@ function rowsOfMessage(id: string, payload: unknown): ReadonlyArray<TranscriptRo
     case "compaction":
       return [compactionRow(id, message, at)]
     default:
-      // `idle` closes a turn, and the switch messages record bookkeeping the
-      // reader does not need; the reference hides the same class of block.
+      // `idle` closes a turn; switch messages are bookkeeping the reader does not need.
       return []
   }
 }
@@ -414,7 +348,7 @@ function toolStateOf(status: string | undefined): ToolState {
   return "streaming"
 }
 
-/** The verbs the reference reserves for its tool rows, one per tool name. */
+/** The verb for a tool row, one per tool name. */
 function verbOf(name: string): string {
   if (name === "read") return "Read"
   if (name === "edit") return "Edited"
@@ -449,7 +383,7 @@ function targetOf(name: string, input: Record<string, unknown>): string | undefi
   )
 }
 
-/** Detail in the same shape the reference keeps behind its expander. */
+/** Detail shown behind a row's expander. */
 const detailLimit = 4_000
 
 function detailOf(state: Record<string, unknown>): { readonly detail?: string; readonly detailTruncated?: boolean } {
@@ -504,7 +438,7 @@ function changesOf(files: unknown): ReadonlyArray<TranscriptChange> {
   })
 }
 
-export interface TranscriptTurn {
+interface TranscriptTurn {
   /** Stable across stream updates: the prompt's id, or the first row's. */
   readonly key: string
   readonly prompt?: PromptRow
@@ -523,13 +457,7 @@ interface DraftTurn {
   readonly rows: Array<TranscriptRow>
 }
 
-/**
- * Groups rows into turns: one prompt, the work it caused, and the answer.
- *
- * The answer is the turn's last reply; prose between tool calls is work, which
- * is what makes a settled turn read as prompt, answer and a receipt for the
- * work in between rather than as a wall of steps.
- */
+/** Groups rows into turns: one prompt, the work it caused, and the answer (the turn's last reply). */
 export function turnsOf(rows: ReadonlyArray<TranscriptRow>): ReadonlyArray<TranscriptTurn> {
   const turns: Array<DraftTurn> = []
   let current: DraftTurn | undefined
@@ -579,13 +507,7 @@ function isLiveTool(row: TranscriptRow): boolean {
   return row.kind === "tool" && (row.state === "running" || row.state === "streaming")
 }
 
-/**
- * The fold line's own sentence: what the turn did, in the reference's words.
- *
- * 'Read 3 files · Edited 2 files · Ran a command', present tense while the turn
- * is live. Nothing is said when the turn did no countable work, which is what
- * keeps a plain question and answer free of a fold.
- */
+/** The fold line: what the turn did, in the present tense while it is live. Empty when there was no work. */
 export function foldSummary(work: ReadonlyArray<TranscriptRow>, live: boolean): string | undefined {
   const tools = work.filter((row): row is ToolRow => row.kind === "tool")
   const group = (names: ReadonlyArray<string>) => tools.filter((row) => names.includes(row.name))
@@ -609,8 +531,7 @@ export function foldSummary(work: ReadonlyArray<TranscriptRow>, live: boolean): 
     tally(group(["glob", "grep", "websearch"]), "Searched", "time", false),
     tally(group(["webfetch"]), live ? "Fetching" : "Fetched", "page", true),
     tally(group(["subagent", "workflow"]), live ? "Running" : "Ran", "subagent", false),
-    // Everything else — a question, an MCP tool, a skill — still happened, so
-    // the fold line counts it rather than reading as a turn that did nothing.
+    // Other work, such as a question or an MCP tool, still counts toward the fold line.
     tally(
       tools.filter((row) => !counted.includes(row.name)),
       live ? "Using" : "Used",
@@ -667,7 +588,7 @@ export function durationLabel(millis: number): string {
   return `${minutes}m ${pad(seconds)}s`
 }
 
-export interface ScrollMetrics {
+interface ScrollMetrics {
   readonly offset: number
   readonly viewport: number
   readonly content: number
@@ -681,13 +602,8 @@ export function isAtBottom(metrics: ScrollMetrics, threshold: number = bottomThr
 }
 
 /**
- * Where the scroller belongs after the content grew.
- *
- * A reader at the bottom follows the newest work; a reader who scrolled up
- * keeps their distance from the bottom, so a row that grows mid-stream never
- * yanks the page out from under them. Anchoring is manual on purpose: the
- * reference disables the browser's own anchoring, and the prop that would do
- * this natively is not dependable across the targets this package ships to.
+ * Where the scroller belongs after the content grew. A reader at the bottom follows new work;
+ * a reader who scrolled up keeps their distance. Anchoring is manual: the native prop is not dependable across targets.
  */
 export function anchoredOffset(metrics: ScrollMetrics, content: number): number {
   if (isAtBottom(metrics)) return Math.max(0, content - metrics.viewport)
@@ -695,7 +611,7 @@ export function anchoredOffset(metrics: ScrollMetrics, content: number): number 
   return Math.max(0, Math.min(metrics.offset + grew, Math.max(0, content - metrics.viewport)))
 }
 
-export interface TranscriptProps {
+interface TranscriptProps {
   /** The reader's rows, from `rowsOf`. */
   readonly rows: ReadonlyArray<TranscriptRow>
   /** Whether the session is running, so its last turn starts unfolded. */
@@ -827,19 +743,11 @@ function DayPill(props: { readonly label: string }) {
   )
 }
 
-/**
- * The reader's own words, right-aligned in a bubble — the reference's 'chat'
- * layout. A bubble is a surface lifted from the page, so it takes the raised
- * background rather than a selection fill, which is reserved for what is
- * chosen or hovered.
- */
+/** The reader's own words, right-aligned in a raised bubble. Selection fill is reserved for chosen or hovered rows. */
 function PromptBubble(props: { readonly row: PromptRow }) {
   const theme = useTheme()
   const [expanded, setExpanded] = useState(false)
-  // The reference measures the bubble to decide whether it clamps; React Native
-  // has no equivalent measurement before paint, so a long paste is clamped by
-  // length and the toggle is offered with it. Clamping by line count would need
-  // a second layout pass on every streamed prompt.
+  // React Native cannot measure lines before paint, so a long paste is clamped by length; line count would need a second layout pass.
   const long = props.row.text.length > 480
   return (
     <View style={{ alignItems: "flex-end" }}>
@@ -857,8 +765,7 @@ function PromptBubble(props: { readonly row: PromptRow }) {
           style={{
             color: theme.text.primary,
             fontSize: theme.type.size.lg,
-            // The reader's own message is set as prose, the way the reference
-            // sets it, rather than at the tighter leading of a tool row.
+            // Set as prose, not at the tighter leading of a tool row.
             lineHeight: theme.type.size.lg * theme.type.lineHeight.prose,
           }}
         >
@@ -880,7 +787,7 @@ function PromptBubble(props: { readonly row: PromptRow }) {
   )
 }
 
-/** The answer, full width and unbubbled, the way the reference sets prose. */
+/** The answer, full width and unbubbled. */
 function ReplyBlock(props: { readonly row: ReplyRow }) {
   const theme = useTheme()
   return (
@@ -908,12 +815,7 @@ function ReplyBlock(props: { readonly row: ReplyRow }) {
   )
 }
 
-/**
- * One fold line per turn: the receipt for everything the agent did, with the
- * live one in the reference's present tense and the settled one carrying how
- * long it took. Collapsed, the work leaves the tree entirely, so nothing behind
- * it is reachable or announced.
- */
+/** One fold line per turn: the receipt for the agent's work. Collapsed, the work leaves the tree entirely. */
 function FoldLine(props: {
   readonly open: boolean
   readonly summary: string
@@ -993,11 +895,7 @@ function ThinkingLine(props: { readonly row: ThinkingRow }) {
   )
 }
 
-/**
- * A tool call: one glyph for its state, the verb, and the target it acted on —
- * the reference's single line, which is what keeps a phone transcript readable.
- * The raw output stays behind the expander rather than in the row.
- */
+/** A tool call on one line: state glyph, verb and target. The raw output stays behind the expander. */
 function ToolLine(props: { readonly row: ToolRow; readonly onOpenFile?: (file: string) => void }) {
   const theme = useTheme()
   const [open, setOpen] = useState(false)
@@ -1044,8 +942,7 @@ function ToolLine(props: { readonly row: ToolRow; readonly onOpenFile?: (file: s
               color: theme.text.secondary,
               fontSize: theme.type.size.sm,
               lineHeight: theme.type.size.sm * theme.type.lineHeight.normal,
-              // The reference's tool detail inset: a tighter vertical step
-              // than its horizontal one.
+              // Tighter vertical step than horizontal.
               paddingHorizontal: theme.space.smMid,
               paddingVertical: theme.space.sm,
             }}
@@ -1070,10 +967,7 @@ function ToolLine(props: { readonly row: ToolRow; readonly onOpenFile?: (file: s
   )
 }
 
-/**
- * One changed file. The counts always carry a `+`/`-` glyph as well as their
- * colour, so the diff never depends on hue alone.
- */
+/** One changed file. The counts carry `+`/`-` glyphs as well as colour. */
 function ChangeLine(props: { readonly change: TranscriptChange; readonly onPress?: (file: string) => void }) {
   const theme = useTheme()
   const body = (
@@ -1117,13 +1011,7 @@ function NoteLine(props: { readonly row: NoteRow }) {
   )
 }
 
-/**
- * A hole in the stream, stated in the transcript's own spine.
- *
- * It is deliberately not a quiet divider: the reader is told which side of it
- * the messages they can see are on, because a hole that looks like a space
- * reads as continuity.
- */
+/** A hole in the stream. Not a quiet divider, since a hole that looks like a space reads as continuity. */
 function GapLine(props: { readonly row: GapRow }) {
   const theme = useTheme()
   const feedback = theme.feedback.warning
@@ -1204,13 +1092,7 @@ function toolStateLabel(state: ToolState): string {
   return "waiting"
 }
 
-/**
- * Epoch millis for a wire instant.
- *
- * The relay hands over the machine's page as opaque JSON, so an instant usually
- * arrives encoded; a value the same process already decoded arrives as a
- * DateTime. One tolerant read here keeps both honest.
- */
+/** Epoch millis for a wire instant, which may arrive encoded or already decoded as a DateTime. */
 function millisOf(value: unknown): number | undefined {
   if (typeof value === "number" && Number.isFinite(value)) return value
   return DateTime.isDateTime(value) ? DateTime.toEpochMillis(value) : undefined

@@ -113,10 +113,7 @@ export function WorkflowPanelControl(props: {
   return null
 }
 
-/**
- * The live panel: runtime steps as a compact tree with authoritative state,
- * elapsed time and freshness, and read-only drill-down to the session behind a row.
- */
+/** The live panel: workflow steps as a compact tree with elapsed time, freshness and read-only drill-down. */
 export function WorkflowPanel(props: {
   context: Context
   /** Route session the panel is open for; runs and tasks are keyed by its root. */
@@ -243,7 +240,7 @@ export function WorkflowPanel(props: {
         fallback={
           <box flexDirection="column" gap={1}>
             <text fg={theme().text.muted}>No workflow in this session</text>
-            <text fg={theme().text.muted}>Start one from the palette; this panel stays optional.</text>
+            <text fg={theme().text.muted}>Start one from the palette.</text>
             <text fg={theme().text.muted}>esc close</text>
           </box>
         }

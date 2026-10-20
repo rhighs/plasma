@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react"
 import { loadTabAnimationsEnabled } from "../../settings/model/settings"
 
-export type TabMotionEntry<T extends { id: string }> = {
+type TabMotionEntry<T extends { id: string }> = {
   id: string
   item: T
   closing: boolean

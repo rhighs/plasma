@@ -11,7 +11,7 @@ type Props = {
 
 export function UltracodeControl({ state, badge, onToggle, onIgnore }: Props) {
   const label = !state.known
-    ? "Ultracode can be toggled once the session starts; the keyword works per prompt"
+    ? "Available once the session starts; the keyword works per prompt"
     : state.on
       ? "Ultracode on for this session"
       : "Ultracode off"
@@ -41,7 +41,7 @@ export function UltracodeControl({ state, badge, onToggle, onIgnore }: Props) {
           title={badge.hint === "ignore" ? "Ignore the keyword for this prompt" : "Use the keyword for this prompt"}
           className={`text-[11px] ${badge.tone === "activity" ? "text-accent" : "text-content/55"}`}
         >
-          {badge.text} · {badge.hint}
+          {badge.text}, click to {badge.hint}
         </button>
       ) : null}
       {state.error ? (

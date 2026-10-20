@@ -233,7 +233,7 @@ const checkpointBody = {
       overlay?.conversation !== undefined
     )
       return yield* ProviderShared.invalidRequest(
-        "Trigger compaction requires complete canonical history, not an input or continuation override",
+        "Trigger compaction requires complete history, not an input or continuation override",
       )
     if (overlay?.stream !== undefined && overlay.stream !== true)
       return yield* ProviderShared.invalidRequest("Trigger compaction requires a streamed response")

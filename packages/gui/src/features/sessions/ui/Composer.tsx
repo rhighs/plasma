@@ -2006,10 +2006,7 @@ export function Composer({
                       ? "Add a message, or send…"
                       : handoffCard
                         ? "Add context, or send to continue…"
-                        : (placeholder ??
-                          (shell
-                            ? "Ask, build, / for commands, @ for references... "
-                            : "Ask, build, / for commands, @ for references... "))
+                        : (placeholder ?? "Ask, build, / for commands, @ for references... ")
               }
               aria-label={inputAriaLabel ?? "Message"}
               disabled={disabled}

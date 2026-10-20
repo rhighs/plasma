@@ -1,24 +1,13 @@
 /**
- * The semantic token surface for the remote clients.
- *
- * A screen asks for a role — `background.surface`, `text.muted`, `feedback.danger.text`
- * — and never for a colour. The roles are the contract; the palettes below are one
- * resolution of it. Adding a role here is the only way to add a colour to a screen,
- * so a new surface cannot quietly introduce a literal.
- *
- * The roles keep this repository's names (text, background, border, action,
- * feedback, formfield) and carry MonoCode's values and vocabulary (MIT, see the
- * repository NOTICE): one background with every neutral mixed out of its content
- * colour, a single hairline for structure, flat surfaces, and the status, mode,
- * diff, selection, project and type ladders the reference uses for agent work.
+ * Semantic theme roles for the remote clients. Screens ask for a role such as
+ * `background.surface`, never for a colour. Values follow MonoCode (MIT, see the
+ * repository NOTICE).
  */
 export type Scheme = "light" | "dark"
 
 /**
- * The diff palettes the reference ships: its own pair, GitHub's colorblind
- * pairing (blue against orange), and a high-contrast pair with heavier tints.
- * Diff rows always pair the tint with a `+`/`-` glyph, so the palette is a
- * legibility choice and never the only cue.
+ * Diff palettes: the default pair, a colorblind pairing (blue against orange),
+ * and a high-contrast pair. Diff rows always pair the tint with a `+`/`-` glyph.
  */
 export type DiffPaletteName = "default" | "colorblind" | "highContrast"
 
@@ -53,12 +42,7 @@ export interface BackgroundTokens {
   readonly inset: string
   /** The opposite of the canvas, for a strip that must stand out. */
   readonly inverse: string
-  /**
-   * The reader's own message. The reference paints it with its content ink at
-   * 10% — the same step as a lifted card — and with the reader's accent at 24%
-   * when appearance settings hold one, so the reader's words read as theirs
-   * and not the agent's. `resolve` switches it when a custom accent arrives.
-   */
+  /** The reader's own message: content ink at 10%, or the reader's accent at 24% when one is set. */
   readonly bubble: string
 }
 
@@ -142,13 +126,8 @@ export interface FeedbackTokens {
 }
 
 /**
- * The session-status vocabulary, in the reference's own colours: what a machine
- * or session row paints its dot and label with.
- *
- * Every state a session or a machine can be in has a role here, including the
- * failed one. A status is still a status when its tone happens to be the red
- * the feedback family uses for an alert: the role names the state, so a screen
- * never has to reach into another family to say what happened.
+ * Session and machine status: what a row paints its dot and label with. Every
+ * state has its own role, including failed, so screens never borrow the feedback colours.
  */
 export interface StatusTokens {
   /** Blocked on a person: an approval or a question. */
@@ -183,14 +162,8 @@ export interface ModeTone {
 }
 
 /**
- * The mode vocabulary from the reference's composer: `/plan`, `/operator`,
- * `/orchestrator` and `/draft`, each with its own hue so two modes are legible
- * as two different things at a glance. A client shows only the modes its
- * machine advertises; the roles stay here because the vocabulary is the
- * machine's, not the transport's.
- *
- * The reference also marks Draft as the one mode that is not running, with a
- * dashed outline; the outline is a control style, so a screen draws it.
+ * Composer modes (`/plan`, `/operator`, `/orchestrator`, `/draft`), each with its
+ * own hue. A client shows only the modes its machine advertises.
  */
 export interface ModeTokens {
   readonly plan: ModeTone
@@ -217,11 +190,8 @@ export interface DiffTokens {
 }
 
 /**
- * The identity colour of a project: the reference's tab-group palette, hashed
- * from the project's path so one project keeps one colour. It is deliberately
- * scheme-independent — a project's colour does not change when the page flips,
- * the way a browser tab group's does not — and index 0 of the palette is the
- * neutral reserved for a caller with no project to paint.
+ * Project identity colours, hashed from the project path. They do not change with
+ * the scheme; index 0 is the neutral for a caller with no project.
  */
 export interface ProjectTokens {
   readonly palette: readonly string[]
@@ -237,10 +207,7 @@ export interface ShadowTokens {
   readonly elevation: number
 }
 
-/**
- * Depth. The reference is flat by default — structure is a hairline, not a
- * shadow — and lifts only what floats above the page.
- */
+/** Depth: flat by default, with structure from hairlines. Only floating surfaces get a shadow. */
 export interface ElevationTokens {
   /** The default: no shadow at all. */
   readonly flat: ShadowTokens
@@ -251,19 +218,14 @@ export interface ElevationTokens {
 }
 
 /**
- * The tint behind a window's chrome — the reference's sidebar glass.
- *
- * Both clients paint it opaque, because backdrop blur over a live agent
- * transcript is a compositing cost on a phone and a no-op on most web
- * engines. `background` is what the reference's own blend produces, so a client
- * that cannot blur still gets the value the blend was making; `opacity` and
- * `blur` are the settings a native host takes when it can composite it.
+ * The tint behind window chrome. Clients paint it opaque, because blur over a
+ * live transcript is costly on a phone; `opacity` and `blur` are for hosts that can composite.
  */
 export interface GlassTokens {
   readonly background: string
-  /** The share of the tint the reference keeps when the host supplies it (0.85). */
+  /** The share of the tint kept when the host supplies it (0.85). */
   readonly opacity: number
-  /** The blur radius, in points: the default of the reference's 1-64 range (24). */
+  /** Blur radius in points (24). */
   readonly blur: number
 }
 
@@ -271,23 +233,14 @@ export interface SpaceTokens {
   /** The micro step: a gap inside a chip, a hairline nudge. */
   readonly xxs: number
   readonly xs: number
-  /**
-   * The half step above `xs`: the reference's 6, which is where a composer's
-   * outer frame and a tool detail's top margin sit.
-   */
+  /** Half step above `xs` (6): a composer's outer frame, a tool detail's top margin. */
   readonly xsMid: number
   readonly sm: number
-  /**
-   * The half step above `sm`: the reference's 10, the inset of a tool detail's
-   * own text.
-   */
+  /** Half step above `sm` (10): the inset of a tool detail's text. */
   readonly smMid: number
   readonly md: number
   readonly lg: number
-  /**
-   * The half step above `lg`: the reference's 20, the inline padding of a
-   * settings block.
-   */
+  /** Half step above `lg` (20): the inline padding of a settings block. */
   readonly lgMid: number
   readonly xl: number
   readonly xxl: number
@@ -341,11 +294,11 @@ export interface TypeTokens {
     readonly bold: "700"
   }
   readonly lineHeight: {
-    /** A compact label; the reference's only custom leading token. */
+    /** A compact label. */
     readonly label: number
-    /** Tool rows and the composer field: the reference's leading-5 and -5.5. */
+    /** Tool rows and the composer field (20 on 13, 22 on 14). */
     readonly normal: number
-    /** Agent prose and the user's own message: the reference's leading-6. */
+    /** Agent prose and the user's own message (24 on 14). */
     readonly prose: number
   }
 }

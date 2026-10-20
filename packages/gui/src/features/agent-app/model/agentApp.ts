@@ -301,10 +301,7 @@ export function notePreview(body: string): string {
     .slice(0, 400)
 }
 
-/**
- * Puts a session an Assistant started into the sidebar folder named after it,
- * making that folder in its color the first time.
- */
+/** Files a session an Assistant started into its sidebar folder, creating the folder in its color first. */
 function fileInAssistantFolder(cwd: string, sessionId: string, folder: { name: string; color: string }): void {
   const folders = loadSessionFolders(cwd)
   const own = folders.find((entry) => entry.name === folder.name)

@@ -4,15 +4,7 @@ import { RemoteMachine } from "@supercode/schema/remote-machine"
 import { RemotePairing } from "@supercode/schema/remote-pairing"
 import { Effect, Schema } from "effect"
 
-/**
- * A tiny typed client for the remote control plane.
- *
- * Hand-written rather than generated because the connector is the first
- * consumer and it needs four endpoints. When the web and mobile apps arrive
- * they will use a generated client; this one exists so the ceremony can be
- * exercised end to end today, and it decodes every response with the same
- * schemas the server encodes with.
- */
+/** Typed client for the remote control plane. It decodes responses with the server's own schemas. */
 export class TransportError extends Schema.TaggedError<TransportError>()("RemoteTransportError", {
   message: Schema.String,
   status: Schema.optional(Schema.Int),

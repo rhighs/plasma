@@ -417,7 +417,7 @@ function branchRef(branch: BaseBranch): string {
   return branch.remote ? `${branch.remote}/${branch.name}` : branch.name
 }
 
-export function WorktreeBasePicker({
+function WorktreeBasePicker({
   branches,
   selected,
   loading,

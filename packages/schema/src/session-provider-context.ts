@@ -15,7 +15,7 @@ export const Provenance = Schema.Struct({
   endpoint: Schema.String,
 }).annotate({ identifier: "Session.ProviderContext.Provenance" })
 
-/** Core validates the versioned canonical AI Message[] payload on installation and replay. */
+/** Core validates the versioned AI Message[] payload on installation and replay. */
 export interface Info extends Schema.Schema.Type<typeof Info> {}
 export const Info = Schema.Struct({
   version: Schema.Literal(1),

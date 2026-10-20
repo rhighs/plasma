@@ -228,7 +228,6 @@ export function ProjectNotificationSettings({
                               {project.name}
                             </p>
                             <p className="mt-1 text-[12px] leading-relaxed text-content/45">
-                              {project.kind === "local" ? "Local project · " : ""}
                               {muted
                                 ? "All notifications paused"
                                 : enabledCount === categories.length

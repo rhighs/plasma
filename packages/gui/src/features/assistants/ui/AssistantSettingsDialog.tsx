@@ -176,7 +176,7 @@ function GeneralSection({
         </SettingRow>
       </SettingGroup>
 
-      <GroupHeading title="Projects" description="It can see every session, note and folder in these." />
+      <GroupHeading title="Projects" description="It can see every session, note and folder in these projects." />
       <SettingGroup>
         <AssistantProjects assistantId={assistantId} projects={agent.projects} />
       </SettingGroup>

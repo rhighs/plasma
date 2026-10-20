@@ -109,7 +109,7 @@ it("keeps local projects while offering only local notification categories", asy
   await act(async () => root.render(createElement(ProjectNotificationSettings, { cwd: "/fun" })))
 
   const local = categoriesButton("fun")
-  expect(local.textContent).toContain("Local project · All categories enabled")
+  expect(local.textContent).toContain("All categories enabled")
   act(() => local.click())
   expect(checkbox("Agent finished for fun").checked).toBe(true)
   expect(checkbox("Agent approvals and questions for fun").checked).toBe(true)

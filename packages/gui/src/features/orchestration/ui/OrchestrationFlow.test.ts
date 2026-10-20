@@ -801,7 +801,7 @@ describe("orchestration composer and card", () => {
       ),
     )
 
-    expect(container.textContent).toContain("Resume continues interrupted workers from their retained checkouts")
+    expect(container.textContent).toContain("Resume restarts interrupted and queued work")
     expect(container.textContent).toContain("Investigating the failure is still running in this project.")
     expect(button("Resume").hasAttribute("disabled")).toBe(true)
     await click(button("Open blocker"))

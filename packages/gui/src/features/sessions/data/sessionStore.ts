@@ -252,7 +252,7 @@ function sanitizeQueuedMessages(value: unknown): QueuedMessage[] {
   })
 }
 
-export function sanitizeLinkedWorkItem(value: unknown): LinkedWorkItem | undefined {
+function sanitizeLinkedWorkItem(value: unknown): LinkedWorkItem | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return undefined
   }
@@ -444,7 +444,7 @@ export type SessionSearchHit = {
   preview: string
 }
 
-export type SessionSearchResult = {
+type SessionSearchResult = {
   hits: SessionSearchHit[]
   truncated: boolean
 }
@@ -587,14 +587,8 @@ function shellPlaceholderIds(blocks: Block[]): string[] {
 }
 
 /**
- * Relabel exec rows that were saved without their command.
- *
- * The command is already on the row: Codex sends it with the item, and
- * `shellCommandPreview` stores it as the preview title. Reading it back from
- * there keeps whatever Codex chose to show the user — including anything it
- * redacted — and never re-reads a secret off disk into the transcript store. A
- * row saved without a usable preview has no command left to recover, so it keeps
- * its placeholder label.
+ * Relabel exec rows saved without their command, using the preview title that
+ * `shellCommandPreview` stored. Rows without a usable preview keep their placeholder.
  */
 export function backfillCodexShellCommands(blocks: Block[]): Block[] {
   let changed = false
@@ -693,12 +687,6 @@ export async function replaceInFlightSessions(refs: { sessionId: string; cwd: st
 /** Kept across Vite reloads; boot must not delete the only copy. */
 export async function listInFlightSessions(): Promise<{ sessionId: string; cwd: string }[]> {
   const rows = await invoke<{ sessionId: string; cwd: string }[]>("session_list_in_flight")
-  return Array.isArray(rows) ? rows : []
-}
-
-/** Destructive: the first window to boot after a quit owns these chats. */
-export async function takeInFlightSessions(): Promise<{ sessionId: string; cwd: string }[]> {
-  const rows = await invoke<{ sessionId: string; cwd: string }[]>("session_take_in_flight")
   return Array.isArray(rows) ? rows : []
 }
 

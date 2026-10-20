@@ -80,7 +80,6 @@ describe("fetchInboxMedia", () => {
     for (let i = 0; i < 6; i += 1) await fetchInboxMedia(url(i))
     expect(invoke).toHaveBeenCalledTimes(6)
 
-    // The newest files are still cached; the oldest were dropped.
     await fetchInboxMedia(url(5))
     expect(invoke).toHaveBeenCalledTimes(6)
     await fetchInboxMedia(url(0))
@@ -117,7 +116,6 @@ describe("fetchInboxMedia", () => {
     const medium = await fetchInboxMedia(url(1))
     const large = await fetchInboxMedia(url(2))
 
-    // All three entries fit at exactly 32 MiB.
     expect((await fetchInboxMedia(url(0))) === small).toBe(true)
     expect((await fetchInboxMedia(url(1))) === medium).toBe(true)
     expect((await fetchInboxMedia(url(2))) === large).toBe(true)

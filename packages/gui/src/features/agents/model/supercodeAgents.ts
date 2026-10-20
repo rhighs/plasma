@@ -25,7 +25,7 @@ export function agentIdError(id: string) {
   return ""
 }
 
-export function toSavedAgent(info: AgentInfo): SavedAgent | undefined {
+function toSavedAgent(info: AgentInfo): SavedAgent | undefined {
   if (!info.provenance) return undefined
   return {
     id: info.id,

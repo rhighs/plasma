@@ -16,7 +16,7 @@ export const resolveAutoMode = (
     return (yield* cassette.exists(name)) ? "replay" : "record"
   })
 
-export interface ReplayState<T> {
+interface ReplayState<T> {
   readonly claim: <E>(
     validate: (interaction: T | undefined, index: number, interactions: ReadonlyArray<T>) => Effect.Effect<void, E>,
   ) => Effect.Effect<
@@ -24,7 +24,7 @@ export interface ReplayState<T> {
     CassetteNotFoundError | InvalidCassetteError | E
   >
 }
-export interface ReplayPoolState<T> {
+interface ReplayPoolState<T> {
   readonly claim: <E>(
     select: (interactions: ReadonlyArray<T>, used: HashSet.HashSet<number>) => Effect.Effect<number, E>,
   ) => Effect.Effect<

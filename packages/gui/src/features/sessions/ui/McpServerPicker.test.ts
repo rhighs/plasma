@@ -44,11 +44,11 @@ it("inspects connected and unavailable Supercode rows by keyboard and mouse with
     await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })))
     await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })))
     expect(container.querySelector('[role="region"][aria-label="MCP details for issues"]')?.textContent).toContain(
-      "Authentication is required",
+      "Sign in to use this server",
     )
     expect(container.textContent).not.toContain("PRIVATE_TOKEN")
     await act(async () => container.querySelectorAll<HTMLButtonElement>('[role="option"]')[4].click())
-    expect(container.textContent).toContain("connection error")
+    expect(container.textContent).toContain("The connection failed")
     expect(container.textContent).not.toContain("SECRET_HEADER")
     await act(async () =>
       [...container.querySelectorAll("button")]

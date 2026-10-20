@@ -8,19 +8,8 @@ import { ContentPolicy } from "./security/content.js"
 import { Methods } from "./methods.js"
 import { MachineSocket } from "./socket.js"
 
-/**
- * The explicit method allowlist.
- *
- * This is the primary control on what a remote client can reach. The local
- * server's API is shell-equivalent by its own documentation — `fs.write`,
- * `pty.connect`, `credential.*` and `debug.*` are all reachable through it —
- * so the relay forwards a named set and refuses everything else at the control
- * plane, before any frame reaches a user's machine. The machine refuses
- * unknown methods too; that is defence in depth, not the primary check.
- *
- * Every entry is a real endpoint id, and adding one is a security decision
- * rather than a convenience.
- */
+// The primary control on what a remote client can reach: the local API is shell-equivalent (`fs.write`, `pty.connect`, ...),
+// so only named methods pass here. The machine refuses unknown methods too, as defence in depth.
 export const allowedMethods: ReadonlySet<string> = new Set(Object.keys(Methods.relayMethods))
 export const relayErrorCodes = [
   "method_not_allowed",

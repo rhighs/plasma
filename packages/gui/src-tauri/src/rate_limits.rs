@@ -44,9 +44,7 @@ pub struct OpencodeGoUsageFetch {
 
 const OPENCODE_GO_USAGE_URL: &str = "https://opencode.ai/zen/go/v1/usage";
 
-/// Fetch OpenCode Go 5h / weekly / monthly usage via the local Go API key.
-/// Runs in the host process so the webview CORS policy does not apply.
-/// The key never leaves the host process.
+/// Fetches OpenCode Go usage with the local API key. Runs in the host process, so CORS does not apply and the key never reaches the webview.
 #[tauri::command]
 pub async fn fetch_opencode_go_usage() -> Result<OpencodeGoUsageFetch, String> {
     tauri::async_runtime::spawn_blocking(fetch_opencode_go_usage_sync)
@@ -129,9 +127,7 @@ fn opencode_go_error(status: u16) -> OpencodeGoUsageFetch {
     opencode_go_result("error", Some(status), None, Some(message))
 }
 
-/// Resolve the OpenCode data directory the same way OpenCode does:
-/// `OPENCODE_DATA_DIR`, then `$XDG_DATA_HOME/<app>`, then the default
-/// `~/.local/share/<app>`, where `<app>` is `OPENCODE_APPNAME` or "opencode".
+/// Mirrors OpenCode's data directory lookup.
 fn opencode_data_dir() -> Option<PathBuf> {
     if let Some(dir) = env_var("OPENCODE_DATA_DIR") {
         return Some(PathBuf::from(dir));
@@ -153,12 +149,10 @@ fn env_var(name: &str) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
-/// The Go key lives at `auth.json -> "opencode-go" -> "key"` inside the
-/// OpenCode data directory. Resolution mirrors OpenCode's own precedence:
-/// the `OPENCODE_AUTH_CONTENT` blob, then an explicit provider key in
-/// opencode config, then stored credentials on disk.
+/// Reads the Go key with OpenCode's precedence: `OPENCODE_AUTH_CONTENT`, then the
+/// provider key in opencode config, then `auth.json` on disk.
 fn read_opencode_go_api_key() -> Option<String> {
-    // Env-injected auth blob is authoritative when it parses: a valid blob
+    // An env-injected auth blob wins when it parses: a valid blob
     // without opencode-go means "no key", not "look elsewhere".
     if let Some(blob) = env_var("OPENCODE_AUTH_CONTENT") {
         if let Ok(value) = serde_json::from_str::<Value>(&blob) {
@@ -192,10 +186,7 @@ fn read_opencode_go_api_key() -> Option<String> {
     extract_opencode_go_api_key(&raw)
 }
 
-/// Explicit `provider.options.apiKey` for the Go provider in opencode
-/// config: `OPENCODE_CONFIG_CONTENT`, then `OPENCODE_CONFIG`, then the
-/// global `opencode.json`. Only the Go provider IDs are considered so keys
-/// for unrelated providers are never picked up.
+/// Go provider `options.apiKey` from `OPENCODE_CONFIG_CONTENT`, `OPENCODE_CONFIG`, or the global `opencode.json`. Other providers are never read.
 fn read_opencode_config_api_key() -> Option<String> {
     if let Some(content) = env_var("OPENCODE_CONFIG_CONTENT") {
         if let Some(value) = parse_opencode_config(&content) {
@@ -231,8 +222,7 @@ fn opencode_config_paths() -> Vec<PathBuf> {
     paths
 }
 
-/// Parse OpenCode configuration using JSONC semantics: comments and trailing
-/// commas are accepted, while ordinary JSON stays on serde_json's fast path.
+/// Parses JSONC: comments and trailing commas allowed, plain JSON takes the serde_json fast path.
 fn parse_opencode_config(raw: &str) -> Option<Value> {
     serde_json::from_str(raw.trim()).ok().or_else(|| {
         let without_comments = strip_jsonc_comments(raw)?;
@@ -340,8 +330,7 @@ fn usage_result(
     }
 }
 
-/// Fetch Claude Code 5-hour / weekly usage via the local OAuth token.
-/// The token never leaves the host process.
+/// Fetches Claude Code usage with the local OAuth token, which never leaves the host process.
 #[tauri::command]
 pub async fn fetch_claude_usage(
     app: AppHandle,
@@ -798,7 +787,7 @@ mod tests {
     }
 
     #[test]
-    fn auth_content_blob_without_key_stays_authoritative() {
+    fn auth_content_blob_without_key_means_no_key() {
         // A valid blob without opencode-go means "no key", even when disk
         // credentials exist: no fallback to auth.json.
         std::env::set_var(

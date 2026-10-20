@@ -19,7 +19,7 @@ type RowKind = "intro" | "item" | "success" | "failure" | "outro"
 const SPINNER_FRAMES = ["◜", "◝", "◞", "◟"]
 const IDLE_TIMEOUT = 1_000
 
-/** Pending rows spin on their own clock; the TUI's registered spinner no longer exists. */
+/** Pending rows spin on their own clock. */
 function Spinner() {
   const [frame, setFrame] = createSignal(0)
   onMount(() => {

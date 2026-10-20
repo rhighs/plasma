@@ -330,7 +330,6 @@ impl Drop for HarnessHost {
         self.kill_all();
     }
 }
-/// Resolve the Codex CLI (`codex`).
 #[tauri::command(async)]
 pub fn harness_resolve_codex() -> Result<CursorBinary, String> {
     resolve_codex()
@@ -343,7 +342,6 @@ pub fn harness_resolve_codex() -> Result<CursorBinary, String> {
         })
 }
 
-/// Resolve the OpenCode CLI (`opencode`).
 #[tauri::command(async)]
 pub fn harness_resolve_opencode() -> Result<CursorBinary, String> {
     resolve_opencode()
@@ -388,7 +386,6 @@ pub fn harness_runtime_binary_paths(
     initialize_runtime_binary_paths(&host.runtime_binary_paths, paths)
 }
 
-/// Resolve the Claude Code CLI (`claude`).
 #[tauri::command(async)]
 pub fn harness_resolve_claude() -> Result<CursorBinary, String> {
     resolve_claude()
@@ -1294,7 +1291,6 @@ fn exec_args_allowed(binary_provider: Option<&str>, args: &[String]) -> bool {
     let matches = |a: &&[&str]| a.len() == args.len() && a.iter().zip(args).all(|(x, y)| x == y);
     EXEC_ALLOWED_ARGS.iter().any(matches)
         || (binary_provider == Some("opencode") && OPENCODE_EXEC_ALLOWED_ARGS.iter().any(matches))
-        || (binary_provider == Some("opencode") && OPENCODE_EXEC_ALLOWED_ARGS.iter().any(matches))
 }
 
 /// Must be a path a resolver would hand back, not an arbitrary binary
@@ -1443,12 +1439,8 @@ fn spawn_managed(cmd: &mut Command) -> std::io::Result<std::process::Child> {
     }
 }
 
-/// Linux refuses to `execve` a file that any process holds open for writing,
-/// and whether one does is not ours to decide: a sibling thread's spawn
-/// inherits our write handles for the moment before it execs its own program.
-/// So a binary written seconds ago — a CLI mid-upgrade, or a `--version` probe
-/// of a path the user just pointed us at — can be briefly unrunnable rather
-/// than wrong, and reporting it as invalid is the wrong answer.
+/// Linux refuses to `execve` a file another thread's spawn still holds open for writing.
+/// A binary written seconds ago can be briefly unrunnable, so it must not be reported as invalid.
 #[cfg(unix)]
 fn spawn_retrying_text_file_busy(cmd: &mut Command) -> std::io::Result<std::process::Child> {
     const ATTEMPTS: u32 = 4;

@@ -8,7 +8,7 @@ import {
   useState,
   useSyncExternalStore,
   type CSSProperties,
-  type PointerEvent as ReactPointerEvent,
+  type PointerEvent,
 } from "react"
 import { Composer } from "./Composer"
 import type { Worktree } from "../../source-control/model/worktrees"
@@ -207,7 +207,7 @@ export type SessionPaneProps = {
   ) => void
   onNewTerminal: (sessionId: string) => void
 
-  onPaneDragStart?: (event: ReactPointerEvent<HTMLElement>) => void
+  onPaneDragStart?: (event: PointerEvent<HTMLElement>) => void
   /** Keeps this transcript mounted after the pane closes. */
   transcriptPool?: TranscriptPool
 }
@@ -746,7 +746,6 @@ const LocalSessionPane = memo(function LocalSessionPane({
               ) : (
                 <EmptySession
                   cwd={session.cwd}
-                  hasChatBackground={Boolean(projectBackground || globalBackgroundPath)}
                   composer={
                     dockComposer ? undefined : (
                       <div ref={composerDockMotion.centeredRef} data-session-composer>

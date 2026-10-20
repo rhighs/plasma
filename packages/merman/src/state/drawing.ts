@@ -15,8 +15,8 @@ import {
   expandCompositeBoundsForInternalTransitions,
   separateExternalBoundsFromComposites,
   translateStateDiagramLayout,
-  type StateDiagramBoxBounds as BoxBounds,
-  type StateDiagramNoteBounds as StateNoteBounds,
+  type StateDiagramBoxBounds,
+  type StateDiagramNoteBounds,
 } from "./layout.js"
 import { stateDiagramNoteConnector } from "./note.js"
 import { DEFAULT_STATE_ARROW_HEAD_STYLE, DEFAULT_STATE_BORDER_STYLE, normalizeStateMinStateGap } from "./options.js"
@@ -80,7 +80,7 @@ function setText(grid: StateGrid, x: number, y: number, text: string, style?: St
 function drawBox(
   grid: StateGrid,
   state: StateDiagramState,
-  bounds: BoxBounds,
+  bounds: StateDiagramBoxBounds,
   lines: string[],
   borderStyle: BorderStyle,
 ): void {
@@ -97,13 +97,18 @@ function drawBox(
   })
 }
 
-function drawStateFrame(grid: StateGrid, bounds: BoxBounds, chars: BorderCharacters, style: StateCellStyle): void {
+function drawStateFrame(
+  grid: StateGrid,
+  bounds: StateDiagramBoxBounds,
+  chars: BorderCharacters,
+  style: StateCellStyle,
+): void {
   drawDiagramFrame(bounds, chars, (x, y, char) => setCell(grid, x, y, char, style))
 }
 
 function drawContainerFrame(
   grid: StateGrid,
-  bounds: BoxBounds,
+  bounds: StateDiagramBoxBounds,
   label: string,
   chars: BorderCharacters,
   style: StateCellStyle,
@@ -112,7 +117,12 @@ function drawContainerFrame(
   drawContainerLabel(grid, bounds, label, style)
 }
 
-function drawContainerLabel(grid: StateGrid, bounds: BoxBounds, label: string, style: StateCellStyle): void {
+function drawContainerLabel(
+  grid: StateGrid,
+  bounds: StateDiagramBoxBounds,
+  label: string,
+  style: StateCellStyle,
+): void {
   if (label) setText(grid, bounds.left + 2, bounds.top, ` ${label} `, style)
 }
 
@@ -135,7 +145,7 @@ function noteConnectorGlyph(directions: ReadonlySet<DiagramDirection>): string {
   return chars.horizontal
 }
 
-function drawNote(grid: StateGrid, bounds: StateNoteBounds, target: BoxBounds): void {
+function drawNote(grid: StateGrid, bounds: StateDiagramNoteBounds, target: StateDiagramBoxBounds): void {
   const chars = BorderChars.double
   const connector = stateDiagramNoteConnector(bounds, target)
   const points = orthogonalPathPoints(connector.points)
@@ -191,7 +201,7 @@ function drawTransitionRenderPlan(
 function drawTransitionJunctionPlans(
   grid: StateGrid,
   diagram: StateDiagram,
-  bounds: Map<string, BoxBounds>,
+  bounds: Map<string, StateDiagramBoxBounds>,
   renderPlans: readonly StateTransitionRenderPlan[],
 ): void {
   for (const plan of createStateTransitionJunctionPlans(diagram, bounds, renderPlans)) {

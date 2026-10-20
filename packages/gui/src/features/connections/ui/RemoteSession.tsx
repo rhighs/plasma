@@ -51,7 +51,7 @@ import {
   type RemoteProvider,
 } from "../model/protocol"
 
-export type RemoteSessionOverrides = Partial<SessionPaneProps> & {
+type RemoteSessionOverrides = Partial<SessionPaneProps> & {
   remoteSession: boolean
   remoteFeatures: { attachments: boolean; plan: boolean; draft: boolean }
   remoteSessionLoading: boolean

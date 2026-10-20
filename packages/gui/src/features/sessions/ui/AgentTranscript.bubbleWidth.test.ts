@@ -7,17 +7,7 @@ import { compile } from "tailwindcss"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { AgentTranscript } from "./AgentTranscript"
 
-/**
- * Chat bubbles are capped at the smaller of their container and 36rem. A bare
- * 36rem cap (`max-w-xl`) looks identical in a wide pane but lets a long prompt
- * overrun a narrow session pane, which is where the bug was reported.
- *
- * happy-dom has no layout engine, so nothing here can read a used width. This
- * renders the transcript, compiles the bubble's real class list with the
- * Tailwind build the app ships, and resolves the `max-width` it declares
- * against a container width — so a regression that drops the container half of
- * the cap resolves to 36rem inside a 22rem pane and fails here.
- */
+/** Chat bubbles cap at the smaller of their container and 36rem, checked against the compiled CSS. */
 
 const REM = 16
 const THEME_ROOT = resolve(process.cwd(), "node_modules/tailwindcss")

@@ -1,7 +1,7 @@
 import type { ReportEnduranceInput } from "@supercode/client"
 import { redact } from "./inspect"
 
-export type ReportForm = {
+type ReportForm = {
   title: string
   expected: string
   actual: string
@@ -14,7 +14,7 @@ export type ReportDraft = ReportForm & { key: string }
 
 export type ReportRequest = Omit<ReportEnduranceInput, "location">
 
-export const EMPTY_FORM: ReportForm = { title: "", expected: "", actual: "", steps: "", server: "", board: "" }
+const EMPTY_FORM: ReportForm = { title: "", expected: "", actual: "", steps: "", server: "", board: "" }
 
 const FIELD_MAX = 4000
 const TITLE_MAX = 200

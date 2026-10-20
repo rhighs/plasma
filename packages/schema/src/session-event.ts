@@ -603,7 +603,7 @@ export namespace Tool {
   })
   export type Progress = typeof Progress.Type
 
-  /** Canonical terminal success: one non-empty model representation plus optional UI metadata. */
+  /** Terminal success: one non-empty model representation plus optional UI metadata. */
   export const Success = Event.durable({
     type: "session.tool.success",
     durable: {
@@ -621,7 +621,7 @@ export namespace Tool {
   export type Success = typeof Success.Type
 
   /**
-   * Canonical terminal failure: one error plus the final bounded snapshot of
+   * Terminal failure: one error plus the final bounded snapshot of
    * partial progress. The event is self-contained; projection never reaches
    * into ephemeral progress history.
    */
@@ -789,7 +789,7 @@ export const DurableDefinitions = Event.inventory(
   UsageRecorded,
   MessageContentUpdated,
 )
-export const EphemeralDefinitions = Event.inventory(
+const EphemeralDefinitions = Event.inventory(
   ...Definitions.filter((definition) => definition.durability === "ephemeral"),
 )
 

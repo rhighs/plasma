@@ -39,8 +39,7 @@ export const knownString = <Known extends string>() =>
 
 export const OPENAI_PROMPT_CACHE_KEY_MAX_LENGTH = 64
 
-// OpenAI limits `prompt_cache_key` to 64 chars; DeepSeek and Zai inherit the same
-// limit via their OpenAI-compatible APIs. Clamp with unicode-aware slicing.
+// OpenAI caps prompt_cache_key at 64 characters; Array.from slices by code point.
 export const promptCacheKey = (request: LLMRequest): string | undefined => {
   if (request.cache === "none" || request.promptCacheKey === undefined) return undefined
   const chars = Array.from(request.promptCacheKey)
@@ -48,11 +47,7 @@ export const promptCacheKey = (request: LLMRequest): string | undefined => {
   return chars.slice(0, OPENAI_PROMPT_CACHE_KEY_MAX_LENGTH).join("")
 }
 
-/**
- * Streaming tool-call accumulator. Adapters that build a tool call across
- * multiple `tool-input-delta` chunks store the partial JSON input string here
- * and finalize it with `parseToolInput` once the call completes.
- */
+/** Partial tool call accumulated from `tool-input-delta` chunks until `parseToolInput` finalizes it. */
 export interface ToolAccumulator {
   readonly id: string
   readonly name: string
@@ -60,17 +55,7 @@ export interface ToolAccumulator {
   readonly input: string
 }
 
-/**
- * `Usage.totalTokens` policy shared by every route. Honors a provider-
- * supplied total; otherwise falls back to `inputTokens + outputTokens` only
- * when at least one is defined. Returns `undefined` when neither input nor
- * output is known so routes don't publish a misleading `0`.
- *
- * Under the inclusive `AI.Usage` contract, `inputTokens` includes cached input
- * and `outputTokens` includes reasoning. Protocol mappers normalize those
- * inclusive values before calling this helper. The provider-supplied total is
- * the source of truth when present; otherwise their sum is the canonical total.
- */
+/** Provider total wins; otherwise input + output, or `undefined` when neither is known. */
 export const totalTokens = (
   inputTokens: number | undefined,
   outputTokens: number | undefined,
@@ -81,40 +66,20 @@ export const totalTokens = (
   return (inputTokens ?? 0) + (outputTokens ?? 0)
 }
 
-/**
- * Subtract `subtrahend` from `total`, clamping to zero if the provider
- * reports a non-sensical breakdown (e.g. `cached_tokens > prompt_tokens`).
- * Used by protocol mappers when deriving a non-overlapping breakdown field
- * from a provider's inclusive total — `nonCachedInputTokens` from
- * `inputTokens - cacheReadInputTokens - cacheWriteInputTokens`.
- *
- * If `total` is `undefined`, returns `undefined` (we don't fabricate
- * counts). If `subtrahend` is `undefined`, returns `total` unchanged. The
- * provider-native breakdown stays available on `Usage.providerMetadata` for debugging.
- */
+/** Subtract clamped at zero; `undefined` total stays `undefined`, `undefined` subtrahend returns `total`. */
 export const subtractTokens = (total: number | undefined, subtrahend: number | undefined): number | undefined => {
   if (total === undefined) return undefined
   if (subtrahend === undefined) return total
   return Math.max(0, total - subtrahend)
 }
 
-/**
- * Sum a list of optional token counts, returning `undefined` only when
- * every value is `undefined` (so we don't fabricate a `0`). Used by
- * protocol mappers to derive the inclusive `inputTokens` total from a
- * provider that natively reports a non-overlapping breakdown
- * (e.g. Anthropic, whose `input_tokens` is already non-cached only).
- */
+/** Sum of optional counts; `undefined` only when every value is `undefined`. */
 export const sumTokens = (...values: ReadonlyArray<number | undefined>): number | undefined => {
   if (values.every((value) => value === undefined)) return undefined
   return values.reduce((acc: number, value) => acc + (value ?? 0), 0)
 }
 
-/**
- * Caps an explicit thinking budget at half the output limit. Thinking counts against the output limit, so a budget
- * near it leaves the answer, a tool call, or a summary without room. Smaller budgets, special values such as `-1` and
- * `0`, and requests without an output limit pass through unchanged.
- */
+/** Caps an explicit thinking budget at half the output limit. */
 export const fitThinkingBudget = (budget: number, maxTokens: number | undefined, minimum = 1) =>
   maxTokens === undefined || budget <= maxTokens / 2 ? budget : Math.max(minimum, Math.floor(maxTokens / 2))
 
@@ -129,12 +94,7 @@ export const parseJson = (route: string, input: string, message: string) =>
     catch: (cause) => eventError(route, message, input, cause),
   })
 
-/**
- * Join the `text` field of a list of parts with newlines. Used by routes
- * that flatten system / message content arrays into a single provider string
- * (OpenAI Chat `system` content, OpenAI Responses `system` content, Gemini
- * `systemInstruction.parts[].text`).
- */
+/** Joins part text with newlines for routes that flatten content arrays into one string. */
 export const joinText = (parts: ReadonlyArray<{ readonly text: string }>) => parts.map((part) => part.text).join("\n")
 
 const escapeSystemUpdateText = (text: string) =>
@@ -256,20 +216,13 @@ export const errorText = (error: unknown) => {
   return "Unknown stream error"
 }
 
-/**
- * Canonical invalid-request constructor shared by protocol lowering.
- */
+/** Builds an invalid-request error for malformed caller input. */
 export const invalidRequest = (message: string, cause?: unknown) =>
   new AIError({
     reason: new InvalidRequestError({ message, cause }),
   })
 
-/**
- * Canonical constructor for operations the selected route does not implement.
- * Prefer this over `invalidRequest` when the failure is a missing route
- * capability rather than a malformed caller input, so consumers can branch on
- * `reason._tag` plus `reason.operation` instead of matching message text.
- */
+/** Builds an error for operations the selected route does not implement; branch on `reason.operation`. */
 export const unsupportedOperation = (input: {
   readonly operation: string
   readonly message: string

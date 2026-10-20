@@ -43,7 +43,7 @@ const handler = Effect.fn("cli.db.vacuum")(function* () {
   if (busy)
     return yield* Effect.fail(
       new Error(
-        `The database is in use by a running server or TUI. Stop the service (supercode service stop), close every TUI, and retry.`,
+        "The database is in use by a running server or TUI. Stop the service (supercode service stop), close every TUI, and retry.",
       ),
     )
   process.stdout.write(`Vacuumed ${file}: ${mebibytes(before)} -> ${mebibytes(yield* size(file))}${EOL}`)

@@ -2,7 +2,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window"
 import { homeDir } from "../../../platform/tauri/fs"
 import { supportsAccountProfiles } from "../../../features/providers/model/providerAccounts"
 import { HARNESS_TITLE, type HarnessId } from "../../../features/sessions/model/session"
-import * as child from "./child"
+import { killChild, resolveClaudeBinary, resolveCodexBinary, spawnChild, unwatchChild, watchChild } from "./child"
 import { harnessLoginArgs } from "./authSupport"
 
 export {
@@ -23,27 +23,23 @@ function loginChildId(harness: HarnessId, accountId?: string): string {
     // Keep the login helper usable in browser previews and isolated tests.
   }
   const safeWindowLabel = windowLabel.replace(/[^a-zA-Z0-9_-]/g, "-")
-  const legacyId = `${LOGIN_CHILD_PREFIX}${safeWindowLabel}-${harness}`
-  if (!accountId || accountId === "default") return legacyId
+  const childBaseId = `${LOGIN_CHILD_PREFIX}${safeWindowLabel}-${harness}`
+  if (!accountId || accountId === "default") return childBaseId
   const safeAccount = accountId.replace(/[^a-zA-Z0-9_-]/g, "-")
-  return `${legacyId}-${safeAccount}`
+  return `${childBaseId}-${safeAccount}`
 }
 
 const LOGIN_RESOLVERS: Partial<Record<HarnessId, () => Promise<{ path: string }>>> = {
   // Resolve through the module at click time. Some isolated harness tests mock
   // only their own binary resolver, and merely rendering a transcript must not
   // require every other CLI resolver to exist in that mock.
-  claude: () => child.resolveClaudeBinary(),
-  codex: () => child.resolveCodexBinary(),
+  claude: () => resolveClaudeBinary(),
+  codex: () => resolveCodexBinary(),
 }
 
 const inflight = new Map<string, Promise<void>>()
 
-/**
- * Launch the provider's own login flow. The child owns browser opening and
- * credential storage; Supercode only supervises its exit status. Duplicate
- * clicks share one run so two OAuth flows cannot race each other.
- */
+/** Duplicate clicks share one run so two OAuth flows cannot race each other. */
 export function loginHarness(harness: HarnessId, accountId?: string): Promise<void> {
   const key = `${harness}:${accountId ?? "default"}`
   const current = inflight.get(key)
@@ -65,7 +61,7 @@ async function runHarnessLogin(harness: HarnessId, accountId?: string): Promise<
 
   const [{ path }, cwd] = await Promise.all([resolve(), homeDir()])
   const childId = loginChildId(harness, accountId)
-  await child.killChild(childId).catch(() => undefined)
+  await killChild(childId).catch(() => undefined)
 
   return new Promise<void>((resolve, reject) => {
     let settled = false
@@ -76,12 +72,12 @@ async function runHarnessLogin(harness: HarnessId, accountId?: string): Promise<
       if (settled) return
       settled = true
       if (timer) clearTimeout(timer)
-      child.unwatchChild(childId)
-      if (error) reject(error)
-      else resolve()
+      unwatchChild(childId)
+      if (error) return reject(error)
+      resolve()
     }
 
-    child.watchChild(
+    watchChild(
       childId,
       () => undefined,
       (code) => {
@@ -106,11 +102,10 @@ async function runHarnessLogin(harness: HarnessId, accountId?: string): Promise<
       // Keep the run in `inflight` until the old child is gone. Otherwise a
       // quick retry can be spawned under the same id and then killed by this
       // timeout's late cleanup.
-      void child
-        .killChild(childId)
+      void killChild(childId)
         .catch(() => undefined)
         .finally(() => {
-          finish(new Error(`${HARNESS_TITLE[harness]} sign-in timed out. Please try again.`))
+          finish(new Error(`${HARNESS_TITLE[harness]} sign-in timed out. Try again.`))
         })
     }, LOGIN_TIMEOUT_MS)
 
@@ -119,8 +114,8 @@ async function runHarnessLogin(harness: HarnessId, accountId?: string): Promise<
         ? { provider: harness, id: accountId }
         : undefined
     const spawn = account
-      ? child.spawnChild(childId, path, [...args], cwd, account, harness)
-      : child.spawnChild(childId, path, [...args], cwd, undefined, harness)
+      ? spawnChild(childId, path, [...args], cwd, account, harness)
+      : spawnChild(childId, path, [...args], cwd, undefined, harness)
     void spawn.catch((error) => {
       const message = error instanceof Error ? error.message : String(error)
       finish(new Error(`Could not start ${HARNESS_TITLE[harness]} sign-in: ${message}`))

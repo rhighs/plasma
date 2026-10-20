@@ -7,7 +7,7 @@ import { sameProjectPath } from "../../projects/model/recents"
 import { sessionDisplayTitle, sessionDraftBlock, sessionNeedsInput, type Session } from "../model/session"
 import { shouldPersistSession, type SessionSummary } from "./sessionStore"
 
-export type SessionGitHint = {
+type SessionGitHint = {
   repo?: string
   branch?: string
 }
@@ -31,12 +31,7 @@ export function mergeHistorySummary(current: SessionSummary[], summary: SessionS
   return [next, ...current.filter((entry) => entry.id !== summary.id)].sort(compareSessionSummaries)
 }
 
-/**
- * Swap in one project's freshly fetched rows while leaving every other
- * project's cached rows alone. `history` is keyed only by the `cwd` on each
- * row, so holding several projects at once costs nothing and lets a revisit
- * paint from cache instead of from an empty list.
- */
+/** Replaces one project's rows and keeps the other cached projects, so a revisit paints from cache. */
 export function replaceProjectHistory(
   current: SessionSummary[],
   cwd: string,
@@ -46,11 +41,7 @@ export function replaceProjectHistory(
   return [...others, ...rows]
 }
 
-/**
- * `mergeHistorySummary`, but scoped so persisting a session cannot drop the
- * other projects the cache is holding. A session that changed project is
- * removed from its old one so the id cannot appear twice.
- */
+/** Like `mergeHistorySummary`, but keeps other cached projects and drops a session's previous project entry. */
 export function mergeProjectHistorySummary(current: SessionSummary[], summary: SessionSummary): SessionSummary[] {
   const mine: SessionSummary[] = []
   const others: SessionSummary[] = []
@@ -101,8 +92,7 @@ export function summaryFromSession(session: Session, git?: SessionGitHint): Sess
   }
 }
 
-/** Live summaries restamp `updatedAt` on every build; within this window a
- * row counts as unchanged, matching the sidebar's 30s relative-time tick. */
+/** Live summaries restamp `updatedAt` on every build; rows this close count as unchanged, matching the sidebar's 30s tick. */
 const LIVE_SUMMARY_STALE_MS = 30_000
 
 /** Same rows in the same order, ignoring a live row's restamped clock. */
@@ -117,7 +107,7 @@ export function sameSessionSummaries(previous: readonly SessionSummary[], next: 
 }
 
 /** Prefer the project's persisted origin name, then the overlay / folder name. */
-export function projectGitHint(rows: SessionSummary[], overlay?: SessionGitHint): SessionGitHint {
+function projectGitHint(rows: SessionSummary[], overlay?: SessionGitHint): SessionGitHint {
   const repo = rows.find((row) => row.repo)?.repo ?? overlay?.repo
   const branch = overlay?.branch ?? rows.find((row) => row.branch)?.branch
   return {

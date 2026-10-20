@@ -63,7 +63,7 @@ export function runNonInteractive(input: RunCommandInput) {
   return runNonInteractiveWithOptions(input, {})
 }
 
-/** @internal Used only by the V1 command boundary. */
+/** @internal */
 export function runNonInteractiveWithOptions(input: RunCommandInput, options: ExecutionOptions) {
   return run(input, options).catch((error) => reportRunError(input, errorMessage(error)))
 }
@@ -244,7 +244,7 @@ async function renderToolError(part: SessionMessageAssistantTool, directory: str
   UI.println(UI.Style.TEXT_NORMAL + "✗", UI.Style.TEXT_NORMAL + `${info.title} failed`)
 }
 
-/** @internal Used by the V1 command boundary before a Session exists. */
+/** @internal */
 export function reportRunError(input: Pick<RunCommandInput, "format">, message: string, sessionID?: string) {
   process.exitCode = 1
   if (input.format === "json") {

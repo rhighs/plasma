@@ -1,6 +1,6 @@
 import { isReleaseNotesTab, type WorkspaceTab } from "../../features/workspace/model/layout"
 
-export type ReleaseNotesOpenPlan =
+type ReleaseNotesOpenPlan =
   | { kind: "open" }
   | {
       kind: "focus"

@@ -5,16 +5,10 @@ import { AIError, AIErrorReason, InvalidProviderOutputError } from "../schema/in
 import { Framing } from "../route/framing.js"
 import { ProviderShared } from "./shared.js"
 
-// Bedrock streams responses using the AWS event stream binary protocol — each
-// frame is `[length:4][headers-length:4][prelude-crc:4][headers][payload][crc:4]`.
-// We use `@smithy/eventstream-codec` to validate framing and CRCs, then
-// reconstruct the JSON wrapping by `:event-type` so the chunk schema can match.
 const eventCodec = new EventStreamCodec(toUtf8, fromUtf8)
 const utf8 = new TextDecoder()
 
-// Cursor-tracking buffer state. Bytes accumulate in `buffer`; `offset` is the
-// read position. Reading by `subarray` is zero-copy. We only allocate a fresh
-// buffer when a new network chunk arrives and we need to append.
+// `offset` is the read position; reads use `subarray` and only appends reallocate.
 interface FrameBufferState {
   readonly buffer: Uint8Array
   readonly offset: number
@@ -95,10 +89,7 @@ const consumeFrames = (route: string) => (state: FrameBufferState, input: FrameI
             : undefined
       if (typeof eventType !== "string") continue
       if (!payload) continue
-      // The AWS event stream pads short payloads with a `p` field. Drop it
-      // before handing the object to the chunk schema. JSON decode goes
-      // through the shared Schema-driven codec to satisfy the package rule
-      // against ad-hoc `JSON.parse` calls.
+      // AWS pads short payloads with a `p` field; drop it before the chunk schema.
       const parsed = (yield* ProviderShared.parseJson(
         route,
         payload,

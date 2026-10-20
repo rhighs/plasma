@@ -43,10 +43,7 @@ const builtins = [
   "AsyncGenerator",
 ] as const
 
-/**
- * The built-in prototype objects of one runtime, allocated empty in dependency order. The globals populate them
- * and attach their constructors when the runtime is built.
- */
+/** The built-in prototype objects of one runtime, allocated empty so globals can populate them later. */
 export type Builtins = Readonly<Record<(typeof builtins)[number] | ErrorType, Obj>>
 
 export const createErrorValue = (prototype: Obj, message: string | undefined): ErrorObj => {

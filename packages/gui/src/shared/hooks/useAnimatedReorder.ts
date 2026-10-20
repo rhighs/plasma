@@ -201,11 +201,9 @@ export function useAnimatedReorder<T extends string>(
 
       function onMove(ev: globalThis.PointerEvent) {
         if (ev.pointerId !== pointerId || settling) return
-        // The button is already up but its pointerup never reached us: drop
-        // the drag instead of leaving the item stuck to the cursor. WebKit
-        // reads the live button state, so a quick release also reports no
-        // buttons on the moves queued ahead of its pointerup; give that
-        // pointerup a moment to arrive before giving up.
+        // A lost pointerup would leave the item stuck to the cursor. WebKit can
+        // report no buttons on moves queued before a quick release's pointerup,
+        // so give that pointerup a moment to arrive first.
         if (ev.type === "pointermove" && ev.pointerType === "mouse" && ev.buttons === 0) {
           if (!lostPointerUpTimer) lostPointerUpTimer = setTimeout(() => stop(false), LOST_POINTERUP_GRACE)
         } else if (ev.type === "pointermove") {

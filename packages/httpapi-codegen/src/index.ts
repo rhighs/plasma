@@ -9,7 +9,7 @@ export type InputField = {
   readonly source: "params" | "query" | "headers" | "payload"
 }
 
-export type OperationInputField = {
+type OperationInputField = {
   readonly name: string
   readonly source: InputField["source"] | "wildcard"
 }
@@ -31,17 +31,17 @@ export type Output = {
   }>
 }
 
-export type Contract = {
+type Contract = {
   readonly groups: ReadonlyArray<Group>
 }
 
-export type EffectTypeReference = {
+type EffectTypeReference = {
   readonly schema: Schema.Top
   readonly name: string
   readonly import: string
 }
 
-export type EffectOutputType = {
+type EffectOutputType = {
   readonly name: string
   readonly import: string
 }
@@ -294,7 +294,7 @@ export function emitEffect(contract: Contract): Output {
   const endpoint = contract.groups.flatMap((group) => group.endpoints).find((endpoint) => !endpoint.effectPortable)
   if (endpoint !== undefined) {
     throw new GenerationError({
-      reason: `Effect schema requires authoritative import: ${endpoint.group}.${endpoint.endpoint.identifier}`,
+      reason: `Effect schema requires an imported definition: ${endpoint.group}.${endpoint.endpoint.identifier}`,
     })
   }
   return { operations: operations(contract.groups), files: renderEffectFiles(contract.groups) }

@@ -21,9 +21,8 @@ const appLoaded = import("./app/App")
 initAppearance()
 initSounds()
 installNativeContextMenuGuard()
-// Prime the real home directory before the first render so every `~/` file
-// reference resolves consistently. The IPC call is local and failures remain
-// best-effort, falling back to inference from a session's cwd.
+// Prime the home directory before the first render so `~/` paths resolve consistently.
+// Best-effort: on failure, paths fall back to inference from a session's cwd.
 const homeDirPrimed = homeDir()
   .then(setHomeDir)
   .catch(() => {})

@@ -10,12 +10,12 @@ interface Info {
   }
 }
 
-/** Supplies the timestamped title required by compatibility surfaces. */
+/** Title, or the timestamped fallback when none is set. */
 export function withTimestampedFallback(info: Info) {
   return info.title ?? fallback(info)
 }
 
-/** Supplies a compact human label and collapses historical timestamped fallbacks. */
+/** Short label; collapses timestamped fallback titles to their prefix. */
 export function displayLabel(info: Pick<Info, "title" | "parentID">) {
   if (!info.title) return info.parentID ? "Child session" : "New session"
   return info.title.match(pattern)?.[1] ?? info.title

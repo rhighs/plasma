@@ -127,12 +127,7 @@ function withSaved(setting: ModelSetting, saved: string | undefined): ModelSetti
   }
 }
 
-/**
- * Settings controls for a remote session. Effort must never disappear just
- * because the host's catalog is loading, failed, or no longer lists the saved
- * model: those cases fall back to the session's saved values and definitions
- * the provider adapters already understand.
- */
+/** Effort stays selectable while the host catalog loads, fails, or lacks the saved model. */
 export function remoteModelControls(
   catalog: HostModelCatalog | undefined,
   provider: RemoteProvider,

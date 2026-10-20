@@ -1,8 +1,3 @@
-/**
- * Version helpers shared by the update checks. They used to live in the
- * OpenCode provider; the checks kept needing them after that adapter went.
- */
-
 /** First `major.minor.patch` in a CLI's output. */
 export function parseVersion(output: string): string | null {
   const match = output.match(/\d+\.\d+\.\d+/)

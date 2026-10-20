@@ -4,9 +4,7 @@ import { InboxScreen } from "@supercode/remote-ui/screens"
 import { first } from "../../navigation.js"
 
 /**
- * The durable inbox: the Activity tab on a phone, the approvals surface on the
- * web, and the destination of an approval notification — which arrives as
- * `?machine=…&session=…` rather than as a link to Home.
+ * Approvals inbox: the Activity tab on a phone. Approval notifications open it with `?machine=…&session=…`.
  */
 export default function InboxRoute() {
   const router = useRouter()

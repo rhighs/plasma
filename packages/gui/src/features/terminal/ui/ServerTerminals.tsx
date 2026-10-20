@@ -23,7 +23,7 @@ import { ServerTerminalPane } from "./ServerTerminalPane"
 
 export type TerminalTransport = Pick<SupercodeTransport, "terminals" | "conversations">
 
-export function popOutUrl(base: string, pane: { ptyID: string; sessionID: string }, owner: string, home: string) {
+function popOutUrl(base: string, pane: { ptyID: string; sessionID: string }, owner: string, home: string) {
   const url = new URL(base)
   url.search = ""
   url.hash = ""

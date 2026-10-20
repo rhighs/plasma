@@ -29,13 +29,13 @@ export type LinearIssue = {
   projectPath: string
 }
 
-export type LinearIssueDetails = {
+type LinearIssueDetails = {
   body: string
   author: string
   authorAvatarUrl?: string
 }
 
-export type LinearIssueComment = {
+type LinearIssueComment = {
   id: string
   kind: string
   author: string
@@ -59,7 +59,7 @@ export type LinearIssueThread = {
   headRefName: string
 }
 
-export type LinearStatus = {
+type LinearStatus = {
   connected: boolean
 }
 

@@ -6,12 +6,7 @@ import { Effect } from "effect"
 import type { Accounts } from "./accounts.js"
 import { Tokens } from "./tokens.js"
 
-/**
- * The web app carries the access token in an httpOnly cookie so no token is
- * reachable from JavaScript; the mobile app sends a bearer header from
- * Keychain-backed storage. Both resolve to the same login session row, so
- * revoking a device kills both.
- */
+/** Web sends the access token in an httpOnly cookie, mobile sends a bearer header; both resolve to the same login session row. */
 export const accessCookie = "sc_remote_access"
 export const refreshCookie = "sc_remote_refresh"
 
@@ -45,11 +40,7 @@ export function extractToken(headers: RequestHeaders): string | undefined {
 
 export const unauthorized = (message: string) => new UnauthorizedError({ message })
 
-/**
- * Resolves the caller from the request. The signature proves the token is ours
- * and unexpired; the login session row proves the device is still allowed, so
- * revocation takes effect on the next request rather than at token expiry.
- */
+/** Resolves the caller. The login session row, not token expiry, decides whether a revoked device is still allowed. */
 export const resolve = (
   accounts: Accounts.Interface,
   secret: string,

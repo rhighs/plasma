@@ -47,7 +47,12 @@ describe("branch from message", () => {
   it.each([
     ["an unsupported provider", { canFork: false }, "u2", "cannot branch"],
     ["a busy session", { session: source({ busy: true }) }, "u2", "Wait for the current turn"],
-    ["an unbound session", { session: source({ providerSessionId: undefined }) }, "u2", "Send a message first"],
+    [
+      "an unbound session",
+      { session: source({ providerSessionId: undefined }) },
+      "u2",
+      "Send a message before branching",
+    ],
     ["an unknown message", {}, "gone", "no longer in this conversation"],
   ])("does not call the server for %s", async (_, over, blockId, msg) => {
     const fork = vi.fn(async () => "x")
@@ -61,7 +66,7 @@ describe("branch from message", () => {
     const session = source()
     const attached = { ...user("u", "x", "m"), attachments: [{ id: "f" } as Attachment] }
     expect(branchBlockedReason(session, attached, true)).toContain("attachments")
-    expect(branchBlockedReason(session, user("u", "x"), true)).toContain("no server record")
+    expect(branchBlockedReason(session, user("u", "x"), true)).toContain("cannot be branched")
     expect(branchBlockedReason(session, user("u", "x", "m"), true)).toBeUndefined()
   })
 })

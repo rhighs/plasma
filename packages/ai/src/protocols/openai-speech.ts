@@ -12,10 +12,6 @@ export const PATH = "/audio/speech"
 /** `pcm` is raw 24 kHz, 16-bit signed little-endian mono samples without a header. */
 const PCM_SAMPLE_RATE = 24000
 
-// ---------------------------------------------------------------------------
-// 1. Public model input
-// ---------------------------------------------------------------------------
-
 /** `voice`, `instructions`, `speed`, and `format` are common request fields; other native body fields pass through. */
 export type OpenAISpeechOptions = {
   /** Defaults to `"sse"` in `stream` mode on models that support it; the merged value selects the response framing. */
@@ -23,10 +19,6 @@ export type OpenAISpeechOptions = {
 } & Record<string, unknown>
 
 export type Request = SpeechRequestFor<OpenAISpeechOptions>
-
-// ---------------------------------------------------------------------------
-// 3. Streaming event schema
-// ---------------------------------------------------------------------------
 
 const SpeechStreamEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("speech.audio.delta"), audio: Schema.Uint8ArrayFromBase64 }),
@@ -44,18 +36,10 @@ const SpeechStreamEvent = Schema.Union([
 
 const decodeEvent = route.decodeFrame(SpeechStreamEvent)
 
-// ---------------------------------------------------------------------------
-// 4. Parser state
-// ---------------------------------------------------------------------------
-
 interface State extends SpeechStream.Audio {
   readonly done: boolean
   readonly usage?: MediaUsage
 }
-
-// ---------------------------------------------------------------------------
-// 5. Request body construction
-// ---------------------------------------------------------------------------
 
 // `sse` is not supported for `tts-1` or `tts-1-hd`; those models stream the raw audio body instead.
 const supportsSse = (model: string) => !/^tts-1(-hd)?(-|$)/.test(model)
@@ -87,10 +71,6 @@ const fromRequest = Effect.fn("OpenAISpeech.fromRequest")(function* (request: Me
     ) ?? {},
   )
 })
-
-// ---------------------------------------------------------------------------
-// 6. Stream parsing
-// ---------------------------------------------------------------------------
 
 const isSse = (body: MediaProtocol.Body) => body.type === "json" && body.value.stream_format === "sse"
 
@@ -127,10 +107,6 @@ const finish = (state: State, context: MediaProtocol.ResponseContext<Request>) =
     usage: state.usage,
   })
 }
-
-// ---------------------------------------------------------------------------
-// 7. Protocol and route
-// ---------------------------------------------------------------------------
 
 export const protocol = MediaProtocol.stream<Request, SpeechEvent, string | Uint8Array, State>(route, {
   unsupported: ["language"],

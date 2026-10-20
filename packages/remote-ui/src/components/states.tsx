@@ -58,10 +58,7 @@ export function EmptyState(props: EmptyStateProps) {
   )
 }
 
-/**
- * A stated condition: an explanation, a policy refusal, an outage note. The
- * four tones are the four feedback roles and nothing else uses them.
- */
+/** A stated condition; the four tones are the feedback roles. */
 export function Note(props: {
   readonly tone: "info" | "success" | "warning" | "danger"
   readonly title?: string
@@ -96,11 +93,7 @@ export interface ConnectionState {
   readonly error?: string
 }
 
-/**
- * The connection's own state, in the repository's honesty convention: a dropped
- * socket is a connection state and is never rendered as work failing. A view
- * whose data is stale says so rather than presenting it as current.
- */
+/** A dropped socket is a connection state, never a failed task. */
 export function ConnectionStatusLine(props: { readonly state: ConnectionState; readonly onResync?: () => void }) {
   const theme = useTheme()
   const { state } = props

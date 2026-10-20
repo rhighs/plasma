@@ -19,10 +19,6 @@ export const TASKS_PATH = "/tasks"
 /** Output URLs are valid for 24–48 hours; the asset carries the conservative bound. */
 const OUTPUT_RETENTION = Duration.hours(24)
 
-// ---------------------------------------------------------------------------
-// 1. Public model input
-// ---------------------------------------------------------------------------
-
 /**
  * Provider-native options. Common fields lower to Runway's names: `aspectRatio` → `ratio` (Runway expects pixel
  * ratios such as `1280:720` for most models), `durationSeconds` → `duration`, `audio`, `negativePrompt`,
@@ -34,10 +30,6 @@ export type RunwayVideoOptions = {
 } & Record<string, unknown>
 
 export type Request = VideoRequestFor<RunwayVideoOptions>
-
-// ---------------------------------------------------------------------------
-// 2. Token and response schemas
-// ---------------------------------------------------------------------------
 
 export const Token = Schema.Struct({ taskID: Schema.String })
 export type Token = Schema.Schema.Type<typeof Token>
@@ -64,10 +56,6 @@ const STATUS = {
   FAILED: "failed",
   CANCELLED: "cancelled",
 } as const satisfies Record<string, Status>
-
-// ---------------------------------------------------------------------------
-// 5. Request body construction
-// ---------------------------------------------------------------------------
 
 // Runway accepts HTTPS URLs, `runway://` upload URIs, and data URIs, all as one string.
 const mediaUri = (asset: Media.Asset) =>
@@ -104,10 +92,6 @@ const fromRequest = Effect.fn("RunwayVideo.fromRequest")(function* (request: Req
     ) ?? {},
   )
 })
-
-// ---------------------------------------------------------------------------
-// 6. Response decoding
-// ---------------------------------------------------------------------------
 
 const decodeStart = route.decodeStarted(StartResponse, (value) => ({
   token: { taskID: value.id },
@@ -162,10 +146,6 @@ const decodeResult = Effect.fn("RunwayVideo.decodeResult")(function* (
     },
   })
 })
-
-// ---------------------------------------------------------------------------
-// 7. Protocol and route
-// ---------------------------------------------------------------------------
 
 const taskPath = (token: Token) => `${TASKS_PATH}/${token.taskID}`
 

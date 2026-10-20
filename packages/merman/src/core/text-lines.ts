@@ -3,7 +3,7 @@ export interface DiagramTextRun {
   italic: boolean
 }
 
-export interface DiagramTextLine {
+interface DiagramTextLine {
   text: string
   runs: DiagramTextRun[]
 }

@@ -87,8 +87,8 @@ function ServerSkillsPage({ cwd, header, onLocal }: { cwd: string; header?: Reac
     <div className="min-h-0 flex-1 overflow-y-auto px-8 py-8 text-content">
       {header}
       <p className="mb-4 text-[12px] text-content/60">
-        Installed on the connected Supercode server for this execution location. Manage server skills with the Supercode
-        CLI; this view cannot create, disable, or edit them.
+        Skills installed on the connected Supercode server. Manage them with the Supercode CLI; this view cannot create,
+        disable, or edit them.
       </p>
       <div className="mb-4 flex gap-3">
         <button type="button" onClick={() => setReload((n) => n + 1)} className="text-[12px] text-content/80 underline">
@@ -107,7 +107,7 @@ function ServerSkillsPage({ cwd, header, onLocal }: { cwd: string; header?: Reac
           Loading server skills…
         </p>
       ) : result.skills.length === 0 ? (
-        <p className="text-[12px] text-content/60">No skills installed at this server location.</p>
+        <p className="text-[12px] text-content/60">No skills installed on this server.</p>
       ) : (
         <ul className="divide-y divide-stroke rounded-lg border border-stroke">
           {result.skills.map((skill) => (
@@ -502,11 +502,9 @@ function LocalSkillsPage({ cwd, header }: { cwd: string; header?: ReactNode }): 
             )}
 
             <p className="pt-3 text-[12px] text-content/40">
-              Hidden skills stay on disk and are excluded from the desktop's local file-skill catalog. Provider-managed
-              skills and native commands are unaffected. Skills live in{" "}
-              <span className="font-sans">.agents/skills</span> for this project and{" "}
-              <span className="font-sans">~/.agents/skills</span> for you personally; harness folders are also picked
-              up.
+              Hidden skills stay on disk and are left out of the local list. Native commands are unaffected. Skills live
+              in <span className="font-sans">.agents/skills</span> for this project and{" "}
+              <span className="font-sans">~/.agents/skills</span> for you; harness folders are also read.
             </p>
           </div>
         </div>

@@ -139,17 +139,15 @@ export function sanitizePrTitle(raw: string): string {
 }
 
 export function sanitizeBranchFragment(raw: string): string {
-  const normalized = raw
+  return raw
     .trim()
     .toLowerCase()
     .replace(/['"`]/g, "")
     .replace(/^[./\s_-]+|[./\s_-]+$/g, "")
-  const fragment = normalized
     .replace(/[^a-z0-9/_-]+/g, "-")
     .replace(/\/+/g, "/")
     .replace(/-+/g, "-")
     .replace(/^[./_-]+|[./_-]+$/g, "")
     .slice(0, 64)
     .replace(/[./_-]+$/g, "")
-  return fragment
 }

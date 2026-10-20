@@ -3,7 +3,7 @@ import type { Element, ElementContent, Root } from "hast"
 /*
  * Markdown reads a single newline inside a block as a soft break, which HTML
  * collapses into a space, so consecutive lines run together into one line of
- * prose (#591). Notes and documents are written with hard-wrapped lines, where
+ * prose. Notes and documents are written with hard-wrapped lines, where
  * one newline is a line break in its own right, so the preview turns each one
  * into a `<br>` the way Obsidian's "Strict line breaks" setting does.
  */

@@ -3,11 +3,7 @@ import { Paths } from "@supercode/remote-ui"
 import { SessionScreen } from "@supercode/remote-ui/screens"
 import { first, useBack } from "../../../../../../navigation.js"
 
-/**
- * A session, at the URL both clients agree on:
- * `machine/:machineID/session/:sessionID`. A notification tap, a pasted link
- * and a browser refresh all arrive here.
- */
+/** Session route `machine/:machineID/session/:sessionID`. Notification taps, pasted links and refreshes all land here. */
 export default function SessionRoute() {
   const router = useRouter()
   const back = useBack("/")

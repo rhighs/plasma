@@ -159,7 +159,7 @@ describe("model picker", () => {
     const trigger = container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!
     expect(trigger.textContent).toBe("Omega")
     act(() => trigger.click())
-    expect(container.textContent).toContain("provider credentials are not verified")
+    expect(container.textContent).toContain("Models from the server")
     act(() => setSupercodeCatalogError("Catalog refresh failed"))
     expect(container.querySelector('[role="alert"]')?.textContent).toBe("Catalog refresh failed")
     expect(trigger.textContent).toBe("Omega")
@@ -192,7 +192,7 @@ describe("model picker", () => {
     ])
     expect(resolveModel("supercode", "supercode:other/deleted")).toMatchObject({
       id: "supercode:other/deleted",
-      name: "Unavailable · other/deleted",
+      name: "Unavailable: other/deleted",
     })
   })
   it("shows the model name and effort in the combined picker", () => {

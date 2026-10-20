@@ -18,9 +18,9 @@ import {
   type LanguageModelProviderOptions,
   type ToolEntryInput,
 } from "./schema/index.js"
-import { make as makeTool, toDefinitions, type ToolSchema } from "./tool.js"
+import { Tool, toDefinitions, type ToolSchema } from "./tool.js"
 
-/** Input accepted by `LLM.request`, normalized into the canonical `LLMRequest` class. */
+/** Input accepted by `LLM.request`, normalized into an `LLMRequest`. */
 export type RequestInput<SelectedLanguageModel extends LanguageModel = LanguageModel> = Omit<
   ConstructorParameters<typeof LLMRequest>[0],
   "model" | "system" | "messages" | "tools" | "toolChoice" | "generation" | "http" | "providerOptions"
@@ -122,7 +122,7 @@ export interface GenerateObjectDynamicOptions<SelectedLanguageModel extends Lang
 
 const runGenerateObject = Effect.fn("LLM.generateObject")(function* (
   options: GenerateObjectBase,
-  tool: ReturnType<typeof makeTool>,
+  tool: ReturnType<typeof Tool.make>,
 ) {
   const baseRequest = request(options)
   const generateRequest = LLMRequest.update(baseRequest, {
@@ -153,18 +153,7 @@ const runGenerateObject = Effect.fn("LLM.generateObject")(function* (
   return new GenerateObjectResponse(object, response)
 })
 
-/**
- * Run a model and decode its output against `schema`. Works on every protocol
- * because it forces a synthetic tool call internally — provider-native JSON
- * modes are intentionally avoided so behaviour is uniform.
- *
- * Two input modes:
- *
- * 1. `schema: EffectSchema<T>` — `.object` is decoded and typed as `T`.
- *    Decode failures surface as `AIError`.
- * 2. `jsonSchema: JsonSchema.JsonSchema` — `.object` is `unknown`. Use when
- *    the schema is only available at runtime (MCP, plugin manifests). Caller validates.
- */
+/** Decode model output through a forced tool call. `schema` gives a typed `.object`; `jsonSchema` gives `unknown` for the caller to validate. */
 export function generateObject<const SelectedLanguageModel extends LanguageModel, S extends ToolSchema<unknown>>(
   options: GenerateObjectOptions<S, SelectedLanguageModel>,
 ): Effect.Effect<GenerateObjectResponse<Schema.Schema.Type<S>>, AIError, Service>
@@ -176,7 +165,7 @@ export function generateObject(options: GenerateObjectOptions<ToolSchema<unknown
     const { schema, ...rest } = options
     return runGenerateObject(
       rest,
-      makeTool({
+      Tool.make({
         description: GENERATE_OBJECT_TOOL_DESCRIPTION,
         parameters: schema,
         success: Schema.Unknown as ToolSchema<unknown>,
@@ -187,7 +176,7 @@ export function generateObject(options: GenerateObjectOptions<ToolSchema<unknown
   const { jsonSchema, ...rest } = options
   return runGenerateObject(
     rest,
-    makeTool({
+    Tool.make({
       description: GENERATE_OBJECT_TOOL_DESCRIPTION,
       jsonSchema,
       execute: () => Effect.void,

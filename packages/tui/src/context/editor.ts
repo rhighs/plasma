@@ -94,8 +94,8 @@ const decodeEditorServerInfo = Schema.decodeUnknownOption(EditorServerInfoSchema
 
 type JsonRpcMessage = Schema.Schema.Type<typeof JsonRpcMessageSchema>
 export type EditorSelection = Schema.Schema.Type<typeof EditorSelectionSchema>
-export type EditorMention = Schema.Schema.Type<typeof EditorMentionSchema>
-export type EditorLabelState = "pending" | "sent" | "none"
+type EditorMention = Schema.Schema.Type<typeof EditorMentionSchema>
+type EditorLabelState = "pending" | "sent" | "none"
 type EditorServerInfo = Schema.Schema.Type<typeof EditorServerInfoSchema>
 
 type EditorConnection = {
@@ -104,7 +104,7 @@ type EditorConnection = {
   source: string
 }
 
-export type EditorIntegration = Readonly<{
+type EditorIntegration = Readonly<{
   connection?(directory: string): EditorConnection | undefined
   selection?(directory: string): Promise<unknown>
 }>

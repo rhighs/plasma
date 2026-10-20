@@ -9,16 +9,8 @@ import {
 import { createJavaScriptRegexEngine } from "shiki/engine/javascript"
 
 /**
- * `@streamdown/code` keeps every token result in a module-level Map that is
- * never evicted. Streamdown highlights a fence again on every streamed update,
- * so each partial version of every code block an agent wrote stayed in memory
- * for the life of the window. Its key (length plus the first and last 100
- * characters) also let different blocks share a result. This keeps the same
- * `CodeHighlighterPlugin` shape with a bounded LRU and an exact key, and loads
- * languages into one highlighter per theme pair instead of one per language.
- *
- * Mounted blocks hold their tokens in component state, so eviction only means
- * a remounted block briefly shows plain text while it is highlighted again.
+ * Bounded LRU with exact keys. `@streamdown/code` keeps every streamed partial
+ * fence in a module-level Map that is never evicted.
  */
 const DEFAULT_THEMES: [ThemeInput, ThemeInput] = ["github-light", "github-dark"]
 const MAX_ENTRIES = 100

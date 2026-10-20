@@ -62,10 +62,7 @@ export interface Handshake {
   readonly headers: Record<string, string>
 }
 
-/**
- * Per-exchange taps. `handshake` runs before the connection is selected; `send` sees each outbound
- * frame after the driver builds it; `receive` sees each inbound frame before the driver observes it.
- */
+/** Per-exchange taps on the handshake and on each outbound and inbound frame. */
 export interface Interceptor {
   readonly handshake?: (connect: Handshake) => Effect.Effect<Handshake>
   readonly send?: (frame: string) => Effect.Effect<string>

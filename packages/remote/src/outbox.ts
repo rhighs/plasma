@@ -5,56 +5,13 @@ import { Database } from "bun:sqlite"
 import { Effect, Schema } from "effect"
 
 /**
- * Events the connector produced while the control plane was unreachable.
+ * Events the connector produced while the control plane was unreachable. This is a
+ * live-continuity buffer, not a store of record: a client that comes back refetches
+ * the durable transcript itself.
  *
- * The link drops for ordinary reasons — a redeploy, a laptop that lost the
- * network, a rollback — and the local server's event stream is volatile: a
- * consumer that is not there when an event is published never sees it. Holding
- * the frames locally is what turns that into a pause rather than a hole in the
- * transcript a remote client is watching.
- *
- * This is a live-continuity buffer, not a store of record. The durable
- * transcript is the machine's message projection, and a client that comes back
- * refetches it from its own anchor (plan D4). So the buffer is sized for the
- * outage it can actually cover, and both bounds are numbers rather than an
- * adjective:
- *
- * - `maxFrames` = 4096, the bound the server already puts on one subscriber's
- *   event queue (`EventFeed.SubscriberCapacity`). Reusing it means the outbox
- *   holds the same window a live subscriber was allowed to accumulate, and it
- *   is what bounds the file: at most 4096 frames are ever on disk.
- * - `maxAgeMillis` = 15 minutes, chosen against the outages this has to cover.
- *   A Coolify redeploy is a minute or two, the link's reconnect backoff tops
- *   out at 30 seconds and the control plane's heartbeat timeout is 15 seconds,
- *   so a quarter hour covers a redeploy plus backoff plus a person noticing.
- *   Past that, replaying stale live frames is worse than the explicit resync
- *   the marker already asks for, so frames expire even when the count bound
- *   would have had room for them.
- *
- * Either bound can evict a frame, and an eviction has consequences: the frames
- * after the hole are only meaningful to a client that refetches first. So a
- * drop is never silent. Three fates, made explicit rather than implied:
- *
- * - `held`     in the file, waiting for the link
- * - `dropped`  evicted by retention; never delivered
- * - `owed` → `reported`  the record of a drop, until the marker has been sent
- *
- * A drop is `owed` the moment it happens and stays `owed` until the connector
- * has actually put `resync_required` on the wire — reason `queue_overflow` —
- * and called `resyncReported`. A crash between those repeats the marker —
- * harmless, a client may resync twice — while clearing it early would lose it,
- * which is not. There is no fourth fate: a drop nobody reports is the silent
- * gap this file exists to prevent.
- *
- * The buffer is a file, not memory, so it survives a connector restart. A
- * restart during an outage is not a reason to forget the outage — crashing or
- * being restarted is one of the ordinary ways a link goes away — and clearing
- * on boot would turn every restart into exactly that unreported gap. Retention
- * is applied when the file opens, so surviving a restart cannot resurrect
- * frames the bounds have already expired.
- *
- * Rows carry no machine id: one connector has one identity, and the path it
- * opens is the unit that must be given the pairing's lifetime.
+ * Both bounds evict frames. A drop is never silent: it is `owed` from the moment it
+ * happens until `resync_required` has gone out. The buffer is a file, so a restart
+ * keeps an outage's owed marker, and retention runs when the file opens.
  */
 export const maxFrames = 4_096
 export const maxAgeMillis = 15 * 60_000
@@ -113,20 +70,14 @@ export function make(path: string): Effect.Effect<Interface> {
       )
     `)
     db.run("CREATE INDEX IF NOT EXISTS outbox_created_idx ON outbox (created_at)")
-    // One row, present only while something is owed. Inserting it is the
-    // "owed" transition and deleting it is the "reported" one; no row is the
-    // normal quiet state, so the table never needs a count nobody reads.
+    // One row, present only while a drop is owed.
     db.run(`
       CREATE TABLE IF NOT EXISTS outbox_resync (
         id integer PRIMARY KEY CHECK (id = 1)
       )
     `)
 
-    // The age cutoff is inclusive: a frame exactly maxAgeMillis old is out,
-    // so the bound reads the same at every touch — inside the window stays, at
-    // the edge goes. The count deletion keeps the newest maxFrames rows, and
-    // its offset subquery returns null (deleting nothing) while the buffer is
-    // inside the bound.
+    // The age cutoff is inclusive: a frame exactly maxAgeMillis old is out.
     const trim = () => {
       const aged = db.run("DELETE FROM outbox WHERE created_at <= ?", [Date.now() - maxAgeMillis])
       const excess = db.run(
@@ -137,9 +88,6 @@ export function make(path: string): Effect.Effect<Interface> {
       return aged.changes + excess.changes
     }
 
-    // One marker covers every hole the client has not been told about yet, so
-    // recording a drop that is already recorded is a no-op rather than a
-    // second marker.
     const record = () => db.run("INSERT INTO outbox_resync (id) VALUES (1) ON CONFLICT (id) DO NOTHING")
 
     const trimAndRecord = () => {
@@ -147,8 +95,6 @@ export function make(path: string): Effect.Effect<Interface> {
       if (dropped > 0) record()
     }
 
-    // Opening the file applies retention, so a restart or a file untouched for
-    // a day cannot replay frames the bounds have already expired.
     trimAndRecord()
 
     const owed = () =>

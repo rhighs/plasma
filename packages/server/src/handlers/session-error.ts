@@ -28,10 +28,7 @@ export function failedMessageDecode(error: Session.MessageDecodeError) {
   )
 }
 
-/**
- * Snapshot repositories are host state clients cannot repair, so surface only a log reference. A snapshot
- * pruned by retention is an expected outcome whose message tells the user what happened.
- */
+// Unavailable snapshots keep their own message; other failures log and return a reference.
 export function failedSnapshot(operation: string, sessionID: Session.ID) {
   return (error: Snapshot.Error) => {
     if (error.unavailable) return Effect.fail(new UnknownError({ message: error.message }))

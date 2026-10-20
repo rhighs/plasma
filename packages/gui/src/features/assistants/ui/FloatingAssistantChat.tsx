@@ -35,11 +35,7 @@ const EMPTY: FloatingAssistantView = {
 const BUTTON =
   "grid size-7 shrink-0 place-items-center rounded-md text-content/45 hover:bg-content/8 hover:text-content disabled:opacity-30"
 const SURFACE = "sidebar-glass flex h-full min-h-0 overflow-hidden rounded-2xl font-sans text-content"
-/**
- * Inset from the window by its gap, so its corners follow the window's. Under
- * native glass both surfaces are clear, so the card's spread shadow shades
- * everything around it instead: the rail and the gaps, never the chat.
- */
+/** Native glass leaves both surfaces clear, so the card's spread shadow shades the rail and gaps, never the chat. */
 const CARD =
   "body-glass relative my-1.5 mr-1.5 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[10px] shadow-[0_0_0_100vmax_rgb(0_0_0/0.28)] [html.theme-light_&]:shadow-[0_0_0_100vmax_rgb(0_0_0/0.05)]"
 

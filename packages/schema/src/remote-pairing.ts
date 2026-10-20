@@ -3,7 +3,7 @@ export * as RemotePairing from "./remote-pairing.js"
 import { Schema } from "effect"
 import { ascending } from "./identifier.js"
 import { DateTimeUtcFromMillis, NonNegativeInt, optional, statics } from "./schema.js"
-import { Algorithm, ID as MachineID, Name as MachineName } from "./remote-machine.js"
+import { RemoteMachine } from "./remote-machine.js"
 
 export const RequestID = Schema.String.check(Schema.isStartsWith("pair_")).pipe(
   Schema.brand("RemotePairing.RequestID"),
@@ -25,7 +25,7 @@ export const userCodeAlphabet = alphabet
 
 /**
  * Accepts what a human types (lowercase, missing or extra separators, stray
- * whitespace) and returns the canonical `XXXX-XXXX` form. The alphabet omits
+ * whitespace) and returns the `XXXX-XXXX` form. The alphabet omits
  * 0/O and 1/I/L entirely, so ambiguous characters are never silently rewritten
  * — they fail validation instead.
  */
@@ -42,8 +42,8 @@ export type Status = typeof Status.Type
 
 export const StartInput = Schema.Struct({
   public_key: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096)),
-  algorithm: Algorithm,
-  machine_name: MachineName,
+  algorithm: RemoteMachine.Algorithm,
+  machine_name: RemoteMachine.Name,
   hostname: optional(Schema.String.check(Schema.isMaxLength(255))),
   os: optional(Schema.String.check(Schema.isMaxLength(60))),
   arch: optional(Schema.String.check(Schema.isMaxLength(60))),
@@ -73,7 +73,7 @@ export interface PollInput extends Schema.Schema.Type<typeof PollInput> {}
 export interface Preview extends Schema.Schema.Type<typeof Preview> {}
 export const Preview = Schema.Struct({
   user_code: UserCode,
-  machine_name: MachineName,
+  machine_name: RemoteMachine.Name,
   hostname: optional(Schema.String),
   os: optional(Schema.String),
   arch: optional(Schema.String),
@@ -91,8 +91,8 @@ export interface ApproveInput extends Schema.Schema.Type<typeof ApproveInput> {}
 /** Enrollment material handed to the machine once, on the first poll after approval. */
 export interface Enrollment extends Schema.Schema.Type<typeof Enrollment> {}
 export const Enrollment = Schema.Struct({
-  machine_id: MachineID,
-  name: MachineName,
+  machine_id: RemoteMachine.ID,
+  name: RemoteMachine.Name,
   server_public_key: Schema.String,
   generation: NonNegativeInt,
 }).annotate({ identifier: "RemotePairing.Enrollment" })

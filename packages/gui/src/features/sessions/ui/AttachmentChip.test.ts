@@ -3,7 +3,7 @@ import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Attachment, GeneratedImageMeta } from "../model/session"
-import * as fs from "../../../platform/tauri/fs"
+import { readBinaryFile } from "../../../platform/tauri/fs"
 import { GeneratedImage } from "./GeneratedImage"
 
 vi.mock("../../../platform/tauri/fs", () => ({
@@ -31,7 +31,7 @@ beforeEach(() => {
   container = document.createElement("div")
   document.body.append(container)
   root = createRoot(container)
-  vi.mocked(fs.readBinaryFile).mockReset()
+  vi.mocked(readBinaryFile).mockReset()
 })
 
 afterEach(() => {
@@ -72,7 +72,7 @@ describe("AttachmentChip image preview", () => {
       size: 8,
       alt: "A clean product photo",
     }
-    vi.mocked(fs.readBinaryFile).mockResolvedValue(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+    vi.mocked(readBinaryFile).mockResolvedValue(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
     vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:generated-image")
     vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined)
 

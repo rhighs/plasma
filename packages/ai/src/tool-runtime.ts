@@ -1,25 +1,17 @@
 import { Effect } from "effect"
-import {
-  LLMEvent,
-  type ToolCallPart,
-  ToolFailure,
-  ToolOutput,
-  ToolResultValue,
-  type ToolOutput as ToolOutputType,
-  type ToolResultValue as ToolResultValueType,
-} from "./schema/index.js"
+import { LLMEvent, type ToolCallPart, ToolFailure, ToolOutput, ToolResultValue } from "./schema/index.js"
 import { type AnyTool, type Tools } from "./tool.js"
 
 export interface ToolSettlement {
-  readonly result: ToolResultValueType
-  readonly output?: ToolOutputType
+  readonly result: ToolResultValue
+  readonly output?: ToolOutput
 }
 
 export interface DispatchResult extends ToolSettlement {
   readonly events: ReadonlyArray<LLMEvent>
 }
 
-/** Execute one canonical tool call without owning provider IO or continuation. */
+/** Execute one tool call without owning provider IO or continuation. */
 export const dispatch = (tools: Tools, call: ToolCallPart): Effect.Effect<DispatchResult> => {
   const name = call.namespace === undefined ? call.name : `${call.namespace}.${call.name}`
   const tool = tools[name]
@@ -71,7 +63,7 @@ const decodeAndExecute = (tool: AnyTool, call: ToolCallPart): Effect.Effect<Tool
     ),
   )
 
-const result = (call: ToolCallPart, value: ToolResultValueType | ToolSettlement, error?: unknown): DispatchResult => {
+const result = (call: ToolCallPart, value: ToolResultValue | ToolSettlement, error?: unknown): DispatchResult => {
   const settlement = ToolResultValue.is(value) ? { result: value } : value
   return {
     result: settlement.result,

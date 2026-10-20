@@ -1,5 +1,5 @@
 import { Plus } from "../../../shared/ui/icons"
-import { useEffect, useRef, useState, type FormEvent, type ReactNode, type MouseEvent as ReactMouseEvent } from "react"
+import { useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react"
 import { isLocalProject } from "../../projects/model/recents"
 import { isValidSkillName, slugSkillName, type Skill } from "../model/skills"
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll"
@@ -122,7 +122,7 @@ function SkillList({
     activeRef.current?.scrollIntoView({ block: "nearest" })
   }, [active])
 
-  const onListMouseMove = (e: ReactMouseEvent<HTMLDivElement>) => {
+  const onListMouseMove = (e: MouseEvent<HTMLDivElement>) => {
     if (e.clientX === pointer.current.x && e.clientY === pointer.current.y) {
       return
     }

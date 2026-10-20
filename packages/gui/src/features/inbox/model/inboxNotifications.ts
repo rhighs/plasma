@@ -12,7 +12,7 @@ export function inboxNotificationSubject(
   }
 }
 
-export type InboxObservation = {
+type InboxObservation = {
   changed: InboxItem[]
   appeared: InboxItem[]
 }

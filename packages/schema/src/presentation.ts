@@ -8,10 +8,9 @@ export const VERSION = 1
 
 export const MAX_FILES = 50
 
-export const ActionID = Schema.Literals(["open_diff"])
-export type ActionID = typeof ActionID.Type
+const ActionID = Schema.Literals(["open_diff"])
 
-export const ClientKey = Schema.String.check(
+const ClientKey = Schema.String.check(
   Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i),
 )
 

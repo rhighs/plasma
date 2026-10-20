@@ -257,7 +257,7 @@ describe("ConversationsPage", () => {
     await type(composer(), "important")
     await submit()
     await until(() => host.querySelector('[data-intent="unknown"]') !== null)
-    expect(text()).toContain("may or may not have been delivered")
+    expect(text()).toContain("Not confirmed.")
     expect(JSON.parse(store.raw()!)[0]).toMatchObject({ text: "important", state: "unknown" })
     expect(server.posts.filter((p) => p.text === "important")).toHaveLength(1)
 

@@ -1,12 +1,4 @@
-/**
- * Original 8×8 vector mascots used in place of a project's color dot.
- * '#' paints the project color, '.' stays transparent so the surface shows
- * through; eyes and gaps are holes.
- *
- * Each mascot has two frames: `rest`, and `talk` swapped in on a loop while the
- * project has a turn in flight. Names stored before the roster was redrawn
- * resolve through `findMascot`.
- */
+/** 8×8 mascots shown in place of a project's color dot; `#` takes the project color, `.` is transparent. */
 const GRID = 8
 
 type MascotRows = readonly string[]
@@ -94,9 +86,7 @@ export function findMascot(name: string | null | undefined): ProjectMascot | und
   return PROJECT_MASCOTS.find((mascot) => mascot.name === id)
 }
 
-/** Stable per-project pick — a different mix than the color hash so a project's
- *  mascot and color vary independently. An explicit `name` wins; an unknown one
- *  falls back to the hash. */
+/** Stable per-project pick; uses a different hash mix than the color so mascot and color vary independently. */
 export function projectMascot(project: string, name?: string | null): ProjectMascot {
   const chosen = findMascot(name)
   if (chosen) return chosen

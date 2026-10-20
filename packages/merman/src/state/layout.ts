@@ -49,7 +49,7 @@ export interface StateDiagramNoteBounds extends StateDiagramBoxBounds {
   connector?: StateDiagramNoteConnector
 }
 
-export interface StateDiagramLayoutOptions {
+interface StateDiagramLayoutOptions {
   minStateGap: number
   searchBudget?: StateSearchBudget
 }

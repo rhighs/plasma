@@ -39,7 +39,7 @@ export interface Target {
 
 export type Invocation = Pick<Tool.Context, "sessionID" | "agent" | "messageID" | "id">
 
-export interface ReadOptions {
+interface ReadOptions {
   /** A target already authorized by this invocation, used for filename recovery. */
   readonly siblingOf: Target
 }

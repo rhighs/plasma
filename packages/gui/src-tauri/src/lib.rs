@@ -56,8 +56,7 @@ mod windows;
 mod worktree_lifecycle;
 mod worktrees;
 
-// Phase 1 seam: spawn / kill harness children per Supercode thread.
-// Adapters own the protocol; this host only supervises processes.
+// This host only supervises harness processes; adapters own the protocol.
 
 /// Project directory for new sessions — prefer cwd, else home.
 #[tauri::command]

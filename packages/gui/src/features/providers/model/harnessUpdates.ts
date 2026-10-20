@@ -14,7 +14,7 @@ export type HarnessUpdate = {
   latest: string
 }
 
-export type HarnessUpdateDeps = {
+type HarnessUpdateDeps = {
   /** Installed harnesses the user has not hidden. */
   harnesses: HarnessId[]
   installedVersion: (harness: HarnessId) => Promise<string | undefined>
@@ -50,12 +50,7 @@ export function fetchLatestHarnessVersion(harness: HarnessId): Promise<string> {
   return invoke<string>("harness_latest_version", { provider: harness })
 }
 
-/**
- * A failed lookup, offline or otherwise, drops that harness silently: this
- * runs unprompted at launch and must never surface an error of its own.
- * Nothing is remembered between launches: a harness still behind is offered
- * again, at whatever release is newest by then.
- */
+/** A failed lookup drops that harness silently; nothing is remembered between launches. */
 export async function findHarnessUpdates({
   harnesses,
   installedVersion,

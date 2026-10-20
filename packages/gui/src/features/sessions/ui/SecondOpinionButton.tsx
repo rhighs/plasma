@@ -6,14 +6,7 @@ import {
   Replace,
   type IconComponent,
 } from "../../../shared/ui/icons"
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type KeyboardEvent as ReactKeyboardEvent,
-} from "react"
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react"
 import {
   getHarnessAvailabilitySnapshot,
   hasProbedHarnessAvailability,
@@ -52,12 +45,7 @@ type Props = {
   description?: string
   menuLabel?: string
   includeCurrent?: boolean
-  /**
-   * Hide `fromModel` from `from`'s own model list instead of offering it
-   * back as a target. Only the plain "Second opinion" button sets this —
-   * `BuildTargetButton` still needs to reselect the same model to change
-   * its effort, so it leaves this off.
-   */
+  /** Hide `fromModel` from `from`'s list. Only the plain button sets this; BuildTargetButton must reselect it to change effort. */
   excludeFromModel?: boolean
   disabled?: boolean
   triggerClassName?: string
@@ -239,12 +227,8 @@ export function SecondOpinionButton({
     if (restoreFocus) button.current?.focus()
   }
 
-  // With the current model hidden, a target harness only counts as usable
-  // if it still has a model left to offer once that exclusion is applied.
-  // A harness whose catalog has not loaded yet (e.g. Codex, which has no
-  // built-in fallback list) cannot be confirmed empty, so it gets the
-  // benefit of the doubt rather than disabling the button before the menu
-  // can even open to trigger `refreshHarnessCatalogs`.
+  // A harness with no loaded catalog (Codex has no fallback list) cannot be confirmed empty,
+  // so it stays selectable and the menu can open to load it.
   const hasSelectableModel =
     !excludeFromModel || !fromModel
       ? true
@@ -295,7 +279,7 @@ export function SecondOpinionButton({
     setEffortActive((index) => (index + dir + activeEffort.options.length) % activeEffort.options.length)
   }
 
-  const onMenuKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+  const onMenuKey = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "ArrowDown") {
       event.preventDefault()
       if (menuLevel === "effort") moveEffort(1)

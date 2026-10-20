@@ -2,12 +2,7 @@ import { Tabs } from "expo-router"
 import { Theme } from "@supercode/remote-ui"
 
 /**
- * The phone's shell: five bottom tabs in the reference mould — Home, Activity,
- * New session in the centre, Search, Settings.
- *
- * The routes that are not tabs (pairing, and the session and diff screens under
- * `machine/`) are hidden from the bar with `href: null` so the tab set stays
- * five items while every route remains reachable and deep-linkable.
+ * Five bottom tabs. Non-tab routes are hidden with `href: null` and stay reachable by deep link.
  */
 export default function ShellTabsLayout() {
   const theme = Theme.useTheme()

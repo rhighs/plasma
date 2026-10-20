@@ -6,6 +6,7 @@ import {
 import {
   actSupercodeMcp,
   addSupercodeMcp,
+  authSupercodeMcp,
   listSupercodeMcp,
   parseSupercodeMcpConfig,
   type SupercodeMcpServer,
@@ -73,6 +74,25 @@ export function useSupercodeMcp(directory: string, enabled = true) {
     [directory, mutate],
   )
 
+  const auth = useCallback(
+    async (name: string, integrationID: string) => {
+      setBusy(name)
+      setActionError("")
+      try {
+        await authSupercodeMcp(directory, integrationID)
+        await refresh()
+        return true
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : `Could not sign in to ${name}.`)
+        await refresh()
+        return false
+      } finally {
+        setBusy("")
+      }
+    },
+    [directory, refresh],
+  )
+
   const add = useCallback(
     async (name: string, text: string) => {
       try {
@@ -100,6 +120,7 @@ export function useSupercodeMcp(directory: string, enabled = true) {
     busy,
     actionError,
     act,
+    auth,
     add,
   }
 }

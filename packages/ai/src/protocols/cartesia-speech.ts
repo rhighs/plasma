@@ -16,10 +16,6 @@ export const SSE_PATH = "/tts/sse"
 const DEFAULT_SAMPLE_RATE = 44100
 const DEFAULT_BIT_RATE = 128000
 
-// ---------------------------------------------------------------------------
-// 1. Public model input
-// ---------------------------------------------------------------------------
-
 export type CartesiaEncoding = SpeechStream.PcmEncoding
 
 export type CartesiaSpeechOptions = {
@@ -34,10 +30,6 @@ export type CartesiaSpeechOptions = {
 } & Record<string, unknown>
 
 export type Request = SpeechRequestFor<CartesiaSpeechOptions>
-
-// ---------------------------------------------------------------------------
-// 3. Streaming event schema
-// ---------------------------------------------------------------------------
 
 /** `phoneme_timestamps` and future record types are ignored. */
 const SseEvent = Schema.Struct({
@@ -58,17 +50,9 @@ const SseEvent = Schema.Struct({
 
 const decodeEvent = route.decodeFrame(SseEvent)
 
-// ---------------------------------------------------------------------------
-// 4. Parser state
-// ---------------------------------------------------------------------------
-
 interface State extends SpeechStream.Audio {
   readonly done: boolean
 }
-
-// ---------------------------------------------------------------------------
-// 5. Request body construction
-// ---------------------------------------------------------------------------
 
 /** Timestamps exist only on the SSE endpoint, so a `generate` that asks for them collects an SSE stream. */
 const usesSse = (request: MediaProtocol.Addressed<Request>) => request.mode === "stream" || request.timestamps === true
@@ -117,10 +101,6 @@ const fromRequest = Effect.fn("CartesiaSpeech.fromRequest")(function* (request: 
   )
 })
 
-// ---------------------------------------------------------------------------
-// 6. Stream parsing
-// ---------------------------------------------------------------------------
-
 const onEvent = Effect.fn("CartesiaSpeech.onEvent")(function* (state: State, frame: string) {
   const event = yield* decodeEvent(frame)
   if (event.type === "chunk" && event.data !== undefined) return SpeechStream.delta(state, event.data)
@@ -154,10 +134,6 @@ const finish = Effect.fn("CartesiaSpeech.finish")(function* (
       : SpeechStream.container(format.container, format.sample_rate),
   )
 })
-
-// ---------------------------------------------------------------------------
-// 7. Protocol and route
-// ---------------------------------------------------------------------------
 
 export const protocol = MediaProtocol.stream<Request, SpeechEvent, string | Uint8Array, State>(route, {
   unsupported: ["instructions"],

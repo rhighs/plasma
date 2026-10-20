@@ -216,15 +216,7 @@ export function findModel(id: string): AgentModel | undefined {
 /** The bundled list never changes, so index it once for `lookupModel`. */
 const bundledById = new Map(MODELS.map((model) => [model.id, model]))
 
-/**
- * Catalog entry for a saved model id, live list first and bundled list second.
- *
- * A live overlay replaces the bundled list rather than adding to it, so a
- * model the CLI stops advertising misses `findModel` entirely. Falling back to
- * the bundle keeps the full native id (`claude:opus-5-5` → `claude-opus-5-5`)
- * instead of re-deriving one from the key, which strips the provider prefix
- * and hands the CLI an id it rejects.
- */
+/** Live catalog first, bundled list second. The bundled entry keeps the full native id that re-deriving from the key would lose. */
 function lookupModel(id: string): AgentModel | undefined {
   return findModel(id) ?? bundledById.get(id)
 }
@@ -245,7 +237,7 @@ export function resolveModel(harness: HarnessId, id?: string): AgentModel {
       return {
         id,
         harness,
-        name: `Unavailable · ${id.replace(/^supercode:/, "")}`,
+        name: `Unavailable: ${id.replace(/^supercode:/, "")}`,
         nativeId: "",
       }
     const slug = nativeIdFrom(id)

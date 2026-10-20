@@ -32,9 +32,6 @@ const ADAPTER = "bedrock-converse"
 
 export type { Credentials as BedrockCredentials } from "./utils/bedrock-auth.js"
 
-// =============================================================================
-// Request Body Schema
-// =============================================================================
 const BedrockTextBlock = Schema.Struct({
   text: Schema.String,
 })
@@ -215,9 +212,6 @@ const BedrockEvent = Schema.Struct({
 })
 type BedrockEvent = Schema.Schema.Type<typeof BedrockEvent>
 
-// =============================================================================
-// Request Lowering
-// =============================================================================
 const lowerToolSpec = (tool: ToolDefinition): BedrockToolSpec => ({
   toolSpec: {
     name: tool.name,
@@ -512,9 +506,6 @@ const fromRequest = Effect.fn("BedrockConverse.fromRequest")(function* (request:
   }
 })
 
-// =============================================================================
-// Stream Parsing
-// =============================================================================
 const mapFinishReason = (reason: string): FinishReason => {
   if (reason === "end_turn" || reason === "stop_sequence") return "stop"
   if (reason === "max_tokens" || reason === "model_context_window_exceeded") return "length"
@@ -774,13 +765,7 @@ const onHalt = (state: ParserState): ReadonlyArray<LLMEvent> => {
   return events
 }
 
-// =============================================================================
-// Protocol And Bedrock Route
-// =============================================================================
-/**
- * The Bedrock Converse protocol — request body construction, body schema, and
- * the streaming-event state machine.
- */
+/** Bedrock Converse wire protocol. */
 export const protocol = Protocol.make({
   id: ADAPTER,
   body: {
@@ -818,7 +803,5 @@ export const route = Route.make({
   auth: BedrockAuth.auth,
   framing,
 })
-
-export const sigV4Auth = BedrockAuth.sigV4
 
 export * as BedrockConverse from "./bedrock-converse.js"

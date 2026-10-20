@@ -153,10 +153,10 @@ test("explicit focus navigates the running child without consuming prompt letter
   setup.mockInput.pressKey("x", { ctrl: true })
   setup.mockInput.pressKey("o")
   setup.mockInput.pressEnter()
-  await setup.waitForFrame((frame) => frame.includes("Child session · esc parent"))
+  await setup.waitForFrame((frame) => frame.includes("Child session: esc to parent"))
   setup.mockInput.pressEscape()
   // The parent prompt returns: the child footer hint goes and the caret is back.
-  await setup.waitForFrame((frame) => !frame.includes("Child session · esc parent") && /^(?:\s*│)?\s*› /m.test(frame))
+  await setup.waitForFrame((frame) => !frame.includes("Child session: esc to parent") && /^(?:\s*│)?\s*› /m.test(frame))
   setup.mockInput.pressKey("c", { ctrl: true })
   await setup.waitForFrame((frame) => !frame.includes("draft"))
   expect(view.interrupts).toEqual([])
@@ -246,7 +246,7 @@ test("Ctrl+C interrupts a running session even while slash completion is visible
 test("Ctrl+C in a running subagent view interrupts that subagent; Escape still navigates back", async () => {
   await using view = await renderSession(child.id, [child.id])
   const setup = view.setup
-  await setup.waitForFrame((frame) => frame.includes("Child session · esc parent · ctrl+c interrupt"), {
+  await setup.waitForFrame((frame) => frame.includes("Child session: esc to parent, ctrl+c to interrupt"), {
     maxPasses: 100,
   })
   await setup.waitFor(() => view.messages.includes(child.id), { maxPasses: 100 })

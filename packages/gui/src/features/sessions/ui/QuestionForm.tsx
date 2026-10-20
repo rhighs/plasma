@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react"
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { Check, MessageSquare } from "../../../shared/ui/icons"
 import {
   CUSTOM_OPTION_ID,
@@ -235,7 +235,7 @@ function QuestionFields({
     optionButtons.current[index]?.focus()
   }
 
-  const onOptionKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => {
+  const onOptionKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     if (event.altKey || event.ctrlKey || event.metaKey) return
 
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {

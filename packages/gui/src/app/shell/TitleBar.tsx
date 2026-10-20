@@ -18,7 +18,7 @@ import {
   useMemo,
   useRef,
   useState,
-  type MouseEvent as ReactMouseEvent,
+  type MouseEvent,
   type ReactNode,
 } from "react"
 import { basename } from "../../platform/tauri/fs"
@@ -88,10 +88,7 @@ type Props = {
   tabs: Tab[]
   activeId: string
   cwd: string
-  /**
-   * The Assistant filling the main area. It takes the tabs' place, and nothing
-   * project-scoped belongs beside it.
-   */
+  /** The Assistant takes the tabs' place; nothing project-scoped sits beside it. */
   assistant?: { look: AssistantLook; state: AssistantState }
   /** Shows or hides the Assistant's overview panel beside its chat. */
   onToggleAssistantOverview?: () => void
@@ -291,7 +288,7 @@ function TitleTabItem({
   onSelect: (id: string) => void
   onClose: (id: string) => void
   onPinFile?: (fileId: string) => void
-  onContextMenu: (id: string, event: ReactMouseEvent<HTMLDivElement>) => void
+  onContextMenu: (id: string, event: MouseEvent<HTMLDivElement>) => void
   itemRef?: (el: HTMLDivElement | null) => void
 }) {
   const { headline, meta, tooltip } = tabCopy(tab)
@@ -495,7 +492,7 @@ export function IconButton({
   )
 }
 
-export function DevModeLabel() {
+function DevModeLabel() {
   if (!import.meta.env.DEV) return null
   return (
     <span
@@ -1069,7 +1066,6 @@ function TitleBarComponent({
 
 export const TitleBar = memo(TitleBarComponent)
 
-/** In an Assistant's view the title bar names it and shows its status. */
 function AssistantTitle({ look, state }: { look: AssistantLook; state: AssistantState }) {
   return (
     <div data-assistant-title className="flex min-w-0 flex-1 items-center gap-2 px-4">

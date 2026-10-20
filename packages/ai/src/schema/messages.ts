@@ -269,12 +269,7 @@ export namespace Message {
 
   export const assistant = (content: ContentInput) => make({ role: "assistant", content })
 
-  /**
-   * Add an operator-authored instruction at this chronological point in the
-   * conversation. This is distinct from the initial `LLMRequest.system`
-   * prompt. Keep raw retrieved, tool, and web content out of privileged system
-   * updates; pass that untrusted content through ordinary user/tool channels.
-   */
+  /** Operator instruction at this point in the conversation. Keep retrieved, tool, or web content out of it. */
   export const system = (content: SystemContentInput) => make({ role: "system", content })
 
   export const effort = (input: { readonly effort?: ReasoningEffort; readonly previous?: ReasoningEffort }) =>
@@ -308,7 +303,7 @@ export class ToolDefinition extends Schema.Class<ToolDefinition>("LLM.ToolDefini
 export namespace ToolDefinition {
   export type Input = ToolDefinition | ToolDefinitionInput
 
-  /** Normalize tool definition input into the canonical `ToolDefinition` class. */
+  /** Wraps plain tool definition input in a `ToolDefinition`. */
   export const make = (input: Input) => (input instanceof ToolDefinition ? input : new ToolDefinition(input))
 }
 
@@ -369,10 +364,9 @@ export namespace ToolChoice {
 
   const isMode = (value: string): value is Mode => value === "auto" || value === "none" || value === "required"
 
-  /** Select a specific named tool. */
   export const named = (value: string) => new ToolChoice({ type: "tool", name: value })
 
-  /** Normalize ergonomic tool-choice inputs into the canonical `ToolChoice` class. */
+  /** Accepts a mode string, a tool name, a tool definition, or a plain object. */
   export const make = (input: Input) => {
     if (input instanceof ToolChoice) return input
     if (input instanceof ToolDefinition) return named(input.name)
@@ -392,7 +386,6 @@ const requestSchema = Schema.Struct({
   providerOptions: Schema.optional(ProviderOptions),
   http: Schema.optional(HttpOptions),
   cache: Schema.optional(CachePolicy),
-  // Stable cache affinity for protocols that support provider-managed prompt caching.
   promptCacheKey: Schema.optional(Schema.String),
   metadata: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
 })
@@ -402,7 +395,7 @@ export class LLMRequest<Model extends LanguageModel = LanguageModel> extends Sch
 ) {
   declare readonly model: Model
 
-  // Preserve model inference instead of inheriting the schema's erased constructor signature.
+  // Keeps `Model` inferred instead of the schema's erased constructor signature.
   // oxlint-disable-next-line no-useless-constructor
   constructor(input: LLMRequest.Input<Model>) {
     super(input)

@@ -1,6 +1,6 @@
 import { isInspectUi } from "./inspect"
 
-export type PickerOpts = {
+type PickerOpts = {
   onHover: (el: Element | null) => void
   onPick: (el: Element) => void
   onExit: () => void

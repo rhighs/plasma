@@ -61,12 +61,7 @@ function useFrameTheme(): FrameTheme {
 const MIN_HEIGHT = 80
 const PLACEHOLDER_HEIGHT = 240
 
-/**
- * An `html` artifact in a sandboxed frame. It never gets allow-same-origin,
- * so the page runs in an opaque origin with no reach into the app, and its
- * served CSP stops it fetching anything. The frame fits the page's reported
- * height, so the reader around it does the scrolling.
- */
+/** Sandboxed `html` artifact: opaque origin without allow-same-origin, sized to the page; the reader scrolls. */
 export function HtmlArtifactFrame({
   id,
   title,

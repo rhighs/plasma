@@ -10,7 +10,7 @@ import { applyCachePolicy } from "../cache-policy.js"
 import { applyEffortUpdates } from "../effort-updates.js"
 import { normalizeToolHistory } from "../tool-history.js"
 import { sanitizeSurrogates } from "../utils/sanitize.js"
-import * as ProviderShared from "../protocols/shared.js"
+import { encodeJson, eventError, invalidRequest, unsupportedOperation, validateWith } from "../protocols/shared.js"
 import { ToolSchemaProjection } from "../protocols/utils/tool-schema.js"
 import type { LanguageModelSanitizerCompatibility, ProtocolID, ProviderOptions } from "../schema/index.js"
 import {
@@ -47,7 +47,6 @@ export interface Route<
   readonly compact: Compact
   readonly id: string
   readonly provider?: ProviderID
-  /** ProviderMetadata namespace emitted and consumed by this route. */
   readonly providerMetadataKey?: string
   readonly protocol: ProtocolID
   readonly endpoint: Endpoint.Definition<Body>
@@ -249,8 +248,8 @@ export function canCompact(request: LLMRequest, options?: { readonly mechanism?:
 
 const unsupportedCompaction = (request: LLMRequest, mechanism: string | undefined) => {
   if (mechanism !== undefined && mechanism !== "endpoint" && mechanism !== "trigger")
-    return ProviderShared.invalidRequest(`Unknown compaction mechanism: ${mechanism}`)
-  return ProviderShared.unsupportedOperation({
+    return invalidRequest(`Unknown compaction mechanism: ${mechanism}`)
+  return unsupportedOperation({
     operation: mechanism === "trigger" ? "compact.trigger" : "compact",
     provider: request.model.provider,
     route: request.model.route.id,
@@ -281,52 +280,38 @@ const resolveRequestOptions = (request: LLMRequest) => {
 
 export interface MakeInput<Body, Frame, Event, State> {
   readonly compact?: CompactionOperations
-  /** Route id used in diagnostics and prepared request metadata. */
   readonly id: string
-  /** Provider identity for route-owned model construction. */
   readonly provider?: string | ProviderID
-  /** ProviderMetadata namespace emitted and consumed by this route. */
   readonly providerMetadataKey?: string
-  /** Semantic API contract — owns body construction, body schema, and parsing. */
   readonly protocol: Protocol<Body, Frame, Event, State>
-  /** Where the request is sent. */
   readonly endpoint: Endpoint.Definition<Body>
   /** Per-request transport auth. Provider facades override this via `route.with(...)`. */
   readonly auth?: Auth.Definition
-  /** Stream framing — bytes -> frames before `protocol.stream.event` decoding. */
   readonly framing: Framing.Definition<Frame>
   /** Static / per-request headers added before `auth` runs. */
   readonly headers?: (input: { readonly request: LLMRequest }) => Record<string, string>
-  /** Route/request defaults used when compiling requests for this route. */
   readonly defaults?: RouteDefaultsInput
 }
 
 export interface MakeTransportInput<Body, Prepared, Frame, Event, State> {
   readonly compact?: CompactionOperations
-  /** Route id used in diagnostics and prepared request metadata. */
   readonly id: string
-  /** Provider identity for route-owned model construction. */
   readonly provider?: string | ProviderID
-  /** ProviderMetadata namespace emitted and consumed by this route. */
   readonly providerMetadataKey?: string
-  /** Semantic API contract — owns body construction, body schema, and parsing. */
   readonly protocol: Protocol<Body, Frame, Event, State>
-  /** Where the request is sent. */
   readonly endpoint: Endpoint.Definition<Body>
   /** Per-request transport auth. Provider facades override this via `route.with(...)`. */
   readonly auth?: Auth.Definition
   /** Static / per-request headers added before `auth` runs. */
   readonly headers?: (input: { readonly request: LLMRequest }) => Record<string, string>
-  /** Runnable transport route. */
   readonly transport: Transport<Body, Prepared, Frame>
-  /** Route/request defaults used when compiling requests for this route. */
   readonly defaults?: RouteDefaultsInput
 }
 
 const streamError = (route: string, message: string, cause: Cause.Cause<unknown>) => {
   const failed = cause.reasons.find(Cause.isFailReason)?.error
   if (failed instanceof AIError) return failed
-  return ProviderShared.eventError(route, message, undefined, cause)
+  return eventError(route, message, undefined, cause)
 }
 
 const incompleteStreamError = (route: string) =>
@@ -343,10 +328,7 @@ const requireTerminalEvent = (route: string) => (events: Stream.Stream<LLMEvent,
     let terminal = false
     return events.pipe(
       Stream.mapEffect((event) => {
-        if (terminal)
-          return Effect.fail(
-            ProviderShared.eventError(route, `Provider emitted ${event.type} after the terminal event`),
-          )
+        if (terminal) return Effect.fail(eventError(route, `Provider emitted ${event.type} after the terminal event`))
         if (LLMEvent.is.finish(event) || LLMEvent.is.providerError(event)) terminal = true
         return Effect.succeed(event)
       }),
@@ -363,10 +345,10 @@ function makeFromTransport<Body, Prepared, Frame, Event, State>(
   const decodeEvent = (route: string) => (frame: Frame) =>
     decodeEventEffect(frame).pipe(
       Effect.mapError((cause) =>
-        ProviderShared.eventError(
+        eventError(
           input.id,
           `Invalid ${route} stream event`,
-          typeof frame === "string" ? frame : ProviderShared.encodeJson(frame),
+          typeof frame === "string" ? frame : encodeJson(frame),
           cause,
         ),
       ),
@@ -437,10 +419,9 @@ function makeFromTransport<Body, Prepared, Frame, Event, State>(
                       message: error.reason.message,
                       cause: error.reason.cause,
                       body:
-                        error.reason.body !== undefined && error.reason.body !== ProviderShared.encodeJson(event)
+                        error.reason.body !== undefined && error.reason.body !== encodeJson(event)
                           ? error.reason.body
-                          : (execution.body?.(frame) ??
-                            (typeof frame === "string" ? frame : ProviderShared.encodeJson(frame))),
+                          : (execution.body?.(frame) ?? (typeof frame === "string" ? frame : encodeJson(frame))),
                     }),
                   })
               const events = execution.frames.pipe(
@@ -517,19 +498,8 @@ export function make<Body, Prepared, Frame, Event, State>(
   input: MakeTransportInput<Body, Prepared, Frame, Event, State>,
 ): Route<Body, Prepared>
 /**
- * Build a `Route` by composing the four orthogonal pieces of a deployment:
- *
- * - `Protocol` — what is the API I'm speaking?
- * - `Endpoint` — where do I send the request?
- * - `Auth` — how do I authenticate it?
- * - `Framing` — how do I cut the response stream into protocol frames?
- *
- * Plus optional `headers` for cross-cutting deployment concerns (provider
- * version pins, per-deployment quirks).
- *
- * This is the canonical route constructor. If a new route does not fit
- * this four-axis model, add a purpose-built constructor rather than widening
- * the public surface preemptively.
+ * Composes a `Route` from `Protocol`, `Endpoint`, `Auth`, and `Framing`, plus optional deployment `headers`.
+ * Routes that do not fit this shape need their own constructor rather than a wider one.
  */
 export function make<Body, Frame, Event, State>(
   input: MakeInput<Body, Frame, Event, State>,
@@ -578,7 +548,7 @@ const compile = Effect.fn("LLM.compile")(function* (request: LLMRequest, options
 
   const body = yield* route.body
     .from(resolved)
-    .pipe(Effect.flatMap(ProviderShared.validateWith(Schema.decodeUnknownEffect(route.body.schema))))
+    .pipe(Effect.flatMap(validateWith(Schema.decodeUnknownEffect(route.body.schema))))
   const prepared = yield* route.prepareTransport(body, resolved, options)
 
   return {

@@ -424,7 +424,7 @@ function SessionRow(props: {
   )
 }
 
-/** A running agent under another session: the same reading as the roster above the composer. */
+/** A running agent nested under its parent session. */
 function ChildRow(props: {
   id: string
   title: string

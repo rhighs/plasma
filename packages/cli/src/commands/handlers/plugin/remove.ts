@@ -33,7 +33,7 @@ export default Runtime.handler(
   }),
 )
 
-export async function removePluginConfig(configPath: string, spec: string) {
+async function removePluginConfig(configPath: string, spec: string) {
   const text = await readFile(configPath, "utf8").catch((error) => {
     if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return undefined
     throw error

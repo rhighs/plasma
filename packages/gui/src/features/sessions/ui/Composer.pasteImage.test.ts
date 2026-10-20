@@ -73,7 +73,6 @@ function paste(target: HTMLTextAreaElement, text = "") {
   return event
 }
 
-/** Wait for the async clipboard read and the attachments it adds. */
 /** Every chip renders a `Remove <name>` control. */
 function chipCount() {
   return container.querySelectorAll('[aria-label^="Remove "]').length
@@ -106,6 +105,7 @@ async function settle() {
   })
 }
 
+/** Wait for the async clipboard read and the attachments it adds. */
 async function waitForAttachments(count: number) {
   await settleUntil(() => chipCount() === count, `${count} attachment chip(s)`)
 }

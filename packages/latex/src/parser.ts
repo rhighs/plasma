@@ -66,7 +66,7 @@ export function parseLatex(source: string, options: ParseOptions = {}): MathNode
   return new Parser(expanded, options.strict ?? false, maxDepth).parse()
 }
 
-export function expandLatexMacros(source: string, options: ParseOptions = {}): string {
+function expandLatexMacros(source: string, options: ParseOptions = {}): string {
   const maxSourceLength = resolvePositiveInteger(options.maxSourceLength, DEFAULT_MAX_SOURCE_LENGTH, "maxSourceLength")
   const maxExpandedLength = resolvePositiveInteger(options.maxExpandedLength, maxSourceLength, "maxExpandedLength")
   const maxExpand = resolvePositiveInteger(options.maxExpand, 100, "maxExpand")

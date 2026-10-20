@@ -48,7 +48,7 @@ import {
   type SupercodeEndpoint,
 } from "./supercodeEndpoint"
 
-export type SupercodeConnectionStatus = "disconnected" | "connecting" | "connected" | "unavailable"
+type SupercodeConnectionStatus = "disconnected" | "connecting" | "connected" | "unavailable"
 export type SupercodeFollowState = "live" | "reconnecting" | "stale" | "offline"
 export type SupercodeWatermarks = {
   get(sessionID: string): number | undefined
@@ -76,12 +76,11 @@ export type WorkerSnapshot = { sources: WorkerSource[]; running: string[]; appro
 
 export type SupercodeSkill = { id: string; name: string; description: string; path: string }
 
-/** The same execution location is used by catalog, skills, MCP and safe settings reads. */
 export function supercodeLocation(directory?: string) {
   return directory ? { location: { directory } } : {}
 }
 
-export type SupercodeRepoSetMember = { projectID: string; branch?: string }
+type SupercodeRepoSetMember = { projectID: string; branch?: string }
 export type SupercodeRepoSet = { id: string; name: string; members: SupercodeRepoSetMember[] }
 export type SupercodeRepoTask = {
   id: string
@@ -89,7 +88,7 @@ export type SupercodeRepoTask = {
   name: string
   members: { projectID: string; directory: string; branch?: string }[]
 }
-export type SupercodeRepoTaskStart =
+type SupercodeRepoTaskStart =
   | { kind: "started"; task: SupercodeRepoTask }
   | { kind: "failed"; projectID: string; message: string; rolledBack: string[]; rollbackFailed: string[] }
 
@@ -122,7 +121,7 @@ export type SupercodeConversationsApi = {
   watch(signal: AbortSignal, onEvent: (type: string) => void): Promise<void>
 }
 
-export type SupercodePresentationAct = {
+type SupercodePresentationAct = {
   sessionID: string
   descriptorID: string
   version: number
@@ -135,7 +134,7 @@ export type SupercodeWorkflowAction = "pause" | "resume" | "retry" | "cancel"
 
 export type SupercodeMcpAction = "connect" | "disconnect" | "remove"
 
-export type SupercodePermission = {
+type SupercodePermission = {
   id: string
   sessionID: string
   action: string
@@ -160,11 +159,7 @@ export type SupercodeForm = {
 
 type FormID = Parameters<ReturnType<typeof Supercode.make>["session"]["form"]["cancel"]>[0]["formID"]
 
-/**
- * The transport is deliberately injectable: the desktop client talks to the
- * server over HTTP, and tests drive the same adapter against a stub instead of
- * mocking a live server (AGENTS.md: no globalThis mocks).
- */
+/** Injectable so the adapter can be tested against a stub instead of a live server. */
 export type SupercodeTransport = {
   status(): SupercodeConnectionStatus
   terminals: SupercodeTerminalsApi
@@ -187,6 +182,7 @@ export type SupercodeTransport = {
   mcp(directory?: string): Promise<McpServer[]>
   mcpAct(directory: string, server: string, action: SupercodeMcpAction): Promise<void>
   mcpAdd(directory: string, server: string, config: McpAddInput["config"]): Promise<void>
+  mcpAuth(directory: string, integrationID: string, open: (url: string) => Promise<void>): Promise<void>
   reportEndurance(
     directory: string,
     input: Omit<ReportEnduranceInput, "location">,
@@ -613,6 +609,26 @@ export function createSupercodeTransport(options?: {
       const ensured = await ensureClient()
       if (!ensured) throw new Error("No Supercode server is connected")
       await ensured.mcp.add({ server, config, ...supercodeLocation(directory) })
+    },
+    async mcpAuth(directory, integrationID, open) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      const loc = supercodeLocation(directory)
+      const method = (await ensured.integration.get({ integrationID, ...loc })).data.methods.find(
+        (m) => m.type === "oauth",
+      )
+      if (!method) throw new Error("This server does not support sign-in")
+      const attempt = (await ensured.integration.oauth.connect({ integrationID, methodID: method.id, ...loc })).data
+      if (attempt.mode === "code") throw new Error("This server needs a sign-in code, which is not supported here")
+      await open(attempt.url)
+      for (;;) {
+        await new Promise((resolve) => setTimeout(resolve, 1000))
+        const res = (await ensured.integration.oauth.status({ integrationID, attemptID: attempt.attemptID, ...loc }))
+          .data
+        if (res.status === "complete") return
+        if (res.status === "failed") throw new Error(res.message)
+        if (res.status === "expired") throw new Error("Sign-in expired. Try again.")
+      }
     },
     async reportEndurance(directory, input) {
       const ensured = await ensureClient()
@@ -1104,11 +1120,7 @@ function toWorkerSource(info: SessionInfo): WorkerSource {
   }
 }
 
-/**
- * Durable-log item → harness event. The item is a `SessionEvent.DurableLog`:
- * the type tag and the `data` payload are what the server writes, so the
- * mapping reads exactly those fields (see `packages/schema/src/session-event.ts`).
- */
+/** Maps a durable-log item to a harness event by its `type` tag and `data` payload. */
 export function toHarnessEvent(item: unknown): HarnessEvent | null {
   const { type, data } = frame(item)
   if (!type) return null

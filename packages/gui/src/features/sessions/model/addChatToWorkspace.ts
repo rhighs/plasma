@@ -3,7 +3,7 @@ import { newDefaultSession, newSessionLike, type Session } from "./session"
 import { focusedFileTab, leafIds, newTab, type WorkspaceTab } from "../../workspace/model/layout"
 import { focusedWorkspaceTabCwd, openAddToChatSessionPane } from "../../workspace/model/workspaceTabGroups"
 
-export type AddChatToWorkspaceResult = {
+type AddChatToWorkspaceResult = {
   /** Updated sessions array including the new chat. */
   sessions: Session[]
   /** Updated tabs array including the tab hosting the new chat. */
@@ -17,17 +17,9 @@ export type AddChatToWorkspaceResult = {
 /**
  * Handle an add-to-chat request end to end.
  *
- * Normal path: split the request into the active (or first) tab beside a
- * file-only pane. A mounted session pane owns add-to-chat instead, so the
- * flow bails (null) when the target tab already shows a session.
- *
- * Zero-tab path (issue #311): every workspace tab is closed, so build one
- * session seeded with the quoted text and open it as the replacement tab.
- * PR #325 review: the helper's tab already hosts the new session, so it is
- * used directly — no second split beside itself, no duplicate panes. The
- * cwd is always the project directory (never another project's session
- * cwd), and the new session doubles as the harness/model/settings donor so
- * exactly one conversation is created.
+ * Normal path splits the active (or first) tab beside a file-only pane and
+ * returns null when that tab already shows a session. Zero-tab path seeds one
+ * session as the replacement tab; its cwd is always the project directory.
  */
 export function applyAddToChatRequest({
   sessions,
@@ -93,7 +85,7 @@ export function applyAddToChatRequest({
   let nextTab: WorkspaceTab
   if (createdSession) {
     // The fallback tab already hosts the new session; splitting it beside
-    // itself would duplicate the pane (PR #325 review).
+    // itself would duplicate the pane.
     nextTab = tab
   } else {
     const openedTab = openAddToChatSessionPane({

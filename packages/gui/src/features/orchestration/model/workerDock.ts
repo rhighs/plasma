@@ -1,10 +1,10 @@
 import { maxVisiblePanes, workerLineage, type WorkerNode } from "./workerTree"
 
-export const DOCK_VISIBLE_CAP = 3
-export const DOCK_MIN_PANE = 360
+const DOCK_VISIBLE_CAP = 3
+const DOCK_MIN_PANE = 360
 export const DOCK_DEFAULT_WIDTH = 420
 export const DOCK_MIN_WIDTH = 240
-export const DOCK_MAX_WIDTH = 960
+const DOCK_MAX_WIDTH = 960
 
 export type DockState = {
   panes: string[]
@@ -13,12 +13,12 @@ export type DockState = {
   widths: Record<string, number>
 }
 
-export type DockWindow = {
+type DockWindow = {
   visible: string[]
   overflow: string[]
 }
 
-export type DockLayout = {
+type DockLayout = {
   cap: number
   overlay: boolean
 }

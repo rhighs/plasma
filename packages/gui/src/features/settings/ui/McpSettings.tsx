@@ -14,6 +14,7 @@ import { MCP_PROVIDER_LABELS, type McpConnection } from "../model/mcp"
 import { useSupercodeMcp } from "../model/useSupercodeMcp"
 import {
   supercodeMcpActions,
+  supercodeMcpCanAuth,
   supercodeMcpDetail,
   supercodeMcpRemoveWarning,
   supercodeMcpStatus,
@@ -422,7 +423,7 @@ function McpConnections({ cwd, projectPicker }: { cwd: string; projectPicker: Re
       <div className="border-t border-content/10 pt-5">
         <h3 className="text-[13px] font-medium">Claude and Codex MCPs</h3>
         <p className="mt-1 text-xs text-content/55">
-          Managed in their local harness configurations, not on the Supercode server.
+          Managed in the Claude and Codex config files, not on the Supercode server.
         </p>
       </div>
       <div
@@ -471,8 +472,7 @@ function McpConnections({ cwd, projectPicker }: { cwd: string; projectPicker: Re
               <div className="min-w-0 flex-1">
                 <div className="text-[13px] font-medium text-content">{server.name}</div>
                 <div className="mt-1 text-[12px] leading-relaxed text-content/45">
-                  {MCP_PROVIDER_LABELS[server.provider]} · {server.scope} · {server.transport || "MCP"} ·{" "}
-                  {server.status}
+                  {MCP_PROVIDER_LABELS[server.provider]}, {server.scope}, {server.transport || "MCP"}, {server.status}
                 </div>
                 {server.configPath ? (
                   <div className="truncate text-[11px] text-content/35" title={server.configPath}>
@@ -557,7 +557,7 @@ function McpConnections({ cwd, projectPicker }: { cwd: string; projectPicker: Re
 }
 
 function SupercodeMcpSection({ cwd }: { cwd: string }) {
-  const { servers, loading, error, refresh, busy, actionError, act, add } = useSupercodeMcp(cwd)
+  const { servers, loading, error, refresh, busy, actionError, act, auth, add } = useSupercodeMcp(cwd)
   const [name, setName] = useState("")
   const [text, setText] = useState("")
   return (
@@ -600,10 +600,18 @@ function SupercodeMcpSection({ cwd }: { cwd: string }) {
                 <span className="text-[11px] text-content/65">{supercodeMcpStatus(server)}</span>
                 <ChevronDown className="size-3.5 transition-transform group-open:rotate-180" />
               </summary>
-              <p className="px-4 pb-3 text-xs leading-relaxed text-content/60">
-                {supercodeMcpDetail(server)} Execution machine unknown (the server does not report a machine ID).
-              </p>
+              <p className="px-4 pb-3 text-xs leading-relaxed text-content/60">{supercodeMcpDetail(server)}</p>
               <div className="flex gap-2 px-4 pb-3">
+                {supercodeMcpCanAuth(server) ? (
+                  <button
+                    type="button"
+                    disabled={busy !== ""}
+                    onClick={() => void auth(server.name, server.integrationID!)}
+                    className="rounded-md border border-stroke px-2 py-1 text-xs hover:bg-content/5 focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
+                  >
+                    Sign in
+                  </button>
+                ) : null}
                 {supercodeMcpActions(server).map((action) => (
                   <button
                     key={action}
@@ -661,20 +669,17 @@ function SupercodeMcpSection({ cwd }: { cwd: string }) {
           </button>
         </div>
         <textarea
-          aria-label="Supercode MCP server configuration"
+          aria-label="Supercode MCP server command, URL or JSON"
           value={text}
           onChange={(event) => setText(event.target.value)}
           rows={3}
           spellCheck={false}
-          placeholder={'{"type":"remote","url":"https://example.com/mcp"}'}
+          placeholder="npx -y my-mcp-server, https://example.com/mcp, or a JSON config"
           className="block w-full rounded-md border border-stroke bg-background-base px-2 py-1 font-mono text-xs text-content"
         />
       </form>
       <p className="text-xs leading-relaxed text-content/55">
-        Added, removed and connected servers apply to the running server only and reset on restart. To persist, use{" "}
-        <code>supercode mcp add</code> (use <code>--global</code> for shared entries); to authenticate, use{" "}
-        <code>supercode mcp auth</code> in the server environment. Global connections are shared across locations. No
-        credentials or resolved config are displayed here.
+        Changes apply to the running server and reset when it restarts.
       </p>
     </section>
   )

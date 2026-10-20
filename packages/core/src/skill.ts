@@ -41,12 +41,12 @@ const escape = (val: string) =>
   val.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;")
 
 export const TEMPLATE_VERSION = 1
-export const MAX_ARGUMENTS = 16
+const MAX_ARGUMENTS = 16
 export const MAX_ARGUMENT_LENGTH = 4000
 
-export class ArgumentError extends Error {}
+class ArgumentError extends Error {}
 
-export const checkArguments = (args: Readonly<Record<string, string>> | undefined) => {
+const checkArguments = (args: Readonly<Record<string, string>> | undefined) => {
   const entries = Object.entries(args ?? {})
   if (entries.length > MAX_ARGUMENTS) return new ArgumentError(`At most ${MAX_ARGUMENTS} skill arguments are allowed`)
   const long = entries.find(([, v]) => v.length > MAX_ARGUMENT_LENGTH)

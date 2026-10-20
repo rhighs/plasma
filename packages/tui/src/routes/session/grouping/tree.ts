@@ -8,12 +8,7 @@ export type GroupNode<Entry, Kind extends string> =
       readonly size: number
     }
 
-/**
- * Group adjacent entries by their configured nesting paths. For example, a tool
- * run uses ["tools"] today or ["activity", "tools"] in Low.
- * Entries are opaque: message/part identity, visibility and live state remain
- * owned by the session projection. A path of [] creates a standalone leaf.
- */
+/** Groups adjacent entries by nesting path; entries stay opaque and a [] path makes a standalone leaf. */
 export function groupEntries<Entry, Kind extends string>(
   entries: readonly Entry[],
   path: (entry: Entry) => readonly Kind[],
@@ -53,12 +48,8 @@ function appendEntry<Entry, Kind extends string>(
 }
 
 /**
- * Concatenate ordered, disjoint chunks, recursively merging compatible groups
- * at their seam. Untouched subtrees retain their object identity.
- *
- * This is concatenation, not ingestion: callers must reconcile overlapping
- * pages/replayed message IDs before merging. Equal payloads may be distinct
- * entries and must not be silently deduplicated here.
+ * Concatenates disjoint chunks, merging groups at the seam. Callers reconcile overlapping IDs first;
+ * equal payloads are kept, never deduplicated here.
  */
 export function mergeGroups<Entry, Kind extends string>(
   left: readonly GroupNode<Entry, Kind>[],
@@ -81,11 +72,7 @@ export function mergeGroups<Entry, Kind extends string>(
   ]
 }
 
-/**
- * Split at a depth-first leaf offset. Group headers count as zero. Cached sizes
- * skip whole subtrees; only the ancestors crossing the cut are reconstructed.
- * The returned halves can be seam-merged again without changing their meaning.
- */
+/** Splits at a depth-first leaf offset; group headers count as zero and halves can be seam-merged again. */
 export function splitGroups<Entry, Kind extends string>(
   nodes: readonly GroupNode<Entry, Kind>[],
   count: number,

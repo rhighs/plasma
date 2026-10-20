@@ -105,7 +105,7 @@ import Wrench01Icon from "@hugeicons/core-free-icons/Wrench01Icon"
 import { forwardRef, type Ref } from "react"
 
 /** Props shared by every chrome icon. `icon` is filled in by the named wrappers. */
-export type IconProps = Omit<HugeiconsIconProps, "icon">
+type IconProps = Omit<HugeiconsIconProps, "icon">
 
 export type IconComponent = ReturnType<typeof wrap>
 

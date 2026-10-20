@@ -455,7 +455,7 @@ describe("Composer question focus", () => {
     expect(mcpInvoke).not.toHaveBeenCalled()
     expect(container.querySelectorAll('[data-mcp-picker] [role="option"]')).toHaveLength(2)
     await act(async () => container.querySelectorAll<HTMLButtonElement>('[data-mcp-picker] [role="option"]')[1].click())
-    expect(container.textContent).toContain("Authentication is required")
+    expect(container.textContent).toContain("Sign in to use this server")
     expect(container.textContent).not.toContain("PRIVATE_TOKEN")
     expect(textarea.value).toBe("A private draft")
     expect(container.querySelector("[data-mcp-tag]")).toBeNull()

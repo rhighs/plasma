@@ -51,7 +51,7 @@ export function clearKnownInboxItems() {
   notifyInboxSeen()
 }
 
-export function inboxUpdatedAt(item: { updatedAt: string }): number {
+function inboxUpdatedAt(item: { updatedAt: string }): number {
   const value = Date.parse(item.updatedAt)
   return Number.isFinite(value) ? value : 0
 }

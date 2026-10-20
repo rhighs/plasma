@@ -20,14 +20,7 @@ const MIN_WIDTH = 24
 
 type Button = ReturnType<typeof resolveShortcutSurfaces>[number]
 
-/**
- * The row above the transcript: what this session is on the left, and the actions a session screen
- * is asked for most on the right, each one a button that carries its own key. The sidebar holds
- * every open session; this row only carries what acts on the work in front of you.
- *
- * The buttons are the row's job, so the title is the part that gives way: it stays while at least
- * a few buttons still fit beside it, and the buttons then drop from the tail as the pane narrows.
- */
+/** The row above the transcript: the session title, then its primary actions as keyed buttons. */
 export function ShortcutBar(props: { sessionID?: string; width: number }) {
   const theme = useTheme()
   const data = useData()

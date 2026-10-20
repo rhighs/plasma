@@ -5,11 +5,7 @@ import type { RGBA } from "@opentui/core"
 import { clock, SEP } from "../../component/progress/format"
 import { resultText } from "./evidence"
 
-/**
- * The read model behind the workflow panel. Every field comes from runtime state
- * or is explicitly derived from it (elapsed time, staleness age). Nothing here
- * invents progress: unknown inputs degrade to `unknown`, never to success.
- */
+/** Read model for the workflow panel; unknown inputs degrade to `unknown`, never to success. */
 
 /** The runtime's own state vocabulary, plus `unknown` for a row the runtime has no state for. */
 export type RowState =
@@ -326,6 +322,6 @@ export function agentCounts(rows: readonly PanelRow[]) {
 export function freshnessLabel(status: ConnectionStatus, latest: number | undefined, now: number): string {
   const age = latest === undefined ? undefined : Math.max(0, now - latest)
   if (status !== "connected")
-    return age === undefined ? `${status} · state unverified` : `${status} · last state ${clock(age)} ago`
+    return age === undefined ? `${status} · no state yet` : `${status} · last state ${clock(age)} ago`
   return age === undefined ? "no state observed" : `updated ${clock(age)} ago`
 }

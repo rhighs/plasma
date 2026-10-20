@@ -15,7 +15,7 @@ export type RepoTransport = Pick<
   | "changes"
 >
 
-export type RepoStatus = {
+type RepoStatus = {
   projectID: string
   name: string
   directory: string
@@ -25,7 +25,7 @@ export type RepoStatus = {
 
 export type TaskView = { id: string; setID: string; name: string; repos: RepoStatus[] }
 
-export type StartOutcome =
+type StartOutcome =
   | { kind: "started"; task: SupercodeRepoTask }
   | { kind: "failed"; name: string; message: string; rolledBack: string[]; rollbackFailed: string[] }
 

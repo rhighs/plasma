@@ -122,9 +122,7 @@ describe("SidebarUpdate", () => {
 })
 
 describe("SidebarUpdateFooter", () => {
-  // renderToStaticMarkup never runs effects, so the automatic probe stays in its
-  // initial `idle` phase here — exactly the state that used to render a
-  // permanent "Check for updates" row.
+  // renderToStaticMarkup never runs effects, so the probe stays in its initial idle phase.
   it("stays silent while the automatic probe has nothing to offer", () => {
     expect(renderToStaticMarkup(createElement(SidebarUpdateFooter, {}))).toBe("")
   })

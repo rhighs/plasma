@@ -17,8 +17,7 @@ const isRemotePath = (value: unknown): boolean =>
   typeof value === "string" ? value.startsWith(REMOTE_PATH_PREFIX) : Array.isArray(value) && value.some(isRemotePath)
 const PATH_ARGS = ["path", "cwd", "parent", "from", "destParent", "paths"]
 
-/** Runs a command on the machine that owns its paths, so the same file and
- * Git UI works for a local project and one on a connected machine. */
+/** Runs a command on the machine that owns its paths. */
 export function invokeWorkspace<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   const options = args?.options
   const remoteOptions =
@@ -431,18 +430,6 @@ export async function pickFiles(title = "Attach files"): Promise<string[] | null
   }
   if (typeof selected === "string" && selected) return [slash(selected)]
   return null
-}
-
-export function cloneRepo(url: string, parent: string): Promise<string> {
-  return invoke<string>("clone_repo", { url, parent }).then(slash)
-}
-
-export function readFilePreview(path: string, maxLines = 6, startLine?: number): Promise<string[]> {
-  return invoke<string[]>("read_file_preview", {
-    path,
-    maxLines,
-    startLine,
-  })
 }
 
 export type FileMtime = {

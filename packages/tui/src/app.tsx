@@ -81,7 +81,7 @@ import { PromptStashProvider } from "./prompt/stash"
 import { Toast, ToastProvider, useToast } from "./ui/toast"
 import { isFallbackTitle } from "@supercode/util/session-title-fallback"
 import { hasQueuedPrompt } from "./util/session"
-import * as Model from "./util/model"
+import { parse } from "./util/model"
 import { ArgsProvider, useArgs, type Args } from "./context/args"
 import { PromptRefProvider, usePromptRef } from "./context/prompt"
 import { Config, ConfigProvider, useConfig } from "./config"
@@ -608,22 +608,22 @@ function App(props: { initialIntent?: TuiReloadIntent; reportState?: (state: Tui
       }
       if (mcpAlerted[server.name] === status.status) continue
       mcpAlerted[server.name] = status.status
-      if (status.status === "needs_auth")
+      if (status.status === "needs_auth") {
         toast.show({
           variant: "warning",
           title: "MCP server needs authentication",
           message: `Connect "${server.name}" to use its tools.`,
           action: { label: "Open MCP servers", run: () => keymap.dispatch("mcp.list") },
         })
-      else {
-        const shortcut = shortcuts.get("mcp.list")
-        toast.show({
-          variant: "error",
-          title: `MCP server failed: ${server.name}`,
-          message: shortcut ? `Press ${shortcut} to view details.` : "Open MCP servers to view details.",
-          action: { label: "Open MCP servers", run: () => keymap.dispatch("mcp.list") },
-        })
+        continue
       }
+      const shortcut = shortcuts.get("mcp.list")
+      toast.show({
+        variant: "error",
+        title: `MCP server failed: ${server.name}`,
+        message: shortcut ? `Press ${shortcut} to view details.` : "Open MCP servers to view details.",
+        action: { label: "Open MCP servers", run: () => keymap.dispatch("mcp.list") },
+      })
     }
   })
 
@@ -699,7 +699,6 @@ function App(props: { initialIntent?: TuiReloadIntent; reportState?: (state: Tui
   createEffect(() => applyKittyKeyboard(renderer, config.data.terminal?.kitty_keyboard ?? true))
 
   let active: { id: string; title?: string } | undefined
-  // Update terminal window title based on current route and session
   createEffect(() => {
     const session = route.data.type === "session" ? data.session.get(route.data.sessionID) : undefined
     if (session) active = { id: session.id, title: session.title }
@@ -735,7 +734,7 @@ function App(props: { initialIntent?: TuiReloadIntent; reportState?: (state: Tui
     batch(() => {
       if (args.agent) local.agent.set(args.agent)
       if (args.model) {
-        const { providerID, modelID } = Model.parse(args.model)
+        const { providerID, modelID } = parse(args.model)
         if (!providerID || !modelID)
           return toast.show({
             variant: "warning",

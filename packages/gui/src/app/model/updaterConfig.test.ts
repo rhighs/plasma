@@ -70,7 +70,6 @@ describe("updater", () => {
     const hint = packageManagerHint(kind)
     expect(hint).toContain("https://github.com/superaligned-to/supercode/releases?q=gui-v&expanded=true")
     expect(hint).not.toMatch(/[*<>]/)
-    expect(hint).toContain("Replace the file name")
     expect(hint).toContain(
       kind === "deb"
         ? "sudo apt install ./Supercode_X.Y.Z_amd64.deb"

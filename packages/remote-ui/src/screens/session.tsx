@@ -22,19 +22,8 @@ import { useRemote } from "../remote/index.js"
 import { useTheme } from "../theme/index.js"
 
 /**
- * One session, from the session URL both clients agree on: the live transcript.
- *
- * The screen leads with the session's state, and that state is deliberately a
- * vocabulary rather than a colour: the machine being offline, the reader's link
- * reconnecting, a session with nothing in it, a failed run, an interrupted one
- * and a run in progress are six different sentences, and a port that collapses
- * two of them is worse than no port.
- *
- * The transcript itself arrives as a `TranscriptState`, which the app owns —
- * the shared socket's frames are the app's to route. When the app has none to
- * hand over, the screen says exactly that instead of rendering an empty
- * transcript, because "we hold no messages" and "there are no messages" are not
- * the same claim.
+ * A session's live transcript. The transcript state comes from the app; when it
+ * is absent the screen says so instead of showing an empty transcript.
  */
 export interface SessionScreenProps {
   readonly machineID: string
@@ -78,7 +67,7 @@ export function SessionScreen(props: SessionScreenProps) {
       <Screen title="Session" header={back}>
         <EmptyState
           title="This session is not in the index"
-          body="The machine's last snapshot does not list it. A session that was deleted, or a machine that has never reported since it was paired, looks like this; it is not an empty transcript."
+          body="The machine's last snapshot does not list it. Deleted sessions, and machines that have not reported since pairing, look like this."
         />
       </Screen>
     )
@@ -165,14 +154,13 @@ export function SessionScreen(props: SessionScreenProps) {
         )}
         {props.transcript === undefined ? (
           <View style={{ gap: theme.space.md, padding: theme.space.lg }}>
-            <Note tone="info" title="Live messages are not streaming yet">
-              Session snapshots arrive from the machine; its event stream does not publish message frames yet, so this
-              view shows the session's last known state rather than a transcript. The connection above is real: a drop
-              here is a connection state, not a failed session.
+            <Note tone="info" title="Messages are not available yet">
+              The machine does not publish messages yet, so this shows the session's last known state, not a transcript.
+              A dropped connection above is not a failed session.
             </Note>
             <Text style={{ color: theme.text.muted, fontSize: theme.type.size.sm }}>
-              When the machine publishes message frames they render here as turns — the prompt, the work folded behind
-              one line, the answer — with a gap marked wherever the stream lost messages.
+              Once the machine publishes messages, they appear here as prompts, folded work and answers. A gap marks
+              messages that were lost.
             </Text>
           </View>
         ) : rows.length === 0 ? (

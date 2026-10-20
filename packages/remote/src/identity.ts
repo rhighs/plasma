@@ -1,6 +1,6 @@
 export * as Identity from "./identity.js"
 
-import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify } from "node:crypto"
+import { createPrivateKey, generateKeyPairSync, sign } from "node:crypto"
 import { Effect, Schema } from "effect"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
@@ -34,12 +34,7 @@ export class KeyError extends Schema.TaggedError<KeyError>()("RemoteKeyError", {
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
-/**
- * Everything the connector owns lives under one directory in the state root.
- * Plain `node:fs` rather than the Effect platform service: the connector is a
- * process-local tool that must run under any host that can run the CLI, and
- * asking the caller to provide a filesystem would make it harder to embed.
- */
+/** Plain `node:fs`, not the Effect platform service, so the connector runs under any host that runs the CLI. */
 export const directory = join(Global.Path.state, "remote")
 
 export const keyFile = join(directory, "machine-key.json")
@@ -87,18 +82,4 @@ export function signPayload(key: MachineKey, payload: string): string {
     type: "pkcs8",
   })
   return sign(null, Buffer.from(payload, "utf8"), privateKey).toString("base64url")
-}
-
-/** Local verification only; useful in tests and for a self-check after rotation. */
-export function verifyPayload(publicKey: string, payload: string, signature: string): boolean {
-  try {
-    return verify(
-      null,
-      Buffer.from(payload, "utf8"),
-      createPublicKey({ key: Buffer.from(publicKey, "base64url"), format: "der", type: "spki" }),
-      Buffer.from(signature, "base64url"),
-    )
-  } catch {
-    return false
-  }
 }

@@ -25,7 +25,7 @@ export const removed = NonValue.Removed()
 export type Removed = typeof removed
 
 /**
- * One composable instruction source over canonical JSON — the same
+ * One composable instruction source over key-sorted JSON, the same
  * representation that is hashed, stored, and replayed. `make` builds one from
  * a typed definition; renderers returning `undefined` skip (undecodable or
  * unrenderable historical values).
@@ -39,7 +39,6 @@ export interface Source {
 }
 
 export declare namespace Source {
-  /** The typed definition supplied when constructing a source. */
   export interface Definition<A> {
     readonly key: Key
     readonly codec: Schema.Codec<A, Schema.Json>

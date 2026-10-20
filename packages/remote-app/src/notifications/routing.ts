@@ -3,12 +3,8 @@
 import { notificationPath } from "@supercode/remote-ui/paths"
 
 /**
- * A notification payload carries `{machine_id, session_id, kind}` and nothing
- * else — no prompt text, no tool output, no file path, no session title — so
- * the route is derived here rather than being put in the payload.
- *
- * Rejecting anything that does not match that shape is deliberate: a payload
- * this app did not write is not something to navigate on.
+ * A payload carries `{machine_id, session_id, kind}` and nothing else, so the route is derived here.
+ * Anything else is rejected: a payload this app did not write is not something to navigate on.
  */
 export function routeFor(data: unknown): string | undefined {
   if (typeof data !== "object" || data === null) return undefined

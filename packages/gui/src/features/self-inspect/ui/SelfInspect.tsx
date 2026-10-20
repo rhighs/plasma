@@ -249,7 +249,7 @@ export function SelfInspect({ build, onInvestigate, listServers, onReport }: Pro
               value={draft.board}
               onChange={(e) => edit({ board: e.target.value })}
             />
-            <p className="text-xs text-content/60">Exactly this redacted payload is sent when you confirm.</p>
+            <p className="text-xs text-content/60">Only this redacted payload is sent when you confirm.</p>
             <pre aria-label="Report preview" className="max-h-40 overflow-auto text-[10px]">
               {JSON.stringify({ ...req, confirm: undefined }, null, 2)}
             </pre>

@@ -130,8 +130,7 @@ export function SupercodeServerSettings({
         <div>
           <h3 className="font-medium text-content">Supercode server settings</h3>
           <p className="text-content/55">
-            Location-effective models. Only safe global model preferences can be saved here; project config remains
-            read-only.
+            Models for this project. You can save global model defaults here; project config is read-only.
           </p>
         </div>
         <SecondaryButton onClick={() => setRefresh((value) => value + 1)}>Refresh</SecondaryButton>
@@ -146,7 +145,7 @@ export function SupercodeServerSettings({
         <>
           <p>
             Effective model: {key(summary.model) || "No configured model"} ({summary.modelSource})
-            {summary.globalDiffers ? " · A project override takes priority over the global preference" : ""}
+            {summary.globalDiffers ? " · A project override takes precedence over the global default" : ""}
           </p>
           <div className="grid gap-2 sm:grid-cols-2">
             {(["model", "fast", "standard", "strong"] as const).map((field) => (

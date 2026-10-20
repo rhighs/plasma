@@ -2,7 +2,7 @@
 import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
-import { bundle, describe as describeEl, INSPECT_EVENT, loadDraft, redact, status, toggle } from "../model/inspect"
+import { bundle, describe, INSPECT_EVENT, loadDraft, redact, status, toggle } from "../model/inspect"
 import type { ReportRequest } from "../model/report"
 import { SelfInspect } from "./SelfInspect"
 
@@ -192,14 +192,14 @@ it("reports unmounted targets as stale and changed targets as changed", () => {
 
 it("labels unmapped sources and refuses unsafe mappings instead of guessing", () => {
   host.innerHTML = `<div data-inspect-source="src/a.tsx:12"><button id="a">A</button></div><div data-inspect-source="/etc/passwd:1"><button id="b">B</button></div><button id="c">C</button>`
-  expect(describeEl(host.querySelector("#a")!).source).toEqual({ status: "mapped", file: "src/a.tsx", line: 12 })
-  expect(describeEl(host.querySelector("#b")!).source).toEqual({ status: "unmapped" })
-  expect(describeEl(host.querySelector("#c")!).source).toEqual({ status: "unmapped" })
+  expect(describe(host.querySelector("#a")!).source).toEqual({ status: "mapped", file: "src/a.tsx", line: 12 })
+  expect(describe(host.querySelector("#b")!).source).toEqual({ status: "unmapped" })
+  expect(describe(host.querySelector("#c")!).source).toEqual({ status: "unmapped" })
 })
 
 it("omits container text and redacts credentials", () => {
   host.innerHTML = `<section id="s">private chat transcript</section>`
-  const t = describeEl(host.querySelector("#s")!)
+  const t = describe(host.querySelector("#s")!)
   expect(t.text).toBeNull()
   expect(t.omitted).toContain("container-text")
   expect(redact("Authorization: Bearer abcdefghijklmnop")).not.toContain("abcdefghijklmnop")

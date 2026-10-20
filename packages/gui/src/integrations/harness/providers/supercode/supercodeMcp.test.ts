@@ -85,3 +85,48 @@ it("sends location-scoped add, connect, disconnect and remove requests and rejec
     await new Promise<void>((resolve) => server.close(() => resolve()))
   }
 })
+
+it("signs in to an MCP server through its OAuth integration", async () => {
+  const requests: string[] = []
+  const opened: string[] = []
+  const server = createServer((request, response) => {
+    const url = decodeURIComponent(request.url ?? "").split("?")[0]
+    requests.push(`${request.method} ${url}`)
+    response.setHeader("content-type", "application/json")
+    const time = { created: 1, expires: 2 }
+    if (url === "/api/integration/mcp_1")
+      return response.end(
+        JSON.stringify({
+          location: { directory: "/fixture" },
+          data: { id: "mcp_1", name: "docs", methods: [{ id: "mcp_1", type: "oauth", label: "docs" }] },
+        }),
+      )
+    if (url === "/api/integration/mcp_1/connect/oauth")
+      return response.end(
+        JSON.stringify({
+          location: { directory: "/fixture" },
+          data: { attemptID: "att_1", url: "https://auth.example.com", instructions: "", mode: "auto", time },
+        }),
+      )
+    response.end(JSON.stringify({ location: { directory: "/fixture" }, data: { status: "complete", time } }))
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  try {
+    const address = server.address()
+    if (!address || typeof address === "string") throw new Error("No HTTP port")
+    const transport = createSupercodeTransport({
+      resolveEndpoint: async () => ({ url: `http://127.0.0.1:${address.port}`, password: "fixture" }),
+    })
+    await transport.mcpAuth("/fixture", "mcp_1", async (url) => {
+      opened.push(url)
+    })
+    expect(opened).toEqual(["https://auth.example.com"])
+    expect(requests).toEqual([
+      "GET /api/integration/mcp_1",
+      "POST /api/integration/mcp_1/connect/oauth",
+      "GET /api/integration/mcp_1/connect/oauth/att_1",
+    ])
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
+})

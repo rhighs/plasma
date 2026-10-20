@@ -6,7 +6,7 @@ export type WorkerSnapshotSource = {
   approvals: string[]
 }
 
-export type WorkerTreeState = {
+type WorkerTreeState = {
   status: "loading" | "ready" | "missing"
   tree?: WorkerNode
   stale: boolean

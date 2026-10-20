@@ -49,7 +49,7 @@ it("shows a neutral empty state without creating a local assistant", () => {
 it("keeps existing local assistants accessible and labeled, without a creation button", () => {
   createAssistant()
   render()
-  expect(container.textContent).toContain("Legacy local assistants · not server-scheduled · export in Settings")
+  expect(container.textContent).toContain("Local assistants")
   expect(container.querySelectorAll('[aria-label="New assistant"]')).toHaveLength(0)
   expect(container.querySelector('[aria-label="Assistant options"]')).toBeNull()
 })

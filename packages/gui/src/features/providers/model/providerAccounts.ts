@@ -25,7 +25,7 @@ export function supportsProviderAccounts(provider: HarnessId): provider is Provi
 /** Providers whose CLIs can keep isolated, locally named profiles. */
 const PROFILE_PROVIDERS = ["claude", "codex"] as const satisfies readonly ProviderAccountProvider[]
 
-export type ProfileAccountProvider = (typeof PROFILE_PROVIDERS)[number]
+type ProfileAccountProvider = (typeof PROFILE_PROVIDERS)[number]
 
 export function supportsAccountProfiles(provider: HarnessId): provider is ProfileAccountProvider {
   return PROFILE_PROVIDERS.some((candidate) => candidate === provider)

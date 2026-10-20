@@ -261,13 +261,13 @@ function startCatalogLoad(key: string, entry: CatalogEntry, context: SkillCatalo
       entry.retryAt = 0
       return skills
     })
-    .catch((error: unknown) => {
+    .catch((err: unknown) => {
       if (catalogEntries.get(key) !== entry || entry.generation !== generation) {
         return catalogEntries.get(key)?.skills ?? []
       }
       if (context.harness === "supercode") {
         entry.skills = null
-        throw error
+        throw err
       }
       if (hasNativeCommands(context.harness)) {
         entry.retryAt = Date.now() + NATIVE_SKILL_RETRY_MS

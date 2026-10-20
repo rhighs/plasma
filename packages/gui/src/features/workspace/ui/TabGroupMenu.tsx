@@ -8,15 +8,7 @@ import {
   X,
   type IconComponent,
 } from "../../../shared/ui/icons"
-import {
-  Fragment,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
-} from "react"
+import { Fragment, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
 import { normalizeHex } from "../../../shared/lib/colorUtils"
 import { projectKey } from "../../../shared/lib/paths"
 import { clearProjectLogo, pickAndSetProjectLogo } from "../../projects/model/projectLogos"
@@ -29,7 +21,7 @@ import { ProjectMascot } from "../../projects/ui/ProjectMascot"
 import { MOD } from "../../../platform/tauri/platform"
 import { ExplorerMenu, type ExplorerMenuItem } from "../../files/ui/ExplorerMenu"
 
-export type TabGroupMenuAction = "new-tab" | "new-window" | "close-group" | "ungroup" | "delete-group"
+type TabGroupMenuAction = "new-tab" | "new-window" | "close-group" | "ungroup" | "delete-group"
 
 export type TabGroupMenuExtraItem = {
   id: string
@@ -180,7 +172,7 @@ export function TabGroupMenu({
     onRename(groupId, name.trim())
   }
 
-  const onMenuKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+  const onMenuKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Enter" && e.target === input.current) {
       e.preventDefault()
       commitName()
@@ -258,7 +250,7 @@ export function TabGroupMenu({
             <div className="min-w-0 flex-1">
               <p className="text-[11px] text-content/50">Project logo</p>
               <p className="truncate text-[12px] text-content/70">
-                {logoPath ? "Shown in tabs and composer" : "Optional — replaces folder icon"}
+                {logoPath ? "Shown in tabs and composer" : "Optional. Replaces the folder icon."}
               </p>
             </div>
             {logoPath ? (

@@ -88,8 +88,6 @@ it.live("lists extension themes only from intact enabled extensions and flags lo
       ["acme.pack/dim", "extension", "acme.pack"],
     ])
     expect(res.on.themes[0]?.issues.some((i) => i.startsWith("dark: text.base on background.base"))).toBe(true)
-    expect(res.on.invalid.map((t) => [t.id, t.message])).toEqual([
-      ["acme.pack/bad", expect.stringContaining("")],
-    ])
+    expect(res.on.invalid.map((t) => [t.id, t.message])).toEqual([["acme.pack/bad", expect.stringContaining("")]])
   }),
 )

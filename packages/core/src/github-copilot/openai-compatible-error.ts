@@ -1,6 +1,6 @@
 import { z, type ZodType } from "zod/v4"
 
-export const openaiCompatibleErrorDataSchema = z.object({
+const openaiCompatibleErrorDataSchema = z.object({
   error: z.object({
     message: z.string(),
 
@@ -13,7 +13,7 @@ export const openaiCompatibleErrorDataSchema = z.object({
   }),
 })
 
-export type OpenAICompatibleErrorData = z.infer<typeof openaiCompatibleErrorDataSchema>
+type OpenAICompatibleErrorData = z.infer<typeof openaiCompatibleErrorDataSchema>
 
 export type ProviderErrorStructure<T> = {
   errorSchema: ZodType<T>

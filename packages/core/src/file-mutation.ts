@@ -16,12 +16,12 @@ export interface WriteInput {
   readonly content: string | Uint8Array
 }
 
-export interface TextWriteInput {
+interface TextWriteInput {
   readonly target: Target
   readonly content: string
 }
 
-export interface WriteResult {
+interface WriteResult {
   readonly operation: "write"
   readonly target: string
   readonly resource: string

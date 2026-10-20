@@ -1,15 +1,8 @@
 import { useCallback, useEffect, useState } from "react"
 
 /**
- * The smallest useful async read: a status, the value, and a way to ask again.
- *
- * Deliberately not a cache. The screens in this scaffold read small,
- * server-owned lists; the query layer that will hold transcripts and reconcile
- * after a suspension is a later unit, and inventing half of it here would give
- * that unit something to dismantle first.
- *
- * A reload keeps the last value on screen and re-reads behind it, so a
- * foreground return or a resync never blanks a list the user is reading.
+ * A status, the value, and a way to ask again. Not a cache. A reload keeps the
+ * last value on screen, so a foreground return or a resync never blanks a list.
  */
 export interface Async<A> {
   readonly status: "loading" | "ready" | "error"

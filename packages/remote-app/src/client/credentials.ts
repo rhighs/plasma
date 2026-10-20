@@ -1,30 +1,19 @@
-import * as SecureStore from "expo-secure-store"
+import { deleteItemAsync, getItemAsync, setItemAsync } from "expo-secure-store"
 import { Schema } from "effect"
 import { RemoteAccount } from "@supercode/schema/remote-account"
 
 /**
- * Where the mobile app keeps its tokens: Keychain on iOS, Keystore-backed
- * storage on Android. Tokens only — Expo documents a practical value limit
- * around 2 KB, and no session content belongs on a device anyway.
- *
- * This is the native implementation. `credentials.web.ts` is the browser one,
- * where the control plane's httpOnly cookie is the credential and nothing is
- * readable from JavaScript.
- */
-/**
- * Which credential this platform uses. Declared as the union in both
- * implementations, not inferred from the value: a literal type makes the
- * other platform's branch provably dead to the type checker, and the code
- * that consumes it has to handle whichever one it was built against.
+ * Declared as a union in both implementations so neither platform's branch is provably dead to the type checker.
  */
 export type Mode = "bearer" | "cookie"
 export const mode: Mode = "bearer"
 
+// SecureStore values are capped near 2 KB, and tokens are the only thing stored here.
 const key = "supercode.remote.tokens"
 const decode = Schema.decodeUnknownOption(RemoteAccount.Tokens)
 
 export async function load(): Promise<RemoteAccount.Tokens | undefined> {
-  const stored = await SecureStore.getItemAsync(key)
+  const stored = await getItemAsync(key)
   if (stored === null) return undefined
   // A value the schema does not recognize is discarded rather than trusted: a
   // stale shape costs one sign-in, a wrong one costs a confusing failure.
@@ -35,11 +24,11 @@ export async function load(): Promise<RemoteAccount.Tokens | undefined> {
 }
 
 export async function save(tokens: RemoteAccount.Tokens): Promise<void> {
-  await SecureStore.setItemAsync(key, JSON.stringify(tokens))
+  await setItemAsync(key, JSON.stringify(tokens))
 }
 
 export async function clear(): Promise<void> {
-  await SecureStore.deleteItemAsync(key)
+  await deleteItemAsync(key)
 }
 
 function parse(value: string): unknown {

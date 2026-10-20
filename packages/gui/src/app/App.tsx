@@ -88,7 +88,7 @@ import { ApprovalToasts } from "../features/sessions/ui/ApprovalToasts"
 import { HarnessUpdateNotice } from "../features/providers/ui/HarnessUpdateNotice"
 import { WhatsNewDialog } from "./shell/WhatsNewDialog"
 import { ProviderSignInDialog } from "../features/sessions/ui/ProviderSignInDialog"
-import { TitleBar, type Tab as TitleTab } from "./shell/TitleBar"
+import { TitleBar, type Tab } from "./shell/TitleBar"
 import { WindowControls } from "./shell/WindowControls"
 import { AssistantOverview, type AssistantOverviewTab } from "../features/assistants/ui/AssistantOverview"
 import { AssistantSettingsDialog } from "../features/assistants/ui/AssistantSettingsDialog"
@@ -912,7 +912,7 @@ function confirmDiscardUnsaved(message: string): Promise<boolean> {
   return ask(message, { title: "Supercode", kind: "warning" })
 }
 
-function titleTabsEqual(a: TitleTab[], b: TitleTab[]): boolean {
+function titleTabsEqual(a: Tab[], b: Tab[]): boolean {
   if (a.length !== b.length) return false
   return a.every((tab, index) => {
     const other = b[index]
@@ -949,7 +949,6 @@ type AppProps = {
   historyCwd?: string | null
 }
 
-/** The worktree a project's workspace currently shows. */
 function currentWorkspace(project: string): string {
   return worktreeFocus(project)?.path ?? project
 }
@@ -1238,10 +1237,7 @@ function Workspace({
   }, [tabs, sessions, activeTabId, projectCwd])
 
   const projectWorktree = useWorktreeFocus(projectCwd)
-  /** Tab or session id -> the workspace it was opened or moved in. A tab
-   * belongs to the workspace it was opened in, whatever worktree it runs in:
-   * opening a session, or moving one from its composer, never switches the
-   * workspace. Unpinned tabs (restored ones) group by their own worktree. */
+  /** Tab or session id -> the workspace it was opened or moved in. Opening or moving a session never switches workspace. */
   // Only the default workspace's tabs were saved, so every restored tab
   // belongs to it, including one its composer moved to a worktree.
   const [restoredPins] = useState(
@@ -1264,8 +1260,7 @@ function Workspace({
     return workspaceTabWorktree(tab, list)
   }, [])
   const tabWorktreeOf = useCallback((tab: WorkspaceTab) => tabWorkspace(tab, sessionsRef.current), [tabWorkspace])
-  /** Saved tabs: the app reopens on each project's default workspace, so
-   * tabs from other worktrees close with it instead of piling up. */
+  /** Tabs from other worktrees close with the saved workspace instead of piling up. */
   const keepWorkspaceTab = useCallback(
     (tab: WorkspaceTab) => {
       const project = workspaceTabCwd(tab, sessionsRef.current)
@@ -1316,7 +1311,6 @@ function Workspace({
   const foregroundSurfaceRef = useRef<{
     workspaceVisible: boolean
     standaloneSessionId?: string
-    /** A session shown beside the Assistant's chat. */
     sideSessionId?: string
   }>({ workspaceVisible: true })
   foregroundSurfaceRef.current = {
@@ -1748,12 +1742,7 @@ function Workspace({
   }
   const busySessionIds = busySessionIdsRef.current
 
-  /** Probe the active session's harness for its live model catalog whenever
-   * the active harness changes. Catalogs load lazily (probing spawns a CLI
-   * process) and the boot refresh runs before restored sessions land, so a
-   * fresh session would otherwise show only the built-in fallback model
-   * until the picker happened to be opened. Idempotent: refreshHarnessCatalogs
-   * dedupes via hasLiveCatalog and its inflight map. */
+  /** Loads the active harness's live model catalog, so a fresh session does not show only the fallback model. */
   const activeHarness = active?.harness
   useEffect(() => {
     if (!activeHarness || !isLiveHarness(activeHarness)) return
@@ -3419,8 +3408,7 @@ function Workspace({
     [onClosePane, onCloseTab, tabCloseScope],
   )
 
-  /** Open tabs per workspace in the sidebar's project, keyed by worktree
-   * path, so the switcher can show what each worktree still has open. */
+  /** Open tabs per worktree path, so the switcher shows what each worktree still has open. */
   const worktreeTabStats = useMemo(() => {
     const stats = new Map<string, { tabs: number; busy: boolean }>()
     if (!sidebarCwd || sidebarCwd === "~" || isRemoteProjectPath(sidebarCwd)) return stats
@@ -3960,7 +3948,7 @@ function Workspace({
                   : undefined
           session = {
             ...newDefaultSession(cwd),
-            title: `Ask · ${item.title}`,
+            title: `Ask: ${item.title}`,
             inboxAsk: {
               key,
               title: item.title,
@@ -5180,12 +5168,7 @@ function Workspace({
     [workspaceNavigation.selectWorkspace, closeAssistantView],
   )
 
-  /**
-   * Open a run of folders from one snapshot, committed in a single transition.
-   *
-   * Planning per folder from refs would read state React has not rendered yet,
-   * so the whole run is planned first and applied here in selection order.
-   */
+  /** Opens a run of folders from one snapshot, planned in full before any state changes. */
   const openProjects = useCallback(
     (paths: readonly string[]) => {
       const steps = planProjectOpenRun({
@@ -9537,9 +9520,7 @@ function Workspace({
     [onOpenApprovalSession],
   )
 
-  const nextTitleTabs: TitleTab[] = deckProjectTabs.map((tab) =>
-    toTitleTab(tab, sessions, dirtyFiles, unseenFinishedIds),
-  )
+  const nextTitleTabs: Tab[] = deckProjectTabs.map((tab) => toTitleTab(tab, sessions, dirtyFiles, unseenFinishedIds))
   tabProjectsRef.current = new Map(nextTitleTabs.map((tab) => [tab.id, tab.project]))
   const titleTabsRef = useRef(nextTitleTabs)
   if (!titleTabsEqual(titleTabsRef.current, nextTitleTabs)) {
@@ -10549,7 +10530,6 @@ function Workspace({
   // Renames, mascot picks and new projects show up on the rail.
   const assistantViewAssistant = assistantViewId ? assistantForSession(assistantViewId) : undefined
   const selectedAssistantActivity = resolveAssistantActivity(assistantActivity, assistantViewSession)
-  // The chat marks the turn whose activity the overview is showing.
   const assistantActivityShownTurnId =
     assistantOverviewOpen && assistantOverviewTab === "activity" ? selectedAssistantActivity?.turnId : undefined
   const assistantViewBlocks = assistantViewSession?.blocks
@@ -10742,7 +10722,6 @@ function Workspace({
       if (count) unseen.set(assistant.id, count)
     }
     return { states, unseen }
-    // The roster is read through its snapshot.
   }, [assistantsSnap, sessions, assistantReplies.counts])
   const assistantRail = useStableValue(assistantRailState)
   const busyProjectPaths = useStableValue(
@@ -10776,7 +10755,6 @@ function Workspace({
   const compactTitleBar = compactTitleNavigation && !assistantCovers
   const workspaceTitleBar = (
     <TitleBar
-      // An Assistant in full view stands apart from the project's tabs.
       tabs={assistantCovers ? NO_TITLE_TABS : titleTabs}
       assistant={
         assistantCovers && assistantViewAssistant && assistantViewSession
@@ -11263,7 +11241,6 @@ function Workspace({
                   project={active?.cwd ?? projectCwd}
                   onSelectAccount={onSelectProviderAccount}
                   onManageAccounts={() => openSettings("providers", "provider-accounts")}
-                  // An Assistant in full view has no terminal of its own.
                   terminals={assistantCovers ? undefined : runningTerminals}
                   terminalOpen={!assistantCovers && runningTerminalOpen}
                   onToggleTerminal={onToggleRunningTerminal}
@@ -11441,7 +11418,7 @@ function toTitleTab(
   sessions: Session[],
   dirtyFiles: Set<string>,
   unseenFinishedIds: ReadonlySet<string>,
-): TitleTab {
+): Tab {
   const paneIds = leafIds(tab.layout)
   const multiPane = paneIds.length > 1
   const tabSessions = paneIds

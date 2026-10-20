@@ -84,11 +84,7 @@ export interface ElicitationHandler {
     readonly params: ElicitationParams
     readonly signal: AbortSignal
   }) => Effect.Effect<ElicitationResult, Error>
-  /**
-   * Legacy era only: the server announces that a URL-mode elicitation finished out of band. Removed in
-   * 2026-07-28, where the client learns the outcome by retrying, but legacy servers still send it and
-   * it lets the form settle without the user re-running the tool.
-   */
+  // Legacy only: a URL-mode elicitation finished out of band; lets the form settle without re-running the tool.
   readonly complete: (input: {
     readonly server: string
     readonly elicitationID: ElicitRequestURLParams["elicitationId"]
@@ -124,11 +120,7 @@ export interface Connection {
   readonly rootsChanged: () => Effect.Effect<void>
 }
 
-/**
- * Connects an MCP server; closing the calling scope tears down the transport and any spawned process.
- * A stdio server is spawned through the location's `Environment`, so it runs wherever the location's
- * shell commands run rather than always on the host.
- */
+/** Connects an MCP server; closing the calling scope tears down the transport and any spawned process. */
 export const connect = Effect.fnUntraced(function* (
   server: string,
   config: typeof ConfigMCP.Server.Type,

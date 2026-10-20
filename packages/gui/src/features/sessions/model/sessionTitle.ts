@@ -102,8 +102,3 @@ export function parseGeneratedSessionTitle(raw: string, message: string): Genera
   if (words < 2 || words > 10) return null
   return { title: fallback, workItem: null }
 }
-
-/** Backwards-compatible title-only parser for callers that do not need metadata. */
-export function parseGeneratedThreadTitle(raw: string): string | null {
-  return parseGeneratedSessionTitle(raw, "")?.title ?? null
-}

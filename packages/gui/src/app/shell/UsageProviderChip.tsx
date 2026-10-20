@@ -63,7 +63,6 @@ const USAGE_CHIP_CLASSES: Record<UsageChipVariant, string> = {
     "inline-flex h-6.5 min-w-0 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 text-content/55 transition-colors hover:bg-content/8 hover:text-content focus-visible:outline-2 focus-visible:outline-accent",
 }
 
-/** The refresh button beside the usage chips, per variant. */
 export const USAGE_REFRESH_CLASSES: Record<UsageChipVariant, string> = {
   footer:
     "grid size-4.5 shrink-0 place-items-center rounded text-content/40 hover:bg-content/10 hover:text-content disabled:opacity-50",
@@ -556,9 +555,7 @@ function SwitchSuggestion({
   return (
     <section className="mt-2 flex items-center gap-2.5 rounded-lg bg-content/[0.045] px-3 py-2.5 ring-1 ring-inset ring-content/[0.06]">
       <div className="min-w-0 flex-1">
-        <p className="text-[10px] leading-4 text-content/45">
-          {exhausted ? "Out of usage" : "Running low"} · switch to
-        </p>
+        <p className="text-[10px] leading-4 text-content/45">{exhausted ? "Out of usage" : "Running low"}, switch to</p>
         <p className="mt-0.5 flex min-w-0 items-center gap-2 text-[11px]">
           <span className="min-w-0 truncate font-medium">{account.label}</span>
           <AccountStatusLabel status={accountStatus(limits, now)} className="text-[10px]" />

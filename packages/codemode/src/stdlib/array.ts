@@ -388,10 +388,7 @@ export const arrayGlobal = <R>(ctx: Interpreter<R>) => {
   return array
 }
 
-/**
- * The callback methods Array and Uint8Array share. They fix the iteration length while reading existing elements
- * live; `wrap` builds the collection `map` and `filter` return.
- */
+/** Callback methods Array and Uint8Array share. They fix the iteration length while reading existing elements live; `wrap` builds the collection `map` and `filter` return. */
 export const callbackMethods = <R, T extends Obj>(
   ctx: Interpreter<R>,
   label: string,

@@ -15,7 +15,7 @@ export function expandTheme<Definition extends ModeDefinition>(definition: Defin
   }
 }
 
-export function expandTokens(definition: ThemeTokensDefinition, semanticFallbacks = true): ThemeTokensDefinition {
+function expandTokens(definition: ThemeTokensDefinition, semanticFallbacks = true): ThemeTokensDefinition {
   return {
     ...definition,
     text: expandText(definition.text, semanticFallbacks),

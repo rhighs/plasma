@@ -15,24 +15,13 @@ export const EDIT_PATH = "/videos/edits"
 export const EXTEND_PATH = "/videos/extensions"
 export const STATUS_PATH = "/videos"
 
-// ---------------------------------------------------------------------------
-// 1. Public model input
-// ---------------------------------------------------------------------------
-
-/**
- * Provider-native options. Common fields (`frames`, `references`, `video`, `durationSeconds`, `aspectRatio`,
- * `resolution`, `audio`) live on the request. `mode` selects the endpoint a `video` input is sent to.
- */
+/** Provider-native options. `mode` selects the endpoint a `video` input is sent to. */
 export type XAIVideoOptions = {
   readonly mode?: "edit" | "extend"
   readonly reference_audios?: ReadonlyArray<{ readonly voice_id: string }>
 } & Record<string, unknown>
 
 export type Request = VideoRequestFor<XAIVideoOptions>
-
-// ---------------------------------------------------------------------------
-// 2. Token and response schemas
-// ---------------------------------------------------------------------------
 
 export const Token = Schema.Struct({ requestID: Schema.String })
 export type Token = Schema.Schema.Type<typeof Token>
@@ -72,10 +61,6 @@ const FAILURE = {
   permission_denied: "Authentication",
 } as const satisfies Record<string, MediaProtocol.Failure>
 
-// ---------------------------------------------------------------------------
-// 5. Request body construction
-// ---------------------------------------------------------------------------
-
 const mediaInput = (asset: Media.Asset) =>
   ProviderShared.mediaReference(asset, route.provider, route.name).pipe(
     Effect.map((reference) => (reference.type === "ref" ? { file_id: reference.value } : { url: reference.value })),
@@ -111,10 +96,6 @@ const fromRequest = Effect.fn("XAIVideo.fromRequest")(function* (request: Reques
     ) ?? {},
   )
 })
-
-// ---------------------------------------------------------------------------
-// 6. Response decoding
-// ---------------------------------------------------------------------------
 
 const decodeStart = route.decodeStarted(StartResponse, (value) => ({
   token: { requestID: value.request_id },
@@ -176,10 +157,6 @@ const decodeResult = Effect.fn("XAIVideo.decodeResult")(function* (
     providerMetadata: { xai: { requestId: context.token.requestID, model: decoded.model ?? undefined } },
   })
 })
-
-// ---------------------------------------------------------------------------
-// 7. Protocol and route
-// ---------------------------------------------------------------------------
 
 const statusPath = (token: Token) => `${STATUS_PATH}/${token.requestID}`
 

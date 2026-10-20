@@ -117,11 +117,11 @@ test("?/fork displays only fork help without executing the command", async () =>
   )
   await app.mockInput.typeText("?/fork")
   app.mockInput.pressEnter()
-  await app.waitForFrame((frame) => frame.includes("help · /fork") && frame.includes("Fork session"))
+  await app.waitForFrame((frame) => frame.includes("help: /fork") && frame.includes("Fork session"))
   expect(forks).toBe(0)
   app.mockInput.pressEscape()
   await app.waitForFrame(
-    (frame) => !frame.includes("help · /fork") && app.renderer.currentFocusedRenderable instanceof TextareaRenderable,
+    (frame) => !frame.includes("help: /fork") && app.renderer.currentFocusedRenderable instanceof TextareaRenderable,
   )
 })
 

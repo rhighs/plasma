@@ -1,6 +1,6 @@
 /** Visual-only: turn a bash argv into Read / Find / List when the intent is obvious. */
 
-export type ShellIntent = {
+type ShellIntent = {
   verb: "Read" | "Find" | "List" | "Edit" | "Write"
   path?: string
   query?: string
@@ -53,12 +53,7 @@ export function inferShellIntent(command: string): ShellIntent | undefined {
   )
 }
 
-/**
- * Codex may expose a command through the argv used to launch the user's shell,
- * for example `/bin/zsh -lc "cat package.json"` or
- * `pwsh.exe -Command "Get-Content package.json"`. The launcher is transport
- * noise for this visual-only classifier; inspect the script it was given.
- */
+/** Codex may wrap a command in the user's shell launcher; inspect the script inside it. */
 export function unwrapShellCommand(command: string): string {
   let current = command.trim()
   for (let depth = 0; depth < 2; depth += 1) {

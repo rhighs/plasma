@@ -44,7 +44,7 @@ export const browserOutboxStore = (): OutboxStore => ({
   },
 })
 
-export const newPostID = () => `chp_${crypto.randomUUID().replaceAll("-", "")}`
+const newPostID = () => `chp_${crypto.randomUUID().replaceAll("-", "")}`
 
 const isIntent = (val: unknown): val is Intent =>
   typeof val === "object" &&

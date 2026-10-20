@@ -1,13 +1,12 @@
-import { invoke as tauriInvoke } from "@tauri-apps/api/core"
-import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event"
+import { invoke } from "@tauri-apps/api/core"
+import { listen, type UnlistenFn } from "@tauri-apps/api/event"
 import {
   runtimeProviderBinaryPath,
   type ConfigurableBinaryProvider,
 } from "../../../features/providers/model/providerBinaryPaths"
 
-/** Process I/O is supplied by the desktop or a headless host. Provider
- * protocols never need to know which process owns their children. */
-export interface ChildBackend {
+/** Process I/O comes from the desktop or a headless host. */
+interface ChildBackend {
   invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>
   listen<T>(event: string, handler: (event: { payload: T }) => void): Promise<UnlistenFn>
 }
@@ -19,22 +18,11 @@ export function configureChildBackend(next: ChildBackend): void {
   backend = next
 }
 
-export function hasHeadlessChildBackend(): boolean {
-  return backend !== undefined
-}
-
-/** Provider-owned transcript files are read on the machine running the child. */
-export function readHarnessTextFile(path: string): Promise<string> {
-  return invoke<string>(backend ? "harness_read_text_file" : "read_text_file", {
-    path,
-  })
-}
-
 export function prepareAssistantCodexStore(
   providerAccountId?: string,
   threadId?: string,
 ): Promise<{ home: string; hasThread: boolean }> {
-  return invoke("codex_assistant_store_prepare", { providerAccountId, threadId })
+  return hostInvoke("codex_assistant_store_prepare", { providerAccountId, threadId })
 }
 
 export function copyAssistantCodexThreads(
@@ -43,7 +31,7 @@ export function copyAssistantCodexThreads(
   paths: string[],
   sqliteHome?: string,
 ): Promise<void> {
-  return invoke("codex_assistant_store_copy", {
+  return hostInvoke("codex_assistant_store_copy", {
     providerAccountId,
     threadId,
     paths,
@@ -55,18 +43,18 @@ export function restoreAssistantCodexAgentState(
   providerAccountId: string | undefined,
   threadId: string,
 ): Promise<void> {
-  return invoke("codex_assistant_store_restore_agent_state", {
+  return hostInvoke("codex_assistant_store_restore_agent_state", {
     providerAccountId,
     threadId,
   })
 }
 
-function invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
-  return backend ? backend.invoke<T>(command, args) : tauriInvoke<T>(command, args)
+function hostInvoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  return backend ? backend.invoke<T>(command, args) : invoke<T>(command, args)
 }
 
-function listen<T>(event: string, handler: (event: { payload: T }) => void): Promise<UnlistenFn> {
-  return backend ? backend.listen(event, handler) : tauriListen(event, handler)
+function hostListen<T>(event: string, handler: (event: { payload: T }) => void): Promise<UnlistenFn> {
+  return backend ? backend.listen(event, handler) : listen(event, handler)
 }
 
 type LinePayload = { sessionId: string; line: string }
@@ -136,7 +124,7 @@ function ensureBridge() {
   bridgeAttempt = attempt
   const installation = Promise.all([
     register(
-      listen<LinesPayload>("harness-stdout", (event) => {
+      hostListen<LinesPayload>("harness-stdout", (event) => {
         const { payload } = event
         const { sessionId } = payload
         const lines = "lines" in payload ? payload.lines : [payload.line]
@@ -151,13 +139,13 @@ function ensureBridge() {
       }),
     ),
     register(
-      listen<LinePayload>("harness-stderr", (event) => {
+      hostListen<LinePayload>("harness-stderr", (event) => {
         const { sessionId, line } = event.payload
         stderrHandlers.get(sessionId)?.(line)
       }),
     ),
     register(
-      listen<ExitPayload>("harness-exit", (event) => {
+      hostListen<ExitPayload>("harness-exit", (event) => {
         const { sessionId, code, pid } = event.payload
         const handler = exitHandlers.get(sessionId)
         if (!handler || pid == null || pid <= 0) return
@@ -175,7 +163,7 @@ function ensureBridge() {
       }),
     ),
     register(
-      listen<SsePayload>("harness-sse", (event) => {
+      hostListen<SsePayload>("harness-sse", (event) => {
         const { payload } = event
         const { sessionId } = payload
         const events = "events" in payload ? payload.events : [payload.data]
@@ -189,7 +177,7 @@ function ensureBridge() {
       }),
     ),
     register(
-      listen<SseEndPayload>("harness-sse-end", (event) => {
+      hostListen<SseEndPayload>("harness-sse-end", (event) => {
         const { sessionId, error } = event.payload
         sseEndHandlers.get(sessionId)?.(error ?? undefined)
       }),
@@ -292,13 +280,6 @@ export function watchSse(sessionId: string, onData: SseHandler, onEnd?: SseEndHa
   if (queued) queued.forEach(onData)
 }
 
-export function unwatchSse(sessionId: string) {
-  sseHandlers.delete(sessionId)
-  sseEndHandlers.delete(sessionId)
-  sseBuffer.delete(sessionId)
-  ownedSse.delete(sessionId)
-}
-
 export async function spawnChild(
   sessionId: string,
   command: string,
@@ -312,7 +293,7 @@ export async function spawnChild(
   pendingExit.delete(sessionId)
   ownedChildren.add(sessionId)
   const binaryPath = binaryProvider ? runtimeProviderBinaryPath(binaryProvider) : undefined
-  const pid = await invoke<number>("harness_spawn", {
+  const pid = await hostInvoke<number>("harness_spawn", {
     sessionId,
     command,
     args,
@@ -333,14 +314,14 @@ export async function spawnChild(
 }
 
 export function writeChild(sessionId: string, line: string): Promise<void> {
-  return invoke("harness_write", { sessionId, line })
+  return hostInvoke("harness_write", { sessionId, line })
 }
 
 export function killChild(sessionId: string): Promise<void> {
   livePid.delete(sessionId)
   pendingExit.delete(sessionId)
   unwatchChild(sessionId)
-  return invoke("harness_kill", { sessionId })
+  return hostInvoke("harness_kill", { sessionId })
 }
 
 export function killAllChildren(): Promise<void> {
@@ -355,7 +336,7 @@ export function killAllChildren(): Promise<void> {
   ownedSse.clear()
   livePid.clear()
   pendingExit.clear()
-  return invoke("harness_kill_all")
+  return hostInvoke("harness_kill_all")
 }
 
 type ResolvedHarnessBinary = { path: string; args?: string[] }
@@ -366,7 +347,7 @@ async function resolveHarnessBinary(
 ): Promise<ResolvedHarnessBinary> {
   const configuredPath = binaryPath === undefined ? runtimeProviderBinaryPath(provider) : binaryPath?.trim()
   if (configuredPath) {
-    return invoke("harness_resolve_configured", {
+    return hostInvoke("harness_resolve_configured", {
       provider,
       binaryPath: configuredPath,
     })
@@ -376,7 +357,7 @@ async function resolveHarnessBinary(
     claude: "harness_resolve_claude",
     codex: "harness_resolve_codex",
   }
-  return invoke(command[provider])
+  return hostInvoke(command[provider])
 }
 
 export function resolveCodexBinary(binaryPath?: string | null): Promise<{ path: string }> {
@@ -387,28 +368,9 @@ export function resolveClaudeBinary(binaryPath?: string | null): Promise<{ path:
   return resolveHarnessBinary("claude", binaryPath)
 }
 
-export function freeHarnessPort(): Promise<number> {
-  return invoke("harness_free_port")
-}
-
-export function harnessHttp(input: {
-  url: string
-  method: string
-  headers?: Record<string, string>
-  body?: string
-  timeoutMs?: number
-}): Promise<{ status: number; body: string }> {
-  return invoke("harness_http", input)
-}
-
 export function openHarnessSse(sessionId: string, url: string, headers?: Record<string, string>): Promise<void> {
   ownedSse.add(sessionId)
-  return invoke("harness_sse_open", { sessionId, url, headers })
-}
-
-export function closeHarnessSse(sessionId: string): Promise<void> {
-  unwatchSse(sessionId)
-  return invoke("harness_sse_close", { sessionId })
+  return hostInvoke("harness_sse_open", { sessionId, url, headers })
 }
 
 export type HarnessBinaryInspection = {
@@ -439,7 +401,7 @@ export function inspectHarnessBinary(
 /** Runs the CLI's own self-update against the binary Supercode uses. */
 export async function updateHarnessCli(provider: ConfigurableBinaryProvider): Promise<void> {
   const resolved = await resolveHarnessBinary(provider)
-  await invoke("harness_update", {
+  await hostInvoke("harness_update", {
     command: resolved.path,
     binaryProvider: provider,
     binaryPath: runtimeProviderBinaryPath(provider),
@@ -455,7 +417,7 @@ export function execChild(
 ): Promise<string> {
   const binaryPath =
     binaryPathOverride === undefined && binaryProvider ? runtimeProviderBinaryPath(binaryProvider) : binaryPathOverride
-  return invoke("harness_exec", {
+  return hostInvoke("harness_exec", {
     command,
     args,
     cwd,

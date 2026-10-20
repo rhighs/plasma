@@ -1,6 +1,6 @@
 export * as ShellScan from "./scan.js"
 
-export type OpaqueReason =
+type OpaqueReason =
   | "command-substitution"
   | "compound-command"
   | "dynamic-command-name"

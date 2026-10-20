@@ -13,20 +13,12 @@ export const DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1bet
 /** Veo keeps generated files for two days; the asset carries that deadline so callers materialize in time. */
 const FILE_RETENTION = Duration.days(2)
 
-// ---------------------------------------------------------------------------
-// 1. Public model input
-// ---------------------------------------------------------------------------
-
 /** Provider-native `parameters`. Common fields (`aspectRatio`, `resolution`, `durationSeconds`, `seed`) live on the request. */
 export type GoogleVideoOptions = {
   readonly personGeneration?: OpenString<"allow_all" | "allow_adult" | "dont_allow">
 } & Record<string, unknown>
 
 export type Request = VideoRequestFor<GoogleVideoOptions>
-
-// ---------------------------------------------------------------------------
-// 2. Token and response schemas
-// ---------------------------------------------------------------------------
 
 /** The long-running operation name, e.g. `models/veo-3.1-generate-preview/operations/abc123`. */
 export const Token = Schema.Struct({ operation: Schema.String })
@@ -71,10 +63,6 @@ const FAILURE = {
   11: "InvalidRequest", // OUT_OF_RANGE
   16: "Authentication", // UNAUTHENTICATED
 } as const satisfies Record<number, MediaProtocol.Failure>
-
-// ---------------------------------------------------------------------------
-// 5. Request body construction
-// ---------------------------------------------------------------------------
 
 // Veo takes inline media only; a prior Veo output is `Media.url` with transient auth, so materialize it first.
 const inlineMedia = (asset: Media.Asset) =>
@@ -128,10 +116,6 @@ const fromRequest = Effect.fn("GoogleVideo.fromRequest")(function* (request: Req
     ) ?? {},
   )
 })
-
-// ---------------------------------------------------------------------------
-// 6. Response decoding
-// ---------------------------------------------------------------------------
 
 const decodeStart = route.decodeStarted(StartResponse, (value) => ({
   token: { operation: value.name },
@@ -203,10 +187,6 @@ const decodeResult = Effect.fn("GoogleVideo.decodeResult")(function* (
     },
   })
 })
-
-// ---------------------------------------------------------------------------
-// 7. Protocol and route
-// ---------------------------------------------------------------------------
 
 const operationPath = (token: Token) => `/${token.operation}`
 

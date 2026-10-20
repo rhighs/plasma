@@ -2,9 +2,9 @@ import { invoke } from "@tauri-apps/api/core"
 import { recordInboxSelfActivity } from "./inboxSelfActivity"
 import { normalizeProjectPath } from "../../projects/model/recents"
 
-export type AzureDevOpsKind = "issue" | "pr"
+type AzureDevOpsKind = "issue" | "pr"
 
-export type AzureDevOpsStatus = {
+type AzureDevOpsStatus = {
   connected: boolean
   url: string
   organization: string
@@ -24,7 +24,7 @@ export type AzureDevOpsWorkItem = {
   attentionReason: string
 }
 
-export type AzureDevOpsWorkItemDetails = {
+type AzureDevOpsWorkItemDetails = {
   body: string
   author: string
   authorAvatarUrl?: string
@@ -33,7 +33,7 @@ export type AzureDevOpsWorkItemDetails = {
   reviewDecision?: string
 }
 
-export type AzureDevOpsWorkItemComment = {
+type AzureDevOpsWorkItemComment = {
   id: string
   kind: string
   author: string
@@ -57,7 +57,7 @@ export type AzureDevOpsWorkItemThread = {
   headRefName: string
 }
 
-export type AzureDevOpsMrDiff = {
+type AzureDevOpsMrDiff = {
   additions: number
   deletions: number
   files: { path: string; additions: number; deletions: number }[]
@@ -259,7 +259,7 @@ export async function azureDevOpsMrDiff(repo: string, number: number): Promise<A
   return pending
 }
 
-export function notifyAzureDevOpsChange() {
+function notifyAzureDevOpsChange() {
   if (typeof window === "undefined") return
   window.dispatchEvent(new Event(AZUREDEVOPS_CHANGE_EVENT))
 }

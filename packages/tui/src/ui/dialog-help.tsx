@@ -36,7 +36,7 @@ export function helpSections(shortcuts: ShortcutLookup, commands: readonly HelpC
   const sections: HelpSection[] = [
     {
       title: "autonomy",
-      rows: [["enter", "send a task · the agent acts on its own"]],
+      rows: [["enter", "send a task and the agent acts on it"]],
     },
     {
       title: "goals",
@@ -49,14 +49,14 @@ export function helpSections(shortcuts: ShortcutLookup, commands: readonly HelpC
     },
     {
       title: "agents",
-      rows: [["subagents · teams", "results return through the mailbox"]],
+      rows: [["subagents, teams", "results return through the mailbox"]],
     },
     {
       title: "context",
       rows: [
         ["@file", "attach a file"],
-        ["@agent · @skill", "hand off to an agent or load a skill"],
-        ["/btw <question>", "a side question · f forks the answer"],
+        ["@agent, @skill", "hand off to an agent or load a skill"],
+        ["/btw <question>", "a side question; f forks the answer"],
         ["?/<command>", "show help for one command without running it"],
       ],
     },
@@ -129,7 +129,7 @@ export function DialogHelp() {
         />
       }
     >
-      <text fg={theme.text.muted}>supercode acts on its own · you watch, steer and interrupt</text>
+      <text fg={theme.text.muted}>supercode acts on its own; you watch, steer and interrupt</text>
       <scrollbox
         ref={(val: ScrollBoxRenderable) => (scroll = val)}
         height={height()}
@@ -172,14 +172,14 @@ export function DialogCommandHelp(props: {
     commands: [{ bind: "return", title: "Close command help", group: "Dialog", run: () => dialog.clear() }],
   }))
   return (
-    <DialogFrame title={`help · /${props.name}`} footer={<DialogHints hints={[["esc", "close"]]} />}>
+    <DialogFrame title={`help: /${props.name}`} footer={<DialogHints hints={[["esc", "close"]]} />}>
       <text fg={theme.text.base}>{props.title}</text>
       <text fg={theme.text.muted} wrapMode="word">
         {props.description ?? props.title}
       </text>
       <text fg={theme.text.muted}>{`/${props.name}${props.arguments ? " <arguments>" : ""}`}</text>
-      <For each={props.aliases ?? []}>{(alias) => <text fg={theme.text.muted}>{`alias · /${alias}`}</text>}</For>
-      {props.shortcut ? <text fg={theme.text.muted}>{`key · ${props.shortcut}`}</text> : null}
+      <For each={props.aliases ?? []}>{(alias) => <text fg={theme.text.muted}>{`alias: /${alias}`}</text>}</For>
+      {props.shortcut ? <text fg={theme.text.muted}>{`key: ${props.shortcut}`}</text> : null}
     </DialogFrame>
   )
 }

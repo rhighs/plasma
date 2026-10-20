@@ -10,8 +10,6 @@ type State = {
 
 const [state, setState] = createStore<State>({ bySession: {}, lost: {} })
 
-export const watches = state
-
 /** Every watcher a session owns, running or not; a stopped one keeps its row until it is removed. */
 export const watchesFor = (sessionID: string) => state.bySession[sessionID] ?? []
 

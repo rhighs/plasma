@@ -468,7 +468,7 @@ const MARKDOWN_COMPONENTS = {
  * With dir="auto" Streamdown wraps each block in
  * `<div dir="..." style="display: contents">`. WebKit's triple-click then runs
  * past the block to the end of the reply, because a contents box gives the
- * selection no block boundary to stop at (#496). Keep the per-block direction
+ * selection no block boundary to stop at. Keep the per-block direction
  * but put it on a real block box; index.css zeroes its margins so spacing still
  * comes from the block inside it.
  */
@@ -509,7 +509,7 @@ export const AgentMarkdown = memo(function AgentMarkdown({
   allowRemoteMedia?: boolean
   /** Show local images and videos the text links to, in place of the links. */
   localMedia?: boolean
-  /** Show a newline inside a block as a line break, as a document does (#591). */
+  /** Show a newline inside a block as a line break, as a document does. */
   hardBreaks?: boolean
 }) {
   const [fileMenu, setFileMenu] = useState<FileLinkMenu | null>(null)

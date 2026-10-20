@@ -1,13 +1,6 @@
 import { PROJECT_MASCOTS, findMascot } from "./projectMascots"
 
-/**
- * High-fidelity project mascots: the project's original 8×8 front sprites, styled
- * like the mascot studio's portraits — soft pastel blocks with a shallow
- * extruded edge, catch-lights on the top-left, accent bands and glossy eyes.
- *
- * Figures sit on a 16-unit grid, 1.5 units per sprite cell, centered with a
- * margin so they read at the same weight as the rest of the chrome.
- */
+/** Mascot sprites on a 16-unit grid, 1.5 units per sprite cell. */
 export const PIXEL_GRID = 16
 
 const CELL = 1.5

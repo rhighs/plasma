@@ -138,7 +138,6 @@ export function linkedWorkItemInboxKey(linked: LinkedWorkItem): string {
   return `github:${inboxIdentityKey(linked)}`
 }
 
-/** Find local sessions whose persisted GitHub identity matches an Inbox row. */
 export function relatedSessionsForInboxItem<T extends { linkedWorkItem?: LinkedWorkItem }>(
   item: InboxItem,
   sessions: readonly T[],

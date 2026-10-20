@@ -7,11 +7,11 @@ import {
   type DiagramPoint,
 } from "./geometry.js"
 
-export type DiagramLineCornerStyle = "square" | "rounded"
-export type DiagramLineStyle = "single" | "heavy" | "dashed"
-export type DiagramArrowHeadStyle = "filled" | "line"
+type DiagramLineCornerStyle = "square" | "rounded"
+type DiagramLineStyle = "single" | "heavy" | "dashed"
+type DiagramArrowHeadStyle = "filled" | "line"
 
-export interface DiagramDiamondCharacters {
+interface DiagramDiamondCharacters {
   topLeft: string
   topRight: string
   upperLeft: string
@@ -31,7 +31,7 @@ export interface DiagramDiamondCharacters {
 export const DIAGRAM_ARROW_HEADS = new Set(["▶", "◀", "▼", "▲", "→", "←", "↓", "↑"])
 const HEAVY_LINE_GLYPHS = new Set(Object.values(BorderChars.heavy))
 
-export const DIAGRAM_DIAMOND_CHARS = {
+const DIAGRAM_DIAMOND_CHARS = {
   topLeft: "╭",
   topRight: "╮",
   upperLeft: "╭",

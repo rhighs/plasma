@@ -2,7 +2,7 @@ import { sameProjectPath } from "../../projects/model/recents"
 
 const MAX_PENDING_AGE_MS = 10 * 60_000
 
-export type InboxSelfActivityTarget = {
+type InboxSelfActivityTarget = {
   provider: "github" | "gitlab" | "linear" | "jira" | "azuredevops"
   kind?: "issue" | "pr" | "linear" | "jira"
   repo?: string
@@ -11,7 +11,7 @@ export type InboxSelfActivityTarget = {
   projectPath?: string
 }
 
-export type InboxSelfActivityItem = InboxSelfActivityTarget & {
+type InboxSelfActivityItem = InboxSelfActivityTarget & {
   kind: "issue" | "pr" | "linear" | "jira"
   number: number
   projectPath: string

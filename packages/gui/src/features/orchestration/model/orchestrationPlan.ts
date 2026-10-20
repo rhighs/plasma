@@ -6,7 +6,7 @@ export type OrchestrationChoice = {
   model: string
   name: string
 }
-export type OrchestrationSettings = {
+type OrchestrationSettings = {
   choices: OrchestrationChoice[]
   maxWorkers: number
 }
@@ -249,7 +249,7 @@ export async function completeOrRepairOrchestrationProposal(
   return completeOrchestrationProposal(draft, corrected)
 }
 
-export function proposalMarkdown(proposal: OrchestrationProposal): string {
+function proposalMarkdown(proposal: OrchestrationProposal): string {
   return [
     `# ${proposal.title}`,
     proposal.summary,

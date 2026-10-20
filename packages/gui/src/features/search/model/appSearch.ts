@@ -9,7 +9,7 @@ import { transcriptBlockText } from "../../sessions/model/transcriptFind"
 
 export type SearchScope = "all" | "conversations" | "files" | "projects"
 
-export type ConversationHit = {
+type ConversationHit = {
   id: string
   kind: "conversation"
   sessionId: string
@@ -21,7 +21,7 @@ export type ConversationHit = {
   positions: number[]
 }
 
-export type MessageHit = {
+type MessageHit = {
   id: string
   kind: "message"
   sessionId: string
@@ -35,7 +35,7 @@ export type MessageHit = {
   score: number
 }
 
-export type FileHit = {
+type FileHit = {
   id: string
   kind: "file"
   path: string
@@ -45,7 +45,7 @@ export type FileHit = {
   positions: number[]
 }
 
-export type ContentHit = {
+type ContentHit = {
   id: string
   kind: "content"
   path: string
@@ -56,7 +56,7 @@ export type ContentHit = {
   preview: string
 }
 
-export type ProjectHit = {
+type ProjectHit = {
   id: string
   kind: "project"
   path: string
@@ -67,7 +67,7 @@ export type ProjectHit = {
 
 export type AppSearchHit = ConversationHit | MessageHit | FileHit | ContentHit | ProjectHit
 
-export type GroupedHits = {
+type GroupedHits = {
   conversations: ConversationHit[]
   messages: MessageHit[]
   files: FileHit[]
@@ -385,10 +385,6 @@ export function groupHits(hits: AppSearchHit[], scope: SearchScope): GroupedHits
 
 export function flattenGrouped(grouped: GroupedHits): AppSearchHit[] {
   return [...grouped.conversations, ...grouped.messages, ...grouped.files, ...grouped.content, ...grouped.projects]
-}
-
-export function groupedCount(grouped: GroupedHits): number {
-  return flattenGrouped(grouped).length
 }
 
 function isSearchableRole(role: Block["role"]): boolean {

@@ -352,7 +352,6 @@ function scrollParent(node: HTMLElement | null): HTMLElement | null {
   return null
 }
 
-/** A launched session open over the overview, live and fully usable. */
 export function LaunchedSessionPage({
   title,
   onBack,

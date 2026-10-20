@@ -69,9 +69,7 @@ export function AssistantRailSection({ activeId, states, unseenCounts, onOpen, o
           No assistants here yet. Open a project to start a session.
         </p>
       ) : (
-        <p className="px-4 pb-1 text-[11px] leading-snug text-content/50">
-          Legacy local assistants · not server-scheduled · export in Settings
-        </p>
+        <p className="px-4 pb-1 text-[11px] leading-snug text-content/50">Local assistants</p>
       )}
       <div className="flex flex-col gap-px px-2">
         {assistants.map((assistant) => {
@@ -110,14 +108,8 @@ export function AssistantRailSection({ activeId, states, unseenCounts, onOpen, o
             >
               <button
                 type="button"
-                title={[look.name, "Legacy local desktop data", projects, status].filter(Boolean).join("\n")}
-                aria-label={[
-                  look.name,
-                  "legacy local",
-                  status ?? "idle",
-                  unseen ? unreadLabel(unseen) : undefined,
-                  projects,
-                ]
+                title={[look.name, "Stored on this computer", projects, status].filter(Boolean).join("\n")}
+                aria-label={[look.name, "local", status ?? "idle", unseen ? unreadLabel(unseen) : undefined, projects]
                   .filter(Boolean)
                   .join(", ")}
                 aria-current={selected ? "true" : undefined}

@@ -1,5 +1,5 @@
 import { GitCompare, GripVertical, Terminal, X } from "../../../shared/ui/icons"
-import type { PointerEvent as ReactPointerEvent, ReactNode } from "react"
+import type { PointerEvent, ReactNode } from "react"
 import { useLayoutEffect, useRef, useState } from "react"
 import { copyText } from "../../../platform/tauri/clipboard"
 import { basename, openPathWithDefaultApp, revealPath } from "../../../platform/tauri/fs"
@@ -40,12 +40,12 @@ type Props = {
   /** Double-click makes a preview tab permanent. */
   onPinFile?: (fileId: string) => void
   onReorder: (ids: string[]) => void
-  onPaneDragStart?: (event: ReactPointerEvent<HTMLElement>) => void
+  onPaneDragStart?: (event: PointerEvent<HTMLElement>) => void
   label?: string
   trailing?: ReactNode
 }
 
-export type SurfaceTabPresentation = {
+type SurfaceTabPresentation = {
   name: string
   label: string
   iconName: string
@@ -129,7 +129,7 @@ export function surfaceTabPresentation(file: FilePaneTab): SurfaceTabPresentatio
       name,
       label: name,
       iconName: "AGENT",
-      tooltip: `${name} — orchestration agent`,
+      tooltip: `${name} (agent)`,
     }
   }
 

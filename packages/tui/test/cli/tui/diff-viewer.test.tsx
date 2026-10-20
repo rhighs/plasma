@@ -815,7 +815,7 @@ test.each([false, true])(
       expect(viewer.app.captureCharFrame()).not.toContain("showing uncommitted")
       expect(viewer.vcsDiffInput()).toEqual({ location: session.location, mode: "branch", context: "12" })
       await chooseSource(viewer, 1)
-      await viewer.app.waitForFrame((frame) => frame.includes("Committed comparison unavailable"))
+      await viewer.app.waitForFrame((frame) => frame.includes("Committed comparison needs a base branch"))
       expect(viewer.app.captureCharFrame()).toContain("Base not reported")
       expect(viewer.app.captureCharFrame()).not.toContain("No changes to show")
       expect(viewer.app.captureCharFrame()).not.toContain("branch.txt")

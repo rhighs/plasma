@@ -1,6 +1,6 @@
-//! Git-backed recordings of workspace changes during a turn. These snapshots
-//! record what changed. Shared reviews require successful edit evidence for
-//! each displayed file, without inferring which process owns individual lines.
+//! Git-backed recordings of workspace changes during a turn. Shared reviews require
+//! successful edit evidence for each displayed file, without inferring which process
+//! owns individual lines.
 use super::*;
 use std::io::Write;
 

@@ -142,8 +142,7 @@ export function UnifiedDiffView({
   const toggleFile = useCallback((id: string) => {
     setOpen((current) => {
       const next = new Set(current)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
+      if (!next.delete(id)) next.add(id)
       return next
     })
   }, [])
@@ -159,8 +158,7 @@ export function UnifiedDiffView({
   }, [])
 
   const bindFileRef = useCallback((id: string, node: HTMLElement | null) => {
-    if (node) fileRefs.current.set(id, node)
-    else fileRefs.current.delete(id)
+    node ? fileRefs.current.set(id, node) : fileRefs.current.delete(id)
   }, [])
 
   if (files.length === 0) {

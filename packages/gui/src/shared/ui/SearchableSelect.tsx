@@ -13,7 +13,7 @@ import { LAYER } from "../lib/layers"
 import type { PopoverAlign } from "../lib/popover"
 import { Popover } from "./Popover"
 
-export type SearchableSelectOption = {
+type SearchableSelectOption = {
   value: string
   label: string
   keywords?: string

@@ -48,14 +48,14 @@ export function TerminalPane(props: {
   let disposed = false
   let exited = false
   let size: TerminalSize | undefined
-  let canonicalSize: TerminalSize | undefined
+  let serverSize: TerminalSize | undefined
   let terminalSize: TerminalSize | undefined
   let lastIntermediateRender = 0
   let terminalTheme: Uint8Array | undefined
   let waitingSize: { size: TerminalSize; resolve: () => void } | undefined
 
-  const setCanonicalSize = (value: TerminalSize) => {
-    canonicalSize = value
+  const setServerSize = (value: TerminalSize) => {
+    serverSize = value
     if (!terminal) return
     terminal.width = value.cols
     terminal.height = value.rows
@@ -91,7 +91,7 @@ export function TerminalPane(props: {
   }
 
   const processStream = () => {
-    if (disposed || !terminal || !sameSize(canonicalSize, terminalSize)) return
+    if (disposed || !terminal || !sameSize(serverSize, terminalSize)) return
     while (stream.length > 0) {
       const item = stream[0]!
       if (item.type === "output") {
@@ -107,8 +107,8 @@ export function TerminalPane(props: {
         continue
       }
       if (item.type === "resize") {
-        setCanonicalSize(item.size)
-        if (!sameSize(canonicalSize, terminalSize)) return
+        setServerSize(item.size)
+        if (!sameSize(serverSize, terminalSize)) return
         stream.shift()
         if (item.checkpoint) {
           terminal.write(Buffer.concat([Buffer.from("\x1bc"), Buffer.from(item.checkpoint)]))
@@ -175,7 +175,7 @@ export function TerminalPane(props: {
   async function connect() {
     const snapshot = await client.api.experimental.persistentPty.snapshot({ ptyID: props.ptyID })
     if (disposed) return
-    setCanonicalSize(snapshot.info.size)
+    setServerSize(snapshot.info.size)
     await waitForTerminalSize(snapshot.info.size)
     if (disposed) return
     terminal?.write(Buffer.from(snapshot.checkpoint, "base64"))
@@ -302,9 +302,9 @@ export function TerminalPane(props: {
                 interact()
               })
               terminalSize = { cols: 80, rows: 24 }
-              if (canonicalSize) {
-                value.width = canonicalSize.cols
-                value.height = canonicalSize.rows
+              if (serverSize) {
+                value.width = serverSize.cols
+                value.height = serverSize.rows
               }
               applyTerminalTheme()
             }}

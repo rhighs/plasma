@@ -40,11 +40,7 @@ export {
   UserPayload,
 }
 
-/**
- * Which pending input `promote` may consume: "steer" promotes steers only (a step
- * boundary mid-work), while "input" also allows one queued input when no steers are
- * waiting (the idle boundary, where the Session picks up fresh work).
- */
+/** Which pending input `promote` may consume: "steer" only mid-work, "input" also one queued prompt when idle. */
 export type Promotable = "input" | "steer"
 
 const decodeUser = Schema.decodeUnknownSync(UserPayload)
@@ -335,11 +331,7 @@ export const projectAdmitted = Effect.fn("SessionInbox.projectAdmitted")(functio
   if (!stored) return yield* Effect.die(new LifecycleConflict({ id: request.id }))
 })
 
-/**
- * Consume one pending row at promotion. The row's content feeds the projected
- * message insert inside the same event transaction; the deleted row is what
- * makes the table pending-only.
- */
+/** Consumes one pending row inside the event transaction, keeping the table pending-only. */
 export const projectDelivered = Effect.fn("SessionInbox.projectDelivered")(function* (
   db: DatabaseService,
   input: PendingRef,
@@ -506,12 +498,7 @@ const publish = Effect.fn("SessionInbox.publish")(function* (
   return rows.length
 })
 
-/**
- * Promotes pending input into visible messages and returns the promoted count,
- * or undefined when the runner must first handle a pending control.
- * Steered compaction takes priority over pending prompts, without crossing a move.
- * Only the "input" scope may fall through to one queued input.
- */
+/** Promotes pending input into visible messages; undefined when a pending control must run first. */
 export const promote = Effect.fn("SessionInbox.promote")(function* (
   db: DatabaseService,
   bus: Bus.Interface,

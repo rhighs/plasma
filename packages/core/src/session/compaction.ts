@@ -166,11 +166,8 @@ export const buildPrompt = (update: boolean, legacy = false) => {
   }
   return [
     "Update the existing checkpoint in the conversation above into one consolidated summary.",
-    // Before #48058 (Sep 2026), summaries kept nearly everything: every file touched, per-edit changelogs,
-    // restated AGENTS.md conventions, and an "Additional Context" section that grew on every update. The
-    // preserve-first update prompt would carry that detail forward indefinitely, so a checkpoint from that
-    // template is rewritten once at the current level of detail. The rewrite uses the new headings, so later
-    // updates skip this. Remove once no session still in use has a latest checkpoint older than #48058.
+    // Checkpoints from the older, far more detailed template are rewritten once; the preserve-first update
+    // prompt would otherwise carry that detail forward. Remove this path once no checkpoint predates the template.
     ...(legacy
       ? [
           "The existing checkpoint was written with an earlier format that recorded far more detail than this one asks for. Rewrite it at the level of detail described below rather than carrying its detail forward. Keep its requirements, decisions, and open questions; they came from earlier conversation with the user.",

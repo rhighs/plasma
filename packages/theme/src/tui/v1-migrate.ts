@@ -18,7 +18,7 @@ const categoricalTokens: readonly V1HueToken[] = [
 ]
 const minimumChroma = 0.03
 const lightThreshold = 0.6
-// Canonical swatches copied from the original default-theme classifier keep V1 migration self-contained.
+// Swatches copied from the original default-theme classifier keep V1 migration self-contained.
 const hueReferences = {
   light: {
     red: "#fca5a5",
@@ -384,7 +384,7 @@ function selectedForeground(theme: Theme, background: RGBA) {
     : RGBA.fromInts(255, 255, 255)
 }
 
-export function hueScale(color: RGBA, mode: "light" | "dark"): Record<HueStep, string> {
+function hueScale(color: RGBA, mode: "light" | "dark"): Record<HueStep, string> {
   const value = toOklch(color)
   const anchor = 200
   const endpoint = mode === "light" ? Math.max(0.97, value.l) : Math.min(0.18, value.l)

@@ -1,4 +1,4 @@
-export type PtySize = { cols: number; rows: number }
+type PtySize = { cols: number; rows: number }
 
 export type PtySocket = {
   readyState: number

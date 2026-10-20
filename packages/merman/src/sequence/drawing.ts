@@ -9,7 +9,7 @@ import {
   type SequenceStepPlacement,
 } from "./placement.js"
 import type { SequenceGrid } from "./render-grid.js"
-import { SEQUENCE_FADE_STEPS as FADE_STEPS } from "./style.js"
+import { SEQUENCE_FADE_STEPS } from "./style.js"
 import type {
   MessageStyle,
   SequenceArrowHead,
@@ -170,7 +170,7 @@ function renderSelfMessage(
   const { centerX, rightX, topY: topRow, bottomY: bottomRow, labelLines, message } = placement
 
   setArrowDepartureFade(grid, centerX, topRow, 1, style)
-  for (let x = centerX + FADE_STEPS.length; x < rightX; x++) {
+  for (let x = centerX + SEQUENCE_FADE_STEPS.length; x < rightX; x++) {
     setCell(grid, x, topRow, SEQUENCE_BORDER.horizontal, style)
   }
   setCell(grid, rightX, topRow, SEQUENCE_BORDER.topRight, style)

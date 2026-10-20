@@ -45,7 +45,7 @@ import type { ProjectReturnMemory } from "../../features/projects/model/projectR
 export type { ResumedWorkspace }
 export { hasInFlightSessions }
 
-export type BootWorkspace = {
+type BootWorkspace = {
   windowTransfer: WindowTransferPayload | null
   resumed: ResumedWorkspace | null
   /** Sidebar rows listed before first paint, so the rail is not empty. */

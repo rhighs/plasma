@@ -1,12 +1,7 @@
 import { pathKey } from "../../../shared/lib/paths"
 import { isHarnessId, type HarnessId } from "./harnessIds"
 
-/**
- * Per-project overrides for the Providers settings: which provider new
- * conversations start with, each provider's model, and which providers show in
- * the model picker. Anything left unset falls back to the global defaults, so a
- * project only stores what it actually overrides.
- */
+/** Per-project provider overrides. Unset fields fall back to the global defaults, so a project stores only what it overrides. */
 
 const KEY = "supercode.projectProviderSettings.v1"
 

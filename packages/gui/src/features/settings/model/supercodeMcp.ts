@@ -15,6 +15,11 @@ export async function actSupercodeMcp(directory: string, server: string, action:
   return createSupercodeTransport().mcpAct(directory, server, action)
 }
 
+export async function authSupercodeMcp(directory: string, integrationID: string) {
+  const { openUrl } = await import("@tauri-apps/plugin-opener")
+  return createSupercodeTransport().mcpAuth(directory, integrationID, openUrl)
+}
+
 export async function addSupercodeMcp(directory: string, server: string, text: string) {
   return createSupercodeTransport().mcpAdd(directory, server, parseSupercodeMcpConfig(text))
 }
@@ -39,7 +44,10 @@ export function supercodeMcpRemoveWarning(server: SupercodeMcpServer) {
 }
 
 export function parseSupercodeMcpConfig(text: string): McpAddInput["config"] {
-  const val: unknown = JSON.parse(text)
+  const src = text.trim()
+  if (/^https?:\/\//.test(src)) return { type: "remote", url: src }
+  if (!src.startsWith("{")) return { type: "local", command: src.split(/\s+/) }
+  const val: unknown = JSON.parse(src)
   if (!val || typeof val !== "object" || Array.isArray(val)) throw new Error("Configuration must be a JSON object")
   const type = (val as { type?: unknown }).type
   if (type !== "local" && type !== "remote") throw new Error('Configuration needs "type": "local" or "remote"')
@@ -70,8 +78,12 @@ export function supercodeMcpDetail(server: SupercodeMcpServer) {
     case "disabled":
       return "Disabled in the server configuration. No tools are available."
     case "failed":
-      return "The server reported a connection error. Inspect it with the CLI; no tools are available."
+      return "The connection failed. Check the command or URL, then connect again. No tools are available."
     case "needs_auth":
-      return "Authentication is required through the CLI; no tools are available."
+      return "Sign in to use this server. No tools are available until you do."
   }
+}
+
+export function supercodeMcpCanAuth(server: SupercodeMcpServer) {
+  return server.status.status === "needs_auth" && server.integrationID !== undefined
 }

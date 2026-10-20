@@ -97,11 +97,11 @@ export function shouldNotify({
   return permission === "granted" || permission === "prompt"
 }
 
-export type InputNotificationEvent = {
+type InputNotificationEvent = {
   kind: "approval" | "question"
   requestId: number
 }
-export type NotificationEvent = "finished" | InputNotificationEvent
+type NotificationEvent = "finished" | InputNotificationEvent
 
 type PendingInputNotification = {
   session: Session
@@ -135,7 +135,7 @@ export function pendingInputNotifications(sessions: Session[]): Map<string, Pend
 }
 
 /** App name, then the session title, then the reply itself. */
-export type NotificationText = {
+type NotificationText = {
   title: string
   subtitle: string
   body: string

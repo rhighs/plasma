@@ -8,12 +8,7 @@ const Ticket = Schema.Struct({
   expires_in: Schema.Number,
 }).annotate({ identifier: "RemoteClient.Ticket" })
 
-/**
- * Browsers cannot set headers on a WebSocket upgrade, so the client socket
- * authenticates with a short-lived single-use ticket rather than the access
- * token itself. A ticket that leaks in a URL is worth one connection and no
- * more — the same reasoning the local server's PTY route already uses.
- */
+/** Browsers cannot set WebSocket upgrade headers, so the socket authenticates with a short-lived single-use ticket instead of the access token. */
 export const ClientGroup = HttpApiGroup.make("remote.client")
   .add(
     HttpApiEndpoint.post("client.ticket", "/api/remote/client/ticket", {

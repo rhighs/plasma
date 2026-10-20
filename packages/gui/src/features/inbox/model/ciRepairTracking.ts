@@ -1,7 +1,7 @@
 import type { CiRepairRequest } from "./ciRepair"
 import { sameProjectPath } from "../../projects/model/recents"
 
-export type CiRepairOutcome = "completed" | "failed" | "cancelled"
+type CiRepairOutcome = "completed" | "failed" | "cancelled"
 export type TrackedCiRepair = CiRepairRequest["target"] & {
   id: string
   cwd: string

@@ -21,7 +21,7 @@ import { streamTextDelta } from "../../core/streamText"
 import type { HarnessEvent } from "../../core/types"
 
 /** Codex approval / sandbox settings for thread/start and turn/start. */
-export type CodexThreadConfig = {
+type CodexThreadConfig = {
   approvalPolicy: "untrusted" | "on-request" | "never"
   sandbox: "read-only" | "workspace-write" | "danger-full-access"
   approvalsReviewer: "user" | "auto_review"
@@ -281,7 +281,7 @@ function numberField(rec: Record<string, unknown> | null | undefined, key: strin
 
 export type CodexApprovalKind = "command" | "file-change" | "permissions"
 
-export type CodexApprovalDecisionWire = "accept" | "acceptForSession" | "decline" | "cancel"
+type CodexApprovalDecisionWire = "accept" | "acceptForSession" | "decline" | "cancel"
 
 export function toCodexApprovalDecision(
   decision: "allow" | "deny",
@@ -293,7 +293,7 @@ export function toCodexApprovalDecision(
   return "accept"
 }
 
-export type MappedCodexNotification = {
+type MappedCodexNotification = {
   events: HarnessEvent[]
   /** Provider diagnostics for debug logs, excluded from the transcript. */
   diagnostic?: string

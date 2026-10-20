@@ -39,11 +39,7 @@ function makeMarks(): Mark[] {
   }).sort(() => Math.random() - 0.5)
 }
 
-/**
- * A one-shot burst for opening a side question: question marks drift up out
- * of the composer into the panel as it opens, while the composer box glows
- * and a sheen crosses it. The /operator sparkles' cousin, in the accent color.
- */
+/** One-shot question-mark burst shown when a side question opens. */
 export function BtwQuestionBurst({ rect, onDone }: { rect: BurstRect; onDone: () => void }) {
   const [marks] = useState(makeMarks)
 

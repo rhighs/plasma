@@ -4,11 +4,7 @@ import { Schema } from "effect"
 import { ascending } from "./identifier.js"
 import { DateTimeUtcFromMillis, optional, statics } from "./schema.js"
 
-/**
- * Account identity for the remote control plane. Deliberately separate from the
- * legacy `account` tables, which are upstream hosted-console remnants with no
- * runtime consumer.
- */
+/** Account identity for the remote control plane, kept separate from the unused legacy `account` tables. */
 export const ID = Schema.String.check(Schema.isStartsWith("acct_")).pipe(
   Schema.brand("RemoteAccount.ID"),
   statics((schema) => ({ create: () => schema.make("acct_" + ascending()) })),
@@ -92,17 +88,15 @@ export interface RefreshInput extends Schema.Schema.Type<typeof RefreshInput> {}
  * that comes back through the system browser is useless without the verifier,
  * which is what makes a custom-scheme redirect safe.
  */
-export const CodeChallenge = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/)).pipe(
+const CodeChallenge = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/)).pipe(
   Schema.brand("RemoteAccount.CodeChallenge"),
 )
-export type CodeChallenge = typeof CodeChallenge.Type
 
-export const CodeVerifier = Schema.String.check(
+const CodeVerifier = Schema.String.check(
   Schema.isMinLength(43),
   Schema.isMaxLength(128),
   Schema.isPattern(/^[A-Za-z0-9._~-]+$/),
 ).pipe(Schema.brand("RemoteAccount.CodeVerifier"))
-export type CodeVerifier = typeof CodeVerifier.Type
 
 /** An opaque single-use value this service minted (state, handoff code). */
 const SingleUse = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{16,200}$/))

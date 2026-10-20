@@ -10,7 +10,7 @@ export type ProviderAccountIdentity = {
   organization?: string | null
 }
 
-export async function readProviderAccountIdentity(
+async function readProviderAccountIdentity(
   provider: ProviderAccountProvider,
   accountId: string,
 ): Promise<ProviderAccountIdentity | null> {

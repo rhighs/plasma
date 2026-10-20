@@ -512,8 +512,7 @@ const makeToolDriver = Effect.fn("SimulatedProvider.makeToolDriver")(function* (
             ),
           ),
       )
-      // The simulation wire protocol keeps its historical field names; map to the
-      // canonical output at this boundary.
+      // The simulation wire protocol keeps its historical field names; map them to the output shape here.
       if (invocation.type === "success")
         return {
           output: invocation.output.structured,

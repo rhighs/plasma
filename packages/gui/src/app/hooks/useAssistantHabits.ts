@@ -38,7 +38,7 @@ const TICK_MS = 60_000
 const OWNER = "__assistantHabitsScheduler"
 type OwnedWindow = Window & { [OWNER]?: symbol }
 
-export type AssistantHabitHost = {
+type AssistantHabitHost = {
   sessions(): Session[]
   /** Loads a session into the app if it is not open. */
   open(sessionId: string): Promise<Session | undefined>

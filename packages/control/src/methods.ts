@@ -1,21 +1,7 @@
 export * as Methods from "./methods.js"
 
-/**
- * Every method the relay will carry, and whether its payload is the work
- * itself.
- *
- * One table rather than two sets, because the two decisions are one decision:
- * adding a method to the relay is a security choice, and deciding whether its
- * payload is content is the second half of it. Held as a record, an entry
- * cannot be added without answering both — with two independent sets, a method
- * added to the allowlist silently defaulted to "metadata" and relayed its
- * payloads on a machine whose owner believed content was refused.
- *
- * `metadata` does not mean uninteresting: a session title, a workspace path and
- * an interrupt are all metadata, and they stay available on a metadata-only
- * machine because refusing them would make the product unusable without making
- * it safer.
- */
+// One record, not two sets: an entry cannot be added without deciding whether its payload is content.
+// `metadata` does not mean unimportant; those methods stay available on metadata-only machines.
 export type MethodPolicy = "content" | "metadata"
 
 export const relayMethods: Readonly<Record<string, MethodPolicy>> = {

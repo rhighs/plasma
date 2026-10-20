@@ -17,10 +17,7 @@ export class LocationMiddleware extends HttpApiMiddleware.Service<LocationMiddle
   "@supercode/HttpApiLocation",
 ) {}
 
-/**
- * Catalog reads (models, providers, agents, commands) wait for plugin activation to settle instead of answering with
- * the partial catalog of a cold start or of a reload in progress, and report 503 while it is still loading.
- */
+// Catalog reads wait for plugin activation so a cold start or reload never returns a partial catalog.
 export const catalogReady = Plugin.awaitActivation.pipe(
   Effect.timeoutOrElse({
     duration: "10 seconds",

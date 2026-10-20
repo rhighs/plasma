@@ -21,7 +21,7 @@ import { HISTORY, mergePosts, pairs } from "./conversations"
 const RELOAD_MS = 100
 const RECONNECT_MS = 1000
 
-export type ConversationsApi = Pick<
+type ConversationsApi = Pick<
   SupercodeConversationsApi,
   "channels" | "mailboxTree" | "posts" | "markRead" | "members" | "post" | "createChannel" | "deleteChannel" | "watch"
 >

@@ -4,7 +4,7 @@ export type CreateTransport = Pick<SupercodeTransport, "projects" | "branches" |
 
 export type CreateContext = { projectID: string; canonical: string; setup: string; branches: string[] }
 
-export type CreateForm = { branch: string; location: string; name: string; runSetup: boolean }
+type CreateForm = { branch: string; location: string; name: string; runSetup: boolean }
 
 export async function loadCreateContext(t: CreateTransport, directory: string): Promise<CreateContext | undefined> {
   const project = (await t.projects()).find((p) => p.canonical === directory || p.sandboxes.includes(directory))

@@ -24,21 +24,8 @@ import { useTheme } from "../theme/index.js"
 import { sessionState, sessionStateColor, sessionStateLabel } from "../components/sessions.js"
 
 /**
- * The search route as this product's command palette and navigation shell.
- *
- * The reference has one overlay that serves Go to File, the command palette and
- * @-mentions: everything reachable is a row in one list, ranked as you type,
- * with `>` switching the list to commands. The research is equally clear about
- * what does not cross: ~40 chords do not survive a phone, so the *command list*
- * becomes the palette instead of the keyboard. That is what this screen is —
- * the destinations the app can reach, plus the sessions and machines the client
- * already holds, in one ranked list.
- *
- * Two consequences are deliberate. The destinations arrive as data because
- * routing belongs to the app (this package never imports a router), and a
- * session's transcript is never searched because the control plane does not
- * index content — what a query can match is a title, an id, a machine name and
- * a workspace name, and the empty state says so rather than pretending.
+ * Search and command palette: destinations, sessions and machines in one ranked
+ * list. Destinations arrive as data because routing belongs to the app.
  */
 export interface SearchDestination {
   readonly id: string
@@ -55,7 +42,7 @@ export interface SearchScreenProps {
   readonly destinations?: ReadonlyArray<SearchDestination>
 }
 
-/** The reference switches its picker to commands with a leading `>`. */
+/** A leading `>` limits the list to commands. */
 export const commandPrefix = ">"
 
 export function isCommandQuery(query: string): boolean {
@@ -69,12 +56,7 @@ function words(text: string): ReadonlyArray<string> {
     .filter((part) => part !== "")
 }
 
-/**
- * Ranking, in the reference's spirit rather than its algorithm: a prefix on the
- * first word outranks a word-start elsewhere, which outranks a substring. A
- * session's id counts as an exact hit, because a link pasted from a machine
- * carries one and typing it is how a person follows it.
- */
+/** A prefix outranks a word start, which outranks a substring. */
 export function matchRank(query: string, fields: ReadonlyArray<string | undefined>): number {
   const needle = query.trim().toLowerCase()
   if (needle === "") return 1
@@ -110,8 +92,6 @@ export function searchSessionEntries(
 ): ReadonlyArray<SessionEntry> {
   const needle = query.trim()
   if (needle === "") {
-    // With no query the palette shows what is worth opening now, which is the
-    // same order the session list uses for its own recency.
     return [...entries].sort((a, b) => b.session.last_activity_at - a.session.last_activity_at)
   }
   return entries
@@ -136,10 +116,6 @@ export function SearchScreen(props: SearchScreenProps) {
   const [query, setQuery] = useState("")
   const [machineScope, setMachineScope] = useState<string | undefined>(undefined)
 
-  // The reference centres its picker at 560 points, inside a window that already
-  // has a rail beside it. A phone is the narrow case; a wide window gets a
-  // wider column rather than a second pane, because a second pane is what this
-  // product deliberately does not have.
   const column = {
     alignSelf: "center" as const,
     maxWidth: width >= 900 ? 640 : 560,
@@ -188,10 +164,6 @@ export function SearchScreen(props: SearchScreenProps) {
             placeholder="Session title, id, machine, or a command"
           />
           <Text style={{ color: theme.text.muted, fontSize: theme.type.size.sm }}>
-            {/* The `>` prefix is only taught when there is a command list to
-                reach: a hint that leads to an empty section is worse than no
-                hint. Transcripts are never searched, because the control plane
-                keeps no session content. */}
             {commandsAvailable ? `${commandPrefix} lists only commands. ` : ""}A query matches titles, ids, machines and
             workspace names; transcripts are not searchable from here.
           </Text>
@@ -285,11 +257,6 @@ function Section(props: { readonly title: string; readonly children: ReactNode }
   )
 }
 
-/**
- * One palette row: the label, what it does, and the action word on the right.
- * The reference shows each command's shortcut in this position as teaching;
- * there are no shortcuts on touch, so the word is what the tap will do.
- */
 function ResultRow(props: {
   readonly label: string
   readonly description?: string
@@ -329,7 +296,6 @@ function ResultRow(props: {
   )
 }
 
-/** A session hit states its machine and its standing, which is what a row is for. */
 function SessionResult(props: { readonly entry: SessionEntry; readonly onPress: () => void }) {
   const theme = useTheme()
   const state = sessionState({ status: props.entry.session.status, outcome: props.entry.session.outcome })

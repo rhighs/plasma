@@ -5,25 +5,13 @@ import { Provider as RemoteProvider, type Remote, type RemoteAccountState } from
 import { RemoteAccount } from "@supercode/schema/remote-account"
 import type { RemoteMachine } from "@supercode/schema/remote-machine"
 import { controlPlaneURL } from "./config.js"
-import * as credentials from "./credentials.js"
+import { clear, load, mode, save } from "./credentials.js"
 import { createLifecycleAdapter } from "./lifecycle.js"
 import { nativeControlPlaneFetch, nativeControlPlaneSocket } from "./origin.js"
 import { anchorStorage } from "./storage.js"
 
 /**
- * The app's half of the shared layer.
- *
- * Everything platform-bound lives here and only here: which control plane to
- * talk to, where tokens are kept, how the app observes backgrounding, and where
- * replay anchors persist. The result is handed to the screens as data, so
- * `@supercode/remote-ui` can stay renderable by a different shell the day the
- * web export is not enough.
- *
- * The connection is the shared `Connection` transport: it owns the status
- * vocabulary, the idle watchdog and the foreground threshold, and it rebuilds
- * itself from the lifecycle adapter when the device comes back. This module
- * only decides *when* it may exist (a signed-in account) and what its frames
- * mean for the screens.
+ * Owns the connection, credentials and lifecycle for the app. The shared `Connection` transport handles status, idle watchdog and reconnects; this module decides when it exists (a signed-in account).
  */
 export function ClientProvider(props: { readonly children: ReactNode }) {
   const [session, setSession] = useState<RemoteAccountState>({ status: "checking" })
@@ -45,8 +33,8 @@ export function ClientProvider(props: { readonly children: ReactNode }) {
         baseUrl: controlPlaneURL,
         // The browser carries the access token in an httpOnly cookie, so its
         // `token` is deliberately absent and nothing in the page holds it.
-        token: () => (credentials.mode === "bearer" ? tokens.current?.access : undefined),
-        credentials: credentials.mode === "cookie" ? "include" : undefined,
+        token: () => (mode === "bearer" ? tokens.current?.access : undefined),
+        credentials: mode === "cookie" ? "include" : undefined,
         fetch: nativeFetch,
       }),
     [nativeFetch],
@@ -61,7 +49,7 @@ export function ClientProvider(props: { readonly children: ReactNode }) {
     let current = true
     void (async () => {
       await anchors.load()
-      const stored = await credentials.load()
+      const stored = await load()
       tokens.current = stored
       const restored = await restoreSession(http, stored)
       if (!current) return
@@ -95,7 +83,7 @@ export function ClientProvider(props: { readonly children: ReactNode }) {
       isTerminal: isUnauthorized,
       onTerminal: () => {
         tokens.current = undefined
-        void credentials.clear()
+        void clear()
         setSession({ status: "signed-out" })
       },
       log: { info: (message, data) => console.log(`[remote] ${message}`, data ?? "") },
@@ -127,7 +115,7 @@ export function ClientProvider(props: { readonly children: ReactNode }) {
         },
       })
       tokens.current = result.tokens
-      await credentials.save(result.tokens)
+      await save(result.tokens)
       setSession({ status: "signed-in", account: result.account })
     },
     [http],
@@ -141,7 +129,7 @@ export function ClientProvider(props: { readonly children: ReactNode }) {
       () => undefined,
     )
     tokens.current = undefined
-    await credentials.clear()
+    await clear()
     setSession({ status: "signed-out" })
   }, [http])
 
@@ -185,7 +173,7 @@ async function restoreSession(
     () => ({ ok: false as const }),
   )
   if (!refreshed.ok) return { status: "signed-out" }
-  await credentials.save(refreshed.value.tokens)
+  await save(refreshed.value.tokens)
   const retry = await http.account.me({}).then(
     (value) => value,
     () => undefined,

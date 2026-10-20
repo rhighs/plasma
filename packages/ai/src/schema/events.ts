@@ -18,49 +18,9 @@ export const FinishReason = LLM.FinishReason
 export type FinishReason = Schema.Schema.Type<typeof FinishReason>
 
 /**
- * Token usage reported by an LLM provider.
- *
- * **Inclusive totals** (match AI SDK / OpenAI / LangChain convention — a
- * reader from any of those ecosystems sees the number they expect):
- *
- * - `inputTokens` — total prompt tokens, *including* cached reads/writes.
- * - `outputTokens` — total output tokens, *including* reasoning.
- * - `totalTokens` — provider-supplied total, or `inputTokens + outputTokens`.
- *
- * **Non-overlapping breakdown** (every field is independently meaningful;
- * consumers never have to subtract):
- *
- * - `nonCachedInputTokens` — the "fresh" portion of the prompt.
- * - `cacheReadInputTokens` — input tokens served from cache.
- * - `cacheWriteInputTokens` — input tokens written to cache.
- * - `reasoningTokens` — subset of `outputTokens` spent on hidden reasoning.
- *
- * **Invariant**: `nonCachedInputTokens + cacheReadInputTokens +
- * cacheWriteInputTokens = inputTokens`, and `reasoningTokens ≤ outputTokens`.
- * Each protocol mapper computes whichever side it doesn't get natively,
- * with `Math.max(0, …)` clamping for defense against provider bugs. Because
- * every breakdown field is stored independently, downstream consumers can
- * read whatever they need (cost-by-category, context-pressure, AI-SDK-style
- * inclusive total) without ever subtracting — eliminating the underflow
- * class of bug where a clamped difference would silently store the wrong
- * value.
- *
- * **Semantics by provider**:
- *
- * - OpenAI Chat / Responses / Gemini: provider reports inclusive
- *   `inputTokens` and an inclusive `outputTokens`; mapper subtracts to
- *   derive the breakdown.
- * - Anthropic and Bedrock report the input breakdown natively: Anthropic's
- *   `input_tokens` and Bedrock's `inputTokens` are non-cached only. Their
- *   mappers sum the breakdown to derive the inclusive `inputTokens`.
- *   Anthropic's `outputTokens` includes extended thinking. Newer responses
- *   expose that subset as `output_tokens_details.thinking_tokens`, which maps
- *   to `reasoningTokens`; older responses leave it undefined.
- *
- * `providerMetadata` always carries the provider's raw usage payload —
- * keyed by provider name (`{ openai: ... }`, `{ anthropic: ... }`, etc.)
- * — for fields we don't normalize and for billing-level audit trails.
- * Matches the same escape-hatch field on `LLMEvent`.
+ * Token usage. `inputTokens` and `outputTokens` are inclusive totals (cached input and reasoning included).
+ * The breakdown fields do not overlap: `nonCachedInputTokens + cacheReadInputTokens + cacheWriteInputTokens = inputTokens`.
+ * Mappers derive whichever side the provider does not report natively. `providerMetadata` keeps the raw payload.
  */
 export class Usage extends Schema.Class<Usage>("AI.Usage")({
   /** Effective input size of the final message iteration, when reported; not billed totals. */
@@ -74,12 +34,7 @@ export class Usage extends Schema.Class<Usage>("AI.Usage")({
   totalTokens: Schema.optional(Schema.Number),
   providerMetadata: Schema.optional(ProviderMetadata),
 }) {
-  /**
-   * Non-reasoning output tokens (including compaction summaries) — `outputTokens` minus `reasoningTokens`, clamped
-   * to zero. The one place subtraction happens in this contract; the clamp
-   * means a provider reporting `reasoningTokens > outputTokens` produces a
-   * harmless zero rather than a negative that crashes downstream schemas.
-   */
+  /** `outputTokens` minus `reasoningTokens`, clamped to zero for providers that over-report reasoning. */
   get visibleOutputTokens() {
     return Math.max(0, (this.outputTokens ?? 0) - (this.reasoningTokens ?? 0))
   }
@@ -157,7 +112,7 @@ export type TextDelta = Schema.Schema.Type<typeof TextDelta>
 export const TextEnd = Schema.Struct({
   type: Schema.tag("text-end"),
   id: ContentBlockID,
-  /** Authoritative complete value; replaces accumulated deltas when present. */
+  /** Complete value; replaces the accumulated deltas when present. */
   text: Schema.optional(Schema.String),
   providerMetadata: Schema.optional(ProviderMetadata),
 }).annotate({ identifier: "LLM.Event.TextEnd" })
@@ -181,7 +136,7 @@ export type ReasoningDelta = Schema.Schema.Type<typeof ReasoningDelta>
 export const ReasoningEnd = Schema.Struct({
   type: Schema.tag("reasoning-end"),
   id: ContentBlockID,
-  /** Authoritative complete value; replaces accumulated deltas when present. */
+  /** Complete value; replaces the accumulated deltas when present. */
   text: Schema.optional(Schema.String),
   providerMetadata: Schema.optional(ProviderMetadata),
 }).annotate({ identifier: "LLM.Event.ReasoningEnd" })
@@ -284,7 +239,7 @@ export const Finish = Schema.Struct({
 }).annotate({ identifier: "LLM.Event.Finish" })
 export type Finish = Schema.Schema.Type<typeof Finish>
 
-/** A generated media asset (image, audio, …) emitted by the model as first-class output rather than a tool result. */
+/** A generated media asset (image, audio, …) emitted by the model as output, not as a tool result. */
 export const MediaEvent = Schema.Struct({
   type: Schema.tag("media"),
   media: Media.AssetSchema,
@@ -330,11 +285,7 @@ type WithUsage<Event extends { readonly usage?: Usage }> = Omit<Event, "type" | 
 const contentBlockID = (value: ContentBlockID | string) => ContentBlockID.make(value)
 const toolCallID = (value: ToolCallID | string) => ToolCallID.make(value)
 
-/**
- * camelCase aliases for `LLMEvent.guards` (provided by `Schema.toTaggedUnion`).
- * Lets consumers write `events.filter(LLMEvent.is.toolCall)` instead of
- * `events.filter(LLMEvent.guards["tool-call"])`.
- */
+/** camelCase guards: `events.filter(LLMEvent.is.toolCall)`. */
 export const LLMEvent = Object.assign(llmEventTagged, {
   compaction: CompactionPart.make,
   stepStart: StepStart.make,
@@ -398,7 +349,7 @@ export const LLMEvent = Object.assign(llmEventTagged, {
 })
 export type LLMEvent = Schema.Schema.Type<typeof llmEventTagged>
 
-/** Joins deltas per fragment, letting an authoritative end value replace that fragment's accumulated deltas. */
+/** Joins deltas per fragment; an end value replaces that fragment's deltas. */
 const joinFragments = (
   events: ReadonlyArray<LLMEvent>,
   isDelta: (event: LLMEvent) => event is LLMEvent & { id: string; text: string },
@@ -684,17 +635,16 @@ export class LLMResponse extends Schema.Class<LLMResponse>("LLM.Response")({
   usage: Schema.optional(Usage),
   finishReason: FinishReasonDetails,
 }) {
-  /** Concatenated assistant text; each fragment's `text-end` value replaces its accumulated deltas when present. */
+  /** Concatenated assistant text; a `text-end` value replaces that fragment's deltas. */
   get text() {
     return responseText(this.events)
   }
 
-  /** Concatenated reasoning text; each fragment's `reasoning-end` value replaces its accumulated deltas when present. */
+  /** Concatenated reasoning text; a `reasoning-end` value replaces that fragment's deltas. */
   get reasoning() {
     return responseReasoning(this.events)
   }
 
-  /** Completed tool calls emitted by the provider. */
   get toolCalls() {
     return this.events.filter(LLMEvent.is.toolCall)
   }
@@ -704,13 +654,11 @@ export namespace LLMResponse {
   export type State = ResponseState
   export type Output = LLMResponse | { readonly events: ReadonlyArray<LLMEvent>; readonly usage?: Usage }
 
-  /** Initial reducer state for assembling one provider attempt. */
   export const empty = emptyResponseState
 
-  /** Purely fold one provider-neutral event into the attempt assembly state. */
   export const reduce = reduceResponseState
 
-  /** Return a completed response only after a terminal finish or provider error. */
+  /** Undefined until a terminal finish or provider error has been folded in. */
   export const complete = (state: State): LLMResponse | undefined =>
     state.finishReason === undefined
       ? undefined
@@ -721,18 +669,14 @@ export namespace LLMResponse {
           finishReason: state.finishReason,
         })
 
-  /** Convenience reducer for callers that already have a collected event list. */
   export const fromEvents = (events: ReadonlyArray<LLMEvent>) => complete(events.reduce(reduce, empty()))
 
-  /** Concatenate assistant text from a response or collected event list. */
   export const text = (response: Output) => responseText(response.events)
 
-  /** Return response usage, falling back to the latest usage-bearing event. */
+  /** Falls back to the latest usage-bearing event when the response carries none. */
   export const usage = (response: Output) => response.usage ?? responseUsage(response.events)
 
-  /** Return completed tool calls from a response or collected event list. */
   export const toolCalls = (response: Output) => response.events.filter(LLMEvent.is.toolCall)
 
-  /** Concatenate reasoning text from a response or collected event list. */
   export const reasoning = (response: Output) => responseReasoning(response.events)
 }

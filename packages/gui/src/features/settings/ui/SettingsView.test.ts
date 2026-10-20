@@ -134,7 +134,7 @@ describe("settings pages", () => {
   it("labels existing assistants local and only exports after an explicit save path", async () => {
     createAssistant()
     await render("assistants")
-    expect(container.textContent).toContain("Legacy local assistants are stored on this computer")
+    expect(container.textContent).toContain("Assistants are stored on this computer")
     expect(container.textContent).toContain("Does not include conversation transcripts")
     const exportButton = Array.from(container.querySelectorAll("button")).find(
       (button) => button.textContent === "Export local assistants…",
@@ -737,8 +737,8 @@ describe("settings search", () => {
 
   it("finds a setting that lives on another page", async () => {
     await render("general")
-    await type("pacman")
-    expect(options().map((item) => item.textContent)).toEqual(["Empty session gamesChat"])
+    await type("composer mascot")
+    expect(options().map((item) => item.textContent)).toEqual(["Composer mascotChat"])
 
     await act(async () => options()[0]!.click())
     expect(onSelectSection).toHaveBeenCalledWith("chat")
@@ -836,7 +836,7 @@ describe("settings search", () => {
         }),
       ),
     )
-    expect(container.textContent).not.toContain("Del disables")
+    expect(container.textContent).not.toContain("Delete disables")
 
     await act(async () => input.click())
     await act(async () =>

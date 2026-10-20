@@ -14,10 +14,6 @@ export const DEFAULT_BASE_URL = "https://api.assemblyai.com"
 export const PATH = "/v2/transcript"
 export const UPLOAD_PATH = "/v2/upload"
 
-// ---------------------------------------------------------------------------
-// 1. Public model input
-// ---------------------------------------------------------------------------
-
 export type AssemblyAITranscriptionOptions = {
   readonly keyterms_prompt?: ReadonlyArray<string>
   readonly punctuate?: boolean
@@ -35,10 +31,6 @@ export type AssemblyAITranscriptionOptions = {
 } & Record<string, unknown>
 
 export type Request = TranscriptionRequestFor<AssemblyAITranscriptionOptions>
-
-// ---------------------------------------------------------------------------
-// 2. Token and response schemas
-// ---------------------------------------------------------------------------
 
 export const Token = Schema.Struct({ transcriptID: Schema.String })
 export type Token = Schema.Schema.Type<typeof Token>
@@ -84,10 +76,6 @@ const STATUS = {
   error: "failed",
 } as const satisfies Record<string, Status>
 
-// ---------------------------------------------------------------------------
-// 5. Request body construction
-// ---------------------------------------------------------------------------
-
 const decodeUpload = route.decodeJson(Upload)
 
 /** `/v2/transcript` only takes a URL, so inline audio is uploaded to `/v2/upload` first. */
@@ -122,10 +110,6 @@ const fromRequest = Effect.fn("AssemblyAITranscription.fromRequest")(function* (
     ) ?? {},
   )
 })
-
-// ---------------------------------------------------------------------------
-// 6. Response decoding
-// ---------------------------------------------------------------------------
 
 const decodeTranscript = route.decodeJson(Transcript)
 
@@ -183,10 +167,6 @@ const decodeResult = Effect.fn("AssemblyAITranscription.decodeResult")(function*
     },
   })
 })
-
-// ---------------------------------------------------------------------------
-// 7. Protocol and route
-// ---------------------------------------------------------------------------
 
 const transcriptPath = (token: Token) => `${PATH}/${token.transcriptID}`
 

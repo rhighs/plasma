@@ -30,17 +30,10 @@ export interface Interface {
   readonly entries: () => Effect.Effect<Entry[]>
   /** Compatibility roots consumed by internal compatibility plugins. */
   readonly compatibility?: () => Effect.Effect<CompatibilityRoots>
-  /**
-   * Streams raw filesystem updates under config roots. Config owns root
-   * topology and watch reconciliation; domain owners filter this feed for the
-   * source files they parse and rebuild their own state.
-   */
+  /** Raw filesystem updates under config roots; domain owners filter them for the files they parse. */
   readonly changes: () => Stream.Stream<Watcher.Update>
   readonly reload?: () => Effect.Effect<void>
-  /**
-   * Updates supported global config fields while preserving unrelated JSONC content. Resolves after the
-   * reload it triggers has completed.
-   */
+  /** Updates supported global config fields, preserving unrelated JSONC content; resolves after the reload. */
   readonly update?: (patch: Patch) => Effect.Effect<void, FSUtil.Error | PatchInvalidError | GlobalInvalidError>
   /** Returns the global config document as written, before variable substitution and normalization. */
   readonly global?: () => Effect.Effect<{ readonly [key: string]: Schema.Json }, FSUtil.Error | GlobalInvalidError>
@@ -132,7 +125,7 @@ export const layer = (options?: Options) =>
         return {
           diagnostics: [
             ...result.diagnostics,
-            { kind: "invalid", path: ["$"], message: "rejected canonical configuration after final validation" },
+            { kind: "invalid", path: ["$"], message: "rejected configuration after final validation" },
           ],
         }
       }

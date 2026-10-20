@@ -1,11 +1,4 @@
-/**
- * How much of the model context window the session is currently occupying.
- *
- * This is a level, not a running total: every harness reports the size of the
- * prompt it just sent, so the newest reading replaces the previous one. That
- * keeps compaction free — once the harness compacts, its next report is simply
- * smaller.
- */
+/** Context window occupancy. A level, not a running total: each reading replaces the last. */
 export type ContextUsage = {
   /** Tokens in the context window as of the last request. */
   used: number
@@ -53,13 +46,7 @@ export function contextTooltip(usage: ContextUsage): {
   }
 }
 
-/**
- * Merge a fresh reading into what we already know.
- *
- * Harnesses split the two halves across different messages — Claude reports the
- * window only on the turn `result`, well after the first usage arrives — so a
- * reading without a window keeps the last known one.
- */
+/** Merge a reading. Harnesses report the window on a later message, so a reading without one keeps the last. */
 export function mergeContextUsage(
   previous: ContextUsage | undefined,
   next: { used?: number; window?: number },
@@ -69,13 +56,7 @@ export function mergeContextUsage(
   return window ? { used, window } : { used }
 }
 
-/**
- * Forget the window while keeping the level.
- *
- * The window is a property of the model, so switching models invalidates it.
- * The level still roughly holds — it describes the transcript, not the model —
- * and the next turn re-reports both.
- */
+/** Drop the window on model switch, keeping the level. The next turn re-reports both. */
 export function dropContextWindow(usage: ContextUsage | undefined): ContextUsage | undefined {
   if (!usage) return undefined
   return { used: usage.used }

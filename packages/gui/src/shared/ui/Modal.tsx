@@ -7,7 +7,7 @@ import { LAYER } from "../lib/layers"
 import { GlassBackdrop } from "../../app/shell/GlassBackdrop"
 import { InDialog } from "./Popover"
 
-export type ModalSize = "sm" | "md" | "lg"
+type ModalSize = "sm" | "md" | "lg"
 
 const WIDTH: Record<ModalSize, string> = {
   sm: "w-[min(420px,calc(100vw-24px))]",

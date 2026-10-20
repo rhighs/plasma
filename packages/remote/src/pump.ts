@@ -7,34 +7,9 @@ import { nextDelay } from "./link.js"
 import { Outbox } from "./outbox.js"
 
 /**
- * The connector's producer: the local server's volatile event stream, turned
- * into frames the control plane can fan out.
- *
- * The stream is volatile by contract. It has no cursor, a slow consumer
- * overflows and fails it, and events published while nobody is subscribed are
- * simply gone. The pump therefore promises no continuity, and it does not
- * pretend to:
- *
- * - A durable session event carries the server's own per-session sequence
- *   (`durable.seq`), which becomes the frame's `event_seq`; the control plane
- *   uses exactly that to notice a hole and refetch from each client's anchor.
- *   An ephemeral event has no sequence and is marked `ephemeral`, so it is
- *   applied as it arrives and never mistaken for replayable history.
- * - A frame lost to a socket that closes under it is not chased: the control
- *   plane refetches every watcher's window when a machine comes back online,
- *   which is also what heals the gap. Chasing it would mean a second delivery
- *   path for one frame, which is how duplicates are born.
- * - When the stream the pump holds ends after delivering anything, a hole is
- *   owed. The pump sends `resync_required` with the `queue_overflow` reason
- *   once the link is up — immediately when it already is, and at attach when
- *   the hole happened while the control plane was unreachable. Frames produced
- *   in the meantime are in the outbox, in order, so the buffer and the marker
- *   together read as "these arrived, then the stream was lost".
- *
- * Only session events become frames. The frame names the session its stream
- * belongs to, and an event about a project, a plugin or a machine has no
- * session to name; those are the snapshot's and the reads' business, and
- * inventing a session for them would put a lie on the wire.
+ * Turns the local server's event stream into link frames. The stream has no
+ * cursor, so when it ends after delivering anything, a hole is owed and the pump
+ * sends `resync_required`. Only session events become frames.
  */
 export interface Source {
   /** One subscription. The caller aborts through `signal`; the iterator fails when the stream overflows. */
@@ -142,11 +117,7 @@ export const make = (options: Options): Effect.Effect<Interface> =>
       const controller = new AbortController()
       const oversized = yield* Ref.make(false)
       const delivered = yield* Ref.make(0)
-      // Pulled by hand rather than through `Stream.fromAsyncIterable`: that
-      // channel waits, uninterruptibly, for a parked iterator to return, which
-      // would leave a shutdown that lands between events hung forever. Abort
-      // is the teardown contract (`Source.subscribe`), and a pull that lands
-      // after an abort is a promise nobody waits on.
+      // Not `Stream.fromAsyncIterable`: it waits uninterruptibly for a parked iterator, so a shutdown between events would hang.
       const iterator = options.source
         .subscribe({
           signal: controller.signal,

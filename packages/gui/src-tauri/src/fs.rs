@@ -35,11 +35,7 @@ pub struct ProjectLocation {
     identity: String,
 }
 
-/// Resolve a project by filesystem identity when its directory was renamed.
-///
-/// A rename preserves the directory identity. We only inspect direct siblings
-/// of the missing path, which keeps this bounded and avoids a filesystem watch
-/// or a broad disk search.
+/// Resolve a renamed project by filesystem identity, checking only direct siblings of the missing path.
 #[tauri::command(async)]
 pub fn resolve_project_location(
     path: String,
@@ -337,12 +333,7 @@ pub(crate) fn list_project_files_sync(cwd: &str) -> Result<Vec<ProjectFile>, Str
     list_project_files_sync_cancellable(cwd, None)
 }
 
-/// Same listing, but aborts as soon as `cancel` is set.
-///
-/// Both halves of the enumeration can outlast a cancelled search on their own,
-/// so both take the flag: `git ls-files` and the walk it falls back to. The
-/// walk is the one that can run for minutes, but the listing is the one that
-/// can hold a hundred megabytes, so neither is left uninterruptible.
+/// Same listing, aborting as soon as `cancel` is set. Both `git ls-files` and the walk take the flag.
 pub(crate) fn list_project_files_sync_cancellable(
     cwd: &str,
     cancel: Option<&AtomicBool>,
@@ -422,12 +413,7 @@ fn git_ignored_names(dir: &Path, names: &[&str]) -> Option<HashSet<String>> {
 const MAX_LS_FILES_BYTES: usize = 8 * 1024 * 1024;
 
 fn git_ls_files(root: &Path, cancel: Option<&AtomicBool>) -> Option<Vec<ProjectFile>> {
-    // Routed through the bounded reader rather than `Command::output()`: this
-    // is the path a cancelled search actually takes, because a repository with
-    // a git index never reaches the walk. `output()` buffers the whole listing
-    // before anything can look at it, so on a large monorepo it held ~100 MB
-    // and ran to completion with no way to interrupt it — the exact cost the
-    // walk's cancel check was added to avoid, one function earlier.
+    // Bounded and cancellable: `Command::output()` would buffer a whole monorepo listing before cancel could act.
     let (raw, truncated) = git_output_capped(
         root,
         &["ls-files", "-co", "--exclude-standard", "-z"],
@@ -477,11 +463,7 @@ pub(crate) struct GitInfo {
     pub repo: Option<String>,
 }
 
-/// `git_info_for` costs up to three `git` subprocesses, and it sits inside
-/// both `session_upsert` (which runs every time a transcript is persisted) and
-/// `list_by_project` (every project switch). Caching it for a beat keeps a
-/// busy session from respawning git on every keystroke-driven save; the branch
-/// can lag by at most `GIT_INFO_TTL`, which only affects a label.
+/// Caches `git_info_for`, which runs up to three git subprocesses on every session save and project switch. The branch may lag by this TTL, which only affects a label.
 const GIT_INFO_TTL: Duration = Duration::from_secs(3);
 
 static GIT_INFO_CACHE: Mutex<Option<HashMap<PathBuf, (Instant, GitInfo)>>> = Mutex::new(None);
@@ -4333,18 +4315,7 @@ fn git_output(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
     None
 }
 
-/// Queued 8 KiB chunks allowed between the git reader and the consumer.
-///
-/// `max_bytes` caps the buffer being built, not what the reader can run ahead:
-/// with an unbounded channel a slow or descheduled consumer lets the reader
-/// queue output with no limit at all. A small bound instead lets git's own
-/// stdout pipe (16 KiB on macOS, 64 KiB on Linux) fill and stall the child, so
-/// a read now holds `max_bytes` plus this queue, one scratch chunk, and the
-/// kernel's pipe — not `max_bytes` alone.
-///
-/// Cancelling is unaffected: the receiver is dropped on return, which unblocks
-/// a reader parked in `send`. A reader parked in `read` instead is a different
-/// case, and `stop` explains why that one is left detached.
+/// Queued 8 KiB chunks between the git reader and the consumer. An unbounded queue would let a slow consumer buffer git output without limit.
 const GIT_OUTPUT_QUEUE_CHUNKS: usize = 16;
 
 pub(crate) fn git_output_capped(
@@ -4801,13 +4772,7 @@ fn file_name(path: &Path) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// When a file walk should stop early.
-///
-/// The flag variant is what a search uses. `AfterEntries` exists so the
-/// per-entry check can be tested without a thread and a sleep: setting the flag
-/// from outside only proves the walk stops *somewhere*, which the up-front
-/// check would satisfy on its own, and timing a real cancellation is flaky on
-/// loaded CI.
+/// When a file walk should stop early. `AfterEntries` tests the per-entry check without a thread or sleep.
 #[derive(Clone, Copy)]
 enum WalkStop<'a> {
     Never,
@@ -4938,11 +4903,7 @@ fn path_has_skipped_dir(relative: &str) -> bool {
         .any(skip_walk_dir_name)
 }
 
-/// Directories the OS guards behind a consent prompt. macOS pops "would like to
-/// access data from other apps" the first time a process reads another app's
-/// container, and the grant is per-folder — so a walk that brushes past a few of
-/// them prompts again on every launch. Nothing in here is a user project, so the
-/// indexer treats them as if they did not exist.
+/// Directories macOS guards behind a per-folder consent prompt. Walking them would prompt again on every launch, and none hold user projects.
 fn is_private_dir(path: &Path) -> bool {
     if path.extension().is_some_and(|ext| ext == "app") {
         return true;
@@ -5095,7 +5056,7 @@ fn preserves_unix_backslash_filenames() {
 }
 
 /// Name-only `.gitignore` subset for directories outside a git repository.
-/// Inside a repository `git check-ignore` is the source of truth.
+/// Inside a repository, defer to `git check-ignore` instead.
 struct Ignore {
     exact: HashSet<String>,
     suffixes: Vec<String>,
@@ -5350,10 +5311,7 @@ const STREAMABLE_VIDEO_EXTENSIONS: &[&str] = &[
     "mp4", "m4v", "mov", "webm", "ogv", "avi", "mkv", "mpg", "mpeg", "3gp", "3g2",
 ];
 
-/// Let the asset protocol serve one local video, so a chat can stream it with
-/// range requests instead of reading the whole file into memory. Only that
-/// file, and only a video container, joins the scope. Returns the canonical
-/// path the caller should load.
+/// Let the asset protocol serve one local video, so a chat can stream it with range requests. Only that file, and only a video container, joins the scope. Returns the resolved path to load.
 #[tauri::command]
 pub fn allow_video_stream(app: AppHandle, path: String) -> Result<String, String> {
     let path = expand_home(&path)
@@ -8780,11 +8738,7 @@ mod tests {
     #[test]
     fn git_output_capped_keeps_queued_chunks_complete_and_ordered() {
         let dir = tmp("git-output-bounded-queue");
-        // ~200 KiB, comfortably past the 128 KiB the reader queue can hold, so
-        // the reader is guaranteed to park in `send` while the consumer is
-        // behind. Every other cap test here uses a cap below a single 8 KiB
-        // chunk, which never fills one queue slot and so cannot catch a lost,
-        // duplicated, or reordered chunk.
+        // ~200 KiB exceeds the 128 KiB queue, so the reader parks in `send` while the consumer lags.
         let body: String = (0..12_000).map(|index| format!("line {index}\n")).collect();
         if !init_git_commit(&dir.0, &[("many.txt", &body)]) {
             return;

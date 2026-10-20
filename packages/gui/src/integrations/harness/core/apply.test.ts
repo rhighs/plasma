@@ -1131,7 +1131,6 @@ describe("plan keys", () => {
   })
 
   it("does not adopt a saved plan block when the turn counter starts over", () => {
-    // First run of the app: this is the session's first turn, so gen is 1.
     let session = appendUser(newSession("claude", "/repo"), "plan the refactor")
     session = applyHarnessEvent(session, {
       type: "plan",
@@ -1145,7 +1144,6 @@ describe("plan keys", () => {
       session.blocks.find((block) => block.role === "plan")?.plan?.key,
     )
 
-    // Second run: the counter is back to 1 and the user plans again.
     let reopened: Session = { ...session, blocks: saved.blocks }
     reopened = appendUser(reopened, "plan the follow-up")
     reopened = applyHarnessEvent(reopened, {

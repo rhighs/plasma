@@ -31,10 +31,7 @@ export type {
   Tools,
 } from "./types.js"
 
-/**
- * Builds one CodeMode tool per representable OpenAPI 3.x operation. Auth remains host-side,
- * tools require `HttpClient.HttpClient`, and unrepresentable operations land in `skipped`.
- */
+/** Builds one tool per representable OpenAPI 3.x operation; auth stays host-side, the rest land in `skipped`. */
 export const fromSpec = (options: Options): Result => {
   const document = options.spec
   const schemes = securitySchemes(document)

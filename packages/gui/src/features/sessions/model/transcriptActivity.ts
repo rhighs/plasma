@@ -76,9 +76,8 @@ export function isIncompleteTool(block: Block, label: string, state: ToolCallSta
 
 export function isHiddenTool(block: Block): boolean {
   if (block.role !== "tool" && block.role !== "approval") return false
-  // Harnesses also publish todo mutations as ordinary tool calls. The
-  // canonical tasks block is the user-facing representation, so keep the
-  // provider-internal call out of the activity stack.
+  // Harnesses also publish todo mutations as tool calls. The tasks block is the
+  // user-facing form, so keep the provider-internal call out of the activity stack.
   if (block.tool?.kind?.toLowerCase() === "tasks") return true
   if (isEditTool(block.tool?.kind, block.text || block.tool?.title, block.tool?.preview)) {
     return false
@@ -102,15 +101,8 @@ function isStatusStep(block: Block): boolean {
 }
 
 /**
- * Foldable work: tool calls, thinking, and edits. An edit still awaiting
- * approval stays out — you cannot judge a diff you cannot see.
- *
- * A status row ("Advisor reviewed this turn") is turn chrome, not transcript
- * text: it joins the work around it instead of splitting the group. An
- * interjection stays a standalone block while the turn is live — the reader
- * should see it land — and joins the trail only once the turn settles, which
- * is the caller's branch to make. A notice — an error, an interruption — is
- * neither work nor chrome, so it keeps its own row live and settled alike.
+ * Foldable work: tool calls, thinking, and edits. An edit awaiting approval stays out,
+ * and a notice keeps its own row. Status rows join the surrounding work.
  */
 export function isActivityBlock(block: Block): boolean {
   if (isThinkingBlock(block)) return true
@@ -160,11 +152,7 @@ export function proseSummary(text: string): string {
     .trim()
 }
 
-/**
- * Canonical verb for a write-preview row, so edits read as "Edit src/app.ts"
- * alongside "Read" and "Find". Harnesses phrase these in past tense, hence the
- * doubled-up forms.
- */
+/** Verb for a write-preview row. Harnesses use past tense, hence the extra forms. */
 export function editVerb(label: string): string {
   const word = label.trim().split(/\s+/)[0]?.toLowerCase() ?? ""
   if (/^(delete|deleted|remove|removed)$/.test(word)) return "Delete"
@@ -180,23 +168,11 @@ export type ToolCallDisplay = {
   fileName: string
   filePath?: string
   isFile: boolean
-  /**
-   * False when a write preview's own path resolves to a different file than
-   * `filePath` - the label showed one file, but the preview would diff
-   * another. A row like this must fall back to the plain file control rather
-   * than a diff for the wrong file.
-   */
+  /** False when the write preview diffs a different file than `filePath`. */
   previewMatchesFile: boolean
 }
 
-/**
- * Parses a tool call row's label into the action/target shown on screen, and
- * resolves the file path a click should open. The opened path is always
- * derived from `target` (what the user reads), never from `preview.path` on
- * its own - those two can disagree (e.g. two files sharing a SKILL.md name,
- * one under the project and one under a provider's own skills folder), and
- * opening a path the label never showed is confusing at best.
- */
+/** The opened path derives from the label's target, not `preview.path`, since the two can disagree. */
 export function resolveToolCallDisplay(
   label: string,
   preview: ToolPreview | undefined,
@@ -273,12 +249,7 @@ export function resolveToolCallDisplay(
   return { action, target, fileName, filePath, isFile, previewMatchesFile }
 }
 
-/**
- * User turns, with handoffs and habit updates sitting on their own row. `managed` is for
- * a worker's own transcript, where the app-written turns are the orchestrator
- * talking to it — the whole prompt side of that conversation, and the only
- * thing its replies are answering.
- */
+/** User turns, with handoffs and habit updates on their own row. `managed` marks a worker's transcript. */
 export function groupTurns(blocks: Block[], managed = false): Block[][] {
   return groupTranscriptTurns(blocks, managed, false)
 }
@@ -344,12 +315,7 @@ export function assistantTurnLatestStart(turn: Block[]): number | undefined {
   return latest
 }
 
-/**
- * The Assistant chat's turns. A reply the Assistant sends on its own, after a session it
- * launched finishes, continues the message above it: one header, one answer,
- * one set of actions. Only a new stretch, which gets its own day and time,
- * starts a fresh message.
- */
+/** Assistant chat turns. A completion reply continues the message above it unless a new stretch starts. */
 export function groupAssistantChatTurns(blocks: Block[], managed = false): Block[][] {
   const groups: Block[][] = []
   for (const turn of groupAssistantTurns(blocks, managed)) {
@@ -396,14 +362,8 @@ export function groupAssistantTurns(blocks: Block[], managed = false): Block[][]
 }
 
 /**
- * Fold contiguous runs of tool calls and reasoning into activity groups.
- * Assistant prose always stands on its own, including progress updates between
- * groups, so the readable transcript never disappears into activity chrome.
- *
- * A settled turn puts every kind of process into the trail: interjections and
- * delegated runs, which keep their own rows while the turn is live so the
- * reader sees them land and knows where to watch, fold in once there is
- * nothing left to watch — what remains is the prompt, the work, and the answer.
+ * Folds runs of tool calls and reasoning into activity groups. Assistant prose stands
+ * on its own. A settled turn folds interjections and delegated runs into the trail too.
  */
 export function groupTurnItems(blocks: Block[], options?: { settled?: boolean }): TurnItem[] {
   const settled = options?.settled ?? false
@@ -444,12 +404,8 @@ export function groupTurnItems(blocks: Block[], options?: { settled?: boolean })
 }
 
 /**
- * An Assistant keeps its process, including the opening message, in the activity
- * trail. Live prose stays there until the user joins the running turn; replies
- * after a delivered follow-up stay visible even when more work arrives.
- * Settling reveals the trailing reply for uninterrupted turns.
- * Cards, notices and interjections keep their
- * own rows, and work resumed after a yielded reply does not absorb that reply.
+ * Assistant turns keep their process in the activity trail. Replies after a delivered
+ * follow-up stay visible, and work resumed after a yielded reply does not absorb it.
  */
 export function groupAssistantTurnItems(
   blocks: Block[],
@@ -596,19 +552,12 @@ export function hasRunningSubagent(blocks: Block[]): boolean {
   return blocks.some((block) => isSubagentBlock(block) && toolCallState(block) === "pending")
 }
 
-/**
- * A delegated run: the tool call that spawned a subagent. One still waiting on
- * you is not one yet — it stays in the work trail, where its approval controls
- * are.
- */
+/** A delegated run: the tool call that spawned a subagent. Calls awaiting approval are excluded. */
 export function isSubagentBlock(block: Block): boolean {
   return isToolBlock(block) && !needsApproval(block) && isAgentTool(block.tool?.kind, block.text || block.tool?.title)
 }
 
-/**
- * The whole brief a run was spawned with. Providers put the instructions here,
- * so this can be a paragraph; it belongs on a tooltip, not on a row.
- */
+/** The full brief a run was spawned with. Can be a paragraph, so it belongs in a tooltip. */
 export function subagentBrief(block: Block): string {
   const name = block.agentRun?.name?.trim() || (block.text || block.tool?.title || "").trim()
   const stripped = name.replace(/^(?:agent|task|subagent)\b[\s:·-]*/i, "").trim()
@@ -618,11 +567,7 @@ export function subagentBrief(block: Block): string {
 /** Past this a name stops being a name and starts being the brief again. */
 const MAX_SUBAGENT_NAME = 56
 
-/**
- * What to call a run on its row. A row is one line next to a live status, so
- * take the brief's first sentence and cap it on a word — the full text stays
- * one hover away.
- */
+/** A row's name: the brief's first sentence, capped on a word. */
 export function subagentName(block: Block): string {
   const brief = subagentBrief(block)
   const sentence = (brief.match(/^[^.!?]*[.!?]?/)?.[0] ?? brief).trim()
@@ -640,11 +585,7 @@ export function subagentModelName(block: Block): string | undefined {
   return allModels().find((model) => model.id === id || model.nativeId === id)?.name ?? id
 }
 
-/**
- * What a delegated run handed back: its report, or the reason it died. The
- * provider puts both in the tool result, so a finished run always has the one
- * thing worth reading at the end of its trail.
- */
+/** A delegated run's report, or the reason it died. Both come from the tool result. */
 export function subagentReport(block: Block): string | undefined {
   if (toolCallState(block) === "pending") return undefined
   return block.tool?.detail?.trim() || undefined
@@ -662,10 +603,7 @@ export function subagentFailureSummary(blocks: Block[]): string | undefined {
   return failed === 1 ? "Subagent failed" : `${failed} subagents failed`
 }
 
-/**
- * What a run of tool calls was for. Reads and searches are one thing — looking
- * around — so a grep followed by the file it turned up stays one group.
- */
+/** Reads and searches count as one kind, so a grep and the file it found stay one group. */
 export type ActivityWorkKind = "research" | "edit" | "run" | "agent" | "other"
 
 /** A work kind, or a group the agent only narrated: a thought, or a note. */
@@ -701,12 +639,7 @@ export function toolCategory(block: Block): ActivityWorkKind {
   return "other"
 }
 
-/**
- * Splits a turn's activity into labelled groups. Only the agent saying what it
- * is about to do starts a new one: a run of work is one group however many
- * shapes it takes, so a read, two edits and a test run read as one thing done
- * rather than three rows of chrome.
- */
+/** Splits activity into groups. Only the agent's own prose starts a new group. */
 export function buildActivityPhases(blocks: Block[]): ActivityPhase[] {
   const phases: ActivityPhase[] = []
   let current: ActivityPhase | undefined
@@ -910,11 +843,8 @@ function currentWorkKind(steps: Block[]): ActivityWorkKind | undefined {
 }
 
 /**
- * What a run of work adds up to, one clause per kind: "Read 3 files · Edited 2
- * files · Ran a command". While the run is live, the clause for the call in
- * flight is present tense, so "Running 2 commands" settles to "Ran 2 commands"
- * when it folds. Interjections the turn absorbed ride along as a trailing
- * "N notes" clause; a group holding nothing but notes is just that clause.
+ * One clause per work kind. The clause for the call in flight is present tense while live.
+ * Absorbed interjections add a trailing "N notes" clause.
  */
 export function workSummaryLine(steps: Block[], live = false): string {
   const appSummary = supercodeWorkSummary(steps, live)
@@ -959,24 +889,8 @@ export function activityPhaseTitle(phase: ActivityPhase, live = false): string {
 export type WorkFold = { start: number; end: number }
 
 /**
- * The work a turn can put away: everything from the first thing the agent did
- * up to the last group it has already narrated past, leaving the user's
- * message above and the answer that summarised the work below.
- *
- * Prose following a group puts its work away, except for calls still awaiting
- * approval. As the turn streams, each new paragraph folds the work and running
- * commentary before it, leaving the final answer visible. A late approval can
- * reopen that boundary so its controls remain available.
- *
- * Persisted interjections (system blocks with interjection chrome) are neither
- * prose nor work, so while the turn is live they stand on their own and stop
- * the fold: an answer the harness already showed never folds behind an
- * interjection that arrived after it. A settled turn groups them into the
- * trail itself, where the fold simply spans them.
- *
- * The message the agent yielded with, while work it left in the background
- * was still running, is its answer to the prompt. Whatever a finished task
- * wakes it up to say afterwards comes below that answer, not in its place.
+ * The span of work a turn can fold away: from the first step up to the last group the agent
+ * narrated past. Live interjections stop the fold, and the yielded answer stays visible.
  */
 export function foldableWork(items: TurnItem[]): WorkFold | undefined {
   let end = -1
@@ -1000,11 +914,7 @@ export function foldableWork(items: TurnItem[]): WorkFold | undefined {
   return { start, end }
 }
 
-/**
- * Where the fold has to stop: the first group of background rows, which sits
- * right under the message the agent yielded with. The whole turn when there
- * is none.
- */
+/** Where the fold stops: the first background group under the yielded message, or the turn's end. */
 function yieldedAt(items: TurnItem[]): number {
   const index = items.findIndex((item, at) => {
     const before = items[at - 1]
@@ -1026,11 +936,7 @@ function isFoldableItem(item: TurnItem): boolean {
   return item.type === "activity" ? !item.blocks.some(needsApproval) : isProseBlock(item.block)
 }
 
-/**
- * Where a turn's work begins, fold or no fold: the line the work folds behind
- * has a place to sit from the start, so it fades in rather than appearing
- * under the reader's eye and shoving the answer down.
- */
+/** Where a turn's work begins, fold or no fold, so the fold line has a stable place from the start. */
 export function firstFoldableIndex(items: TurnItem[]): number {
   return items.findIndex(isFoldableItem)
 }

@@ -5,29 +5,24 @@ import { diagramArrowHeadBetween } from "../core/drawing.js"
 import { orthogonalPathPoints } from "../core/geometry.js"
 import { expectDiagram } from "../test/diagram.js"
 import { deploymentArchitectureSource } from "../test/layout-audit/fixtures.js"
-import { drawFlowchartDiagramGrid as drawParsedFlowchartDiagramGrid } from "./drawing.js"
-import {
-  DEFAULT_MIN_RANK_GAP,
-  DEFAULT_MIN_VERTICAL_RANK_GAP,
-  layoutFlowchartDiagram as layoutParsedFlowchartDiagram,
-  visualLength,
-} from "./layout.js"
+import { drawFlowchartDiagramGrid } from "./drawing.js"
+import { DEFAULT_MIN_RANK_GAP, DEFAULT_MIN_VERTICAL_RANK_GAP, layoutFlowchartDiagram, visualLength } from "./layout.js"
 import { flowchartEdgeLabelLayout, flowchartRouteLabelLayout } from "./labels.js"
 import { parseMermaidFlowchartDiagram } from "./parser.js"
 import { renderFlowchartDiagram } from "./render.js"
 import { flowchartSourceConnector } from "./routing.js"
 import { renderGridStyledText, resolveFlowchartStyleColors } from "./style.js"
 
-function drawFlowchartDiagramGrid(content: string, options?: Parameters<typeof drawParsedFlowchartDiagramGrid>[1]) {
-  return drawParsedFlowchartDiagramGrid(parseMermaidFlowchartDiagram(content), options)
+function drawFlowchartSource(content: string, options?: Parameters<typeof drawFlowchartDiagramGrid>[1]) {
+  return drawFlowchartDiagramGrid(parseMermaidFlowchartDiagram(content), options)
 }
 
-function layoutFlowchartDiagram(content: string, options?: Parameters<typeof layoutParsedFlowchartDiagram>[1]) {
-  return layoutParsedFlowchartDiagram(parseMermaidFlowchartDiagram(content), options)
+function layoutFlowchartSource(content: string, options?: Parameters<typeof layoutFlowchartDiagram>[1]) {
+  return layoutFlowchartDiagram(parseMermaidFlowchartDiagram(content), options)
 }
 
 test("separates subgraph labels from their frame style", () => {
-  const grid = drawFlowchartDiagramGrid(`flowchart LR
+  const grid = drawFlowchartSource(`flowchart LR
   subgraph Group
     A[Node]
   end`)
@@ -41,8 +36,8 @@ test("keeps every branch connected at a shared source junction", () => {
   const source = `flowchart TB
   A --> B
   A --> C`
-  const layout = layoutFlowchartDiagram(source, { compact: true })
-  const grid = drawFlowchartDiagramGrid(source, { compact: true })
+  const layout = layoutFlowchartSource(source, { compact: true })
+  const grid = drawFlowchartSource(source, { compact: true })
   const sourcePoint = layout.routes[0]!.points[0]!
 
   expect(layout.routes[1]!.points[0]).toEqual(sourcePoint)
@@ -168,8 +163,8 @@ function renderedDimensions(output: string): { width: number; height: number } {
 function expectResponsiveFlowchartValid(content: string, layoutMaxWidth: number) {
   const diagram = parseMermaidFlowchartDiagram(content)
   const options = { compact: true, layoutMaxWidth }
-  const layout = layoutParsedFlowchartDiagram(diagram, options)
-  const grid = drawParsedFlowchartDiagramGrid(diagram, options)
+  const layout = layoutFlowchartDiagram(diagram, options)
+  const grid = drawFlowchartDiagramGrid(diagram, options)
   const output = renderFlowchartDiagram(content, options)
   const nodes = [...layout.bounds.values()]
 
@@ -245,7 +240,7 @@ function generatedWideRankFlowchart(count: number): string {
   ].join("\n")
 }
 
-function expectFlowchartRoutesAvoidUnrelatedNodes(layout: ReturnType<typeof layoutFlowchartDiagram>): void {
+function expectFlowchartRoutesAvoidUnrelatedNodes(layout: ReturnType<typeof layoutFlowchartSource>): void {
   for (const route of layout.routes) {
     for (const [id, bounds] of layout.bounds) {
       if (id === route.edge.from || id === route.edge.to) continue
@@ -254,7 +249,7 @@ function expectFlowchartRoutesAvoidUnrelatedNodes(layout: ReturnType<typeof layo
   }
 }
 
-function expectFinalFlowchartLabelLayoutUnobstructed(layout: ReturnType<typeof layoutFlowchartDiagram>) {
+function expectFinalFlowchartLabelLayoutUnobstructed(layout: ReturnType<typeof layoutFlowchartSource>) {
   const labels = layout.routes.map((route) => {
     const label = flowchartRouteLabelLayout(route, visualLength)
     return {
@@ -286,11 +281,11 @@ function expectFinalFlowchartLabelLayoutUnobstructed(layout: ReturnType<typeof l
   return labels
 }
 
-function expectFlowchartLabelsUnobstructed(content: string): ReturnType<typeof layoutFlowchartDiagram> {
+function expectFlowchartLabelsUnobstructed(content: string): ReturnType<typeof layoutFlowchartSource> {
   const output = renderFlowchartDiagram(content)
-  const layout = layoutFlowchartDiagram(content)
+  const layout = layoutFlowchartSource(content)
   const labels = expectFinalFlowchartLabelLayoutUnobstructed(layout)
-  const grid = drawFlowchartDiagramGrid(content)
+  const grid = drawFlowchartSource(content)
 
   for (const label of labels) {
     const escaped = label.route.edge.label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
@@ -423,7 +418,7 @@ describe("FlowchartDiagram", () => {
     const diagram = parseMermaidFlowchartDiagram(`flowchart LR
   A --> B`)
 
-    layoutParsedFlowchartDiagram(diagram, { direction: "RL" })
+    layoutFlowchartDiagram(diagram, { direction: "RL" })
 
     expect(diagram.direction).toBe("LR")
   })
@@ -432,7 +427,7 @@ describe("FlowchartDiagram", () => {
     const content = `flowchart RL
   Parser[Parser] --> Output[Rendered]`
     const output = renderFlowchartDiagram(content)
-    const layout = layoutFlowchartDiagram(content)
+    const layout = layoutFlowchartSource(content)
     const outputBounds = layout.bounds.get("Output")!
     const renderedRow = output.split("\n").find((line) => line.includes("Rendered"))!
 
@@ -474,8 +469,8 @@ describe("FlowchartDiagram", () => {
   A --> C
   C --> B`
       const diagram = parseMermaidFlowchartDiagram(content)
-      const layout = layoutParsedFlowchartDiagram(diagram, { compact })
-      const grid = drawParsedFlowchartDiagramGrid(diagram, { compact })
+      const layout = layoutFlowchartDiagram(diagram, { compact })
+      const grid = drawFlowchartDiagramGrid(diagram, { compact })
 
       for (const route of layout.routes) {
         const end = route.points.at(-1)!
@@ -489,7 +484,7 @@ describe("FlowchartDiagram", () => {
       [false, true].map((compact) => ({ direction, compact })),
     ),
   )("keeps crossed endpoint-disjoint $direction routes separate with compact=$compact", ({ direction, compact }) => {
-    const layout = layoutFlowchartDiagram(
+    const layout = layoutFlowchartSource(
       `flowchart ${direction}
   A[A]
   B[B]
@@ -513,7 +508,7 @@ describe("FlowchartDiagram", () => {
   B --> J
   C --> J
   J -->|cycle back| S`
-    const layout = layoutFlowchartDiagram(content)
+    const layout = layoutFlowchartSource(content)
     const feedback = layout.routes.find((route) => route.edge.from === "J" && route.edge.to === "S")!
     const label = flowchartEdgeLabelLayout(feedback.points, feedback.edge.label, stringWidth)
     const labelBounds = { left: label.point.x, top: label.point.y, width: label.width, height: label.height }
@@ -524,7 +519,7 @@ describe("FlowchartDiagram", () => {
 
   test("routes horizontal feedback edges around sibling nodes", () => {
     for (const direction of ["LR", "RL"] as const) {
-      const layout = layoutFlowchartDiagram(`flowchart ${direction}
+      const layout = layoutFlowchartSource(`flowchart ${direction}
   S[Start] --> D{Ready?}
   D --> O[Output]
   D --> R[Retry]
@@ -539,7 +534,7 @@ describe("FlowchartDiagram", () => {
     const content = `flowchart TD
   A[Left] -->|left| C[Merge]
   B[Right] -->|right| C`
-    const layout = layoutFlowchartDiagram(content, { compact: true })
+    const layout = layoutFlowchartSource(content, { compact: true })
 
     for (const route of layout.routes) {
       const beforeTarget = route.points.at(-2)!
@@ -551,7 +546,7 @@ describe("FlowchartDiagram", () => {
   })
 
   test("routes same-rank vertical-flow edges into the target side", () => {
-    const layout = layoutFlowchartDiagram(`flowchart TD
+    const layout = layoutFlowchartSource(`flowchart TD
   B[Start] --> D{Choose}
   D --> E[[Primary]]
   D --> F[Fallback]
@@ -570,7 +565,7 @@ describe("FlowchartDiagram", () => {
   A[Source] -->|first| B[Target]
   A -->|second| B`
     const output = renderFlowchartDiagram(content)
-    const parallel = layoutFlowchartDiagram(content).routes
+    const parallel = layoutFlowchartSource(content).routes
 
     expect(output).toContain("first")
     expect(output).toContain("second")
@@ -868,7 +863,7 @@ describe("FlowchartDiagram", () => {
   A[Start] --> B[Validate]
   B --> C[Publish]
   A --> C`
-    const layout = layoutFlowchartDiagram(content)
+    const layout = layoutFlowchartSource(content)
     const output = renderFlowchartDiagram(content)
 
     expect(layout.bounds.get("C")!.top).toBeGreaterThan(layout.bounds.get("B")!.top)
@@ -880,7 +875,7 @@ describe("FlowchartDiagram", () => {
   A[Start] --> B[Validate]
   B --> C[Publish]
   A --> C`
-    const layout = layoutFlowchartDiagram(content)
+    const layout = layoutFlowchartSource(content)
     const output = renderFlowchartDiagram(content)
 
     expect(layout.bounds.get("C")!.left).toBeGreaterThan(layout.bounds.get("B")!.left)
@@ -1024,7 +1019,7 @@ describe("FlowchartDiagram", () => {
   })
 
   test("keeps responsive local-direction subgraphs clear of sibling nodes", () => {
-    const layout = layoutFlowchartDiagram(
+    const layout = layoutFlowchartSource(
       `flowchart BT
   N0[Outside zero]
   subgraph Outer
@@ -1053,7 +1048,7 @@ describe("FlowchartDiagram", () => {
   })
 
   test("keeps external nodes outside local-direction subgraph frames", () => {
-    const layout = layoutFlowchartDiagram(
+    const layout = layoutFlowchartSource(
       `flowchart LR
   Input([Input]) --> Parse
   subgraph Outer[Outer orchestration]
@@ -1078,7 +1073,7 @@ describe("FlowchartDiagram", () => {
   })
 
   test("keeps responsive sibling subgraph frames and long titles disjoint", () => {
-    const layout = layoutFlowchartDiagram(
+    const layout = layoutFlowchartSource(
       `flowchart TD
   subgraph Parent
     direction LR
@@ -1099,7 +1094,7 @@ describe("FlowchartDiagram", () => {
   })
 
   test.each([80, 144])("keeps nested deployment groups compact and dependency-ordered at width %s", (width) => {
-    const layout = layoutFlowchartDiagram(
+    const layout = layoutFlowchartSource(
       `flowchart LR
   Browser([Browser]) --> Gateway[Gateway]
   subgraph Cloud[Cloud platform]
@@ -1158,7 +1153,7 @@ describe("FlowchartDiagram", () => {
   Limit --> Worker
   Cache --> Worker
   Worker --> Response([Response])`
-    const layout = layoutFlowchartDiagram(content, { compact: true, layoutMaxWidth: 80 })
+    const layout = layoutFlowchartSource(content, { compact: true, layoutMaxWidth: 80 })
     const branches = layout.routes.filter((route) => route.edge.from === "Gateway")
     const gateway = layout.bounds.get("Gateway")!
 
@@ -1174,8 +1169,8 @@ describe("FlowchartDiagram", () => {
     const diagram = parseMermaidFlowchartDiagram(`flowchart TD
   A[A] -->|one| B[B]
   A -->|two| B`)
-    const unconstrained = layoutParsedFlowchartDiagram(diagram, { compact: true })
-    const nonBinding = layoutParsedFlowchartDiagram(diagram, { compact: true, layoutMaxWidth: 1_000 })
+    const unconstrained = layoutFlowchartDiagram(diagram, { compact: true })
+    const nonBinding = layoutFlowchartDiagram(diagram, { compact: true, layoutMaxWidth: 1_000 })
 
     expect(nonBinding.routes.map((route) => route.points)).toEqual(unconstrained.routes.map((route) => route.points))
   })
@@ -1189,7 +1184,7 @@ describe("FlowchartDiagram", () => {
     S -->|route 2 detail| N2[Node 2]
     S -->|route 3 detail| N3[Node 3]
   end`
-    const layout = layoutFlowchartDiagram(content, { compact: true, layoutMaxWidth: 30 })
+    const layout = layoutFlowchartSource(content, { compact: true, layoutMaxWidth: 30 })
     const output = renderFlowchartDiagram(content, { compact: true, layoutMaxWidth: 30 })
 
     for (const route of layout.routes) {
@@ -1417,8 +1412,8 @@ flowchart TD
     S1 --- X
     style X stroke-dasharray: 5 5`
     const diagram = parseMermaidFlowchartDiagram(content)
-    const layout = layoutParsedFlowchartDiagram(diagram, { compact: true })
-    const grid = drawParsedFlowchartDiagramGrid(diagram, { compact: true })
+    const layout = layoutFlowchartDiagram(diagram, { compact: true })
+    const grid = drawFlowchartDiagramGrid(diagram, { compact: true })
     const output = renderFlowchartDiagram(content, { compact: true })
     const route = layout.routes.find((route) => route.edge.from === "S1" && route.edge.to === "X")!
     const end = route.points.at(-1)!
@@ -1434,8 +1429,8 @@ flowchart TD
     (direction) => {
       const content = `flowchart ${direction}\n  A[Alpha] --- B[(Store)]`
       const diagram = parseMermaidFlowchartDiagram(content)
-      const layout = layoutParsedFlowchartDiagram(diagram)
-      const grid = drawParsedFlowchartDiagramGrid(diagram)
+      const layout = layoutFlowchartDiagram(diagram)
+      const grid = drawFlowchartDiagramGrid(diagram)
       const route = layout.routes[0]!
 
       expect(terminalPointsTowardBounds(route, layout.bounds.get("B")!)).toBe(true)
@@ -1460,7 +1455,7 @@ flowchart TD
   B[B] -->|B to Y| Y
   B -->|B to Z| Z[Z]`
     const output = renderFlowchartDiagram(content)
-    const routes = layoutFlowchartDiagram(content).routes
+    const routes = layoutFlowchartSource(content).routes
     const routeByLabel = new Map(routes.map((route) => [route.edge.label, route]))
 
     for (const label of ["A to X", "A to Y", "B to Y", "B to Z"]) {
@@ -1503,7 +1498,7 @@ flowchart TD
   end
   before ~~~ after`
     const diagram = parseMermaidFlowchartDiagram(content)
-    const layout = layoutParsedFlowchartDiagram(diagram, { compact: true })
+    const layout = layoutFlowchartDiagram(diagram, { compact: true })
     const output = renderFlowchartDiagram(content, { compact: true })
 
     expect(diagram.edges.at(-1)).toEqual({ from: "before", to: "after", label: "", orderOnly: true })
@@ -1630,8 +1625,8 @@ flowchart LR
     for (const direction of ["LR", "TD"] as const) {
       const content = `flowchart ${direction}\n  A -.-> B`
       const diagram = parseMermaidFlowchartDiagram(content)
-      const layout = layoutParsedFlowchartDiagram(diagram)
-      const grid = drawParsedFlowchartDiagramGrid(diagram)
+      const layout = layoutFlowchartDiagram(diagram)
+      const grid = drawFlowchartDiagramGrid(diagram)
       const route = layout.routes[0]!
 
       expect(route.edge.style).toBe("dashed")
@@ -1654,8 +1649,8 @@ flowchart LR
   D --> M[Modal]
   D --> Mem[memory]`
     const diagram = parseMermaidFlowchartDiagram(content)
-    const layout = layoutParsedFlowchartDiagram(diagram, { compact: true })
-    const grid = drawParsedFlowchartDiagramGrid(diagram, { compact: true })
+    const layout = layoutFlowchartDiagram(diagram, { compact: true })
+    const grid = drawFlowchartDiagramGrid(diagram, { compact: true })
     const junction = layout.routes[0]!.points[1]!
 
     expect(grid.getCell(junction.x, junction.y)?.style).toBe("edge")
@@ -1664,8 +1659,8 @@ flowchart LR
   test("distributes short source fades before the first corner", () => {
     const content = `flowchart TD
   C[Files contract<br/>read / write / stat<br/>errors: Failed] -->|implemented by| ED[exec-defaults<br/>fused scripts<br/>one process]`
-    const layout = layoutFlowchartDiagram(content)
-    const grid = drawFlowchartDiagramGrid(content)
+    const layout = layoutFlowchartSource(content)
+    const grid = drawFlowchartSource(content)
     const firstCorner = layout.routes[0]!.points[1]!
     const fadeStyles = new Set(
       grid.rows.flatMap((row) => row.map((cell) => cell.style)).filter((style) => style?.startsWith("nodeEdgeFade")),
@@ -1753,7 +1748,7 @@ flowchart LR
   test("renders edge labels with an independent background", () => {
     const background = parseColor("#334455")
     const styled = renderGridStyledText(
-      drawFlowchartDiagramGrid(`flowchart LR
+      drawFlowchartSource(`flowchart LR
   A[Start] -->|route label| B[Finish]`),
       resolveFlowchartStyleColors(),
       { label: background },
@@ -1771,7 +1766,7 @@ flowchart LR
   SO -->|"fs: watcher/fff off<br/>events.persist: true<br/>mcp.stdio: false<br/>config as string"| SF["ServerFetch.make(options, { overrides })"]
   RP -->|"Database → DO-SQLite<br/>Shell/FS/Pty → typed-unavailable<br/>Snapshot/Vcs → no-op<br/>plugins → precompiled only"| SF
   SF --> GRAPH["LayerNode graph<br/>(core builds normally,<br/>swapped nodes substituted)"]`
-    const grid = drawFlowchartDiagramGrid(source)
+    const grid = drawFlowchartSource(source)
     const output = grid.toString({ trimTop: true, trimBottom: true })
     const styled = renderGridStyledText(grid, resolveFlowchartStyleColors())
 
@@ -1852,7 +1847,7 @@ flowchart LR
     "keeps $lines-line $direction labels off both terminal rows with compact=$compact",
     ({ direction, compact, lines }) => {
       const label = Array.from({ length: lines }, (_, index) => `line ${index + 1}`).join("<br/>")
-      const route = layoutFlowchartDiagram(`flowchart ${direction}\n  A[A] -->|${label}| B[B]`, { compact }).routes[0]!
+      const route = layoutFlowchartSource(`flowchart ${direction}\n  A[A] -->|${label}| B[B]`, { compact }).routes[0]!
       const layout = flowchartRouteLabelLayout(route, visualLength)
       const terminals = new Set([route.points[0]!.y, route.points.at(-1)!.y])
 
@@ -1871,7 +1866,7 @@ flowchart LR
   })
 
   test("only expands horizontal rank gaps for labeled edges", () => {
-    const { bounds } = layoutFlowchartDiagram(`
+    const { bounds } = layoutFlowchartSource(`
 flowchart LR
   Spec[Spec] --> Plan[Plan]
   Plan --> Build[Build]
@@ -1914,8 +1909,8 @@ graph LR
     Inside[Inside]
   end`
     const diagram = parseMermaidFlowchartDiagram(content)
-    const layout = layoutParsedFlowchartDiagram(diagram)
-    const grid = drawParsedFlowchartDiagramGrid(diagram)
+    const layout = layoutFlowchartDiagram(diagram)
+    const grid = drawFlowchartDiagramGrid(diagram)
     const group = layout.subgraphBounds.get("Group")!
     const crossing = { x: group.left, y: layout.routes[0]!.points.at(-1)!.y }
 
@@ -1935,8 +1930,8 @@ graph LR
     end
   end`
     const diagram = parseMermaidFlowchartDiagram(content)
-    const layout = layoutParsedFlowchartDiagram(diagram)
-    const grid = drawParsedFlowchartDiagramGrid(diagram)
+    const layout = layoutFlowchartDiagram(diagram)
+    const grid = drawFlowchartDiagramGrid(diagram)
     const outer = layout.subgraphBounds.get("Outer")!
     const crossing = { x: layout.routes[0]!.points[0]!.x, y: outer.top }
 
@@ -1987,8 +1982,8 @@ graph LR
   end
   A --> D[Down]`
     const diagram = parseMermaidFlowchartDiagram(content)
-    const layout = layoutParsedFlowchartDiagram(diagram, { compact: true })
-    const grid = drawParsedFlowchartDiagramGrid(diagram, { compact: true })
+    const layout = layoutFlowchartDiagram(diagram, { compact: true })
+    const grid = drawFlowchartDiagramGrid(diagram, { compact: true })
     const entry = layout.routes.find((route) => route.edge.from === "U")!
     const end = entry.points.at(-1)!
 
@@ -1996,7 +1991,7 @@ graph LR
   })
 
   test("lays out subgraph-local directions independently from the outer flow", () => {
-    const layout = layoutFlowchartDiagram(`
+    const layout = layoutFlowchartSource(`
 flowchart TD
   Start[Start] --> A[A]
   subgraph Steps
@@ -2020,7 +2015,7 @@ flowchart TD
   })
 
   test("routes cross-subgraph edges around local-direction siblings", () => {
-    const layout = layoutFlowchartDiagram(`flowchart TD
+    const layout = layoutFlowchartSource(`flowchart TD
   subgraph Workers
     direction TD
     A[Worker one] --> B[Worker two]
@@ -2051,7 +2046,7 @@ flowchart TD
   end
   B -->|cross group| C
   D -->|retry group| A`
-    const layout = layoutFlowchartDiagram(content, options)
+    const layout = layoutFlowchartSource(content, options)
     const crossGroup = layout.routes.find((route) => route.edge.from === "B" && route.edge.to === "C")!
 
     if (direction !== "LR") expect(routeIntersectsBounds(crossGroup, layout.bounds.get("A")!)).toBe(false)
@@ -2075,7 +2070,7 @@ flowchart TD
     B --> D[Dispatch]
   end
   D -->|result path| O[Output]`
-      const layout = layoutFlowchartDiagram(content)
+      const layout = layoutFlowchartSource(content)
       const entry = layout.routes.find((route) => route.edge.from === "I" && route.edge.to === "A")!
 
       expect(renderFlowchartDiagram(content)).toContain("result path")
@@ -2101,7 +2096,7 @@ flowchart TD
   })
 
   test("routes nested RL local edges around outer siblings", () => {
-    const layout = layoutFlowchartDiagram(
+    const layout = layoutFlowchartSource(
       `flowchart RL
   I([Input λ]) --> A
   subgraph Outer [Outer group 長い]
@@ -2130,7 +2125,7 @@ flowchart TD
       for (const outer of directions) {
         for (const inner of directions) {
           for (const compact of [false, true]) {
-            const layout = layoutFlowchartDiagram(
+            const layout = layoutFlowchartSource(
               `flowchart ${global}
   X[X] --> A
   subgraph Outer [Outer]
@@ -2184,7 +2179,7 @@ flowchart TD
   })
 
   test("compacts stacked subgraph-local direction rows", () => {
-    const layout = layoutFlowchartDiagram(`
+    const layout = layoutFlowchartSource(`
 flowchart TD
   Start[Start] --> A
   subgraph First [first row]
@@ -2246,7 +2241,7 @@ flowchart TD
   E --> Join
   G --> Join
 `
-    const layout = layoutFlowchartDiagram(content)
+    const layout = layoutFlowchartSource(content)
     const b = layout.bounds.get("B")!
     const c = layout.bounds.get("C")!
     const d = layout.bounds.get("D")!
@@ -2265,7 +2260,7 @@ flowchart TD
   })
 
   test("routes transitions between local LR subgraphs outside their frames", () => {
-    const layout = layoutFlowchartDiagram(`
+    const layout = layoutFlowchartSource(`
 flowchart TD
   subgraph First [first]
     direction LR
@@ -2296,7 +2291,7 @@ flowchart TD
   })
 
   test("keeps grouped fan routes orthogonal after subgraph translation", () => {
-    const layout = layoutFlowchartDiagram(`
+    const layout = layoutFlowchartSource(`
 flowchart LR
   Brief([Sketch Brief]) --> Parse[Parse Mermaid]
   subgraph Plan [Diagram Plan]
@@ -2340,7 +2335,7 @@ flowchart LR
   chip -- "insert after" --> dir
   theme == "takeover" ==> right
   theme -. "suppresses guests<br/>in subtree" .-> chip`
-    const layout = layoutFlowchartDiagram(content)
+    const layout = layoutFlowchartSource(content)
     const plugins = layout.subgraphBounds.get("plugins")!
     const host = layout.subgraphBounds.get("host")!
     const output = renderFlowchartDiagram(content)
@@ -2364,7 +2359,7 @@ flowchart LR
   test.each(["TD", "BT", "LR", "RL"] as const)(
     "keeps parallel top-level subgraphs in the same rank for %s diagrams",
     (direction) => {
-      const layout = layoutFlowchartDiagram(`flowchart ${direction}
+      const layout = layoutFlowchartSource(`flowchart ${direction}
   subgraph source [Source]
     A[A]
   end
@@ -2402,7 +2397,7 @@ flowchart LR
       const label = horizontal
         ? "one<br/>two<br/>three<br/>four<br/>five"
         : "A very very wide downstream subgraph title"
-      const layout = layoutFlowchartDiagram(`flowchart ${direction}
+      const layout = layoutFlowchartSource(`flowchart ${direction}
   subgraph source [Source]
     A[A]
   end
@@ -2429,7 +2424,7 @@ flowchart LR
   test.each(["TD", "BT", "LR", "RL"] as const)(
     "ranks nested order-only subgraph dependencies for %s diagrams",
     (direction) => {
-      const layout = layoutFlowchartDiagram(`flowchart ${direction}
+      const layout = layoutFlowchartSource(`flowchart ${direction}
   subgraph first [First]
     subgraph firstInner [First inner]
       A[A]
@@ -2459,7 +2454,7 @@ flowchart LR
   test.each(["TD", "BT", "LR", "RL"] as const)(
     "ranks cyclic top-level subgraphs as one downstream component for %s diagrams",
     (direction) => {
-      const layout = layoutFlowchartDiagram(`flowchart ${direction}
+      const layout = layoutFlowchartSource(`flowchart ${direction}
   subgraph source [Source]
     A[A]
   end
@@ -2606,7 +2601,7 @@ flowchart LR
   })
 
   test("applies the global flowchart StyledText theme", () => {
-    const grid = drawFlowchartDiagramGrid("flowchart LR\n  A[Alpha] --> B[Beta]")
+    const grid = drawFlowchartSource("flowchart LR\n  A[Alpha] --> B[Beta]")
     const node = parseColor("#ff0000")
     const nodeBorder = parseColor("#0000ff")
     const styled = renderGridStyledText(grid, resolveFlowchartStyleColors({ node, nodeBorder }))

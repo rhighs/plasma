@@ -6,10 +6,6 @@ import { MediaRoute } from "./route/media.js"
 import { AIError, HttpOptions, MediaUsage, ProviderMetadata, type OpenString } from "./schema/index.js"
 import { SpeechClient, Service } from "./speech-client.js"
 
-// ---------------------------------------------------------------------------
-// Model
-// ---------------------------------------------------------------------------
-
 export type SpeechOptions = MediaModel.Options
 
 export type SpeechRoute = MediaRoute.AnyRoute<SpeechRequestFor, SpeechEvent, SpeechResponse>
@@ -46,10 +42,6 @@ export class SpeechModel<Options extends SpeechOptions = SpeechOptions> extends 
 export const SpeechModelSchema = Schema.declare((value): value is SpeechModel => value instanceof SpeechModel, {
   expected: "Speech.Model",
 })
-
-// ---------------------------------------------------------------------------
-// Request
-// ---------------------------------------------------------------------------
 
 /** Provider-native: a name on OpenAI and Gemini, a voice id on ElevenLabs and Cartesia; `{ id }` is an OpenAI custom voice. */
 export const SpeechVoice = Schema.Union([Schema.String, Schema.Struct({ id: Schema.String })]).annotate({
@@ -101,10 +93,6 @@ export type SpeechRequestInput<Model extends SpeechModel = SpeechModel> = Omit<
   readonly providerOptions?: NoInfer<SpeechModelOptions<Model>>
   readonly http?: HttpOptions.Input
 }
-
-// ---------------------------------------------------------------------------
-// Response and events
-// ---------------------------------------------------------------------------
 
 export class SpeechResponse extends Schema.Class<SpeechResponse>("Speech.Response")({
   /** The complete audio. Headerless PCM carries `info.encoding`, `info.sampleRate`, and `info.channels`. */
@@ -167,10 +155,6 @@ const collectResponse = (events: ReadonlyArray<SpeechEvent>): Effect.Effect<Spee
     }),
   )
 }
-
-// ---------------------------------------------------------------------------
-// Request-shaped call API
-// ---------------------------------------------------------------------------
 
 export function request<const Model extends SpeechModel>(
   input: SpeechRequestInput<Model>,

@@ -1,12 +1,4 @@
-/**
- * The `ultracode` keyword, as Claude Code treats it in the prompt.
- *
- * The keyword opts a turn into dynamic workflow orchestration. It is matched
- * as a whole word, case-insensitively, but never inside quoted, bracketed or
- * tagged text, and never when it touches a path-like character (`/`, `\`, `-`,
- * `?`, or a `.` followed by a word character). A prompt that starts with `/`
- * is a slash command, so it is skipped entirely.
- */
+/** Whole-word, case-insensitive match outside quoted, bracketed, tagged and path-like text; slash commands are skipped. */
 export const ULTRACODE_KEYWORD = "ultracode"
 
 /** Number of rainbow steps used by the prompt glow; mirrors the theme scopes. */
@@ -20,7 +12,7 @@ export type UltracodeSpan = {
   readonly end: number
 }
 
-export type UltracodeGlow = {
+type UltracodeGlow = {
   readonly start: number
   readonly end: number
   /** Index into the rainbow palette, by character position within the word. */
@@ -77,14 +69,7 @@ export function ultracodeSpans(text: string): UltracodeSpan[] {
   return spans
 }
 
-/**
- * Per-character glow marks for the keyword spans: a rainbow index per
- * character, plus a highlight that sweeps across the word and repeats.
- *
- * The sweep starts ten characters before the first keyword and cycles over the
- * span plus twenty characters, the same geometry Claude Code uses, so the glow
- * travels through the word rather than blinking in place.
- */
+/** The sweep starts ten characters before the first keyword and cycles over the span plus twenty. */
 export function ultracodeGlow(spans: readonly UltracodeSpan[], tick: number): UltracodeGlow[] {
   if (spans.length === 0) return []
   const first = spans[0]!.start
@@ -105,10 +90,7 @@ export function ultracodeGlow(spans: readonly UltracodeSpan[], tick: number): Ul
   return marks
 }
 
-/**
- * Removes the keyword from a prompt, for the turn where the user ignored it.
- * Mirrors Claude Code: the turn is sent without the orchestration trigger.
- */
+/** Removes the keyword so the turn is sent without the orchestration trigger. */
 export function stripUltracode(text: string): string {
   const spans = ultracodeSpans(text)
   if (spans.length === 0) return text

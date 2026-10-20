@@ -65,7 +65,7 @@ describe("ExtensionsSettings", () => {
   it("lists installed extensions with status and requested permissions", async () => {
     await mount()
     expect(host.textContent).toContain("Demo")
-    expect(host.textContent).toContain("acme.demo · Disabled")
+    expect(host.textContent).toContain("acme.demo, Disabled")
     expect(host.textContent).toContain("network")
   })
 

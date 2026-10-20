@@ -10,10 +10,6 @@ import { makeGlobalNode } from "./effect/app-node.js"
 import { Hash } from "./hash.js"
 
 export namespace EffectFlock {
-  // ---------------------------------------------------------------------------
-  // Errors
-  // ---------------------------------------------------------------------------
-
   export class LockTimeoutError extends Schema.TaggedError<LockTimeoutError>()("LockTimeoutError", {
     key: Schema.String,
   }) {}
@@ -41,10 +37,6 @@ export namespace EffectFlock {
     readonly timeoutMs?: number
   }
 
-  // ---------------------------------------------------------------------------
-  // Timing defaults
-  // ---------------------------------------------------------------------------
-
   const DEFAULT_STALE_MS = 60_000
   const DEFAULT_TIMEOUT_MS = 5 * 60_000
   const BASE_DELAY_MS = 100
@@ -59,10 +51,6 @@ export namespace EffectFlock {
       Schedule.while((meta) => meta.elapsed < timeoutMs),
     )
 
-  // ---------------------------------------------------------------------------
-  // Lock metadata schema
-  // ---------------------------------------------------------------------------
-
   const LockMetaJson = Schema.fromJsonString(
     Schema.Struct({
       token: Schema.String,
@@ -75,10 +63,6 @@ export namespace EffectFlock {
   const decodeMeta = Schema.decodeUnknownSync(LockMetaJson)
   const encodeMeta = Schema.encodeSync(LockMetaJson)
 
-  // ---------------------------------------------------------------------------
-  // Service
-  // ---------------------------------------------------------------------------
-
   export interface Interface {
     readonly acquire: (key: string, dir?: string, options?: Options) => Effect.Effect<void, LockError, Scope.Scope>
     readonly withLock: {
@@ -88,10 +72,6 @@ export namespace EffectFlock {
   }
 
   export class Service extends Context.Service<Service, Interface>()("EffectFlock") {}
-
-  // ---------------------------------------------------------------------------
-  // Layer
-  // ---------------------------------------------------------------------------
 
   function wall() {
     return performance.timeOrigin + performance.now()
@@ -109,8 +89,6 @@ export namespace EffectFlock {
       const lockRoot = path.join(global.state, "locks")
       const hostname = os.hostname()
       const ensuredDirs = new Set<string>()
-
-      // -- helpers (close over fs) --
 
       const safeStat = (file: string) =>
         fs.stat(file).pipe(
@@ -174,8 +152,6 @@ export namespace EffectFlock {
         return now - mtimeMs(dir) > staleMs
       })
 
-      // -- single lock attempt --
-
       type Handle = { token: string; metaPath: string; heartbeatPath: string; lockDir: string }
 
       const tryAcquireLockDir = (lockDir: string, key: string, staleMs: number) =>
@@ -228,8 +204,6 @@ export namespace EffectFlock {
           }),
         )
 
-      // -- retry wrapper (preserves Handle type) --
-
       const acquireHandle = (
         lockfile: string,
         key: string,
@@ -246,8 +220,6 @@ export namespace EffectFlock {
             orElse: () => Effect.fail(new LockTimeoutError({ key })),
           }),
         )
-
-      // -- release --
 
       const release = (handle: Handle) =>
         Effect.gen(function* () {
@@ -267,8 +239,6 @@ export namespace EffectFlock {
 
           yield* forceRemove(handle.lockDir)
         })
-
-      // -- build service --
 
       const acquire = Effect.fn("EffectFlock.acquire")(function* (key: string, dir?: string, options: Options = {}) {
         const lockDir = dir ?? lockRoot

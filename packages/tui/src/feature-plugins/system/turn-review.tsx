@@ -92,7 +92,7 @@ export function patchLines(patch: string): ReviewLine[] {
 }
 
 /** Rows a comment can anchor to: hunk headers and patch metadata are skipped. */
-export function commentableLines(lines: readonly ReviewLine[]) {
+function commentableLines(lines: readonly ReviewLine[]) {
   return lines.flatMap((line, index) =>
     line.kind === "add" || line.kind === "remove" || line.kind === "context" ? [index] : [],
   )

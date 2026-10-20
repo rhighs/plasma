@@ -4,7 +4,6 @@ import "./OpusWelcome.css"
 
 const DURATION_MS = 7000
 
-// A short phrase: it climbs, hesitates, and resolves on the middle line.
 const MELODY = [
   [0.06, -3],
   [0.13, -1],
@@ -20,10 +19,6 @@ const MELODY = [
 
 type Stage = { top: number; width: number; height: number }
 
-/**
- * Lays the scene out in stage pixels: five lines cross the stage edge to edge,
- * rising as a loose, handwritten wave and gathering into a single thread.
- */
 function sceneLayout({ width, height }: Stage) {
   const endY = height * 0.42
   const rise = height * 0.86 - endY

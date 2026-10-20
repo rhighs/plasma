@@ -26,7 +26,7 @@ const KEY = "supercode.projectNotifications.v1"
 const CHANGE = "supercode:project-notifications-change"
 
 /** `after` is the last suppressed millisecond, shared with native delivery. */
-export type ProjectNotificationRule = { enabled: boolean; after: number }
+type ProjectNotificationRule = { enabled: boolean; after: number }
 
 export function getProjectNotificationRule(projectId: string, category: NotificationCategory): ProjectNotificationRule {
   const preference = loadNotificationPreferences()[projectId]

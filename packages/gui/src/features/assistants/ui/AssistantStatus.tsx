@@ -7,10 +7,7 @@ type Props = {
   className?: string
 }
 
-/**
- * The Assistants status line: a dot (accent when it needs you, the project color
- * pulsing while it works, grey at rest), the state, and what it is on.
- */
+/** Dot (accent when it needs you, pulsing project color while working), state, then activity. */
 export function AssistantStatus({ state, color, className = "" }: Props) {
   const { status, activity } = state
   const dot = status === "needs-you" ? "var(--color-accent)" : status === "working" ? color : undefined

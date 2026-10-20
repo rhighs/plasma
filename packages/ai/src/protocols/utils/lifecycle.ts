@@ -62,7 +62,7 @@ export const reasoningEnd = (
   events: LLMEvent[],
   id: string,
   providerMetadata?: ProviderMetadata,
-  /** Authoritative complete value; replaces accumulated deltas when present. */
+  /** Complete value; replaces accumulated deltas when present. */
   text?: string,
 ): State => {
   if (!state.reasoning.has(id)) return state
@@ -78,7 +78,7 @@ export const textEnd = (
   events: LLMEvent[],
   id: string,
   providerMetadata?: ProviderMetadata,
-  /** Authoritative complete value; replaces accumulated deltas when present. */
+  /** Complete value; replaces accumulated deltas when present. */
   text?: string,
 ): State => {
   if (!state.text.has(id)) return state

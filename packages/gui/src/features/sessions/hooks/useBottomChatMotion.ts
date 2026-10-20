@@ -4,13 +4,7 @@ import { innerScrollerTakes } from "../../../shared/hooks/useLockOverscroll"
 
 const FOLLOW_TIME_MS = 85
 const SETTLED_PX = 0.25
-/*
- * Following streamed growth is a velocity spring with a feed-forward term
- * Transcript updates land in bursts; easing each one out on its own moves the
- * reply in jolts. The spring instead learns how fast the reply is growing and
- * travels at that speed, so a steady stream reads as one continuous glide.
- * Units are px per 60fps frame.
- */
+/* Feed-forward velocity spring: learns the reply's growth rate so bursty updates glide as one motion. Units are px per 60fps frame. */
 /** Velocity kept from one frame to the next (higher glides longer). */
 const SPRING_DAMPING = 0.7
 /** Pull toward the end (higher is snappier). */
@@ -32,7 +26,7 @@ const SPRING_MAX_SAMPLE_FRAMES = 60
 /** Assistant replies can appear together; keep their glide below 1080px/second. */
 const CHAT_FOLLOW_MAX_SPEED = 18
 
-export type FollowSpring = { velocity: number; growth: number }
+type FollowSpring = { velocity: number; growth: number }
 
 export function followSpring(): FollowSpring {
   return { velocity: 0, growth: 0 }

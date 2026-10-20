@@ -184,7 +184,6 @@ export interface Keymap {
   dispatch(id: string, input?: string): void
   /** Controls mutually exclusive Supercode input modes. */
   readonly mode: {
-    /** Returns the active mode. */
     current(): string
     /** Pushes a mode until the returned cleanup is called. */
     push(mode: string): () => void

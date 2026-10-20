@@ -2,22 +2,7 @@ import { Effect, Stream } from "effect"
 import { makeParser, type Event } from "effect/unstable/encoding/Sse"
 import { AIError, InvalidProviderOutputError } from "../schema/index.js"
 
-/**
- * Decode a streaming HTTP response body into provider-protocol frames.
- *
- * `Framing` is the byte-stream-shaped seam between transport and protocol:
- *
- * - SSE (`Framing.sse`) — UTF-8 decode the body, run the SSE channel decoder,
- *   and emit the `data:` payload of each non-empty event. The default drops
- *   `[DONE]`; protocols that use it as a terminal select `sseWithDone`.
- * - AWS event stream — length-prefixed binary frames with CRC checksums.
- *   Each emitted frame is one parsed binary event record.
- * - Media streams — newline-delimited JSON (`lines`) or the whole body as one
- *   frame (`document`); chunked binary bodies need no framing.
- *
- * The frame type is opaque to this layer; the protocol's event schema decodes
- * each frame before its state machine handles it.
- */
+/** Splits a streamed HTTP body into protocol frames: SSE, AWS event stream, or media lines and documents. */
 export interface Definition<Frame> {
   readonly id: string
   readonly frame: (bytes: Stream.Stream<Uint8Array, AIError>) => Stream.Stream<Frame, AIError>
@@ -26,12 +11,8 @@ export interface Definition<Frame> {
 }
 
 /**
- * `framing` step for Server-Sent Events. Decodes UTF-8, runs the SSE channel
- * decoder, optionally filters named events, and drops empty events and known
- * keepalives that proxies send as data. `[DONE]` is dropped by default or
- * retained for protocols that use it as their stream boundary. Retry control events are ignored without
- * interrupting the stream. Decoder failures become provider output errors so
- * the public error channel stays `AIError`.
+ * SSE framing: decodes UTF-8, drops empty events and keepalives, and drops `[DONE]` unless the protocol
+ * uses it as its boundary. Decoder failures become `AIError`s.
  */
 export const sseFraming = (
   bytes: Stream.Stream<Uint8Array, AIError>,

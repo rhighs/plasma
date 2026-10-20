@@ -6,10 +6,6 @@ import { MediaRoute } from "./route/media.js"
 import { AIError, HttpOptions, MediaUsage, ProviderMetadata } from "./schema/index.js"
 import { TranscriptionClient, Service } from "./transcription-client.js"
 
-// ---------------------------------------------------------------------------
-// Model
-// ---------------------------------------------------------------------------
-
 export type TranscriptionOptions = MediaModel.Options
 
 export type TranscriptionRoute = MediaRoute.AnyRoute<TranscriptionRequestFor, TranscriptionEvent, TranscriptionResponse>
@@ -58,10 +54,6 @@ export const TranscriptionModelSchema = Schema.declare(
   { expected: "Transcription.Model" },
 )
 
-// ---------------------------------------------------------------------------
-// Request
-// ---------------------------------------------------------------------------
-
 export const TranscriptionTimestamps = Schema.Literals(["none", "segment", "word"])
 export type TranscriptionTimestamps = Schema.Schema.Type<typeof TranscriptionTimestamps>
 
@@ -98,10 +90,6 @@ export type TranscriptionRequestInput<Model extends TranscriptionModel = Transcr
   readonly providerOptions?: NoInfer<TranscriptionModelOptions<Model>>
   readonly http?: HttpOptions.Input
 }
-
-// ---------------------------------------------------------------------------
-// Response and events
-// ---------------------------------------------------------------------------
 
 /** Speaker labels are provider-native (`A`, `0`, `spk:0`, `speaker_0`, or a known speaker name). */
 export const TranscriptionSegment = Schema.Struct({
@@ -177,10 +165,6 @@ const collectResponse = (events: ReadonlyArray<TranscriptionEvent>): Effect.Effe
   const { type: _type, ...transcript } = finish
   return Effect.succeed(new TranscriptionResponse(transcript))
 }
-
-// ---------------------------------------------------------------------------
-// Request-shaped call API
-// ---------------------------------------------------------------------------
 
 export function request<const Model extends TranscriptionModel>(
   input: TranscriptionRequestInput<Model>,

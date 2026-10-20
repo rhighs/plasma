@@ -4,7 +4,7 @@ import type { SupercodeTransport } from "../../../integrations/harness/providers
 
 export type NodeState = WorkflowStep1["state"] | "planned"
 
-export type GraphNode = {
+type GraphNode = {
   task: WorkflowDesignTask
   role: string
   level: number
@@ -13,12 +13,12 @@ export type GraphNode = {
   blockedBy: string[]
 }
 
-export type DesignGraph = { nodes: GraphNode[]; levels: GraphNode[][]; edges: { from: string; to: string }[] }
+type DesignGraph = { nodes: GraphNode[]; levels: GraphNode[][]; edges: { from: string; to: string }[] }
 
 const belongs = (taskID: string, stepID: string): boolean =>
   stepID === taskID || stepID.startsWith(`${taskID}:repair`) || stepID.startsWith(`${taskID}:retry`)
 
-export const taskAttempts = (taskID: string, steps: readonly WorkflowStep1[]): WorkflowStep1[] =>
+const taskAttempts = (taskID: string, steps: readonly WorkflowStep1[]): WorkflowStep1[] =>
   steps.filter((s) => belongs(taskID, s.id)).toSorted((a, b) => a.time.created - b.time.created)
 
 const nodeState = (attempts: readonly WorkflowStep1[], stale: boolean): NodeState => {
@@ -126,7 +126,7 @@ export const setTaskGate = (
   }),
 })
 
-export type DesignOutcome =
+type DesignOutcome =
   | { kind: "ok"; design: WorkflowDesign }
   | { kind: "rejected"; message: string }
   | { kind: "conflict"; message: string }

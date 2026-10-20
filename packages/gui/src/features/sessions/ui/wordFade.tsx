@@ -2,16 +2,9 @@ import type { Element, ElementContent, Root } from "hast"
 import { useEffect, useReducer, useRef, useState } from "react"
 
 /*
- * Streaming prose. Tokens land in uneven bursts. By default each burst goes
- * on screen as it arrives, so layout is always the real reply, and its words
- * fade in over a time that follows the stream cadance
- * veil): a fast stream gets short fades, a slow one long fades, and either
- * way consecutive bursts overlap into one rolling edge instead of popping in
- * clause by clause. The fade itself is `.word-fading [data-word-fade]` in
- * index.css.
- *
- * The older paced reveal, which lets text out a word at a time at a steady
- * rate, stays available behind `localStorage["supercode.pacedReveal"] = "1"`.
+ * Streaming prose: each burst of tokens shows as it arrives and its words fade
+ * in over a time that follows the stream cadence. The paced word-at-a-time
+ * reveal stays available behind `localStorage["supercode.pacedReveal"] = "1"`.
  */
 
 /** How long one word takes to fade in while paced. */
@@ -20,10 +13,7 @@ export const WORD_FADE_MS = 320
 /** Opt back into the paced word-at-a-time reveal. */
 export const PACED_REVEAL_KEY = "supercode.pacedReveal"
 
-/**
- * Fade length tracks an average of the gaps between bursts: three gaps long,
- * within these bounds.
- */
+/** Fade length tracks the average gap between bursts, clamped to these bounds. */
 const CADENCE_FADE_MIN_MS = 120
 const CADENCE_FADE_MAX_MS = 400
 /** The gap average a fresh stream starts from. */
@@ -80,20 +70,11 @@ export function useCadenceFade(text: string): {
     easing: CADENCE_FADE_EASE,
   }
 }
-/**
- * The slowest the reveal goes, in characters a second, so the tail of a
- * finished reply never crawls out.
- */
+/** Slowest reveal, in characters a second, so a finished reply's tail never crawls out. */
 const REVEAL_MIN_CPS = 90
-/**
- * The reveal closes on what has arrived over about this long, so a steady
- * stream runs this far behind the wire and a burst spreads over it.
- */
+/** The reveal runs about this many seconds behind arriving text, so a burst spreads over it. */
 const REVEAL_CATCHUP_S = 0.22
-/**
- * How long a word still being written is held back once the reveal has
- * caught up to it. Past this the stream has paused on it, so it shows as is.
- */
+/** How long a half-written word is held back once the reveal catches up to it. */
 const REVEAL_HOLD_MS = 150
 
 /**
@@ -148,11 +129,7 @@ export function useStreamedText(
   }
 }
 
-/**
- * Pace new output, including its first chunk and a reply that completed before
- * its first paint. Callers opening existing output opt out of the mount reveal.
- * A stream that ends ahead of the reveal still finishes at pace.
- */
+/** Paces new output, including a reply that completed before its first paint. */
 export function usePacedText(
   text: string,
   streaming: boolean,
@@ -216,10 +193,8 @@ export function usePacedText(
 }
 
 /**
- * Whether a reply's words may fade: while it streams or is being let out, and
- * for one fade after, so the last word finishes. Outside that the fade is off
- * — an animation replays whenever its element is hidden and shown again, and
- * a finished reply folded away and reopened must not fade in all over again.
+ * Words fade only while a reply streams or is let out, plus one fade after, so
+ * a reopened finished reply does not fade in again.
  */
 export function useWordFading(active: boolean, fadeMs = WORD_FADE_MS): boolean {
   const [lingering, setLingering] = useState(false)
@@ -257,12 +232,8 @@ export function settleWordFades(root: ParentNode) {
 const UNFADED_TAGS = new Set(["a", "code", "pre", "svg", "math", "kbd"])
 
 /**
- * Wraps every word in a span that fades in as it is added to the page. The
- * plugin keeps no state: a word already on screen keeps its element however
- * often its block re-renders, so it never fades twice, and a word the reveal
- * has just let out is a new element, so it does. That holds because every
- * word gets a span — the JSX keys count spans, and a word without one would
- * shift the keys of every word after it and fade them again.
+ * Wraps every word in a fading span. Every word needs a span so JSX keys stay
+ * stable; a word already on screen keeps its element and never fades twice.
  */
 export function rehypeWordFade() {
   return (tree: Root) => {

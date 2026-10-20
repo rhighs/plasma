@@ -191,11 +191,8 @@ describe("secondary model target picker", () => {
   })
 
   it("keeps the button enabled for an installed provider whose catalog has not loaded yet", () => {
-    // Codex has no built-in fallback list in MODELS, so modelsFor("codex")
-    // is empty until its live catalog loads. If it is the only other
-    // installed provider, the button must stay enabled so the menu can
-    // open and refreshHarnessCatalogs can populate it - not get disabled
-    // first because the (not yet loaded) list looks empty.
+    // Codex has no fallback list, so its models are empty until the live catalog loads.
+    // The button must stay enabled so the menu can open and load it.
     vi.mocked(isHarnessAvailable).mockImplementation((harness: string) => harness === "codex")
     const onPick = vi.fn()
     act(() =>

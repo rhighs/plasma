@@ -12,7 +12,7 @@ import { identityKey } from "./providerAccountIdentity"
 
 const CLOCK_MS = 30_000
 /** At or below this much headroom an account reads as "Running low". */
-export const LOW_HEADROOM_PERCENT = 20
+const LOW_HEADROOM_PERCENT = 20
 
 /** Same `provider:id` key the identity cache uses. */
 export const accountUsageKey = identityKey
@@ -103,13 +103,7 @@ export type AccountUsage = {
   refresh: () => void
 }
 
-/**
- * Usage windows for every account of `provider` (or of every provider), so
- * Settings and the footer account picker can show which account has
- * headroom. `accountsVersion` should change when accounts are added or
- * removed. While `enabled`, accounts without a window snapshot load once;
- * `refresh` explicitly reloads every account.
- */
+/** Usage windows for each account of `provider`. Accounts without a snapshot load once while `enabled`; `refresh` reloads all. */
 export function useProviderAccountUsage(
   accountsVersion: unknown,
   { provider, enabled = true }: { provider?: ProviderAccountProvider; enabled?: boolean } = {},

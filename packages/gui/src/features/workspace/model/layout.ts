@@ -4,16 +4,7 @@ import { applyTerminalMeta, defaultTerminalTitle, type TerminalMetaPatch } from 
 import type { HarnessId } from "../../sessions/model/session"
 import { pathKey } from "../../../shared/lib/paths"
 
-/**
- * Split tree for a tab. Same-direction splits share a group so
- * new panes divide space equally until the user drags a sash.
- * Panes can be dragged onto another pane's edge: same-axis
- * siblings reorder, a perpendicular edge nests a new split, and
- * a drop in another group relocates the leaf there. Session cards
- * from the sidebar use the same edges to open or move a chat into
- * that pane. cmd-d splits right, shift-cmd-d splits down,
- * cmd-opt-arrows move focus to the adjacent pane.
- */
+/** Split tree for a tab. Same-direction splits share a group, so new panes divide space equally. */
 
 export type SplitDir = "right" | "down"
 export type FocusDir = "left" | "right" | "up" | "down"
@@ -41,7 +32,7 @@ export type CommitTabSource = {
 }
 
 /** One orchestration worker, opened for inspection beside its lead. */
-export type AgentTabSource = {
+type AgentTabSource = {
   sessionId: string
   leadId: string
   harness: HarnessId
@@ -83,7 +74,7 @@ export type EditorPane = {
   activeFileId: string
 }
 
-export type SurfaceKind = "editor" | "terminal"
+type SurfaceKind = "editor" | "terminal"
 
 export type WorkspaceTab = {
   kind: "session"
@@ -382,7 +373,7 @@ export function isAgentTab(file: FilePaneTab): file is FilePaneTab & { agent: Ag
   return !!file.agent
 }
 
-export function isVirtualDocumentTab(file: FilePaneTab): boolean {
+function isVirtualDocumentTab(file: FilePaneTab): boolean {
   return isPlanTab(file) || isReleaseNotesTab(file) || isCommitTab(file) || isAgentTab(file)
 }
 
@@ -469,7 +460,7 @@ export function newEditorPane(file: FilePaneTab): EditorPane {
   }
 }
 
-export type OpenEditorTabOptions = {
+type OpenEditorTabOptions = {
   /** Which side of the focused non-editor pane receives a new editor pane. */
   split?: "left" | "right"
   /** Open (or promote an existing tab) as permanent instead of preview. */
@@ -479,7 +470,7 @@ export type OpenEditorTabOptions = {
 }
 
 /** Tabs opened by browsing lists: files, per-file diffs, commits, session diffs. */
-export function isPreviewableTab(file: FilePaneTab): boolean {
+function isPreviewableTab(file: FilePaneTab): boolean {
   return !file.terminal && !file.agent && !file.plan && !file.releaseNotes && !file.changes
 }
 
@@ -884,7 +875,7 @@ export function firstLeafId(node: LayoutNode): string {
   return node.type === "leaf" ? node.id : firstLeafId(node.children[0])
 }
 
-export type LayoutRect = { x: number; y: number; w: number; h: number }
+type LayoutRect = { x: number; y: number; w: number; h: number }
 
 export type LayoutLeaf = {
   id: string
@@ -1010,7 +1001,7 @@ export function siblingLeafId(node: LayoutNode, sessionId: string): string | nul
   return null
 }
 
-export type PanePlace = "before" | "after"
+type PanePlace = "before" | "after"
 export type PaneEdge = "left" | "right" | "top" | "bottom"
 
 type SplitNode = Extract<LayoutNode, { type: "split" }>

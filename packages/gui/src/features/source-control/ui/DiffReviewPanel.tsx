@@ -20,7 +20,7 @@ export type DiffReviewConfig = {
   run: RunReviewer
 }
 
-export type ReviewFocus = { anchor: SelectionAnchor; comment: string }
+type ReviewFocus = { anchor: SelectionAnchor; comment: string }
 
 export function useDiffReview(files: readonly ReviewSource[], cfg?: DiffReviewConfig) {
   const [open, setOpen] = useState(false)
@@ -80,7 +80,7 @@ export function useDiffReview(files: readonly ReviewSource[], cfg?: DiffReviewCo
   return { open, setOpen, state, selected, toggle, start, cancel }
 }
 
-export type DiffReview = ReturnType<typeof useDiffReview>
+type DiffReview = ReturnType<typeof useDiffReview>
 
 export function DiffReviewButton({ review }: { review: DiffReview }) {
   const running = review.state?.phase === "running"
@@ -168,9 +168,9 @@ export function DiffReviewPanel({
       {state ? (
         <>
           <p className="mt-2 text-content/45">
-            Snapshot {state.snapshot.hash} · {state.snapshot.paths.length}{" "}
+            Snapshot {state.snapshot.hash}: {state.snapshot.paths.length}{" "}
             {state.snapshot.paths.length === 1 ? "file" : "files"}
-            {state.snapshot.omitted.length > 0 ? ` · ${state.snapshot.omitted.length} omitted for size` : ""}
+            {state.snapshot.omitted.length > 0 ? ` (${state.snapshot.omitted.length} omitted for size)` : ""}
           </p>
           <ul className="mt-1 flex flex-col gap-0.5">
             {state.reviewers.map((r) => (
@@ -178,9 +178,9 @@ export function DiffReviewPanel({
                 <span className="text-content/80">{r.spec.label}</span>
                 <span className="text-content/45">
                   {r.status === "running"
-                    ? `Reviewing · ${r.events} ${r.events === 1 ? "step" : "steps"}`
+                    ? `Reviewing: ${r.events} ${r.events === 1 ? "step" : "steps"}`
                     : r.status === "done"
-                      ? `Done · ${r.findings.length} ${r.findings.length === 1 ? "finding" : "findings"}`
+                      ? `Done: ${r.findings.length} ${r.findings.length === 1 ? "finding" : "findings"}`
                       : r.status === "cancelled"
                         ? "Cancelled"
                         : (r.error ?? "Failed")}

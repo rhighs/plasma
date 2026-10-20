@@ -8,14 +8,7 @@ export type StackPage = { key: string; node: ReactNode }
 
 type Layer = StackPage & { leaving: boolean }
 
-/**
- * A side panel that drills in: each page slides in from the right over the
- * one beneath, which eases a little to the left and fades away (pages are
- * see-through, so the panel's glass shows behind them), and slides back out
- * on the way back. Pages nest (settings, then one of its pages), and a page
- * stays mounted until it has finished sliding away. A page whose key stays
- * the same just updates in place.
- */
+/** A side panel that drills in: pages slide in from the right over the ones beneath and slide back out. */
 export function PanelStack({
   pages,
   children,

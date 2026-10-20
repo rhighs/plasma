@@ -17,10 +17,6 @@ import { GeminiGenerateContent } from "./utils/gemini-generate-content.js"
 const route = MediaProtocol.identity({ id: "google-transcription", name: "Google Transcription", provider: "google" })
 export const DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 
-// ---------------------------------------------------------------------------
-// 1. Public model input
-// ---------------------------------------------------------------------------
-
 /**
  * Merged into `generationConfig`. The API rejects `customVocabulary` and `mode: "SMART"` alongside diarization or word
  * timestamps.
@@ -34,10 +30,6 @@ export type GoogleTranscriptionOptions = {
 } & Record<string, unknown>
 
 export type Request = TranscriptionRequestFor<GoogleTranscriptionOptions>
-
-// ---------------------------------------------------------------------------
-// 3. Streaming event schema
-// ---------------------------------------------------------------------------
 
 const Seconds = Schema.String.check(Schema.isPattern(/^\d+(\.\d+)?s$/)).pipe(
   Schema.decodeTo(Schema.Number, {
@@ -65,19 +57,11 @@ const decodeChunk = route.decodeFrame(
   GeminiGenerateContent.chunk(Schema.Struct({ audioTranscription: Schema.optional(AudioTranscription) })),
 )
 
-// ---------------------------------------------------------------------------
-// 4. Parser state
-// ---------------------------------------------------------------------------
-
 interface State extends GeminiGenerateContent.Metadata {
   readonly text: string
   readonly segments: Array<TranscriptionSegment>
   readonly words: Array<TranscriptionWord>
 }
-
-// ---------------------------------------------------------------------------
-// 5. Request body construction
-// ---------------------------------------------------------------------------
 
 const fromRequest = Effect.fn("GoogleTranscription.fromRequest")(function* (request: MediaProtocol.Addressed<Request>) {
   // General Gemini models ignore `audioTranscriptionConfig` and answer the audio conversationally.
@@ -109,10 +93,6 @@ const fromRequest = Effect.fn("GoogleTranscription.fromRequest")(function* (requ
     ) ?? {},
   )
 })
-
-// ---------------------------------------------------------------------------
-// 6. Stream parsing
-// ---------------------------------------------------------------------------
 
 const turn = (part: Schema.Schema.Type<typeof AudioTranscription>) => {
   const words = (part.words ?? []).map((word) => ({
@@ -177,10 +157,6 @@ const finish = (state: State) => {
     }),
   ])
 }
-
-// ---------------------------------------------------------------------------
-// 7. Protocol and route
-// ---------------------------------------------------------------------------
 
 export const protocol = MediaProtocol.stream<Request, TranscriptionEvent, string, State>(route, {
   unsupported: ["prompt", "speakers"],

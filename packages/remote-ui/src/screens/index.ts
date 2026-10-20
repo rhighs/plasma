@@ -1,10 +1,4 @@
-/**
- * Every screen in the product's inventory.
- *
- * Screens take data and callbacks, never a router: navigation is the app's
- * decision, and a screen that cannot reach `router.push` is a screen a web
- * shell, a native shell or a test can all render.
- */
+/** Screens. They take data and callbacks, never a router, so any shell or test can render them. */
 export { DiffScreen } from "./diff.js"
 export type { DiffScreenProps } from "./diff.js"
 export { InboxScreen } from "./inbox.js"

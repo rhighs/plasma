@@ -1,6 +1,6 @@
-export type PaneState = "docked" | "detached"
+type PaneState = "docked" | "detached"
 
-export type PaneEntry = {
+type PaneEntry = {
   ptyID: string
   sessionID: string
   state: PaneState
@@ -14,7 +14,7 @@ export type PaneRegistry = Record<string, PaneEntry>
 export type PaneStore = { read(): string | null; write(val: string): void }
 
 export const PANE_TTL_MS = 6000
-export const PANE_STORE_KEY = "supercode:detached-panes"
+const PANE_STORE_KEY = "supercode:detached-panes"
 
 export function localPaneStore(storage: Storage): PaneStore {
   return {
@@ -46,7 +46,7 @@ export function live(entry: PaneEntry | undefined, now: number) {
   return !!entry?.owner && now - entry.beat < PANE_TTL_MS
 }
 
-export type ClaimResult = { ok: true; reg: PaneRegistry } | { ok: false; owner: string }
+type ClaimResult = { ok: true; reg: PaneRegistry } | { ok: false; owner: string }
 
 export function claimPane(
   reg: PaneRegistry,
@@ -96,10 +96,6 @@ export function focusPane(reg: PaneRegistry, ptyID: string, owner: string): Pane
   const cur = reg[ptyID]
   if (cur?.owner !== owner) return reg
   return { ...reg, [ptyID]: { ...cur, focused: true } }
-}
-
-export function ownedBy(reg: PaneRegistry, owner: string) {
-  return Object.values(reg).filter((e) => e.owner === owner)
 }
 
 export function reclaimable(reg: PaneRegistry, now: number) {

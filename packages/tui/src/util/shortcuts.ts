@@ -15,11 +15,7 @@ export type ShortcutLookup = {
   leader(id: string): readonly string[]
 }
 
-/**
- * The shortcuts the help sheet advertises. Rows render only when the command is registered and
- * either bound or has a fallback, so the sheet cannot drift from the live keymap. State-dependent
- * hints appear only while the command is reachable in the current mode.
- */
+/** Help sheet rows: registered commands that are bound or have a fallback, so the sheet tracks the live keymap. */
 export const SHORTCUT_SURFACES: readonly ShortcutSurface[] = [
   { id: "command.palette.show", label: "commands", always: true },
   { id: "agents.focus", label: "agents", always: true },
@@ -41,11 +37,7 @@ export function resolveShortcutSurfaces(surfaces: readonly ShortcutSurface[], sh
   })
 }
 
-/**
- * The surfaces the session header advertises as buttons: the actions a session screen is asked for
- * most, in the order they give up their columns to a narrow pane. The help sheet keeps the longer
- * catalogue; this row is the working set beside the transcript.
- */
+/** Session header buttons, in the order they give up their columns in a narrow pane. */
 export const PRIMARY_SURFACES: readonly ShortcutSurface[] = [
   { id: "session.new", label: "new", always: true },
   { id: "command.palette.show", label: "commands", always: true },

@@ -16,8 +16,8 @@ import { defaultMatcher, selectFirstMatching, type RequestMatcher } from "./matc
 import type { HttpInteraction, ResponseSnapshot } from "./model.js"
 
 export { defaultMatcher }
-export type RecordReplayMode = "auto" | "record" | "replay" | "passthrough"
-export interface RecordReplayOptions {
+type RecordReplayMode = "auto" | "record" | "replay" | "passthrough"
+interface RecordReplayOptions {
   readonly mode?: RecordReplayMode
   readonly directory?: string
   readonly metadata?: CassetteMetadata

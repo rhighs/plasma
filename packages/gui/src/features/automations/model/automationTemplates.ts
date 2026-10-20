@@ -280,7 +280,7 @@ Do not add new test infrastructure. Do not "fix" flakes by weakening assertions.
     category: "research",
     icon: "note",
     name: "Weekly changelog",
-    description: "Summarize the week's commits into a changelog humans can actually read",
+    description: "Summarize the week's commits into a readable changelog",
     trigger: {
       kind: "time",
       event: "weekly",

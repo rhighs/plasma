@@ -140,13 +140,6 @@ const liveByThread = new Map<string, Live>()
 const resumeByThread = new Map<string, Resume>()
 const cancelledThreads = new Set<string>()
 
-let resolveCodexBinaryImpl: () => Promise<{ path: string }> = resolveCodexBinary
-
-/** Test seam. */
-export function setCodexBinaryResolver(fn: () => Promise<{ path: string }>): void {
-  resolveCodexBinaryImpl = fn
-}
-
 export async function sendCodexTurn(input: SendTurnInput): Promise<void> {
   let live: Live
   try {
@@ -427,7 +420,7 @@ export async function migrateAssistantCodexSession(input: {
   cwd: string
   providerAccountId?: string
 }): Promise<void> {
-  const { path } = await resolveCodexBinaryImpl()
+  const { path } = await resolveCodexBinary()
   await prepareCodexAssistantContext({ ...input, path, migrationOnly: true })
 }
 
@@ -476,7 +469,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
     resumeByThread.delete(input.sessionId)
   }
 
-  const { path } = await resolveCodexBinaryImpl()
+  const { path } = await resolveCodexBinary()
   const store =
     codexStore === "assistant"
       ? await prepareCodexAssistantContext({
@@ -599,7 +592,6 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
 
     const model = nativeModelId(input.model)
     const serviceTier = input.modelSettings?.serviceTier
-    const effort = input.modelSettings?.reasoningEffort
 
     let threadId: string | undefined
     let didResume = false
@@ -659,9 +651,6 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
     }
 
     if (!threadId) throw new Error("Codex did not return a thread id")
-
-    // Suppress unused warning for effort until first turn applies it.
-    void effort
 
     const live: Live = {
       rpc,
@@ -1016,12 +1005,7 @@ function usageLimitResetAt(live: Live): number | null {
   return latest
 }
 
-/**
- * How many notifications a not-yet-identified child thread may bank. Codex can
- * stream a subagent's first calls before the spawn item reports which thread it
- * created, and those calls are the most interesting ones — but an unrecognised
- * thread must not be able to grow this without bound.
- */
+/** Caps notifications banked for a child thread whose spawn item has not arrived yet. */
 const MAX_PENDING_SUBAGENT = 64
 
 /**
@@ -1060,11 +1044,7 @@ function bindSubagentThreads(live: Live, method: string, rec: Record<string, unk
   return children.length > 0 && claimed === children.length
 }
 
-/**
- * An agent row for a child thread another row already owns. A failure still
- * gets its row — the reason a run died is the one thing worth a line of its
- * own — but a duplicate "running" or "done" is just noise.
- */
+/** A child thread already owned by another row still gets its failure row; a duplicate running or done row is noise. */
 function duplicateAgentRow(event: HarnessEvent): boolean {
   if (event.type !== "tool.started" && event.type !== "tool.updated") {
     return false
@@ -1437,8 +1417,4 @@ export function __codexTestReset(): void {
   liveByThread.clear()
   resumeByThread.clear()
   cancelledThreads.clear()
-}
-
-export function __codexTestResumeMap(): Map<string, Resume> {
-  return resumeByThread
 }

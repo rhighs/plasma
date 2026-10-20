@@ -19,10 +19,7 @@ export {
   subscribeHarnessAvailability,
 } from "./availabilityState"
 
-/**
- * We only ever check whether the binary exists, never whether it is
- * authenticated, so the hint must not blame a login.
- */
+/** The probe only checks that a binary exists, so the hint must not blame a login. */
 const CLI: Record<HarnessId, { name: string; install?: string }> = {
   supercode: { name: "Supercode server" },
   claude: { name: "Claude Code CLI" },
@@ -41,12 +38,7 @@ const RESOLVERS: Record<HarnessId, () => Promise<unknown>> = {
   codex: resolveCodexBinary,
 }
 
-/**
- * A probe stats ~100 paths across the resolvers. The model picker and the
- * providers pane both probe on open, so without a TTL every open pays for it
- * again to learn what it already knows. Installing a CLI mid-session is rare,
- * and `force` covers it.
- */
+/** A probe stats ~100 paths, so results are reused briefly; `force` bypasses the TTL. */
 const PROBE_TTL_MS = 30_000
 
 export function harnessUnavailableHint(id: HarnessId): string {

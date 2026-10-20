@@ -367,7 +367,7 @@ export default async (ctx) => {
       const { session } = yield* setup(SCRIPT)
       const workflows = yield* Workflow.Service
       const err = yield* workflows.start({ sessionID: session.id, workflow: "ultra", input: "  " }).pipe(Effect.flip)
-      expect(err.message).toContain("Say what to do")
+      expect(err.message).toContain("Start the ultra workflow")
       expect(yield* workflows.list({ sessionID: session.id })).toEqual([])
     }),
   )

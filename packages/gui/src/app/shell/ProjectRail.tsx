@@ -707,7 +707,7 @@ function ProjectGroupSection({
           type="button"
           aria-expanded={!group.collapsed}
           aria-label={`${group.name}, ${countLabel}`}
-          title={`${group.name} · ${countLabel}`}
+          title={`${group.name}, ${countLabel}`}
           onClick={() => {
             if (groupSortable.consumeClick()) return
             onToggleCollapsed()

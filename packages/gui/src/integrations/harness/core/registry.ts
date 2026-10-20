@@ -25,7 +25,7 @@ import type {
   SteerTurnInput,
 } from "./types"
 
-export type TitleInput = {
+type TitleInput = {
   sessionId: string
   cwd: string
   message: string
@@ -128,13 +128,8 @@ const adapters = new Map<HarnessId, HarnessAdapter>()
  */
 export const HARNESS_IDLE_PARK_MS = 3 * 60_000
 
-/**
- * Each warm child is a CLI process of a few hundred MB, plus its MCP servers.
- * Past `limit` idle ones, the least recently settled is parked early, never
- * one `keep` claims (the conversation on screen) unless the limit is zero.
- * Running turns are not idle, so they never count.
- */
-export type HarnessIdleParkPolicy = {
+/** Warm CLI children are costly. Past `limit` idle ones, the least recently settled is parked unless `keep` claims it. */
+type HarnessIdleParkPolicy = {
   limit: () => number
   keep: (sessionId: string) => boolean
 }
@@ -463,12 +458,7 @@ export function bindHarnessSession(
   if (lists.length > 0) adapter.restoreTaskLists(threadId, lists)
 }
 
-/**
- * Probe model lists only for the harnesses the caller actually needs.
- * Boot used to refresh every adapter; that spawned unused CLIs (Pi with
- * extensions can sit at ~1GB) even when the workspace never touched them.
- */
-/** `force` re-reads a catalog that already loaded, e.g. after a CLI update. */
+/** Probe model lists only for the harnesses the caller needs; `force` re-reads a catalog that already loaded. */
 export async function refreshHarnessCatalogs(
   ids: Iterable<HarnessId>,
   options?: { force?: boolean; directory?: string },

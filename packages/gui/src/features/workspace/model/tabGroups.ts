@@ -336,7 +336,7 @@ export function resolveTabGroupColorIndex(
   return null
 }
 
-export type TabGroupSegment =
+type TabGroupSegment =
   | { kind: "single"; tab: Tab; index: number }
   | {
       kind: "group"
@@ -347,14 +347,14 @@ export type TabGroupSegment =
       key: string
     }
 
-export type GroupedTab = { id: string; groupId?: string }
+type GroupedTab = { id: string; groupId?: string }
 
 /**
  * Groups never span projects, so every membership change is checked against the
  * project each tab belongs to. Callers supply the lookup because the project is
  * derived from the tab's session, not stored on the tab.
  */
-export type TabProjectLookup = (tabId: string) => string | undefined
+type TabProjectLookup = (tabId: string) => string | undefined
 
 /** An unknown project is a wildcard — nothing to scope against. */
 function groupScopeKey(project: string | undefined): string {
@@ -415,7 +415,7 @@ export function canJoinTabOnto<T extends GroupedTab>(
   return sameProject(groupScopeKey(projectOf(draggedId)), groupScopeKey(projectOf(targetId)))
 }
 
-export function newTabGroupId(): string {
+function newTabGroupId(): string {
   return crypto.randomUUID()
 }
 
@@ -643,27 +643,3 @@ export function insertTabInGroup<T extends GroupedTab>(tabs: T[], tab: T, groupI
   const without = tabs.filter((entry) => entry.id !== tab.id)
   return addTabToGroup([...without, tab], tab.id, groupId)
 }
-
-const COLLAPSED_KEY = "supercode:tab-groups:collapsed"
-
-export function loadCollapsedTabGroups(): Set<string> {
-  try {
-    const raw = localStorage.getItem(COLLAPSED_KEY)
-    if (!raw) return new Set()
-    const parsed = JSON.parse(raw) as unknown
-    if (!Array.isArray(parsed)) return new Set()
-    return new Set(parsed.filter((entry): entry is string => typeof entry === "string"))
-  } catch {
-    return new Set()
-  }
-}
-
-export function saveCollapsedTabGroups(collapsed: Set<string>): void {
-  try {
-    localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...collapsed]))
-  } catch {
-    /* ignore quota errors */
-  }
-}
-
-export { replaceGroupInTabOrder } from "./workspaceTabGroups"

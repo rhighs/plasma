@@ -159,20 +159,12 @@ export function layer(url: string) {
   return Layer.effect(Service, make(url))
 }
 
-/**
- * Postgres error 42P01 (`undefined_table`) on the journal is an unmigrated
- * database, not an unreachable one. Bun's SQL client surfaces the SQLSTATE as
- * `errno` on the driver error.
- */
+// Bun's SQL client reports the SQLSTATE as `errno`; 42P01 is an unmigrated database, not an unreachable one.
 function isMissingJournal(cause: unknown) {
   return typeof cause === "object" && cause !== null && (cause as { errno?: unknown }).errno === "42P01"
 }
 
-/**
- * Postgres `bigint` arrives as a number, a bigint or a string depending on the
- * driver and magnitude. Every timestamp we store is epoch milliseconds, so one
- * helper normalizes at the boundary instead of every call site guessing.
- */
+// Postgres `bigint` arrives as a number, bigint or string; timestamps are epoch milliseconds.
 export function ms(value: unknown): number {
   return typeof value === "number" ? value : Number(value)
 }

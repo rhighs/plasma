@@ -18,10 +18,7 @@ export const Evidence = Schema.Struct({
 }).annotate({ identifier: "SessionGoal.Evidence" })
 export interface Evidence extends Schema.Schema.Type<typeof Evidence> {}
 
-/**
- * A goal the user set for a Session, kept in Session metadata under `goal`. An active goal is part of the agent's
- * instructions. Agents and workflows record evidence against its acceptance criteria, keyed by criterion text.
- */
+/** A user-set Session goal under Session metadata `goal`; an active goal is part of the agent's instructions. */
 export const Info = Schema.Struct({
   text: Schema.String,
   status: Status,

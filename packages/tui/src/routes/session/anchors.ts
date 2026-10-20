@@ -14,8 +14,7 @@ export function anchorKey(target: AnchorTarget) {
     : JSON.stringify(["group", target.groupID])
 }
 
-/** Whole non-assistant messages have one canonical UI body part. Derived
- * footer/usage rows use the preceding entry as their scroll reference. */
+/** Whole non-assistant messages have one UI body part; derived footer rows scroll with the preceding entry. */
 export function entryRef(entry: SessionEntry): PartRef | undefined {
   // Saved identities must not follow an in-place Solid store reconciliation.
   if (entry.type === "part") return { messageID: entry.ref.messageID, partID: entry.ref.partID }
@@ -84,10 +83,7 @@ export function createTimelineAnchors() {
       const anchor = entries.get(anchorKey(target))
       return anchor && !anchor.node.isDestroyed && anchor.node.height > 0 ? anchor : undefined
     },
-    /**
-     * Like get, for anchors that may sit off-screen inside a row: OpenTUI refreshes only the row's own geometry until
-     * it is drawn, so its descendants report stale positions. Refresh the path from the root first.
-     */
+    /** Like get, for off-screen anchors: refreshes the path from the root because OpenTUI geometry can be stale. */
     measure(target: AnchorTarget) {
       const anchor = entries.get(anchorKey(target))
       if (!anchor || anchor.node.isDestroyed) return

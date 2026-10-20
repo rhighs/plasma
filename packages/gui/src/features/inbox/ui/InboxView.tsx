@@ -27,7 +27,7 @@ import {
   Search,
   type IconComponent,
 } from "../../../shared/ui/icons"
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react"
 import { InboxFiltersMenu, INBOX_FILTER_MENU_WIDTH } from "./InboxFiltersMenu"
 import { InboxConnectMenu } from "./InboxConnectMenu"
 import { InboxProviderMark } from "./InboxProviderMark"
@@ -767,7 +767,7 @@ export function InboxView({
     saveInboxSource(next)
   }
 
-  const onFilterButtonClick = (event: ReactMouseEvent<HTMLButtonElement>) => {
+  const onFilterButtonClick = (event: MouseEvent<HTMLButtonElement>) => {
     if (filterMenu) {
       setFilterMenu(null)
       return

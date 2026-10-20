@@ -17,7 +17,7 @@ import {
 } from "../model/paneOwnership"
 import { ServerTerminalPane } from "./ServerTerminalPane"
 
-export type DetachedParams = { ptyID: string; sessionID: string; owner: string; home: string }
+type DetachedParams = { ptyID: string; sessionID: string; owner: string; home: string }
 
 export function detachedParams(search: string): DetachedParams | undefined {
   const q = new URLSearchParams(search)

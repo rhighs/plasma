@@ -30,28 +30,7 @@ import { useRemote } from "../remote/index.js"
 import { useTheme } from "../theme/index.js"
 import { sessionState, sessionStateColor, sessionStateLabel } from "../components/sessions.js"
 
-/**
- * The session list: the phone's Home tab and the browser sidebar's body.
- *
- * The reference's session sidebar is the shape being ported — one list of
- * sessions under a search field and a filter row, and each row a card that
- * states its state in words (Working… / Need approval / Done / Interrupted /
- * relative time) together with the workspace it runs in. What does not cross is
- * the rest of that shell: no project rail, no pane tree, no session dragged onto
- * a pane edge. A phone shows one list, one session and one back gesture, so the
- * list is the hub and a session is the destination; the card that needs a person
- * is marked with the reference's dashed outline rather than a second button on
- * the row, because the row itself is what opens the decision.
- *
- * The state word and its colour come from `components/sessions.tsx`, which is
- * the one vocabulary the session screen and this list share — a row and the
- * screen it opens must never disagree about what "interrupted" looks like.
- * The card itself lives here rather than in that file because this is the only
- * list that renders one, and because a second component module would need the
- * shared barrel edited while another unit is writing to it.
- */
-
-/** The reference's page size for a machine's sessions is the control plane's default. */
+/** The control plane's default page size for one machine's sessions. */
 export const sessionPageSize = 50
 
 export interface SessionCardProps {
@@ -65,15 +44,7 @@ export interface SessionCardProps {
   readonly onPress: () => void
 }
 
-/**
- * One session, as a card. Title, the machine and workspace it runs on, and its
- * state — three lines that survive a phone, where the reference's desktop card
- * carries a harness mark, a model name and a branch on the same rows.
- *
- * The reference marks the card waiting on a person with a dashed outline; the
- * dash survives colour blindness and a greyscale screenshot, which a tinted row
- * does not.
- */
+/** One session: title, machine and workspace, and state. A dashed outline marks a session that needs a person. */
 export function SessionCard(props: SessionCardProps) {
   const theme = useTheme()
   const { entry } = props
@@ -145,11 +116,6 @@ function MachineSubscription(props: { readonly machineID: string }) {
   return null
 }
 
-/**
- * The four ways to narrow the list, from the reference's filter set — status
- * first because a status filter is the one a person actually reaches for on a
- * phone: "what needs me" is a different question from "what ran recently".
- */
 type ListFilter = "all" | "attention" | "running" | "finished"
 
 const filterLabels: Readonly<Record<ListFilter, string>> = {
@@ -195,14 +161,7 @@ export function workspaceNames(workspaces: ReadonlyArray<RemoteFrame.Workspace>)
   return Object.fromEntries(workspaces.map((workspace) => [workspace.workspace_id, workspace.name]))
 }
 
-/**
- * The machines that did not answer the session read.
- *
- * The index drops an unreachable machine rather than failing the list, so this
- * is the difference between "this machine has no sessions" and "this machine
- * said nothing" — two states a session list must not merge, because only one of
- * them is the machine's own report.
- */
+/** Machines that did not answer. The index drops them silently, so they must be named here. */
 export function silentMachines(
   machines: ReadonlyArray<RemoteMachine.Info>,
   lists: ReadonlyArray<MachineSessions>,
@@ -210,12 +169,7 @@ export function silentMachines(
   return machines.filter((machine) => !lists.some((list) => list.machine.id === machine.id))
 }
 
-/**
- * The machines whose page came back full: the contract returns the newest 50
- * by default, so a full page means older sessions exist that this list does not
- * show. Saying so is the only honest option — the alternative is a list that
- * looks complete.
- */
+/** Machines whose page came back full, so older sessions exist that this list does not show. */
 export function cappedMachines(
   lists: ReadonlyArray<MachineSessions>,
   machineID?: string,
@@ -233,10 +187,7 @@ export function SessionList(props: SessionListProps) {
   const [machineFilter, setMachineFilter] = useState<string | undefined>(props.selectedMachineID)
   const [query, setQuery] = useState("")
   const [filter, setFilter] = useState<ListFilter>("all")
-  // One request, and only for the machine the user narrowed to: a session's
-  // workspace id is on the wire but its name is not, and asking every machine
-  // for its workspace list to label unfiltered rows would be a request per
-  // machine for a detail the row does not need.
+  // Workspace names are fetched only for the selected machine, not for every machine.
   const spaces = useWorkspaces(machineFilter)
   const now = Date.now()
 
@@ -276,8 +227,6 @@ export function SessionList(props: SessionListProps) {
           { label: "Finished", entries: groups.recent },
         ].filter((section) => section.entries.length > 0)
       : [{ label: filterLabels[filter], entries: filterSessionsByTab(matched, filter) }]
-  // A machine that did not answer is not a machine with nothing to show: the
-  // screen names the missing ones instead of letting them vanish from the list.
   const silent = silentMachines(machineList, machineSessions)
   const capped = cappedMachines(machineSessions, machineFilter)
   const selectedMachine = machineList.find((machine) => machine.id === machineFilter)
@@ -305,14 +254,10 @@ export function SessionList(props: SessionListProps) {
           <Button label="New session" onPress={props.onNewSession} />
         </View>
       )}
-      {/* The note sits above the body rather than inside it: it is a fact about
-          the list, not about the rows that happen to be in it, and it must still
-          be said when the machines that answered turn out to have nothing. */}
       {silent.length === 0 || machineList.length === 0 ? null : (
         <View style={{ paddingBottom: theme.space.md, paddingHorizontal: theme.space.lg }}>
           <Note tone="warning" title="Some machines did not answer">
-            {silent.map((machine) => machine.name).join(", ")} — their sessions are not in this list. A machine that has
-            not reported is not a machine with nothing to show.
+            {silent.map((machine) => machine.name).join(", ")}: their sessions are not in this list.
           </Note>
         </View>
       )}
@@ -336,9 +281,6 @@ export function SessionList(props: SessionListProps) {
               onChangeText={setQuery}
               placeholder="Title, session id, machine or workspace"
             />
-            {/* One row that wraps rather than a horizontal scroller: four labelled
-                targets do not fit a phone's width, and a control the user cannot
-                see the edge of is worse than two tidy rows. */}
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
               {(["all", "attention", "running", "finished"] as const).map((tab) => (
                 <FilterTab
@@ -415,9 +357,8 @@ function emptyTitle(input: { query: string; filter: ListFilter; scoped: boolean 
 
 function emptyBody(input: { query: string; filter: ListFilter; scoped: boolean }): string {
   if (input.query.trim() !== "")
-    return "Search matches titles, session ids, machine names and workspace names. It never searches a transcript, because the control plane does not index session content."
-  if (input.scoped)
-    return "The machine has answered, and its index holds no sessions. That is different from a machine that did not answer."
+    return "Search matches titles, session ids, machine names and workspace names. Transcripts are not searched."
+  if (input.scoped) return "The machine answered, and it has no sessions."
   return `This machine's sessions are in the other sections of the list, or none of them is ${filterLabels[input.filter].toLowerCase()}.`
 }
 
@@ -440,7 +381,7 @@ function SectionLabel(props: { readonly label: string }) {
   )
 }
 
-/** One filter target, at the touch floor the reference's 26px rows failed. */
+/** One filter target, at least 44px tall for touch. */
 function FilterTab(props: {
   readonly label: string
   readonly count: number
@@ -484,7 +425,7 @@ export function SessionListScreen(props: SessionListProps) {
   return (
     <Screen
       title="Sessions"
-      subtitle="Every machine you have paired, and what is running on them."
+      subtitle="Every paired machine and what is running on it."
       header={
         <ConnectionStatusLine
           state={{

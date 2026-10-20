@@ -8,7 +8,7 @@ import { AgentTreeView } from "../../component/progress/agent-tree-view"
 import { clock, GLYPH, SEP } from "../../component/progress/format"
 import { live } from "../../component/progress/pipeline"
 import { pulseAt, useNow } from "../../component/progress/pulse"
-import { activity, outputTokens as tokens } from "../../component/progress/verb"
+import { activity, outputTokens } from "../../component/progress/verb"
 import { currentRun, orchestration } from "../../context/orchestration"
 import { errorMessage } from "../../util/error"
 import { rememberedInput, saveWorkflow, startWorkflow } from "./actions"
@@ -99,7 +99,7 @@ export function Progress(props: {
         const messages = props.context.data.session.message.list(id)
         return {
           activity: activity(messages, (value) => props.context.ui.format.path(value)),
-          tokens: tokens(messages),
+          tokens: outputTokens(messages),
         }
       },
       { nested: true },

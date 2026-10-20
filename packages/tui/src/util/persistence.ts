@@ -21,13 +21,13 @@ export async function appendText(filePath: string, content: string) {
 
 export async function writeJsonAtomic(filePath: string, value: unknown) {
   await mkdir(path.dirname(filePath), { recursive: true })
-  const temporary = `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`
-  await writeFile(temporary, JSON.stringify(value)).catch(async (error) => {
-    await rm(temporary, { force: true }).catch(() => undefined)
+  const tmp = `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`
+  await writeFile(tmp, JSON.stringify(value)).catch(async (error) => {
+    await rm(tmp, { force: true }).catch(() => undefined)
     throw error
   })
-  await rename(temporary, filePath).catch(async (error) => {
-    await rm(temporary, { force: true }).catch(() => undefined)
+  await rename(tmp, filePath).catch(async (error) => {
+    await rm(tmp, { force: true }).catch(() => undefined)
     throw error
   })
 }

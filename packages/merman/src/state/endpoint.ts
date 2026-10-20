@@ -6,7 +6,7 @@ export function stateDiagramEndMarkerId(scope?: string): string {
   return scope ? `${scope}.__end` : "__end"
 }
 
-export function stateDiagramMarkerId(position: "from" | "to", scope?: string): string {
+function stateDiagramMarkerId(position: "from" | "to", scope?: string): string {
   return position === "from" ? stateDiagramStartMarkerId(scope) : stateDiagramEndMarkerId(scope)
 }
 

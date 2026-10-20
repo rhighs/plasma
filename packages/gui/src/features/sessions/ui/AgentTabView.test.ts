@@ -102,7 +102,7 @@ it.each(["worker", "main"])("offers the correct selection actions in %s chat", a
     const notes = [...toolbar!.querySelectorAll("button")].find((button) => button.textContent === "Add to notes")!
     await act(async () => notes.click())
     if (view === "main") expect(save).toHaveBeenCalledWith("Keep this sentence")
-    else
+    if (view !== "main")
       expect(invoke).toHaveBeenCalledWith("notes_upsert", {
         note: expect.objectContaining({
           body: "Keep this sentence",

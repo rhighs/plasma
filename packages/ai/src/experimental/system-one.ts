@@ -10,7 +10,7 @@ import {
   type EvaluationAnswer,
   type EvaluationOptions,
 } from "./evaluation.js"
-import { Auth, type Definition as AuthDefinition } from "../route/auth.js"
+import { Auth } from "../route/auth.js"
 import {
   AIError,
   HttpContext,
@@ -90,7 +90,7 @@ export interface ModelInput {
   readonly id: string | ModelID
   readonly provider: string
   readonly providerMetadataKey: string
-  readonly auth: AuthDefinition
+  readonly auth: Auth.Definition
   readonly baseURL: string
   readonly headers?: Record<string, string>
   readonly http?: HttpOptions

@@ -795,7 +795,6 @@ mod tests {
         assert_eq!(updated.tags, vec!["ideas", "project-docs"]);
         assert_eq!(updated.created_at, first.created_at);
         assert!(updated.updated_at > first.updated_at);
-        // Keep the source session when changing the note's project.
         assert_eq!(updated.source_session_id, None);
         assert_eq!(updated.source_cwd.as_deref(), Some("/tmp/a"));
         assert_eq!(

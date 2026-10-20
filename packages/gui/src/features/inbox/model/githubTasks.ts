@@ -50,7 +50,7 @@ export type GithubLabel = {
   color: string
 }
 
-export type GithubAssignee = {
+type GithubAssignee = {
   login: string
   avatarUrl?: string
 }
@@ -114,7 +114,7 @@ export type GithubWorkItemComment = {
   replies: GithubWorkItemComment[]
 }
 
-export type GithubWorkItemCommit = {
+type GithubWorkItemCommit = {
   oid: string
   messageHeadline: string
   author: string
@@ -131,7 +131,7 @@ export type GithubWorkItemThread = {
   headRefName: string
 }
 
-export type GithubPrFile = {
+type GithubPrFile = {
   path: string
   additions: number
   deletions: number
@@ -145,7 +145,7 @@ export type GithubPrDiff = {
   truncated: boolean
 }
 
-export type GithubWorkItemQuery = {
+type GithubWorkItemQuery = {
   kind: GithubTaskKind
   assignedToMe: boolean
   state: "open" | "all"
@@ -165,7 +165,7 @@ export type GithubStatus = {
   authenticated: boolean
 }
 
-export type InboxListResult = {
+type InboxListResult = {
   items: InboxItem[]
   errors: InboxProviderErrors
 }
@@ -245,10 +245,6 @@ export function peekInboxList(projects: readonly { path: string }[], query: Inbo
   return { items: inboxListCache.items, errors: inboxListCache.errors }
 }
 
-export function peekInboxItems(projects: readonly { path: string }[], query: InboxQuery): InboxItem[] | null {
-  return peekInboxList(projects, query)?.items ?? null
-}
-
 export function inboxListIsFresh(projects: readonly { path: string }[], query: InboxQuery, now = Date.now()): boolean {
   const key = inboxListCacheKey(projects, query)
   return inboxListCache?.key === key && now - inboxListCache.fetchedAt < INBOX_CACHE_FRESH_MS
@@ -299,7 +295,7 @@ export async function githubRepositories(cwd: string): Promise<string[]> {
   return promise
 }
 
-export function listGithubWorkItems(cwd: string, repo: string, query: GithubWorkItemQuery): Promise<GithubWorkItem[]> {
+function listGithubWorkItems(cwd: string, repo: string, query: GithubWorkItemQuery): Promise<GithubWorkItem[]> {
   return invoke<GithubWorkItem[]>("git_github_work_items", {
     cwd,
     repo,
@@ -1084,10 +1080,6 @@ export function inboxItemKey(item: InboxItem): string {
   return `${item.provider}:${inboxIdentityKey(item)}`
 }
 
-export function githubWorkItemKey(item: GithubWorkItem): string {
-  return `${item.repo}:${item.kind}:${item.number}`
-}
-
 export function inboxItemStatus(item: { kind: InboxKind; state: string; draft: boolean; stateType?: string }): string {
   if (item.kind === "linear") {
     const type = item.stateType?.trim().toLowerCase()
@@ -1103,7 +1095,7 @@ export function inboxItemStatus(item: { kind: InboxKind; state: string; draft: b
   return "Open"
 }
 
-export function matchesInboxQuery(item: InboxItem, query: string): boolean {
+function matchesInboxQuery(item: InboxItem, query: string): boolean {
   const needle = query.trim().toLowerCase()
   if (!needle) return true
   const kind =

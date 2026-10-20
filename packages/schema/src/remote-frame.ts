@@ -63,7 +63,7 @@ export const Welcome = tagged("welcome", {
 export interface Welcome extends Schema.Schema.Type<typeof Welcome> {}
 
 export const Ping = tagged("ping", {}).annotate({ identifier: "RemoteFrame.Machine.Ping" })
-export const Pong = tagged("pong", {}).annotate({ identifier: "RemoteFrame.Machine.Pong" })
+const Pong = tagged("pong", {}).annotate({ identifier: "RemoteFrame.Machine.Pong" })
 
 export const Revoked = tagged("revoked", {
   reason: Schema.String,

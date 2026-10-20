@@ -118,7 +118,7 @@ export function DialogShellOutput(props: { shell: ShellInfo; location: LocationR
         {props.shell.command}
       </text>
       <Show when={omitted()}>
-        <text fg={theme.text.muted}>Earlier output omitted · showing recent output</text>
+        <text fg={theme.text.muted}>Earlier output omitted</text>
       </Show>
       <scrollbox
         id="shell-output-scroll"

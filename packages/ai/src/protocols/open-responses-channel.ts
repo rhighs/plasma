@@ -9,7 +9,7 @@ import {
   type WebSocketChannelDriver,
   type WebSocketChannelExchange,
 } from "../route/transport/index.js"
-import * as ProviderShared from "./shared.js"
+import { ProviderShared } from "./shared.js"
 import { OpenResponses } from "./open-responses.js"
 import { OpenResponsesContinuation } from "./open-responses-continuation.js"
 

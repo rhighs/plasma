@@ -85,7 +85,7 @@ export function InboxDescriptionSummary({ body, cwd }: { body: string; cwd: stri
         {expanded ? "Show less" : "Show full description"}
         {!expanded && excerpt.images > 0 ? (
           <span className="text-content/35">
-            · {excerpt.images} {excerpt.images === 1 ? "image" : "images"}
+            ({excerpt.images} {excerpt.images === 1 ? "image" : "images"})
           </span>
         ) : null}
       </button>

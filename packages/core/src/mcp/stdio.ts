@@ -6,11 +6,7 @@ import { ChildProcess } from "effect/unstable/process"
 import type { ChildProcessHandle } from "effect/unstable/process/ChildProcessSpawner"
 import { Environment } from "../environment/index.js"
 
-/**
- * Wait this long for a graceful exit after stdin closes, then escalate SIGTERM to SIGKILL after as long
- * again. Shorter than StdioClientTransport's 2s + 2s so a whole location closes well within the 3s the
- * standalone server gets between SIGTERM and SIGKILL; detached children would otherwise orphan.
- */
+// Shorter than the SDK's 2s + 2s so a whole location closes inside the 3s SIGTERM-to-SIGKILL window.
 const CLOSE_GRACE = Duration.seconds(1)
 const FORCE_KILL_AFTER = Duration.seconds(1)
 const OUTGOING_CAPACITY = 64
@@ -22,25 +18,11 @@ export interface Options {
   readonly command: string
   readonly args: ReadonlyArray<string>
   readonly cwd: string
-  /**
-   * Environment declared by the server config, and nothing else.
-   *
-   * The host environment is merged in by the spawner via `extendEnv`, which keeps the merge on the
-   * side that actually runs the process: the local driver extends with the host's `process.env`
-   * (what the MCP SDK's transport did), while a workspace driver extends with the sandbox's own
-   * environment. Host variables therefore never cross the seam into a remote workspace.
-   */
+  // Host variables merge in on the side that runs the process, so they never cross into a remote workspace.
   readonly environment: Record<string, string>
 }
 
-/**
- * MCP stdio transport that spawns its server through the location's `Environment` instead of the
- * SDK's host-bound `StdioClientTransport`, so a workspace-backed location runs its MCP servers
- * wherever the rest of its execution happens.
- *
- * The process is acquired in the calling scope: closing the scope kills it (the spawner kills the
- * whole process group, so descendants go too) regardless of whether the transport was closed.
- */
+// Spawns through the location's Environment, not the SDK's host-bound transport; closing the scope kills the process group.
 export const make = Effect.fnUntraced(function* (options: Options) {
   const environment = yield* Environment.Service
   const scope = yield* Effect.scope

@@ -10,14 +10,9 @@ const MAX_LINE_IDS = 0x10000 - SURROGATE_SIZE
 const LINE_PASS: DiffConfig = { scanLimit: 5_000, timeout: 200 }
 
 /**
- * Line-granular diff for whole files, shaped as CodeMirror `Change`s so it can
- * back `Chunk.build` through `DiffConfig.override`.
- *
- * CodeMirror's default diff compares characters, so a large file with edits
- * spread through it exceeds `scanLimit` and falls back to one chunk covering
- * most of the file. Diffing lines (the approach git and jsdiff take) keeps the
- * input small: each distinct line becomes one code unit, the encoded strings
- * are diffed, and the result is mapped back to character offsets.
+ * Line-granular diff shaped as CodeMirror `Change`s. The default character diff
+ * falls back to one huge chunk on large files with edits spread through them;
+ * diffing whole lines keeps the input small.
  */
 export function lineDiff(a: string, b: string): readonly Change[] {
   // Keep each line's "\n" so offsets are exact prefix sums and a missing

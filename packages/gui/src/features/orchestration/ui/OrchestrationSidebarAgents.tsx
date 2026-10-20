@@ -210,7 +210,7 @@ export function OrchestrationSidebarAgents({ leadId, summary }: { leadId: string
               ? "Stopping interrupted work before this run can resume."
               : leadBusy
                 ? "Waiting for the lead's interrupted turn to finish before this run can resume."
-                : "Resume continues interrupted workers from their retained checkouts and starts queued work. Policy-blocked tasks stay stopped for review."}
+                : "Resume restarts interrupted and queued work. Policy-blocked tasks stay stopped for review."}
           </p>
           {resumeBlocker && (
             <p className="px-0.5 text-[11px] leading-relaxed text-amber-400">

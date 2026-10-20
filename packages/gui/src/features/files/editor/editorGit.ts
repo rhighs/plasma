@@ -30,7 +30,7 @@ const DIFF_CONFIG = { scanLimit: 5_000, timeout: 100 }
 
 const setOriginalEffect = StateEffect.define<string | null>()
 
-export type GitTextRange = { from: number; to: number }
+type GitTextRange = { from: number; to: number }
 
 type ChunkRange = {
   fromA: number
@@ -231,7 +231,7 @@ export function diffNavUpdateRelevant(update: ViewUpdate): boolean {
   )
 }
 
-export function diffLineStats(
+function diffLineStats(
   doc: Text,
   chunks: readonly Chunk[],
   original: Text | null,
@@ -296,7 +296,7 @@ export function stateWithGitOriginal(doc: string, original: string | null): Edit
   }).state
 }
 
-export function revertChunkAt(view: EditorView, pos: number): boolean {
+function revertChunkAt(view: EditorView, pos: number): boolean {
   const original = view.state.field(originalField)
   if (!original) return false
   const changes = revertChunkChanges(original, view.state.doc, pos, actionRange(view), view.state.lineBreak)
@@ -523,7 +523,7 @@ export function deletedLineTexts(original: Text, chunk: Chunk): string[] {
   return original.sliceString(chunk.fromA, Math.max(chunk.fromA, chunk.toA - 1)).split("\n")
 }
 
-export type OverviewTick = {
+type OverviewTick = {
   kind: "add" | "del" | "mod"
   top: number
   size: number
@@ -557,7 +557,7 @@ function lineCountLayout(doc: Text): OverviewLayout {
   }
 }
 
-export function navigableChunkPositions(doc: Text, chunks: readonly Chunk[], original: Text | null): number[] {
+function navigableChunkPositions(doc: Text, chunks: readonly Chunk[], original: Text | null): number[] {
   return overviewTicks(doc, chunks, original).map((tick) => tick.pos)
 }
 

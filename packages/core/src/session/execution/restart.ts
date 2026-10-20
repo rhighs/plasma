@@ -33,12 +33,7 @@ const RESUME_EXHAUSTED = {
 } as const
 
 export interface Options {
-  /**
-   * Times a single turn may be resumed before it is terminalized instead.
-   * The counter is durable and only a terminal event resets it, so a turn
-   * that keeps dying cannot crash-loop across restarts. Turns that complete
-   * never accumulate: the budget is per-turn, not per-session.
-   */
+  /** Resumes allowed per turn before it is terminalized; durable, reset only by a terminal event. */
   readonly maxAttempts?: number
 }
 
@@ -47,39 +42,16 @@ const DEFAULT_MAX_ATTEMPTS = 10
 class ResumeClaimLost extends Error {}
 
 export interface Interface {
-  /**
-   * Resumes Sessions whose execution claim was never released — turns orphaned
-   * by a process that died without teardown, or interrupted by a graceful
-   * shutdown (which preserves the claim on purpose). The claim is never
-   * cleared here: only a terminal event releases it, so a death anywhere in
-   * the resume path leaves the same orphaned claim for the next boot.
-   */
+  /** Resumes Sessions whose execution claim was never released; the claim is only cleared by a terminal event. */
   readonly resumeSuspendedSessions: Effect.Effect<void>
-  /**
-   * The session half of the boot sweep, safe to repeat while the process stays
-   * up: claims not active in this process are reserved and resumed. A turn can
-   * be orphaned without a restart — a killed drain, a released location — and
-   * without this sweep it would sit dead until the next boot.
-   */
+  /** Repeatable boot sweep: reserves and resumes claims this process is not draining. */
   readonly sweepOrphanedSessions: Effect.Effect<void>
 }
 
 /**
- * Recovery for orphaned executions. Claims are written at turn start by
- * SessionExecution, so this sweep needs no cooperation from the previous
- * process: crash, SIGKILL, isolate eviction, and graceful restart all leave
- * the same durable signature.
- *
- * Recovery is at-least-once: local coordination prevents concurrent drains,
- * not repeated external side effects after a crash.
- *
- * The sweep assumes every orphaned claim's owner is dead. The managed-server
- * protocol guarantees this: a successor is only spawned after the previous
- * process is confirmed dead (client service `kill`/`evict` poll the PID), the
- * registration lock admits one managed server at a time, and unregistered
- * servers sharing the database never sweep. The service is inert until called
- * — the managed server invokes it at boot; embedders may call it from their
- * own start-up.
+ * Recovery for orphaned executions. Claims are written at turn start, so a crash, SIGKILL or graceful restart
+ * leaves the same signature. Recovery is at-least-once, and assumes every orphaned claim's owner is dead,
+ * which the managed-server protocol guarantees by confirming the previous PID is gone before spawning a successor.
  */
 export class Service extends Context.Service<Service, Interface>()("@supercode/SessionRestart") {}
 

@@ -9,7 +9,6 @@ import { createSupercodeGit } from "./supercodeGit"
 import { createSupercodeTransport, type SupercodeTransport } from "./supercodeTransport"
 
 type BoundSession = {
-  /** Provider-side session id. */
   sessionId: string
   cwd: string
   /** Local listener for this session; detaching aborts it, nothing else. */
@@ -215,12 +214,10 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
     }
   }
 
-  const gen = createSupercodeGit(runTextPrompt)
-
   return {
     id: "supercode",
     runTextPrompt,
-    ...gen,
+    ...createSupercodeGit(runTextPrompt),
     live: true,
     /**
      * Admits the prompt, then stays pending until the server reports the turn
@@ -307,7 +304,7 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
     },
     /**
      * Detach locally only. The server owns execution, so parking or closing the
-     * GUI must never interrupt a running session (R6: the GUI never owns one).
+     * GUI must never interrupt a running session.
      */
     async stopSession(threadId: string) {
       const bound = sessions.get(threadId)
@@ -459,11 +456,11 @@ export function modelRef(
   }
 }
 
-export const defaultSupercodeAdapter = () => createSupercodeAdapter(createSupercodeTransport())
+const defaultSupercodeAdapter = () => createSupercodeAdapter(createSupercodeTransport())
 
 let registered = false
 
-/** Registers the Supercode entry. Idempotent, like the other adapters. */
+/** Registers the Supercode entry once; later calls are no-ops. */
 export function ensureSupercodeRegistered(): void {
   if (registered) return
   registerHarness(defaultSupercodeAdapter())

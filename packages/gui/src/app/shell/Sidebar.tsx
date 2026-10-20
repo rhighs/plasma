@@ -1303,8 +1303,7 @@ function SidebarComponent({
     onSelectSession(sessionId)
   }
 
-  // Cards are memoized. Their handlers go through one stable set that calls
-  // the latest version, so a sidebar render no longer re-renders every card.
+  // Cards are memoized; their handlers go through one stable set that calls the latest version.
   const cardHandlers = useRef({
     onSessionCardSelect,
     onOpenInboxItem,
@@ -1646,19 +1645,11 @@ function SidebarComponent({
             <p className="px-3 py-2 text-[12px] text-content/50">No project folder</p>
           ) : (
             <div>
-              {/*
-              A project's first load stays deliberately blank. The listing is
-              served from a covering index and resolves within a frame or two,
-              so a placeholder only ever flashed — reading as a glitch rather
-              than as progress. This is checked before the empty state so that
-              cannot claim "No sessions yet" before the rows have landed.
-            */}
+              {/* Blank on first load on purpose: a placeholder would only flash for a frame. */}
               {pendingFirstLoad ? null : status === "error" && projectSessions.length === 0 ? (
                 <p className="px-3 py-2 text-[12px] text-content/50">Couldn’t load sessions</p>
               ) : visibleSessions.length === 0 ? (
-                // A narrowed-down result is a transient answer to what the user
-                // just typed, so it stays a quiet line of text. Only the genuine
-                // "this project has nothing in it" case earns the illustration.
+                // Narrowed results stay a quiet text line; only an empty project gets the illustration.
                 narrowedByUser ? (
                   <p className="px-3 py-2 text-[12px] text-content/50">
                     {searchNarrowed ? "No matching sessions" : "No sessions match these filters"}
@@ -2278,7 +2269,6 @@ function CompactProjectRail({
       ...assistantLook(assistant),
       status: assistants.states.get(assistant.id)?.status ?? "idle",
     }))
-    // The roster is read through its snapshot.
   }, [assistants, assistantsSnap])
   const pickerAssistants = useMemo((): PickerAssistants | undefined => {
     if (!assistants) return undefined
@@ -2463,7 +2453,7 @@ function CompactRailAssistant({
       type="button"
       data-rail-tip={name}
       data-rail-tip-detail={
-        unseen ? `${ASSISTANT_STATUS_LABEL[status]} · ${unreadLabel(unseen)}` : ASSISTANT_STATUS_LABEL[status]
+        unseen ? `${ASSISTANT_STATUS_LABEL[status]}, ${unreadLabel(unseen)}` : ASSISTANT_STATUS_LABEL[status]
       }
       aria-label={unseen ? `${label}, ${unreadLabel(unseen)}` : label}
       aria-current={active ? "true" : undefined}

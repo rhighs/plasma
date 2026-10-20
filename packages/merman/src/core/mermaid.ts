@@ -1,4 +1,4 @@
-export interface NumberedMermaidLine {
+interface NumberedMermaidLine {
   readonly lineNumber: number
   readonly text: string
 }

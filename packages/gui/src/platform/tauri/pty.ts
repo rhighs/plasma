@@ -145,15 +145,6 @@ export async function killPty(id: string): Promise<void> {
   await invoke("pty_kill", { id }).catch(() => undefined)
 }
 
-export async function killAllPtys(): Promise<void> {
-  dataHandlers.clear()
-  exitHandlers.clear()
-  openedPtys.clear()
-  dataBuffer.clear()
-  dataBufferBytes.clear()
-  await invoke("pty_kill_all").catch(() => undefined)
-}
-
 export function subscribePty(id: string, onData: DataHandler, onExit: ExitHandler): () => void {
   retain()
   openedPtys.add(id)

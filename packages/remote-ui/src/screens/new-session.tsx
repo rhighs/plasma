@@ -7,21 +7,9 @@ import { useRemote } from "../remote/index.js"
 import { useTheme } from "../theme/index.js"
 
 /**
- * Starting a session, framed as the reference frames an empty session: a hero
- * question over the composer, centred, with the target stated above it.
- *
- * The reference puts that hero inside a pane whose composer is already live,
- * and its shell (rail, sidebar, pane) is what makes "in <project>" the only
- * context a user has to pick. A phone has no such shell, so this route states
- * all three things the machine needs — where it runs, in which workspace, and
- * what to do — as one column, and the hero question names the machine once one
- * is picked. The arcade-grid backdrop and the dock animation are canvas and
- * layout effects that do not cross; the framing they carry is what does.
- *
- * A workspace is a location the machine can run in, addressed by an opaque id;
- * the client never sends a path. The prompt may be prefilled from the link that
- * opened this route (`prompt`, `machine`), which is how a URL starts work rather
- * than only opening a screen.
+ * Starts a session: a centred hero question over the form. The machine, the workspace and the
+ * first instruction are stated as one column. A workspace is an opaque id, never a path, and the
+ * prompt may be prefilled from the link that opened this route.
  */
 export interface NewSessionScreenProps {
   readonly initialMachineID?: string
@@ -168,9 +156,8 @@ export function NewSessionScreen(props: NewSessionScreenProps) {
             )}
 
             <Note tone="warning" title="Starting a session from a client is not available yet">
-              The machine's connector does not accept the `session.create` relay method yet, so nothing can be created
-              from here. Everything above is the machine's real workspace index; the workspace id is what will be sent
-              when the connector serves it, never a path. {instruction}
+              The machine does not accept `session.create` yet, so nothing can be created from here. The workspaces
+              above come from the machine; only a workspace id will be sent, never a path. {instruction}
               {selectedWorkspace === undefined ? "" : ` Target: ${selectedWorkspace.name}.`}
             </Note>
           </>
@@ -180,11 +167,7 @@ export function NewSessionScreen(props: NewSessionScreenProps) {
   )
 }
 
-/**
- * One workspace, at the touch floor: the reference's picker rows are the same
- * shape — a name, the detail line under it, and the chosen one marked by fill
- * and a check rather than by colour alone.
- */
+/** A workspace row: name, detail line, and a check mark for the selection, not colour alone. */
 function WorkspaceCard(props: {
   readonly workspace: RemoteFrame.Workspace
   readonly selected: boolean

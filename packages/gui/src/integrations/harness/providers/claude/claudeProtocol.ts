@@ -20,7 +20,7 @@ import {
 } from "../../../../features/sessions/model/userQuestion"
 import { extractToolPreview, isAgentToolName, titleFromToolInput } from "../../core/preview"
 import { streamTextDelta } from "../../core/streamText"
-import type { ApprovalDecision, HarnessEvent } from "../../core/types"
+import type { ApprovalDecision } from "../../core/types"
 
 /** Claude Code versions that first ship Opus 5.5 / Opus 5 / Sonnet 5 / Fable 5 / Opus 4.8 / 4.7. */
 export const MINIMUM_CLAUDE_OPUS_5_5_VERSION = "2.1.280"
@@ -30,11 +30,11 @@ export const MINIMUM_CLAUDE_FABLE_5_VERSION = "2.1.169"
 export const MINIMUM_CLAUDE_OPUS_4_8_VERSION = "2.1.154"
 export const MINIMUM_CLAUDE_OPUS_4_7_VERSION = "2.1.111"
 
-export const CLAUDE_SETTING_SOURCES = "user,project,local"
+const CLAUDE_SETTING_SOURCES = "user,project,local"
 
-export const SUPPORTED_CLAUDE_IMAGE_MIME_TYPES = new Set(["image/gif", "image/jpeg", "image/png", "image/webp"])
+const SUPPORTED_CLAUDE_IMAGE_MIME_TYPES = new Set(["image/gif", "image/jpeg", "image/png", "image/webp"])
 
-export type ClaudePermissionMode = "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions"
+type ClaudePermissionMode = "default" | "plan" | "acceptEdits" | "auto" | "bypassPermissions"
 
 export type ClaudeControlRequest = {
   requestId: string
@@ -42,17 +42,6 @@ export type ClaudeControlRequest = {
   toolName?: string
   input?: Record<string, unknown>
   toolUseId?: string
-}
-
-export type ClaudeMappedLine = {
-  events: HarnessEvent[]
-  sessionId?: string
-  control?: ClaudeControlRequest
-  cancelRequestId?: string
-  turnCompleted?: {
-    status: "completed" | "failed" | "interrupted" | "cancelled"
-    error?: string
-  }
 }
 
 export type ClaudeCliSettings = {
@@ -90,12 +79,7 @@ export function compareSemver(left: string, right: string): number {
   return 0
 }
 
-/**
- * Supervised maps onto a flag like every other mode. Sending nothing left the
- * CLI free to fall back to `permissions.defaultMode` from the user's settings,
- * so a session the picker called Supervised could silently run as `auto`.
- * `default` is the value that asks; `manual` is its alias but needs CLI 2.1.200.
- */
+/** Sending nothing lets the CLI fall back to the settings' defaultMode, so Supervised could run as auto. `default` asks explicitly. */
 export function runtimeModeToPermission(mode: RuntimeMode): ClaudePermissionMode {
   switch (mode) {
     case "auto-accept-edits":
@@ -121,10 +105,7 @@ const LEGACY_XHIGH_AS_MAX = new Set([
   "claude-sonnet-4-5",
 ])
 
-/**
- * Normalize a resolved Claude effort for `--effort`.
- * `ultracode` pairs with `xhigh`; `ultrathink` is a prompt prefix, not a CLI effort.
- */
+/** Normalizes a resolved effort for `--effort`; `ultrathink` is a prompt prefix, not a CLI effort. */
 export function normalizeClaudeCliEffort(
   effort: string | null | undefined,
   model: string | null | undefined,
@@ -278,7 +259,7 @@ export function buildControlResponse(requestId: string, response: Record<string,
   }
 }
 
-export type ClaudeControlResponse = {
+type ClaudeControlResponse = {
   requestId: string
   ok: boolean
   payload: Record<string, unknown> | null
@@ -370,12 +351,7 @@ export function sessionIdFromMessage(rec: Record<string, unknown>): string | und
   return stringField(rec, "session_id")
 }
 
-/**
- * Claude Code pings `system/status` for every request lifecycle step
- * ("requesting", "responding", …). Codex and opencode only emit status text for
- * notable events — retries, warnings, compaction — so drop the lifecycle chatter
- * here and keep the transcript comparable across harnesses.
- */
+/** Drops per-request lifecycle pings so the transcript matches the other harnesses, which only report notable events. */
 const LIFECYCLE_STATUSES = new Set([
   "requesting",
   "request",
@@ -427,13 +403,7 @@ export function turnStatusFromResult(rec: Record<string, unknown>): {
   return { status: "failed", error: error ?? "Claude turn failed." }
 }
 
-/**
- * A `rate_limit_event` that refuses requests, with when its window resets.
- * `null` once requests are allowed again, while extra usage is paying for
- * them and the turn goes on, or when only the extra-usage pool is refused:
- * fast mode bills to it, and Claude Code drops to standard speed and goes on
- * under the plan.
- */
+/** Reset time of a refused `rate_limit_event`; null while extra usage pays for the turn or only the extra-usage pool (fast mode) is refused. */
 export function usageLimitFromRateLimitEvent(rec: Record<string, unknown>): { resetsAt?: number } | null {
   const info = asRecord(rec.rate_limit_info)
   if (stringField(info, "status") !== "rejected") return null
@@ -518,12 +488,7 @@ export function isSubagentMessage(rec: Record<string, unknown>): boolean {
   return typeof parent === "string" && parent.length > 0
 }
 
-/**
- * On resume, the CLI re-reports every background task the session started
- * that it considers unfinished — even ones already stopped and reported —
- * and answers each with an empty, zero-turn result. That result belongs to
- * no turn, so it must not end the one Supercode is waiting on.
- */
+/** Resume replays unfinished background tasks as empty zero-turn results; these belong to no turn and must not end the waiting one. */
 export function isReplayedTaskNotificationResult(rec: Record<string, unknown>): boolean {
   return stringField(asRecord(rec.origin), "kind") === "task-notification" && rec.num_turns === 0
 }
@@ -533,7 +498,7 @@ export function isAgentTaskType(taskType: string | undefined): boolean {
   return key === "local_agent" || key === "remote_agent"
 }
 
-export type ClaudeAgentTaskStarted = {
+type ClaudeAgentTaskStarted = {
   taskId: string
   toolUseId?: string
   description: string
@@ -558,7 +523,7 @@ export function parseTaskStarted(rec: Record<string, unknown>): ClaudeAgentTaskS
   }
 }
 
-export type ClaudeAgentTaskProgress = {
+type ClaudeAgentTaskProgress = {
   taskId: string
   toolUseId?: string
   description: string
@@ -583,7 +548,7 @@ export function parseTaskProgress(rec: Record<string, unknown>): ClaudeAgentTask
   }
 }
 
-export type ClaudeAgentTaskUpdated = {
+type ClaudeAgentTaskUpdated = {
   taskId: string
   status?: string
   description?: string
@@ -631,7 +596,7 @@ export function parseTaskNotification(rec: Record<string, unknown>): ClaudeAgent
   }
 }
 
-export type ClaudeBackgroundTask = {
+type ClaudeBackgroundTask = {
   taskId: string
   taskType: string
   description: string
@@ -659,7 +624,7 @@ export function parseBackgroundTasks(rec: Record<string, unknown>): ClaudeBackgr
   })
 }
 
-export type ClaudeToolProgress = {
+type ClaudeToolProgress = {
   toolUseId: string
   parentToolUseId?: string
   toolName?: string
@@ -817,7 +782,7 @@ export function isTodoTool(toolName: string): boolean {
  * Newer Claude Code builds replace TodoWrite with incremental task tools:
  * TaskCreate adds one item and TaskUpdate changes one item by id.
  */
-export function isClaudeTaskTool(toolName: string): boolean {
+function isClaudeTaskTool(toolName: string): boolean {
   return ["TaskCreate", "TaskUpdate", "TaskList", "TaskGet"].includes(toolName.trim())
 }
 
@@ -969,12 +934,7 @@ function numberField(rec: Record<string, unknown> | null | undefined, key: strin
   return typeof value === "number" && Number.isFinite(value) ? value : 0
 }
 
-/**
- * Tokens occupying the window for one request.
- *
- * Cached reads still take up window space, so they count the same as fresh
- * input; output counts because it carries into the next request.
- */
+/** Tokens occupying the window for one request; cached reads count like fresh input. */
 function contextUsedFromUsage(usage: Record<string, unknown> | null): number {
   if (!usage) return 0
   return (
@@ -1005,10 +965,7 @@ export function turnMetricsFromResult(rec: Record<string, unknown>): TurnMetrics
   }
 }
 
-/**
- * Context level from an `assistant` message. Callers must skip subagent
- * messages — subagents run their own window and would make the reading jump.
- */
+/** Context level from an `assistant` message; callers must skip subagent messages, which run their own window. */
 export function contextUsedFromAssistant(rec: Record<string, unknown>): number | undefined {
   const usage = asRecord(asRecord(rec.message)?.usage)
   if (!usage) return undefined
@@ -1016,14 +973,7 @@ export function contextUsedFromAssistant(rec: Record<string, unknown>): number |
   return used > 0 ? used : undefined
 }
 
-/**
- * Context level and window from a turn `result`.
- *
- * `usage` at the top level sums every iteration of the turn, so the last entry
- * of `usage.iterations` is what actually sits in the window. `modelUsage`
- * carries the window itself, which is why we let the CLI tell us rather than
- * keeping a model table in sync.
- */
+/** Context level and window from a turn `result`; top-level usage sums all iterations, so the last one is what sits in the window. */
 export function contextFromResult(rec: Record<string, unknown>): { used?: number; window?: number } | undefined {
   const usage = asRecord(rec.usage)
   const iterations = Array.isArray(usage?.iterations) ? usage.iterations : []

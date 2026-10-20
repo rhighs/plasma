@@ -51,14 +51,7 @@ type Active = {
   timeout?: (duration: number) => Effect.Effect<void>
 }
 
-/**
- * Location-owned non-interactive shell command process service.
- *
- * Each `create` spawns one shell command, captures combined stdout/stderr to a
- * file, and returns an ID. Clients poll `get` for status and `output` for
- * file-backed output by cursor. No session, message, or permission state lives
- * here; callers (e.g. `ShellTool`) own that association and store the shell ID.
- */
+/** Location-owned non-interactive shell command service. Output is captured to files; holds no session or permission state. */
 export interface Interface {
   readonly create: <E = never, R = never>(
     input: CreateInput,

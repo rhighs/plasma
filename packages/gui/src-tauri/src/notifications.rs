@@ -1,12 +1,6 @@
 //! Desktop notifications for turns that end or stall while the window is in
-//! the background.
-//!
-//! macOS goes through `UNUserNotificationCenter` directly: the app already
-//! links it for the Dock badge, it reports the real authorization state, and
-//! a delegate turns a click into a jump back to the session. Linux uses the
-//! freedesktop notification bus, which has no permission model. Windows uses
-//! the WinRT toast API via `tauri-winrt-notification`, which likewise has no
-//! runtime permission prompt: toasts are controlled from Windows Settings.
+//! the background. macOS uses `UNUserNotificationCenter`, Linux the freedesktop
+//! bus, and Windows WinRT toasts, which Windows Settings controls.
 
 use serde::Serialize;
 use tauri::AppHandle;

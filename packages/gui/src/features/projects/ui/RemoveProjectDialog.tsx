@@ -11,10 +11,7 @@ type Props = {
   onConfirm: () => void
 }
 
-/**
- * Delete drops the project from the rail and its saved chats. The folder on
- * disk is left alone; opening it again brings the project back empty.
- */
+/** Deletes the project from the rail and its saved chats; the folder on disk is kept. */
 export function RemoveProjectDialog({ name, path, onCancel, onConfirm }: Props) {
   const [sessions, setSessions] = useState<number | null>(null)
   const cancelRef = useRef<HTMLButtonElement>(null)

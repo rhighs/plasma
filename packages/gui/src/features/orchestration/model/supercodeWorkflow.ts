@@ -23,9 +23,7 @@ export const runControls = (status: RunStatus): readonly SupercodeWorkflowAction
 export const runActive = (status: RunStatus): boolean =>
   status !== "completed" && status !== "failed" && status !== "cancelled"
 
-export const canSaveRun = (run: WorkflowRun1): boolean => run.source === "dynamic" && run.status === "completed"
-
-export type StepNode = {
+type StepNode = {
   step: WorkflowStep1
   depth: number
   needsApproval: boolean
@@ -49,7 +47,7 @@ export const stepTree = (steps: readonly WorkflowStep1[]): StepNode[] => {
   return walk(undefined, 0)
 }
 
-export type RunSummary = {
+type RunSummary = {
   total: number
   completed: number
   failed: number
@@ -98,7 +96,7 @@ export const stepIdentity = (step: WorkflowStep1) => ({
   attempt: step.attempt,
 })
 
-export type WorkflowOutcome = { kind: "ok"; run: WorkflowRun1 } | { kind: "rejected"; message: string }
+type WorkflowOutcome = { kind: "ok"; run: WorkflowRun1 } | { kind: "rejected"; message: string }
 
 const errMessage = (err: unknown): string =>
   err instanceof Error && err.message ? err.message : "Workflow request failed"

@@ -6,11 +6,7 @@ import { ClientProvider, useRemote } from "../client/index.js"
 import { useNotificationRouting } from "../notifications/index.js"
 
 /**
- * The root layout: one connection, one theme, and the two route groups.
- *
- * `Stack.Protected` is the guard — the sign-in route deliberately sits outside
- * the protected group, so a deep link into a protected route is *resolved*
- * (to sign-in, carrying the link) rather than swallowed by a redirect to Home.
+ * Sign-in sits outside `Stack.Protected`, so a deep link into a protected route resolves to sign-in instead of redirecting to Home.
  */
 export default function RootLayout() {
   return (

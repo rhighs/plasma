@@ -1,10 +1,6 @@
 import type { Agent } from "@supercode/schema/agent"
 
-/**
- * The `ruleRef` marker core stores verbatim on a room channel. Core never interprets it;
- * the plugin uses it to recognize the rooms it manages, including legacy rooms adopted by
- * the migration that rewrote `rule = 'room'` rows.
- */
+/** The `ruleRef` marker core stores verbatim on a room channel; the plugin uses it to recognize its rooms. */
 export const ROOMS_REF = "supercode.rooms"
 
 /** The most members a single post can wake; bounds one round's fan-out. */

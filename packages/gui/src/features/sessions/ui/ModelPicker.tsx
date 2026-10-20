@@ -1489,9 +1489,7 @@ function ModelFlyout({
           </p>
         ) : null}
         {catalogHarness === "supercode" ? (
-          <p className="px-2 py-1 text-[11px] text-content/55">
-            Server catalog · provider credentials are not verified by this list
-          </p>
+          <p className="px-2 py-1 text-[11px] text-content/55">Models from the server</p>
         ) : null}
         <label className="flex shrink-0 items-center gap-2 border-b border-stroke px-3 py-2.5 text-content/50">
           <Search className="size-3.5 shrink-0" strokeWidth={1.75} />

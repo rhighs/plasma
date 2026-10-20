@@ -7,15 +7,7 @@ import { SecurityLog } from "./security/log.js"
 import { Machines } from "./machines.js"
 import { Registry } from "./registry.js"
 
-/**
- * The live machine connections.
- *
- * A machine dials out, proves possession of its key over a single-use nonce at
- * the upgrade, and stays connected. This service owns the registry of those
- * connections and the effect of losing one: an offline machine is a status
- * change, never a session failure — the sessions are still running on that
- * machine and the index still describes them.
- */
+// Losing a machine connection is a status change, never a session failure: the sessions still run on that machine.
 export interface SocketData {
   /** Bun allows one websocket handler per server, so both kinds declare which they are. */
   readonly kind: "machine"
@@ -74,10 +66,7 @@ export function make(): Effect.Effect<Interface, never, Database.Service> {
         }
         connections.set(socket.data.machineID, socket)
         yield* markStatus(socket.data.machineID, "online")
-        // The machine chooses its own name, so it is never interpolated into a
-        // log line — the field allowlist exists to keep machine-supplied text
-        // out of the control plane's stdout, and a template string walks
-        // straight past it.
+        // Not a structured field: a template string would bypass the log field allowlist.
         yield* Effect.logInfo(`Machine connected: ${socket.data.machineID}`)
       })
 
@@ -151,11 +140,7 @@ export interface Wiring {
   readonly onGone?: (machineID: string) => Effect.Effect<void>
 }
 
-/**
- * Bun's WebSocket callbacks. Kept in one place so the runtime coupling — and
- * the fact that these are not Effect fibers — is visible rather than spread
- * through the server.
- */
+// Bun's WebSocket callbacks, kept together because they run outside Effect fibers.
 export function handlers(wiring: Wiring, options: { heartbeatMs?: number } = {}): Bun.WebSocketHandler<SocketData> {
   const interval = options.heartbeatMs ?? heartbeatMs
   const beat = (socket: Bun.ServerWebSocket<SocketData>) => {

@@ -307,7 +307,6 @@ import {
   loadCursorStyle,
   loadFormatOnSave,
   loadVimMode,
-  loadGridArcadeEnabled,
   loadLiveAgentsEnabled,
   loadModelControls,
   loadNotesEnabled,
@@ -333,7 +332,6 @@ import {
   saveFormatOnSave,
   saveVimMode,
   type CursorStyle,
-  saveGridArcadeEnabled,
   saveLiveAgentsEnabled,
   saveModelControls,
   saveNotesEnabled,
@@ -393,10 +391,7 @@ import { WorktreesPage } from "../../source-control/ui/WorktreesPage"
 import { removeWorktree, type RemoveWorktree } from "../../source-control/model/worktrees"
 import type { Session } from "../../sessions/model/session"
 
-/**
- * The `data-setting-id` Settings should reveal when it opens: one of the ids in
- * `SETTINGS_INDEX`. Inbox integrations pass their provider id.
- */
+/** A `SETTINGS_INDEX` id that Settings reveals on open. Inbox integrations pass their provider id. */
 export type SettingsAnchor = string
 
 function serverSessionLinks(live: Session[] | undefined) {
@@ -884,7 +879,6 @@ function ChatPage() {
   const [cursorStyle, setCursorStyle] = useState<CursorStyle>(loadCursorStyle)
   const [composerRunner, setComposerRunner] = useState(loadComposerRunner)
   const composerAutocorrect = useComposerAutocorrect()
-  const [gridArcadeEnabled, setGridArcadeEnabled] = useState(loadGridArcadeEnabled)
 
   useEffect(() => {
     const onAnchor = (event: Event) => {
@@ -939,11 +933,6 @@ function ChatPage() {
   const onComposerRunner = (next: boolean) => {
     saveComposerRunner(next)
     setComposerRunner(next)
-  }
-
-  const onGridArcadeEnabled = (next: boolean) => {
-    saveGridArcadeEnabled(next)
-    setGridArcadeEnabled(next)
   }
 
   return (
@@ -1072,13 +1061,6 @@ function ChatPage() {
           description="When a turn is running, the project mascot runs along the composer, bonks the scroll-to-latest button the first time, then jumps it, and sometimes grabs a coin."
         >
           <Toggle label="Composer mascot" on={composerRunner} onChange={onComposerRunner} />
-        </Row>
-        <Row
-          id="empty-session-games"
-          label="Empty session games"
-          description="Pac-man and snake idle on the empty-session grid. Hover the band to take control of whichever is on screen. Turn this off to keep the pane still."
-        >
-          <Toggle label="Empty session games" on={gridArcadeEnabled} onChange={onGridArcadeEnabled} />
         </Row>
       </Group>
     </>
@@ -2618,7 +2600,7 @@ function ShortcutEditor({
           className="pointer-events-none absolute top-1/2 right-full z-40 mr-3 -translate-y-1/2 text-[10px] whitespace-nowrap text-content/50"
           aria-live="polite"
         >
-          Del disables · Esc cancels
+          Delete disables, Esc cancels
         </p>
       ) : null}
       {error ? (
@@ -3205,7 +3187,7 @@ function ProvidersPage({ cwd, recents }: { cwd?: string; recents?: RecentProject
         description={
           project
             ? `These defaults apply to ${projectName(project)} only. A provider with Show in picker off is also kept out of new conversations started in this project. CLI paths remain global for Supercode.`
-            : "A provider is listed as installed once its CLI is found on your PATH. Uninstalled CLIs stay listed but are left out of the model picker, as are installed ones with Show in picker off. The model beside a provider is what its new conversations start with; Use by default picks the provider itself. CLI paths are global for Supercode and apply to every project."
+            : "A provider is installed once its CLI is on your PATH. Uninstalled providers and ones with Show in picker off stay out of the model picker. The model beside a provider is where its new conversations start. CLI paths apply to every project."
         }
       >
         {HARNESSES.map((harness) => {
@@ -3257,7 +3239,7 @@ function ProvidersPage({ cwd, recents }: { cwd?: string; recents?: RecentProject
         <Row
           id="claude-hooks"
           label="Claude Code hooks"
-          description="Run the hooks configured in your settings.json files — PreToolUse command rewrites, blocks, notifications, and the rest — just as the Claude Code CLI would. Turn this off if a hook is misbehaving and you need the session back. Takes effect on the next turn."
+          description="Run the hooks in your settings.json files, as the Claude Code CLI does. Turn this off if a hook misbehaves. Takes effect on the next turn."
         >
           <Toggle label="Claude Code hooks" on={claudeHooks} onChange={onClaudeHooks} />
         </Row>
@@ -3819,7 +3801,7 @@ function AssistantsPage() {
         <Row
           id="assistants-enabled"
           label="Show assistants"
-          description="Show assistants on this computer. Existing local assistants remain in local app data when hidden."
+          description="Hidden assistants stay saved on this computer."
         >
           <Toggle label="Show assistants" on={enabled} onChange={saveAssistantsEnabled} />
         </Row>
@@ -3848,7 +3830,7 @@ function AssistantsPage() {
       <Group
         id="assistant-list"
         title="Your assistants"
-        description="Legacy local assistants are stored on this computer, not hosted by the Supercode server. Hidden sessions remain saved and can be opened from an assistant's chat."
+        description="Assistants are stored on this computer. Hidden sessions stay saved and open from the assistant's chat."
       >
         {assistants.length ? (
           assistants.map((assistant) => <AssistantRow key={assistant.id} assistant={assistant} />)
@@ -3872,8 +3854,8 @@ function AssistantsPage() {
               {exporting ? "Exporting…" : "Export local assistants…"}
             </SecondaryButton>
             <p className="mt-2 text-[11px] text-content/50">
-              Saves the local roster, standing instructions, memory, topic notes and habits to a file you choose. Does
-              not include conversation transcripts. Keep this private backup safe.
+              Saves the roster, standing instructions, memory, topic notes and habits to a file you choose. Does not
+              include conversation transcripts. Keep the file private.
             </p>
             {exportError ? (
               <p role="alert" className="mt-2 text-[11px] text-danger">
@@ -3949,10 +3931,7 @@ function PageHeader({ title, description, action }: { title: string; description
   )
 }
 
-/**
- * A titled card of related settings. Everything on a page lives in one, so a
- * page reads as a handful of topics instead of one long list of switches.
- */
+/** A titled card of related settings, so a page reads as topics instead of one long list of switches. */
 function Group({
   id,
   title,
@@ -4182,7 +4161,7 @@ function AccentColorPicker({ value, onChange }: { value: string | null; onChange
   )
 }
 
-/** macOS keeps the decision after the first prompt; only System Settings can flip it. Windows toasts are governed by Settings > Notifications. */
+/** macOS keeps the first notification decision; only System Settings can change it. Windows toasts follow Settings > Notifications. */
 function NotificationsBlocked() {
   return (
     <span className="flex items-center gap-2 text-[12px] text-content/45">
@@ -4235,7 +4214,7 @@ function Toggle({
   )
 }
 
-/** Theme-aware dropdown for a Settings row: a trigger button opening a Popover listbox. Used instead of a native select, whose option popup is OS-rendered and unreadable in dark mode on Windows/Linux. */
+/** Theme-aware dropdown for a Settings row. Native selects render OS-styled popups that are unreadable in dark mode on Windows/Linux. */
 function Select({
   label,
   value,

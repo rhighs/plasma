@@ -12,10 +12,6 @@ export { detectMediaType } from "./utils/media-type.js"
 
 const OCTET_STREAM = "application/octet-stream"
 
-// ---------------------------------------------------------------------------
-// Source — the serializable wire/persistence form of a media asset
-// ---------------------------------------------------------------------------
-
 const BytesSource = Schema.Struct({
   type: Schema.Literal("bytes"),
   data: Schema.Uint8Array,
@@ -48,10 +44,6 @@ export const Source = Schema.Union([BytesSource, Base64Source, UrlSource, RefSou
   .pipe(Schema.toTaggedUnion("type"))
   .annotate({ identifier: "Media.Source" })
 export type Source = Schema.Schema.Type<typeof Source>
-
-// ---------------------------------------------------------------------------
-// Kind, Info, Notice
-// ---------------------------------------------------------------------------
 
 export type AspectRatio = `${number}:${number}`
 export const AspectRatio = Schema.declare<AspectRatio>(
@@ -90,10 +82,6 @@ export const Notice = Schema.Struct({
   providerMetadata: Schema.optional(ProviderMetadata),
 }).annotate({ identifier: "Media.Notice" })
 export type Notice = Schema.Schema.Type<typeof Notice>
-
-// ---------------------------------------------------------------------------
-// Asset
-// ---------------------------------------------------------------------------
 
 const invalid = (message: string, cause?: unknown) =>
   new AIError({ reason: new InvalidRequestError({ message, cause }) })
@@ -261,10 +249,6 @@ const download = Effect.fn("Media.download")(function* (
   )
   return new Uint8Array(buffer)
 })
-
-// ---------------------------------------------------------------------------
-// Constructors
-// ---------------------------------------------------------------------------
 
 export type AssetOptions = Omit<Asset.Input, "source">
 

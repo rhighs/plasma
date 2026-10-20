@@ -6,12 +6,7 @@ import { Timeline, type Pointer } from "../recording"
 const setups = new WeakMap<CliRenderer, TestRendererSetup>()
 const recordings = new WeakMap<CliRenderer, Timeline>()
 
-/**
- * Creates a headless renderer with optional recording: a real CliRenderer
- * backed by an in-memory screen buffer. The TestRendererSetup is kept
- * module-side so the harness can use supported testing APIs without app
- * code carrying it around.
- */
+// Headless CliRenderer over an in-memory screen buffer, with optional recording.
 export interface Viewport {
   readonly cols: number
   readonly rows: number

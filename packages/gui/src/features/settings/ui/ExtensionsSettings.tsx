@@ -72,7 +72,7 @@ export function ExtensionsSettings({ transport }: { transport?: Client }) {
                 {e.name} <span className="text-content/55">{e.version}</span>
               </div>
               <div className="text-[12px] text-content/60">
-                {e.id} · {STATUS[e.status]}
+                {e.id}, {STATUS[e.status]}
               </div>
             </div>
             <div className="flex shrink-0 gap-2">

@@ -16,11 +16,7 @@ import { removeAssistantBackground } from "./assistantBackground"
 /** The project palette's colors, plus indigo for an Assistant's ninth preset. */
 export const ASSISTANT_COLORS = [...TAB_GROUP_COLORS.slice(1), "hsl(245 75% 65%)"] as const
 
-/**
- * An Assistant is a long-lived agent of its own: a name, a mascot and a color, one
- * conversation, and the projects it works on. It is not tied to any one of
- * them; it lives on the rail beside the projects and can be given more.
- */
+/** A long-lived agent: a name, a mascot, a color, one conversation, and the projects it works on. */
 export type Assistant = {
   id: string
   /** Its conversation; absent until it is first opened. */
@@ -37,10 +33,7 @@ export type Assistant = {
   useSidebarFolders?: boolean
   /** Superseded by SOUL.md; only read once, to seed it. */
   instructions?: string
-  /**
-   * From when each project had its own Assistant: the project whose agent folder
-   * it inherits. The folder moves under its id the first time it is read.
-   */
+  /** From when each project had its own Assistant: the project whose agent folder it inherits, moved under its id on first read. */
   legacyProject?: string
 }
 
@@ -182,10 +175,7 @@ export function isAssistantSession(sessionId: string): boolean {
   return !!assistantForSession(sessionId)
 }
 
-/**
- * The mascot and color the next Assistant gets: ones the others are not using yet,
- * where any are left.
- */
+/** The mascot and color the next Assistant gets: unused ones first, then a repeat. */
 export function nextAssistantLook(roster: readonly Pick<Assistant, "mascot" | "color">[] = listAssistants()): {
   mascot: string
   color: string
@@ -311,10 +301,7 @@ export function subscribeAssistants(onChange: () => void): () => void {
   return () => window.removeEventListener(ASSISTANTS_CHANGED, onChange)
 }
 
-/**
- * Snapshot for `useSyncExternalStore`; stable while storage is unchanged.
- * Project labels are part of it, since an Assistant's look names its projects.
- */
+/** Snapshot for `useSyncExternalStore`; includes project labels, which an Assistant's look names. */
 export function assistantsSnapshot(): string {
   migrateLegacyAssistantStorage()
   try {

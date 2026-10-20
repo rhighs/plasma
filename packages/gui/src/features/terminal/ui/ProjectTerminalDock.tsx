@@ -9,7 +9,7 @@ import {
   PanelTop,
   Plus,
 } from "../../../shared/ui/icons"
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react"
+import { useEffect, useRef, useState, type PointerEvent } from "react"
 import { ExplorerMenu } from "../../files/ui/ExplorerMenu"
 import { SurfaceTabs } from "../../workspace/ui/SurfaceTabs"
 import { IconButton } from "../../../app/shell/TitleBar"
@@ -131,7 +131,7 @@ export function ProjectTerminalDock({
     onSizeCommit(pending.current)
   }
 
-  const onResizePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+  const onResizePointerDown = (event: PointerEvent<HTMLDivElement>) => {
     event.preventDefault()
     event.stopPropagation()
     event.currentTarget.setPointerCapture(event.pointerId)
@@ -143,7 +143,7 @@ export function ProjectTerminalDock({
     setDragging(true)
   }
 
-  const onResizePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+  const onResizePointerMove = (event: PointerEvent<HTMLDivElement>) => {
     if (!drag.current) return
     const point = vertical ? event.clientY : event.clientX
     const delta = point - drag.current.start
@@ -151,7 +151,7 @@ export function ProjectTerminalDock({
     paint(clampDockSize(dock.side, drag.current.size + signed, viewport()))
   }
 
-  const onResizePointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+  const onResizePointerUp = (event: PointerEvent<HTMLDivElement>) => {
     if (!drag.current) return
     drag.current = null
     commit()

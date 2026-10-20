@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react"
 import { paneEdgeFromPoint, type PaneEdge } from "./layout"
 
-export type PaneDrop = {
+type PaneDrop = {
   fromId: string
   overId: string | null
   edge: PaneEdge
@@ -9,7 +9,7 @@ export type PaneDrop = {
 
 export type TitleTabDropPosition = "before" | "after"
 
-export type TitleTabDrop = {
+type TitleTabDrop = {
   fromId: string
   targetTabId: string
   position: TitleTabDropPosition
@@ -37,7 +37,7 @@ export function setExternalPaneDrop(next: PaneDrop | null) {
   for (const listener of listeners) listener()
 }
 
-export function subscribeExternalPaneDrop(listener: () => void) {
+function subscribeExternalPaneDrop(listener: () => void) {
   listeners.add(listener)
   return () => {
     listeners.delete(listener)
@@ -61,7 +61,7 @@ export function setExternalTitleTabDrop(next: TitleTabDrop | null) {
   for (const listener of titleTabListeners) listener()
 }
 
-export function subscribeExternalTitleTabDrop(listener: () => void) {
+function subscribeExternalTitleTabDrop(listener: () => void) {
   titleTabListeners.add(listener)
   return () => {
     titleTabListeners.delete(listener)

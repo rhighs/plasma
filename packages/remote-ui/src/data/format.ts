@@ -18,13 +18,7 @@ export function utcDateTime(at: DateTime.Utc): string {
   return `${new Date(DateTime.toEpochMillis(at)).toISOString().slice(0, 16).replace("T", " ")} UTC`
 }
 
-/**
- * How long ago something happened, in the plainest words that stay honest.
- *
- * Freshness is stated, never implied: a session list that says "8 days ago" for
- * a machine nobody has seen tells the user more than an empty list does, and an
- * offline state is never rendered as failure.
- */
+/** How long ago something happened. Freshness is stated, never implied. */
 export function relativeTime(at: number | undefined, now: number = Date.now()): string {
   if (at === undefined) return "never"
   const elapsed = now - at

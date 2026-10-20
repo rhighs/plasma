@@ -357,7 +357,6 @@ const CLOSE_MOTION = {
   fill: "forwards" as const,
 }
 
-/** An element's box relative to a host element. */
 function rectIn(el: HTMLElement, host: HTMLElement): BurstRect {
   const rect = el.getBoundingClientRect()
   const frame = host.getBoundingClientRect()
@@ -447,14 +446,9 @@ export function BtwSheet({
     [messages, btw.pendingBlocks, running, persisted?.updatedAt, harness, btw.model],
   )
 
-  // Morph between the composer box and the full sheet. The panel grows out
-  // of the session composer's box and folds back into it; a frame in the
-  // composer's shape carries the input from one box to the other while the
-  // two composers cross-fade inside it, so the input itself reads as
-  // reshaping. Opening also sets off a burst of question marks. Starting
-  // from the current frame lets a quick reopen or close reverse mid-flight.
-  // Like popovers, the glass layer is never inside an animating ancestor:
-  // it and the content each run the same morph.
+  // Morphs the sheet to and from the composer box, starting from the current
+  // frame so a quick reopen or close reverses mid-flight. The glass layer is
+  // never inside an animating ancestor: it and the content run the same morph.
   useLayoutEffect(() => {
     const sheet = sheetRef.current
     const overlay = overlayRef.current

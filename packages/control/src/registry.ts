@@ -4,14 +4,7 @@ import { RemoteFrame } from "@supercode/schema/remote-frame"
 import { Context, Effect, Layer } from "effect"
 import { Database } from "./db.js"
 
-/**
- * The control plane's view of what each machine holds.
- *
- * Explicitly a cache. It is written from machine snapshots, read for listing,
- * and never consulted for authorization — the machine is the only authority on
- * what its workspaces and sessions are. A `revision` per machine lets a client
- * notice that its view is stale instead of silently merging.
- */
+// A cache of what each machine holds. Never consulted for authorization; the per-machine `revision` marks stale views.
 export interface WorkspaceRow {
   readonly workspace_id: string
   readonly project_id: string
@@ -68,7 +61,7 @@ export function make(): Effect.Effect<Interface, never, Database.Service> {
     const replaceWorkspaces: Interface["replaceWorkspaces"] = (machineID, revision, workspaces) =>
       Effect.gen(function* () {
         // Replace-all in one transaction: a snapshot that fails halfway must not
-        // leave a half-updated view that looks authoritative.
+        // leave a half-updated view that looks complete.
         yield* Effect.promise(() =>
           db.sql.begin(async (tx) => {
             await tx`DELETE FROM workspace_index WHERE machine_id = ${machineID}`

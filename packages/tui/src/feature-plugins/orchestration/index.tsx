@@ -22,16 +22,12 @@ import { CONVERSATIONS_ROUTE, ConversationsPage } from "./conversations"
 import { closeWorkflowPanel, PANEL, WorkflowPanel, WorkflowPanelControl } from "./panel"
 import { saveWorkflow, startWorkflow } from "./actions"
 import { openWorkflowLauncher } from "./dialog-workflow"
+import { liveWatchers, lostWatchers, markLostWatchers, upsertWatch, watchSessions } from "../../context/watch"
 
-const _FINISHED_SHOWN = 5
 const CONTROL = ["pause", "resume", "retry", "cancel", "status"] as const
 type Control = (typeof CONTROL)[number]
 
-import { liveWatchers, lostWatchers, markLostWatchers, upsertWatch, watchSessions } from "../../context/watch"
-
-const _TERMINAL = new Set<TaskInfo["status"]>(["completed", "failed", "cancelled", "timed_out"])
-
-export const glyph = (status: TaskInfo["status"]) =>
+const glyph = (status: TaskInfo["status"]) =>
   ({
     pending: "○",
     ready: "○",
@@ -482,7 +478,7 @@ export default Plugin.define({
               id: "session.watch",
               title: "Watch a command",
               description:
-                "Supervise a long-running command and queue its matching output into this session; list and stop with /watch list and /watch stop",
+                "Run a long command and send its matching output to this session. List or stop with /watch list and /watch stop",
               group: "Session",
               palette: true,
               slash: { name: "watch", arguments: true, aliases: ["watchers"] },
@@ -562,7 +558,7 @@ export default Plugin.define({
               id: "agents.focus",
               title: "Agents",
               description:
-                "Focus the agent roster above the prompt; arrows select, enter opens, esc leaves. With the list style this opens the agent list instead",
+                "Focus the agent roster above the prompt. With the list style, this opens the agent list instead",
               group: "Session",
               palette: true,
               bind: false,

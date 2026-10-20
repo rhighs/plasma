@@ -1,5 +1,5 @@
 import { lazySurface } from "../../../shared/ui/lazySurface"
-import type { PointerEvent as ReactPointerEvent } from "react"
+import type { PointerEvent } from "react"
 import { memo, useSyncExternalStore } from "react"
 import { MarkdownViewShell, useMarkdownMode } from "../../sessions/ui/MarkdownModeToggle"
 import { SurfaceTabs } from "../../workspace/ui/SurfaceTabs"
@@ -72,7 +72,7 @@ type Props = {
   onUpdatePlan: (sessionId: string, blockId: string, text: string) => void
   onBuildPlan: (sessionId: string, blockId: string, target?: PlanBuildTarget) => void
   editorNavigation?: EditorNavigationTarget | null
-  onPaneDragStart?: (event: ReactPointerEvent<HTMLElement>) => void
+  onPaneDragStart?: (event: PointerEvent<HTMLElement>) => void
   onTerminalMetaChange?: (fileId: string, patch: TerminalMetaPatch) => void
 }
 

@@ -229,7 +229,7 @@ export function refreshClaudeCatalog(): Promise<void> {
   return inflight
 }
 
-export async function discoverClaudeModels(workingDirectory?: string): Promise<AgentModel[]> {
+async function discoverClaudeModels(workingDirectory?: string): Promise<AgentModel[]> {
   const listed = await discoverViaListModels(workingDirectory).catch((error: unknown) => {
     console.debug("[supercode] claude list_models catalog failed", error)
     return []
@@ -416,12 +416,7 @@ function pickerName(displayName: string, description: string, fallback: string, 
   return qualifyClaudeAliasName(picked, resolvedModel)
 }
 
-/**
- * Claude's live catalog can name a moving alias only as "Opus" while also
- * reporting its concrete target as `claude-opus-5-5`. Keep the alias for CLI
- * launches, but include the resolved version in the label so model releases do
- * not silently look like the previous generation.
- */
+/** Adds the resolved version to a bare alias label so a new release does not look like the previous one. */
 function qualifyClaudeAliasName(name: string, resolvedModel: string): string {
   const resolved = resolvedClaudeModelName(resolvedModel)
   if (!resolved) return name
@@ -476,14 +471,7 @@ function claudeCatalogId(nativeId: string): string {
   return `claude:${slug}`
 }
 
-/**
- * `--model` argument for a `list_models` row.
- *
- * Claude advertises family aliases (`opus`) that must stay bare, and concrete
- * ids that need the `claude-` prefix. A versioned `value` of `opus-5-5` is
- * not a valid CLI model name; prefer `resolvedModel` when it is the full id,
- * otherwise restore the prefix.
- */
+/** `--model` argument for a `list_models` row: aliases stay bare, versioned ids get the `claude-` prefix. */
 function claudeLaunchId(valueId: string, resolvedId: string): string {
   const nativeId = valueId || resolvedId
   if (!nativeId) return ""

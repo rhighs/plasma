@@ -91,14 +91,14 @@ for (const width of [40, 100]) {
 
     try {
       app.renderer.start()
-      await app.waitForFrame((frame) => frame.includes("reference · err_a1b2c3d4"))
+      await app.waitForFrame((frame) => frame.includes("reference: err_a1b2c3d4"))
       const lines = app.captureCharFrame().split("\n")
       const heading = lines.find((line) => line.includes("server plugin error"))
       expect(heading).toBeDefined()
       expect(lines.some((line) => line.includes("broken/index.ts"))).toBe(true)
       if (width === 40) expect(lines.join("\n")).not.toContain("very-long-temporary-directory")
       const message = lines.find((line) => line.includes("Plugin failed to load"))
-      const reference = lines.find((line) => line.includes("reference ·"))
+      const reference = lines.find((line) => line.includes("reference:"))
       expect(message?.indexOf("Plugin")).toBe(reference?.indexOf("reference"))
       expect(lines.filter((line) => line.trim()).length).toBeLessThanOrEqual(8)
 

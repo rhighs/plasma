@@ -1721,7 +1721,7 @@ export function Session(props: {
                   <Show when={!composer.open && dialog.stack.length === 0 && session()?.parentID}>
                     <Slot path="session.child.top" input={{ sessionID: route.sessionID }} />
                     <text fg={theme.text.muted} wrapMode="none" truncate paddingLeft={1}>
-                      Child session · esc parent · ctrl+c interrupt
+                      Child session: esc to parent, ctrl+c to interrupt
                     </text>
                   </Show>
                 </Match>
@@ -2793,8 +2793,6 @@ function AssistantRetry(props: { retry: SessionMessageAssistant["retry"] }) {
   )
 }
 
-// Pending messages moved to individual tool pending functions
-
 function ToolPart(props: { part: SessionMessageAssistantTool; images?: boolean }) {
   const ctx = use()
   const display = createMemo(() => toolDisplay(props.part.name))
@@ -3679,7 +3677,6 @@ function Edit(props: ToolProps) {
     const diffView = ctx.config.diffs?.view
     if (diffView === "unified") return "unified"
     if (diffView === "split") return "split"
-    // Default to "auto" behavior
     return ctx.width > 120 ? "split" : "unified"
   })
 

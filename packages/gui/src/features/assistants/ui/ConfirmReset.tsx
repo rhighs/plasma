@@ -11,7 +11,6 @@ export function ConfirmReset({
   onConfirm,
   children,
 }: {
-  /** The confirm button, and what the trigger says. */
   label: string
   title: string
   body: string

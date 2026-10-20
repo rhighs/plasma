@@ -1,10 +1,6 @@
 import type { HarnessId } from "../../../features/sessions/model/session"
 
-/**
- * The probed installer state for every harness. Kept free of the binary
- * resolvers so the model layer can consult it without loading the whole
- * harness integration graph.
- */
+/** Probed installer state, kept free of binary resolvers so the model layer can read it cheaply. */
 export type HarnessAvailability = Record<HarnessId, boolean>
 
 let availability: HarnessAvailability = {

@@ -1,10 +1,7 @@
 import type { SessionMessageInfo } from "@supercode/client"
 import { SessionGoal } from "@supercode/schema/session-goal"
 
-/**
- * Running time and automatic continuations of the goal, read back from the transcript: the goal started at the last
- * user prompt or synthetic goal start, and every synthetic continuation after it is one evaluated turn.
- */
+/** Goal runtime and continuation count, read back from the transcript since the last user prompt or goal start. */
 export function goalRun(messages: readonly SessionMessageInfo[]): {
   readonly startedAt?: number
   readonly turns: number

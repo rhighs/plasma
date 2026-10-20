@@ -25,7 +25,7 @@ export const Version = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).pipe(S
 export type Version = typeof Version.Type
 
 const DurableEnvelope = Schema.Struct({ aggregateID: Schema.String, seq: Seq, version: Version })
-export type DurableEnvelope = typeof DurableEnvelope.Type
+type DurableEnvelope = typeof DurableEnvelope.Type
 
 export type DurableDefinition<
   Type extends string = string,

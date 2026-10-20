@@ -5,24 +5,8 @@ import { Context, Effect } from "effect"
 import { ClientSocket } from "./client-socket.js"
 import { Relay } from "./relay.js"
 
-/**
- * The control plane's side of replay: one ordered stream per session, and one
- * forward refetch per client that holds an anchor.
- *
- * Replay is built on the machine's projected message history, not on the raw
- * event log (the CLI-managed server does not retain event payloads by
- * default), so the client's anchor is a message id and the refetch asks the
- * machine for the messages after it. The message projection also survives a
- * machine restart, which is what makes `machine_restarted` a reason to refetch
- * rather than a reason to give up.
- *
- * Live frames are applied at most once. `event_seq` is the per-aggregate
- * sequence the live stream carries, so it is the gap detector: a frame at or
- * behind the high-water mark is a duplicate or an out-of-order replay and is
- * dropped, and a frame that skips ahead is a hole — not something to merge
- * into the stream, because the transcript from the client's anchor is what
- * fills it.
- */
+// Replay refetches the machine's projected message history from the client's anchor message id.
+// Live frames apply at most once: `event_seq` detects duplicates and holes, and a hole is refetched rather than merged.
 export interface RequestInput {
   readonly machineID: string
   readonly method: string
@@ -35,12 +19,7 @@ export type Request = (input: RequestInput) => Effect.Effect<RemoteFrame.Respons
 export const windowMethod = "session.messages"
 /** The local server caps one page at 200; asking for the cap keeps refetches one round trip. */
 export const windowLimit = 200
-/**
- * How many pages a single refetch will walk before giving up and telling the
- * client to start over. A hole is normally a handful of messages; this bounds
- * the work a very long outage can ask for, and the bound is announced rather
- * than applied silently.
- */
+/** Pages one refetch may walk before the client is told to start over. */
 export const maxPages = 25
 
 /** What a machine's answer means for the client that is waiting. */
@@ -76,17 +55,7 @@ export function windowOf(data: unknown): { messages: ReadonlyArray<unknown>; anc
   return { messages, anchor: typeof anchor === "string" ? anchor : undefined }
 }
 
-/**
- * Maps one machine answer onto what the client gets.
- *
- * A machine that cannot resolve the anchor — because the session is gone, the
- * message was pruned by a committed revert, or the connector does not serve
- * the read at all — is the one failure a client necessarily learns about: its
- * window cannot be served, so it must start over from the session rather than
- * render a transcript with a hole. Transport failures are not that: the
- * machine is simply not reachable right now, and the client already sees its
- * presence, so nothing is sent.
- */
+// An unresolvable anchor is the one failure the client must hear about; transport failures are not sent.
 export function plan(response: RemoteFrame.Response): Plan {
   if (response.ok) {
     const window = windowOf(response.data)
@@ -121,14 +90,7 @@ export function make(options: {
           }),
         )
 
-    /**
-     * Replays forward from an anchor, one page at a time.
-     *
-     * A full page means there is more behind it, so the next request continues
-     * from where this one stopped. Stopping after a single page would move the
-     * resumable point past messages nobody fetched and then publish the next
-     * live frame as continuous — a hole in the transcript that never closes.
-     */
+    // A full page means more follows: stopping early would publish the next live frame over a hole.
     const forward = (
       socket: Bun.ServerWebSocket<ClientSocket.ClientData>,
       machineID: string,

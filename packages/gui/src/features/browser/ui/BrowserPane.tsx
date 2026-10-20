@@ -71,9 +71,10 @@ export function BrowserPane({ sessionID }: { sessionID: string }) {
                     onClick={() => setTarget(target === page.id ? undefined : page.id)}
                     className="w-full truncate text-left"
                   >
-                    [{owner === "session" ? "this session" : owner === "other" ? "another session" : "unowned"}]{" "}
-                    {page.title || "(untitled)"} {page.url ? `· ${page.url}` : ""}
-                    {page.active ? " · active" : ""}
+                    {owner === "session" ? "This session" : owner === "other" ? "Another session" : "Unowned"}:{" "}
+                    {page.title || "(untitled)"}
+                    {page.url ? ` ${page.url}` : ""}
+                    {page.active ? " (active)" : ""}
                   </button>
                 </li>
               )

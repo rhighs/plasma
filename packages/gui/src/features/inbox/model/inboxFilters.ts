@@ -4,7 +4,7 @@ import { timeFilterStart, type SessionTimeFilter } from "../../sessions/model/se
 
 export type InboxTimeFilter = SessionTimeFilter
 
-export type InboxStatusFilter = {
+type InboxStatusFilter = {
   open: boolean
   draft: boolean
   closed: boolean
@@ -21,10 +21,7 @@ export type InboxFilters = {
   status: InboxStatusFilter
 }
 
-/**
- * Stands in for "issue belongs to no Linear project" so that bucket is as
- * hideable as a real one. Not a valid Linear id, so it can never collide.
- */
+/** Bucket for issues outside every Linear project; not a valid Linear id, so it never collides. */
 export const LINEAR_NO_PROJECT = "~none"
 
 export type LinearProjectOption = {
@@ -32,7 +29,7 @@ export type LinearProjectOption = {
   name: string
 }
 
-export const DEFAULT_INBOX_STATUS_FILTER: InboxStatusFilter = {
+const DEFAULT_INBOX_STATUS_FILTER: InboxStatusFilter = {
   open: false,
   draft: false,
   closed: false,
@@ -53,7 +50,7 @@ export type InboxSource = InboxProvider
 export type ConnectableInboxSource = InboxSource
 
 /** `null` means the status check has not resolved yet. */
-export type InboxSourceConnections = Record<ConnectableInboxSource, boolean | null>
+type InboxSourceConnections = Record<ConnectableInboxSource, boolean | null>
 
 export const INBOX_SOURCE_LABELS: Record<InboxSource, string> = {
   github: "GitHub",
@@ -126,10 +123,7 @@ function connectFlag(value: unknown): boolean | null {
   return typeof value === "boolean" ? value : null
 }
 
-/**
- * Seeded from the last known answer so a returning user does not watch every
- * tab paint and then drop two. A wrong guess corrects itself on the read.
- */
+/** Seeded from the last known answer; a wrong guess corrects itself on the read. */
 export function loadInboxConnections(): InboxSourceConnections {
   try {
     const raw = localStorage.getItem(CONNECTIONS_KEY)
@@ -239,11 +233,7 @@ export function filterInboxByProject(items: readonly InboxItem[], hiddenProjects
   })
 }
 
-/**
- * Every distinct Linear project across `items`, name-sorted, with a trailing
- * "No project" row when any issue sits outside a project. Derived from the
- * fetched issues because Linear projects are not fetched separately.
- */
+/** Linear projects from the fetched issues, name-sorted, with a trailing "No project" row. */
 export function linearProjectOptions(items: readonly InboxItem[]): LinearProjectOption[] {
   const byId = new Map<string, string>()
   let unassigned = false
@@ -332,7 +322,7 @@ export function applyInboxFilters(
   )
 }
 
-export function statusFilterForSource(status: InboxStatusFilter, source?: InboxSource): InboxStatusFilter {
+function statusFilterForSource(status: InboxStatusFilter, source?: InboxSource): InboxStatusFilter {
   if (!isTrackerSource(source)) return status
   return {
     open: status.open,

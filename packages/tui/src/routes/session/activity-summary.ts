@@ -15,10 +15,7 @@ type Item = {
   part: SessionMessageAssistantReasoning | SessionMessageAssistantTool
 }
 
-/**
- * Summary for an activity group's subtree; permission-blocked tools are left out.
- * Until something finishes, the label is the first running item's status, e.g. "Running command…".
- */
+/** Permission-blocked tools are left out; until something finishes, the label is the first running status. */
 export function summarizeActivity(
   node: Extract<SessionNode, { type: "group" }>,
   message: (messageID: string) => SessionMessageInfo | undefined,
@@ -51,13 +48,7 @@ export function busyLabel(part: Item["part"]) {
   return `${part.state.status === "streaming" ? "Preparing" : "Running"} ${noun}…`
 }
 
-/**
- * Low verbosity's activity summary, e.g. "3 commands, 1 edit, 2 thoughts, 4 reads".
- * The label counts only finished work; running items are reported through `active`.
- * Code-mode `execute` counts its finished nested calls rather than itself.
- * Instructions count distinct loaded files, matching the instruction subgroup.
- * Once a later row closes the group, its thoughts count as finished, as in Medium.
- */
+/** Low verbosity summary; counts only finished work, running items go through `active`. */
 export function activitySummary(items: readonly Item[], instructions: number, closed = false) {
   const counts = { command: 0, edit: 0, thought: 0, read: 0, tool: 0, instruction: instructions }
   items.forEach((item) => {

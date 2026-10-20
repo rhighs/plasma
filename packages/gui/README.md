@@ -35,7 +35,7 @@ Recorded test, build and probe results are not interactive desktop validation. N
 
 Use `/models` to browse models and `/connect` (or **Connect provider** in the picker) to connect providers with an API key or sign-in, including custom model endpoints. See [provider setup](docs/providers.md).
 
-The app has its own identity (`dev.supercode.gui`), settings, and session database; it does not migrate another application's data. The native executable is `supercode-gui` (`supercode-gui.exe` on Windows). Legacy SSH host auto-installation is unavailable; local Supercode service discovery is the supported starting point.
+The app has its own identity (`dev.supercode.gui`), settings, and session database; it does not migrate another application's data. The native executable is `supercode-gui` (`supercode-gui.exe` on Windows). Legacy SSH host auto-installation is unavailable; the app starts the local Supercode background service when none is running. `supercode service install` keeps it running across logins and reboots (macOS).
 
 ## Install the prerequisites
 

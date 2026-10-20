@@ -9,17 +9,7 @@ import { SimulationNetwork } from "./network"
 import { SimulationOpenAI } from "./openai"
 import { SimulatedProvider } from "./simulated-provider"
 
-/**
- * Layer replacements applied when the server is built in simulation mode.
- *
- * The server merges these into the app node build when simulation is enabled
- * is enabled, via a dynamic import so this module is never loaded eagerly.
- *
- * - Network: all outbound HTTP resolves against the simulated route table;
- *   unknown destinations are denied. The driver-answered OpenAI endpoint is
- *   registered here as the first route.
- *
- */
+// Layer replacements for simulation mode; loaded by dynamic import so it is never loaded eagerly.
 
 export const simulationReplacements: (app: {
   readonly version: string

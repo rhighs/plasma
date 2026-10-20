@@ -187,7 +187,7 @@ export function ConnectProviderDialog({ directory, client, onClose, onConnected 
                   >
                     <span>{entry.name}</span>
                     <span className="text-[11px] text-content/50">
-                      {entry.connections.length ? "Connected · Add account" : "Connect"}
+                      {entry.connections.length ? "Add account" : "Connect"}
                     </span>
                   </button>
                 ))}

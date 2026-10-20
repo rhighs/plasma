@@ -96,9 +96,7 @@ export const Plugin = {
                       Effect.timeoutOption(Duration.seconds(ttl)),
                       Effect.map((res) => (Option.isSome(res) ? res.value : undefined)),
                     )
-              // Deliberate defect tunnel (see Permission.assert): a dismissal must dodge
-              // leaf `mapError` blankets so it never becomes model-facing tool output; it
-              // resurfaces as a typed failure at SessionModelRequest.executeTool.
+              // Dying (not failing) keeps a dismissal out of leaf mapError blankets, so it never becomes model-facing output (see Permission.assert).
               if (state?.status === "cancelled") return yield* Effect.die(new CancelledError())
               const output = {
                 answers: input.questions.map((_, index): Question.Answer => {

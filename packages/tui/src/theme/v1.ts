@@ -227,7 +227,6 @@ function getSyntaxRules(theme: Theme) {
         italic: true,
       },
     },
-    // Markdown specific styles
     {
       scope: ["markup.heading"],
       style: {
@@ -351,7 +350,6 @@ function getSyntaxRules(theme: Theme) {
         foreground: theme.text,
       },
     },
-    // Additional common highlight groups
     {
       scope: ["string.special", "string.special.url"],
       style: {

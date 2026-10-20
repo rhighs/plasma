@@ -9,11 +9,7 @@ import type { SessionSchema } from "./schema.js"
 const Goal = Schema.Struct({ text: Schema.String, acceptance: Schema.Array(Schema.String).pipe(optional) })
 type Goal = typeof Goal.Type
 
-/**
- * The Session's active goal as an instruction source. Pausing, completing, or clearing the goal removes it, and
- * resuming adds it back, so the model hears about each change at the next step boundary. Subagents work on their
- * own task and do not see the goal their parent's metadata passes down.
- */
+/** The Session's active goal as an instruction source; subagents ignore their parent's goal. */
 export const instructions = (session: SessionSchema.Info): Instructions.List => {
   if (session.parentID) return Instructions.empty
   const goal = fromMetadata(session.metadata)

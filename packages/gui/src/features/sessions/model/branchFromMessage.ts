@@ -3,9 +3,9 @@ import type { Block, Session } from "./session"
 export function branchBlockedReason(session: Session, block: Block, canFork: boolean): string | undefined {
   if (!canFork) return "This provider cannot branch a conversation from an earlier message."
   if (session.busy) return "Wait for the current turn to finish before branching."
-  if (!session.providerSessionId) return "Send a message first; the branch is created from the server session."
+  if (!session.providerSessionId) return "Send a message before branching."
   if (block.attachments?.length) return "Messages with attachments cannot be edited into a branch yet."
-  if (!block.providerTurnId) return "This message has no server record, so it cannot be branched."
+  if (!block.providerTurnId) return "This message cannot be branched."
   return undefined
 }
 

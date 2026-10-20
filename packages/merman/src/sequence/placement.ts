@@ -20,7 +20,7 @@ export interface SequenceHorizontalBounds {
   rightX: number
 }
 
-export interface SequenceParticipantPlacement {
+interface SequenceParticipantPlacement {
   participant: SequenceParticipant
   centerX: number
   headerLeftX: number
@@ -35,13 +35,13 @@ export interface SequenceGroupPlacement {
   rightX: number
 }
 
-export interface SequenceWallPlacement {
+interface SequenceWallPlacement {
   bounds: SequenceHorizontalBounds
   startY: number
   endY: number
 }
 
-export interface SequenceActivationPlacement {
+interface SequenceActivationPlacement {
   participant: string
   centerX: number
   startY: number
@@ -84,7 +84,7 @@ export type SequenceStepPlacement =
       bottomY: number
     }
 
-export interface SequencePlacementPlan {
+interface SequencePlacementPlan {
   width: number
   height: number
   rows: {

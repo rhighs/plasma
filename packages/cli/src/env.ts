@@ -9,10 +9,7 @@ const privateVariables = new Set([
   "SUPERCODE_FAST_BOOT",
 ])
 
-// Every environment variable the CLI reads, in one place. Consumers yield
-// these instead of touching process.env so the full surface stays visible,
-// typed, and redacted where secret.
-
+// Every environment variable the CLI reads. Consumers yield these instead of touching process.env.
 // The supercode server password: sent by clients connecting to an explicit
 // --server, and adopted by a manually run or standalone server.
 export const password = Config.redacted("SUPERCODE_PASSWORD").pipe(Config.withDefault(undefined))

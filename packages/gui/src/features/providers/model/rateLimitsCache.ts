@@ -103,7 +103,7 @@ export function loadRateLimits(
   return run
 }
 
-/** Also used when an account is removed and by tests that need a clean cache. */
+/** Clears one account's snapshot, or every snapshot when called without arguments. */
 export function clearCachedRateLimits(provider?: RateLimitProvider, accountId?: string): void {
   if (provider && accountId) {
     const key = keyFor(provider, accountId)

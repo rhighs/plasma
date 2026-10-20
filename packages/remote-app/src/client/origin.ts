@@ -4,8 +4,7 @@ const invalidOrigin = "EXPO_PUBLIC_CONTROL_URL must be a credential-free HTTPS o
 const loopbackOrigin = "EXPO_PUBLIC_CONTROL_URL must not use an IPv4 or IPv6 loopback origin"
 
 /**
- * The native app can hold a SecureStore bearer token, so its control plane must
- * be one canonical HTTPS origin that a phone can actually reach.
+ * The native app holds a SecureStore bearer token, so its control plane must be a single HTTPS origin a phone can reach.
  */
 export function nativeControlPlaneOrigin(value: string) {
   let url: URL

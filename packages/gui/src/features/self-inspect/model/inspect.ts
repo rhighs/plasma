@@ -1,6 +1,6 @@
 export const INSPECT_EVENT = "supercode:self-inspect"
 
-export type SourceMap = { status: "mapped"; file: string; line?: number } | { status: "unmapped" }
+type SourceMap = { status: "mapped"; file: string; line?: number } | { status: "unmapped" }
 
 export type Target = {
   key: string

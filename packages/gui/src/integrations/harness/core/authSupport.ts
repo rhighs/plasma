@@ -1,10 +1,6 @@
 import type { Block, HarnessId } from "../../../features/sessions/model/session"
 
-/**
- * Account-level login commands that can run without an interactive provider
- * picker. OpenCode authenticates individual upstream providers, so a single
- * generic browser button would be misleading for it.
- */
+/** Account-level logins that run without a provider picker. */
 const LOGIN_ARGS: Partial<Record<HarnessId, readonly string[]>> = {
   claude: ["auth", "login"],
   codex: ["login"],

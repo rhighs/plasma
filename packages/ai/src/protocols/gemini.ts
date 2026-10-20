@@ -56,9 +56,6 @@ const omitsFunctionCallIds = (modelID: string) => {
 export type OptionsInput = ProviderOptions & typeof Options.Encoded
 export type ProviderOptionsInput = OptionsInput
 
-// =============================================================================
-// Request Body Schema
-// =============================================================================
 // Gemini is known to send explicit `null` for optional streaming fields
 // (usage counts, flags, whole subtrees), so every response-side optional uses
 // `optionalNull` instead of bare `Schema.optional`. The same part/content
@@ -172,9 +169,6 @@ const GeminiSafetySetting = Schema.Struct({
   >(),
 })
 
-// =============================================================================
-// Provider Options
-// =============================================================================
 // Malformed fields are dropped rather than failing the request; a `thinkingConfig`
 // object that omits `includeThoughts` asks for thoughts.
 const GeminiThinkingConfigInput = Schema.Struct({
@@ -265,9 +259,6 @@ interface ParserState {
   readonly seenCallIds?: ReadonlySet<string>
 }
 
-// =============================================================================
-// Request Lowering
-// =============================================================================
 // Tool schemas go in `parametersJsonSchema`, which accepts standard JSON Schema.
 const lowerTool = (tool: ToolDefinition) => ({
   name: tool.name,
@@ -490,9 +481,6 @@ const fromRequest = Effect.fn("Gemini.fromRequest")(function* (request: LLMReque
   }
 })
 
-// =============================================================================
-// Stream Parsing
-// =============================================================================
 // Gemini reports `promptTokenCount` (inclusive total) with a
 // `cachedContentTokenCount` subset. `candidatesTokenCount` is *exclusive*
 // of `thoughtsTokenCount` — visible-only, not a total — so we sum the two
@@ -658,7 +646,7 @@ const step = (state: ParserState, event: GeminiEvent) => {
     // each block kind must retain the signature attached to its own parts.
     if (signature !== undefined && "thought" in part && part.thought) reasoningSignature = signature
     else if (signature !== undefined && "text" in part) textSignature = signature
-    // Image-capable Gemini models return generated images as inline data parts; surface them as first-class output.
+    // Image-capable Gemini models return generated images as inline data parts; emit them as output.
     if ("inlineData" in part) {
       lifecycle = Lifecycle.stepStart(lifecycle, events)
       events.push(
@@ -790,13 +778,7 @@ const step = (state: ParserState, event: GeminiEvent) => {
   ] as const)
 }
 
-// =============================================================================
-// Protocol And Gemini Route
-// =============================================================================
-/**
- * The Gemini protocol — request body construction, body schema, and the
- * streaming-event state machine shared by Google AI Studio and Vertex Gemini.
- */
+/** Gemini wire protocol, shared by AI Studio and Vertex. */
 export const protocol = Protocol.make({
   id: ADAPTER,
   body: {

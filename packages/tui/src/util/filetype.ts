@@ -1,6 +1,6 @@
 import path from "node:path"
 
-export const LANGUAGE_EXTENSIONS: Record<string, string> = {
+const LANGUAGE_EXTENSIONS: Record<string, string> = {
   ".abap": "abap",
   ".bat": "bat",
   ".bib": "bibtex",

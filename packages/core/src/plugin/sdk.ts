@@ -9,14 +9,8 @@ import type { Generation } from "../plugin.js"
 export const Updated = Bus.ephemeral({ type: "sdk.plugin.updated", schema: {} })
 
 /**
- * Holds the plugins an embedder (the `@supercode/sdk` host) contributes,
- * so the application loader can add them on every Location boot through its
- * ordinary generation path. Registration publishes an unlocated update so every booted Location
- * reloads its plugin generation from the shared store.
- *
- * Each host-global layer owns one private store. Location graphs reuse that
- * layer through Effect's memoization, so separate hosts remain isolated while
- * every Location in one host sees the same registrations.
+ * Plugins contributed by an embedder (`@supercode/sdk`), added on every Location boot.
+ * Registration publishes an unlocated update so booted Locations reload from the shared store.
  */
 export interface Interface {
   readonly register: (plugin: Plugin) => Effect.Effect<void>

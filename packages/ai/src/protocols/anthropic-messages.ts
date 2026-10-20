@@ -28,7 +28,7 @@ import {
 import { JsonObject, knownString, optionalArray, optionalNull, ProviderShared } from "./shared.js"
 import { classifyProviderFailure } from "../provider-error.js"
 import { effortUpdate, resolveEffortUpdates } from "../effort-updates.js"
-import * as Cache from "./utils/cache.js"
+import { type Breakpoints, newBreakpoints, ttlBucket } from "./utils/cache.js"
 import { Lifecycle } from "./utils/lifecycle.js"
 import { ToolStream } from "./utils/tool-stream.js"
 
@@ -52,7 +52,6 @@ const SSE_EVENTS = new Set([
 ])
 export const framing = Framing.sseEvents(SSE_EVENTS)
 
-export type ThinkingBlockBinding = typeof AnthropicThinkingBlockBinding.Type
 export type ThinkingInput = typeof Thinking.Encoded
 /** Caller-facing provider options; unknown keys are accepted and ignored. `Options.Type` is the wire-ready form. */
 export type OptionsInput = ProviderOptions & typeof Options.Encoded
@@ -75,9 +74,6 @@ export const ContextManagement = Schema.Struct({
 })
 export type ContextManagement = typeof ContextManagement.Type
 
-// =============================================================================
-// Request Body Schema
-// =============================================================================
 const AnthropicCacheControl = Schema.Struct({
   type: Schema.tag("ephemeral"),
   ttl: Schema.optional(Schema.Literals(["5m", "1h"])),
@@ -310,9 +306,6 @@ const AnthropicContainer = Schema.Union([
   }),
 ])
 
-// =============================================================================
-// Provider Options
-// =============================================================================
 // Callers spell the budget as `budgetTokens` or the wire `budget_tokens`; the
 // keys are disjoint per variant so the input type requires exactly one and the
 // transform can narrow on it. Decoding straight to the wire block keeps the
@@ -487,9 +480,6 @@ interface ParserState {
 
 const invalid = ProviderShared.invalidRequest
 
-// =============================================================================
-// Request Lowering
-// =============================================================================
 // Anthropic accepts at most 4 explicit cache_control breakpoints per request,
 // across `tools`, `system`, and `messages`. Beyond the cap the API returns a
 // 400 — so the lowering layer counts emitted markers and silently drops any
@@ -499,14 +489,14 @@ const ANTHROPIC_BREAKPOINT_CAP = 4
 const EPHEMERAL_5M = { type: "ephemeral" as const }
 const EPHEMERAL_1H = { type: "ephemeral" as const, ttl: "1h" as const }
 
-const cacheControl = (breakpoints: Cache.Breakpoints, cache: CacheHint | undefined) => {
+const cacheControl = (breakpoints: Breakpoints, cache: CacheHint | undefined) => {
   if (cache?.type !== "ephemeral" && cache?.type !== "persistent") return undefined
   if (breakpoints.remaining <= 0) {
     breakpoints.dropped += 1
     return undefined
   }
   breakpoints.remaining -= 1
-  return Cache.ttlBucket(cache.ttlSeconds) === "1h" ? EPHEMERAL_1H : EPHEMERAL_5M
+  return ttlBucket(cache.ttlSeconds) === "1h" ? EPHEMERAL_1H : EPHEMERAL_5M
 }
 
 const providerMetadata = (key: string, metadata: Record<string, unknown>): ProviderMetadata => ({ [key]: metadata })
@@ -523,7 +513,7 @@ const redactedDataFromMetadata = (metadata: ProviderMetadata | undefined, key: s
   return typeof provider.redactedData === "string" ? provider.redactedData : undefined
 }
 
-const lowerTool = (breakpoints: Cache.Breakpoints, tool: ToolDefinition): AnthropicTool => ({
+const lowerTool = (breakpoints: Breakpoints, tool: ToolDefinition): AnthropicTool => ({
   name: tool.name,
   description: tool.description,
   input_schema: tool.inputSchema,
@@ -653,10 +643,7 @@ const citationsFromMetadata = (metadata: MediaPart["metadata"]): AnthropicDocume
 
 const isHttpUrl = (value: string) => /^https?:\/\//i.test(value.trim())
 
-const lowerMedia = Effect.fn("AnthropicMessages.lowerMedia")(function* (
-  part: MediaPart,
-  breakpoints?: Cache.Breakpoints,
-) {
+const lowerMedia = Effect.fn("AnthropicMessages.lowerMedia")(function* (part: MediaPart, breakpoints?: Breakpoints) {
   const mime = part.media.mediaType.toLowerCase()
   const cacheControlValue = breakpoints ? cacheControl(breakpoints, part.cache) : undefined
   const fileId = fileIdFromMetadata(part.metadata)
@@ -848,7 +835,7 @@ const splitsLocalToolResults = (messages: LLMRequest["messages"], index: number)
 
 const lowerNativeSystemUpdate = Effect.fn("AnthropicMessages.lowerNativeSystemUpdate")(function* (
   message: LLMRequest["messages"][number],
-  breakpoints: Cache.Breakpoints,
+  breakpoints: Breakpoints,
 ) {
   const content = yield* ProviderShared.systemUpdateText("Anthropic Messages", message)
   return {
@@ -863,7 +850,7 @@ const lowerNativeSystemUpdate = Effect.fn("AnthropicMessages.lowerNativeSystemUp
 
 const lowerMessages = Effect.fn("AnthropicMessages.lowerMessages")(function* (
   request: LLMRequest,
-  breakpoints: Cache.Breakpoints,
+  breakpoints: Breakpoints,
 ) {
   const messages: AnthropicMessage[] = []
   const providerMetadataKey = request.model.route.providerMetadataKey ?? String(request.model.provider)
@@ -1045,7 +1032,7 @@ const fromRequest = Effect.fn("AnthropicMessages.fromRequest")(function* (reques
   // Allocate the 4-breakpoint budget in invalidation order: tools → system →
   // messages. Tools live highest in the cache hierarchy, so when callers
   // over-mark we keep their tool hints and shed the message-tail ones first.
-  const breakpoints = Cache.newBreakpoints(ANTHROPIC_BREAKPOINT_CAP)
+  const breakpoints = newBreakpoints(ANTHROPIC_BREAKPOINT_CAP)
   const flattened = ProviderShared.flattenToolRequest(updates.request)
   const tools = flattened.tools.length === 0 ? undefined : flattened.tools.map((tool) => lowerTool(breakpoints, tool))
   // Anthropic rejects tool_choice when tools are absent; "none" is only meaningful with tools present.
@@ -1103,9 +1090,6 @@ const fromRequest = Effect.fn("AnthropicMessages.fromRequest")(function* (reques
   }
 })
 
-// =============================================================================
-// Stream Parsing
-// =============================================================================
 const mapFinishReason = (reason: string | null | undefined): FinishReason => {
   if (reason === "end_turn" || reason === "stop_sequence" || reason === "pause_turn") return "stop"
   if (reason === "max_tokens" || reason === "model_context_window_exceeded") return "length"
@@ -1152,7 +1136,7 @@ const mapUsage = (usage: AnthropicUsage | undefined, providerMetadataKey: string
 }
 
 // Anthropic emits usage on `message_start` and again on `message_delta` — the
-// final delta carries the authoritative totals. Right-biased merge: each
+// final delta carries the complete totals. Right-biased merge: each
 // field prefers `right` when defined, falls back to `left`. `inputTokens` is
 // recomputed from the merged breakdown so the inclusive total stays
 // consistent with `nonCached + cacheRead + cacheWrite`.
@@ -1580,14 +1564,7 @@ const step = (state: ParserState, event: AnthropicEvent) => {
   return Effect.succeed<StepResult>([state, NO_EVENTS])
 }
 
-// =============================================================================
-// Protocol And Anthropic Route
-// =============================================================================
-/**
- * The Anthropic Messages protocol — request body construction, body schema,
- * and the streaming-event state machine shared by Anthropic-compatible and
- * Vertex-hosted Messages routes.
- */
+/** Anthropic Messages wire protocol, shared by Anthropic-compatible and Vertex-hosted routes. */
 export const protocol = Protocol.make({
   id: ADAPTER,
   body: {

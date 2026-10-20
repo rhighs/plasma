@@ -29,11 +29,8 @@ export interface Interface {
   /** Registers newly recorded work. Repeated wakeups may coalesce. */
   readonly wake: (sessionID: SessionSchema.ID) => Effect.Effect<void>
   /**
-   * Interrupt active work owned by this process. Idle interruption is a no-op. Resolves once
-   * the interruption is accepted; cleanup settles asynchronously in the execution fiber.
-   * Returns whether an active execution was interrupted. Compose with `awaitIdle` when
-   * settlement matters. `awaitSettlement` waits only for the interrupted execution,
-   * rather than fresh work admitted during its cleanup.
+   * Interrupts active work owned by this process; idle is a no-op. Cleanup settles asynchronously.
+   * `awaitSettlement` waits only for the interrupted execution, not work admitted during its cleanup.
    */
   readonly interrupt: (
     sessionID: SessionSchema.ID,

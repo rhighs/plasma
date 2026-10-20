@@ -5,7 +5,7 @@ export type WorktreeTransport = Pick<
   "projects" | "worktrees" | "changes" | "sessionCount" | "removeWorktree"
 >
 
-export type WorktreeReason = "dirty" | "unknown" | "sessions"
+type WorktreeReason = "dirty" | "unknown" | "sessions"
 
 export type WorktreeRow = {
   directory: string
@@ -14,7 +14,7 @@ export type WorktreeRow = {
   reasons: WorktreeReason[]
 }
 
-export type CleanupResult = { kind: "removed" } | { kind: "confirm"; row: WorktreeRow }
+type CleanupResult = { kind: "removed" } | { kind: "confirm"; row: WorktreeRow }
 
 export function confirmPhrase(directory: string) {
   return directory.split(/[\\/]/).filter(Boolean).at(-1) ?? directory
@@ -27,7 +27,7 @@ export async function inspectWorktrees(t: WorktreeTransport, directory: string) 
   return { projectID: project.id, rows: await Promise.all(dirs.map((d) => inspectOne(t, d))) }
 }
 
-export async function inspectOne(t: WorktreeTransport, directory: string): Promise<WorktreeRow> {
+async function inspectOne(t: WorktreeTransport, directory: string): Promise<WorktreeRow> {
   const [changes, sessions] = await Promise.all([
     t.changes(directory).catch(() => null),
     t.sessionCount(directory).catch(() => null),
