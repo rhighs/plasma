@@ -17,10 +17,6 @@ const route = MediaProtocol.identity({
 export const DEFAULT_BASE_URL = "https://api.elevenlabs.io"
 export const PATH = "/v1/speech-to-text"
 
-// ---------------------------------------------------------------------------
-// 1. Public model input
-// ---------------------------------------------------------------------------
-
 export type ElevenLabsTranscriptionOptions = {
   readonly tag_audio_events?: boolean
   readonly timestamps_granularity?: OpenString<"none" | "word" | "character">
@@ -38,10 +34,6 @@ export type ElevenLabsTranscriptionOptions = {
 } & Record<string, unknown>
 
 export type Request = TranscriptionRequestFor<ElevenLabsTranscriptionOptions>
-
-// ---------------------------------------------------------------------------
-// 2. Response schema
-// ---------------------------------------------------------------------------
 
 /** `type` is `word`, `spacing` (the whitespace between words), or `audio_event` (`(laughter)`). */
 const Token = Schema.Struct({
@@ -61,10 +53,6 @@ const Transcript = Schema.Struct({
   transcription_id: optionalNull(Schema.String),
   audio_duration_secs: optionalNull(Schema.Number),
 })
-
-// ---------------------------------------------------------------------------
-// 5. Request body construction
-// ---------------------------------------------------------------------------
 
 /** Speaker turns are the only segments ElevenLabs can produce, and `num_speakers` only applies to diarization. */
 const diarizes = (request: Request) =>
@@ -131,10 +119,6 @@ const fromRequest = Effect.fn("ElevenLabsTranscription.fromRequest")(function* (
   return MediaProtocol.multipart(form)
 })
 
-// ---------------------------------------------------------------------------
-// 6. Response decoding
-// ---------------------------------------------------------------------------
-
 const decodeTranscript = route.decodeJson(Transcript)
 
 type TimedWord = Token & { readonly start: number; readonly end: number }
@@ -188,10 +172,6 @@ const decodeResponse = Effect.fn("ElevenLabsTranscription.decodeResponse")(funct
     providerMetadata: transcriptionID === undefined ? undefined : { elevenlabs: { transcriptionId: transcriptionID } },
   })
 })
-
-// ---------------------------------------------------------------------------
-// 7. Protocol and route
-// ---------------------------------------------------------------------------
 
 export const protocol = MediaProtocol.inline<Request, TranscriptionResponse>(route, {
   unsupported: ["prompt"],

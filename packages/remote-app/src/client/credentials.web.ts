@@ -2,16 +2,7 @@ import { Schema } from "effect"
 import { RemoteAccount } from "@supercode/schema/remote-account"
 
 /**
- * Where the browser keeps its credential.
- *
- * In memory, and only in memory: the control plane does not yet set an
- * httpOnly cookie on sign-in, so there is nothing for the browser to carry and
- * nothing safe to persist. A refresh therefore costs one sign-in — which is the
- * honest behaviour for a credential the server is not yet issuing, rather than
- * writing a bearer token somewhere a script can read it.
- *
- * When the control plane sets and clears the cookie, this becomes the credential
- * of record and nothing in the page holds a token at all.
+ * In memory only: the control plane sets no httpOnly cookie yet, so a refresh costs one sign-in instead of persisting a bearer token scripts can read.
  */
 export type Mode = "bearer" | "cookie"
 export const mode: Mode = "bearer"

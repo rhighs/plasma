@@ -1,5 +1,5 @@
-/** The arc set for callers that pass explicit frames; the house spinner itself is the activity mark. */
+/** Arc frames for callers that pass explicit frames; the default mark is ACTIVITY_MARK. */
 export const SPINNER_FRAMES = ["◜", "◝", "◞", "◟"]
 
-/** Kept for callers that want the old dot set, e.g. the tab strip's `dots` option. */
+/** Braille dot frames, e.g. the tab strip's `dots` option. */
 export const BRAILLE_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]

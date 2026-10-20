@@ -221,7 +221,7 @@ export function WorktreePicker({
                   </span>
                   <span className="block truncate text-[10px] text-content/40">
                     {tree.isMain ? "Project folder" : prettyCwd(tree.path)}
-                    {tree.missing ? " · Missing" : ""}
+                    {tree.missing ? " (missing)" : ""}
                   </span>
                 </span>
                 {!worktreeRemoved && pathKey(tree.path) === pathKey(executionCwd) && <Check className="size-3.5" />}
@@ -229,7 +229,7 @@ export function WorktreePicker({
             ))}
             {data && !rows.length && <p className="p-2 text-[12px] text-content/45">No matching working copies</p>}
             {(error || loadError) && (
-              <p role="alert" className="px-2 py-2 text-[11px] text-red-400">
+              <p role="alert" className="px-2 py-2 text-[11px] text-danger">
                 {error || loadError}
               </p>
             )}

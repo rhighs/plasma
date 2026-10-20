@@ -3,7 +3,6 @@ import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { createAssistant } from "../../features/assistants/model/assistant"
-import { loadAssistantsEnabled } from "../../features/settings/model/settings"
 import { AssistantRailSection } from "./AssistantRailSection"
 
 let root: Root
@@ -27,45 +26,32 @@ afterEach(() => {
 })
 
 function render(props: Partial<Parameters<typeof AssistantRailSection>[0]> = {}) {
-  const onCreate = vi.fn()
   act(() =>
     root.render(
       createElement(AssistantRailSection, {
         states: new Map(),
         onOpen: () => {},
-        onCreate,
         onDelete: () => {},
         ...props,
       }),
     ),
   )
-  return onCreate
 }
 
-const intro = () => document.body.querySelector('[aria-label="Meet Assistants"]')
-const button = (label: string) =>
-  [...document.body.querySelectorAll("button")].find((entry) => entry.textContent === label)!
-
-it("shows the intro card in place of the list while there is no assistant", () => {
-  const onCreate = render()
-  expect(intro()).not.toBeNull()
-  expect(container.querySelector('[aria-label="New assistant"]')).toBeNull()
-
-  act(() => button("Create assistant").click())
-  expect(onCreate).toHaveBeenCalledOnce()
-})
-
-it("turns assistants off from the intro's switch", () => {
+it("shows a neutral empty state without creating a local assistant", () => {
   render()
-  act(() => container.querySelector<HTMLElement>('[role="switch"]')!.click())
-  expect(loadAssistantsEnabled()).toBe(false)
+  expect(container.textContent).toContain("No assistants here yet. Open a project to start a session.")
+  expect(container.querySelector('[aria-label="Meet Assistants"]')).toBeNull()
+  expect(container.querySelector('[aria-label="New assistant"]')).toBeNull()
+  expect(container.querySelector("button")).toBeNull()
 })
 
-it("lists assistants once there are some, with the plus in the header", () => {
+it("keeps existing local assistants accessible and labeled, without a creation button", () => {
   createAssistant()
   render()
-  expect(intro()).toBeNull()
-  expect(container.querySelectorAll('[aria-label="New assistant"]')).toHaveLength(1)
+  expect(container.textContent).toContain("Local assistants")
+  expect(container.querySelectorAll('[aria-label="New assistant"]')).toHaveLength(0)
+  expect(container.querySelector('[aria-label="Assistant options"]')).toBeNull()
 })
 
 it("counts an assistant's unread replies, except the one open", () => {

@@ -36,7 +36,7 @@ export namespace MediaModel {
     readonly http?: HttpOptions
   }
 
-  /** A protocol plus its canonical start path; `ModelInput.baseURL` overrides `baseURL` per deployment. */
+  /** A protocol plus its start path; `ModelInput.baseURL` overrides `baseURL` per deployment. */
   export interface RouteInput<Request extends MediaRoute.MediaRequest, Protocol> {
     readonly protocol: Protocol
     readonly path: Endpoint.EndpointPart<MediaProtocol.Body, Request>

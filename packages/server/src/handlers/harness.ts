@@ -1,5 +1,3 @@
-import { Config } from "@supercode/core/config"
-import { HarnessConfig } from "@supercode/core/harness/config"
 import { HarnessController } from "@supercode/core/harness/controller"
 import { HarnessProcess } from "@supercode/core/harness/process"
 import { HarnessRuntime } from "@supercode/core/harness/runtime"
@@ -31,18 +29,8 @@ export const HarnessHandler = HttpApiBuilder.group(Api, "server.harness", (handl
       .handle(
         "harness.config",
         Effect.fn(function* () {
-          const config = yield* Config.Service
-          const settings = HarnessConfig.resolve(yield* config.entries())
-          return {
-            data: {
-              enabled: settings.enabled,
-              ...(settings.default === undefined ? {} : { default: settings.default }),
-              providers: {
-                codex: { enabled: settings.providers.codex.enabled },
-                claude: { enabled: settings.providers.claude.enabled },
-              },
-            },
-          }
+          const runtime = yield* HarnessRuntime.Service
+          return { data: yield* runtime.config() }
         }),
       )
       .handle(

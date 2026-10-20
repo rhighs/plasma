@@ -1,4 +1,4 @@
-import type { HarnessInteractionState, HarnessLifecycle, SupercodeClient } from "@supercode/client"
+import type { HarnessInteractionState, HarnessLifecycle, HarnessTranscript, SupercodeClient } from "@supercode/client"
 import { createMemo, createResource, createSignal, For, onCleanup, Show } from "solid-js"
 import { useClient } from "../../context/client"
 import { useTheme } from "../../context/theme"
@@ -15,9 +15,69 @@ export function submitHarnessText(input: {
   readonly sessionID: string
   readonly lifecycle: HarnessLifecycle
   readonly text: string
+  readonly id?: string
+  readonly action?: "run" | "steer"
 }) {
-  if (input.lifecycle === "running") return input.api.steer({ sessionID: input.sessionID, text: input.text })
-  return input.api.run({ sessionID: input.sessionID, text: input.text })
+  const action = input.action ?? (input.lifecycle === "running" ? "steer" : "run")
+  if (action === "run") return input.api.run({ sessionID: input.sessionID, id: input.id, text: input.text })
+  return input.api.steer({ sessionID: input.sessionID, id: input.id, text: input.text }).then((result) => {
+    if (result.accepted) return result
+    throw new Error("The harness run changed before the steer was delivered. Refresh and try again.")
+  })
+}
+
+export type HarnessSubmission = {
+  readonly action: "run" | "steer"
+  readonly id: string
+  readonly text: string
+}
+
+export function prepareHarnessSubmission(input: {
+  readonly pending?: HarnessSubmission
+  readonly lifecycle: HarnessLifecycle
+  readonly activeRunID?: string
+  readonly text: string
+  readonly createRunID?: () => string
+}): HarnessSubmission {
+  if (input.pending?.text === input.text) return input.pending
+  if (input.lifecycle === "running") {
+    if (!input.activeRunID) throw new Error("The active harness run is unavailable. Refresh and try again.")
+    return { action: "steer", id: input.activeRunID, text: input.text }
+  }
+  return {
+    action: "run",
+    id: input.createRunID?.() ?? `hrun_${crypto.randomUUID().replaceAll("-", "")}`,
+    text: input.text,
+  }
+}
+
+/**
+ * One reconciliation reads a complete durable projection. Queue at most one
+ * trailing read while streamed events arrive so they cannot fan out into
+ * parallel full-transcript requests.
+ */
+export function createHarnessRefreshQueue(refresh: () => Promise<unknown>) {
+  let pending = false
+  let running: Promise<void> | undefined
+
+  const run = () => {
+    pending = true
+    if (running) return running
+    running = (async () => {
+      try {
+        while (pending) {
+          pending = false
+          await refresh()
+        }
+      } finally {
+        running = undefined
+        if (pending) void run().catch(() => undefined)
+      }
+    })()
+    return running
+  }
+
+  return run
 }
 
 /**
@@ -35,6 +95,8 @@ export function HarnessSurface(props: { sessionID: string }) {
     (sessionID) => reconcileHarness(client.api.harness, sessionID),
   )
   const [mutating, setMutating] = createSignal(false)
+  const [pendingSubmission, setPendingSubmission] = createSignal<HarnessSubmission>()
+  const refresh = createHarnessRefreshQueue(() => Promise.resolve(refetch()))
   onCleanup(
     client.event.listen((message) => {
       const event = message.details
@@ -44,10 +106,10 @@ export function HarnessSurface(props: { sessionID: string }) {
         event.data.sessionID !== props.sessionID
       )
         return
-      void refetch()
+      void refresh().catch(() => undefined)
     }),
   )
-  onCleanup(client.event.on("server.connected", () => void refetch()))
+  onCleanup(client.event.on("server.connected", () => void refresh().catch(() => undefined)))
   const snapshot = createMemo(() => {
     const value = detail()
     if (!value) return
@@ -69,7 +131,7 @@ export function HarnessSurface(props: { sessionID: string }) {
     setMutating(true)
     try {
       await action()
-      await refetch()
+      await refresh()
       return true
     } catch (error) {
       toast.show({ title: "Harness action failed", message: errorMessage(error), variant: "error" })
@@ -88,18 +150,38 @@ export function HarnessSurface(props: { sessionID: string }) {
           if (!text.trim()) return
           const current = detail()
           if (!current) return
+          let submission: HarnessSubmission
+          try {
+            submission = prepareHarnessSubmission({
+              pending: pendingSubmission(),
+              lifecycle: current.snapshot.lifecycle,
+              activeRunID: current.snapshot.run?.id,
+              text,
+            })
+          } catch (error) {
+            toast.show({ title: "Harness action failed", message: errorMessage(error), variant: "error" })
+            return
+          }
+          setPendingSubmission(submission)
           void mutate(() =>
             submitHarnessText({
               api: client.api.harness,
               sessionID: props.sessionID,
               lifecycle: current.snapshot.lifecycle,
-              text,
+              id: submission.id,
+              action: submission.action,
+              text: submission.text,
             }),
           ).then((accepted) => {
-            if (accepted) dialog.clear()
+            if (!accepted) return
+            setPendingSubmission()
+            dialog.clear()
           })
         }}
-        onCancel={() => dialog.clear()}
+        onCancel={() => {
+          setPendingSubmission()
+          dialog.clear()
+        }}
       />
     ))
   const openQuestion = (interaction: HarnessInteractionState) =>
@@ -172,6 +254,9 @@ export function HarnessSurface(props: { sessionID: string }) {
                 />
               )}
             </For>
+            <Show when={value().snapshot.transcript.length > 0}>
+              <HarnessTranscript entries={value().snapshot.transcript} />
+            </Show>
             <Show when={value().snapshot.work.some((item) => item.status === "running")}>
               <text fg={theme.text.muted}>
                 {`${value().snapshot.work.filter((item) => item.status === "running").length} provider worker${
@@ -182,6 +267,26 @@ export function HarnessSurface(props: { sessionID: string }) {
           </>
         )}
       </Show>
+    </box>
+  )
+}
+
+function HarnessTranscript(props: { entries: readonly HarnessTranscript[] }) {
+  const theme = useTheme()
+
+  return (
+    <box flexDirection="column" marginBottom={1}>
+      <text fg={theme.text.muted}>Harness transcript</text>
+      <For each={props.entries}>
+        {(entry) => (
+          <box flexDirection="column">
+            <text fg={theme.text.muted}>{entry.kind}</text>
+            <text wrapMode="word" fg={theme.text.base}>
+              {entry.text}
+            </text>
+          </box>
+        )}
+      </For>
     </box>
   )
 }

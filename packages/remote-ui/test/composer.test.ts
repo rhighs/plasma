@@ -134,9 +134,9 @@ describe("how a queued row reads", () => {
 
   test("a failed row names the reason instead of disappearing", () => {
     expect(queuedLabel(item({ status: "failed", reason: "the session was interrupted" }))).toBe(
-      "Not sent · the session was interrupted",
+      "Not sent: the session was interrupted",
     )
-    expect(queuedLabel(item({ status: "failed" }))).toBe("Not sent · the machine did not accept it")
+    expect(queuedLabel(item({ status: "failed" }))).toBe("Not sent: the machine did not accept it")
   })
 
   test("a paused queue says why it is paused", () => {

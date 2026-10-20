@@ -63,9 +63,15 @@ vi.mock("../../../shared/ui/Popover", () => ({
     ),
 }))
 
-import { ModelControlPills, ModelPicker } from "./ModelPicker"
+import { ModelControlPills, ModelPicker, modelSourceLabel } from "./ModelPicker"
 import { LOCAL_MODEL_SOURCE, ModelSourceContext } from "./modelSource"
-import { resetHarnessModelOverlays, saveRecentModelChoice, setHarnessModels } from "../model/models"
+import {
+  resetHarnessModelOverlays,
+  resolveModel,
+  saveRecentModelChoice,
+  setHarnessModels,
+  setSupercodeCatalogError,
+} from "../model/models"
 
 let container: HTMLDivElement
 let root: Root
@@ -148,6 +154,76 @@ describe("model picker", () => {
     expect(refresh).toHaveBeenCalledWith(["claude"], "/project/worktree")
   })
 
+  it("shows the server default rather than the first model and keeps a failed catalog visibly failed", () => {
+    setHarnessModels(
+      "supercode",
+      [
+        {
+          id: "supercode:custom/alpha",
+          harness: "supercode",
+          name: "Alpha",
+          provider: { id: "custom", name: "Custom" },
+        },
+        {
+          id: "supercode:custom/omega",
+          harness: "supercode",
+          name: "Omega",
+          provider: { id: "custom", name: "Custom" },
+        },
+      ],
+      "supercode:custom/omega",
+    )
+    act(() =>
+      root.render(
+        createElement(ModelPicker, {
+          harness: "supercode",
+          model: "supercode:default",
+          values: {},
+          hideSettings: true,
+          onChange: vi.fn(),
+          onSettingsChange: vi.fn(),
+        }),
+      ),
+    )
+    const trigger = container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!
+    expect(trigger.textContent).toBe("Omega")
+    act(() => trigger.click())
+    expect(container.textContent).toContain("Models from the server")
+    act(() => setSupercodeCatalogError("Catalog refresh failed"))
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe("Catalog refresh failed")
+    expect(trigger.textContent).toBe("Omega")
+  })
+
+  it("does not present a fabricated model when the server has no configured models", () => {
+    setHarnessModels("supercode", [])
+    act(() =>
+      root.render(
+        createElement(ModelPicker, {
+          harness: "supercode",
+          model: "supercode:default",
+          values: {},
+          hideSettings: true,
+          onChange: vi.fn(),
+          onSettingsChange: vi.fn(),
+        }),
+      ),
+    )
+    expect(container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')?.textContent).toContain(
+      "unavailable",
+    )
+    act(() => container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')?.click())
+    expect(container.querySelectorAll('[role="option"]')).toHaveLength(0)
+  })
+
+  it("keeps a removed Supercode model visibly unavailable rather than silently choosing another provider", () => {
+    setHarnessModels("supercode", [
+      { id: "supercode:custom/chat", harness: "supercode", name: "Chat", provider: { id: "custom", name: "Custom" } },
+    ])
+    expect(resolveModel("supercode", "supercode:other/deleted")).toMatchObject({
+      id: "supercode:other/deleted",
+      name: "Unavailable: other/deleted",
+    })
+  })
   it("shows the model name and effort in the combined picker", () => {
     setHarnessModels("claude", [
       {
@@ -230,7 +306,7 @@ describe("model picker", () => {
     const claudeTab = container.querySelector<HTMLButtonElement>('[role="tab"][aria-label="Claude Code"]')!
     expect(claudeTab.className).toContain("rounded-md")
     expect(claudeTab.className).not.toContain("transition")
-    hover(claudeTab)
+    act(() => claudeTab.click())
     expect(claudeTab.getAttribute("aria-selected")).toBe("true")
     expect([...container.querySelectorAll('[role="option"]')].some((option) => option.textContent === "Sonnet 5")).toBe(
       true,
@@ -321,7 +397,7 @@ describe("model picker", () => {
     )
 
     const trigger = container.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!
-    expect(trigger.getAttribute("aria-label")).toBe("Supercode, OpenCode Go, GPT-5.6 Luna")
+    expect(trigger.getAttribute("aria-label")).toBe("OpenCode Go, GPT-5.6 Luna")
     act(() => trigger.click())
     const modelRow = [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) =>
       button.textContent?.startsWith("Model"),
@@ -1089,7 +1165,7 @@ describe("model picker", () => {
     hover(modelRow)
 
     const codexTab = container.querySelector<HTMLButtonElement>('[role="tab"][aria-label="Codex"]')!
-    hover(codexTab)
+    act(() => codexTab.click())
     expect(codexTab.getAttribute("aria-selected")).toBe("true")
 
     act(() => trigger.click())
@@ -1174,5 +1250,15 @@ describe("model picker", () => {
     })
     expect(container.querySelector('[role="menu"][aria-label="Recently used models"]')).not.toBeNull()
     expect(container.querySelector('[role="menu"][aria-label="Model and settings"]')).toBeNull()
+  })
+})
+
+describe("modelSourceLabel", () => {
+  it("names a server-catalog model by its configured provider only", () => {
+    expect(modelSourceLabel({ harness: "supercode", provider: { id: "varco", name: "Varco" } })).toBe("Varco")
+  })
+
+  it("keeps the harness prefix for other harnesses", () => {
+    expect(modelSourceLabel({ harness: "codex", provider: { id: "x", name: "X" } })).toBe("Codex · X")
   })
 })

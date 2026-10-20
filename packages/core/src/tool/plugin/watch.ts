@@ -31,6 +31,13 @@ export const Input = Schema.Struct({
   maxRuntimeMs: Schema.optionalKey(NonNegativeInt).annotate({
     description: "start: stop the watcher after this long. Defaults to 4 hours; 0 disables.",
   }),
+  maxInjections: Schema.optionalKey(NonNegativeInt).annotate({
+    description: "start: stop the watcher after this many queued items. Defaults to 100; 0 disables.",
+  }),
+  workflow: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "start: name of a workflow to start with each queued batch as its input. Off by default; skipped while the session already runs a workflow.",
+  }),
   id: Schema.optionalKey(Schema.String).annotate({
     description: "status/stop: a watcher id from list.",
   }),
@@ -45,15 +52,15 @@ const Output = Schema.Struct({
 export const description = [
   "Watches a long-running command and queues its matching output into this session.",
   "A watcher never steers or interrupts. Matching lines are normalised and collapsed into one item per 10s window with per-signature counts, then queued to land at the next turn boundary. A lines-per-minute budget suppresses bursts; the raw output stays in the spool file named on each item.",
-  "start: runs the command and watches it. pattern filters lines (default any line). workdir defaults to the session directory. idleTimeoutMs pauses injection after the session sits inactive that long (default 30m); maxRuntimeMs stops the watcher (default 4h).",
+  "start: runs the command and watches it. pattern filters lines (default any line). workdir defaults to the session directory. idleTimeoutMs pauses injection after the session sits inactive that long (default 30m); maxRuntimeMs stops the watcher (default 4h); maxInjections stops it after that many queued items (default 100). workflow also starts the named workflow with each batch as input.",
   "list: this session's watchers with state, injections, and the last matching line. status: one watcher in detail. stop: stops a watcher and kills its command.",
-  "Watchers are process-local and stop on explicit stop, session end, an unrecovered command crash, or max runtime.",
+  "Watchers are process-local and stop on explicit stop, session end, an unrecovered command crash, max runtime, or the injection budget.",
 ].join("\n")
 
 const line = (info: Watch.Info) =>
   [
     `${info.id} [${info.state}]${info.reason ? ` ${info.reason}` : ""}`,
-    `injections=${info.injections} matched=${info.matched}${info.suppressed > 0 ? ` suppressed=${info.suppressed}` : ""}`,
+    `injections=${info.injections} matched=${info.matched}${info.suppressed > 0 ? ` suppressed=${info.suppressed}` : ""}${info.workflow ? ` workflow=${info.workflow} runs=${info.workflowRuns}` : ""}`,
     info.command,
     ...(info.lastLine ? [`last: ${info.lastLine}`] : []),
     ...(info.spool ? [`spool: ${info.spool}`] : []),
@@ -62,7 +69,7 @@ const line = (info: Watch.Info) =>
 export const Plugin = {
   id: "supercode.tool.watch",
   effect: Effect.fn("WatchTool.Plugin")(function* (ctx: Context) {
-    const _sessions = yield* Session.Service
+    const sessions = yield* Session.Service
     const watch = yield* Watch.Service
     const permission = yield* Permission.Service
     const access = yield* FileAccess.Service
@@ -110,6 +117,19 @@ export const Plugin = {
                     source: { type: "tool", messageID: context.messageID, id: context.id },
                   })
                   .pipe(Effect.mapError((error) => new ToolFailure({ message: "Watcher start denied", error })))
+                if (input.workflow !== undefined) {
+                  if ((yield* sessions.get(context.sessionID)).parentID)
+                    return yield* new ToolFailure({ message: "Only a top-level session can start a workflow." })
+                  yield* permission
+                    .assert({
+                      action: "workflow",
+                      resources: [input.workflow],
+                      sessionID: context.sessionID,
+                      agent: context.agent,
+                      source: { type: "tool", messageID: context.messageID, id: context.id },
+                    })
+                    .pipe(Effect.mapError((error) => new ToolFailure({ message: "Workflow start denied", error })))
+                }
                 const cwd = input.workdir
                   ? (yield* access.resolve({ path: input.workdir, kind: "directory" })).absolute
                   : undefined
@@ -120,6 +140,8 @@ export const Plugin = {
                   ...(input.pattern === undefined ? {} : { pattern: input.pattern }),
                   ...(input.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: input.idleTimeoutMs }),
                   ...(input.maxRuntimeMs === undefined ? {} : { maxRuntimeMs: input.maxRuntimeMs }),
+                  ...(input.maxInjections === undefined ? {} : { maxInjections: input.maxInjections }),
+                  ...(input.workflow === undefined ? {} : { workflow: input.workflow }),
                 })
                 return {
                   output: { count: 1, id: info.id, state: info.state },

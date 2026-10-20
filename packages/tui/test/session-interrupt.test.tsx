@@ -25,7 +25,14 @@ const otherChild = session("ses_other_child", "Other child", other.id)
 /** The roster line mentioning `text`; cursor assertions stay valid as the roster columns change. */
 const rosterLine = (frame: string, text: string) => frame.split("\n").find((line) => line.includes(text)) ?? ""
 
-async function renderSession(sessionID: string, running: string[], blocked?: "form", width = 100, families = false) {
+async function renderSession(
+  sessionID: string,
+  running: string[],
+  blocked?: "form",
+  width = 100,
+  families = false,
+  queued: boolean | "control" = false,
+) {
   const state = await tmpdir()
   if (families) {
     await mkdir(path.join(state.path, "test", "tui"), { recursive: true })
@@ -57,7 +64,22 @@ async function renderSession(sessionID: string, running: string[], blocked?: "fo
         messages.push(found.id)
         return json({ data: [], cursor: {} })
       }
-      if (id[2] === "/inbox") return json({ data: [] })
+      if (id[2] === "/inbox")
+        return json({
+          data:
+            queued && found.id === sessionID
+              ? [
+                  {
+                    id: "msg_queued",
+                    sessionID: found.id,
+                    time: { created: 2 },
+                    type: queued === "control" ? "compaction" : "user",
+                    payload: queued === "control" ? {} : { text: "Queued follow-up" },
+                    delivery: "queue",
+                  },
+                ]
+              : [],
+        })
       if (id[2] === "/form")
         return json({
           data:
@@ -131,10 +153,10 @@ test("explicit focus navigates the running child without consuming prompt letter
   setup.mockInput.pressKey("x", { ctrl: true })
   setup.mockInput.pressKey("o")
   setup.mockInput.pressEnter()
-  await setup.waitForFrame((frame) => frame.includes("Child session · esc parent"))
+  await setup.waitForFrame((frame) => frame.includes("Child session: esc to parent"))
   setup.mockInput.pressEscape()
   // The parent prompt returns: the child footer hint goes and the caret is back.
-  await setup.waitForFrame((frame) => !frame.includes("Child session · esc parent") && /^(?:\s*│)?\s*› /m.test(frame))
+  await setup.waitForFrame((frame) => !frame.includes("Child session: esc to parent") && /^(?:\s*│)?\s*› /m.test(frame))
   setup.mockInput.pressKey("c", { ctrl: true })
   await setup.waitForFrame((frame) => !frame.includes("draft"))
   expect(view.interrupts).toEqual([])
@@ -224,7 +246,7 @@ test("Ctrl+C interrupts a running session even while slash completion is visible
 test("Ctrl+C in a running subagent view interrupts that subagent; Escape still navigates back", async () => {
   await using view = await renderSession(child.id, [child.id])
   const setup = view.setup
-  await setup.waitForFrame((frame) => frame.includes("Child session · esc parent · ctrl+c interrupt"), {
+  await setup.waitForFrame((frame) => frame.includes("Child session: esc to parent, ctrl+c to interrupt"), {
     maxPasses: 100,
   })
   await setup.waitFor(() => view.messages.includes(child.id), { maxPasses: 100 })
@@ -273,6 +295,53 @@ test("Ctrl+C interrupts a running session while its form replaces the composer",
   await using view = await renderSession(parent.id, [parent.id], "form")
   const setup = view.setup
   await setup.waitForFrame((frame) => frame.includes("which color?"))
+  setup.mockInput.pressKey("c", { ctrl: true })
+  await setup.waitFor(() => view.interrupts.length === 1)
+  expect(view.interrupts).toEqual([{ sessionID: parent.id, resume: "false" }])
+}, 15_000)
+
+test("Ctrl+C through a form requests continuation when a prompt is queued", async () => {
+  await using view = await renderSession(parent.id, [parent.id], "form", 100, false, true)
+  const setup = view.setup
+  await setup.waitForFrame((frame) => frame.includes("which color?"))
+  setup.mockInput.pressKey("c", { ctrl: true })
+  await setup.waitFor(() => view.interrupts.length === 1)
+  expect(view.interrupts).toEqual([{ sessionID: parent.id, resume: "true" }])
+}, 15_000)
+
+test("Ctrl+C through a form never requests continuation for a queued control item", async () => {
+  await using view = await renderSession(parent.id, [parent.id], "form", 100, false, "control")
+  const setup = view.setup
+  await setup.waitForFrame((frame) => frame.includes("which color?"))
+  setup.mockInput.pressKey("c", { ctrl: true })
+  await setup.waitFor(() => view.interrupts.length === 1)
+  expect(view.interrupts).toEqual([{ sessionID: parent.id, resume: "false" }])
+}, 15_000)
+
+test("Ctrl+C through a dialog requests continuation when a prompt is queued and a repeat stays idempotent", async () => {
+  await using view = await renderSession(parent.id, [parent.id], undefined, 100, false, true)
+  const setup = view.setup
+  await setup.waitForFrame((frame) => frame.includes("ctrl+c interrupt"))
+  setup.mockInput.pressKey("x", { ctrl: true })
+  setup.mockInput.pressKey("l")
+  await setup.waitForFrame((frame) => frame.includes("sessions") && frame.includes("ctrl+d delete"))
+  setup.mockInput.pressKey("c", { ctrl: true })
+  await setup.waitFor(() => view.interrupts.length === 1)
+  expect(view.interrupts).toEqual([{ sessionID: parent.id, resume: "true" }])
+  setup.mockInput.pressKey("c", { ctrl: true })
+  await setup.renderOnce()
+  await Bun.sleep(50)
+  expect(view.interrupts.every((item) => item.resume === "true")).toBe(true)
+  expect(view.interrupts.length).toBeLessThanOrEqual(2)
+}, 15_000)
+
+test("Ctrl+C through a dialog does not continue for a queued control item", async () => {
+  await using view = await renderSession(parent.id, [parent.id], undefined, 100, false, "control")
+  const setup = view.setup
+  await setup.waitForFrame((frame) => frame.includes("ctrl+c interrupt"))
+  setup.mockInput.pressKey("x", { ctrl: true })
+  setup.mockInput.pressKey("l")
+  await setup.waitForFrame((frame) => frame.includes("sessions") && frame.includes("ctrl+d delete"))
   setup.mockInput.pressKey("c", { ctrl: true })
   await setup.waitFor(() => view.interrupts.length === 1)
   expect(view.interrupts).toEqual([{ sessionID: parent.id, resume: "false" }])

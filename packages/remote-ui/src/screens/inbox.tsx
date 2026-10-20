@@ -15,20 +15,8 @@ import { useTheme } from "../theme/index.js"
 import { SessionCard } from "./sessions.js"
 
 /**
- * The durable inbox: the phone's Activity tab, the browser's approvals surface,
- * and the destination of an approval notification.
- *
- * The reference's inbox is a list of work items with a priority section at the
- * top, a decision that stays on the row until it is answered, and a detail
- * pane beside it. A phone has no room for the pane, so a row opens the session
- * itself — which is where an approval card lives and stays, because the
- * reference never expires an approval and neither does this product.
- *
- * A notification opens this route filtered to one machine and one session, and
- * that case is the one that has to read correctly: the machine's name, the
- * session's title and its standing, and if the index no longer holds the
- * session, an explanation with a way through rather than a dead end. The URL is
- * the handoff primitive, so the route resolves it even when the index cannot.
+ * Approvals and finished work. A row opens its session, where an approval card stays until answered.
+ * A notification opens this route filtered to one machine and session, and the filter must read correctly even when the index no longer holds the session.
  */
 export interface InboxScreenProps {
   readonly machineID?: string
@@ -72,8 +60,7 @@ export function InboxScreen(props: InboxScreenProps) {
   const actionable = groups.needsAttention.length + groups.running.length
   const filteredSession =
     props.sessionID === undefined ? undefined : entries.find((entry) => entry.session.session_id === props.sessionID)
-  // An unfiltered inbox built from an index some machine has not updated says
-  // so once, rather than letting a stale list read as a quiet morning.
+  // A stale machine snapshot is said once, rather than reading as a quiet inbox.
   const stale = !filtered && machineList.some((candidate) => candidate.status !== "online")
 
   return (
@@ -91,8 +78,8 @@ export function InboxScreen(props: InboxScreenProps) {
           {stale ? (
             <View style={{ paddingHorizontal: theme.space.lg }}>
               <Note tone="info" title="This list is the last snapshot">
-                The inbox is built from what each machine published to the control plane. A machine that is away cannot
-                add to it, and its row above says when it was last seen — work does not disappear, it stops being news.
+                Built from what each machine last published. A machine that is away cannot add to it, and its row says
+                when it was last seen. Work does not disappear; it stops being news.
               </Note>
             </View>
           ) : null}
@@ -125,7 +112,7 @@ export function InboxScreen(props: InboxScreenProps) {
                 explanation={
                   filtered
                     ? undefined
-                    : "A failed session is a decision about what to do next. An approval joins this section — and stays until it is answered — when the machine publishes one."
+                    : "A failed session needs a decision. An approval joins this section when its machine publishes it, and stays until answered."
                 }
                 entries={groups.needsAttention}
                 attention
@@ -180,13 +167,7 @@ function InboxFilterHeader(props: InboxScreenProps) {
   )
 }
 
-/**
- * The filtered route resolved to nothing in the index. This is its own state:
- * the machine may be unknown to the account, revoked, or simply no longer
- * reporting, and the session may have been deleted — none of which is the same
- * as "nothing needs attention". The session URL still resolves, so the way
- * through is offered rather than withheld.
- */
+/** The filtered route matched nothing in the index. That is not the same as "nothing needs attention". */
 function FilteredMiss(props: {
   readonly machineID?: string
   readonly sessionID?: string
@@ -199,7 +180,7 @@ function FilteredMiss(props: {
   const title = props.machineKnown ? "This session is not in the index" : "This machine is not in your account"
   const body = props.machineKnown
     ? props.machineStatus === "offline"
-      ? "The machine is away, so the control plane is showing the last snapshot it published — and that snapshot does not list this session. A session that still exists will reappear when the machine reports again."
+      ? "The machine is away, so this is its last published snapshot, which does not list this session. A session that still exists will reappear when the machine reports again."
       : "The machine's last snapshot does not list this session. A session that was deleted, or one started after that snapshot, looks like this."
     : "The link names a machine this account does not hold a key for. It may have been unpaired, or the link may belong to another account."
   return (
@@ -225,7 +206,7 @@ function FilteredMiss(props: {
   )
 }
 
-/** One section of the inbox. Needs-attention rows carry the dashed durable card. */
+/** One inbox section. Needs-attention rows get the approval card style. */
 function InboxSection(props: {
   readonly title: string
   readonly explanation?: string

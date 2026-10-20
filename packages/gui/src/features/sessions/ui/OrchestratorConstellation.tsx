@@ -1,7 +1,7 @@
 import { useMemo, useRef, type CSSProperties } from "react"
 import { useCelebrationBox, useTurnCelebration } from "./turnCelebration"
 
-// The hub must make it beyond the bubble's top edge before cleanup.
+// The hub must clear the bubble's top edge before cleanup.
 const CELEBRATE_MS = 3100
 const FIRST_EDGE_MS = 280
 const EDGE_GAP_MS = 80
@@ -26,11 +26,7 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
 }
 
-/**
- * A lead at the bottom center fans work out to a few agents across the
- * bubble, and a couple of them hand off again. Everything stays inside the
- * bubble so its clipping never cuts a node in half.
- */
+/** Everything stays inside the bubble so its clipping never cuts a node in half. */
 export function makeConstellation(width: number, height: number, random: () => number = Math.random): Constellation {
   const maxX = Math.max(INSET, width - INSET)
   const maxY = Math.max(INSET, height - INSET)
@@ -68,12 +64,7 @@ export function makeConstellation(width: number, height: number, random: () => n
   return { hub, nodes: [...agents, ...children] }
 }
 
-/**
- * A one-shot burst inside a freshly sent Orchestrator turn: the lead lights
- * up at the base of the bubble, edges race out to a constellation of agents
- * that pop in and hand off again, then the whole network rises beyond the
- * bubble's top edge.
- */
+/** One-shot burst in a freshly sent Orchestrator turn; the network rises past the bubble's top edge. */
 export function OrchestratorConstellation({ blockId, startedAt }: { blockId: string; startedAt?: number }) {
   const ref = useRef<HTMLSpanElement>(null)
   const active = useTurnCelebration(blockId, startedAt, CELEBRATE_MS)

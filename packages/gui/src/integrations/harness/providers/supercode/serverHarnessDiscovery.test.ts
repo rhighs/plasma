@@ -5,6 +5,7 @@ import { serverHarnessPresentationRequestID } from "./serverHarnessInteraction"
 import {
   createServerHarnessRefreshLoop,
   createServerHarnessSynchronizer,
+  preserveLiveServerHarnessSessions,
   reconcileServerHarnessSessions,
   SERVER_HARNESS_REFRESH_MS,
 } from "./serverHarnessDiscovery"
@@ -223,6 +224,23 @@ describe("server harness discovery", () => {
     expect(second.changed).toBe(false)
     expect(second.sessions[0]).toBe(first.sessions[0])
     expect(second.sessions[0]?.blocks).toHaveLength(first.sessions[0]?.blocks.length ?? 0)
+  })
+
+  it("keeps follower state that arrives while discovery reads an older snapshot", () => {
+    const initial = reconcileServerHarnessSessions([], discovery(discovered())).sessions[0]!
+    const live = {
+      ...initial,
+      blocks: [...initial.blocks, { id: "live_output", role: "assistant" as const, text: "Newer output." }],
+      busy: false,
+      turnReady: false,
+    }
+    const stale = reconcileServerHarnessSessions([live], discovery(discovered()))
+    const result = preserveLiveServerHarnessSessions([live], stale, new Set(["harness_1"]))
+
+    expect(result.sessions).toEqual([live])
+    expect(result.sessions[0]).toBe(live)
+    expect(result.bound[0]).toBe(live)
+    expect(result.changed).toBe(false)
   })
 
   it("prunes a server binding missing from an authoritative discovery without touching legacy or unbound drafts", () => {

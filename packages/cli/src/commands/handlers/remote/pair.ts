@@ -5,13 +5,7 @@ import { Commands } from "../../commands"
 import { Runtime } from "../../../framework/runtime"
 import { errorMessage } from "../../../util/error"
 
-/**
- * `supercode remote pair` runs the machine half of the pairing ceremony: it
- * mints this machine's key, shows the code a human approves from an app, and
- * stores the enrollment. It is deliberately explicit and interactive — pairing
- * grants an account remote access to this machine, so it never happens as a
- * side effect of starting something else.
- */
+/** Machine half of `supercode remote pair`. Explicit and interactive: pairing grants remote access, so it never runs as a side effect. */
 const handler = Effect.fn("cli.remote.pair")(function* (
   input: Runtime.Input<typeof Commands.commands.remote.commands.pair>,
 ) {

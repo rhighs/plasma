@@ -119,7 +119,7 @@ it("shows this window's Assistant with its status beneath the name", async () =>
   expect(container.querySelector('[aria-label="Message Captain"]')).not.toBeNull()
 })
 
-it("lists every Assistant beside the chat and switches or adds from there", async () => {
+it("lists every existing Assistant beside the chat and switches without offering local creation", async () => {
   await render()
   const rail = container.querySelector("[data-floating-assistant-rail]")!
   const current = rail.querySelector('[aria-current="true"]')
@@ -129,8 +129,8 @@ it("lists every Assistant beside the chat and switches or adds from there", asyn
     from: "first",
     to: "second",
   })
-  await act(async () => rail.querySelector<HTMLButtonElement>('[aria-label="New assistant"]')!.click())
-  expect(native.invoke).toHaveBeenCalledWith("assistant_chat_action", {
+  expect(rail.querySelector('[aria-label="New assistant"]')).toBeNull()
+  expect(native.invoke).not.toHaveBeenCalledWith("assistant_chat_action", {
     assistantId: "first",
     action: { kind: "create" },
   })

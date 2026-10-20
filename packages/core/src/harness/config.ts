@@ -3,6 +3,7 @@ export * as HarnessConfig from "./config.js"
 import { Config } from "@supercode/schema/config"
 import { ConfigHarness } from "@supercode/schema/config/harness"
 import { Harness } from "@supercode/schema/harness"
+import { FSUtil } from "@supercode/util/fs-util"
 import { Option, Schema } from "effect"
 import path from "node:path"
 
@@ -17,6 +18,11 @@ export interface Settings {
   readonly enabled: boolean
   readonly default?: Harness.Provider
   readonly providers: Readonly<Record<Harness.Provider, ProviderSettings>>
+}
+
+/** Identifies the operator-owned config directory allowed to select launch-local values. */
+export interface ResolveOptions {
+  readonly serverConfigDirectory: string
 }
 
 /** Immutable server-only record of the complete provider configuration admitted to a launch. */
@@ -48,20 +54,30 @@ const settingsRevisions = new WeakMap<Settings, Harness.ConfigurationRevision>()
 
 /**
  * Folds priority-ordered config documents from lowest to highest precedence.
- * A global disable remains a hard gate even when an individual provider opts in.
+ * Project documents may choose enabled providers and a default, but never the
+ * process executable or profile that the server owns.
  */
-export function resolve(entries: readonly Config.Entry[]): Settings {
+export function resolve(entries: readonly Config.Entry[], options: ResolveOptions): Settings {
   const configs = entries.flatMap((entry) =>
-    entry.type === "document" && entry.info.harness ? [entry.info.harness] : [],
+    entry.type === "document" && entry.info.harness
+      ? [
+          {
+            info: entry.info.harness,
+            serverOwned: entry.path !== undefined && FSUtil.contains(options.serverConfigDirectory, entry.path),
+          },
+        ]
+      : [],
   )
-  const enabled = value(configs, (config) => config.enabled) ?? false
-  const defaultProvider = value(configs, (config) => config.default)
+  const serverConfigs = configs.filter((config) => config.serverOwned).map((config) => config.info)
+  const resolvedConfigs = configs.map((config) => config.info)
+  const enabled = value(resolvedConfigs, (config) => config.enabled) ?? false
+  const defaultProvider = value(resolvedConfigs, (config) => config.default)
   const settings = {
     enabled,
     ...(defaultProvider === undefined ? {} : { default: defaultProvider }),
     providers: {
-      codex: provider(configs, "codex", enabled),
-      claude: provider(configs, "claude", enabled),
+      codex: provider(serverConfigs, resolvedConfigs, "codex", enabled),
+      claude: provider(serverConfigs, resolvedConfigs, "claude", enabled),
     },
   }
   settingsRevisions.set(settings, entryRevision(entries))
@@ -172,6 +188,18 @@ export function redact(info: ConfigHarness.Info | undefined): PublicInfo | undef
   }
 }
 
+/** Reduces effective settings to the public configuration contract. */
+export function publicSettings(settings: Settings): PublicInfo {
+  return {
+    enabled: settings.enabled,
+    ...(settings.default === undefined ? {} : { default: settings.default }),
+    providers: {
+      codex: { enabled: settings.providers.codex.enabled },
+      claude: { enabled: settings.providers.claude.enabled },
+    },
+  }
+}
+
 /** Produces a client-safe config entry without mutating server-local config state. */
 export function redactEntry(entry: Config.Entry): Config.Entry {
   if (entry.type !== "document" || entry.info.harness === undefined) return entry
@@ -216,13 +244,14 @@ export function redactGlobal(input: Readonly<Record<string, Schema.Json>>): Read
 }
 
 function provider(
+  serverConfigs: readonly ConfigHarness.Info[],
   configs: readonly ConfigHarness.Info[],
   id: Harness.Provider,
   globallyEnabled: boolean,
 ): ProviderSettings {
   const enabled = globallyEnabled && (value(configs, (config) => config.providers?.[id]?.enabled) ?? true)
-  const executable = value(configs, (config) => config.providers?.[id]?.executable)
-  const profile = value(configs, (config) => config.providers?.[id]?.profile)
+  const executable = value(serverConfigs, (config) => config.providers?.[id]?.executable)
+  const profile = value(serverConfigs, (config) => config.providers?.[id]?.profile)
   return {
     enabled,
     ...(executable === undefined ? {} : { executable }),

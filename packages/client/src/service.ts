@@ -1,14 +1,10 @@
 /** Connection details for a local Supercode service. */
 export type Endpoint = {
-  /** Base URL of the service. */
   readonly url: string
   /** Authentication required by the service, when configured. */
   readonly auth?: {
-    /** HTTP authentication scheme. */
     readonly type: "basic"
-    /** Basic authentication username. */
     readonly username: string
-    /** Basic authentication password. */
     readonly password: string
   }
 }
@@ -44,13 +40,9 @@ export type StopOptions = {
 
 /** Contents of the local service registration file. */
 export type Info = {
-  /** Unique service instance identifier. */
   readonly id?: string
-  /** Supercode version served by the process. */
   readonly version?: string
-  /** Base URL advertised by the service. */
   readonly url: string
-  /** Operating system process identifier. */
   readonly pid: number
   /** Private service password, when authentication is enabled. */
   readonly password?: string

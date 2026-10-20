@@ -21,13 +21,8 @@ let pendingUpdate: Update | null = null
 
 const RELEASES_URL = "https://github.com/superaligned-to/supercode/releases?q=gui-v&expanded=true"
 
-/**
- * Linux `.deb` and `.rpm` installs belong to apt/dnf. The release feed only
- * publishes an AppImage target, so the plugin reports no matching platform
- * for them; surface that as "update through your package manager" instead of
- * a raw error, and never self-install.
- */
-export type PackageManagedInstall = "deb" | "rpm"
+/** Linux .deb and .rpm installs update through apt/dnf, never self-install. */
+type PackageManagedInstall = "deb" | "rpm"
 
 export async function packageManagedInstall(): Promise<PackageManagedInstall | null> {
   let type: string | null
@@ -43,8 +38,8 @@ export async function packageManagedInstall(): Promise<PackageManagedInstall | n
 
 export function packageManagerHint(kind: PackageManagedInstall): string {
   return kind === "deb"
-    ? `Download one .deb from ${RELEASES_URL} and run: sudo apt install ./Supercode_X.Y.Z_amd64.deb\nReplace the file name with the one you downloaded.`
-    : `Download one .rpm from ${RELEASES_URL} and run: sudo dnf install ./Supercode-X.Y.Z-1.x86_64.rpm\nReplace the file name with the one you downloaded.`
+    ? `Download the .deb from ${RELEASES_URL}, then run: sudo apt install ./Supercode_X.Y.Z_amd64.deb`
+    : `Download the .rpm from ${RELEASES_URL}, then run: sudo dnf install ./Supercode-X.Y.Z-1.x86_64.rpm`
 }
 
 function isTargetMissingError(error: unknown): boolean {

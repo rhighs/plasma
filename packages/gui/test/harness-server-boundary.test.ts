@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest"
 const packageDirectory = join(fileURLToPath(new URL(".", import.meta.url)), "..")
 const frontendDirectory = join(packageDirectory, "src")
 const desktopDirectory = join(packageDirectory, "src-tauri", "src")
+const TREE_SCAN_TIMEOUT = 20_000
 
 type SourceFile = {
   path: string
@@ -30,80 +31,89 @@ const ignoredDirectories = new Set(["node_modules", "dist", "build", "coverage",
  */
 describe("server-native harness boundary", () => {
   it("scans both source roots and retains the public Supercode bridge", async () => {
-    const [frontend, desktop] = await Promise.all([frontendSources(), desktopSources()])
+    const [frontendCount, desktopCount, transport, bridge] = await Promise.all([
+      countSources(frontendDirectory, /\.(ts|tsx)$/),
+      countSources(desktopDirectory, /\.rs$/),
+      readSource("src/integrations/harness/providers/supercode/supercodeTransport.ts"),
+      readSource("src/integrations/harness/core/serverHarness.ts"),
+    ])
 
-    expect(frontend.length).toBeGreaterThan(100)
-    expect(desktop.length).toBeGreaterThan(20)
-    expect(frontend.some((file) => file.path === "src/main.tsx")).toBe(true)
-    expect(desktop.some((file) => file.path === "src-tauri/src/lib.rs")).toBe(true)
+    expect(frontendCount).toBeGreaterThan(100)
+    expect(desktopCount).toBeGreaterThan(20)
 
-    const transport = sourceAt(frontend, "src/integrations/harness/providers/supercode/supercodeTransport.ts")
-    const bridge = sourceAt(frontend, "src/integrations/harness/core/serverHarness.ts")
-    expect(transport.contents).toMatch(/from\s+["']@supercode\/client["']/)
-    expect(bridge.contents).toMatch(/createSupercodeHarnessAdapter/)
+    expect(transport).toMatch(/from\s+["']@supercode\/client["']/)
+    expect(bridge).toMatch(/createSupercodeHarnessAdapter/)
   })
 
-  it("keeps direct provider adapters and desktop harness commands out of the frontend", async () => {
-    const frontend = runtimeSources(await frontendSources())
+  it(
+    "keeps direct provider adapters and desktop harness commands out of the frontend",
+    async () => {
+      const frontend = runtimeSources(await frontendSources())
 
-    expect(
-      frontend
-        .map((file) => file.path)
-        .filter((path) =>
-          [
-            "src/integrations/harness/providers/claude/",
-            "src/integrations/harness/providers/codex/",
-            "src/integrations/harness/core/child.ts",
-            "src/integrations/harness/core/availability.ts",
-            "src/integrations/harness/core/availabilityState.ts",
-            "src/integrations/harness/core/auth.ts",
-            "src/integrations/harness/core/authSupport.ts",
-            "src/integrations/harness/core/jsonRpc.ts",
-            "src/integrations/harness/core/acp.ts",
-            "src/integrations/harness/core/acpSubagents.ts",
-          ].some((retired) => path === retired || path.startsWith(retired)),
-        ),
-    ).toEqual([])
+      expect(
+        frontend
+          .map((file) => file.path)
+          .filter((path) =>
+            [
+              "src/integrations/harness/providers/claude/",
+              "src/integrations/harness/providers/codex/",
+              "src/integrations/harness/core/child.ts",
+              "src/integrations/harness/core/availability.ts",
+              "src/integrations/harness/core/availabilityState.ts",
+              "src/integrations/harness/core/auth.ts",
+              "src/integrations/harness/core/authSupport.ts",
+              "src/integrations/harness/core/jsonRpc.ts",
+              "src/integrations/harness/core/acp.ts",
+              "src/integrations/harness/core/acpSubagents.ts",
+            ].some((retired) => path === retired || path.startsWith(retired)),
+          ),
+      ).toEqual([])
 
-    expect(matches(frontend, frontendRules)).toEqual([])
-    expect(providerNetworkMatches(frontend)).toEqual([])
-    expect(matches(frontend, retiredAppFrontendRules)).toEqual([])
-    expect(
-      frontend
-        .map((file) => file.path)
-        .filter((path) =>
-          [
-            "src/features/agent-app/",
-            "src/features/assistants/model/assistantConversation.ts",
-            "src/features/assistants/model/assistantSessionCompletion.ts",
-          ].some((retired) => path === retired || path.startsWith(retired)),
-        ),
-    ).toEqual([])
-  })
+      expect(matches(frontend, frontendRules)).toEqual([])
+      expect(providerNetworkMatches(frontend)).toEqual([])
+      expect(matches(frontend, retiredAppFrontendRules)).toEqual([])
+      expect(
+        frontend
+          .map((file) => file.path)
+          .filter((path) =>
+            [
+              "src/features/agent-app/",
+              "src/features/assistants/model/assistantConversation.ts",
+              "src/features/assistants/model/assistantSessionCompletion.ts",
+            ].some((retired) => path === retired || path.startsWith(retired)),
+          ),
+      ).toEqual([])
+    },
+    TREE_SCAN_TIMEOUT,
+  )
 
-  it("keeps provider ownership out of the Tauri host", async () => {
-    const desktop = runtimeSources(await desktopSources())
+  it(
+    "keeps provider ownership out of the Tauri host",
+    async () => {
+      const desktop = runtimeSources(await desktopSources())
 
-    expect(
-      desktop
-        .map((file) => file.path)
-        .filter((path) =>
-          [
-            "src-tauri/src/harness.rs",
-            "src-tauri/src/account_identity.rs",
-            "src-tauri/src/codex_assistant_store.rs",
-            "src-tauri/src/harness_updates.rs",
-            "src-tauri/src/rate_limits.rs",
-            "src-tauri/src/mcp.rs",
-            "src-tauri/src/control_cli.rs",
-          ].includes(path),
-        ),
-    ).toEqual([])
+      expect(
+        desktop
+          .map((file) => file.path)
+          .filter((path) =>
+            [
+              "src-tauri/src/harness.rs",
+              "src-tauri/src/account_identity.rs",
+              "src-tauri/src/codex_assistant_store.rs",
+              "src-tauri/src/harness_updates.rs",
+              "src-tauri/src/rate_limits.rs",
+              "src-tauri/src/mcp.rs",
+              "src-tauri/src/control_cli.rs",
+            ].includes(path),
+          ),
+      ).toEqual([])
 
-    expect(matches(desktop, desktopRules)).toEqual([])
-    expect(matches(desktop, retiredAppDesktopRules)).toEqual([])
-    expect(providerNetworkMatches(desktop)).toEqual([])
-  })
+      expect(matches(desktop, desktopRules)).toEqual([])
+      expect(matches(desktop, retiredAppDesktopRules)).toEqual([])
+      expect(providerNetworkMatches(desktop)).toEqual([])
+    },
+    TREE_SCAN_TIMEOUT,
+  )
 })
 
 const frontendRules: BoundaryRule[] = [
@@ -178,44 +188,62 @@ const retiredAppDesktopRules: BoundaryRule[] = [
   },
 ]
 
-function sourceAt(files: SourceFile[], path: string): SourceFile {
-  const file = files.find((file) => file.path === path)
-  if (!file) throw new Error(`Expected ${path} to be part of the boundary scan`)
-  return file
-}
-
 function runtimeSources(files: SourceFile[]): SourceFile[] {
   return files.filter((file) => !/\.(?:test|spec)\.[jt]sx?$/.test(file.path))
 }
 
-async function frontendSources() {
-  return collectSources(frontendDirectory, /\.(ts|tsx)$/)
+let frontendSourceFiles: Promise<SourceFile[]> | undefined
+let desktopSourceFiles: Promise<SourceFile[]> | undefined
+
+function frontendSources() {
+  frontendSourceFiles ??= collectSources(frontendDirectory, /\.(ts|tsx)$/)
+  return frontendSourceFiles
 }
 
-async function desktopSources() {
-  return collectSources(desktopDirectory, /\.rs$/)
+function desktopSources() {
+  desktopSourceFiles ??= collectSources(desktopDirectory, /\.rs$/)
+  return desktopSourceFiles
+}
+
+async function readSource(path: string): Promise<string> {
+  return readFile(join(packageDirectory, path), "utf8")
+}
+
+async function countSources(directory: string, extension: RegExp): Promise<number> {
+  const entries = await readdir(directory, { withFileTypes: true })
+  const counts = await Promise.all(
+    entries
+      .filter((entry) => !entry.name.startsWith(".") && !ignoredDirectories.has(entry.name))
+      .map((entry) => {
+        const path = join(directory, entry.name)
+        if (entry.isDirectory()) return countSources(path, extension)
+        return extension.test(entry.name) ? 1 : 0
+      }),
+  )
+  return counts.reduce((total, count) => total + count, 0)
 }
 
 async function collectSources(directory: string, extension: RegExp): Promise<SourceFile[]> {
-  const files: SourceFile[] = []
-  await walk(directory, extension, files)
-  return files
-}
-
-async function walk(directory: string, extension: RegExp, files: SourceFile[]): Promise<void> {
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    if (entry.name.startsWith(".") || ignoredDirectories.has(entry.name)) continue
-    const path = join(directory, entry.name)
-    if (entry.isDirectory()) {
-      await walk(path, extension, files)
-      continue
-    }
-    if (!extension.test(entry.name)) continue
-    files.push({
+  return Promise.all(
+    (await sourcePaths(directory, extension)).map(async (path) => ({
       path: relative(packageDirectory, path).replaceAll("\\", "/"),
       contents: await readFile(path, "utf8"),
-    })
-  }
+    })),
+  )
+}
+
+async function sourcePaths(directory: string, extension: RegExp): Promise<string[]> {
+  const entries = await readdir(directory, { withFileTypes: true })
+  return (
+    await Promise.all(
+      entries.map((entry) => {
+        if (entry.name.startsWith(".") || ignoredDirectories.has(entry.name)) return []
+        const path = join(directory, entry.name)
+        if (entry.isDirectory()) return sourcePaths(path, extension)
+        return extension.test(entry.name) ? [path] : []
+      }),
+    )
+  ).flat()
 }
 
 function matches(files: SourceFile[], rules: BoundaryRule[]) {

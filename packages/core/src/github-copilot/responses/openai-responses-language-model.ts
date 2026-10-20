@@ -272,7 +272,6 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
         },
       }),
 
-      // provider options:
       max_tool_calls: openaiOptions?.maxToolCalls,
       metadata: openaiOptions?.metadata,
       parallel_tool_calls: openaiOptions?.parallelToolCalls,
@@ -286,7 +285,6 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
       safety_identifier: openaiOptions?.safetyIdentifier,
       top_logprobs: topLogprobs,
 
-      // model-specific settings:
       ...(modelConfig.isReasoningModel &&
         (openaiOptions?.reasoningEffort != null || openaiOptions?.reasoningSummary != null) && {
           reasoning: {
@@ -341,18 +339,15 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
       }
     }
 
-    // Validate flex processing support
     if (openaiOptions?.serviceTier === "flex" && !modelConfig.supportsFlexProcessing) {
       warnings.push({
         type: "unsupported",
         feature: "serviceTier",
         details: "flex processing is only available for o3, o4-mini, and gpt-5 models",
       })
-      // Remove from args if not supported
       baseArgs.service_tier = undefined
     }
 
-    // Validate priority processing support
     if (openaiOptions?.serviceTier === "priority" && !modelConfig.supportsPriorityProcessing) {
       warnings.push({
         type: "unsupported",
@@ -360,7 +355,6 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
         details:
           "priority processing is only available for supported models (gpt-4, gpt-5, gpt-5-mini, o3, o4-mini) and requires Enterprise access. gpt-5-nano is not supported",
       })
-      // Remove from args if not supported
       baseArgs.service_tier = undefined
     }
 
@@ -495,7 +489,6 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
     // flag that checks if there have been client-side tool calls (not executed by openai)
     let hasFunctionCall = false
 
-    // map response content to content array
     for (const part of response.output) {
       switch (part.type) {
         case "reasoning": {
@@ -832,7 +825,6 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
               controller.enqueue({ type: "raw", rawValue: chunk.rawValue })
             }
 
-            // handle failed chunk parsing / validation:
             if (!chunk.success) {
               finishReason = {
                 unified: "error",
@@ -911,7 +903,6 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
                   providerExecuted: true,
                 })
               } else if (value.item.type === "message") {
-                // Start a stable text part for this assistant message
                 currentTextId = value.item.id
                 controller.enqueue({
                   type: "text-start",
@@ -1128,7 +1119,6 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
                   id: toolCall.toolCallId,
                 })
 
-                // immediately send the tool call after the input end:
                 controller.enqueue({
                   type: "tool-call",
                   toolCallId: toolCall.toolCallId,
@@ -1149,7 +1139,6 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
                 modelId: value.response.model,
               })
             } else if (isTextDeltaChunk(value)) {
-              // Ensure a text-start exists, and normalize deltas to a stable id
               if (!currentTextId) {
                 currentTextId = value.item_id
                 controller.enqueue({
@@ -1273,7 +1262,6 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
           },
 
           flush(controller) {
-            // Close any dangling text part
             if (currentTextId) {
               controller.enqueue({ type: "text-end", id: currentTextId })
               currentTextId = null
@@ -1692,7 +1680,6 @@ function getResponsesModelConfig(modelId: string): ResponsesModelConfig {
     }
   }
 
-  // o series reasoning models:
   if (
     modelId.startsWith("o") ||
     modelId.startsWith("gpt-5") ||
@@ -1714,7 +1701,6 @@ function getResponsesModelConfig(modelId: string): ResponsesModelConfig {
     }
   }
 
-  // gpt models:
   return {
     ...defaults,
     isReasoningModel: false,

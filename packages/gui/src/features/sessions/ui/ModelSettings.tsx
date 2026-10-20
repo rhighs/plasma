@@ -1,5 +1,5 @@
 import { AiIdea, ChevronDown, Gauge, Maximize2, Zap } from "../../../shared/ui/icons"
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react"
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { Popover } from "../../../shared/ui/Popover"
 import { getModelSnapshot, resolveModel, subscribeModels, type ModelSetting } from "../model/models"
 import type { HarnessId } from "../model/session"
@@ -138,7 +138,7 @@ function SelectSetting({
     dismiss(true)
   }
 
-  const onMenuKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+  const onMenuKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === "ArrowDown") {
       e.preventDefault()
       setActive((i) => Math.min(setting.options.length - 1, i + 1))

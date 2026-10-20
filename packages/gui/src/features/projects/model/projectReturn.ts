@@ -14,7 +14,7 @@ type ProjectReturnContext = {
 
 type PaneProject = Map<string, string>
 
-export type ProjectReturnDecision =
+type ProjectReturnDecision =
   | { action: "keep" }
   | { action: "activate"; tabId: string; paneId?: string }
   | { action: "reuse-blank"; sessionId: string }

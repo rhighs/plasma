@@ -11,10 +11,7 @@ export interface LinkProps {
   wrapMode?: "word" | "none"
 }
 
-/**
- * Link component that renders clickable hyperlinks.
- * Clicking anywhere on the link text opens the URL in the default browser.
- */
+/** Clicking anywhere on the link text opens the URL in the default browser. */
 export function Link(props: LinkProps) {
   const displayText = props.children ?? props.href
 

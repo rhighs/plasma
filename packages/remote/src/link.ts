@@ -41,14 +41,8 @@ export interface Handlers {
   /** The control plane cannot serve a client's cursor any more. */
   readonly onResync?: (frame: RemoteFrame.ResyncRequired) => Effect.Effect<void>
   /**
-   * Attaches the machine's producers for the life of a connection.
-   *
-   * It runs after hello, the snapshot and the outbox have gone out: a live
-   * frame must not overtake the index a client reads first, or the buffered
-   * activity that fills the gap it arrived across. The scope is the
-   * connection's, so an ended connection detaches whatever it attached. The
-   * effect is called inline, so it registers and returns rather than running
-   * for the connection's lifetime.
+   * Attaches producers for one connection. Runs after hello, the snapshot and the
+   * outbox, so live frames cannot overtake them. The scope ends with the connection.
    */
   readonly onEstablished?: (connection: Connection) => Effect.Effect<void, never, Scope.Scope>
 }

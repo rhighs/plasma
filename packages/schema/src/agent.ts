@@ -5,6 +5,7 @@ import { ephemeral, inventory } from "./event.js"
 import { optional } from "./schema.js"
 import { Model } from "./model.js"
 import { Permission } from "./permission.js"
+import { SessionID } from "./session-id.js"
 import { Provider } from "./provider.js"
 import { NonNegativeInt, PositiveInt, statics } from "./schema.js"
 
@@ -18,6 +19,15 @@ export type Name = typeof Name.Type
 
 export const Color = Schema.String.annotate({ identifier: "Agent.Color" })
 export type Color = typeof Color.Type
+
+export interface Provenance extends Schema.Schema.Type<typeof Provenance> {}
+export const Provenance = Schema.Struct({
+  sessionID: SessionID,
+  title: Schema.String.pipe(optional),
+  date: Schema.String,
+  agent: ID,
+  parent: Schema.Struct({ sessionID: SessionID, agent: ID.pipe(optional) }).pipe(optional),
+}).annotate({ identifier: "Agent.Provenance" })
 
 export interface Info extends Schema.Schema.Type<typeof Info> {}
 export const Info = Schema.Struct({
@@ -33,6 +43,7 @@ export const Info = Schema.Struct({
   steps: PositiveInt.pipe(optional),
   timeout: NonNegativeInt.pipe(optional),
   permissions: Permission.Ruleset,
+  provenance: Provenance.pipe(optional),
 })
   .annotate({ identifier: "Agent.Info" })
   .pipe(

@@ -28,12 +28,7 @@ import { pulseAt, useNow } from "../../component/progress/pulse"
 const carriesPending = (row: SessionGroup): row is SessionGroup & { pending: PartRef[] } =>
   row.kind === "activity" || row.kind === "tools"
 
-/**
- * One summary line for a tool run. A pure exploration run keeps the detailed
- * label ("Read a.ts, b.ts · Searched ..."); every other run counts by category,
- * e.g. "1 read, 2 edits, 1 command" or "3 delegations". Agent names belong to
- * the roster, not to the transcript.
- */
+/** One summary line for a tool run; pure exploration keeps file names, other runs count by category. */
 /** Friendly plural for a tool name: "3 commands" beats "3 shells" or "shell ×3". */
 const NOUNS: Record<string, [string, string]> = {
   shell: ["command", "commands"],
@@ -209,8 +204,7 @@ function GroupContent(props: GroupProps) {
       >
         <Show when={thoughts().length > 0}>
           <Show when={grouped()} fallback={children("normal")}>
-            {/* A finished thought keeps no row; reasoning stays reachable by
-                expanding thinking or by a search jump that opens the group. */}
+            {/* A finished thought keeps no row; reasoning stays reachable by expanding thinking or search. */}
             <Show when={!props.completed}>
               <InlineToolRow
                 icon=""

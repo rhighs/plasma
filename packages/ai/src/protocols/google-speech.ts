@@ -10,10 +10,6 @@ const route = MediaProtocol.identity({ id: "google-speech", name: "Google Speech
 export const DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 const DEFAULT_SAMPLE_RATE = 24000
 
-// ---------------------------------------------------------------------------
-// 1. Public model input
-// ---------------------------------------------------------------------------
-
 /** Style is directed in the text itself, and `speechConfig.multiSpeakerVoiceConfig` excludes `voice`. */
 export type GoogleSpeechOptions = {
   readonly temperature?: number
@@ -30,10 +26,6 @@ export type GoogleSpeechOptions = {
 
 export type Request = SpeechRequestFor<GoogleSpeechOptions>
 
-// ---------------------------------------------------------------------------
-// 3. Streaming event schema
-// ---------------------------------------------------------------------------
-
 const GenerateContentChunk = GeminiGenerateContent.chunk(
   Schema.Struct({
     text: Schema.optional(Schema.String),
@@ -43,17 +35,9 @@ const GenerateContentChunk = GeminiGenerateContent.chunk(
 
 const decodeChunk = route.decodeFrame(GenerateContentChunk)
 
-// ---------------------------------------------------------------------------
-// 4. Parser state
-// ---------------------------------------------------------------------------
-
 interface State extends SpeechStream.Audio, GeminiGenerateContent.Metadata {
   readonly mimeType?: string
 }
-
-// ---------------------------------------------------------------------------
-// 5. Request body construction
-// ---------------------------------------------------------------------------
 
 const fromRequest = Effect.fn("GoogleSpeech.fromRequest")(function* (request: MediaProtocol.Addressed<Request>) {
   // Not in `unsupported`: that list would also reject `timestamps: false`, which asks for nothing.
@@ -90,10 +74,6 @@ const fromRequest = Effect.fn("GoogleSpeech.fromRequest")(function* (request: Me
   )
 })
 
-// ---------------------------------------------------------------------------
-// 6. Stream parsing
-// ---------------------------------------------------------------------------
-
 const step = Effect.fn("GoogleSpeech.step")(function* (state: State, frame: string) {
   const chunk = yield* decodeChunk(frame)
   const blocked = GeminiGenerateContent.blocked(route.name, chunk, frame)
@@ -127,10 +107,6 @@ const finish = (state: State, context: MediaProtocol.ResponseContext<Request>) =
     detail: `finish reason: ${state.finishReason}`,
   })
 }
-
-// ---------------------------------------------------------------------------
-// 7. Protocol and route
-// ---------------------------------------------------------------------------
 
 export const protocol = MediaProtocol.stream<Request, SpeechEvent, string, State>(route, {
   unsupported: ["instructions", "speed"],

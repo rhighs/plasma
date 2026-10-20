@@ -7,6 +7,7 @@ import { AbsolutePath, optional } from "./schema.js"
 import { ConfigAgent } from "./config/agent.js"
 import { ConfigMedia } from "./config/media.js"
 import { ConfigCompaction } from "./config/compaction.js"
+import { ConfigCSP } from "./config/csp.js"
 import { ConfigCompat } from "./config/compat.js"
 import { ConfigCommand } from "./config/command.js"
 import { ConfigExperimental } from "./config/experimental.js"
@@ -89,6 +90,9 @@ export class Info extends Schema.Class<Info>("Config.Info")({
   }),
   mcp: ConfigMCP.Info.pipe(optional).annotate({
     description: "MCP server configuration",
+  }),
+  csp: ConfigCSP.Info.pipe(optional).annotate({
+    description: "Context Server Protocol provider configuration",
   }),
   compaction: ConfigCompaction.Info.pipe(optional).annotate({
     description: "Conversation compaction behavior",
@@ -182,6 +186,7 @@ export const Patch = Schema.Struct({
     ),
   ),
   mcp: Schema.optionalKey(Schema.Struct({ servers: entries(ConfigMCP.Server) })),
+  csp: Schema.optionalKey(Schema.Struct({ providers: entries(ConfigCSP.Provider) })),
   providers: entries(ConfigProvider.Info),
   agents: entries(Schema.Struct({ model: field(ConfigModel.Selection) })),
 }).annotate({

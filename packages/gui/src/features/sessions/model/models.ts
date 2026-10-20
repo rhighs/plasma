@@ -71,6 +71,7 @@ const EMPTY_MODELS: AgentModel[] = []
 
 let overlays: Partial<Record<HarnessId, AgentModel[]>> = {}
 let overlayDefaults: Partial<Record<HarnessId, string>> = {}
+let supercodeCatalogFailure: string | undefined
 let catalogVersion = 0
 const listeners = new Set<() => void>()
 
@@ -93,12 +94,25 @@ export function getModelSnapshot(): number {
   return catalogVersion
 }
 
-export function setHarnessModels(harness: HarnessId, models: AgentModel[]) {
+export function setHarnessModels(harness: HarnessId, models: AgentModel[], effectiveDefault?: string) {
+  if (harness === "supercode") supercodeCatalogFailure = undefined
   overlays = { ...overlays, [harness]: models }
   overlayDefaults = {
     ...overlayDefaults,
-    [harness]: pickDefaultId(harness, models),
+    [harness]:
+      effectiveDefault && models.some((model) => model.id === effectiveDefault)
+        ? effectiveDefault
+        : pickDefaultId(harness, models),
   }
+  emit()
+}
+
+export function supercodeCatalogError(): string | undefined {
+  return supercodeCatalogFailure
+}
+
+export function setSupercodeCatalogError(message: string) {
+  supercodeCatalogFailure = message
   emit()
 }
 
@@ -111,6 +125,7 @@ export function hasLiveCatalog(harness: HarnessId): boolean {
 export function resetHarnessModelOverlays() {
   overlays = {}
   overlayDefaults = {}
+  supercodeCatalogFailure = undefined
   emit()
 }
 
@@ -156,12 +171,39 @@ export function findModel(id: string): AgentModel | undefined {
   return indexById.get(id)
 }
 
+/** The bundled list never changes, so index it once for `lookupModel`. */
+const bundledById = new Map(MODELS.map((model) => [model.id, model]))
+
+/** Live catalog first, bundled list second. The bundled entry keeps the full native id that re-deriving from the key would lose. */
+function lookupModel(id: string): AgentModel | undefined {
+  return findModel(id) ?? bundledById.get(id)
+}
+
 export function resolveModel(harness: HarnessId, id?: string): AgentModel {
   const available = modelsFor(harness)
   const requested = id?.trim()
+  if (harness === "supercode" && available.length === 0)
+    return {
+      id: requested || "supercode:default",
+      harness,
+      name: "Server model unavailable",
+      nativeId: "",
+    }
   if (requested) {
-    const exact = findModel(requested)
+    if (harness === "supercode" && requested === "supercode:default") {
+      const effectiveDefault = overlayDefaults[harness]
+      const model = effectiveDefault ? lookupModel(effectiveDefault) : undefined
+      if (model) return model
+    }
+    const exact = lookupModel(requested)
     if (exact && exact.harness === harness) return exact
+    if (harness === "supercode" && requested !== "supercode:default")
+      return {
+        id: requested,
+        harness,
+        name: `Unavailable: ${requested.replace(/^supercode:/, "")}`,
+        nativeId: "",
+      }
     const slug = nativeIdFrom(requested)
     const byNative = available.find((model) => (model.nativeId ?? nativeIdFrom(model.id)) === slug)
     if (byNative) return byNative
@@ -178,7 +220,7 @@ export function resolveModel(harness: HarnessId, id?: string): AgentModel {
     }
   }
   const fallbackId = defaultModelId(harness)
-  return (fallbackId ? findModel(fallbackId) : undefined) ?? available[0]
+  return (fallbackId ? lookupModel(fallbackId) : undefined) ?? available[0]
 }
 
 /** Catalog-reported context window for a model id, when known. */
@@ -246,6 +288,7 @@ export function modelEffortLabel(model: AgentModel, values?: Record<string, stri
 /** Last chosen effort/fast/etc., applied to any model that supports those values. */
 export function preferredModelSettings(model: AgentModel, current?: Record<string, string>): Record<string, string> {
   if (modelsFor(model.harness).length === 0) return { ...current }
+  if (model.harness === "supercode") return mergeModelSettings(model, current)
   return mergeModelSettings(model, {
     ...current,
     ...loadLastModelSettings(),
@@ -432,6 +475,7 @@ export function saveDefaultModel(harness: HarnessId, model: string) {
 
 /** User-picked model for a provider, else the catalog default. */
 export function preferredModelId(harness: HarnessId): string {
+  if (harness === "supercode") return defaultModelId(harness)
   const saved = loadDefaultModels()[harness]
   if (saved) return saved
   const last = loadLastModelChoice()
@@ -549,9 +593,17 @@ function parseStringRecord(value: unknown): Record<string, string> {
   return out
 }
 
+/** Server catalogs may use `extra-high` or `xhigh` for the same effort level. */
+const SETTING_VALUE_ALIASES: Record<string, string> = {
+  "extra-high": "xhigh",
+  xhigh: "extra-high",
+}
+
 function compatibleSettingValue(setting: ModelSetting, value: string | undefined): string | undefined {
   if (value == null) return undefined
   if (setting.options.some((option) => option.value === value)) return value
+  const alias = SETTING_VALUE_ALIASES[value]
+  if (alias && setting.options.some((option) => option.value === alias)) return alias
   return undefined
 }
 
@@ -564,5 +616,7 @@ function nativeIdFrom(id: string): string {
 }
 
 function pickDefaultId(harness: HarnessId, models: AgentModel[]): string {
-  return models.find((model) => model.id === DEFAULT_MODEL_ID[harness])?.id ?? models[0]?.id ?? DEFAULT_MODEL_ID[harness]
+  return (
+    models.find((model) => model.id === DEFAULT_MODEL_ID[harness])?.id ?? models[0]?.id ?? DEFAULT_MODEL_ID[harness]
+  )
 }

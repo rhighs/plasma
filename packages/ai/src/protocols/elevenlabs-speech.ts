@@ -11,10 +11,6 @@ const route = MediaProtocol.identity({ id: "elevenlabs-speech", name: "ElevenLab
 export const DEFAULT_BASE_URL = "https://api.elevenlabs.io"
 export const PATH = "/v1/text-to-speech"
 
-// ---------------------------------------------------------------------------
-// 1. Public model input
-// ---------------------------------------------------------------------------
-
 export type ElevenLabsOutputFormat = OpenString<
   | "mp3_22050_32"
   | "mp3_24000_48"
@@ -60,10 +56,6 @@ export type ElevenLabsSpeechOptions = {
 
 export type Request = SpeechRequestFor<ElevenLabsSpeechOptions>
 
-// ---------------------------------------------------------------------------
-// 3. Streaming event schema
-// ---------------------------------------------------------------------------
-
 const Alignment = Schema.Struct({
   characters: Schema.Array(Schema.String),
   character_start_times_seconds: Schema.Array(Schema.Number),
@@ -77,15 +69,7 @@ const TimestampedAudio = Schema.Struct({
 
 const decodeRecord = route.decodeFrame(TimestampedAudio)
 
-// ---------------------------------------------------------------------------
-// 4. Parser state
-// ---------------------------------------------------------------------------
-
 type State = SpeechStream.Audio
-
-// ---------------------------------------------------------------------------
-// 5. Request body construction
-// ---------------------------------------------------------------------------
 
 const OUTPUT_FORMATS: Readonly<Record<string, string>> = {
   mp3: "mp3_44100_128",
@@ -134,10 +118,6 @@ const path = (request: MediaProtocol.Addressed<Request>) =>
     request.timestamps === true ? "/with-timestamps" : ""
   }`
 
-// ---------------------------------------------------------------------------
-// 6. Stream parsing
-// ---------------------------------------------------------------------------
-
 const onRecord = Effect.fn("ElevenLabsSpeech.onRecord")(function* (state: State, frame: string) {
   const record = yield* decodeRecord(frame)
   const [next, events] = SpeechStream.delta(state, record.audio_base64)
@@ -181,10 +161,6 @@ const finish = Effect.fn("ElevenLabsSpeech.finish")(function* (
     providerMetadata: requestID === undefined ? undefined : { elevenlabs: { requestId: requestID } },
   })
 })
-
-// ---------------------------------------------------------------------------
-// 7. Protocol and route
-// ---------------------------------------------------------------------------
 
 export const protocol = MediaProtocol.stream<Request, SpeechEvent, string | Uint8Array, State>(route, {
   unsupported: ["instructions"],

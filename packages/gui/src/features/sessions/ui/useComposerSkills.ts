@@ -11,6 +11,7 @@ import {
   type SkillCatalogContext,
 } from "../../skills/model/skills"
 import type { HarnessId } from "../model/session"
+import { SUPERCODE_CONNECTION_CHANGE_EVENT } from "../../../integrations/harness/providers/supercode/supercodeTransport"
 
 export type ComposerSkillContextToken = {
   key: string
@@ -58,7 +59,12 @@ export function useComposerSkills(input: {
     [input.executionCwd, input.harness, input.sessionId],
   )
   const contextKey = skillCatalogKey(context)
-  const fallback = useMemo<Skill[]>(() => (hasNativeCommands(input.harness) ? [] : mergeCatalog([])), [input.harness])
+  const fallback = useMemo<Skill[]>(
+    () => (input.harness === "supercode" || hasNativeCommands(input.harness) ? [] : mergeCatalog([])),
+    [input.harness],
+  )
+  const [error, setError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(input.harness === "supercode")
   const currentToken = useRef<ComposerSkillContextToken | null>(null)
   currentToken.current = nextComposerSkillContextToken(currentToken.current, contextKey)
   const contextToken = currentToken.current
@@ -79,10 +85,27 @@ export function useComposerSkills(input: {
   const refresh = useCallback(
     async (options?: { refresh?: boolean }) => {
       const token = contextToken
-      const next = await loadSkills(context, options)
-      return commit(token, next)
+      if (context.harness === "supercode" && isCurrent(token)) {
+        setLoading(true)
+        setError(null)
+      }
+      try {
+        const next = await loadSkills(context, options)
+        if (commit(token, next)) {
+          setLoading(false)
+          setError(null)
+        }
+        return isCurrent(token) ? next : null
+      } catch (cause) {
+        if (isCurrent(token)) {
+          setState({ key: token.key, skills: [] })
+          setError(cause instanceof Error ? cause.message : String(cause))
+          setLoading(false)
+        }
+        return null
+      }
     },
-    [commit, context, contextToken],
+    [commit, context, contextToken, isCurrent],
   )
 
   useEffect(() => {
@@ -91,8 +114,8 @@ export function useComposerSkills(input: {
 
   useEffect(() => {
     const cached = peekSkills(context)
-    if (cached) commit(contextToken, cached)
-    void refresh().catch(() => undefined)
+    if (cached && context.harness !== "supercode") commit(contextToken, cached)
+    void refresh(context.harness === "supercode" ? { refresh: true } : undefined)
   }, [commit, context, contextToken, refresh])
 
   useEffect(() => {
@@ -100,7 +123,13 @@ export function useComposerSkills(input: {
       if (!hasNativeCommands(context.harness)) void refresh({ refresh: true })
     }
     window.addEventListener(SKILLS_CHANGE_EVENT, onChange)
-    return () => window.removeEventListener(SKILLS_CHANGE_EVENT, onChange)
+    window.addEventListener("online", onChange)
+    if (context.harness === "supercode") window.addEventListener(SUPERCODE_CONNECTION_CHANGE_EVENT, onChange)
+    return () => {
+      window.removeEventListener(SKILLS_CHANGE_EVENT, onChange)
+      window.removeEventListener("online", onChange)
+      window.removeEventListener(SUPERCODE_CONNECTION_CHANGE_EVENT, onChange)
+    }
   }, [context.harness, refresh])
 
   useEffect(() => {
@@ -113,6 +142,13 @@ export function useComposerSkills(input: {
     contextToken,
     isCurrent,
     refresh,
-    skills: visibleComposerSkills(state, contextKey, peekSkills(context), fallback),
+    error: state.key === contextKey ? error : null,
+    loading: state.key !== contextKey || loading,
+    skills: visibleComposerSkills(
+      state,
+      contextKey,
+      context.harness === "supercode" ? null : peekSkills(context),
+      fallback,
+    ),
   }
 }

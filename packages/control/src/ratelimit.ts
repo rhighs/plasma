@@ -4,14 +4,7 @@ import { RateLimitedError } from "@supercode/protocol/remote/errors"
 import { Effect } from "effect"
 import { Database } from "./db.js"
 
-/**
- * Fixed-window counters in Postgres.
- *
- * Deliberately boring: the buckets that matter (login, registration, pairing
- * start, challenge issuance) are all low-volume, and a shared counter is
- * correct across restarts and across more than one replica. A hot in-memory
- * limiter would be faster and wrong the moment a second instance exists.
- */
+// Fixed-window counters in Postgres, so limits hold across restarts and replicas.
 export interface Budget {
   readonly limit: number
   readonly windowSeconds: number
@@ -27,11 +20,7 @@ export const googleStart: Budget = { limit: 30, windowSeconds: 600 }
 export const googleCallback: Budget = { limit: 120, windowSeconds: 600 }
 export const googleExchange: Budget = { limit: 60, windowSeconds: 600 }
 
-/**
- * Every bucket in one place. The handlers take from these budgets and the
- * trip/reset tests iterate this record, so a new bucket cannot be added to the
- * code without a case in the table.
- */
+// Tests iterate this record, so a new bucket needs an entry here.
 export const budgets = {
   loginByAddress,
   loginByEmail,

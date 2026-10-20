@@ -7,17 +7,7 @@ export interface EndpointInput<Body, Request = LLMRequest> {
 
 export type EndpointPart<Body, Request = LLMRequest> = string | ((input: EndpointInput<Body, Request>) => string)
 
-/**
- * Declarative URL construction for one route.
- *
- * `Endpoint` carries URL construction for one route. Routes with a canonical
- * host put `baseURL` here; provider helpers can override it by configuring the
- * route before selecting a model.
- *
- * `path` may be a string or a function of `EndpointInput`, for routes whose
- * URL embeds the model id, region, or another body field (e.g. Bedrock,
- * Gemini). Media routes reuse the same shape with their own request type.
- */
+/** URL construction for one route. `path` may be a function when the URL embeds the model id, region, or a body field. */
 export interface Definition<Body, Request = LLMRequest> {
   readonly baseURL?: string
   readonly path: EndpointPart<Body, Request>

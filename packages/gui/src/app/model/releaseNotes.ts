@@ -4,7 +4,7 @@ export type ReleaseNotesTabSource = {
   version: string
 }
 
-export type ReleaseNotesDocument = {
+type ReleaseNotesDocument = {
   source: ReleaseNotesTabSource
   markdown: string
 }
@@ -43,7 +43,7 @@ export function releaseNotesMarkdown(
   return releaseNotesForVersion(source.version, changelog)?.markdown ?? null
 }
 
-export type ReleaseNotesPresentation = {
+type ReleaseNotesPresentation = {
   version: string
   date: string | null
   markdown: string

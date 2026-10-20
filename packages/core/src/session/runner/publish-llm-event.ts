@@ -28,7 +28,7 @@ const asRecord = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : { value }
 
 /** Immutable fold of the durable facts a step's writer has recorded so far. */
-export interface StepRecord {
+interface StepRecord {
   /** The model produced visible output this attempt, which bars transparent retries and overflow recovery. */
   readonly outputStarted: boolean
   readonly providerFailed: boolean
@@ -44,7 +44,7 @@ export interface StepRecord {
   readonly needsContinuation: boolean
 }
 
-/** Derives canonical model content from a provider-hosted tool result. */
+/** Derives model content from a provider-hosted tool result. */
 type NonEmptyContent = readonly [Tool.Content, ...Tool.Content[]]
 
 const stringify = (value: unknown) => {
@@ -571,7 +571,7 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
     })
   })
 
-  /** Publishes one canonical terminal event for a locally executed tool call. */
+  /** Publishes the terminal event for a locally executed tool call. */
   const toolExecution = Effect.fnUntraced(function* (id: string, name: string, result: Tool.NormalizedResult) {
     const tool = tools.get(id)
     if (!tool?.called) return yield* Effect.die(new Error(`Tool execution before call: ${id}`))

@@ -7,55 +7,29 @@ import { useRemote } from "../remote/index.js"
 import { useTheme } from "../theme/index.js"
 
 /**
- * File-change review for a session, and the honest states of asking for it.
- *
- * The research is binding here and it is about the reader, not the pixels: on a
- * phone this is a review-and-steer surface rather than a file reader, so deep
- * reading stays a wide-screen activity and the phone's job is a changed-file
- * summary, per-file jumps, wrapped lines, a comment that sends review context
- * back to the agent, and one tap on a line to steer. The reference's diff
- * surface follows the same division — its phone-sized rules are the ones worth
- * taking — while its file tree, its sash-dragged split and its fold and syntax
- * machinery are desktop furniture.
- *
- * What this screen must never do is collapse its states. "No changes were
- * made", "the account refuses content from this machine", "the machine is not
- * connected", "the connector does not serve diffs yet" and "this session is not
- * in the index" are five different facts, and a phone user reading the wrong
- * one would act on the wrong one. Until the connector serves `session.diff`,
- * every one of them is reachable and none of them is "an empty diff".
+ * File-change review for a session. Each unavailable state has its own statement, and none reads as an empty diff.
  */
 
-/**
- * The reference announces a file limit for very large changes (GitHub raised
- * its own from 300 to 1000 and said so). State the cap rather than silently
- * dropping files past it, and state it before the cap is hit.
- */
+/** Files past this cap are named but not patched. The cap is stated before it is hit. */
 export const diffFileCap = 1000
 
-/** The range this screen reads, in words. The control plane's `session.diff` reads turns, not commits. */
+/** The range this screen reads. `session.diff` reads turns, not commits. */
 export function diffRangeLabel(session: RemoteFrame.Session, now: number = Date.now()): string {
   if (session.status === "running") return "This session's current turn, which is still running"
-  return `This session's last turn · last activity ${relativeTime(session.last_activity_at, now)}`
+  return `This session's last turn. Last activity ${relativeTime(session.last_activity_at, now)}`
 }
 
-export type DiffState = "unknown-session" | "revoked" | "policy" | "offline" | "unsupported"
+type DiffState = "unknown-session" | "revoked" | "policy" | "offline" | "unsupported"
 
-export interface DiffStateStatement {
+interface DiffStateStatement {
   readonly state: DiffState
   readonly title: string
   readonly body: string
 }
 
 /**
- * Why no patch can be read, in precedence order.
- *
- * A missing session outranks everything: there is nothing to review. A revoked
- * machine cannot be asked at all. The account's metadata-only policy outranks a
- * disconnected machine, because flipping the policy is a decision rather than a
- * wait — pointing someone at a reconnect for a refusal they set themselves
- * would be wrong. Offline outranks the connector gap only when it is the live
- * obstacle; a machine that is absent cannot tell us what it serves.
+ * Why no patch can be read, in precedence order. The metadata-only policy outranks an offline
+ * machine: it is a decision the account made, so a reconnect would not help.
  */
 export function diffState(input: {
   readonly sessionFound: boolean
@@ -78,7 +52,7 @@ export function diffState(input: {
     return {
       state: "policy",
       title: "Content is refused by policy on this machine",
-      body: "This account set the machine to metadata only, so the control plane refuses content-bearing methods — diffs, transcripts and prompts stay on the machine. Sessions, statuses and interrupts are still relayed. This is a policy you can turn off, not a fault.",
+      body: "This account set the machine to metadata only, so diffs, transcripts and prompts stay on the machine. Sessions, statuses and interrupts still work. You can turn this policy off; it is not a fault.",
     }
   if (input.machineStatus !== "online")
     return {
@@ -89,7 +63,7 @@ export function diffState(input: {
   return {
     state: "unsupported",
     title: "This machine does not serve diffs yet",
-    body: "Review needs the machine's connector to accept the `session.diff` relay method, which it does not do yet. The range this view reports is already fixed — the session's last turn — so what is missing is only the machine's half.",
+    body: "Review needs the machine to accept the `session.diff` method, which it does not do yet. The range is already fixed to the session's last turn; only the machine side is missing.",
   }
 }
 
@@ -169,11 +143,7 @@ export function DiffScreen(props: DiffScreenProps) {
   )
 }
 
-/**
- * What the review surface does when the patch arrives, stated now rather than
- * discovered later: the range, the wrap rule, the cap, and how a comment gets
- * back to the agent. It is the same list the reference's review strip implies.
- */
+/** How review works once the patch arrives: the range, the wrap rule, the cap, and how comments reach the agent. */
 function ReviewRules() {
   const theme = useTheme()
   const rules = [

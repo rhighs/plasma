@@ -3,6 +3,7 @@ import { act, createElement, type ComponentProps } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { invoke } from "@tauri-apps/api/core"
+import { save } from "@tauri-apps/plugin-dialog"
 import { SettingsView } from "./SettingsView"
 import { rememberNotificationProjects } from "../../notifications/model/notificationProjects"
 import { SETTINGS_INDEX, SETTINGS_SECTIONS, type SettingsSectionId } from "../model/settings"
@@ -19,6 +20,7 @@ vi.mock("@tauri-apps/api/window", () => ({
   }),
 }))
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }))
+vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }))
 
 let container: HTMLDivElement
 let root: Root
@@ -69,6 +71,7 @@ beforeEach(() => {
   root = createRoot(container)
   onSelectSection = vi.fn()
   vi.mocked(invoke).mockReset().mockResolvedValue(undefined)
+  vi.mocked(save).mockReset().mockResolvedValue(null)
 })
 afterEach(async () => {
   await act(async () => root.unmount())
@@ -80,6 +83,60 @@ afterEach(async () => {
 })
 
 describe("settings pages", () => {
+  it("resets a modified appearance row and gates the page reset behind a confirmation", async () => {
+    await render("appearance")
+    const find = (label: string) =>
+      Array.from(container.querySelectorAll("button")).find(
+        (b) => b.textContent === label || b.getAttribute("aria-label") === label,
+      )
+    expect(find("Reset Blur radius")).toBeUndefined()
+    const pageReset = find("Reset appearance to defaults") as HTMLButtonElement
+    expect(pageReset.disabled).toBe(true)
+    const colorblind = Array.from(container.querySelectorAll<HTMLElement>('[role="radio"]')).find(
+      (b) => b.textContent === "Colorblind",
+    )!
+    await act(async () => colorblind.click())
+    expect(colorblind.getAttribute("aria-checked")).toBe("true")
+    expect(pageReset.disabled).toBe(false)
+    await act(async () => find("Reset Diff colors")!.click())
+    expect(colorblind.getAttribute("aria-checked")).toBe("false")
+    expect(find("Reset Diff colors")).toBeUndefined()
+  })
+
+  it("moves segmented selection with arrow keys and keeps one tab stop", async () => {
+    await render("appearance")
+    const radios = () =>
+      Array.from(container.querySelectorAll<HTMLElement>('[role="radiogroup"][aria-label="Theme"] [role="radio"]'))
+    expect(radios().filter((r) => r.tabIndex === 0)).toHaveLength(1)
+    const group = container.querySelector('[role="radiogroup"][aria-label="Theme"]')!
+    await act(async () => {
+      group.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }))
+    })
+    expect(radios().filter((r) => r.getAttribute("aria-checked") === "true")).toHaveLength(1)
+    expect(radios().filter((r) => r.tabIndex === 0)).toHaveLength(1)
+  })
+
+  it("labels existing assistants local and only exports after an explicit save path", async () => {
+    createAssistant()
+    await render("assistants")
+    expect(container.textContent).toContain("Assistants are stored on this computer")
+    expect(container.textContent).toContain("Does not include conversation transcripts")
+    const exportButton = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent === "Export local assistants…",
+    )!
+    vi.mocked(invoke).mockClear()
+    await act(async () => exportButton.click())
+    expect(save).toHaveBeenCalledOnce()
+    expect(invoke).not.toHaveBeenCalledWith("assistant_load", expect.anything())
+    expect(invoke).not.toHaveBeenCalledWith("assistant_export", expect.anything())
+
+    vi.mocked(save).mockResolvedValue("/chosen/backup.json")
+    vi.mocked(invoke).mockRejectedValueOnce(new Error("read failed"))
+    await act(async () => exportButton.click())
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Could not export local assistant data")
+    expect(invoke).not.toHaveBeenCalledWith("assistant_export", expect.anything())
+  })
+
   it("saves each Assistant's session visibility and restores it when settings reopen", async () => {
     const assistant = createAssistant()
     const other = createAssistant()
@@ -125,6 +182,47 @@ describe("settings pages", () => {
     expect(localStorage.getItem("supercode.newThreadBackgroundEffect")).toBe("dither")
     expect(effect.getAttribute("aria-checked")).toBe("true")
     expect(container.textContent).toContain("Rebuilds the artwork with a dithered color palette.")
+  })
+
+  it("applies, persists, previews and resets custom fonts from the appearance page", async () => {
+    const queryLocalFonts = vi.fn(async () => [{ family: "Zed Mono" }, { family: "Alpha Sans" }])
+    vi.stubGlobal("queryLocalFonts", queryLocalFonts)
+    await render("appearance")
+    const family = (label: string) => container.querySelector<HTMLInputElement>(`[aria-label="${label} family"]`)!
+    await act(async () => family("Editor font").dispatchEvent(new FocusEvent("focusin", { bubbles: true })))
+    expect(queryLocalFonts).toHaveBeenCalledOnce()
+    expect(Array.from(container.querySelectorAll("datalist option"), (o) => o.getAttribute("value"))).toEqual([
+      "Alpha Sans",
+      "Zed Mono",
+    ])
+
+    const commit = async (value: string) => {
+      const input = family("Editor font")
+      input.value = value
+      await act(async () => input.dispatchEvent(new FocusEvent("focusout", { bubbles: true })))
+    }
+    await commit("Zed Mono")
+    expect(JSON.parse(localStorage.getItem("supercode.fonts")!).editor.family).toBe("Zed Mono")
+    expect(document.documentElement.style.getPropertyValue("--font-mono")).toContain('"Zed Mono"')
+    expect(container.querySelector<HTMLElement>('[data-testid="font-preview-editor"]')!.style.fontFamily).toContain(
+      "Zed Mono",
+    )
+
+    await commit('Bad"; color: red')
+    expect(JSON.parse(localStorage.getItem("supercode.fonts") ?? "null")).toBeNull()
+    expect(document.documentElement.style.getPropertyValue("--font-mono")).toBe("")
+
+    await commit("Zed Mono")
+    const reset = Array.from(container.querySelectorAll("button")).find((b) => b.textContent === "Reset fonts")!
+    await act(async () => reset.click())
+    expect(localStorage.getItem("supercode.fonts")).toBeNull()
+    expect(document.documentElement.style.getPropertyValue("--font-mono")).toBe("")
+    expect(family("Editor font").value).toBe("")
+  })
+
+  it("explains that installed fonts cannot be listed when the runtime lacks the capability", async () => {
+    await render("appearance")
+    expect(container.textContent).toContain("This runtime cannot list installed fonts")
   })
 
   it("previews and restores Haze with the existing empty-chat visibility", async () => {
@@ -359,8 +457,8 @@ describe("settings search", () => {
 
   it("finds a setting that lives on another page", async () => {
     await render("general")
-    await type("pacman")
-    expect(options().map((item) => item.textContent)).toEqual(["Empty session gamesChat"])
+    await type("composer mascot")
+    expect(options().map((item) => item.textContent)).toEqual(["Composer mascotChat"])
 
     await act(async () => options()[0]!.click())
     expect(onSelectSection).toHaveBeenCalledWith("chat")
@@ -457,7 +555,7 @@ describe("settings search", () => {
         }),
       ),
     )
-    expect(container.textContent).not.toContain("Del disables")
+    expect(container.textContent).not.toContain("Delete disables")
 
     await act(async () => input.click())
     await act(async () =>

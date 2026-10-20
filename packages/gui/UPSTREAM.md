@@ -338,3 +338,25 @@ This supersedes the U3 statements that retained direct Codex and Claude adapters
 | Client lifecycle | The GUI hydrates an atomic server snapshot, durable replay, then live updates through `@supercode/client`; it does not locally infer provider-process ownership or resume work. | Reconnects must observe the same server session and interaction state as the TUI without creating a second provider run. | Supercode bridge and discovery tests above |
 | Legacy desktop records | An unmarked historical local Codex or Claude record is transcript-only. It cannot create, bind, import a profile or resume identifier, or recover a server process. | Historical UI data must remain inspectable without becoming executable authority. | Server-harness discovery and session-store coverage |
 | Recovery | The GUI renders server-derived readiness and `recovery-required` state. It never silently retries, replays, or resumes an uncertain provider delivery. | A client cannot safely know whether an interrupted provider process completed work. | Server state and bridge tests above |
+## Divergence ledger — GUI parity U6 (2026-10-19)
+
+This unit only removes the named promotions and local assistant creation entry points. See [trim-candidates.md](docs/trim-candidates.md) for component evidence and follow-up dependencies.
+
+| Area | Change | Reason | Verification |
+| --- | --- | --- | --- |
+| Intro and creation | Removed `AssistantIntro`, its animation and local creation from the full rail, compact project picker, App callback and floating chat; kept a neutral empty section, existing local roster and conversations | avoid promotional detours and new GUI-owned assistants before server ownership exists | `AssistantRailSection.test.ts`, `FloatingAssistantChat.test.ts`, `floatingAssistant.test.ts`, `SidebarRename.test.ts` |
+| GitHub promotion | Removed `GithubStarPrompt` in both rail footers, its stale dismissal state and promo-only TS/native star calls; GitHub authentication, issues/PR linking and work-item integration retained | star solicitation is not part of ordinary work | `SidebarRename.test.ts` tests both layouts and existing GitHub link interactions |
+| Local assistant backup | Added explicit Settings > Assistants export: roster, SOUL.md, MEMORY.md, habits.json, topic notes and archived memory only. Save dialog cancellation reads nothing; native `assistant_export` uses the existing atomic writer (0600 on Unix; Windows uses the chosen directory's ACL) and never calls a server API. No transcript export yet | preserve existing local data and a safe opt-in file export while labeling ownership honestly | `assistantExport.test.ts` (cancel, full export, read failure); native `assistant::tests::local_export_uses_owner_only_permissions_and_does_not_touch_source` |
+
+U6 validation on macOS: focused `bun run test -- …` (6 files, 138 tests), `bun typecheck`, `bun run build`, `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --lib` (596 passed, 1 pre-existing ignored SSH fixture) all pass. Root `bun run check:biome` reports existing warnings only, no errors; it is not a claim that the full root gate or a live native app smoke test ran.
+
+## Documentation and release-gate reconciliation (2026-10-19)
+
+The README status table now separates inherited features, Supercode integration, legacy migration code and deferred work, and no longer calls the Supercode agent surface a follow-up. Earlier entries above stay as recorded; where they say Claude Code/Codex adapters, SSH or local assistants are retained, the README treats them as legacy migration code behind the server boundary, not supported alternatives.
+
+| Area | Change | Verification |
+| --- | --- | --- |
+| AppImage host libraries | `test/appimage-host-libs.test.ts` runs `assert-appimage-host-libs.sh` against synthetic extracted trees (accepts a host-library layout; rejects bundled `libwebkit2gtk`, any bundled `.so`, the linuxdeploy GTK hook in a file or `AppRun`, and missing notices) and checks that `build:linux` repacks and the root `gui-release.yml` asserts before staging | `pnpm exec vitest run test/appimage-host-libs.test.ts` |
+| Release gate | `test/release-gate.test.ts` runs `release.ts check` for matching, mismatched and unprefixed tags and checks the workflow gate: check job before builds, publish after every build, write permission only on publish, actions pinned to SHAs, no credential persistence | `pnpm exec vitest run test/release-gate.test.ts` |
+
+Not verified: a real built AppImage on Wayland/X11 Intel/AMD hosts (missing-library errors, launch, editor styling, terminal, artifact hashes); updater signatures (disabled on Linux today); signing; running the release workflow; Coolify migration, backup, restore and prior-SHA rollback; HTTPS and post-release smoke. These need hardware, accounts or authorization this repository cannot supply.

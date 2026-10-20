@@ -9,21 +9,8 @@ import { useRemote } from "../remote/index.js"
 import { useTheme } from "../theme/index.js"
 
 /**
- * Settings: the account, the machines, the devices, and what this app does.
- *
- * The reference replaces its rail with a grouped settings nav and puts each
- * topic in a titled card of labelled rows with a description under the label. A
- * phone has no rail to replace, so the groups stack into one page — the card
- * and row shape is what carries, along with the rule that a consequential
- * action states its consequence before its button.
- *
- * Three facts about a machine are worth stating precisely and one of them the
- * control plane cannot serve yet. Pairing information is served (`machine.get`
- * and the index carry the id, the host, the version, the generation and the
- * pairing time); the metadata-only policy is served; the key *fingerprint* is
- * shown during pairing and is not served per machine afterwards. This screen
- * says which is which rather than hiding the gap behind a label, because the
- * fingerprint is the one thing a person uses to tell two machines apart.
+ * Account, machines, devices and this app's settings. Each machine's key
+ * fingerprint is shown during pairing only, and the screen says so.
  */
 export interface SettingsScreenProps {
   readonly onPair: () => void
@@ -74,9 +61,8 @@ export function SettingsScreen(props: SettingsScreenProps) {
       title="Settings"
       subtitle={remote.session.account?.email ?? "Signed in"}
       header={
-        // The machine-level settings stay where they are: the relay carries
-        // session work and nothing else, so a client that offered provider or
-        // permission settings would be offering something it cannot reach.
+        // The relay carries session work only, so provider and permission settings
+        // are not offered here.
         <Text style={{ color: theme.text.muted, fontSize: theme.type.size.sm }}>
           Providers, models and permissions are configured on each machine. This page configures the account, the
           machines and this device.
@@ -159,7 +145,7 @@ export function SettingsScreen(props: SettingsScreenProps) {
           />
           <SettingsRow
             label="Reading the trail from here"
-            description="Not served to a client yet. Until it is, this page states the policy rather than pretending to show history: the control plane serves machines, devices, workspaces and sessions, and no audit rows."
+            description="Not available in this client yet. The control plane serves machines, devices, workspaces and sessions, but no audit rows."
           />
         </SettingsGroup>
 
@@ -213,11 +199,6 @@ export function SettingsScreen(props: SettingsScreenProps) {
   )
 }
 
-/**
- * One machine, expanded in place rather than behind a second route: a phone
- * shows a session or a diff as a destination, but a settings detail is a few
- * sentences and pushing a route for them would hide the list behind it.
- */
 function MachineDetail(props: {
   readonly machine: RemoteMachine.Info
   readonly status: RemoteMachine.Status
@@ -275,17 +256,14 @@ function MachineDetail(props: {
       </SettingsRow>
       <SettingsRow
         label="Key fingerprint"
-        description="Shown while pairing, and the only way to tell two machines apart by eye. The control plane does not serve it per machine yet, so this page cannot repeat it after the fact."
+        description="Shown only while pairing. The control plane does not serve it per machine yet."
       >
         <Text style={{ color: theme.text.muted, fontSize: theme.type.size.sm }}>Not served</Text>
       </SettingsRow>
 
-      {/* The policy row keeps a real control, disabled, plus the reason: a
-          sentence that says a switch exists somewhere else is worse than a
-          switch that says it cannot be moved here. */}
       <SettingsRow
         label="Metadata only"
-        description="A metadata-only machine refuses the methods whose payloads are the work itself — prompts, transcripts, diffs. Titles, paths and interrupts are still relayed. The control plane's client API does not offer the change yet, so the switch states the policy rather than moving it."
+        description="A metadata-only machine refuses requests that carry prompts, transcripts or diffs. Titles, paths and interrupts still work. This client cannot change it yet."
       >
         <Switch
           accessibilityLabel="Metadata only, cannot be changed from this client"
@@ -313,11 +291,7 @@ function MachineDetail(props: {
   )
 }
 
-/**
- * The consequence and its two answers, in place. The reference does this in a
- * dialog; the research is explicit that a system alert is a no-op on web, so a
- * decision that lives in the row is the version that works on all three.
- */
+/** A consequential action, confirmed inline in its row. */
 function Decision(props: {
   readonly title: string
   readonly body: string
@@ -359,10 +333,7 @@ function Decision(props: {
   )
 }
 
-/**
- * A titled card of related settings — the reference's Group, which is what
- * keeps a settings page reading as a handful of topics rather than one list.
- */
+/** A titled card of related settings. */
 function SettingsGroup(props: {
   readonly title: string
   readonly description?: string

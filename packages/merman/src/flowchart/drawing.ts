@@ -35,7 +35,7 @@ import type {
   FlowchartSubgraphBounds,
 } from "./types.js"
 
-export const DEFAULT_BORDER_STYLE = "rounded" satisfies BorderStyle
+const DEFAULT_BORDER_STYLE = "rounded" satisfies BorderStyle
 function mergeFlowchartCell(
   existing: DiagramCanvasCell<FlowchartCellStyle>,
   incoming: DiagramCanvasCell<FlowchartCellStyle>,

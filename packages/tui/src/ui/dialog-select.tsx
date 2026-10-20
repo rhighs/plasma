@@ -5,7 +5,7 @@ import { entries, filter, flatMap, groupBy, pipe } from "remeda"
 import { batch, createEffect, createMemo, createSignal, For, Show, type JSX, on, onCleanup, onMount } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useRenderer, useTerminalDimensions } from "@opentui/solid"
-import * as fuzzysort from "fuzzysort"
+import fuzzysort from "fuzzysort"
 import { isDeepEqual } from "remeda"
 import { DialogHints, useDialog, type DialogContext } from "./dialog"
 import { sheetGutter, sheetHeight } from "./layout"
@@ -214,7 +214,6 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
     const result = pipe(
       filtered(),
       groupBy((x) => x.category ?? ""),
-      // mapValues((x) => x.sort((a, b) => a.title.localeCompare(b.title))),
       entries(),
     )
     return result

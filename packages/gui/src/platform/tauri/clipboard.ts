@@ -143,14 +143,7 @@ export async function copyText(text: string): Promise<void> {
   }
 }
 
-/**
- * True when the clipboard text is a file reference rather than prose, so a
- * file-manager copy is not mistaken for a text paste.
- *
- * A file manager that also publishes plain text publishes the path as a
- * `file://` URI, so that is the only shape treated as a reference. Anything
- * else — including a URL from "copy image" in a browser — is a text paste.
- */
+/** Only a `file:` URI counts as a file reference; a "copy image" URL is text. */
 export function isFileReferenceText(text: string): boolean {
   return text.trim().toLowerCase().startsWith("file:")
 }

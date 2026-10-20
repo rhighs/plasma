@@ -5,24 +5,14 @@ import { OpenAIChatEvent, DEFAULT_BASE_URL, PATH } from "@supercode/ai/protocols
 import { SimulationNetwork } from "./network"
 import { SimulatedProvider } from "./simulated-provider"
 
-/**
- * Driver-answered OpenAI endpoint for the simulated network.
- *
- * Claims `POST {DEFAULT_BASE_URL}{PATH}` (the real openai-chat route
- * endpoint), invokes the simulated provider, and streams the driver's events back as
- * an OpenAI Chat SSE response terminated by `[DONE]`. Everything downstream
- * of the response bytes is the real pipeline: SSE framing, the OpenAIChat
- * event schema, the protocol state machine, and Lifecycle grammar.
- */
+// Answers `POST {DEFAULT_BASE_URL}{PATH}` with the driver's events as OpenAI Chat SSE; everything after the bytes is the real pipeline.
 
 const encodeChunk = Schema.encodeUnknownSync(OpenAIChatEvent)
 
 const encoder = new TextEncoder()
 const decodeBody = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json))
 
-// The simulated model id is echoed back only in non-schema fields; the
-// protocol event schema ignores unknown fields, so id/object/model are
-// decorative wire realism.
+// id/object/model are echoed only for realism; the event schema ignores unknown fields.
 type ProviderItem = Exclude<SimulatedProvider.ProviderResponseEvent, { readonly type: "finish" }>
 type FinishReason = Extract<SimulatedProvider.ProviderResponseEvent, { readonly type: "finish" }>["reason"]
 

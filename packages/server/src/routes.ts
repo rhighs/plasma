@@ -5,6 +5,7 @@ import { LayerNode } from "@supercode/util/effect/layer-node"
 import { Node } from "@supercode/util/effect/app-node"
 import { httpClient } from "@supercode/util/effect/app-node-platform"
 import { AppNodeBuilder } from "@supercode/core/effect/app-node-builder"
+import { Browser } from "@supercode/core/browser"
 import { Bus } from "@supercode/core/bus"
 import { EventLogger } from "@supercode/core/event-logger"
 import { FileSystemSearch } from "@supercode/core/filesystem/search"
@@ -14,11 +15,14 @@ import { PermissionSaved } from "@supercode/core/permission/saved"
 import { PtyTicket } from "@supercode/core/pty/ticket"
 import { PersistentPty } from "@supercode/core/persistent-pty"
 import { Watch } from "@supercode/core/watch"
+import { Presentation } from "@supercode/core/presentation"
 import { Project } from "@supercode/core/project"
 import { Worktree } from "@supercode/core/worktree"
+import { RepoSet } from "@supercode/core/repo-set"
 import { Session } from "@supercode/core/session"
 import { Instance } from "@supercode/core/instance/service"
 import { SessionTransfer } from "@supercode/core/session/transfer"
+import { SessionNativeImport } from "@supercode/core/session/native-import"
 import { ShellSelect } from "@supercode/core/shell/select"
 import { Job } from "@supercode/core/job"
 import { Channel } from "@supercode/core/channel"
@@ -26,6 +30,7 @@ import { Mailbox } from "@supercode/core/mailbox"
 import { Task } from "@supercode/core/task"
 import { Team } from "@supercode/core/team"
 import { Workflow } from "@supercode/core/workflow"
+import { Csp } from "@supercode/core/csp/index"
 import { Mcp } from "@supercode/core/mcp/index"
 import { Global } from "@supercode/util/global"
 import { InstructionDiscovery } from "@supercode/core/instruction-discovery"
@@ -65,15 +70,18 @@ const applicationServiceNodes = [
   Job.node,
   Project.node,
   Worktree.node,
+  RepoSet.node,
   Session.node,
   Instance.node,
   SessionTransfer.node,
+  SessionNativeImport.node,
   SdkPlugins.node,
   PluginUpdate.node,
   PermissionSaved.node,
   PtyTicket.node,
   PersistentPty.node,
   Watch.node,
+  Presentation.node,
   Credential.node,
   WellKnown.node,
   PtyEnvironment.node,
@@ -88,6 +96,7 @@ const applicationServiceNodes = [
   Team.node,
   Workflow.node,
   HarnessRecovery.node,
+  Browser.node,
 ] as const
 const applicationServices = LayerNode.group(applicationServiceNodes)
 
@@ -146,6 +155,14 @@ function makeRoutes<AuthError, AuthServices>(
     ShellSelect.node.replace(ShellSelect.configured({ gitbash: options.windows?.gitbash })),
     Mcp.node.replace(
       Mcp.configured({
+        clientInfo: {
+          name: options.app?.name ?? "supercode",
+          version: options.app?.version ?? "unknown",
+        },
+      }),
+    ),
+    Csp.node.replace(
+      Csp.configured({
         clientInfo: {
           name: options.app?.name ?? "supercode",
           version: options.app?.version ?? "unknown",

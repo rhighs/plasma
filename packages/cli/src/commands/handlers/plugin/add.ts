@@ -44,12 +44,12 @@ export default Runtime.handler(
   }),
 )
 
-export function configurationTarget(server?: string, tui?: string) {
+function configurationTarget(server?: string, tui?: string) {
   if (server) return "server" as const
   if (tui) return "tui" as const
 }
 
-export async function writePluginConfig(configPath: string, spec: string) {
+async function writePluginConfig(configPath: string, spec: string) {
   const text = await readFile(configPath, "utf8").catch((error) => {
     if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return "{}"
     throw error

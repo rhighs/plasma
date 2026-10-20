@@ -1,8 +1,4 @@
-import {
-  firstMeaningfulMermaidLine,
-  meaningfulNumberedMermaidLines,
-  stripMermaidQuotes as stripQuotes,
-} from "../core/mermaid.js"
+import { firstMeaningfulMermaidLine, meaningfulNumberedMermaidLines, stripMermaidQuotes } from "../core/mermaid.js"
 import { MermaidSyntaxError } from "../diagnostics.js"
 import type {
   SequenceArrowHead,
@@ -89,13 +85,13 @@ function splitLeadingBoxToken(value: string): { token: string; rest: string } {
 function boxLabelText(value: string | undefined): string {
   const rawLabel = (value ?? "").trim()
   if ((rawLabel.startsWith('"') && rawLabel.endsWith('"')) || (rawLabel.startsWith("'") && rawLabel.endsWith("'"))) {
-    return stripQuotes(rawLabel)
+    return stripMermaidQuotes(rawLabel)
   }
 
-  const label = stripQuotes(rawLabel)
+  const label = stripMermaidQuotes(rawLabel)
   if (!label) return ""
   const { token, rest } = splitLeadingBoxToken(label)
-  return isBoxColorToken(token) ? stripQuotes(rest) : label
+  return isBoxColorToken(token) ? stripMermaidQuotes(rest) : label
 }
 
 function addParticipantToGroup(group: SequenceParticipantGroup | undefined, participantId: string): void {
@@ -156,8 +152,8 @@ export function parseMermaidSequenceDiagram(content: string): SequenceDiagram {
 
     const participantMatch = line.match(PARTICIPANT_RE)
     if (participantMatch) {
-      const id = stripQuotes(participantMatch[1]!)
-      ensureParticipant(participants, id, stripQuotes(participantMatch[2] ?? id), true)
+      const id = stripMermaidQuotes(participantMatch[1]!)
+      ensureParticipant(participants, id, stripMermaidQuotes(participantMatch[2] ?? id), true)
       addParticipantToGroup(groupStack[groupStack.length - 1], id)
       continue
     }
@@ -167,14 +163,14 @@ export function parseMermaidSequenceDiagram(content: string): SequenceDiagram {
       const position = noteMatch[1]!.toLowerCase().replace(/\s+of$/, "") as "over" | "left" | "right"
       const over = noteMatch[2]!
         .split(",")
-        .map((participant) => stripQuotes(participant))
+        .map((participant) => stripMermaidQuotes(participant))
         .filter((participant) => participant.length > 0)
       for (const participant of over) ensureParticipant(participants, participant)
       steps.push({
         type: "note",
         note: {
           over,
-          label: stripQuotes(noteMatch[3]!),
+          label: stripMermaidQuotes(noteMatch[3]!),
           ...(position === "over" ? {} : { position }),
         },
       })
@@ -183,7 +179,7 @@ export function parseMermaidSequenceDiagram(content: string): SequenceDiagram {
 
     const activationMatch = line.match(ACTIVATION_RE)
     if (activationMatch) {
-      const participant = stripQuotes(activationMatch[2]!)
+      const participant = stripMermaidQuotes(activationMatch[2]!)
       ensureParticipant(participants, participant)
       steps.push({
         type: "activation",
@@ -195,14 +191,14 @@ export function parseMermaidSequenceDiagram(content: string): SequenceDiagram {
     const altMatch = line.match(ALT_RE)
     if (altMatch) {
       blockStack.push({ kind: "alt", lineNumber: source.lineNumber, sourceLine: line })
-      steps.push({ type: "fragment", fragment: { kind: "alt", label: stripQuotes(altMatch[1]!) } })
+      steps.push({ type: "fragment", fragment: { kind: "alt", label: stripMermaidQuotes(altMatch[1]!) } })
       continue
     }
 
     const loopMatch = line.match(LOOP_RE)
     if (loopMatch) {
       blockStack.push({ kind: "loop", lineNumber: source.lineNumber, sourceLine: line })
-      steps.push({ type: "fragment", fragment: { kind: "loop", label: stripQuotes(loopMatch[1]!) } })
+      steps.push({ type: "fragment", fragment: { kind: "loop", label: stripMermaidQuotes(loopMatch[1]!) } })
       continue
     }
 
@@ -216,7 +212,7 @@ export function parseMermaidSequenceDiagram(content: string): SequenceDiagram {
           'Unexpected "else" without an open "alt" block',
         )
       }
-      steps.push({ type: "fragment", fragment: { kind: "else", label: stripQuotes(elseMatch[1] ?? "") } })
+      steps.push({ type: "fragment", fragment: { kind: "else", label: stripMermaidQuotes(elseMatch[1] ?? "") } })
       continue
     }
 
@@ -234,17 +230,17 @@ export function parseMermaidSequenceDiagram(content: string): SequenceDiagram {
 
     const messageMatch = line.match(MESSAGE_RE)
     if (messageMatch) {
-      const from = stripQuotes(messageMatch[1]!)
+      const from = stripMermaidQuotes(messageMatch[1]!)
       const arrow = messageMatch[2]!
       const activationMarker = messageMatch[3]!
-      const to = stripQuotes(messageMatch[4]!)
+      const to = stripMermaidQuotes(messageMatch[4]!)
       if (MESSAGE_OPERATOR_RE.test(from) || MESSAGE_OPERATOR_RE.test(to)) {
         throw new MermaidSyntaxError("sequence", source.lineNumber, line)
       }
       const message: SequenceMessage = {
         from,
         to,
-        label: stripQuotes(messageMatch[5]!),
+        label: stripMermaidQuotes(messageMatch[5]!),
         style: arrow.startsWith("--") ? "dashed" : "solid",
       }
       const activeGroup = groupStack[groupStack.length - 1]

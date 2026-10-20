@@ -57,10 +57,7 @@ type SessionRemovalOptions = {
   stop(sessionId: string): Promise<unknown>
 }
 
-/**
- * Own the two-phase session-removal transaction. Callers supply state and I/O
- * adapters once; the returned interface exposes only the domain operation.
- */
+/** Two-phase session removal. Callers pass state and I/O adapters once; the returned API exposes only the domain operation. */
 export function createSessionRemover(options: SessionRemovalOptions): {
   remove(sessionId: string): Promise<boolean>
 } {

@@ -505,10 +505,7 @@ function TimelineStop({
   )
 }
 
-/**
- * Rail column shared by every stop. The lead segment sets where the node sits,
- * so avatars, review icons and commit dots all land on their row's centre.
- */
+/** Rail column shared by every stop; the lead segment centres each node on its row. */
 function TimelineRail({
   first,
   last,

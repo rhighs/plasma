@@ -20,12 +20,17 @@ const decoder = new TextDecoder()
 const fixture = (
   input: {
     readonly existing?: HarnessStore.Run
+    readonly existingSessionID?: SessionID
     readonly failWriteAt?: number
     readonly failSettledPublication?: () => boolean
     readonly command?: HarnessController.CommandResolver
     readonly provider?: Harness.Provider
     readonly registerBridge?: boolean
     readonly pauseCancellation?: {
+      readonly started: Deferred.Deferred<void>
+      readonly release: Deferred.Deferred<void>
+    }
+    readonly pauseStop?: {
       readonly started: Deferred.Deferred<void>
       readonly release: Deferred.Deferred<void>
     }
@@ -36,8 +41,10 @@ const fixture = (
   Effect.gen(function* () {
     const exits = new Map<Harness.LaunchID, Deferred.Deferred<HarnessProcess.Exit, HarnessProcess.Failure>>()
     const events: Array<{ readonly type: string; readonly data: unknown }> = []
-    const runs = new Map<Harness.RunID, HarnessStore.Run>(
-      input.existing === undefined ? [] : [[input.existing.id, input.existing]],
+    const runs = new Map<Harness.RunID, HarnessStore.StoredRun>(
+      input.existing === undefined
+        ? []
+        : [[input.existing.id, { sessionID: input.existingSessionID ?? sessionID, run: input.existing }]],
     )
     const starts: HarnessProcess.Input[] = []
     const stops: Harness.LaunchID[] = []
@@ -61,7 +68,7 @@ const fixture = (
       store: {
         binding: (id) => Effect.succeed(bound ? { sessionID: id, provider } : undefined),
         get: () => Effect.succeed(snapshot),
-        run: ({ runID }) => Effect.succeed(runs.get(runID)),
+        run: (runID) => Effect.succeed(runs.get(runID)),
       },
       events: {
         publish: (definition, data) =>
@@ -82,10 +89,13 @@ const fixture = (
                 if (definition.type === Harness.Event.Run.Admitted.type) {
                   const run = data as Event.Data<typeof Harness.Event.Run.Admitted>
                   runs.set(run.runID, {
-                    id: run.runID,
-                    launchID: run.launchID,
-                    text: run.text,
-                    dispatch: "admitted",
+                    sessionID: run.sessionID,
+                    run: {
+                      id: run.runID,
+                      launchID: run.launchID,
+                      text: run.text,
+                      dispatch: "admitted",
+                    },
                   })
                   return
                 }
@@ -172,7 +182,17 @@ const fixture = (
                 wait: Deferred.await(exit),
                 stop: Effect.sync(() => {
                   stops.push(launch.launchID)
-                }).pipe(Effect.andThen(Deferred.succeed(exit, { code: null })), Effect.asVoid),
+                }).pipe(
+                  Effect.andThen(
+                    input.pauseStop
+                      ? Deferred.succeed(input.pauseStop.started, undefined).pipe(
+                          Effect.andThen(Deferred.await(input.pauseStop.release)),
+                        )
+                      : Effect.void,
+                  ),
+                  Effect.andThen(Deferred.succeed(exit, { code: null })),
+                  Effect.asVoid,
+                ),
               }
             }),
         })
@@ -446,6 +466,45 @@ describe("HarnessController", () => {
     }),
   )
 
+  it.effect("rejects a caller-supplied run id already admitted by another Session", () =>
+    Effect.gen(function* () {
+      const existing: HarnessStore.Run = {
+        id: Harness.RunID.make("hrun_harness_controller_foreign"),
+        launchID: Harness.LaunchID.make("hlaunch_harness_controller_foreign"),
+        text: "A durable run owned elsewhere",
+        dispatch: "acknowledged",
+        status: "succeeded",
+      }
+      const harness = yield* fixture({
+        existing,
+        existingSessionID: SessionID.make("ses_harness_controller_foreign"),
+      })
+
+      expect(
+        yield* harness.controller.run({ sessionID, id: existing.id, text: existing.text }).pipe(Effect.flip),
+      ).toMatchObject({ _tag: "HarnessController.RunConflict", sessionID, runID: existing.id })
+      expect(harness.starts).toEqual([])
+      expect(harness.events).toEqual([])
+    }),
+  )
+
+  it.effect("reuses an active matching admission after a lost response", () =>
+    Effect.gen(function* () {
+      const harness = yield* fixture()
+      const runID = Harness.RunID.make("hrun_harness_controller_active_retry")
+      const first = yield* harness.controller.run({ sessionID, id: runID, text: "Do not deliver this twice" })
+
+      expect(yield* harness.controller.run({ sessionID, id: runID, text: "Do not deliver this twice" })).toMatchObject({
+        id: runID,
+        launchID: first.launchID,
+        text: first.text,
+      })
+      expect(harness.starts).toHaveLength(1)
+      expect(harness.events.filter((event) => event.type === Harness.Event.Run.Admitted.type)).toHaveLength(1)
+      expect(harness.writes).toHaveLength(1)
+    }),
+  )
+
   it.effect("resumes a safely settled Codex conversation through the owned bridge", () =>
     Effect.gen(function* () {
       const priorLaunchID = Harness.LaunchID.make("hlaunch_harness_controller_prior")
@@ -685,6 +744,53 @@ describe("HarnessController", () => {
         Harness.Event.Launch.Ended.type,
       ])
       expect(harness.events.map((event) => event.type)).not.toContain(Harness.Event.Launch.RecoveryRequired.type)
+    }),
+  )
+
+  it.effect("stops a resident provider after its terminal fact and admits the next run", () =>
+    Effect.gen(function* () {
+      const harness = yield* fixture()
+      const firstRunID = Harness.RunID.make("hrun_harness_controller_terminal_first")
+      yield* harness.controller.run({ sessionID, id: firstRunID, text: "Finish this provider turn" })
+      const first = harness.starts[0]
+      if (!first) return yield* Effect.die(new Error("Expected a controlled provider launch"))
+
+      yield* harness.output(first.launchID, '{"type":"result","subtype":"success"}\n')
+      yield* Deferred.await(harness.settled)
+
+      expect(harness.stops).toEqual([first.launchID])
+      expect(harness.events.filter((event) => event.type === Harness.Event.Run.Terminalized.type)).toHaveLength(1)
+      expect(harness.events.filter((event) => event.type === Harness.Event.Launch.Ended.type)).toHaveLength(1)
+
+      const secondRunID = Harness.RunID.make("hrun_harness_controller_terminal_second")
+      yield* harness.controller.run({ sessionID, id: secondRunID, text: "Start the next provider turn" })
+      expect(harness.starts).toHaveLength(2)
+    }),
+  )
+
+  it.effect("closes provider input before an interrupt waits for the owned child", () =>
+    Effect.gen(function* () {
+      const stopStarted = yield* Deferred.make<void>()
+      const releaseStop = yield* Deferred.make<void>()
+      const harness = yield* fixture({ pauseStop: { started: stopStarted, release: releaseStop } })
+      const runID = Harness.RunID.make("hrun_harness_controller_interrupt_closes_input")
+      yield* harness.controller.run({ sessionID, id: runID, text: "Do not accept a late steer" })
+      const launch = harness.starts[0]
+      if (!launch) return yield* Effect.die(new Error("Expected a controlled provider launch"))
+
+      const interrupt = yield* harness.controller
+        .interrupt(sessionID)
+        .pipe(Effect.forkChild({ startImmediately: true }))
+      yield* Deferred.await(stopStarted)
+
+      expect(yield* harness.controller.steer({ sessionID, id: runID, text: "This must not reach the provider" })).toBe(
+        false,
+      )
+      expect(harness.writes).toHaveLength(1)
+      yield* Deferred.succeed(releaseStop, undefined)
+      expect(yield* Fiber.join(interrupt)).toBeTrue()
+      yield* Deferred.await(harness.settled)
+      expect(harness.stops).toEqual([launch.launchID])
     }),
   )
 

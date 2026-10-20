@@ -6,15 +6,8 @@ import { message } from "../data/index.js"
 import { useTheme } from "../theme/index.js"
 
 /**
- * Sign-in, the client's entry point: the one screen that has to invite the
- * first action and state what that action grants.
- *
- * The route sits outside the protected group so a deep link into a protected
- * route can be resolved to it instead of being swallowed — which is also why
- * it accepts `next` and hands it back on success. The composition follows the
- * reference's sign-in panel rather than a desktop form page: one centred
- * column, a heading and one sentence of consequence, the fields, the single
- * primary action, and the next step (pairing a machine) stated below it.
+ * Outside the protected group so a deep link can resolve to its target, which
+ * is why it accepts and returns `next`.
  */
 export interface SignInScreenProps {
   /** Where to go once signed in, from the link that was being resolved. */

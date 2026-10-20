@@ -70,6 +70,7 @@ afterEach(() => {
 function renderPicker(initialQuery = "") {
   const onOpenFile = vi.fn()
   const onRunAction = vi.fn()
+  const onOpenSetting = vi.fn()
   const onClose = vi.fn()
   act(() =>
     root.render(
@@ -79,11 +80,12 @@ function renderPicker(initialQuery = "") {
         initialQuery,
         onOpenFile,
         onRunAction,
+        onOpenSetting,
         onClose,
       }),
     ),
   )
-  return { onOpenFile, onRunAction, onClose }
+  return { onOpenFile, onRunAction, onOpenSetting, onClose }
 }
 
 function inputText(input: HTMLInputElement, value: string) {
@@ -155,6 +157,55 @@ describe("file picker command mode", () => {
     inputText(input, "> missing")
     expect(dialog.textContent).toContain("No matching commands")
     expect(dialog.textContent).not.toContain("No matching files")
+  })
+
+  it("shows settings with scope and opens the chosen one at its anchor via keyboard", () => {
+    const callbacks = renderPicker(">")
+    const dialog = document.querySelector<HTMLElement>("[data-file-picker]")!
+    const input = dialog.querySelector<HTMLInputElement>("input")!
+
+    inputText(input, "> mcp servers")
+    const row = dialog.querySelector<HTMLElement>('[data-kind="setting"]')!
+    expect(row.textContent).toContain("MCP servers")
+    expect(row.textContent).toContain("Settings / ")
+
+    press(input, "Enter")
+    expect(callbacks.onOpenSetting).toHaveBeenCalledExactlyOnceWith("mcp", "mcp-servers")
+    expect(callbacks.onRunAction).not.toHaveBeenCalled()
+    expect(callbacks.onClose).toHaveBeenCalledOnce()
+  })
+
+  it("moves the selection across commands and settings with arrow keys", () => {
+    renderPicker(">")
+    const dialog = document.querySelector<HTMLElement>("[data-file-picker]")!
+    const input = dialog.querySelector<HTMLInputElement>("input")!
+
+    inputText(input, "> re")
+    const opts = dialog.querySelectorAll('[role="option"]')
+    expect(opts.length).toBeGreaterThan(1)
+    press(input, "ArrowDown")
+    expect(dialog.querySelectorAll('[role="option"]')[1].getAttribute("aria-selected")).toBe("true")
+  })
+
+  it("exposes the highlighted command through combobox semantics", () => {
+    renderPicker(">")
+    const input = document.querySelector<HTMLInputElement>("[data-file-picker] input")!
+    expect(input.getAttribute("role")).toBe("combobox")
+    const opt = document.querySelector('[role="option"][aria-selected="true"]')!
+    expect(input.getAttribute("aria-activedescendant")).toBe(opt.id)
+    press(input, "ArrowDown")
+    const next = document.querySelector('[role="option"][aria-selected="true"]')!
+    expect(input.getAttribute("aria-activedescendant")).toBe(next.id)
+    expect(next.id).not.toBe(opt.id)
+  })
+
+  it("offers settings and workspace commands and runs them", () => {
+    const callbacks = renderPicker("> settings")
+    const dialog = document.querySelector<HTMLElement>("[data-file-picker]")!
+    const input = dialog.querySelector<HTMLInputElement>("input")!
+    expect(dialog.textContent).toContain("Open Settings")
+    press(input, "Enter")
+    expect(callbacks.onRunAction).toHaveBeenCalledExactlyOnceWith("open-settings")
   })
 
   it.each(["click", "Enter"] as const)("runs the selected command and closes on %s", (method) => {

@@ -3,7 +3,7 @@ import { displayPath } from "../../../shared/lib/paths"
 import { formatShellIntent, inferShellIntent, rewriteReadableTitle, unwrapShellCommand } from "./shellIntent"
 
 export const MAX_PREVIEW_LINES = 6
-export const MAX_LINE_CHARS = 120
+const MAX_LINE_CHARS = 120
 
 export function extractToolPreview(
   update: Record<string, unknown>,
@@ -215,7 +215,7 @@ export function extractSkillName(...values: unknown[]): string | undefined {
   return undefined
 }
 
-export function isSkillTool(kind?: string, title?: string): boolean {
+function isSkillTool(kind?: string, title?: string): boolean {
   const key = kind?.trim().toLowerCase() ?? ""
   if (key === "skill" || key === "skills") return true
   if (key && key !== "other") return false
@@ -390,9 +390,7 @@ export function composeToolTitle(opts: {
     return "Skill"
   }
 
-  // Shell rows are one line. The command has to live in the title
-  // itself: Codex already does this, Claude/Pi used to label the row "Bash"
-  // and hide the argv in detail the activity stack never shows.
+  // Shell rows are one line: the command lives in the title, not the detail the activity stack hides.
   if (previewKind === "shell" || isExecuteTool(kind, title)) {
     const rewritten = rewriteReadableTitle(title, path, query)
     if (rewritten) return rewritten

@@ -23,10 +23,7 @@ const MINUTES = [0, 15, 30, 45].map((value) => ({
   label: `:${String(value).padStart(2, "0")}`,
 }))
 
-/**
- * A habit written by hand rather than set up in the chat, laid out like the
- * habit's own page: its name, when it runs, and what it does.
- */
+/** A habit written by hand, laid out like a habit's own page. */
 export function NewHabitPage({
   assistantId,
   onBack,

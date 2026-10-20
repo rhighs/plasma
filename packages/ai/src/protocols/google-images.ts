@@ -11,10 +11,6 @@ import { MediaInput } from "./utils/media-input.js"
 const route = MediaProtocol.identity({ id: "google-images", name: "Google Images", provider: "google" })
 export const DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 
-// ---------------------------------------------------------------------------
-// 1. Public model input
-// ---------------------------------------------------------------------------
-
 /** Provider-native options. Common fields (`aspectRatio`, `seed`, `images`) live on the request. */
 export type GoogleImageOptions = {
   readonly imageSize?: OpenString<"1K" | "2K" | "4K">
@@ -23,10 +19,6 @@ export type GoogleImageOptions = {
 } & Record<string, unknown>
 
 export type Request = ImageRequestFor<GoogleImageOptions>
-
-// ---------------------------------------------------------------------------
-// 2. Response schema
-// ---------------------------------------------------------------------------
 
 const GoogleUsage = Schema.StructWithRest(
   Schema.Struct({
@@ -77,10 +69,6 @@ const GoogleImageResponse = Schema.Struct({
   promptFeedback: Schema.optional(Schema.Unknown),
 })
 
-// ---------------------------------------------------------------------------
-// 5. Request body construction
-// ---------------------------------------------------------------------------
-
 const generationConfig = (request: Request) => {
   const { imageSize, thinkingLevel, includeThoughts, ...native } = request.providerOptions ?? {}
   const imageConfig = { aspectRatio: request.aspectRatio, imageSize }
@@ -117,10 +105,6 @@ const fromRequest = Effect.fn("GoogleImages.fromRequest")(function* (request: Re
     ) ?? {},
   )
 })
-
-// ---------------------------------------------------------------------------
-// 6. Response decoding
-// ---------------------------------------------------------------------------
 
 const decodeDocument = route.decodeJson(GoogleImageResponse)
 
@@ -257,10 +241,6 @@ const decodeResponse = Effect.fn("GoogleImages.decodeResponse")(function* (
     },
   })
 })
-
-// ---------------------------------------------------------------------------
-// 7. Protocol and route
-// ---------------------------------------------------------------------------
 
 export const protocol = MediaProtocol.inline<Request, ImageResponse>(route, {
   unsupported: ["mask", "size", "format"],

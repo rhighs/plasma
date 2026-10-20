@@ -78,7 +78,6 @@ import { InboxNotificationMenu } from "../../features/inbox/ui/InboxNotification
 import { notificationMuteStatus } from "../../features/notifications/ui/notificationMuteActions"
 import { useProjectNotificationPreferences } from "../../features/notifications/hooks/useProjectNotificationPreferences"
 import { useNotificationProjects } from "../../features/notifications/hooks/useNotificationProjects"
-import { GithubStarPrompt } from "./GithubStarPrompt"
 import { Popover } from "../../shared/ui/Popover"
 import { OPEN_REMOTE_PROJECT_EVENT } from "../../features/connections/model/connections"
 import { useRemoteMachineOnline, useRemoteMachines } from "../../features/connections/model/connections"
@@ -482,7 +481,6 @@ export function ProjectRail({
             onDismissUpdate={onDismissUpdate}
           />
           <div className="flex shrink-0 flex-col gap-px p-2">
-            <GithubStarPrompt />
             <RailAction
               label="Settings"
               icon={Settings}
@@ -709,7 +707,7 @@ function ProjectGroupSection({
           type="button"
           aria-expanded={!group.collapsed}
           aria-label={`${group.name}, ${countLabel}`}
-          title={`${group.name} · ${countLabel}`}
+          title={`${group.name}, ${countLabel}`}
           onClick={() => {
             if (groupSortable.consumeClick()) return
             onToggleCollapsed()
@@ -897,7 +895,7 @@ function ProjectCard({
         aria-current={selected ? "true" : undefined}
         className="flex min-w-0 flex-1 cursor-default items-center gap-2 text-left transition-[padding] duration-150 motion-reduce:transition-none group-hover:pr-6 group-has-[button:focus-visible]:pr-6"
       >
-        <div className="project-card-logo grid size-4 shrink-0 place-items-center transition-opacity group-hover:opacity-0">
+        <div className="project-card-logo grid size-4 shrink-0 place-items-center transition-opacity group-hover:opacity-0 group-has-[button:focus-visible]:opacity-0">
           {logoPath && !busy ? (
             <ProjectLogoIcon path={logoPath} className="size-4 rounded-sm" imageClassName="size-4" />
           ) : (
@@ -981,7 +979,7 @@ function ProjectCard({
           event.stopPropagation()
           onTogglePin(item.path)
         }}
-        className="absolute left-2 top-1/2 grid size-4 -translate-y-1/2 place-items-center rounded-sm text-content/55 opacity-0 pointer-events-none transition-opacity hover:text-content group-hover:pointer-events-auto group-hover:opacity-100"
+        className="absolute left-2 top-1/2 grid size-4 -translate-y-1/2 place-items-center rounded-sm text-content/55 opacity-0 pointer-events-none transition-opacity hover:text-content focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100"
       >
         {pinned ? <PinOff className="size-3.5" strokeWidth={1.75} /> : <Pin className="size-3.5" strokeWidth={1.75} />}
       </button>

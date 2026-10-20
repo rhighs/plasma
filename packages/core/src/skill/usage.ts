@@ -8,7 +8,7 @@ import { Database } from "../database/database.js"
 import type { SessionSchema } from "../session/schema.js"
 import { SkillUsageTable } from "./sql.js"
 
-export interface RecordInput {
+interface RecordInput {
   readonly skill: Skill.ID
   readonly sessionID: SessionSchema.ID
   readonly caller: Skill.Caller

@@ -27,6 +27,7 @@ type Props = {
   children?: ReactNode
   onCwdChange: (path: string) => void
   onNewTerminal?: () => void
+  onOpenFolder?: () => void
   onClose?: () => void
 }
 
@@ -39,7 +40,7 @@ const HOVER_CLOSE_MS = 100
 /* Both menus sit outside the trigger, so neither counts as a click-away. */
 const SELF = "[data-cwd-picker],[data-cwd-submenu]"
 
-type Row = { kind: "recent"; path: string } | { kind: "more" } | { kind: "new-terminal" }
+type Row = { kind: "recent"; path: string } | { kind: "more" } | { kind: "new-terminal" } | { kind: "open-folder" }
 
 export function CwdPicker({
   cwd,
@@ -56,6 +57,7 @@ export function CwdPicker({
   children,
   onCwdChange,
   onNewTerminal,
+  onOpenFolder,
   onClose,
 }: Props) {
   const [open, setOpen] = useState(false)
@@ -89,8 +91,9 @@ export function CwdPicker({
     }))
     if (hasMore) out.push({ kind: "more" })
     if (onNewTerminal) out.push({ kind: "new-terminal" })
+    if (onOpenFolder) out.push({ kind: "open-folder" })
     return out
-  }, [hasMore, onNewTerminal, previewRecents])
+  }, [hasMore, onNewTerminal, onOpenFolder, previewRecents])
 
   const dismiss = (restore = false) => {
     setOpen(false)
@@ -124,6 +127,10 @@ export function CwdPicker({
     dismiss(true)
     if (row.kind === "new-terminal") {
       onNewTerminal?.()
+      return
+    }
+    if (row.kind === "open-folder") {
+      onOpenFolder?.()
       return
     }
     onCwdChange(row.path)
@@ -173,6 +180,7 @@ export function CwdPicker({
   }
 
   const newTerminalIndex = onNewTerminal ? previewRecents.length + (hasMore ? 1 : 0) : -1
+  const openFolderIndex = onOpenFolder ? previewRecents.length + (hasMore ? 1 : 0) + (onNewTerminal ? 1 : 0) : -1
   const moreIndex = hasMore ? previewRecents.length : -1
 
   return (
@@ -238,6 +246,9 @@ export function CwdPicker({
                 </div>
               </>
             ) : null}
+            {previewRecents.length === 0 && mode !== "move" ? (
+              <p className="px-2.5 py-2 text-[13px] text-content/50">No recent projects</p>
+            ) : null}
             {previewRecents.length > 0 || mode === "move" ? (
               <>
                 <p className="px-2.5 pb-1 pt-2 text-[10px] uppercase tracking-widest text-content/50">
@@ -299,24 +310,43 @@ export function CwdPicker({
               </button>
             ) : null}
           </div>
-          {onNewTerminal ? (
+          {onNewTerminal || onOpenFolder ? (
             <div className="shrink-0 border-t border-stroke py-1">
-              <button
-                type="button"
-                role="menuitem"
-                onMouseDown={(e) => e.stopPropagation()}
-                onMouseEnter={() => {
-                  setMoreOpen(false)
-                  setActive(newTerminalIndex)
-                }}
-                onClick={() => pick({ kind: "new-terminal" })}
-                className={`flex w-full items-center justify-between gap-3 px-2.5 py-2 text-left ${
-                  active === newTerminalIndex ? "bg-selection text-content" : "text-content/80 hover:bg-content/5"
-                }`}
-              >
-                <span className="text-[13px]">New terminal</span>
-                <span className="shrink-0 font-mono text-[11px] text-content/45">{MOD}`</span>
-              </button>
+              {onNewTerminal ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onMouseEnter={() => {
+                    setMoreOpen(false)
+                    setActive(newTerminalIndex)
+                  }}
+                  onClick={() => pick({ kind: "new-terminal" })}
+                  className={`flex w-full items-center justify-between gap-3 px-2.5 py-2 text-left ${
+                    active === newTerminalIndex ? "bg-selection text-content" : "text-content/80 hover:bg-content/5"
+                  }`}
+                >
+                  <span className="text-[13px]">New terminal</span>
+                  <span className="shrink-0 font-mono text-[11px] text-content/45">{MOD}`</span>
+                </button>
+              ) : null}
+              {onOpenFolder ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onMouseEnter={() => {
+                    setMoreOpen(false)
+                    setActive(openFolderIndex)
+                  }}
+                  onClick={() => pick({ kind: "open-folder" })}
+                  className={`flex w-full items-center justify-between gap-3 px-2.5 py-2 text-left ${
+                    active === openFolderIndex ? "bg-selection text-content" : "text-content/80 hover:bg-content/5"
+                  }`}
+                >
+                  <span className="text-[13px]">Open folder…</span>
+                </button>
+              ) : null}
             </div>
           ) : null}
         </Popover>

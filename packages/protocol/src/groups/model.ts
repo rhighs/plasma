@@ -7,6 +7,22 @@ import { LocationQuery, locationQueryOpenApi } from "./location.js"
 
 export const ModelGroup = HttpApiGroup.make("server.model")
   .add(
+    HttpApiEndpoint.get("model.safeCatalog", "/api/model/catalog", {
+      query: LocationQuery,
+      success: Location.response(Model.Catalog),
+      error: ServiceUnavailableError,
+    })
+      .annotateMerge(locationQueryOpenApi)
+      .annotateMerge(
+        OpenApi.annotations({
+          identifier: "model.safeCatalog",
+          summary: "List browser-safe provider and model metadata",
+          description:
+            "Return configured models, variants and effective default without provider credentials or model request overlays.",
+        }),
+      ),
+  )
+  .add(
     HttpApiEndpoint.get("model.list", "/api/model", {
       query: LocationQuery,
       success: Location.response(Schema.Array(Model.Info)),

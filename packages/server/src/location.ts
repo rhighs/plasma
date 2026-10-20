@@ -4,6 +4,8 @@ import { AbsolutePath } from "@supercode/core/schema"
 import { Plugin } from "@supercode/core/plugin"
 import { Session } from "@supercode/core/session"
 import { InvalidRequestError, ServiceUnavailableError } from "@supercode/protocol/errors"
+import os from "node:os"
+import path from "node:path"
 import { Effect, Layer, Schema } from "effect"
 import { HttpServerRequest } from "effect/unstable/http"
 import { HttpApiMiddleware } from "effect/unstable/httpapi"
@@ -15,10 +17,7 @@ export class LocationMiddleware extends HttpApiMiddleware.Service<LocationMiddle
   "@supercode/HttpApiLocation",
 ) {}
 
-/**
- * Catalog reads (models, providers, agents, commands) wait for plugin activation to settle instead of answering with
- * the partial catalog of a cold start or of a reload in progress, and report 503 while it is still loading.
- */
+// Catalog reads wait for plugin activation so a cold start or reload never returns a partial catalog.
 export const catalogReady = Plugin.awaitActivation.pipe(
   Effect.timeoutOrElse({
     duration: "10 seconds",
@@ -60,8 +59,14 @@ export function requestRef(request: HttpServerRequest.HttpServerRequest): Locati
     query.get("location[directory]") ||
     (request.headers["x-supercode-directory"] ? decode(request.headers["x-supercode-directory"]) : process.cwd())
   return Location.Ref.make({
-    directory: AbsolutePath.make(directory),
+    directory: AbsolutePath.make(expandHome(directory)),
   })
+}
+
+function expandHome(directory: string) {
+  if (directory === "~") return os.homedir()
+  if (directory.startsWith("~/")) return path.join(os.homedir(), directory.slice(2))
+  return directory
 }
 
 function decode(input: string) {

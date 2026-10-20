@@ -29,7 +29,6 @@ export function serverHarnessCapability(
   return capabilities.get(directory ?? "")?.[provider]
 }
 
-/** A harness is selectable only after the server says it is ready. */
 export function isServerHarnessReady(provider: ServerHarnessProvider, directory?: string): boolean {
   return serverHarnessCapability(provider, directory)?.readiness.state === "ready"
 }
@@ -85,7 +84,6 @@ export function refreshServerHarnessCapabilities(
   return current
 }
 
-/** Test seam for stateful picker tests. */
 export function resetServerHarnessCapabilities(): void {
   capabilities.clear()
   version += 1

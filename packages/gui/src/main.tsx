@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client"
 import { listen } from "@tauri-apps/api/event"
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow"
 import { activateWindowAppearance, initAppearance } from "./features/settings/model/appearance"
+import { loadGuiConfig, watchGuiConfig } from "./features/settings/model/guiConfig"
 import { initSounds } from "./features/settings/model/sounds"
 import { abortQuit, askQuitConfirmation, commitQuit, loadBootWorkspace, reportQuitPoll } from "./app/model/appLifecycle"
 import { homeDir } from "./platform/tauri/fs"
@@ -17,12 +18,14 @@ performance.mark("supercode:bootstrap")
 // Let local boot IPC overlap loading/evaluating the workspace UI.
 const appLoaded = import("./app/App")
 
-initAppearance()
-initSounds()
+const guiConfigLoaded = loadGuiConfig().then(() => {
+  initAppearance()
+  initSounds()
+  watchGuiConfig()
+})
 installNativeContextMenuGuard()
-// Prime the real home directory before the first render so every `~/` file
-// reference resolves consistently. The IPC call is local and failures remain
-// best-effort, falling back to inference from a session's cwd.
+// Prime the home directory before the first render so `~/` paths resolve consistently.
+// Best-effort: on failure, paths fall back to inference from a session's cwd.
 const homeDirPrimed = homeDir()
   .then(setHomeDir)
   .catch(() => {})
@@ -73,22 +76,35 @@ void listen("quit_aborted", () => {
   abortQuit()
 })
 
-void Promise.all([homeDirPrimed, loadBootWorkspace(), appLoaded]).then(
-  ([, { windowTransfer, resumed, history, historyCwd }, { default: App }]) => {
-    performance.mark("supercode:workspace-ready")
-    const installedUpdate = windowTransfer ? null : consumeInstalledUpdate()
+if (new URLSearchParams(window.location.search).has("detached-terminal")) {
+  void import("./features/terminal/ui/DetachedTerminal").then(({ DetachedTerminal, detachedParams }) => {
+    const params = detachedParams(window.location.search)
     ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
       <React.StrictMode>
         <BootGate>
-          <App
-            windowTransfer={windowTransfer}
-            resumed={resumed}
-            installedUpdate={installedUpdate}
-            history={history}
-            historyCwd={historyCwd}
-          />
+          {params ? <DetachedTerminal params={params} /> : <p role="alert">Invalid terminal link.</p>}
         </BootGate>
       </React.StrictMode>,
     )
-  },
-)
+  })
+} else {
+  void Promise.all([guiConfigLoaded, homeDirPrimed, loadBootWorkspace(), appLoaded]).then(
+    ([, , { windowTransfer, resumed, history, historyCwd }, { default: App }]) => {
+      performance.mark("supercode:workspace-ready")
+      const installedUpdate = windowTransfer ? null : consumeInstalledUpdate()
+      ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+        <React.StrictMode>
+          <BootGate>
+            <App
+              windowTransfer={windowTransfer}
+              resumed={resumed}
+              installedUpdate={installedUpdate}
+              history={history}
+              historyCwd={historyCwd}
+            />
+          </BootGate>
+        </React.StrictMode>,
+      )
+    },
+  )
+}

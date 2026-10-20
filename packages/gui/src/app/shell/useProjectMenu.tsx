@@ -180,12 +180,7 @@ type Options = {
   onOpen?: () => void
 }
 
-/**
- * Right-click menu for a project: appearance, groups, pinning, editors,
- * notifications, and removal. Shared by the project rail and the project
- * pickers shown while the rail is hidden. Every change lands in storage,
- * which announces it through `subscribeProjectPathsChanged`.
- */
+/** Right-click menu for a project, shared by the rail and the pickers shown without it. Changes announce through `subscribeProjectPathsChanged`. */
 export function useProjectMenu({ onRemoveProject, onOpenNotificationSettings, onOpen }: Options) {
   const [projectMenu, setProjectMenu] = useState<(Point & { path: string; projectKey: string }) | null>(null)
   const [groupMenu, setGroupMenu] = useState<(Point & { id: string }) | null>(null)
@@ -392,7 +387,7 @@ export function useProjectMenu({ onRemoveProject, onOpenNotificationSettings, on
         )}
         footer={
           menuError ? (
-            <p role="alert" className="px-2 py-1 text-xs text-red-400">
+            <p role="alert" className="px-2 py-1 text-xs text-danger">
               {menuError}
             </p>
           ) : null

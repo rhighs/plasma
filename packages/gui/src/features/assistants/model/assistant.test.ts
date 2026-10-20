@@ -123,6 +123,6 @@ it("says what it needs from you", () => {
 })
 
 it("names an unnamed Assistant after its mascot", () => {
-  expect(defaultAssistantName("crab")).toBe("AssistantCrab")
-  expect(defaultAssistantName("mushroom")).toBe("AssistantShroom")
+  expect(defaultAssistantName("orbit")).toBe("AssistantOrbit")
+  expect(defaultAssistantName("mushroom")).toBe("AssistantCloud")
 })

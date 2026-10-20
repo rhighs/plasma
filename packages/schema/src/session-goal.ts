@@ -18,10 +18,7 @@ export const Evidence = Schema.Struct({
 }).annotate({ identifier: "SessionGoal.Evidence" })
 export interface Evidence extends Schema.Schema.Type<typeof Evidence> {}
 
-/**
- * A goal the user set for a Session, kept in Session metadata under `goal`. An active goal is part of the agent's
- * instructions. Agents and workflows record evidence against its acceptance criteria, keyed by criterion text.
- */
+/** A user-set Session goal under Session metadata `goal`; an active goal is part of the agent's instructions. */
 export const Info = Schema.Struct({
   text: Schema.String,
   status: Status,
@@ -55,3 +52,43 @@ export const fromMetadata = (metadata: Readonly<Record<string, unknown>> | undef
 
 export const markOf = (metadata: Readonly<Record<string, unknown>> | undefined) =>
   Option.getOrUndefined(decodeMark(metadata?.[key]))
+
+export type Command =
+  | { readonly type: "status" }
+  | { readonly type: "clear" }
+  | { readonly type: "set"; readonly text: string }
+
+export const command = (input: string): Command => {
+  const text = input.trim()
+  const word = text.toLowerCase()
+  if (word === "" || word === "status") return { type: "status" }
+  if (word === "clear") return { type: "clear" }
+  return { type: "set", text }
+}
+
+export const start = (text: string) => ({
+  text: "The user set the session goal. Start working toward it.",
+  description: `Goal set: ${text}`,
+  metadata: { [key]: "start" as const },
+})
+
+export const withGoal = <T>(metadata: Readonly<Record<string, T>> | undefined, goal: Info | undefined) => {
+  const rest = Object.fromEntries(Object.entries(metadata ?? {}).filter(([name]) => name !== key))
+  if (!goal) return rest
+  return {
+    ...rest,
+    [key]: {
+      text: goal.text,
+      status: goal.status,
+      ...(goal.acceptance ? { acceptance: [...goal.acceptance] } : {}),
+      ...(goal.evidence ? { evidence: { ...goal.evidence } } : {}),
+    },
+  }
+}
+
+export const summary = (goal: Info | undefined) => {
+  if (!goal) return "No goal set"
+  const all = criteria(goal)
+  const done = all.filter((c) => c.evidence?.status === "met").length
+  return `Goal ${goal.status}: ${goal.text}${all.length ? ` (${done}/${all.length} criteria met)` : ""}`
+}

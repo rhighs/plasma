@@ -15,10 +15,6 @@ const UPSCALE_MODEL = "creative"
 /** Base64 JSON instead of raw bytes, so the seed and finish reason arrive with the image. */
 const HEADERS = { accept: "application/json" }
 
-// ---------------------------------------------------------------------------
-// 1. Public model input
-// ---------------------------------------------------------------------------
-
 export type StabilityStylePreset = OpenString<
   | "enhance"
   | "anime"
@@ -56,10 +52,6 @@ export type StabilityUpscaleOptions = {
 export type Request = ImageRequestFor<StabilityImageOptions>
 export type UpscaleRequest = ImageRequestFor<StabilityUpscaleOptions>
 
-// ---------------------------------------------------------------------------
-// 2. Token and response schemas
-// ---------------------------------------------------------------------------
-
 export const Token = Schema.Struct({ id: Schema.String })
 export type Token = Schema.Schema.Type<typeof Token>
 
@@ -72,10 +64,6 @@ const ImageDocument = Schema.Struct({
 })
 
 const Started = Schema.Struct({ id: Schema.String })
-
-// ---------------------------------------------------------------------------
-// 5. Request body construction
-// ---------------------------------------------------------------------------
 
 /** `sd3.5-*` ids share the `sd3` endpoint and select the model with a form field. */
 const endpoint = (model: string) => (model.startsWith("sd3") ? "sd3" : model)
@@ -131,10 +119,6 @@ const fromUpscaleRequest = Effect.fn("StabilityImages.fromUpscaleRequest")(funct
   )
 })
 
-// ---------------------------------------------------------------------------
-// 6. Response decoding
-// ---------------------------------------------------------------------------
-
 const decodeImageDocument = (identity: MediaProtocol.Identity) => {
   const decode = identity.decodeJson(ImageDocument)
   return Effect.fn("StabilityImages.decodeImage")(function* (response: HttpClientResponse.HttpClientResponse) {
@@ -179,10 +163,6 @@ const decodeUpscaleResult = Effect.fn("StabilityImages.decodeUpscaleResult")(fun
   }
   return yield* decodeUpscaleImage(response)
 })
-
-// ---------------------------------------------------------------------------
-// 7. Protocol and route
-// ---------------------------------------------------------------------------
 
 export const protocol = MediaProtocol.inline<Request, ImageResponse>(route, {
   unsupported: ["size", "mask"],

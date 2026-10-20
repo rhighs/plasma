@@ -2,36 +2,36 @@ import { orthogonalPathPoints, type DiagramBounds, type DiagramPoint } from "./g
 
 export type SpatialRole = "body" | "boundary" | "terminal" | "route" | "label"
 
-export interface SpatialSpan {
+interface SpatialSpan {
   readonly y: number
   readonly fromX: number
   readonly toX: number
 }
 
-export interface SpatialClaim {
+interface SpatialClaim {
   readonly id: string
   readonly owner: string
   readonly role: SpatialRole
   readonly spans: readonly SpatialSpan[]
 }
 
-export interface SpatialContact {
+interface SpatialContact {
   owner: string
   points: readonly DiagramPoint[]
 }
 
-export interface SpatialConflict {
+interface SpatialConflict {
   moving: SpatialClaim
   existing: SpatialClaim
   point: DiagramPoint
 }
 
-export interface SpatialClearance {
+interface SpatialClearance {
   x: number
   y: number
 }
 
-export interface SpatialCollisionPolicy {
+interface SpatialCollisionPolicy {
   contacts?: readonly SpatialContact[]
   clearance?: number | SpatialClearance | Partial<Record<SpatialRole, number | SpatialClearance>>
 }
@@ -44,7 +44,7 @@ function assertFiniteInteger(value: number, name: string): void {
   if (!Number.isFinite(value) || !Number.isInteger(value)) throw new RangeError(`${name} must be a finite integer`)
 }
 
-export function spatialRectSpans(bounds: Pick<DiagramBounds, "left" | "top" | "width" | "height">): SpatialSpan[] {
+function spatialRectSpans(bounds: Pick<DiagramBounds, "left" | "top" | "width" | "height">): SpatialSpan[] {
   assertFiniteInteger(bounds.left, "bounds.left")
   assertFiniteInteger(bounds.top, "bounds.top")
   assertFiniteInteger(bounds.width, "bounds.width")
@@ -55,7 +55,7 @@ export function spatialRectSpans(bounds: Pick<DiagramBounds, "left" | "top" | "w
   )
 }
 
-export function spatialPathSpans(points: readonly DiagramPoint[]): SpatialSpan[] {
+function spatialPathSpans(points: readonly DiagramPoint[]): SpatialSpan[] {
   for (const [index, point] of points.entries()) {
     assertFiniteInteger(point.x, `points[${index}].x`)
     assertFiniteInteger(point.y, `points[${index}].y`)

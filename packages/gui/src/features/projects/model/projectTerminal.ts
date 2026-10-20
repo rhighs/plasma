@@ -21,7 +21,7 @@ export type ProjectTerminalDock = {
   open: boolean
 }
 
-export const DOCK_SIZE_DEFAULT = {
+const DOCK_SIZE_DEFAULT = {
   top: 220,
   bottom: 220,
   left: 360,
@@ -124,11 +124,7 @@ export function reorderDockTerminals(dock: ProjectTerminalDock, files: FilePaneT
   return { ...dock, pane: { ...dock.pane, files } }
 }
 
-export function patchDockTerminal(
-  dock: ProjectTerminalDock,
-  fileId: string,
-  patch: TerminalMetaPatch,
-): ProjectTerminalDock {
+function patchDockTerminal(dock: ProjectTerminalDock, fileId: string, patch: TerminalMetaPatch): ProjectTerminalDock {
   let changed = false
   const files = dock.pane.files.map((file) => {
     if (!file.terminal || file.id !== fileId) return file
@@ -253,11 +249,7 @@ export function applyDockGridStyle(el: HTMLElement, side: DockSide | null, size:
   el.style.gridTemplateAreas = String(style.gridTemplateAreas ?? "")
 }
 
-/**
- * A dock follows the tabs of its project into a new window only when
- * every remaining tab of that project is leaving too — otherwise the
- * original window keeps the running terminals.
- */
+/** A dock moves to a new window only when all remaining tabs of its project leave too. */
 export function splitProjectTerminalsForMove(
   docks: ProjectTerminalDock[],
   movingTabs: WorkspaceTab[],

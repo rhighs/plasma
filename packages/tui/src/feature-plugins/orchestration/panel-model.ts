@@ -5,11 +5,7 @@ import type { RGBA } from "@opentui/core"
 import { clock, SEP } from "../../component/progress/format"
 import { resultText } from "./evidence"
 
-/**
- * The read model behind the workflow panel. Every field comes from runtime state
- * or is explicitly derived from it (elapsed time, staleness age). Nothing here
- * invents progress: unknown inputs degrade to `unknown`, never to success.
- */
+/** Read model for the workflow panel; unknown inputs degrade to `unknown`, never to success. */
 
 /** The runtime's own state vocabulary, plus `unknown` for a row the runtime has no state for. */
 export type RowState =
@@ -137,8 +133,12 @@ const FOCUS = new Set<RowState>(["running", "waiting", "ready", "blocked", "fail
 
 /** The row a fresh cursor starts on: the first one needing attention, else the top. */
 export function focusIndex(rows: readonly PanelRow[]): number {
-  const index = rows.findIndex((row) => FOCUS.has(row.state))
-  return index < 0 ? 0 : index
+  const index = rows.findIndex((row) => row.kind !== "phase" && FOCUS.has(row.state))
+  if (index >= 0) return index
+  return Math.max(
+    0,
+    rows.findIndex((row) => FOCUS.has(row.state)),
+  )
 }
 
 /**
@@ -294,6 +294,27 @@ export function panelCounts(rows: readonly PanelRow[]) {
   }
 }
 
+export function phaseWord(rows: readonly PanelRow[], idx: number): string {
+  const end = rows.findIndex((row, i) => i > idx && row.kind === "phase")
+  const units = rows.slice(idx + 1, end < 0 ? undefined : end)
+  if (units.length === 0) return "pending"
+  if (units.some((row) => row.state === "failed" || row.state === "timed_out")) return "failed"
+  if (units.every((row) => row.state === "completed")) return "done"
+  if (units.some((row) => row.state === "running")) return "running"
+  if (units.some((row) => row.state === "waiting" || row.state === "blocked")) return "waiting"
+  if (units.some((row) => row.state === "completed")) return "running"
+  return "pending"
+}
+
+export function agentCounts(rows: readonly PanelRow[]) {
+  const agents = rows.filter((row) => row.kind !== "phase" && row.task !== undefined)
+  return {
+    total: agents.length,
+    done: agents.filter((row) => row.state === "completed").length,
+    running: agents.filter((row) => row.state === "running").length,
+  }
+}
+
 /**
  * Freshness of the projected state. A missed connection is reported as such; it is
  * never evidence that running work failed, only that this client cannot currently verify it.
@@ -301,6 +322,6 @@ export function panelCounts(rows: readonly PanelRow[]) {
 export function freshnessLabel(status: ConnectionStatus, latest: number | undefined, now: number): string {
   const age = latest === undefined ? undefined : Math.max(0, now - latest)
   if (status !== "connected")
-    return age === undefined ? `${status} · state unverified` : `${status} · last state ${clock(age)} ago`
+    return age === undefined ? `${status} · no state yet` : `${status} · last state ${clock(age)} ago`
   return age === undefined ? "no state observed" : `updated ${clock(age)} ago`
 }

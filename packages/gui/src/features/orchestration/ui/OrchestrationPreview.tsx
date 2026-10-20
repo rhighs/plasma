@@ -603,7 +603,7 @@ export function OrchestrationPreview({ block, busy }: { block: Block; busy?: boo
         </button>
       )}
       {(error || proposal.error) && (
-        <p role="alert" className="px-3 py-2 text-[12px] text-red-400">
+        <p role="alert" className="px-3 py-2 text-[12px] text-danger">
           {error ?? proposal.error}
         </p>
       )}

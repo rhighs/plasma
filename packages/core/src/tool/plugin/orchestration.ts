@@ -304,11 +304,11 @@ export const Plugin = {
               if (input.action === "join") yield* channels.join(context.sessionID, channel.id)
               if (input.action === "leave") yield* channels.leave(context.sessionID, channel.id)
               if (input.action === "topic") {
-                if (!input.topic) return yield* new ToolFailure({ message: "topic needs topic" })
+                if (!input.topic) return yield* new ToolFailure({ message: "topic requires a topic" })
                 yield* channels.setTopic(scope, channel.id, input.topic)
               }
               if (input.action === "notify") {
-                if (!input.notify) return yield* new ToolFailure({ message: "notify needs notify" })
+                if (!input.notify) return yield* new ToolFailure({ message: "notify requires a notify setting" })
                 yield* channels.setNotify(context.sessionID, channel.id, input.notify)
               }
               return { output: { count: 1 }, content: `#${channel.name}: ${input.action} done.` }

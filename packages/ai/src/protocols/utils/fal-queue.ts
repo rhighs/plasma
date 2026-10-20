@@ -8,7 +8,7 @@ import { ProviderShared, optionalNull } from "../shared.js"
 
 export const DEFAULT_BASE_URL = "https://queue.fal.run"
 
-/** fal hands back absolute follow-up URLs on submit; they are authoritative for status, result, and cancel. */
+/** fal hands back absolute follow-up URLs on submit; they are the status, result, and cancel URLs. */
 export const Token = Schema.Struct({
   requestID: Schema.String,
   statusURL: Schema.String,

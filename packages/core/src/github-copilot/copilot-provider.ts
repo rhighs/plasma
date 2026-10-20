@@ -8,29 +8,14 @@ const VERSION = "0.1.0"
 export type OpenaiCompatibleModelId = string
 
 export interface OpenaiCompatibleProviderSettings {
-  /**
-   * API key for authenticating requests.
-   */
   apiKey?: string
 
-  /**
-   * Base URL for the OpenAI Compatible API calls.
-   */
   baseURL?: string
 
-  /**
-   * Name of the provider.
-   */
   name?: string
 
-  /**
-   * Custom headers to include in the requests.
-   */
   headers?: Record<string, string>
 
-  /**
-   * Custom fetch implementation.
-   */
   fetch?: FetchFunction
 }
 
@@ -41,9 +26,6 @@ export interface OpenaiCompatibleProvider {
   languageModel(modelId: OpenaiCompatibleModelId): LanguageModelV3
 }
 
-/**
- * Create an OpenAI Compatible provider instance.
- */
 export function createOpenaiCompatible(options: OpenaiCompatibleProviderSettings = {}): OpenaiCompatibleProvider {
   const baseURL = withoutTrailingSlash(options.baseURL ?? "https://api.openai.com/v1")
 

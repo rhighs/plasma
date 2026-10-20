@@ -106,8 +106,7 @@ const verifyAll = async (ctx: Context, id: string, trusted: readonly string[], p
   } satisfies VerifyResult
 }
 
-const NO_OBJECTIVE =
-  "Say what to do: start the ultra workflow with a task from the command palette, or set a goal with /goal first."
+const NO_OBJECTIVE = "Start the ultra workflow with a task from the command palette, or set a goal with /goal first."
 
 /**
  * Plans, explores independent questions in parallel, implements, verifies with bounded repair, reviews, fixes

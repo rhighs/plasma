@@ -82,6 +82,8 @@ export interface Interface {
   ) => Effect.Effect<void, ActiveRunConflict | UnboundSession | ProviderMismatch | HarnessProcess.Failure>
   /** Stops only a child process registered by this coordinator. */
   readonly interrupt: (sessionID: SessionID) => Effect.Effect<boolean, HarnessProcess.Failure>
+  /** Stops an owned child after its provider has already reported a terminal outcome. */
+  readonly finish: (sessionID: SessionID, status: "succeeded" | "failed" | "interrupted") => Effect.Effect<boolean>
   /** Waits for a live child to settle or for its observation to become uncertain. */
   readonly awaitIdle: (sessionID: SessionID) => Effect.Effect<void>
 }
@@ -95,6 +97,8 @@ interface State {
   readonly done: Deferred.Deferred<void>
   stopping: boolean
   recoveryRequired: boolean
+  settling: boolean
+  terminalStatus?: "succeeded" | "failed" | "interrupted"
 }
 
 /**
@@ -108,39 +112,70 @@ export const make = (dependencies: Dependencies) =>
     const states = new Map<SessionID, State>()
 
     const settle = (state: State, exit: HarnessProcess.Exit) =>
-      locks.withLock(state.input.sessionID)(
-        Effect.gen(function* () {
-          if (states.get(state.input.sessionID) !== state || state.recoveryRequired) return
-          const status = state.stopping ? "interrupted" : exit.code === 0 ? "succeeded" : "failed"
-          const reason = state.stopping ? "interrupted" : exit.code === 0 ? "exited" : "failed"
-          yield* dependencies.events.runTerminalized({
-            sessionID: state.input.sessionID,
-            runID: state.input.runID,
-            status,
-          })
-          yield* dependencies.events.launchEnded({
-            sessionID: state.input.sessionID,
-            launchID: state.input.launchID,
-            reason,
-            exitCode: exit.code,
-          })
-          states.delete(state.input.sessionID)
-          yield* Deferred.succeed(state.done, undefined)
+      Effect.gen(function* () {
+        const terminal = yield* locks.withLock(state.input.sessionID)(
+          Effect.sync(() => {
+            if (states.get(state.input.sessionID) !== state || state.recoveryRequired || state.settling) return
+            state.settling = true
+            const status = state.terminalStatus ?? (exit.code === 0 ? "succeeded" : "failed")
+            return {
+              status,
+              reason: status === "succeeded" ? "exited" : status === "failed" ? "failed" : "interrupted",
+            } satisfies {
+              readonly status: "succeeded" | "failed" | "interrupted"
+              readonly reason: "exited" | "interrupted" | "failed"
+            }
+          }),
+        )
+        if (!terminal) return
+        yield* dependencies.events.runTerminalized({
+          sessionID: state.input.sessionID,
+          runID: state.input.runID,
+          status: terminal.status,
+        })
+        yield* dependencies.events.launchEnded({
+          sessionID: state.input.sessionID,
+          launchID: state.input.launchID,
+          reason: terminal.reason,
+          exitCode: exit.code,
+        })
+        yield* locks.withLock(state.input.sessionID)(
+          Effect.gen(function* () {
+            if (states.get(state.input.sessionID) !== state || state.recoveryRequired) return
+            states.delete(state.input.sessionID)
+            yield* Deferred.succeed(state.done, undefined)
+          }),
+        )
+      })
+
+    const requireRecovery = (state: State, reason: string) =>
+      Effect.gen(function* () {
+        const recovery = yield* locks.withLock(state.input.sessionID)(
+          Effect.sync(() => {
+            if (states.get(state.input.sessionID) !== state || state.recoveryRequired || state.settling) return
+            state.recoveryRequired = true
+            return { sessionID: state.input.sessionID, launchID: state.input.launchID, reason }
+          }),
+        )
+        if (!recovery) return
+        yield* dependencies.events.recoveryRequired(recovery)
+        yield* Deferred.succeed(state.done, undefined)
+      })
+
+    const beginStop = (sessionID: SessionID, status: "succeeded" | "failed" | "interrupted") =>
+      locks.withLock(sessionID)(
+        Effect.sync(() => {
+          const state = states.get(sessionID)
+          if (!state || state.recoveryRequired || state.stopping || state.settling) return
+          state.stopping = true
+          state.terminalStatus = status
+          return state
         }),
       )
 
-    const requireRecovery = (state: State, reason: string) =>
-      locks.withLock(state.input.sessionID)(
-        Effect.gen(function* () {
-          if (states.get(state.input.sessionID) !== state || state.recoveryRequired) return
-          state.recoveryRequired = true
-          yield* dependencies.events.recoveryRequired({
-            sessionID: state.input.sessionID,
-            launchID: state.input.launchID,
-            reason,
-          })
-          yield* Deferred.succeed(state.done, undefined)
-        }),
+    const stop = (state: State) =>
+      state.process.stop.pipe(
+        Effect.catch((error) => requireRecovery(state, error.message).pipe(Effect.andThen(Effect.fail(error)))),
       )
 
     const observe = (state: State) =>
@@ -219,6 +254,7 @@ export const make = (dependencies: Dependencies) =>
             done: yield* Deferred.make<void>(),
             stopping: false,
             recoveryRequired: false,
+            settling: false,
           }
           states.set(input.sessionID, state)
           fork(observe(state))
@@ -226,30 +262,20 @@ export const make = (dependencies: Dependencies) =>
       )
 
     const interrupt = (sessionID: SessionID) =>
-      locks.withLock(sessionID)(
-        Effect.gen(function* () {
-          const state = states.get(sessionID)
-          if (!state || state.recoveryRequired) return false
-          yield* state.process.stop.pipe(
-            Effect.tap(() =>
-              Effect.sync(() => {
-                state.stopping = true
-              }),
-            ),
-            Effect.tapError((error) => {
-              state.recoveryRequired = true
-              return dependencies.events
-                .recoveryRequired({
-                  sessionID: state.input.sessionID,
-                  launchID: state.input.launchID,
-                  reason: error.message,
-                })
-                .pipe(Effect.andThen(Deferred.succeed(state.done, undefined)))
-            }),
-          )
-          return true
-        }),
-      )
+      Effect.gen(function* () {
+        const state = yield* beginStop(sessionID, "interrupted")
+        if (!state) return false
+        yield* stop(state)
+        return true
+      })
+
+    const finish = (sessionID: SessionID, status: "succeeded" | "failed" | "interrupted") =>
+      Effect.gen(function* () {
+        const state = yield* beginStop(sessionID, status)
+        if (!state) return false
+        fork(stop(state).pipe(Effect.catch(() => Effect.void)))
+        return true
+      })
 
     return {
       active: Effect.sync(
@@ -259,6 +285,7 @@ export const make = (dependencies: Dependencies) =>
       isRecoveryRequired: (sessionID) => Effect.sync(() => states.get(sessionID)?.recoveryRequired ?? false),
       launch,
       interrupt,
+      finish,
       awaitIdle: (sessionID) => {
         const state = states.get(sessionID)
         if (!state) return Effect.void

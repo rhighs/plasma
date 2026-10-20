@@ -16,14 +16,7 @@ import { Runtime } from "../../../framework/runtime"
 import { ServerConnection } from "../../../services/server-connection"
 import { errorMessage } from "../../../util/error"
 
-/**
- * Keeps this machine reachable from the control plane.
- *
- * The connector dials out and stays connected; it never listens. Closing it
- * stops remote access and nothing else — the local server, the sessions and the
- * TUI are untouched, which is the whole point of running this beside them
- * rather than inside them.
- */
+/** Keeps this machine reachable from the control plane. Dials out only; stopping it leaves the local server and sessions running. */
 const handler = Effect.fn("cli.remote.connect")(function* (
   input: Runtime.Input<typeof Commands.commands.remote.commands.connect>,
 ) {
@@ -38,7 +31,6 @@ const handler = Effect.fn("cli.remote.connect")(function* (
   })
   const local = { baseUrl: server.endpoint.url, headers: Service.headers(server.endpoint) }
 
-  // The log lives beside the machine key: same directory, same lifetime.
   const log = yield* CommandLog.make(join(Identity.directory, "commands.db"))
   const outbox = yield* Outbox.make(join(Identity.directory, "outbox.db"))
   const executor = RelayExecutor.make({ ...local, log })

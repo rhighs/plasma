@@ -1,13 +1,13 @@
 import type { HarnessEvent } from "../../integrations/harness/core/types"
 
-export type ScheduledFlush = { kind: "raf" | "timeout"; id: number }
+type ScheduledFlush = { kind: "raf" | "timeout"; id: number }
 
 /**
  * Each flush re-renders the app shell, so a visible stream lands at ~30Hz
  * rather than every frame; paced text animates between flushes on its own.
  * Just under two 60Hz frames, so frame jitter can't halve the rate.
  */
-export const FOREGROUND_FLUSH_MS = 30
+const FOREGROUND_FLUSH_MS = 30
 
 export function cancelScheduledFlush(handle: ScheduledFlush | null) {
   if (!handle) return

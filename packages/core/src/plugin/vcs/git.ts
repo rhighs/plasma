@@ -45,11 +45,7 @@ export const Plugin = define({
   }),
 })
 
-/**
- * Git adapter for the Vcs service. Ported from the V1 pipeline: patches are
- * batched through one `git diff` invocation where possible and capped by
- * per-file and total byte budgets, falling back to empty patches when capped.
- */
+/** Git Vcs adapter; batches patches through one `git diff` and falls back to empty patches over byte budgets. */
 function make(proc: AppProcess.Interface, input: { directory: string; worktree: string }) {
   // Listing commands scope pathspecs to the requested directory; per-file
   // commands run from the worktree root because git lists root-relative paths.

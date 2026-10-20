@@ -17,10 +17,7 @@ fn project_logos_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-/// Projects are keyed by their full path, which sanitizing alone cannot keep
-/// apart: `a-b/c` and `a/b/c` both collapse to `a-b-c`, and a deep checkout can
-/// outgrow the filesystem's name limit. So every stem carries a hash of the
-/// whole key and keeps only as much of its readable tail as fits.
+/// Sanitizing alone maps `a-b/c` and `a/b/c` to the same stem, so every stem carries a hash of the full key.
 const MAX_STEM_CHARS: usize = 96;
 /// `-` plus the hex hash.
 const HASH_CHARS: usize = 17;
@@ -135,9 +132,7 @@ pub async fn save_project_logo(
     .map_err(|e| e.to_string())?
 }
 
-/// Drops a logo file the app itself copied in. Logos saved before the key scheme
-/// changed live under a stem we can no longer derive, so the caller hands us the
-/// path it had stored; anything outside the logo directory is ignored.
+/// Drops a logo the app copied in. Older logos live under stems we can no longer derive, so the caller passes the stored path; paths outside the logo directory are ignored.
 fn forget_logo_file_sync(app: &AppHandle, path: &str) -> Result<(), String> {
     let dir = project_logos_dir(app)?;
     let file = expand_home(path);

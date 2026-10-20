@@ -2,13 +2,7 @@ import type { ReactNode } from "react"
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native"
 import { useTheme } from "../theme/index.js"
 
-/**
- * The controls every screen builds from.
- *
- * Tap targets are at least 44 points tall — Apple's minimum and the number the
- * reference audit found 98.6% of a competitor's controls below — and every
- * pressable states its role so a screen reader announces a button, not a view.
- */
+/** The controls every screen builds from. Tap targets are at least 44 points tall, and each pressable states its role. */
 
 export interface ButtonProps {
   readonly label: string

@@ -16,10 +16,7 @@ import { useToast } from "../ui/toast"
 import { errorMessage } from "../util/error"
 import { abbreviateHome } from "../util/path-format"
 
-/**
- * The skills manager: every installed skill with its scope, path and usage, plus the
- * non-destructive actions — open in the configured editor, copy the path.
- */
+/** Installed skills with scope, path and usage; open in the editor or copy the path. */
 export function DialogSkills() {
   const dialog = useDialog()
   const data = useData()
@@ -150,11 +147,7 @@ export function DialogSkills() {
   )
 }
 
-/**
- * The scope discovery distinguished for this skill, when the path proves one:
- * a Claude Code plugin install, the project, or home (global). A skill whose path
- * proves none (for example an absolute path in `skills.paths`) shows its path only.
- */
+/** Scope proven by the path (plugin install, project or home); an unproven path shows no scope. */
 function scope(project: string | undefined, home: string, file: string) {
   if (project && within(project, file)) return "project"
   if (within(path.join(home, ".claude", "plugins"), file)) return "plugin"

@@ -1131,7 +1131,6 @@ describe("plan keys", () => {
   })
 
   it("does not adopt a saved plan block when the turn counter starts over", () => {
-    // First run of the app: this is the session's first turn, so gen is 1.
     let session = appendUser(newSession("claude", "/repo"), "plan the refactor")
     session = applyHarnessEvent(session, {
       type: "plan",
@@ -1145,7 +1144,6 @@ describe("plan keys", () => {
       session.blocks.find((block) => block.role === "plan")?.plan?.key,
     )
 
-    // Second run: the counter is back to 1 and the user plans again.
     let reopened: Session = { ...session, blocks: saved.blocks }
     reopened = appendUser(reopened, "plan the follow-up")
     reopened = applyHarnessEvent(reopened, {
@@ -1347,6 +1345,50 @@ describe("clarifying questions", () => {
       decision: "answered",
     })
     expect(session.pendingQuestion).toBeUndefined()
+  })
+
+  it("records the submitted answers in the transcript", () => {
+    let session = newSession("claude", "/repo")
+    session = applyHarnessEvent(session, { type: "question.asked", requestId: 3, questions })
+    session = applyHarnessEvent(session, {
+      type: "question.resolved",
+      requestId: 3,
+      decision: "answered",
+      reply: { kind: "answered", answers: { "Which file?": ["b.ts"] } },
+    })
+    expect(session.blocks).toHaveLength(1)
+    expect(session.blocks[0].questionResult).toEqual({
+      status: "answered",
+      items: [{ prompt: "Which file?", answers: ["b.ts"] }],
+    })
+  })
+
+  it("records an expired form without answers and ignores a stale resolution", () => {
+    let session = newSession("claude", "/repo")
+    session = applyHarnessEvent(session, { type: "question.asked", requestId: 3, questions })
+    const stale = applyHarnessEvent(session, { type: "question.resolved", requestId: 9, decision: "expired" })
+    expect(stale).toBe(session)
+    session = applyHarnessEvent(session, { type: "question.resolved", requestId: 3, decision: "expired" })
+    expect(session.pendingQuestion).toBeUndefined()
+    expect(session.blocks[0].questionResult).toEqual({
+      status: "expired",
+      items: [{ prompt: "Which file?", answers: [] }],
+    })
+  })
+
+  it("records a skipped form and leaves no card for a cancelled one", () => {
+    let session = newSession("claude", "/repo")
+    session = applyHarnessEvent(session, { type: "question.asked", requestId: 3, questions })
+    session = applyHarnessEvent(session, { type: "question.resolved", requestId: 3, decision: "skipped" })
+    expect(session.pendingQuestion).toBeUndefined()
+    expect(session.blocks[0].questionResult).toEqual({
+      status: "skipped",
+      items: [{ prompt: "Which file?", answers: [] }],
+    })
+    session = applyHarnessEvent(session, { type: "question.asked", requestId: 4, questions })
+    session = applyHarnessEvent(session, { type: "question.resolved", requestId: 4, decision: "cancelled" })
+    expect(session.pendingQuestion).toBeUndefined()
+    expect(session.blocks).toHaveLength(1)
   })
 
   it("drops a parked prompt when the turn stops", () => {

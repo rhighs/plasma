@@ -14,14 +14,12 @@ export class Failure extends Schema.TaggedError<Failure>()("HarnessProcess.Failu
   message: Schema.String,
 }) {}
 
-/** Input accepted by the server-owned child process factory. */
 export interface Input {
   readonly sessionID: SessionID
   readonly launchID: Harness.LaunchID
   readonly provider: Harness.Provider
 }
 
-/** A process that was created and remains owned by this server process. */
 export interface Owned {
   readonly wait: Effect.Effect<Exit, Failure>
   readonly stop: Effect.Effect<void, Failure>

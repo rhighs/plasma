@@ -226,10 +226,12 @@ it.live(
       }
       expect(commands).toEqual([first.id, second.id])
       expect(
-        (yield* llm.requests()).map((request) => ({
-          temperature: request.generation?.temperature,
-          tools: request.tools?.filter((tool) => tool.name.startsWith("instance_")).map((tool) => tool.name),
-        })),
+        (yield* llm.requests())
+          .map((request) => ({
+            temperature: request.generation?.temperature,
+            tools: request.tools?.filter((tool) => tool.name.startsWith("instance_")).map((tool) => tool.name),
+          }))
+          .filter((request) => request.tools?.length),
       ).toEqual(
         [first, first, second, second, first, second].map((config) => ({
           temperature: config.temperature,

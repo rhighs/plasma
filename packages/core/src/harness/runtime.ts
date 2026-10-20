@@ -4,6 +4,7 @@ import { Cache, Context, Duration, Effect, Layer, Schema } from "effect"
 import { Harness } from "@supercode/schema/harness"
 import { WorkspaceID } from "@supercode/schema/workspace-id"
 import { makeLocationNode } from "@supercode/util/effect/app-node"
+import { Global } from "@supercode/util/global"
 import { Config } from "../config.js"
 import { Environment } from "../environment/index.js"
 import { Location } from "../location.js"
@@ -89,6 +90,7 @@ export interface Replay {
 
 export interface Dependencies {
   readonly config: Pick<Config.Interface, "entries">
+  readonly serverConfigDirectory: string
   /** Checks a configured profile only on the server that owns the launch. */
   readonly profileDirectory: HarnessProfile.DirectoryValidator
   readonly readiness: Pick<HarnessReadiness.Interface, "probe">
@@ -102,6 +104,8 @@ export interface Options {
 }
 
 export interface Interface {
+  /** Returns the effective client-safe harness configuration. */
+  readonly config: () => Effect.Effect<HarnessConfig.PublicInfo>
   readonly capabilities: () => Effect.Effect<readonly Harness.CapabilitySnapshot[]>
   readonly create: (
     input: CreateInput,
@@ -146,7 +150,9 @@ export function make(dependencies: Dependencies, options: Options = {}): Effect.
       lookup: (key) => dependencies.readiness.probe(readinessInput(key)),
     })
     const settings = Effect.fn("HarnessRuntime.settings")(function* () {
-      return HarnessConfig.resolve(yield* dependencies.config.entries())
+      return HarnessConfig.resolve(yield* dependencies.config.entries(), {
+        serverConfigDirectory: dependencies.serverConfigDirectory,
+      })
     })
     const assess = Effect.fn("HarnessRuntime.assess")(function* (
       settings: HarnessConfig.Settings,
@@ -204,6 +210,7 @@ export function make(dependencies: Dependencies, options: Options = {}): Effect.
     })
 
     return {
+      config: () => settings().pipe(Effect.map(HarnessConfig.publicSettings)),
       capabilities: Effect.fn("HarnessRuntime.capabilities")(function* () {
         const resolved = yield* settings()
         return yield* Effect.forEach(
@@ -433,6 +440,7 @@ const layer = Layer.effect(
     return Service.of(
       yield* make({
         config: yield* Config.Service,
+        serverConfigDirectory: (yield* Global.Service).config,
         profileDirectory: HarnessProfile.directoryValidator((yield* Environment.Service).files),
         readiness: yield* HarnessReadiness.Service,
         store: yield* HarnessStore.Service,
@@ -445,5 +453,5 @@ const layer = Layer.effect(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [Config.node, Environment.node, HarnessReadiness.node, HarnessStore.node, Session.node],
+  deps: [Config.node, Environment.node, Global.node, HarnessReadiness.node, HarnessStore.node, Session.node],
 })

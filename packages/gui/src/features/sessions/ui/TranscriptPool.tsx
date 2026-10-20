@@ -14,12 +14,7 @@ export type TranscriptPoolEntry = {
   host: HTMLElement | null
 }
 
-/**
- * Owns one mounted transcript per recently shown session. A pane lends it a
- * host element; the transcript renders into a container that moves between
- * hosts, so switching back to a session reuses its parsed, laid-out DOM
- * instead of mounting every turn and markdown block again.
- */
+/** Keeps one mounted transcript per recent session and moves it between pane hosts. */
 export class TranscriptPool {
   private entries = new Map<string, TranscriptPoolEntry>()
   private listeners = new Set<() => void>()
@@ -99,7 +94,6 @@ function createContainer() {
   return node
 }
 
-/** Renders every pooled transcript into its current container. */
 export const TranscriptPoolOutlet = memo(function TranscriptPoolOutlet({ pool }: { pool: TranscriptPool }) {
   const entries = useSyncExternalStore(pool.subscribe, pool.getSnapshot, pool.getSnapshot)
   return entries.map((entry) => <PooledEntry key={entry.id} entry={entry} />)

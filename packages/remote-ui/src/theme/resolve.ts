@@ -17,18 +17,8 @@ import type {
 } from "./tokens.js"
 
 /**
- * Turns a scheme into the concrete token set a component reads.
- *
- * The scales below are scheme-independent on purpose: a phone and a desktop
- * differ in density, not in what 8 points of padding mean. Density becomes a
- * `Theme` variant the day we need one; inventing it now would give every screen
- * two ways to spell the same value.
- *
- * The values are MonoCode's (MIT; see the repository NOTICE): a 4-point rhythm
- * with a 2-point micro step and the half steps its grid still reaches, the seven
- * radii up to a 16-point floating card, and the nine sizes the reference uses
- * between a diff line number and a markdown h1. The reference's 10px `micro` is
- * a desktop measure — a screen at thumb density steps up to `xs`.
+ * Turns a scheme into the concrete token set a component reads. The scales are
+ * scheme-independent. Values follow MonoCode (MIT, see the repository NOTICE).
  */
 const space: SpaceTokens = {
   xxs: 2,
@@ -49,21 +39,13 @@ const radius: RadiusTokens = { xs: 4, sm: 6, md: 8, lg: 10, xl: 12, xxl: 16, pil
 const type: TypeTokens = {
   size: { micro: 10, xs: 11, sm: 12, md: 13, lg: 14, xl: 16, heading: 18, title: 22, emoji: 60 },
   weight: { regular: "400", medium: "500", semibold: "600", bold: "700" },
-  // The reference's own leadings: 1.4 for its compact labels, leading-5/5.5
-  // (20 on 13, 22 on 14) for tool rows and the composer field, and leading-6
-  // (24 on 14) for prose and the reader's own message.
   lineHeight: { label: 1.4, normal: 1.55, prose: 1.71 },
 }
 
 /** Nothing is drawn: the default, and the value a screen resets an elevation to. */
 const flatShadow: ShadowTokens = { color: "#000000", opacity: 0, offset: { x: 0, y: 0 }, radius: 0, elevation: 0 }
 
-/**
- * Depth per scheme. The reference is flat — hairlines carry the structure and
- * only what leaves the page carries a shadow — so the ladder is short. Dark
- * lifts with black; the light theme tints the same shadows with its content
- * colour, which is what keeps a floating card readable on a light page.
- */
+/** Depth per scheme. Dark shadows are black; light shadows use the content colour. */
 const elevation: Record<Scheme, ElevationTokens> = {
   light: {
     flat: flatShadow,
@@ -78,13 +60,9 @@ const elevation: Record<Scheme, ElevationTokens> = {
 }
 
 export interface ResolveOptions {
-  /**
-   * A user-chosen accent from appearance settings. Its foreground and pressed
-   * values are derived from it the way the reference derives them; `null` or
-   * absent keeps the scheme's own accent.
-   */
+  /** A user-chosen accent. Its foreground and pressed values are derived from it; `null` or absent keeps the scheme's accent. */
   readonly accent?: string | null
-  /** Which diff palette to resolve. Absent keeps the reference's own pair. */
+  /** Which diff palette to resolve. Absent keeps the default pair. */
   readonly diff?: DiffPaletteName
   /** A partial custom theme. Anything left out falls back to the scheme's palette. */
   readonly overrides?: ThemeOverride
@@ -116,13 +94,9 @@ export function resolve(scheme: Scheme, options: ResolveOptions = {}): Theme {
 }
 
 /**
- * The background roles for a scheme, with the one role a user accent owns.
- *
- * The reference tints the reader's own message with the accent they chose — a
- * quarter of it over the canvas — so the reader's words stay theirs in either
- * scheme. A value that is not a six-digit hex, or that is the palette's own
- * accent, is not a chosen one: the role keeps the neutral the palette paints it
- * with, and an explicitly-passed default stays indistinguishable from none.
+ * Background roles for a scheme. The reader's own message takes the chosen accent
+ * at 24% over the canvas. A value that is not a six-digit hex, or equals the
+ * palette accent, keeps the palette's neutral.
  */
 function backgroundTokens(accent: string | null | undefined, palette: Palette): BackgroundTokens {
   if (accent == null || accent.toLowerCase() === palette.accent.color || parseHex(accent) === null) {
@@ -132,24 +106,17 @@ function backgroundTokens(accent: string | null | undefined, palette: Palette): 
 }
 
 /**
- * The reference's project colour: a hash of the project's own path into the
- * palette, skipping its neutral so a project is always painted with a hue. The
- * same path keeps the same colour wherever it is painted, which is the whole
- * point of the role.
+ * A project's colour: a hash of its path into the palette, skipping the neutral.
+ * The same path always gets the same colour.
  */
 export function projectColor(project: string): string {
-  // Indexed rather than spread: the reference hashes UTF-16 code units, and a
-  // code-point walk would paint a path with an emoji differently.
+  // Hashes UTF-16 code units, not code points, so paths with emoji hash differently.
   let hash = 0
   for (let index = 0; index < project.length; index++) hash = (hash * 31 + project.charCodeAt(index)) >>> 0
   return projectColors[(hash % (projectColors.length - 1)) + 1]
 }
 
-/**
- * The reference's rule for text on an accent: black on a bright accent, white on
- * a dark one, by relative luminance. A value that is not a six-digit hex keeps
- * the default accent's foreground rather than guessing at one.
- */
+/** Black text on a bright accent, white on a dark one, by relative luminance. Non-hex values get black. */
 export function accentText(color: string): "#000000" | "#ffffff" {
   const channels = parseHex(color)
   if (channels === null) return "#000000"
@@ -165,9 +132,7 @@ function accentTokens(color: string, palette: Palette): AccentTokens {
   return {
     color,
     text: accentText(color),
-    // Pressed mixes the accent towards the content colour — `background.inverse`
-    // holds that ink in both schemes — so a dark accent and a bright one both
-    // move in the direction of the page.
+    // Mixes toward `background.inverse`, so bright and dark accents both move toward the page.
     pressed: mix(color, palette.background.inverse, 0.88),
   }
 }

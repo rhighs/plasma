@@ -1,7 +1,9 @@
 import {
+  AiIdea,
   Archive,
   ArrowLeft,
   Bot,
+  FileScript,
   Inbox,
   FolderTree,
   Ghost,
@@ -10,8 +12,10 @@ import {
   Keyboard,
   MessageSquare,
   Palette,
+  Share,
   SlidersHorizontal,
   Sparkles,
+  Wrench,
   type IconComponent,
 } from "../../shared/ui/icons"
 import { useLockOverscroll } from "../../shared/hooks/useLockOverscroll"
@@ -25,7 +29,11 @@ const SECTION_ICONS: Record<SettingsSectionId, IconComponent> = {
   chat: MessageSquare,
   providers: Bot,
   mcp: Globe,
+  csp: FileScript,
   skills: Sparkles,
+  extensions: Wrench,
+  agents: AiIdea,
+  conversations: Share,
   assistants: Ghost,
   inbox: Inbox,
   worktrees: FolderTree,

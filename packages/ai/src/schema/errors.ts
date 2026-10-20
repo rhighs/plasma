@@ -35,12 +35,7 @@ export class InvalidRequestError extends Schema.TaggedError<InvalidRequestError>
   },
 ) {}
 
-/**
- * A caller-requested operation the selected route does not implement, such as
- * explicit compaction on a route without a compact endpoint. Detected locally
- * before any network I/O, so unlike transport or provider-output failures it
- * never carries HTTP context from a provider round-trip.
- */
+/** A requested operation the route does not implement. Raised before any network I/O, so it has no HTTP context. */
 export class UnsupportedOperationError extends Schema.TaggedError<UnsupportedOperationError>(
   "AI.Error.UnsupportedOperation",
 )("UnsupportedOperation", {
@@ -50,12 +45,7 @@ export class UnsupportedOperationError extends Schema.TaggedError<UnsupportedOpe
   route: Schema.optional(RouteID),
 }) {}
 
-/**
- * Provider settings that are missing, conflicting, or unsupported, such as
- * Azure without `resourceName` or `baseURL`. Thrown synchronously while a
- * provider facade or package entrypoint configures a model, before any
- * request exists, so it is not an `AIError` reason.
- */
+/** Provider settings that are missing or conflicting. Thrown synchronously while configuring a model, so it is not an `AIError` reason. */
 export class ProviderConfigurationError extends Schema.TaggedError<ProviderConfigurationError>(
   "AI.Error.ProviderConfiguration",
 )("ProviderConfiguration", {
@@ -166,12 +156,7 @@ export class AIError extends Schema.TaggedError<AIError>()("AI.Error", {
 }
 
 /**
- * Failure type for tool execute handlers. Handlers must map their internal
- * errors to this shape; the runtime catches `ToolFailure`s and surfaces them
- * as `tool-error` events plus a `tool-result` of `type: "error"` so the model
- * can self-correct.
- *
- * Anything thrown or yielded by a handler that is not a `ToolFailure` is
- * treated as a defect and fails the stream.
+ * Failure type for tool handlers. Surfaces as a `tool-error` event so the model can self-correct;
+ * any other error from a handler is a defect and fails the stream.
  */
 export class ToolFailure extends Tool.Error {}

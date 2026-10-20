@@ -20,10 +20,6 @@ export const DEFAULT_BASE_URL = "https://api.openai.com/v1"
 export const PATH = "/images/generations"
 export const EDIT_PATH = "/images/edits"
 
-// ---------------------------------------------------------------------------
-// 1. Public model input
-// ---------------------------------------------------------------------------
-
 /** Provider-native options. Common fields (`n`, `size`, `format`, `images`, `mask`) live on the request. */
 export type OpenAIImageOptions = {
   readonly quality?: OpenString<"auto" | "low" | "medium" | "high" | "standard" | "hd">
@@ -35,10 +31,6 @@ export type OpenAIImageOptions = {
 } & Record<string, unknown>
 
 export type Request = ImageRequestFor<OpenAIImageOptions>
-
-// ---------------------------------------------------------------------------
-// 2. Response schema
-// ---------------------------------------------------------------------------
 
 const Usage = Schema.Struct({
   input_tokens: Schema.optional(Schema.Number),
@@ -61,10 +53,6 @@ const OpenAIImageResponse = Schema.Struct({
   ...Settings,
   usage: Schema.optional(Usage),
 })
-
-// ---------------------------------------------------------------------------
-// 3. Streaming event schema
-// ---------------------------------------------------------------------------
 
 const StreamEvent = Schema.Union([
   Schema.Struct({
@@ -89,10 +77,6 @@ const decodeDocument = Schema.decodeUnknownEffect(Schema.fromJsonString(OpenAIIm
 /** `generate` reads the whole JSON response as one frame, with the requested format for responses that omit it. */
 type Frame = string | { readonly document: string; readonly requested: string | undefined }
 
-// ---------------------------------------------------------------------------
-// 4. Parser state
-// ---------------------------------------------------------------------------
-
 interface State {
   readonly completed: number
   readonly format?: string
@@ -101,10 +85,6 @@ interface State {
   readonly background?: string
   readonly usage?: MediaUsage
 }
-
-// ---------------------------------------------------------------------------
-// 5. Request body construction
-// ---------------------------------------------------------------------------
 
 /** Multipart field names the route owns; `http.body` overlays cannot smuggle replacements for them. */
 const RESERVED_FORM_FIELDS = new Set(["model", "prompt", "image", "image[]", "images", "mask"])
@@ -175,10 +155,6 @@ const fromRequest = Effect.fn("OpenAIImages.fromRequest")(function* (request: Me
     ) ?? {},
   )
 })
-
-// ---------------------------------------------------------------------------
-// 6. Stream parsing
-// ---------------------------------------------------------------------------
 
 const requestedFormat = (body: MediaProtocol.Body) => {
   if (body.type === "binary") return undefined
@@ -270,10 +246,6 @@ const finish = (state: State) => {
     }),
   ])
 }
-
-// ---------------------------------------------------------------------------
-// 7. Protocol and route
-// ---------------------------------------------------------------------------
 
 export const protocol = MediaProtocol.stream<Request, ImageEvent, Frame, State>(route, {
   unsupported: ["aspectRatio", "seed"],

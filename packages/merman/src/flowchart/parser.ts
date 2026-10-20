@@ -7,11 +7,7 @@ import type {
   FlowchartSubgraph,
 } from "./types.js"
 import { MermaidSyntaxError } from "../diagnostics.js"
-import {
-  firstMeaningfulMermaidLine,
-  meaningfulNumberedMermaidLines,
-  stripMermaidQuotes as stripQuotes,
-} from "../core/mermaid.js"
+import { firstMeaningfulMermaidLine, meaningfulNumberedMermaidLines, stripMermaidQuotes } from "../core/mermaid.js"
 
 const DEFAULT_DIRECTION = "TD" satisfies FlowchartDirection
 const FLOWCHART_HEADER_RE = /^(flowchart|graph)(?:\s+(TB|TD|BT|LR|RL))?$/i
@@ -40,7 +36,7 @@ function normalizeDirection(value?: string): FlowchartDirection {
 }
 
 function normalizeSubgraphId(value: string, index: number): string {
-  const stripped = stripQuotes(value)
+  const stripped = stripMermaidQuotes(value)
   return ID_ONLY_RE.test(stripped) ? stripped : `subgraph_${index + 1}`
 }
 
@@ -51,32 +47,32 @@ function parseSubgraphToken(token: string, index: number): Pick<FlowchartSubgrap
     .replace(/;$/, "")
   const withLabel = trimmed.match(SUBGRAPH_WITH_LABEL_RE)
   if (withLabel) {
-    return { id: withLabel[1]!, label: stripQuotes(withLabel[2]!) }
+    return { id: withLabel[1]!, label: stripMermaidQuotes(withLabel[2]!) }
   }
 
-  const label = stripQuotes(trimmed)
+  const label = stripMermaidQuotes(trimmed)
   return { id: normalizeSubgraphId(trimmed, index), label }
 }
 
 function parseNodeToken(token: string): FlowchartNode {
   const trimmed = token.trim().replace(/;$/, "")
   const database = trimmed.match(DATABASE_NODE_RE)
-  if (database) return { id: database[1]!, label: stripQuotes(database[2]!), shape: "database" }
+  if (database) return { id: database[1]!, label: stripMermaidQuotes(database[2]!), shape: "database" }
 
   const subroutine = trimmed.match(SUBROUTINE_NODE_RE)
-  if (subroutine) return { id: subroutine[1]!, label: stripQuotes(subroutine[2]!), shape: "subroutine" }
+  if (subroutine) return { id: subroutine[1]!, label: stripMermaidQuotes(subroutine[2]!), shape: "subroutine" }
 
   const roundedBracket = trimmed.match(ROUNDED_BRACKET_NODE_RE)
-  if (roundedBracket) return { id: roundedBracket[1]!, label: stripQuotes(roundedBracket[2]!), shape: "rounded" }
+  if (roundedBracket) return { id: roundedBracket[1]!, label: stripMermaidQuotes(roundedBracket[2]!), shape: "rounded" }
 
   const rounded = trimmed.match(ROUNDED_NODE_RE)
-  if (rounded) return { id: rounded[1]!, label: stripQuotes(rounded[2]!), shape: "rounded" }
+  if (rounded) return { id: rounded[1]!, label: stripMermaidQuotes(rounded[2]!), shape: "rounded" }
 
   const decision = trimmed.match(DECISION_NODE_RE)
-  if (decision) return { id: decision[1]!, label: stripQuotes(decision[2]!), shape: "decision" }
+  if (decision) return { id: decision[1]!, label: stripMermaidQuotes(decision[2]!), shape: "decision" }
 
   const box = trimmed.match(BOX_NODE_RE)
-  if (box) return { id: box[1]!, label: stripQuotes(box[2]!), shape: "box" }
+  if (box) return { id: box[1]!, label: stripMermaidQuotes(box[2]!), shape: "box" }
 
   return { id: trimmed, label: trimmed, shape: "box" }
 }
@@ -201,7 +197,7 @@ function parseEdgeOperators(line: string): ParsedEdgeOperator[] {
     return {
       index: match.index,
       end: match.index + match[0].length,
-      label: stripQuotes(labelRange ? line.slice(labelRange[0], labelRange[1]) : ""),
+      label: stripMermaidQuotes(labelRange ? line.slice(labelRange[0], labelRange[1]) : ""),
       style: edgeStyleFromArrow(startArrow, endArrow),
       arrowhead: endArrow === "~~~" || endArrow.endsWith(">"),
       sourceArrowhead: startArrow.startsWith("<"),

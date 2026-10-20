@@ -13,19 +13,8 @@ import { Database, ms } from "./db.js"
 import { RateLimit } from "./ratelimit.js"
 import { Tokens } from "./tokens.js"
 
-/**
- * The Google leg of control-plane sign-in.
- *
- * The app never talks to Google and never holds a client secret. It asks the
- * control plane for an authorization URL, opens it in the system browser
- * (RFC 8252: an external user-agent, not an embedded webview), and receives a
- * single-use code back on its custom scheme. Only the PKCE verifier — kept in
- * the app — can redeem that code for a token pair.
- *
- * Google is used for exactly one thing: a verified email address and a stable
- * subject. The session it produces is the same `login_session` password
- * sign-in opens; there is no second kind of session.
- */
+// The app never talks to Google or holds its secret. It opens the URL in the system browser (RFC 8252)
+// and redeems the single-use code with its PKCE verifier. The resulting session is the same `login_session` as password sign-in.
 
 const authorizeEndpoint = "https://accounts.google.com/o/oauth2/v2/auth"
 const tokenEndpoint = "https://oauth2.googleapis.com/token"
@@ -241,12 +230,7 @@ export function layer(config: ControlConfig.GoogleConfig | undefined, options: {
   return Layer.effect(Service, make(config, options))
 }
 
-/**
- * Exchanges the code at Google's token endpoint and verifies the returned ID
- * token against Google's published keys. Nothing is trusted from the token
- * itself: the signature is checked with the key the token names, and the
- * issuer, audience, expiry and flow nonce must all match.
- */
+// Nothing is trusted from the token itself: signature, issuer, audience, expiry and flow nonce must all check out.
 export function verifier(config: ControlConfig.GoogleConfig, fetchImpl: typeof globalThis.fetch = fetch): Verifier {
   const certificates = certificateCache(fetchImpl)
   return (request) =>
@@ -334,11 +318,7 @@ function decodeIdToken(
   })
 }
 
-/**
- * Google rotates signing keys. The cache lives for the response's max-age
- * (capped), and an unknown key id forces one refetch so a rotation is picked
- * up without restarting anything.
- */
+// Keys are cached for max-age; an unknown key id forces one refetch so rotations need no restart.
 function certificateCache(fetchImpl: typeof globalThis.fetch) {
   let cached: { readonly fetched: number; readonly maxAge: number; readonly keys: Map<string, JsonWebKey> } | undefined
   return (kid: string): Effect.Effect<JsonWebKey, GoogleVerificationError> =>
@@ -428,12 +408,7 @@ const sameValue = (left: string, right: string) => {
   return a.length === b.length && timingSafeEqual(a, b)
 }
 
-/**
- * True when `email`'s domain is on the allowlist. An empty list denies
- * everyone: Google sign-in can create accounts, so forgetting one environment
- * variable must not hand the internet a member account. Matched on the part
- * after the last `@`, because the local part may legally contain one.
- */
+// An empty allowlist denies everyone. Matches the domain after the last `@`.
 const allowedDomain = (domains: ReadonlyArray<string>, email: string) => {
   if (domains.length === 0) return false
   const at = email.lastIndexOf("@")

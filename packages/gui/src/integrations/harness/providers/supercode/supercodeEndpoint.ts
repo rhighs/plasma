@@ -25,8 +25,9 @@ export const SUPERCODE_PASSWORD_KEY = "supercode.supercodeServerPassword"
 /**
  * Resolve the server exactly the way every other client does: an explicit
  * URL/password wins, otherwise the channel's service-registration file (read
- * natively, `~/.local/state/supercode/service-<channel>.json`). When neither
- * exists the caller shows a connect affordance; nothing is fabricated.
+ * natively, `~/.local/state/supercode/service-<channel>.json`), starting the
+ * background service when none is live. If that fails the caller shows a
+ * connect affordance; nothing is fabricated.
  */
 export async function resolveSupercodeEndpoint(storage?: {
   getItem(key: string): string | null

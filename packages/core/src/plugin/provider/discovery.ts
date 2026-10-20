@@ -15,11 +15,7 @@ const DEDICATED = new Set(["lmstudio", "ollama", "vllm"])
 
 type RemoteModel = ProviderProbe.RemoteModel
 
-/**
- * Adds the models an OpenAI-compatible server lists at `{baseURL}/models` to configured providers. Discovery is on by
- * default for loopback endpoints and opt-in (`settings.discover: true`) for any other endpoint; failures keep the
- * last successful list. Models declared in configuration or the catalog always win over discovered ones.
- */
+/** Adds models listed at `{baseURL}/models`; on for loopback endpoints, opt-in via `settings.discover` otherwise. */
 export function make(interval: Duration.Input = "1 minute", timeout: Duration.Input = "2 seconds") {
   return define({
     id: "supercode.provider.discovery",

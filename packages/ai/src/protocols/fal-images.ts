@@ -11,10 +11,6 @@ import { MediaInput } from "./utils/media-input.js"
 
 const route = MediaProtocol.identity({ id: "fal-images", name: "fal Images", provider: "fal" })
 
-// ---------------------------------------------------------------------------
-// 1. Public model input
-// ---------------------------------------------------------------------------
-
 export type FalImageOptions = {
   readonly image_size?: OpenString<
     "square_hd" | "square" | "portrait_4_3" | "portrait_16_9" | "landscape_4_3" | "landscape_16_9"
@@ -23,10 +19,6 @@ export type FalImageOptions = {
 } & Record<string, unknown>
 
 export type Request = ImageRequestFor<FalImageOptions>
-
-// ---------------------------------------------------------------------------
-// 2. Response schema
-// ---------------------------------------------------------------------------
 
 const QueueResult = Schema.StructWithRest(
   Schema.Struct({
@@ -43,10 +35,6 @@ const QueueResult = Schema.StructWithRest(
   }),
   [Schema.Record(Schema.String, Schema.Unknown)],
 )
-
-// ---------------------------------------------------------------------------
-// 5. Request body construction
-// ---------------------------------------------------------------------------
 
 const sizing = (model: string) => {
   if (/^fal-ai\/(nano-banana|flux-pro\/(v1\.1-ultra|kontext))/.test(model)) return "aspect_ratio"
@@ -100,10 +88,6 @@ const fromRequest = Effect.fn("FalImages.fromRequest")(function* (request: Reque
   )
 })
 
-// ---------------------------------------------------------------------------
-// 6. Response decoding
-// ---------------------------------------------------------------------------
-
 const decodeQueueResult = route.decodeJson(QueueResult)
 
 const decodeResult = Effect.fn("FalImages.decodeResult")(function* (
@@ -134,10 +118,6 @@ const decodeResult = Effect.fn("FalImages.decodeResult")(function* (
     providerMetadata: { fal: { requestId: context.token.requestID, seed: seed ?? undefined, ...rest } },
   })
 })
-
-// ---------------------------------------------------------------------------
-// 7. Protocol and route
-// ---------------------------------------------------------------------------
 
 export const protocol = FalQueue.protocol<Request, ImageResponse>(route, {
   from: fromRequest,

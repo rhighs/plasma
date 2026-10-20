@@ -1,6 +1,15 @@
 import { invoke } from "@tauri-apps/api/core"
 import { openUrl } from "@tauri-apps/plugin-opener"
 import { ConnectionsSettings } from "../../connections/ui/ConnectionsSettings"
+import { Group, RevealedSetting, Row, Toggle, settingDomId } from "./SettingsParts"
+import { CspSettings } from "./CspSettings"
+import { ColorThemeSettings } from "./ColorThemeSettings"
+import { ExtensionsSettings } from "./ExtensionsSettings"
+import { SupercodeServerSettings } from "./SupercodeServerSettings"
+import { WorktreeCleanup } from "../../workspace/ui/WorktreeCleanup"
+import { WorktreeCreate } from "../../workspace/ui/WorktreeCreate"
+import { RepoTasks } from "../../workspace/ui/RepoTasks"
+import { ServerTerminals } from "../../terminal/ui/ServerTerminals"
 import {
   ArrowDownCircle,
   Check,
@@ -14,7 +23,6 @@ import {
   X,
 } from "../../../shared/ui/icons"
 import {
-  createContext,
   useCallback,
   useContext,
   useEffect,
@@ -123,8 +131,27 @@ import {
   NEW_THREAD_BACKGROUND_EFFECT_DEFAULT,
   type NewThreadBackgroundEffect,
   type TranscriptLayout,
+  commitColorThemeEntry,
 } from "../model/appearance"
 import { pickAndSaveChatBackground, removeChatBackground } from "../../projects/model/chatBackground"
+import {
+  applyFontPrefs,
+  canvasMeasure,
+  FONT_PREFS_DEFAULT,
+  FONT_SIZE_MAX,
+  FONT_SIZE_MIN,
+  FONT_WEIGHTS,
+  fontStack,
+  isProportional,
+  listSystemFonts,
+  loadFontPrefs,
+  localFontQuery,
+  saveFontPrefs,
+  subscribeFontPrefs,
+  type FontPref,
+  type FontPrefs,
+  type FontTarget,
+} from "../model/fontPrefs"
 import {
   applyUiScale,
   loadUiScale,
@@ -179,6 +206,7 @@ import {
   type Assistant,
 } from "../../assistants/model/assistant"
 import { resetAssistantDefaults } from "../../assistants/model/assistantFiles"
+import { exportLocalAssistants } from "../../assistants/model/assistantExport"
 import { ConfirmReset } from "../../assistants/ui/ConfirmReset"
 import {
   filterKeybindings,
@@ -189,8 +217,9 @@ import {
   loadDiffViewer,
   loadFileTabMode,
   loadFollowUpBehavior,
+  loadCursorStyle,
   loadFormatOnSave,
-  loadGridArcadeEnabled,
+  loadVimMode,
   loadLiveAgentsEnabled,
   loadModelControls,
   loadNotesEnabled,
@@ -208,8 +237,10 @@ import {
   saveDiffViewer,
   saveFileTabMode,
   saveFollowUpBehavior,
+  saveCursorStyle,
   saveFormatOnSave,
-  saveGridArcadeEnabled,
+  saveVimMode,
+  type CursorStyle,
   saveLiveAgentsEnabled,
   saveModelControls,
   saveNotesEnabled,
@@ -234,7 +265,7 @@ import {
   type SettingsSearchResult,
   type SettingsSectionId,
 } from "../model/settings"
-import { loadSoundsEnabled, playCue, saveSoundsEnabled } from "../model/sounds"
+import { loadSoundsEnabled, saveSoundsEnabled } from "../model/sounds"
 import { setQuickComposerShortcut } from "../../quick-composer/model/quickComposer"
 import {
   isGlobalShortcut,
@@ -261,22 +292,24 @@ import {
   type UpdaterSnapshot,
 } from "../../../app/model/updater"
 
+import { AgentsPage } from "../../agents/ui/AgentsPage"
 import { SkillsPage } from "../../skills/ui/SkillsPage"
+import { ConversationsPage } from "../../conversations/ui/ConversationsPage"
 import { ProjectNotificationSettings } from "../../notifications/ui/ProjectNotificationSettings"
 import { WorktreesPage } from "../../source-control/ui/WorktreesPage"
 import { removeWorktree, type RemoveWorktree } from "../../source-control/model/worktrees"
 import type { Session } from "../../sessions/model/session"
 
-/**
- * The `data-setting-id` Settings should reveal when it opens: one of the ids in
- * `SETTINGS_INDEX`. Inbox integrations pass their provider id.
- */
+/** A `SETTINGS_INDEX` id that Settings reveals on open. Inbox integrations pass their provider id. */
 export type SettingsAnchor = string
 
-const settingDomId = (id: string) => `setting-${id}`
-
-/** The row or group Settings just jumped to, so it can flash where you landed. */
-const RevealedSetting = createContext<string | null>(null)
+function serverSessionLinks(live: Session[] | undefined) {
+  return Object.fromEntries(
+    (live ?? []).flatMap((item) =>
+      item.harness === "supercode" && item.providerSessionId ? [[item.providerSessionId, item.id]] : [],
+    ),
+  )
+}
 
 type Props = {
   section: SettingsSectionId
@@ -388,16 +421,6 @@ export function SettingsView({
           <span className="min-w-0 truncate text-content">{settingsSectionLabel(section)}</span>
         </div>
         <div className="flex shrink-0 items-center gap-1.5 pr-2" data-tauri-drag-region="false">
-          {section === "appearance" ? (
-            <button
-              type="button"
-              onClick={appearance.restoreDefaults}
-              className="flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-[12px] text-content/50 hover:bg-content/10 hover:text-content"
-            >
-              <RotateCcw className="size-3.5" strokeWidth={1.75} />
-              Restore defaults
-            </button>
-          ) : null}
           <SettingsSearch onReveal={onReveal} />
         </div>
         {IS_MAC ? null : <WindowControls />}
@@ -413,16 +436,29 @@ export function SettingsView({
         />
       ) : (
         <RevealedSetting.Provider value={revealed}>
-          <div ref={lockOverscroll} className="@container/settings min-h-0 flex-1 overflow-y-auto overscroll-none">
+          <div
+            ref={lockOverscroll}
+            className="@container/settings settings-scroll min-h-0 flex-1 overflow-y-auto overscroll-none"
+          >
             <div className="mx-auto w-full max-w-5xl px-5 py-6 pb-16 @min-[560px]/settings:px-8 @min-[560px]/settings:py-8">
-              <PageHeader title={settingsSectionLabel(section)} description={settingsSectionDescription(section)} />
+              <PageHeader
+                title={settingsSectionLabel(section)}
+                description={settingsSectionDescription(section)}
+                action={section === "appearance" ? <RestoreAppearance appearance={appearance} /> : undefined}
+              />
               {section === "general" ? <GeneralPage onOpenWhatsNew={onOpenWhatsNew} /> : null}
               {section === "connections" ? <ConnectionsSettings /> : null}
               {section === "appearance" ? <AppearancePage appearance={appearance} /> : null}
               {section === "chat" ? <ChatPage /> : null}
+              {section === "extensions" ? <ExtensionsSettings /> : null}
               {section === "keybindings" ? <KeybindingsPage /> : null}
               {section === "assistants" ? <AssistantsPage /> : null}
+              {section === "conversations" ? (
+                <ConversationsPage cwd={cwd} links={serverSessionLinks(liveSessions)} onOpenSession={onOpenSession} />
+              ) : null}
+              {section === "agents" ? <AgentsPage cwd={cwd} /> : null}
               {section === "mcp" ? <McpSettings cwd={cwd} recents={recents} /> : null}
+              {section === "csp" ? <CspSettings directory={cwd} /> : null}
               {section === "providers" ? <ProvidersPage cwd={cwd} recents={recents} /> : null}
               {section === "worktrees" ? (
                 <WorktreesPage
@@ -513,7 +549,7 @@ function SettingsSearch({ onReveal }: { onReveal: (section: SettingsSectionId, s
           aria-controls={listId}
           spellCheck={false}
           autoComplete="off"
-          className="min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/35"
+          className="min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/50 focus-visible:ring-1 focus-visible:ring-accent/50"
         />
         {query ? (
           <button
@@ -707,7 +743,11 @@ function GeneralPage({ onOpenWhatsNew }: { onOpenWhatsNew: (version: string) => 
             label="Quick composer"
             description={`Press ${quickComposerShortcutLabel(loadQuickComposerShortcut())} in any app to float a prompt over it and start a session without switching to Supercode. Change the shortcut in Keybindings. Return starts it in the background; ⌘Return starts it and brings the session forward.`}
           >
-            {quickComposerError ? <span className="text-[12px] text-content/45">{quickComposerError}</span> : null}
+            {quickComposerError ? (
+              <span role="alert" className="text-[12px] text-red-400">
+                {quickComposerError}
+              </span>
+            ) : null}
             <Toggle label="Quick composer" on={quickComposerEnabled} onChange={onQuickComposerEnabled} />
           </Row>
         )}
@@ -743,9 +783,10 @@ function ChatPage() {
   const [modelControls, setModelControls] = useState<ModelControls>(loadModelControls)
   const [diffViewer, setDiffViewer] = useState<DiffViewer>(loadDiffViewer)
   const [formatOnSave, setFormatOnSave] = useState(loadFormatOnSave)
+  const [vimMode, setVimMode] = useState(loadVimMode)
+  const [cursorStyle, setCursorStyle] = useState<CursorStyle>(loadCursorStyle)
   const [composerRunner, setComposerRunner] = useState(loadComposerRunner)
   const composerAutocorrect = useComposerAutocorrect()
-  const [gridArcadeEnabled, setGridArcadeEnabled] = useState(loadGridArcadeEnabled)
 
   useEffect(() => {
     const onAnchor = (event: Event) => {
@@ -787,14 +828,19 @@ function ChatPage() {
     setFormatOnSave(next)
   }
 
+  const onVimMode = (next: boolean) => {
+    saveVimMode(next)
+    setVimMode(next)
+  }
+
+  const onCursorStyle = (next: CursorStyle) => {
+    saveCursorStyle(next)
+    setCursorStyle(next)
+  }
+
   const onComposerRunner = (next: boolean) => {
     saveComposerRunner(next)
     setComposerRunner(next)
-  }
-
-  const onGridArcadeEnabled = (next: boolean) => {
-    saveGridArcadeEnabled(next)
-    setGridArcadeEnabled(next)
   }
 
   return (
@@ -872,6 +918,30 @@ function ChatPage() {
         >
           <Toggle label="Format on save" on={formatOnSave} onChange={onFormatOnSave} />
         </Row>
+        <Row
+          id="editor-vim"
+          label="Vim mode"
+          description="Modal editing in the file editor: normal, insert and visual modes, motions, operators, search, undo and redo, and :w to save."
+        >
+          <Toggle label="Vim mode" on={vimMode} onChange={onVimMode} />
+        </Row>
+        <Row
+          id="editor-cursor"
+          label="Cursor style"
+          description="Auto uses a block in Vim normal and visual mode and a bar everywhere else. Any other choice applies in every mode."
+        >
+          <Segmented
+            label="Cursor style"
+            value={cursorStyle}
+            options={[
+              { value: "auto", label: "Auto" },
+              { value: "block", label: "Block" },
+              { value: "bar", label: "Bar" },
+              { value: "underline", label: "Underline" },
+            ]}
+            onChange={onCursorStyle}
+          />
+        </Row>
       </Group>
 
       <Group title="Code review" description="Where a turn's changes open when you go to read them.">
@@ -899,13 +969,6 @@ function ChatPage() {
           description="When a turn is running, the project mascot runs along the composer, bonks the scroll-to-latest button the first time, then jumps it, and sometimes grabs a coin."
         >
           <Toggle label="Composer mascot" on={composerRunner} onChange={onComposerRunner} />
-        </Row>
-        <Row
-          id="empty-session-games"
-          label="Empty session games"
-          description="Pac-man and snake idle on the empty-session grid. Hover the band to take control of whichever is on screen. Turn this off to keep the pane still."
-        >
-          <Toggle label="Empty session games" on={gridArcadeEnabled} onChange={onGridArcadeEnabled} />
         </Row>
       </Group>
     </>
@@ -1150,7 +1213,7 @@ function GitlabSettings() {
                 aria-label="GitLab URL"
                 autoComplete="url"
                 spellCheck={false}
-                className="min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/35"
+                className="min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/50 focus-visible:ring-1 focus-visible:ring-accent/50"
               />
             </label>
             <label className="flex h-7 w-52 max-w-full shrink-0 items-center rounded-md border border-content/10 px-2 focus-within:border-content/20">
@@ -1165,7 +1228,7 @@ function GitlabSettings() {
                 aria-label="GitLab access token"
                 autoComplete="off"
                 spellCheck={false}
-                className="min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/35"
+                className="min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/50 focus-visible:ring-1 focus-visible:ring-accent/50"
               />
             </label>
             <SecondaryButton onClick={() => void onSave()} disabled={busy || !token.trim()}>
@@ -1262,7 +1325,7 @@ function AzureDevOpsSettings() {
                 aria-label="Azure DevOps organization URL"
                 autoComplete="url"
                 spellCheck={false}
-                className="min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/35"
+                className="min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/50 focus-visible:ring-1 focus-visible:ring-accent/50"
               />
             </label>
             <label className="flex h-7 w-52 max-w-full shrink-0 items-center rounded-md border border-content/10 px-2 focus-within:border-content/20">
@@ -1277,7 +1340,7 @@ function AzureDevOpsSettings() {
                 aria-label="Azure DevOps personal access token"
                 autoComplete="off"
                 spellCheck={false}
-                className="min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/35"
+                className="min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/50 focus-visible:ring-1 focus-visible:ring-accent/50"
               />
             </label>
             <SecondaryButton onClick={() => void onSave()} disabled={busy || !token.trim()}>
@@ -1403,7 +1466,7 @@ function LinearSettings() {
                 aria-label="Linear API key"
                 autoComplete="off"
                 spellCheck={false}
-                className="min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/35"
+                className="min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/50 focus-visible:ring-1 focus-visible:ring-accent/50"
               />
             </label>
             <SecondaryButton onClick={() => void onSave()} disabled={busy || !token.trim()}>
@@ -1550,11 +1613,19 @@ function useAppearanceSettings(
   const [chatBackgroundBusy, setChatBackgroundBusy] = useState(false)
   const [chatBackgroundError, setChatBackgroundError] = useState<string | null>(null)
   const [uiScale, setUiScale] = useState(loadUiScale)
+  const [fonts, setFonts] = useState(loadFontPrefs)
   const [storedCollapsedProjectRailMode, setStoredCollapsedProjectRailMode] =
     useState<CollapsedProjectRailMode>(loadCollapsedProjectRailMode)
   const collapsedProjectRailMode = controlledCollapsedProjectRailMode ?? storedCollapsedProjectRailMode
 
   useEffect(() => subscribeUiScale(() => setUiScale(loadUiScale())), [])
+  useEffect(() => subscribeFontPrefs(() => setFonts(loadFontPrefs())), [])
+
+  const onFonts = useCallback((next: FontPrefs) => {
+    const saved = saveFontPrefs(next)
+    applyFontPrefs(saved)
+    setFonts(saved)
+  }, [])
 
   const onThemePreference = useCallback((next: ThemePreference) => {
     applyThemePreference(next)
@@ -1697,8 +1768,11 @@ function useAppearanceSettings(
     onNewThreadBackgroundEffect(NEW_THREAD_BACKGROUND_EFFECT_DEFAULT)
     if (chatBackgroundPath) void onClearChatBackground()
     onUiScale(Math.round(UI_SCALE_DEFAULT * 100))
+    onFonts(FONT_PREFS_DEFAULT)
+    commitColorThemeEntry(null)
     onCollapsedProjectRailMode(COLLAPSED_PROJECT_RAIL_MODE_DEFAULT)
   }, [
+    onFonts,
     chatBackgroundPath,
     onBlur,
     onBodyGlass,
@@ -1737,6 +1811,8 @@ function useAppearanceSettings(
     chatBackgroundBusy,
     chatBackgroundError,
     uiScale,
+    fonts,
+    onFonts,
     collapsedProjectRailMode,
     onThemePreference,
     onAccentColor,
@@ -1756,7 +1832,51 @@ function useAppearanceSettings(
     onUiScale,
     onCollapsedProjectRailMode,
     restoreDefaults,
+    modified:
+      themePreference !== THEME_PREFERENCE_DEFAULT ||
+      accentColor !== ACCENT_COLOR_DEFAULT ||
+      Math.round(opacity * 100) !== Math.round(SIDEBAR_OPACITY_DEFAULT * 100) ||
+      blur !== SIDEBAR_BLUR_DEFAULT ||
+      themeHue !== THEME_HUE_DEFAULT ||
+      themeSaturation !== THEME_SATURATION_DEFAULT ||
+      themeDarkLightness !== THEME_DARK_LIGHTNESS_DEFAULT ||
+      bodyGlass !== BODY_GLASS_DEFAULT ||
+      showExcludedFiles !== SHOW_EXCLUDED_FILES_DEFAULT ||
+      chatBackgroundPath != null ||
+      Math.round(chatBackgroundEmptyOpacity * 100) !== Math.round(CHAT_BACKGROUND_EMPTY_OPACITY_DEFAULT * 100) ||
+      Math.round(chatBackgroundSessionOpacity * 100) !== Math.round(CHAT_BACKGROUND_SESSION_OPACITY_DEFAULT * 100) ||
+      chatBackgroundScope !== CHAT_BACKGROUND_SCOPE_DEFAULT ||
+      diffPalette !== DIFF_PALETTE_DEFAULT ||
+      newThreadBackgroundEffect !== NEW_THREAD_BACKGROUND_EFFECT_DEFAULT ||
+      Math.round(uiScale * 100) !== Math.round(UI_SCALE_DEFAULT * 100) ||
+      collapsedProjectRailMode !== COLLAPSED_PROJECT_RAIL_MODE_DEFAULT,
   }
+}
+
+function RestoreAppearance({ appearance }: { appearance: AppearanceSettings }) {
+  return (
+    <ConfirmReset
+      label="Reset appearance"
+      title="Reset appearance to defaults?"
+      body="Theme, accent, tint, translucency, chat background, UI scale and the other appearance settings go back to their defaults."
+      kept="Fonts, keybindings and non-appearance settings are kept."
+      failure="Could not reset appearance."
+      onConfirm={async () => appearance.restoreDefaults()}
+    >
+      {(open, ref) => (
+        <button
+          ref={ref}
+          type="button"
+          disabled={!appearance.modified}
+          onClick={open}
+          className="flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-[12px] text-content/50 enabled:hover:bg-content/10 enabled:hover:text-content disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-accent"
+        >
+          <RotateCcw className="size-3.5" strokeWidth={1.75} />
+          Reset appearance to defaults
+        </button>
+      )}
+    </ConfirmReset>
+  )
 }
 
 function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
@@ -1766,7 +1886,14 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
   return (
     <>
       <Group title="Theme" description="Dark and light share the same tint, so the color settings below apply to both.">
-        <Row id="theme" label="Theme" description="System follows the OS appearance.">
+        <Row
+          id="theme"
+          label="Theme"
+          description="System follows the OS appearance."
+          scope="device"
+          modified={appearance.themePreference !== THEME_PREFERENCE_DEFAULT}
+          onReset={() => appearance.onThemePreference(THEME_PREFERENCE_DEFAULT)}
+        >
           <Segmented
             label="Theme"
             value={appearance.themePreference}
@@ -1779,6 +1906,13 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
           />
         </Row>
         <Row
+          id="color-theme"
+          label="Color theme"
+          description="Themes installed on the connected server or contributed by enabled extensions. Selecting one previews it; Apply keeps it."
+        >
+          <ColorThemeSettings />
+        </Row>
+        <Row
           id="accent-color"
           label="Accent color"
           description="Used for the composer send button and your message bubbles."
@@ -1787,6 +1921,8 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
         </Row>
         <Row
           id="diff-colors"
+          modified={appearance.diffPalette !== DIFF_PALETTE_DEFAULT}
+          onReset={() => appearance.onDiffPalette(DIFF_PALETTE_DEFAULT)}
           label="Diff colors"
           description="Colors for added and removed lines. Colorblind and High contrast use blue and orange instead of green and red; High contrast adds stronger tints and text."
         >
@@ -1804,7 +1940,13 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
       </Group>
 
       <Group title="Color" description="Hue and saturation tint every surface. Lightness only moves the dark theme.">
-        <Row id="hue" label="Hue" description="Base hue for accents and tinted surfaces.">
+        <Row
+          id="hue"
+          label="Hue"
+          description="Base hue for accents and tinted surfaces."
+          modified={appearance.themeHue !== THEME_HUE_DEFAULT}
+          onReset={() => appearance.onTint(THEME_HUE_DEFAULT, appearance.themeSaturation)}
+        >
           <Slider
             label="Hue"
             value={appearance.themeHue}
@@ -1816,6 +1958,8 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
         </Row>
         <Row
           id="saturation"
+          modified={appearance.themeSaturation !== THEME_SATURATION_DEFAULT}
+          onReset={() => appearance.onTint(appearance.themeHue, THEME_SATURATION_DEFAULT)}
           label="Saturation"
           description="How strongly the hue tints the interface. Zero keeps it neutral."
         >
@@ -1830,6 +1974,8 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
         </Row>
         <Row
           id="dark-lightness"
+          modified={appearance.themeDarkLightness !== THEME_DARK_LIGHTNESS_DEFAULT}
+          onReset={() => appearance.onDarkLightness(THEME_DARK_LIGHTNESS_DEFAULT)}
           label="Dark-mode lightness"
           description={
             glassDisabled
@@ -1859,6 +2005,8 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
       >
         <Row
           id="sidebar-opacity"
+          modified={percent !== Math.round(SIDEBAR_OPACITY_DEFAULT * 100)}
+          onReset={() => appearance.onOpacity(Math.round(SIDEBAR_OPACITY_DEFAULT * 100))}
           label="Sidebar opacity"
           description="Applies to the project rail and the other glass panes."
         >
@@ -1872,7 +2020,13 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
             disabled={glassDisabled}
           />
         </Row>
-        <Row id="blur" label="Blur radius" description="Background blur behind the window.">
+        <Row
+          id="blur"
+          label="Blur radius"
+          description="Background blur behind the window."
+          modified={appearance.blur !== SIDEBAR_BLUR_DEFAULT}
+          onReset={() => appearance.onBlur(SIDEBAR_BLUR_DEFAULT)}
+        >
           <Slider
             label="Blur radius"
             value={appearance.blur}
@@ -1898,6 +2052,8 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
       </Group>
 
       <ChatBackgroundCard appearance={appearance} />
+
+      <FontsCard fonts={appearance.fonts} onChange={appearance.onFonts} />
 
       <Group title="Layout">
         <Row
@@ -1943,6 +2099,133 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
         </Row>
       </Group>
     </>
+  )
+}
+
+const FONT_ROWS: { target: FontTarget; label: string; sample: string; cssVar: string }[] = [
+  {
+    target: "ui",
+    label: "Interface font",
+    sample: "The quick brown fox jumps over the lazy dog",
+    cssVar: "--font-sans",
+  },
+  {
+    target: "editor",
+    label: "Editor font",
+    sample: "const total = items.reduce((a, b) => a + b, 0)",
+    cssVar: "--font-mono",
+  },
+  {
+    target: "terminal",
+    label: "Terminal font",
+    sample: "$ ls -la  ~/repo  main  0O 1lI {}[]",
+    cssVar: "--font-terminal",
+  },
+]
+
+function FontsCard({ fonts, onChange }: { fonts: FontPrefs; onChange: (next: FontPrefs) => void }) {
+  const [installed, setInstalled] = useState<string[]>([])
+  const [denied, setDenied] = useState(false)
+  const canList = localFontQuery() !== null
+  const listId = useId()
+  const measure = useMemo(() => canvasMeasure(), [])
+  const loadInstalled = async () => {
+    const list = await listSystemFonts()
+    setDenied(list === null)
+    setInstalled(list ?? [])
+  }
+  const patch = (target: FontTarget, part: Partial<FontPref>) =>
+    onChange({ ...fonts, [target]: { ...fonts[target], ...part } })
+
+  return (
+    <Group
+      id="fonts"
+      title="Fonts"
+      description="Use any font installed on this device. Missing fonts fall back to the default."
+      action={
+        <button
+          type="button"
+          className="text-[12px] text-content/60 hover:text-content"
+          onClick={() => onChange(FONT_PREFS_DEFAULT)}
+        >
+          Reset fonts
+        </button>
+      }
+    >
+      <datalist id={listId}>
+        {installed.map((name) => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
+      {FONT_ROWS.map((row) => {
+        const pref = fonts[row.target]
+        const stack = fontStack(row.target, pref.family)
+        const proportional = row.target !== "ui" && measure !== null && isProportional(pref.family, measure)
+        return (
+          <Row
+            key={row.target}
+            label={row.label}
+            description={proportional ? "This font is proportional. Characters will not line up in a grid." : undefined}
+          >
+            <div className="flex w-full flex-col items-end gap-2">
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  list={listId}
+                  aria-label={`${row.label} family`}
+                  placeholder="Default"
+                  spellCheck={false}
+                  defaultValue={pref.family}
+                  key={pref.family}
+                  className="h-7 w-44 rounded-md border border-content/10 bg-transparent px-2 text-[12px] outline-none focus:border-accent"
+                  onFocus={() => {
+                    if (canList && installed.length === 0 && !denied) void loadInstalled()
+                  }}
+                  onBlur={(event) => patch(row.target, { family: event.target.value })}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") patch(row.target, { family: event.currentTarget.value })
+                  }}
+                />
+                <Select
+                  label={`${row.label} weight`}
+                  value={String(pref.weight)}
+                  options={FONT_WEIGHTS.map((w) => ({ value: String(w), label: String(w) }))}
+                  onChange={(value) => patch(row.target, { weight: Number(value) })}
+                />
+              </div>
+              {row.target === "ui" ? null : (
+                <Slider
+                  label={`${row.label} size`}
+                  value={pref.size}
+                  display={`${pref.size}px`}
+                  min={FONT_SIZE_MIN}
+                  max={FONT_SIZE_MAX}
+                  onChange={(size) => patch(row.target, { size })}
+                />
+              )}
+              <div
+                data-testid={`font-preview-${row.target}`}
+                className="w-full truncate rounded-md border border-content/10 px-2 py-1 text-content/80"
+                style={{
+                  fontFamily: stack ?? `var(${row.cssVar})`,
+                  fontWeight: pref.weight,
+                  fontSize: row.target === "ui" ? 13 : pref.size,
+                }}
+              >
+                {row.sample}
+              </div>
+            </div>
+          </Row>
+        )
+      })}
+      {canList && !denied ? null : (
+        <div className="px-4 py-3 text-[12px] text-content/45">
+          {denied
+            ? "Font access was not granted. Type a font family name instead."
+            : "This runtime cannot list installed fonts. Type a font family name instead."}
+        </div>
+      )}
+    </Group>
   )
 }
 
@@ -2200,7 +2483,7 @@ function ShortcutEditor({
           onFocus={beginRecording}
           onClick={beginRecording}
           onBlur={() => setRecording(false)}
-          className={`h-6 w-28 shrink-0 truncate rounded-md border bg-transparent px-1.5 py-0 font-mono text-[11px] leading-none outline-none focus:border-accent ${
+          className={`h-6 w-28 shrink-0 truncate rounded-md border bg-transparent px-1.5 py-0 font-mono text-[11px] leading-none outline-none focus:border-accent focus-visible:ring-2 focus-visible:ring-accent/50 ${
             busy ? "opacity-50" : ""
           } ${
             display === null
@@ -2225,7 +2508,7 @@ function ShortcutEditor({
           className="pointer-events-none absolute top-1/2 right-full z-40 mr-3 -translate-y-1/2 text-[10px] whitespace-nowrap text-content/50"
           aria-live="polite"
         >
-          Del disables · Esc cancels
+          Delete disables, Esc cancels
         </p>
       ) : null}
       {error ? (
@@ -2330,7 +2613,7 @@ function KeybindingsPage() {
               aria-label="Filter keybindings"
               spellCheck={false}
               autoComplete="off"
-              className="min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/35"
+              className="min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/50 focus-visible:ring-1 focus-visible:ring-accent/50"
             />
           </label>
         </div>
@@ -2383,6 +2666,18 @@ function ProvidersPage({ cwd }: { cwd?: string; recents?: RecentProject[] }) {
 
   return (
     <>
+      <SupercodeServerSettings directory={cwd} />
+
+      <div className="space-y-8 pt-8">
+        <WorktreeCreate directory={cwd} />
+
+        <WorktreeCleanup directory={cwd} />
+      </div>
+
+      <RepoTasks />
+
+      <ServerTerminals directory={cwd} />
+
       <Group
         title="Model providers"
         description="Connect hosted providers and custom endpoints to the Supercode server. Connections are shared with the TUI."
@@ -2552,6 +2847,8 @@ function AssistantsPage() {
   const railPinned = useRailAssistantsPinned()
   const snapshot = useSyncExternalStore(subscribeAssistants, assistantsSnapshot)
   const assistants = useMemo(() => listAssistants(), [snapshot])
+  const [exporting, setExporting] = useState(false)
+  const [exportError, setExportError] = useState<string>()
 
   return (
     <>
@@ -2559,7 +2856,7 @@ function AssistantsPage() {
         <Row
           id="assistants-enabled"
           label="Show assistants"
-          description="Agents of your own on the project rail. Each works on the projects you give it, remembers what matters and picks up habits it runs on its own. Turn this off to hide them."
+          description="Hidden assistants stay saved on this computer."
         >
           <Toggle label="Show assistants" on={enabled} onChange={saveAssistantsEnabled} />
         </Row>
@@ -2588,13 +2885,40 @@ function AssistantsPage() {
       <Group
         id="assistant-list"
         title="Your assistants"
-        description="Choose whether new sessions started by each Assistant appear in the sidebar. Hidden sessions remain saved and can be opened from the Assistant's chat. Add an Assistant with the plus on the rail and choose its projects from its details."
+        description="Assistants are stored on this computer. Hidden sessions stay saved and open from the assistant's chat."
       >
         {assistants.length ? (
           assistants.map((assistant) => <AssistantRow key={assistant.id} assistant={assistant} />)
         ) : (
-          <p className="px-4 py-3.5 text-[12px] text-content/45">No assistants yet.</p>
+          <p className="px-4 py-3.5 text-[12px] text-content/45">No local assistants on this computer.</p>
         )}
+        {assistants.length > 0 ? (
+          <div className="px-4 py-3.5">
+            <SecondaryButton
+              disabled={exporting}
+              onClick={() => {
+                setExportError(undefined)
+                setExporting(true)
+                void exportLocalAssistants()
+                  .catch(() =>
+                    setExportError("Could not export local assistant data. Your original files are unchanged."),
+                  )
+                  .finally(() => setExporting(false))
+              }}
+            >
+              {exporting ? "Exporting…" : "Export local assistants…"}
+            </SecondaryButton>
+            <p className="mt-2 text-[11px] text-content/50">
+              Saves the roster, standing instructions, memory, topic notes and habits to a file you choose. Does not
+              include conversation transcripts. Keep the file private.
+            </p>
+            {exportError ? (
+              <p role="alert" className="mt-2 text-[11px] text-danger">
+                {exportError}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
       </Group>
     </>
   )
@@ -2648,89 +2972,17 @@ function AssistantRow({ assistant }: { assistant: Assistant }) {
   )
 }
 
-function PageHeader({ title, description }: { title: string; description: string }) {
+function PageHeader({ title, description, action }: { title: string; description: string; action?: ReactNode }) {
   return (
-    <header className="pb-4">
-      <h1 className="text-[20px] font-semibold leading-tight text-content">{title}</h1>
-      {description ? (
-        <p className="mt-1.5 max-w-xl text-[13px] leading-relaxed text-content/45">{description}</p>
-      ) : null}
+    <header className="flex items-start justify-between gap-4 pb-4">
+      <div className="min-w-0">
+        <h1 className="text-[20px] font-semibold leading-tight text-content">{title}</h1>
+        {description ? (
+          <p className="mt-1.5 max-w-xl text-[13px] leading-relaxed text-content/45">{description}</p>
+        ) : null}
+      </div>
+      {action}
     </header>
-  )
-}
-
-/**
- * A titled card of related settings. Everything on a page lives in one, so a
- * page reads as a handful of topics instead of one long list of switches.
- */
-function Group({
-  id,
-  title,
-  description,
-  action,
-  children,
-}: {
-  /** Matches a `SETTINGS_INDEX` id when the whole card is the search target. */
-  id?: string
-  title: ReactNode
-  description?: string
-  action?: ReactNode
-  children: ReactNode
-}) {
-  const revealed = useContext(RevealedSetting)
-  const flash = id != null && revealed === id
-
-  return (
-    <section id={id ? settingDomId(id) : undefined} data-setting-id={id} className="pt-8 first:pt-0">
-      <div className="flex items-end gap-4 pb-2.5">
-        <div className="min-w-0 flex-1">
-          <h2 className="text-[13px] font-semibold text-content">{title}</h2>
-          {description ? <p className="mt-1 text-[12px] leading-relaxed text-content/45">{description}</p> : null}
-        </div>
-        {action ? <div className="shrink-0 pb-0.5">{action}</div> : null}
-      </div>
-      <div
-        className={`overflow-hidden rounded-xl border bg-content/3 transition-colors ${
-          flash ? "border-accent/60" : "border-content/10"
-        }`}
-      >
-        {children}
-      </div>
-    </section>
-  )
-}
-
-function Row({
-  id,
-  label,
-  description,
-  children,
-}: {
-  /** Matches a `SETTINGS_INDEX` id so search can scroll here. */
-  id?: string
-  label: ReactNode
-  description?: string
-  children?: ReactNode
-}) {
-  const revealed = useContext(RevealedSetting)
-  const flash = id != null && revealed === id
-
-  return (
-    <div
-      id={id ? settingDomId(id) : undefined}
-      data-setting-id={id}
-      className={`settings-row flex items-start gap-6 border-b border-content/5 px-4 py-3.5 transition-colors last:border-b-0 ${
-        flash ? "bg-accent/10" : ""
-      }`}
-    >
-      <div className="min-w-0 flex-1">
-        <div className="text-[13px] font-medium text-content">{label}</div>
-        {description ? <p className="mt-1 text-[12px] leading-relaxed text-content/45">{description}</p> : null}
-      </div>
-      <div className="settings-row-control flex min-w-0 max-w-[60%] shrink-0 flex-wrap items-center justify-end gap-2">
-        {children}
-      </div>
-    </div>
   )
 }
 
@@ -2747,24 +2999,39 @@ function Segmented<T extends string>({
   onChange: (value: T) => void
   optionIdPrefix?: string
 }) {
+  const checkedIdx = Math.max(
+    0,
+    options.findIndex((option) => option.value === value),
+  )
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const step =
+      e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0
+    if (!step) return
+    e.preventDefault()
+    const next = options[(checkedIdx + step + options.length) % options.length]
+    onChange(next.value)
+    e.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')[options.indexOf(next)]?.focus()
+  }
   return (
     <div
       role="radiogroup"
       aria-label={label}
+      onKeyDown={onKeyDown}
       className="inline-grid max-w-full shrink-0 gap-0.5 rounded-md border border-content/10 p-0.5 text-[12px]"
       style={{
         gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))`,
       }}
     >
-      {options.map((option) => (
+      {options.map((option, i) => (
         <button
+          tabIndex={i === checkedIdx ? 0 : -1}
           id={optionIdPrefix ? `${optionIdPrefix}-${option.value.toLowerCase()}` : undefined}
           key={option.value}
           type="button"
           role="radio"
           aria-checked={value === option.value}
           onClick={() => onChange(option.value)}
-          className={`min-w-0 rounded-[5px] px-2.5 py-1 ${
+          className={`min-w-0 rounded-[5px] px-2.5 py-1 focus-visible:outline-2 focus-visible:outline-accent ${
             value === option.value ? "bg-selection text-content" : "text-content/50 hover:text-content"
           }`}
         >
@@ -2815,7 +3082,7 @@ function Slider({
   )
 }
 
-const ACCENT_COLOR_PRESETS = ["#4da3f5", "#8b5cf6", "#ec4899", "#ef4444", "#f59e0b", "#10b981"] as const
+const ACCENT_COLOR_PRESETS = ["#4da3f5", "#8b5cf6", "#ec4899", "#10b981"] as const
 
 function AccentColorPicker({ value, onChange }: { value: string | null; onChange: (value: string | null) => void }) {
   const [open, setOpen] = useState(false)
@@ -2853,7 +3120,7 @@ function AccentColorPicker({ value, onChange }: { value: string | null; onChange
   )
 }
 
-/** macOS keeps the decision after the first prompt; only System Settings can flip it. Windows toasts are governed by Settings > Notifications. */
+/** macOS keeps the first notification decision; only System Settings can change it. Windows toasts follow Settings > Notifications. */
 function NotificationsBlocked() {
   return (
     <span className="flex items-center gap-2 text-[12px] text-content/45">
@@ -2873,40 +3140,7 @@ function NotificationsBlocked() {
   )
 }
 
-function Toggle({
-  label,
-  on,
-  onChange,
-  disabled = false,
-}: {
-  label: string
-  on: boolean
-  onChange: (on: boolean) => void
-  disabled?: boolean
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-label={label}
-      aria-checked={on}
-      disabled={disabled}
-      onClick={() => {
-        onChange(!on)
-        playCue("switch")
-      }}
-      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-        on ? "bg-accent" : "bg-content/20"
-      }`}
-    >
-      <span
-        className={`absolute top-0.5 size-4 rounded-full bg-white transition-[left] ${on ? "left-4.5" : "left-0.5"}`}
-      />
-    </button>
-  )
-}
-
-/** Theme-aware dropdown for a Settings row: a trigger button opening a Popover listbox. Used instead of a native select, whose option popup is OS-rendered and unreadable in dark mode on Windows/Linux. */
+/** Theme-aware dropdown for a Settings row. Native selects render OS-styled popups that are unreadable in dark mode on Windows/Linux. */
 function Select({
   label,
   value,

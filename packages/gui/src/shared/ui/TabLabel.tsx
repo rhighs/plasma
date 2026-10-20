@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react"
 
-/** Keep short tab labels clear, fading only text that is actually clipped. */
+/** Fades only the label text that is clipped. */
 export function TabLabel({ children, className = "" }: { children: string; className?: string }) {
   const ref = useRef<HTMLSpanElement>(null)
   const [overflow, setOverflow] = useState(false)

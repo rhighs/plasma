@@ -185,7 +185,7 @@ describe("secondary model target picker", () => {
 
   it("keeps the button enabled for an installed provider whose catalog has not loaded yet", () => {
     // A server-ready harness can be selected before its presentation catalog
-    // arrives, so the action does not become unavailable during refresh.
+    // arrives, so Codex stays available while the live catalog loads.
     vi.mocked(isServerHarnessReady).mockImplementation((harness: string) => harness === "codex")
     const onPick = vi.fn()
     act(() =>

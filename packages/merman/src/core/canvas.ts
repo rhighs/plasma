@@ -12,7 +12,7 @@ export interface DiagramCanvasRun<Style extends string, Metadata extends object 
   cell: DiagramCanvasCell<Style, Metadata>
 }
 
-export interface DiagramCanvasOptions<Style extends string, Metadata extends object = object> {
+interface DiagramCanvasOptions<Style extends string, Metadata extends object = object> {
   measure?: (text: string) => number
   mergeCell?: (
     existing: DiagramCanvasCell<Style, Metadata>,
@@ -20,17 +20,17 @@ export interface DiagramCanvasOptions<Style extends string, Metadata extends obj
   ) => DiagramCanvasCell<Style, Metadata>
 }
 
-export interface DiagramCanvasTextOptions {
+interface DiagramCanvasTextOptions {
   trimTop?: boolean
   trimBottom?: boolean
 }
 
-export interface DiagramCanvasTextSize {
+interface DiagramCanvasTextSize {
   width: number
   height: number
 }
 
-export type DiagramCanvasTextMetadata<Metadata extends object> =
+type DiagramCanvasTextMetadata<Metadata extends object> =
   | Partial<Metadata>
   | ((x: number, y: number) => Partial<Metadata>)
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { MASCOT_GRID, PROJECT_MASCOTS, mascotPath, projectMascot } from "./projectMascots"
+import { MASCOT_GRID, PROJECT_MASCOTS, findMascot, mascotPath, projectMascot } from "./projectMascots"
 
 describe("projectMascots", () => {
   it("keeps every sprite on the shared grid", () => {
@@ -27,9 +27,22 @@ describe("projectMascots", () => {
   })
 
   it("honors an explicit pick and ignores unknown names", () => {
-    expect(projectMascot("alpha", "ghost").name).toBe("ghost")
+    expect(projectMascot("alpha", "wisp").name).toBe("wisp")
     expect(projectMascot("alpha", "nope").name).toBe(projectMascot("alpha").name)
     expect(projectMascot("alpha", null).name).toBe(projectMascot("alpha").name)
+  })
+
+  it("resolves every inherited name to a distinct current mascot", () => {
+    const legacy = ["invader", "ghost", "robot", "cat", "skull", "crab", "mushroom", "rocket", "dino", "frog"]
+    const resolved = legacy.map((name) => findMascot(name)?.name)
+    expect(resolved.every((name) => name !== undefined)).toBe(true)
+    expect(new Set(resolved).size).toBe(legacy.length)
+    expect(legacy.some((name) => PROJECT_MASCOTS.some((mascot) => mascot.name === name))).toBe(false)
+  })
+
+  it("keeps an explicit legacy pick on its replacement", () => {
+    expect(projectMascot("alpha", "cat").name).toBe(findMascot("cat")?.name)
+    expect(findMascot("unicorn")).toBeUndefined()
   })
 
   it("spreads projects across the roster", () => {

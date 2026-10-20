@@ -33,7 +33,7 @@
 
 import type { FocusDir } from "./layout"
 
-export type TabCommand =
+type TabCommand =
   | "new"
   | "close-others"
   | "close-all"

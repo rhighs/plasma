@@ -91,11 +91,7 @@ export interface Interface {
       gitDirectory: AbsolutePath
       seed?: Repository
     }) => Effect.Effect<Repository, OperationError>
-    /**
-     * Bounded housekeeping for a Git directory made by `create`: unreachable loose objects older than
-     * `expire` are pruned whatever their count, then `gc --auto` repacks only past Git's own thresholds.
-     * Objects borrowed from the seed through alternates are never packed or pruned here.
-     */
+    /** Prunes unreachable objects older than `expire`, then runs `gc --auto`; alternate objects are left alone. */
     readonly maintain: (input: {
       gitDirectory: AbsolutePath
       expire: Duration.Duration
@@ -643,11 +639,7 @@ const layer = Layer.effect(
       )
     })
 
-    /**
-     * Three batched invocations over the tree pair instead of three per file. An
-     * explicit empty selection diffs nothing; an absent one diffs every changed path.
-     * Patch output is capped like VCS diffs: files past the cap get an empty patch.
-     */
+    /** Batched over the tree pair; an empty selection diffs nothing, and patches past the cap are empty. */
     const treeDiff = Effect.fn("Git.tree.diff")(function* (input: {
       repository: Repository
       from: TreeID

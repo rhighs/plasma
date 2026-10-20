@@ -1,23 +1,11 @@
 /**
- * In-memory composer drafts, keyed by session id.
- *
- * SessionPane keeps the text you are typing in a React ref so retyping while
- * the pane stays mounted does not re-render on every keystroke. A plain ref
- * only lives as long as that one component instance though: closing a
- * session's pane (or moving it to another split) unmounts SessionPane, and
- * the ref - and whatever you had typed - is gone with no warning the moment
- * it remounts.
- *
- * This module-level map survives that, because it lives outside the React
- * tree for as long as the app process is running: the draft comes back when
- * the pane for that session opens again.
- *
- * It does not survive an app restart or a full reload - that needs the
- * draft written into the session's persisted record on disk, which is a
- * separate, larger change (touches the Rust-side session_upsert schema
- * too).
+ * Composer drafts keyed by session id. Lives outside the React tree, so a draft
+ * survives closing and reopening the pane but not an app restart or full reload.
  */
+import type { ServerSkill } from "../../skills/model/skills"
+
 const drafts = new Map<string, string>()
+const skillSelections = new Map<string, ServerSkill[]>()
 
 export function getComposerDraft(sessionId: string): string | undefined {
   return drafts.get(sessionId)
@@ -28,9 +16,20 @@ export function setComposerDraft(sessionId: string, text: string): void {
     drafts.set(sessionId, text)
   } else {
     drafts.delete(sessionId)
+    skillSelections.delete(sessionId)
   }
+}
+
+export function getComposerSkillSelections(sessionId: string): ServerSkill[] {
+  return skillSelections.get(sessionId) ?? []
+}
+
+export function setComposerSkillSelections(sessionId: string, skills: ServerSkill[]): void {
+  if (skills.length) skillSelections.set(sessionId, skills)
+  else skillSelections.delete(sessionId)
 }
 
 export function clearComposerDraft(sessionId: string): void {
   drafts.delete(sessionId)
+  skillSelections.delete(sessionId)
 }

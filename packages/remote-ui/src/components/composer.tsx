@@ -5,33 +5,13 @@ import { useTheme, type Theme } from "../theme/index.js"
 import { Divider } from "./primitives.js"
 
 /**
- * The composer: the control a session is driven from.
+ * The control a session is driven from. While the agent runs, sending queues the
+ * prompt; only an empty draft turns the primary control into Stop. Mode, attach
+ * and access controls appear only when the machine advertises them.
  *
- * The reference's composer is one autosizing field with a toolbar under it, and
- * two decisions matter more than the rest of it. The first is that while the
- * agent runs the field stays editable and sending still sends — the prompt
- * waits in a queue card docked above the field, with per-row Steer / Edit /
- * Delete, and only an empty draft turns the primary control into Stop. The
- * second is that the composer offers only what the transport can do: a mode
- * token, an attachment affordance and a permission picker stay hidden until the
- * machine advertises them, because refusing a command outright beats
- * half-supporting it (the reference's own rule for a remote folder).
- *
- * The delivery vocabulary is the repository's, not this file's: `steer` and
- * `queue` are `SessionInbox.Delivery`, so a prompt sent while the agent runs is
- * the durable queue item the inbox API already admits, and Steer is the move
- * that API makes when it changes an item's delivery.
- *
- * Two desktop affordances do not cross. Enter-to-send is left to a web shell:
- * on a phone keyboard the return key belongs to the newline, and the composer
- * submits from the primary control, which sits in the bottom right corner where
- * a thumb already is. The mirrored highlight layer behind the textarea — the
- * part of the reference that colours a leading command, skills and mentions as
- * you type — has no React Native equivalent; the leading mode is instead shown
- * as the selected toolbar chip, whose tap is also what removes it.
- *
- * Everything here that a caller can decide without a renderer is a plain
- * function above the component and is tested directly.
+ * Enter does not send: on a phone the return key inserts a newline, and the
+ * primary control submits. The leading mode is shown as a selected toolbar chip,
+ * since there is no highlight layer behind the field on React Native.
  */
 
 /** One queued prompt: the same durable `session_inbox` row the inbox API admits. */
@@ -86,7 +66,7 @@ export interface ComposerState {
   readonly readOnly: boolean
 }
 
-export type RefusalReason = "empty" | "offline" | "read-only"
+type RefusalReason = "empty" | "offline" | "read-only"
 
 /** What the primary control is, right now, for the draft on screen. */
 export type ComposerAction =
@@ -96,16 +76,9 @@ export type ComposerAction =
   | { readonly kind: "refused"; readonly reason: RefusalReason }
 
 /**
- * What pressing the primary control does.
- *
- * The rule is the reference's: while the agent runs the control keeps sending —
- * a draft waits in the queue rather than becoming a Stop — and only an empty
- * draft turns it into Stop. An idle draft sends, using the product's default
- * delivery (`steer`; an idle session delivers it at once).
- *
- * A state that cannot act refuses instead of pretending: a read-only session
- * and a machine the app cannot reach both refuse and keep the draft. Refusing
- * is decided from what the caller knows, never guessed from a failed request.
+ * What pressing the primary control does. While the agent runs, a draft queues
+ * rather than stopping; an idle draft sends with `steer` (delivered at once when
+ * idle). A read-only session or an unreachable machine refuses and keeps the draft.
  */
 export function composerAction(state: ComposerState): ComposerAction {
   if (state.readOnly) return { kind: "refused", reason: "read-only" }
@@ -134,14 +107,14 @@ export function composerActionLabel(action: ComposerAction): string {
 /** Why the control is unavailable, or undefined when it is available or merely idle. */
 export function composerRefusalNote(action: ComposerAction): string | undefined {
   if (action.kind !== "refused") return undefined
-  if (action.reason === "offline") return "Offline · your draft is kept and Send returns with the machine"
-  if (action.reason === "read-only") return "Read only · this client may not send to this session"
+  if (action.reason === "offline") return "Offline. Your draft is kept until the machine reconnects."
+  if (action.reason === "read-only") return "Read only. This client cannot send to this session."
   return undefined
 }
 
-/** One queued row's status, in the reference's own words. */
+/** One queued row's status. */
 export function queuedLabel(item: QueuedPrompt): string {
-  if (item.status === "failed") return `Not sent · ${item.reason ?? "the machine did not accept it"}`
+  if (item.status === "failed") return `Not sent: ${item.reason ?? "the machine did not accept it"}`
   if (item.status === "sending") return "Sending…"
   if (item.delivery === "steer") return "Steering"
   return "Waiting to send"
@@ -157,11 +130,7 @@ export function leadToken(value: string): string | undefined {
   return `/${match[1].toLowerCase()}`
 }
 
-/**
- * The mode a draft leads with, when the machine advertises it. A token the
- * machine does not know is not a mode: it stays plain text and the toolbar
- * does not light up for a command the machine would refuse.
- */
+/** The mode a draft leads with, when the machine advertises it; unknown tokens stay plain text. */
 export function modeOf(value: string, modes: ReadonlyArray<ComposerMode>): ComposerMode | undefined {
   const name = leadToken(value)?.slice(1)
   if (name === undefined) return undefined
@@ -172,14 +141,7 @@ export function modeLabel(mode: ComposerMode): string {
   return mode === "plan" ? "Plan" : "Draft"
 }
 
-/**
- * Set or clear the draft's leading mode token.
- *
- * The token lives in the draft because that is where the machine reads it; the
- * chip is the same state, so tapping the selected chip removes the token — the
- * reference's removable pill, expressed as one control instead of two. A mode
- * the machine does not advertise is never written.
- */
+/** Sets or clears the draft's leading mode token. Tapping the selected chip clears it. */
 export function setMode(value: string, mode: ComposerMode | undefined, modes: ReadonlyArray<ComposerMode>): string {
   if (mode !== undefined && !modes.includes(mode)) return value
   const body = modeOf(value, modes) === undefined ? value : value.replace(/^\/[a-z][a-z0-9-]*\s*/i, "")
@@ -187,20 +149,13 @@ export function setMode(value: string, mode: ComposerMode | undefined, modes: Re
   return body === "" ? `/${mode} ` : `/${mode} ${body}`
 }
 
-/**
- * The field's placeholder. It promises only what the transport offers: a bare
- * remote prompt never mentions `@` references or commands the machine refuses.
- */
+/** The placeholder names only the modes the machine offers. */
 export function composerPlaceholder(capabilities: ComposerCapabilities): string {
   if (capabilities.modes.length === 0) return "Ask the agent to build something…"
   return `Ask the agent, or start with ${capabilities.modes.map((mode) => `/${mode}`).join(" or ")}…`
 }
 
-/**
- * The one permission a remote client may show but never choose: the research is
- * explicit that a phone mirrors the machine's mode, lowers it, and never raises
- * a session into a bypass. A machine already in a bypass keeps the chip, inert.
- */
+/** A remote client may lower a session's access mode but never raise it to bypass. */
 export const bypassAccessID = "bypass"
 
 /** The permission choices a remote client may offer. */
@@ -244,7 +199,7 @@ export interface ComposerProps {
   readonly placeholder?: string
 }
 
-/** The height at which the field stops growing and scrolls (the reference's 160). */
+/** The height at which the field stops growing and scrolls. */
 const fieldLimit = 160
 
 export function Composer(props: ComposerProps) {
@@ -277,8 +232,7 @@ export function Composer(props: ComposerProps) {
     props.onChangeText(draftAfter(action, props.value))
   }
 
-  // Edit pulls the message back into the box — the reference's `x` on a queued
-  // row — and reports it so the screen can drop the row it took the text from.
+  // Edit pulls the text back into the box and reports it so the screen drops the row.
   const queueAction = (item: QueuedPrompt, intent: QueueAction) => {
     if (intent === "edit") props.onChangeText(item.text)
     props.onQueueAction?.(item.id, intent)
@@ -392,12 +346,7 @@ export function Composer(props: ComposerProps) {
   )
 }
 
-/**
- * The queue, docked directly above the field: one row per message, each with
- * the text, its own delivery status, and the three per-message actions the
- * reference exposes — Steer (inject into the running turn), Edit (pull the text
- * back into the box) and Delete — rather than a hidden default.
- */
+/** The queue, docked above the field: one row per message with its status and Steer, Edit, Delete. */
 function QueueCard(props: {
   readonly queue: ReadonlyArray<QueuedPrompt>
   readonly paused: boolean
@@ -473,12 +422,7 @@ function queuedTone(theme: Theme, item: QueuedPrompt): string {
   return theme.status.draft
 }
 
-/**
- * The primary control: send, queue or stop, at 44 points square and in the
- * bottom right corner where a thumb rests. Colour follows the role — the
- * interactive accent for a send, the strongest action for Stop, the disabled
- * pair when the control cannot act.
- */
+/** The primary control: send, queue or stop, 44 points square. */
 function PrimaryControl(props: { readonly action: ComposerAction; readonly onPress: () => void }) {
   const theme = useTheme()
   const refused = props.action.kind === "refused"
@@ -524,11 +468,7 @@ function PrimaryControl(props: { readonly action: ComposerAction; readonly onPre
   )
 }
 
-/**
- * The composer's own chrome — a toolbar chip, a queue action, a permission
- * choice. Interactive when it has an `onPress`, inert text otherwise, and 44
- * points tall either way so nothing in the composer needs a second tap to hit.
- */
+/** Toolbar chip, queue action or permission choice; 44 points tall so every target is one tap. */
 function ComposerControl(props: {
   readonly label: string
   readonly onPress?: () => void

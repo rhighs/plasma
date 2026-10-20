@@ -6,20 +6,9 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/unstable/
 import { HttpApiClient } from "effect/unstable/httpapi"
 
 /**
- * The typed control-plane HTTP client.
- *
- * The contract is the shared `RemoteApi` and the client is derived from it at
- * runtime. The generated promise client in `@supercode/client` is generated for
- * the local server's `ClientApi` and exposes no remote entrypoint, so this uses
- * the same runtime mechanism the generated *effect* client wraps. A generated
- * remote client would replace this module; until one exists, deriving the
- * client from the contract keeps every path, payload and decoded response tied
- * to what the control plane actually serves.
- *
- * Requests are executed through `FetchHttpClient`, which means they are global
- * `fetch` calls in React DOM and React Native alike, and failures reject with
- * the tagged errors the contract declares (`UnauthorizedError` on a 401, and so
- * on) rather than with a generic transport error.
+ * The typed control-plane HTTP client, derived at runtime from the shared `RemoteApi` contract,
+ * since the generated client has no remote entrypoint. Requests use global `fetch` through
+ * `FetchHttpClient`, and failures reject with the tagged errors the contract declares.
  */
 
 export type Raw = HttpApiClient.ForApi<typeof RemoteApi>

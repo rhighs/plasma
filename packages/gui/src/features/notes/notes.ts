@@ -5,8 +5,8 @@ import type { RankedFile } from "../files/model/fileIndex"
 import { projectName } from "../../shared/lib/paths"
 import { looksLikeProject } from "../projects/model/recents"
 
-export const NOTE_MENTION_PREFIX = "note/"
-export const NOTE_PATH_PREFIX = "note:"
+const NOTE_MENTION_PREFIX = "note/"
+const NOTE_PATH_PREFIX = "note:"
 
 export type Note = {
   id: string
@@ -61,7 +61,7 @@ export const NOTES_CHANGED_EVENT = "supercode:notes-changed"
 
 const MAX_TITLE = 200
 export const MAX_NOTE_TAGS = 20
-export const MAX_NOTE_TAG_LENGTH = 48
+const MAX_NOTE_TAG_LENGTH = 48
 const MAX_NOTE_PICKER = 8
 const NOTE_SLUG_RE = /(^|\s)@note\/([A-Za-z0-9_-]+)/g
 
@@ -96,11 +96,6 @@ export async function loadNotes(refresh = false): Promise<Note[]> {
   return promise
 }
 
-export async function getNote(id: string): Promise<Note | null> {
-  const note = await invoke<Note | null>("notes_get", { id })
-  return note
-}
-
 export async function upsertNote(note: NoteUpsert): Promise<Note> {
   const saved = await invoke<Note>("notes_upsert", { note })
   cache = null
@@ -130,7 +125,7 @@ export async function createNote(input: {
   })
 }
 
-/** Canonical, case-insensitive tags for storage and filtering. */
+/** Case-insensitive tags for storage and filtering. */
 export function normalizeNoteTags(tags: readonly string[]): string[] {
   const normalized: string[] = []
   const seen = new Set<string>()
@@ -302,7 +297,7 @@ export async function applyNotesToTurn(text: string): Promise<string> {
   return injectNotePrompt(text, picked)
 }
 
-export function noteComposerCard(note: Note): NoteComposerCard {
+function noteComposerCard(note: Note): NoteComposerCard {
   return {
     id: note.id,
     slug: note.slug,

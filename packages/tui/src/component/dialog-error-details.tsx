@@ -110,7 +110,7 @@ export function DialogErrorDetails(props: {
           </text>
         </scrollbox>
         <Show when={props.diagnosticRef}>
-          <text fg={theme.text.muted}>reference · {props.diagnosticRef}</text>
+          <text fg={theme.text.muted}>reference: {props.diagnosticRef}</text>
         </Show>
       </box>
     </DialogFrame>

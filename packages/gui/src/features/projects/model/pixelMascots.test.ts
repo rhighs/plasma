@@ -20,9 +20,14 @@ it("puts every eye in a hole of its frame", () => {
   }
 })
 
-it("falls back to the ghost for unknown names", () => {
-  expect(pixelSprite("unicorn")).toBe(pixelSprite("ghost"))
-  expect(pixelLayers("unicorn", "#ff8800")).toEqual(pixelLayers("ghost", "#ff8800"))
+it("falls back to the first mascot for unknown names", () => {
+  expect(pixelSprite("unicorn")).toBe(pixelSprite("wisp"))
+  expect(pixelLayers("unicorn", "#ff8800")).toEqual(pixelLayers("wisp", "#ff8800"))
+})
+
+it("draws a legacy name as its replacement", () => {
+  expect(pixelSprite("ghost")).toBe(pixelSprite("wisp"))
+  expect(pixelEyes("cat")).toEqual(pixelEyes("sprout"))
 })
 
 it("gives every mascot open and closed eyes", () => {
@@ -34,6 +39,6 @@ it("gives every mascot open and closed eyes", () => {
 })
 
 it("softens the project color into a pastel body", () => {
-  const [face] = pixelLayers("invader", "not a color").body.filter((rect) => rect.x === 5 && rect.y === 3.5)
+  const [face] = pixelLayers("wisp", "not a color").body
   expect(face.fill).toMatch(/^hsl\(280 \d+% \d+%\)$/)
 })

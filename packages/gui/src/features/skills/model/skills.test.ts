@@ -20,12 +20,14 @@ import {
   isNativeCommandPrompt,
   mergeCatalog,
   rankSkills,
+  serverSkillIDs,
   replaceSlashToken,
   skillNamesInText,
   skillTextParts,
   slashTokenAt,
   slugSkillName,
   type Skill,
+  type ServerSkill,
 } from "./skills"
 
 describe("native command composer behavior", () => {
@@ -183,6 +185,11 @@ describe("skillTextParts", () => {
 })
 
 describe("applySkillsToTurn", () => {
+  it("never expands Supercode skill bodies in client text", async () => {
+    await expect(applySkillsToTurn("/review inspect", { harness: "supercode", cwd: "/remote" })).resolves.toBe(
+      "/review inspect",
+    )
+  })
   it("leaves Pi-native skill commands unchanged", async () => {
     await expect(
       applySkillsToTurn("/skill:architect inspect this", {
@@ -190,6 +197,34 @@ describe("applySkillsToTurn", () => {
         cwd: "/repo",
       }),
     ).resolves.toBe("/skill:architect inspect this")
+  })
+})
+
+describe("server skill selections", () => {
+  const original: ServerSkill = {
+    kind: "server",
+    id: "id-1",
+    name: "review",
+    invocation: "review",
+    path: "/remote/review",
+    description: "",
+    scope: "server",
+    source: "supercode",
+  }
+  const replacement: ServerSkill = { ...original, id: "id-2" }
+
+  it("deduplicates repeated tokens and preserves exact server ID", () => {
+    expect(serverSkillIDs("/review check /review", [], [original])).toMatchObject({ ids: ["id-1"], broken: [] })
+  })
+
+  it("keeps removed or replaced IDs broken until the operator removes or reselects them", () => {
+    expect(serverSkillIDs("/review inspect", [original], [])).toMatchObject({ ids: ["id-1"], broken: [original] })
+    expect(serverSkillIDs("/review inspect", [original], [replacement])).toMatchObject({
+      ids: ["id-1"],
+      broken: [original],
+    })
+    expect(serverSkillIDs("/review inspect", [replacement], [replacement])).toMatchObject({ ids: ["id-2"], broken: [] })
+    expect(serverSkillIDs("inspect without attachment", [original], [])).toMatchObject({ ids: [], broken: [] })
   })
 })
 

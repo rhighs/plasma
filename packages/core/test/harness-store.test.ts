@@ -116,14 +116,17 @@ describe("HarnessStore", () => {
         .run()
 
       expect((yield* store.log({ sessionID })).map((entry) => entry.seq)).toEqual([0, 1])
-      expect(yield* store.run({ sessionID, runID })).toEqual({
-        id: runID,
-        launchID,
-        text: "durably admitted input",
-        dispatch: "acknowledged",
-        status: "succeeded",
+      expect(yield* store.run(runID)).toEqual({
+        sessionID,
+        run: {
+          id: runID,
+          launchID,
+          text: "durably admitted input",
+          dispatch: "acknowledged",
+          status: "succeeded",
+        },
       })
-      expect(yield* store.run({ sessionID, runID: Harness.RunID.make("hrun_store_missing") })).toBeUndefined()
+      expect(yield* store.run(Harness.RunID.make("hrun_store_missing"))).toBeUndefined()
       expect((yield* store.log({ sessionID, after: 0 })).map((entry) => entry.seq)).toEqual([1])
       expect(yield* store.log({ sessionID, after: 1 })).toEqual([])
       expect(yield* store.current(sessionID)).toMatchObject({

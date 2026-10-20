@@ -105,7 +105,7 @@ export function ConnectProviderDialog({ directory, client, onClose, onConnected 
           Connect model providers to Supercode. These connections are shared with the TUI.
         </p>
         {error ? (
-          <p role="alert" className="whitespace-pre-wrap text-red-500">
+          <p role="alert" className="whitespace-pre-wrap text-danger">
             {error}
           </p>
         ) : null}
@@ -187,7 +187,7 @@ export function ConnectProviderDialog({ directory, client, onClose, onConnected 
                   >
                     <span>{entry.name}</span>
                     <span className="text-[11px] text-content/50">
-                      {entry.connections.length ? "Connected · Add account" : "Connect"}
+                      {entry.connections.length ? "Add account" : "Connect"}
                     </span>
                   </button>
                 ))}
@@ -374,7 +374,7 @@ function ConnectProviderMethod({
       }}
     >
       {error ? (
-        <p role="alert" className="whitespace-pre-wrap text-red-500">
+        <p role="alert" className="whitespace-pre-wrap text-danger">
           {error}
         </p>
       ) : null}

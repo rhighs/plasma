@@ -2059,7 +2059,7 @@ export function Prompt(props: PromptProps) {
                   <Match when={slashMark()?.known === false}>
                     <box flexShrink={1} minWidth={0}>
                       <text fg={theme.text.muted} wrapMode="none" truncate>
-                        unknown command · sent as text
+                        unknown command, sent as text
                       </text>
                     </box>
                   </Match>

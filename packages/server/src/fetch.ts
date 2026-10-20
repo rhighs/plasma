@@ -11,32 +11,14 @@ import { createRoutes } from "./routes"
 import type { ServerOptions } from "./options"
 
 export interface BootOptions {
-  /**
-   * Runtime-profile service replacements, applied after the standard set so later entries
-   * win — swaps services the standard graph assumes are local.
-   */
+  /** Service replacements applied after the standard set, so later entries win. */
   readonly overrides?: LayerNode.Replacements
 }
 
 /**
- * Builds a web-standard fetch handler — `(request: Request) => Promise<Response>` — serving the
- * same HttpApi routes as the Node server process without binding a port, owning a listener, or
- * installing signal handlers. Tests use it to exercise the routes in process.
- *
- * The application layer builds EAGERLY, inside the caller's `Scope`, before the handler is
- * returned. Do not convert this to a lazy first-request build: a first request that aborts
- * mid-build interrupts the layer construction and wedges every subsequent request
- * (Effect-TS/effect#6319 class). The embedder owns the lifecycle — closing the scope releases
- * the application layer.
- *
- * Auth follows `createRoutes` semantics: `options.password` enforces Basic auth; omitting it
- * serves unauthenticated, so an embedder without a password must front the handler with its own
- * access control.
- *
- * Sessions whose execution claim was never released resume once the layer is built, exactly as
- * the Node server process does: a runtime that dies without teardown leaves the same durable
- * signature as a killed process and replays orphaned turns on the next boot, and the sweep is a
- * no-op when nothing is suspended.
+ * Web-standard fetch handler for the HttpApi routes, with no listener or signal handlers.
+ * Builds eagerly inside the caller's `Scope`: a lazy first-request build wedges every later request if that request aborts mid-build (Effect-TS/effect#6319).
+ * Without `options.password` it serves unauthenticated, so the embedder must add access control.
  */
 export const make = Effect.fn("ServerFetch.make")(function* (options: ServerOptions = {}, boot: BootOptions = {}) {
   const context = yield* Layer.build(

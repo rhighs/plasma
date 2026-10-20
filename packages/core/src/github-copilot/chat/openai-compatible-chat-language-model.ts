@@ -39,14 +39,8 @@ export type OpenAICompatibleChatConfig = {
   errorStructure?: ProviderErrorStructure<any>
   metadataExtractor?: MetadataExtractor
 
-  /**
-   * Whether the model supports structured outputs.
-   */
   supportsStructuredOutputs?: boolean
 
-  /**
-   * The supported URLs for the model.
-   */
   supportedUrls?: () => LanguageModelV3["supportedUrls"]
 }
 
@@ -64,7 +58,6 @@ export class OpenAICompatibleChatLanguageModel implements LanguageModelV3 {
     this.modelId = modelId
     this.config = config
 
-    // initialize error handling:
     const errorStructure = config.errorStructure ?? defaultOpenAICompatibleErrorStructure
     this.chunkSchema = createOpenAICompatibleChatChunkSchema(errorStructure.errorSchema)
     this.failedResponseHandler = createJsonErrorResponseHandler(errorStructure)
@@ -101,7 +94,6 @@ export class OpenAICompatibleChatLanguageModel implements LanguageModelV3 {
   }: LanguageModelV3CallOptions) {
     const warnings: SharedV3Warning[] = []
 
-    // Parse provider options
     const compatibleOptions = Object.assign(
       (await parseProviderOptions({
         provider: "copilot",
@@ -138,13 +130,10 @@ export class OpenAICompatibleChatLanguageModel implements LanguageModelV3 {
 
     return {
       args: {
-        // model id:
         model: this.modelId,
 
-        // model specific settings:
         user: compatibleOptions.user,
 
-        // standardized settings:
         max_tokens: maxOutputTokens,
         temperature,
         top_p: topP,
@@ -175,14 +164,11 @@ export class OpenAICompatibleChatLanguageModel implements LanguageModelV3 {
         reasoning_effort: compatibleOptions.reasoningEffort,
         verbosity: compatibleOptions.textVerbosity,
 
-        // messages:
         messages: convertToOpenAICompatibleChatMessages(prompt),
 
-        // tools:
         tools: openaiTools,
         tool_choice: openaiToolChoice,
 
-        // thinking_budget
         thinking_budget: compatibleOptions.thinking_budget,
       },
       warnings: [...warnings, ...toolWarnings],
@@ -214,7 +200,6 @@ export class OpenAICompatibleChatLanguageModel implements LanguageModelV3 {
     const choice = responseBody.choices[0]
     const content: Array<LanguageModelV3Content> = []
 
-    // text content:
     const text = choice.message.content
     if (text != null && text.length > 0) {
       content.push({
@@ -239,7 +224,6 @@ export class OpenAICompatibleChatLanguageModel implements LanguageModelV3 {
       })
     }
 
-    // tool calls:
     if (choice.message.tool_calls != null) {
       for (const toolCall of choice.message.tool_calls) {
         content.push({
@@ -254,7 +238,6 @@ export class OpenAICompatibleChatLanguageModel implements LanguageModelV3 {
       }
     }
 
-    // provider metadata:
     const providerMetadata: SharedV3ProviderMetadata = {
       [this.providerOptionsName]: {},
       ...(await this.config.metadataExtractor?.extractMetadata?.({
@@ -389,7 +372,6 @@ export class OpenAICompatibleChatLanguageModel implements LanguageModelV3 {
               controller.enqueue({ type: "raw", rawValue: chunk.rawValue })
             }
 
-            // handle failed chunk parsing / validation:
             if (!chunk.success) {
               finishReason = {
                 unified: "error",
@@ -402,7 +384,6 @@ export class OpenAICompatibleChatLanguageModel implements LanguageModelV3 {
 
             metadataExtractor?.processChunk(chunk.rawValue)
 
-            // handle error chunks:
             if ("error" in value) {
               finishReason = {
                 unified: "error",
@@ -611,7 +592,6 @@ export class OpenAICompatibleChatLanguageModel implements LanguageModelV3 {
                   toolCall.function!.arguments += toolCallDelta.function?.arguments ?? ""
                 }
 
-                // send delta
                 controller.enqueue({
                   type: "tool-input-delta",
                   id: toolCall.id,
@@ -660,7 +640,6 @@ export class OpenAICompatibleChatLanguageModel implements LanguageModelV3 {
               })
             }
 
-            // go through all tool calls and send the ones that are not finished
             for (const toolCall of toolCalls.filter((toolCall) => !toolCall.hasFinished)) {
               controller.enqueue({
                 type: "tool-input-end",

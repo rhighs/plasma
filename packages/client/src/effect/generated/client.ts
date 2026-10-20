@@ -14,6 +14,10 @@ import type {
   AgentListOutput,
   AgentGetInput,
   AgentGetOutput,
+  AgentSaveInput,
+  AgentSaveOutput,
+  AgentUpdateInput,
+  AgentUpdateOutput,
   PluginListInput,
   PluginListOutput,
   PluginCheckInput,
@@ -28,6 +32,10 @@ import type {
   SessionCreateOutput,
   SessionImportInput,
   SessionImportOutput,
+  SessionNativePreviewInput,
+  SessionNativePreviewOutput,
+  SessionNativeImportInput,
+  SessionNativeImportOutput,
   SessionExportInput,
   SessionExportOutput,
   SessionActiveOutput,
@@ -133,12 +141,24 @@ import type {
   HarnessRecoverOutput,
   MessageListInput,
   MessageListOutput,
+  ModelSafeCatalogInput,
+  ModelSafeCatalogOutput,
   ModelListInput,
   ModelListOutput,
   ModelDefaultInput,
   ModelDefaultOutput,
   GenerateTextInput,
   GenerateTextOutput,
+  ThemeListOutput,
+  ExtensionListOutput,
+  ExtensionEnabledInput,
+  ExtensionEnabledOutput,
+  ExtensionGrantInput,
+  ExtensionGrantOutput,
+  ExtensionRevokeInput,
+  ExtensionRevokeOutput,
+  ExtensionUninstallInput,
+  ExtensionUninstallOutput,
   ProviderListInput,
   ProviderListOutput,
   ProviderGetInput,
@@ -179,6 +199,8 @@ import type {
   McpDisconnectOutput,
   McpResourceCatalogInput,
   McpResourceCatalogOutput,
+  CspListInput,
+  CspListOutput,
   CredentialUpdateInput,
   CredentialUpdateOutput,
   CredentialActivateInput,
@@ -208,16 +230,32 @@ import type {
   FileListOutput,
   FileFindInput,
   FileFindOutput,
+  LspCapabilitiesInput,
+  LspCapabilitiesOutput,
+  LspQueryInput,
+  LspQueryOutput,
+  WikiListInput,
+  WikiListOutput,
+  WikiReadInput,
+  WikiReadOutput,
+  CodeviewAckInput,
+  CodeviewAckOutput,
   CommandListInput,
   CommandListOutput,
   SkillListInput,
   SkillListOutput,
+  SkillRootsInput,
+  SkillRootsOutput,
   WatchListInput,
   WatchListOutput,
   WatchStartInput,
   WatchStartOutput,
   WatchStopInput,
   WatchStopOutput,
+  PresentationGetInput,
+  PresentationGetOutput,
+  PresentationActInput,
+  PresentationActOutput,
   RpcCallInput,
   RpcCallOutput,
   EventSubscribeOutput,
@@ -271,6 +309,16 @@ import type {
   WorktreeRemoveOutput,
   WorktreeRefreshInput,
   WorktreeRefreshOutput,
+  RepoSetListOutput,
+  RepoSetCreateInput,
+  RepoSetCreateOutput,
+  RepoSetRemoveInput,
+  RepoSetRemoveOutput,
+  RepoSetStartInput,
+  RepoSetStartOutput,
+  RepoSetTaskListOutput,
+  RepoSetTaskRemoveInput,
+  RepoSetTaskRemoveOutput,
   VcsGetInput,
   VcsGetOutput,
   VcsBaseInput,
@@ -289,6 +337,12 @@ import type {
   WebsearchProvidersOutput,
   WebsearchQueryInput,
   WebsearchQueryOutput,
+  ReportEnduranceInput,
+  ReportEnduranceOutput,
+  ConfigSafeSettingsInput,
+  ConfigSafeSettingsOutput,
+  ConfigUpdateSafeSettingsInput,
+  ConfigUpdateSafeSettingsOutput,
   ConfigGetInput,
   ConfigGetOutput,
   ConfigShellsOutput,
@@ -319,6 +373,13 @@ import type {
   ChannelMembersOutput,
   ChannelDeleteInput,
   ChannelDeleteOutput,
+  BrowserStatusOutput,
+  BrowserPageListInput,
+  BrowserPageListOutput,
+  BrowserNavigateInput,
+  BrowserNavigateOutput,
+  BrowserScreenshotInput,
+  BrowserScreenshotOutput,
   WorkflowDefinitionListInput,
   WorkflowDefinitionListOutput,
   WorkflowListInput,
@@ -327,6 +388,12 @@ import type {
   WorkflowRecentOutput,
   WorkflowStartInput,
   WorkflowStartOutput,
+  WorkflowDesignListInput,
+  WorkflowDesignListOutput,
+  WorkflowDesignSaveInput,
+  WorkflowDesignSaveOutput,
+  WorkflowDesignReviseInput,
+  WorkflowDesignReviseOutput,
   WorkflowInterruptInput,
   WorkflowInterruptOutput,
   WorkflowGetInput,
@@ -392,9 +459,39 @@ const EndpointAgentGet = (raw: RawClient["server.agent"]) => (input: AgentGetInp
     ),
   )
 
+const EndpointAgentSave = (raw: RawClient["server.agent"]) => (input: AgentSaveInput) =>
+  preserveEffect<AgentSaveOutput>()(
+    raw["agent.save"]({
+      query: { location: input["location"] },
+      payload: {
+        sessionID: input["sessionID"],
+        id: input["id"],
+        scope: input["scope"],
+        description: input["description"],
+      },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointAgentUpdate = (raw: RawClient["server.agent"]) => (input: AgentUpdateInput) =>
+  preserveEffect<AgentUpdateOutput>()(
+    raw["agent.update"]({
+      params: { agentID: input["agentID"] },
+      query: { location: input["location"] },
+      payload: {
+        description: input["description"],
+        system: input["system"],
+        color: input["color"],
+        steps: input["steps"],
+        timeout: input["timeout"],
+      },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
 const adaptGroupAgent = (raw: RawClient["server.agent"]) => ({
   list: EndpointAgentList(raw),
   get: EndpointAgentGet(raw),
+  save: EndpointAgentSave(raw),
+  update: EndpointAgentUpdate(raw),
 })
 
 const EndpointPluginList = (raw: RawClient["server.plugin"]) => (input?: PluginListInput) =>
@@ -476,6 +573,24 @@ const EndpointSessionImport = (raw: RawClient["server.session"]) => (input: Sess
   preserveEffect<SessionImportOutput>()(
     raw["session.import"]({
       payload: { info: input["info"], messages: input["messages"], location: input["location"] },
+    }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointSessionNativePreview = (raw: RawClient["server.session"]) => (input: SessionNativePreviewInput) =>
+  preserveEffect<SessionNativePreviewOutput>()(
+    raw["session.nativePreview"]({ payload: { source: input["source"], content: input["content"] } }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointSessionNativeImport = (raw: RawClient["server.session"]) => (input: SessionNativeImportInput) =>
+  preserveEffect<SessionNativeImportOutput>()(
+    raw["session.nativeImport"]({
+      payload: { source: input["source"], content: input["content"], location: input["location"] },
     }).pipe(
       Effect.mapError(mapClientError),
       Effect.map((value) => value.data),
@@ -842,6 +957,8 @@ const adaptGroupSession = (raw: RawClient["server.session"]) => ({
   stats: EndpointSessionStats(raw),
   create: EndpointSessionCreate(raw),
   import: EndpointSessionImport(raw),
+  nativePreview: EndpointSessionNativePreview(raw),
+  nativeImport: EndpointSessionNativeImport(raw),
   export: EndpointSessionExport(raw),
   active: EndpointSessionActive(raw),
   get: EndpointSessionGet(raw),
@@ -1016,6 +1133,11 @@ const EndpointMessageList = (raw: RawClient["server.message"]) => (input: Messag
 
 const adaptGroupMessage = (raw: RawClient["server.message"]) => ({ list: EndpointMessageList(raw) })
 
+const EndpointModelSafeCatalog = (raw: RawClient["server.model"]) => (input?: ModelSafeCatalogInput) =>
+  preserveEffect<ModelSafeCatalogOutput>()(
+    raw["model.safeCatalog"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
+  )
+
 const EndpointModelList = (raw: RawClient["server.model"]) => (input?: ModelListInput) =>
   preserveEffect<ModelListOutput>()(
     raw["model.list"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
@@ -1027,6 +1149,7 @@ const EndpointModelDefault = (raw: RawClient["server.model"]) => (input?: ModelD
   )
 
 const adaptGroupModel = (raw: RawClient["server.model"]) => ({
+  safeCatalog: EndpointModelSafeCatalog(raw),
   list: EndpointModelList(raw),
   default: EndpointModelDefault(raw),
 })
@@ -1040,6 +1163,64 @@ const EndpointGenerateText = (raw: RawClient["server.generate"]) => (input: Gene
   )
 
 const adaptGroupGenerate = (raw: RawClient["server.generate"]) => ({ text: EndpointGenerateText(raw) })
+
+const EndpointThemeList = (raw: RawClient["server.theme"]) => () =>
+  preserveEffect<ThemeListOutput>()(
+    raw["theme.list"]({}).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const adaptGroupTheme = (raw: RawClient["server.theme"]) => ({ list: EndpointThemeList(raw) })
+
+const EndpointExtensionList = (raw: RawClient["server.extension"]) => () =>
+  preserveEffect<ExtensionListOutput>()(
+    raw["extension.list"]({}).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointExtensionEnabled = (raw: RawClient["server.extension"]) => (input: ExtensionEnabledInput) =>
+  preserveEffect<ExtensionEnabledOutput>()(
+    raw["extension.enabled"]({ params: { id: input["id"] }, payload: { enabled: input["enabled"] } }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointExtensionGrant = (raw: RawClient["server.extension"]) => (input: ExtensionGrantInput) =>
+  preserveEffect<ExtensionGrantOutput>()(
+    raw["extension.grant"]({ params: { id: input["id"] }, payload: { permissions: input["permissions"] } }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointExtensionRevoke = (raw: RawClient["server.extension"]) => (input: ExtensionRevokeInput) =>
+  preserveEffect<ExtensionRevokeOutput>()(
+    raw["extension.revoke"]({ params: { id: input["id"] }, payload: { permissions: input["permissions"] } }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointExtensionUninstall = (raw: RawClient["server.extension"]) => (input: ExtensionUninstallInput) =>
+  preserveEffect<ExtensionUninstallOutput>()(
+    raw["extension.uninstall"]({ params: { id: input["id"] } }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const adaptGroupExtension = (raw: RawClient["server.extension"]) => ({
+  list: EndpointExtensionList(raw),
+  enabled: EndpointExtensionEnabled(raw),
+  grant: EndpointExtensionGrant(raw),
+  revoke: EndpointExtensionRevoke(raw),
+  uninstall: EndpointExtensionUninstall(raw),
+})
 
 const EndpointProviderList = (raw: RawClient["server.provider"]) => (input?: ProviderListInput) =>
   preserveEffect<ProviderListOutput>()(
@@ -1227,6 +1408,13 @@ const adaptGroupMcp = (raw: RawClient["server.mcp"]) => ({
   resource: { catalog: EndpointMcpResourceCatalog(raw) },
 })
 
+const EndpointCspList = (raw: RawClient["server.csp"]) => (input?: CspListInput) =>
+  preserveEffect<CspListOutput>()(
+    raw["csp.list"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const adaptGroupCsp = (raw: RawClient["server.csp"]) => ({ list: EndpointCspList(raw) })
+
 const EndpointCredentialUpdate = (raw: RawClient["server.credential"]) => (input: CredentialUpdateInput) =>
   preserveEffect<CredentialUpdateOutput>()(
     raw["credential.update"]({
@@ -1362,6 +1550,57 @@ const EndpointFileFind = (raw: RawClient["server.fs"]) => (input: FileFindInput)
 
 const adaptGroupFile = (raw: RawClient["server.fs"]) => ({ list: EndpointFileList(raw), find: EndpointFileFind(raw) })
 
+const EndpointLspCapabilities = (raw: RawClient["server.lsp"]) => (input: LspCapabilitiesInput) =>
+  preserveEffect<LspCapabilitiesOutput>()(
+    raw["lsp.capabilities"]({ query: { location: input["location"], file: input["file"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
+  )
+
+const EndpointLspQuery = (raw: RawClient["server.lsp"]) => (input: LspQueryInput) =>
+  preserveEffect<LspQueryOutput>()(
+    raw["lsp.query"]({
+      query: { location: input["location"] },
+      payload: {
+        op: input["op"],
+        file: input["file"],
+        line: input["line"],
+        character: input["character"],
+        revision: input["revision"],
+        text: input["text"],
+      },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const adaptGroupLsp = (raw: RawClient["server.lsp"]) => ({
+  capabilities: EndpointLspCapabilities(raw),
+  query: EndpointLspQuery(raw),
+})
+
+const EndpointWikiList = (raw: RawClient["server.wiki"]) => (input?: WikiListInput) =>
+  preserveEffect<WikiListOutput>()(
+    raw["wiki.list"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointWikiRead = (raw: RawClient["server.wiki"]) => (input: WikiReadInput) =>
+  preserveEffect<WikiReadOutput>()(
+    raw["wiki.read"]({ query: { location: input["location"], path: input["path"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
+  )
+
+const adaptGroupWiki = (raw: RawClient["server.wiki"]) => ({ list: EndpointWikiList(raw), read: EndpointWikiRead(raw) })
+
+const EndpointCodeviewAck = (raw: RawClient["server.codeview"]) => (input: CodeviewAckInput) =>
+  preserveEffect<CodeviewAckOutput>()(
+    raw["codeview.ack"]({
+      query: { location: input["location"] },
+      payload: { commandID: input["commandID"], outcome: input["outcome"], reason: input["reason"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const adaptGroupCodeview = (raw: RawClient["server.codeview"]) => ({ ack: EndpointCodeviewAck(raw) })
+
 const EndpointCommandList = (raw: RawClient["server.command"]) => (input?: CommandListInput) =>
   preserveEffect<CommandListOutput>()(
     raw["command.list"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
@@ -1374,7 +1613,15 @@ const EndpointSkillList = (raw: RawClient["server.skill"]) => (input?: SkillList
     raw["skill.list"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
   )
 
-const adaptGroupSkill = (raw: RawClient["server.skill"]) => ({ list: EndpointSkillList(raw) })
+const EndpointSkillRoots = (raw: RawClient["server.skill"]) => (input?: SkillRootsInput) =>
+  preserveEffect<SkillRootsOutput>()(
+    raw["skill.roots"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const adaptGroupSkill = (raw: RawClient["server.skill"]) => ({
+  list: EndpointSkillList(raw),
+  roots: EndpointSkillRoots(raw),
+})
 
 const EndpointWatchList = (raw: RawClient["server.watch"]) => (input?: WatchListInput) =>
   preserveEffect<WatchListOutput>()(
@@ -1394,6 +1641,8 @@ const EndpointWatchStart = (raw: RawClient["server.watch"]) => (input: WatchStar
         pattern: input["pattern"],
         idleTimeoutMs: input["idleTimeoutMs"],
         maxRuntimeMs: input["maxRuntimeMs"],
+        maxInjections: input["maxInjections"],
+        workflow: input["workflow"],
       },
     }).pipe(
       Effect.mapError(mapClientError),
@@ -1413,6 +1662,36 @@ const adaptGroupWatch = (raw: RawClient["server.watch"]) => ({
   list: EndpointWatchList(raw),
   start: EndpointWatchStart(raw),
   stop: EndpointWatchStop(raw),
+})
+
+const EndpointPresentationGet = (raw: RawClient["server.presentation"]) => (input: PresentationGetInput) =>
+  preserveEffect<PresentationGetOutput>()(
+    raw["presentation.get"]({ params: { sessionID: input["sessionID"] } }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointPresentationAct = (raw: RawClient["server.presentation"]) => (input: PresentationActInput) =>
+  preserveEffect<PresentationActOutput>()(
+    raw["presentation.act"]({
+      params: { sessionID: input["sessionID"] },
+      payload: {
+        descriptorID: input["descriptorID"],
+        version: input["version"],
+        revision: input["revision"],
+        actionID: input["actionID"],
+        clientKey: input["clientKey"],
+      },
+    }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const adaptGroupPresentation = (raw: RawClient["server.presentation"]) => ({
+  get: EndpointPresentationGet(raw),
+  act: EndpointPresentationAct(raw),
 })
 
 const EndpointRpcCall = (raw: RawClient["server.rpc"]) => (input: RpcCallInput) =>
@@ -1672,6 +1951,7 @@ const EndpointWorktreeCreate = (raw: RawClient["server.worktree"]) => (input: Wo
         branch: input["branch"],
         directory: input["directory"],
         name: input["name"],
+        setup: input["setup"],
       },
     }).pipe(Effect.mapError(mapClientError)),
   )
@@ -1693,6 +1973,44 @@ const adaptGroupWorktree = (raw: RawClient["server.worktree"]) => ({
   create: EndpointWorktreeCreate(raw),
   remove: EndpointWorktreeRemove(raw),
   refresh: EndpointWorktreeRefresh(raw),
+})
+
+const EndpointRepoSetList = (raw: RawClient["server.repoSet"]) => () =>
+  preserveEffect<RepoSetListOutput>()(raw["repoSet.list"]({}).pipe(Effect.mapError(mapClientError)))
+
+const EndpointRepoSetCreate = (raw: RawClient["server.repoSet"]) => (input: RepoSetCreateInput) =>
+  preserveEffect<RepoSetCreateOutput>()(
+    raw["repoSet.create"]({ payload: { name: input["name"], members: input["members"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
+  )
+
+const EndpointRepoSetRemove = (raw: RawClient["server.repoSet"]) => (input: RepoSetRemoveInput) =>
+  preserveEffect<RepoSetRemoveOutput>()(
+    raw["repoSet.remove"]({ params: { setID: input["setID"] } }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointRepoSetStart = (raw: RawClient["server.repoSet"]) => (input: RepoSetStartInput) =>
+  preserveEffect<RepoSetStartOutput>()(
+    raw["repoSet.start"]({ payload: { setID: input["setID"], name: input["name"], setup: input["setup"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
+  )
+
+const EndpointRepoSetTaskList = (raw: RawClient["server.repoSet"]) => () =>
+  preserveEffect<RepoSetTaskListOutput>()(raw["repoSet.task.list"]({}).pipe(Effect.mapError(mapClientError)))
+
+const EndpointRepoSetTaskRemove = (raw: RawClient["server.repoSet"]) => (input: RepoSetTaskRemoveInput) =>
+  preserveEffect<RepoSetTaskRemoveOutput>()(
+    raw["repoSet.task.remove"]({ params: { taskID: input["taskID"] } }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const adaptGroupRepoSet = (raw: RawClient["server.repoSet"]) => ({
+  list: EndpointRepoSetList(raw),
+  create: EndpointRepoSetCreate(raw),
+  remove: EndpointRepoSetRemove(raw),
+  start: EndpointRepoSetStart(raw),
+  task: { list: EndpointRepoSetTaskList(raw), remove: EndpointRepoSetTaskRemove(raw) },
 })
 
 const EndpointVcsGet = (raw: RawClient["server.vcs"]) => (input?: VcsGetInput) =>
@@ -1767,6 +2085,43 @@ const adaptGroupWebsearch = (raw: RawClient["server.websearch"]) => ({
   query: EndpointWebsearchQuery(raw),
 })
 
+const EndpointReportEndurance = (raw: RawClient["server.report"]) => (input: ReportEnduranceInput) =>
+  preserveEffect<ReportEnduranceOutput>()(
+    raw["report.endurance"]({
+      query: { location: input["location"] },
+      payload: {
+        confirm: input["confirm"],
+        server: input["server"],
+        board: input["board"],
+        key: input["key"],
+        title: input["title"],
+        expected: input["expected"],
+        actual: input["actual"],
+        steps: input["steps"],
+        evidence: input["evidence"],
+      },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const adaptGroupReport = (raw: RawClient["server.report"]) => ({ endurance: EndpointReportEndurance(raw) })
+
+const EndpointConfigSafeSettings = (raw: RawClient["server.config"]) => (input?: ConfigSafeSettingsInput) =>
+  preserveEffect<ConfigSafeSettingsOutput>()(
+    raw["config.safeSettings"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointConfigUpdateSafeSettings = (raw: RawClient["server.config"]) => (input?: ConfigUpdateSafeSettingsInput) =>
+  preserveEffect<ConfigUpdateSafeSettingsOutput>()(
+    raw["config.updateSafeSettings"]({
+      payload: {
+        model: input?.["model"],
+        model_tiers: input?.["model_tiers"],
+        agents: input?.["agents"],
+        csp: input?.["csp"],
+      },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
 const EndpointConfigGet = (raw: RawClient["server.config"]) => (input?: ConfigGetInput) =>
   preserveEffect<ConfigGetOutput>()(
     raw["config.get"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
@@ -1789,6 +2144,7 @@ const EndpointConfigUpdate = (raw: RawClient["server.config"]) => (input?: Confi
         workflow: input?.["workflow"],
         hooks: input?.["hooks"],
         mcp: input?.["mcp"],
+        csp: input?.["csp"],
         providers: input?.["providers"],
         agents: input?.["agents"],
       },
@@ -1799,6 +2155,8 @@ const EndpointConfigGlobal = (raw: RawClient["server.config"]) => () =>
   preserveEffect<ConfigGlobalOutput>()(raw["config.global"]({}).pipe(Effect.mapError(mapClientError)))
 
 const adaptGroupConfig = (raw: RawClient["server.config"]) => ({
+  safeSettings: EndpointConfigSafeSettings(raw),
+  updateSafeSettings: EndpointConfigUpdateSafeSettings(raw),
   get: EndpointConfigGet(raw),
   shells: EndpointConfigShells(raw),
   update: EndpointConfigUpdate(raw),
@@ -1887,7 +2245,7 @@ const EndpointChannelPost = (raw: RawClient["server.channel"]) => (input: Channe
   preserveEffect<ChannelPostOutput>()(
     raw["channel.post"]({
       params: { sessionID: input["sessionID"], channelID: input["channelID"] },
-      payload: { text: input["text"], replyTo: input["replyTo"] },
+      payload: { id: input["id"], text: input["text"], replyTo: input["replyTo"] },
     }).pipe(Effect.mapError(mapClientError)),
   )
 
@@ -1913,6 +2271,39 @@ const adaptGroupChannel = (raw: RawClient["server.channel"]) => ({
   post: EndpointChannelPost(raw),
   members: EndpointChannelMembers(raw),
   delete: EndpointChannelDelete(raw),
+})
+
+const EndpointBrowserStatus = (raw: RawClient["server.browser"]) => () =>
+  preserveEffect<BrowserStatusOutput>()(raw["browser.status"]({}).pipe(Effect.mapError(mapClientError)))
+
+const EndpointBrowserPageList = (raw: RawClient["server.browser"]) => (input: BrowserPageListInput) =>
+  preserveEffect<BrowserPageListOutput>()(
+    raw["browser.page.list"]({ params: { sessionID: input["sessionID"] } }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointBrowserNavigate = (raw: RawClient["server.browser"]) => (input: BrowserNavigateInput) =>
+  preserveEffect<BrowserNavigateOutput>()(
+    raw["browser.navigate"]({
+      params: { sessionID: input["sessionID"] },
+      payload: { url: input["url"], tabId: input["tabId"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointBrowserScreenshot = (raw: RawClient["server.browser"]) => (input: BrowserScreenshotInput) =>
+  preserveEffect<BrowserScreenshotOutput>()(
+    raw["browser.screenshot"]({ params: { sessionID: input["sessionID"] }, payload: { tabId: input["tabId"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
+  )
+
+const adaptGroupBrowser = (raw: RawClient["server.browser"]) => ({
+  status: EndpointBrowserStatus(raw),
+  page: { list: EndpointBrowserPageList(raw) },
+  navigate: EndpointBrowserNavigate(raw),
+  screenshot: EndpointBrowserScreenshot(raw),
 })
 
 const EndpointWorkflowDefinitionList = (raw: RawClient["server.workflow"]) => (input: WorkflowDefinitionListInput) =>
@@ -1944,6 +2335,30 @@ const EndpointWorkflowStart = (raw: RawClient["server.workflow"]) => (input: Wor
     raw["workflow.start"]({
       params: { sessionID: input["sessionID"] },
       payload: { workflow: input["workflow"], input: input["input"], script: input["script"], path: input["path"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointWorkflowDesignList = (raw: RawClient["server.workflow"]) => (input: WorkflowDesignListInput) =>
+  preserveEffect<WorkflowDesignListOutput>()(
+    raw["workflow.design.list"]({ params: { sessionID: input["sessionID"] } }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointWorkflowDesignSave = (raw: RawClient["server.workflow"]) => (input: WorkflowDesignSaveInput) =>
+  preserveEffect<WorkflowDesignSaveOutput>()(
+    raw["workflow.design.save"]({
+      params: { sessionID: input["sessionID"] },
+      payload: { design: input["design"], scope: input["scope"], expectedRevision: input["expectedRevision"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointWorkflowDesignRevise = (raw: RawClient["server.workflow"]) => (input: WorkflowDesignReviseInput) =>
+  preserveEffect<WorkflowDesignReviseOutput>()(
+    raw["workflow.design.revise"]({
+      params: { sessionID: input["sessionID"] },
+      payload: { instruction: input["instruction"], design: input["design"], name: input["name"] },
     }).pipe(Effect.mapError(mapClientError)),
   )
 
@@ -1993,6 +2408,11 @@ const adaptGroupWorkflow = (raw: RawClient["server.workflow"]) => ({
   list: EndpointWorkflowList(raw),
   recent: EndpointWorkflowRecent(raw),
   start: EndpointWorkflowStart(raw),
+  design: {
+    list: EndpointWorkflowDesignList(raw),
+    save: EndpointWorkflowDesignSave(raw),
+    revise: EndpointWorkflowDesignRevise(raw),
+  },
   interrupt: EndpointWorkflowInterrupt(raw),
   get: EndpointWorkflowGet(raw),
   pause: EndpointWorkflowPause(raw),
@@ -2022,17 +2442,24 @@ const adaptClient = (raw: RawClient) => ({
   message: adaptGroupMessage(raw["server.message"]),
   model: adaptGroupModel(raw["server.model"]),
   generate: adaptGroupGenerate(raw["server.generate"]),
+  theme: adaptGroupTheme(raw["server.theme"]),
+  extension: adaptGroupExtension(raw["server.extension"]),
   provider: adaptGroupProvider(raw["server.provider"]),
   integration: adaptGroupIntegration(raw["server.integration"]),
   mcp: adaptGroupMcp(raw["server.mcp"]),
+  csp: adaptGroupCsp(raw["server.csp"]),
   credential: adaptGroupCredential(raw["server.credential"]),
   project: adaptGroupProject(raw["server.project"]),
   form: adaptGroupForm(raw["server.form"]),
   permission: adaptGroupPermission(raw["server.permission"]),
   file: adaptGroupFile(raw["server.fs"]),
+  lsp: adaptGroupLsp(raw["server.lsp"]),
+  wiki: adaptGroupWiki(raw["server.wiki"]),
+  codeview: adaptGroupCodeview(raw["server.codeview"]),
   command: adaptGroupCommand(raw["server.command"]),
   skill: adaptGroupSkill(raw["server.skill"]),
   watch: adaptGroupWatch(raw["server.watch"]),
+  presentation: adaptGroupPresentation(raw["server.presentation"]),
   rpc: adaptGroupRpc(raw["server.rpc"]),
   event: adaptGroupEvent(raw["server.event"]),
   pty: adaptGroupPty(raw["server.pty"]),
@@ -2040,14 +2467,17 @@ const adaptClient = (raw: RawClient) => ({
   shell: adaptGroupShell(raw["server.shell"]),
   reference: adaptGroupReference(raw["server.reference"]),
   worktree: adaptGroupWorktree(raw["server.worktree"]),
+  repoSet: adaptGroupRepoSet(raw["server.repoSet"]),
   vcs: adaptGroupVcs(raw["server.vcs"]),
   debug: adaptGroupDebug(raw["server.debug"]),
   migration: adaptGroupMigration(raw["server.migration"]),
   websearch: adaptGroupWebsearch(raw["server.websearch"]),
+  report: adaptGroupReport(raw["server.report"]),
   config: adaptGroupConfig(raw["server.config"]),
   task: adaptGroupTask(raw["server.task"]),
   mailbox: adaptGroupMailbox(raw["server.mailbox"]),
   channel: adaptGroupChannel(raw["server.channel"]),
+  browser: adaptGroupBrowser(raw["server.browser"]),
   workflow: adaptGroupWorkflow(raw["server.workflow"]),
   team: adaptGroupTeam(raw["server.team"]),
 })

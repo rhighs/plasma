@@ -6,20 +6,20 @@ import { RemoteMachine } from "@supercode/schema/remote-machine"
 import { Context, Effect, Layer, Logger } from "effect"
 import { HttpEffect, HttpMiddleware, HttpRouter, HttpServer } from "effect/unstable/http"
 import { HttpApiBuilder } from "effect/unstable/httpapi"
-import { Accounts, layer as accountsLayer } from "./accounts.js"
-import { Audit, layer as auditLayer } from "./audit/audit.js"
+import { Accounts } from "./accounts.js"
+import { Audit } from "./audit/audit.js"
 import { ControlConfig, googleCallbackPath } from "./config.js"
 import { Database } from "./db.js"
-import { Google, layer as googleLayer } from "./google.js"
+import { Google } from "./google.js"
 import { forwardedAddress, handlers, RuntimeInfo } from "./handlers.js"
-import { Identity, layer as identityLayer } from "./identity.js"
-import { Machines, layer as machinesLayer } from "./machines.js"
-import { Pairing, layer as pairingLayer } from "./pairing.js"
-import { Registry, layer as registryLayer } from "./registry.js"
+import { Identity } from "./identity.js"
+import { Machines } from "./machines.js"
+import { Pairing } from "./pairing.js"
+import { Registry } from "./registry.js"
 import { SecurityLog } from "./security/log.js"
-import { MachineSocket, handlers as socketHandlers, layer as socketLayer } from "./socket.js"
-import { ClientSocket, handlers as clientHandlers, layer as clientLayer } from "./client-socket.js"
-import { Relay, layer as relayLayer } from "./relay.js"
+import { MachineSocket } from "./socket.js"
+import { ClientSocket } from "./client-socket.js"
+import { Relay } from "./relay.js"
 import { Replay } from "./replay.js"
 import { Status } from "./status.js"
 
@@ -65,31 +65,26 @@ function version() {
   return process.env.SOURCE_COMMIT ?? process.env.SUPERCODE_VERSION ?? "dev"
 }
 
-/**
- * Builds the full service graph for one configuration.
- *
- * `dependencies` exists for tests: the Google verifier is the one seam that
- * would otherwise make every flow test call Google.
- */
+// The Google verifier is the one test seam; without it every flow test would call Google.
 export interface AppDependencies {
   readonly googleVerify?: Google.Verifier
 }
 
 export function makeAppLayer(settings: ControlConfig.Info, dependencies: AppDependencies = {}) {
   const database = Database.layer(settings.databaseUrl)
-  const identity = identityLayer.pipe(Layer.provide(database))
-  const audit = auditLayer.pipe(Layer.provide(database))
-  const accounts = accountsLayer(settings).pipe(Layer.provide(database), Layer.provide(audit))
-  const google = googleLayer(settings.google, { verify: dependencies.googleVerify }).pipe(
+  const identity = Identity.layer.pipe(Layer.provide(database))
+  const audit = Audit.layer.pipe(Layer.provide(database))
+  const accounts = Accounts.layer(settings).pipe(Layer.provide(database), Layer.provide(audit))
+  const google = Google.layer(settings.google, { verify: dependencies.googleVerify }).pipe(
     Layer.provide(database),
     Layer.provide(accounts),
   )
-  // Built once and shared: two `socketLayer.pipe(...)` values would be two
+  // Built once and shared: two `MachineSocket.layer.pipe(...)` values would be two
   // service instances, and the relay would then hold an empty connection map.
-  const sockets = socketLayer.pipe(Layer.provide(database))
+  const sockets = MachineSocket.layer.pipe(Layer.provide(database))
   // The relay consults the machine record for its content policy, so it takes
   // the same Machines service the read API uses.
-  const machines = machinesLayer(settings).pipe(Layer.provide(database), Layer.provide(identity), Layer.provide(audit))
+  const machines = Machines.layer(settings).pipe(Layer.provide(database), Layer.provide(identity), Layer.provide(audit))
   return Layer.mergeAll(
     database,
     ControlConfig.layer(settings),
@@ -99,29 +94,22 @@ export function makeAppLayer(settings: ControlConfig.Info, dependencies: AppDepe
     audit,
     accounts,
     google,
-    registryLayer.pipe(Layer.provide(database)),
+    Registry.layer.pipe(Layer.provide(database)),
     sockets,
-    clientLayer,
+    ClientSocket.layer,
     // The relay sends on the machine side. The client side is handed to it at
     // the call site rather than through a layer, which keeps the two sockets
     // from depending on each other.
-    relayLayer.pipe(Layer.provide(sockets), Layer.provide(machines)),
+    Relay.layer.pipe(Layer.provide(sockets), Layer.provide(machines)),
     machines,
-    pairingLayer(settings).pipe(Layer.provide(database), Layer.provide(identity), Layer.provide(audit)),
+    Pairing.layer(settings).pipe(Layer.provide(database), Layer.provide(identity), Layer.provide(audit)),
     // The process's only logger: structured, with a field allowlist, because a
     // trusted relay must not be able to write content to a log line.
     Logger.layer([SecurityLog.logger]),
   )
 }
 
-/**
- * Migrates, binds, and serves until the surrounding scope closes.
- *
- * The HTTP layer is built eagerly and served through the runtime's own server
- * rather than a Node listener: this service is Bun-deployed, and the same
- * server will host the machine socket in U3, which needs the runtime's
- * WebSocket support rather than a Node upgrade path.
- */
+// Migrates, binds and serves until the scope closes. Uses Bun's server rather than a Node listener so WebSockets share it.
 export const serve = Effect.fnUntraced(function* (
   settings: ControlConfig.Info,
   onListen?: (url: string) => Effect.Effect<void>,
@@ -160,12 +148,7 @@ export const serve = Effect.fnUntraced(function* (
   // after a rollout already sees a migrated service.
   yield* status.ready
 
-  /**
-   * The machine link. Authentication happens here, before Bun admits the
-   * socket: the request carries a single-use nonce and a signature over it, and
-   * the challenge is consumed whether or not the signature verifies, so a
-   * captured upgrade cannot be replayed.
-   */
+  // The nonce is consumed whether or not the signature verifies, so a captured upgrade cannot be replayed.
   const upgradeMachine = async (request: Request, runtime: Bun.Server<ControlSocketData>, url: URL) => {
     const nonceID = url.searchParams.get(RemoteFrame.nonceQuery)
     const signature = url.searchParams.get(RemoteFrame.signatureQuery)
@@ -191,11 +174,7 @@ export const serve = Effect.fnUntraced(function* (
     return undefined
   }
 
-  /**
-   * The client link. A ticket rather than the access token, because a browser
-   * cannot set a header on a WebSocket upgrade; the ticket is single-use and
-   * short-lived, so a leaked URL is worth one connection.
-   */
+  // A single-use ticket instead of the access token: browsers cannot set headers on a WebSocket upgrade.
   const upgradeClient = async (request: Request, runtime: Bun.Server<ControlSocketData>, url: URL) => {
     const ticket = url.searchParams.get(RemoteFrame.ticketQuery)
     if (ticket === null) return new Response("a ticket is required", { status: 401 })
@@ -219,7 +198,7 @@ export const serve = Effect.fnUntraced(function* (
     return undefined
   }
 
-  const machineLink = socketHandlers({
+  const machineLink = MachineSocket.handlers({
     sockets,
     machines,
     registry,
@@ -233,7 +212,7 @@ export const serve = Effect.fnUntraced(function* (
       }),
   })
 
-  const clientLink = clientHandlers({
+  const clientLink = ClientSocket.handlers({
     clients,
     onRequest: ({ socket, frame }) =>
       Effect.gen(function* () {
@@ -313,11 +292,7 @@ export const serve = Effect.fnUntraced(function* (
       ),
   })
 
-  /**
-   * The browser leg of Google sign-in. It answers with a redirect into the
-   * app's custom scheme, so it is served here beside the socket upgrades
-   * rather than through the JSON api router.
-   */
+  // Answers with a redirect into the app's custom scheme, so it lives beside the socket upgrades, not in the JSON router.
   const googleCallback = (request: Request) =>
     SecurityLog.runIsolated(
       google.callback(new URL(request.url), forwardedAddress(request.headers.get("x-forwarded-for") ?? undefined)),

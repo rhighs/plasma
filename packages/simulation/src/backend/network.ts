@@ -4,17 +4,7 @@ import { HttpClientError, TransportError } from "effect/unstable/http/HttpClient
 import type { HttpClientRequest } from "effect/unstable/http"
 import { SimulationProtocol } from "../protocol"
 
-/**
- * Simulated network.
- *
- * Replaces the `HttpClient.HttpClient` platform node in simulation mode. All
- * outbound HTTP resolves against an in-memory route table; unknown
- * destinations fail loudly with a transport error so no simulation run can
- * silently reach the real network. The scripted LLM is one registered route,
- * not a separate mechanism.
- *
- * Each acquired run owns its routes and request log.
- */
+// Replaces the HttpClient platform node in simulation mode; unknown destinations fail instead of reaching the network.
 
 export interface Route {
   /** Return a response effect to claim the request, undefined to pass. */
@@ -24,7 +14,7 @@ export interface Route {
   ) => Effect.Effect<HttpClientResponse.HttpClientResponse, HttpClientError> | undefined
 }
 
-export type LogEntry = SimulationProtocol.Backend.NetworkLogEntry
+type LogEntry = SimulationProtocol.Backend.NetworkLogEntry
 
 const LOG_LIMIT = 1000
 

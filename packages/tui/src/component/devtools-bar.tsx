@@ -26,7 +26,7 @@ const sampleRetentionMilliseconds = 30_000
 const statusWindowMilliseconds = 6_000
 type Panel = "server" | "theme" | "tools" | "ui"
 type ProcessSample = Readonly<{ cpu: number; memory: number; delay: number; time: number }>
-export type RuntimeStatus = "normal" | "medium" | "high"
+type RuntimeStatus = "normal" | "medium" | "high"
 
 export function DevToolsBar() {
   const client = useClient()
@@ -582,7 +582,7 @@ function ProcessStat(props: { label: string; values: readonly number[]; unit: st
   )
 }
 
-export function runtimeStatus(samples: readonly Readonly<{ delay: number; time: number }>[]): RuntimeStatus {
+function runtimeStatus(samples: readonly Readonly<{ delay: number; time: number }>[]): RuntimeStatus {
   const latest = samples.at(-1)?.time
   if (latest === undefined) return "normal"
   const delay = Math.max(
@@ -594,13 +594,13 @@ export function runtimeStatus(samples: readonly Readonly<{ delay: number; time: 
   return "normal"
 }
 
-export function statusIcon(status: RuntimeStatus) {
+function statusIcon(status: RuntimeStatus) {
   if (status === "high") return "●"
   if (status === "medium") return "⦿"
   return "○"
 }
 
-export function connectionIndicator(status: "connected" | "connecting" | "reconnecting", attempt: number) {
+function connectionIndicator(status: "connected" | "connecting" | "reconnecting", attempt: number) {
   if (status === "connected") return { state: "connected" as const, icon: "✓" }
   if (status === "reconnecting" && attempt >= 3) return { state: "disconnected" as const, icon: "×" }
   return { state: "reconnecting" as const, icon: "↻" }

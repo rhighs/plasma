@@ -401,7 +401,7 @@ function WorkspaceModePicker({
             ) : null}
           </div>
           {pickError || loadError ? (
-            <p role="alert" className="border-t border-stroke px-2 py-2 text-[11px] text-red-400">
+            <p role="alert" className="border-t border-stroke px-2 py-2 text-[11px] text-danger">
               {pickError || loadError}
             </p>
           ) : null}
@@ -417,7 +417,7 @@ function branchRef(branch: BaseBranch): string {
   return branch.remote ? `${branch.remote}/${branch.name}` : branch.name
 }
 
-export function WorktreeBasePicker({
+function WorktreeBasePicker({
   branches,
   selected,
   loading,

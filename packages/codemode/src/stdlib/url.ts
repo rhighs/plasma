@@ -136,10 +136,7 @@ const readPair = <R>(ctx: Interpreter<R>, value: Value, label: string): Effect.E
     }
   })
 
-/**
- * Reads a synchronous iterable of `[name, value]` pairs as strings; `undefined` when `init` is not iterable. As in
- * WebIDL, the whole sequence is converted before any pair's length is checked.
- */
+/** Reads `[name, value]` pairs as strings; `undefined` when `init` is not iterable. */
 export const readPairs = <R>(
   ctx: Interpreter<R>,
   init: Value,

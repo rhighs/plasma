@@ -1,6 +1,7 @@
 import type { Plugin } from "@supercode/plugin"
 import type { Result } from "@supercode/plugin/promise/tool"
 import { Schema } from "effect"
+import { isStaleExtension } from "./bridge.ts"
 import type { BrowserChannel } from "./channel.ts"
 
 export type PluginState = {
@@ -78,6 +79,8 @@ const statusResult = async (state: PluginState): Promise<Result> => {
     )
     lines.push(`paired: ${status.paired ? "yes" : "no"}`)
     if (status.extension?.version) lines.push(`extension version: ${status.extension.version}`)
+    const stale = status.connected && isStaleExtension(status.extension)
+    if (stale) lines.push("extension is stale — reload Supercode Browser Bridge at chrome://extensions")
     const recent = status.events.slice(-6)
     if (recent.length > 0) lines.push("", "recent activity:", ...recent)
     return text(lines.join("\n"), {
@@ -85,6 +88,7 @@ const statusResult = async (state: PluginState): Promise<Result> => {
       port: status.port,
       connected: status.connected,
       paired: status.paired,
+      stale,
       ...(status.owner === undefined ? {} : { owner: status.owner }),
       ...(status.error === undefined ? {} : { error: status.error }),
       ...(status.extension === undefined ? {} : { extension: status.extension }),

@@ -22,6 +22,7 @@ import {
   showProviderInModelPicker,
   subscribeModels,
   subscribePickerVisibility,
+  supercodeCatalogError,
   type AgentModel,
   type ModelPickerTab,
   type ModelSetting,
@@ -46,6 +47,12 @@ import { Popover } from "../../../shared/ui/Popover"
 import { MOD } from "../../../platform/tauri/platform"
 import { keybindingPressed } from "../../settings/model/settings"
 import { ConnectProviderDialog } from "../../providers/ui/ConnectProviderDialog"
+import {
+  ultracodeSettingsChange,
+  ultracodeValues,
+  withUltracodeEffort,
+  type UltracodeEffort,
+} from "../model/effortUltracode"
 import "./ModelPicker.css"
 
 type Props = {
@@ -79,6 +86,7 @@ type Props = {
   labelClassName?: string
   onChange: (harness: HarnessId, model: string) => void
   onSettingsChange: (settings: Record<string, string>) => void
+  ultracode?: UltracodeEffort
   onClose?: () => void
 }
 
@@ -226,6 +234,11 @@ function groupsByProvider(tab: ModelPickerTab, models: AgentModel[]): boolean {
   return tab !== "favorites" && models.some((item) => item.provider)
 }
 
+export function modelSourceLabel(item: Pick<AgentModel, "harness" | "provider">): string {
+  if (item.harness === "supercode" && item.provider) return item.provider.name
+  return [HARNESS_TITLE[item.harness], item.provider?.name].filter(Boolean).join(" · ")
+}
+
 /** Use the upstream provider when present, otherwise the model's harness. */
 function modelProvider(item: AgentModel): { id: string; name: string } {
   return item.provider ?? { id: item.harness, name: HARNESS_TITLE[item.harness] }
@@ -276,7 +289,7 @@ export function ModelPicker({
   request,
   harness,
   model,
-  values,
+  values: rawValues,
   project,
   directory = project,
   hideSettings = false,
@@ -287,7 +300,8 @@ export function ModelPicker({
   triggerLabel,
   labelClassName = "",
   onChange,
-  onSettingsChange,
+  onSettingsChange: rawSettingsChange,
+  ultracode,
   onClose,
 }: Props) {
   const source = useModelSource()
@@ -333,7 +347,9 @@ export function ModelPicker({
   openRef.current = open
   recentOpenRef.current = recentMenu != null
 
-  const current = source.resolve(harness, model)
+  const current = withUltracodeEffort(source.resolve(harness, model), ultracode)
+  const values = ultracodeValues(current, rawValues, ultracode)
+  const onSettingsChange = ultracodeSettingsChange(ultracode, rawSettingsChange)
   const canConnect = !source.id && (!allowedHarnesses || allowedHarnesses.includes("supercode"))
   currentRef.current = current
   const settings = useMemo(() => {
@@ -356,9 +372,11 @@ export function ModelPicker({
   const triggerEffortSetting = hideSettings ? undefined : effortSetting(current)
   const triggerEffortLabel = triggerEffortSetting ? settingValueLabel(triggerEffortSetting, values) : undefined
   const triggerModelName = current.harness === "claude" ? current.name.replace(/^Claude /, "") : current.name
-  const triggerTitle = [HARNESS_TITLE[current.harness], current.provider?.name, current.name, triggerEffortLabel]
-    .filter(Boolean)
-    .join(" · ")
+  const ariaSource =
+    current.harness === "supercode" && current.provider
+      ? `${current.provider.name},`
+      : `${HARNESS_TITLE[current.harness]}${current.provider ? `, ${current.provider.name},` : ""}`
+  const triggerTitle = [modelSourceLabel(current), current.name, triggerEffortLabel].filter(Boolean).join(" · ")
   const pickerHarnesses = useMemo(() => {
     void availabilityVersion
     void visibilityVersion
@@ -391,6 +409,7 @@ export function ModelPicker({
       : pool
     return inProviderOrder(visibleTab, matches)
   }, [source, catalogVersion, favorites, providerKey, query, visibleTab])
+  const catalogError = visibleTab === "supercode" ? supercodeCatalogError() : undefined
 
   const dismiss = (restore: boolean) => {
     setOpen(false)
@@ -670,10 +689,7 @@ export function ModelPicker({
           triggerLabel ? `${triggerLabel} · ${triggerTitle}` : `${triggerTitle} · Recent models: right-click or ${MOD}.`
         }
         aria-label={
-          triggerLabel ??
-          `${HARNESS_TITLE[current.harness]}${current.provider ? `, ${current.provider.name},` : ""} ${current.name}${
-            triggerEffortLabel ? `, effort ${triggerEffortLabel}` : ""
-          }`
+          triggerLabel ?? `${ariaSource} ${current.name}${triggerEffortLabel ? `, effort ${triggerEffortLabel}` : ""}`
         }
         aria-keyshortcuts={`${MOD}.`}
         aria-expanded={open || recentMenu != null}
@@ -740,6 +756,8 @@ export function ModelPicker({
           harnesses={pickerHarnesses}
           tab={visibleTab}
           models={visibleModels}
+          catalogError={catalogError}
+          catalogHarness={visibleTab}
           currentId={current.id}
           active={activeModel}
           query={query}
@@ -916,6 +934,8 @@ export function ModelPicker({
               harnesses={pickerHarnesses}
               tab={visibleTab}
               models={visibleModels}
+              catalogError={catalogError}
+              catalogHarness={visibleTab}
               currentId={current.id}
               active={activeModel}
               query={query}
@@ -981,10 +1001,7 @@ export function ModelPicker({
                 <HarnessIcon harness={item.harness} className="size-4 shrink-0" />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[13px] leading-4">{item.name}</span>
-                  <span className="block truncate text-[11px] leading-4 text-content/45">
-                    {HARNESS_TITLE[item.harness]}
-                    {item.provider ? ` · ${item.provider.name}` : ""}
-                  </span>
+                  <span className="block truncate text-[11px] leading-4 text-content/45">{modelSourceLabel(item)}</span>
                 </span>
                 {selected ? <Check className="size-3.5 shrink-0 text-content/55" strokeWidth={2} /> : null}
               </button>
@@ -999,15 +1016,21 @@ export function ModelPicker({
 export function ModelControlPills({
   harness,
   model,
-  values,
+  values: rawValues,
   variant = "pill",
   labelClassName,
-  onSettingsChange,
+  onSettingsChange: rawSettingsChange,
+  ultracode,
   onClose,
-}: Pick<Props, "harness" | "model" | "values" | "variant" | "labelClassName" | "onSettingsChange" | "onClose">) {
+}: Pick<
+  Props,
+  "harness" | "model" | "values" | "variant" | "labelClassName" | "onSettingsChange" | "ultracode" | "onClose"
+>) {
   const catalogVersion = useSyncExternalStore(subscribeModels, getModelSnapshot, getModelSnapshot)
   void catalogVersion
-  const current = useModelSource().resolve(harness, model)
+  const current = withUltracodeEffort(useModelSource().resolve(harness, model), ultracode)
+  const values = ultracodeValues(current, rawValues, ultracode)
+  const onSettingsChange = ultracodeSettingsChange(ultracode, rawSettingsChange)
   const pills = pillSettings(current)
   const effort = pills.find((setting) => setting.kind === "select" && isEffortSetting(setting))
   const groupedSettings = effort ? pills.filter((setting) => setting.id === "fast" || setting.id === "serviceTier") : []
@@ -1069,16 +1092,19 @@ function controlClass(variant: Variant, open = false): string {
 export function ModelSettingRows({
   harness,
   model,
-  values,
+  values: rawValues,
   side = "top",
-  onSettingsChange,
+  onSettingsChange: rawSettingsChange,
+  ultracode,
   row,
-}: Pick<Props, "harness" | "model" | "values" | "side" | "onSettingsChange"> & {
+}: Pick<Props, "harness" | "model" | "values" | "side" | "onSettingsChange" | "ultracode"> & {
   row: (setting: { id: string; label: string; control: ReactNode }) => ReactNode
 }) {
   const catalogVersion = useSyncExternalStore(subscribeModels, getModelSnapshot, getModelSnapshot)
   void catalogVersion
-  const current = useModelSource().resolve(harness, model)
+  const current = withUltracodeEffort(useModelSource().resolve(harness, model), ultracode)
+  const values = ultracodeValues(current, rawValues, ultracode)
+  const onSettingsChange = ultracodeSettingsChange(ultracode, rawSettingsChange)
   return (
     <>
       {pillSettings(current).map((setting) => (
@@ -1321,6 +1347,8 @@ function ModelFlyout({
   harnesses,
   tab,
   models,
+  catalogError,
+  catalogHarness,
   currentId,
   active,
   query,
@@ -1341,6 +1369,8 @@ function ModelFlyout({
   harnesses: HarnessId[]
   tab: ModelPickerTab
   models: AgentModel[]
+  catalogError?: string
+  catalogHarness: ModelPickerTab
   currentId: string
   active: number
   query: string
@@ -1463,6 +1493,14 @@ function ModelFlyout({
       </nav>
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {catalogError ? (
+          <p role="alert" className="px-2 py-1 text-[11px] text-danger">
+            {catalogError}
+          </p>
+        ) : null}
+        {catalogHarness === "supercode" ? (
+          <p className="px-2 py-1 text-[11px] text-content/55">Models from the server</p>
+        ) : null}
         <label className="flex shrink-0 items-center gap-2 border-b border-stroke px-3 py-2.5 text-content/50">
           <Search className="size-3.5 shrink-0" strokeWidth={1.75} />
           <input
@@ -1603,7 +1641,6 @@ function ProviderTabButton({
       aria-label={title}
       aria-selected={selected}
       onMouseDown={(event) => event.preventDefault()}
-      onMouseEnter={selected ? undefined : onSelect}
       onClick={onSelect}
       className={`grid size-8 shrink-0 place-items-center rounded-md ${
         selected ? "bg-selection-strong text-content" : "text-content/45 hover:bg-content/8 hover:text-content"

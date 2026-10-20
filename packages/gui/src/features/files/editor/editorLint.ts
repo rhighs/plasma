@@ -5,19 +5,9 @@ import { EditorView } from "@codemirror/view"
 import { basename } from "../../../platform/tauri/fs"
 
 /**
- * Syntax diagnostics straight off the Lezer parse tree.
- *
- * The parser already runs for syntax highlighting, and its error recovery
- * leaves error nodes in the tree wherever it could not proceed. Reading those
- * back out costs one tree walk and no new parsing, so this catches the typo
- * class of mistakes — unclosed brackets, stray quotes, malformed statements —
- * without any of the weight of a real type checker or language server.
- *
- * Highlighter grammars are not spec-complete. Known gaps (arrow type
- * predicates, typed `catch`, Tailwind `@source`, …) are filtered so they
- * don't light up as errors. Rust is highlighted but not linted: `@lezer/rust`
- * still misses `let`-`else` and attributes on statements, and those holes
- * cascade through the rest of the file.
+ * Syntax diagnostics read off the Lezer parse tree, so linting adds no parse.
+ * Known grammar gaps are filtered out; Rust is highlighted but not linted
+ * because `@lezer/rust` misses `let`-`else` and cascades errors through the file.
  */
 
 /** Mirrors `MAX_FORMAT_CHARS` in lib/format: past this, a file is a viewer. */

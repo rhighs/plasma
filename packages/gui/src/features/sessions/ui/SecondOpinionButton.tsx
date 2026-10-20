@@ -6,14 +6,7 @@ import {
   Replace,
   type IconComponent,
 } from "../../../shared/ui/icons"
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type KeyboardEvent as ReactKeyboardEvent,
-} from "react"
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react"
 import {
   getServerHarnessCapabilitiesSnapshot,
   isServerHarnessReady,
@@ -51,12 +44,7 @@ type Props = {
   description?: string
   menuLabel?: string
   includeCurrent?: boolean
-  /**
-   * Hide `fromModel` from `from`'s own model list instead of offering it
-   * back as a target. Only the plain "Second opinion" button sets this —
-   * `BuildTargetButton` still needs to reselect the same model to change
-   * its effort, so it leaves this off.
-   */
+  /** Hide `fromModel` from `from`'s list. Only the plain button sets this; BuildTargetButton must reselect it to change effort. */
   excludeFromModel?: boolean
   disabled?: boolean
   triggerClassName?: string
@@ -238,8 +226,9 @@ export function SecondOpinionButton({
     if (restoreFocus) button.current?.focus()
   }
 
-  // With the current model hidden, a target only counts as usable if it has
-  // another presentation model left to offer.
+  // A server-ready harness with no loaded catalog cannot be confirmed empty,
+  // so it stays selectable while its server-provided catalog loads. Once the
+  // catalog is known, hiding the current model requires another model to offer.
   const hasSelectableModel =
     !excludeFromModel || !fromModel
       ? true
@@ -290,7 +279,7 @@ export function SecondOpinionButton({
     setEffortActive((index) => (index + dir + activeEffort.options.length) % activeEffort.options.length)
   }
 
-  const onMenuKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+  const onMenuKey = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "ArrowDown") {
       event.preventDefault()
       if (menuLevel === "effort") moveEffort(1)

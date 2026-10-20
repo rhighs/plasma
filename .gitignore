@@ -47,3 +47,6 @@ tsconfig.tsbuildinfo
 /packages/remote-app/android
 /packages/remote-app/ios
 /packages/remote-app/.expo
+
+__pycache__/
+*.pyc

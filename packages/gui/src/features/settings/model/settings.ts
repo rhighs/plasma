@@ -19,7 +19,11 @@ export type SettingsSectionId =
   | "chat"
   | "providers"
   | "mcp"
+  | "csp"
   | "skills"
+  | "extensions"
+  | "agents"
+  | "conversations"
   | "assistants"
   | "inbox"
   | "worktrees"
@@ -69,7 +73,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     id: "keybindings",
     group: "app",
     label: "Keybindings",
-    description: "Every shortcut the workspace handles, from the app menu and the key handler.",
+    description: "Every keyboard shortcut in the workspace.",
     keywords: "shortcut hotkey keyboard binding",
   },
   {
@@ -94,11 +98,39 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     keywords: "tools servers connections supercode server",
   },
   {
+    id: "csp",
+    group: "agents",
+    label: "Context providers",
+    description: "Context Server Protocol providers that add project context to each model request.",
+    keywords: "csp context server protocol provider notes docs receipts budget tokens",
+  },
+  {
     id: "skills",
     group: "agents",
     label: "Skills",
     description: "Discover and manage file skills from project, personal, and harness folders.",
     keywords: "skill instructions prompt",
+  },
+  {
+    id: "extensions",
+    group: "agents",
+    label: "Extensions",
+    description: "Installed extensions, the permissions they request, and which ones you have granted.",
+    keywords: "plugin addon marketplace permissions grant enable disable uninstall themes",
+  },
+  {
+    id: "agents",
+    group: "agents",
+    label: "Saved agents",
+    description: "Agents saved from sessions, reusable from any Supercode client.",
+    keywords: "agent identity save reuse profile model instructions permissions",
+  },
+  {
+    id: "conversations",
+    group: "agents",
+    label: "Conversations",
+    description: "Channels and agent-to-agent mailbox messages across a session tree.",
+    keywords: "channel mailbox agent message post chat team",
   },
   {
     id: "assistants",
@@ -164,6 +196,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     section: "mcp",
     label: "MCP servers",
     keywords: "tools connections supercode server",
+  },
+  {
+    id: "csp-providers",
+    section: "csp",
+    label: "Context providers",
+    keywords: "csp context server protocol provider add remove enable required budget timeout",
   },
   {
     id: "assistants-enabled",
@@ -258,6 +296,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "dark light system appearance mode",
   },
   {
+    id: "color-theme",
+    section: "appearance",
+    label: "Color theme",
+    keywords: "themes extension palette syntax editor terminal install preview high contrast",
+  },
+  {
     id: "accent-color",
     section: "appearance",
     label: "Accent color",
@@ -310,6 +354,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     section: "appearance",
     label: "Interface scale",
     keywords: "zoom font size bigger smaller ui",
+  },
+  {
+    id: "fonts",
+    section: "appearance",
+    label: "Fonts",
+    keywords: "font family typeface weight size editor terminal interface monospace system",
   },
   {
     id: "collapsed-project-rail",
@@ -372,16 +422,22 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "prettier quotes editor save format",
   },
   {
+    id: "editor-vim",
+    section: "chat",
+    label: "Vim mode",
+    keywords: "vim modal editor normal insert visual keybindings",
+  },
+  {
+    id: "editor-cursor",
+    section: "chat",
+    label: "Cursor style",
+    keywords: "cursor caret block bar underline editor vim",
+  },
+  {
     id: "diff-view",
     section: "chat",
     label: "Diff view",
     keywords: "unified editor review changes working tree",
-  },
-  {
-    id: "empty-session-games",
-    section: "chat",
-    label: "Empty session games",
-    keywords: "pacman snake arcade grid fun",
   },
   {
     id: "agent-clis",
@@ -443,16 +499,23 @@ export type SettingsSearchResult = {
 
 /** Ranks a label/keyword pair against a lowercased needle; `null` means no match. */
 function matchScore(needle: string, label: string, keywords?: string): number | null {
-  const lower = label.toLowerCase()
+  const lower = normalizeSearch(label)
   if (lower.startsWith(needle)) return 0
   if (lower.includes(needle)) return 1
-  if (keywords?.toLowerCase().includes(needle)) return 2
+  const tokens = needle.split(" ")
+  if (tokens.every((t) => lower.includes(t))) return 1.5
+  const hay = `${lower} ${normalizeSearch(keywords ?? "")}`
+  if (tokens.every((t) => hay.includes(t))) return 2
   return null
 }
 
+function normalizeSearch(text: string): string {
+  return text.toLowerCase().replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim()
+}
+
 /** Individual settings first, then whole sections, so a row wins its own name. */
-export function searchSettings(query: string, limit = 8): SettingsSearchResult[] {
-  const needle = query.trim().toLowerCase()
+export function searchSettings(query: string, limit = 12): SettingsSearchResult[] {
+  const needle = normalizeSearch(query)
   if (!needle) return []
   const scored: { score: number; result: SettingsSearchResult }[] = []
 
@@ -821,33 +884,6 @@ export function saveCloseToTray(value: boolean) {
   writeFlag(CLOSE_TO_TRAY_KEY, value)
 }
 
-const GRID_ARCADE_ENABLED_KEY = "supercode.gridArcadeEnabled"
-
-export const GRID_ARCADE_ENABLED_DEFAULT = true
-
-/** Fired on `window` when the empty-session games setting flips. */
-export const GRID_ARCADE_ENABLED_CHANGE_EVENT = "supercode:grid-arcade-enabled-change"
-
-export function loadGridArcadeEnabled(): boolean {
-  return readFlag(GRID_ARCADE_ENABLED_KEY) ?? GRID_ARCADE_ENABLED_DEFAULT
-}
-
-export function saveGridArcadeEnabled(value: boolean) {
-  writeFlag(GRID_ARCADE_ENABLED_KEY, value)
-  if (typeof window === "undefined") return
-  window.dispatchEvent(
-    new CustomEvent<boolean>(GRID_ARCADE_ENABLED_CHANGE_EVENT, {
-      detail: value,
-    }),
-  )
-}
-
-export function subscribeGridArcadeEnabled(onStoreChange: () => void) {
-  if (typeof window === "undefined") return () => {}
-  window.addEventListener(GRID_ARCADE_ENABLED_CHANGE_EVENT, onStoreChange)
-  return () => window.removeEventListener(GRID_ARCADE_ENABLED_CHANGE_EVENT, onStoreChange)
-}
-
 const DIFF_VIEWER_KEY = "supercode.diffViewer"
 
 export type DiffViewer = "editor" | "unified"
@@ -899,6 +935,56 @@ export function saveFormatOnSave(value: boolean) {
   writeFlag(FORMAT_ON_SAVE_KEY, value)
 }
 
+const VIM_MODE_KEY = "supercode.editor-vim"
+const CURSOR_STYLE_KEY = "supercode.editor-cursor"
+const EDITOR_INPUT_CHANGE_EVENT = "supercode:editor-input-change"
+
+export type CursorStyle = "auto" | "block" | "bar" | "underline"
+
+export const CURSOR_STYLES: readonly CursorStyle[] = ["auto", "block", "bar", "underline"]
+
+export const VIM_MODE_DEFAULT = false
+export const CURSOR_STYLE_DEFAULT: CursorStyle = "auto"
+
+export function loadVimMode(): boolean {
+  return readFlag(VIM_MODE_KEY) ?? VIM_MODE_DEFAULT
+}
+
+export function saveVimMode(value: boolean) {
+  writeFlag(VIM_MODE_KEY, value)
+  window.dispatchEvent(new CustomEvent(EDITOR_INPUT_CHANGE_EVENT))
+}
+
+export function loadCursorStyle(): CursorStyle {
+  try {
+    const raw = localStorage.getItem(CURSOR_STYLE_KEY)
+    return CURSOR_STYLES.find((style) => style === raw) ?? CURSOR_STYLE_DEFAULT
+  } catch {
+    return CURSOR_STYLE_DEFAULT
+  }
+}
+
+export function saveCursorStyle(value: CursorStyle) {
+  try {
+    localStorage.setItem(CURSOR_STYLE_KEY, value)
+  } catch {
+    // private mode / quota
+  }
+  window.dispatchEvent(new CustomEvent(EDITOR_INPUT_CHANGE_EVENT))
+}
+
+export function subscribeEditorInput(onStoreChange: () => void) {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === VIM_MODE_KEY || event.key === CURSOR_STYLE_KEY) onStoreChange()
+  }
+  window.addEventListener(EDITOR_INPUT_CHANGE_EVENT, onStoreChange)
+  window.addEventListener("storage", onStorage)
+  return () => {
+    window.removeEventListener(EDITOR_INPUT_CHANGE_EVENT, onStoreChange)
+    window.removeEventListener("storage", onStorage)
+  }
+}
+
 const AUTOSAVE_KEY = "supercode.autosave"
 const AUTOSAVE_CHANGE_EVENT = "supercode:autosave-change"
 
@@ -927,30 +1013,6 @@ export function subscribeAutosave(onStoreChange: () => void) {
   return () => {
     window.removeEventListener(AUTOSAVE_CHANGE_EVENT, onStoreChange)
     window.removeEventListener("storage", onStorage)
-  }
-}
-
-const IDLE_AGENT_LIMIT_KEY = "supercode.idleAgentLimit"
-
-/** How many finished conversations keep their agent CLI warm. */
-export const IDLE_AGENT_LIMITS = [0, 1, 2, 3, 5] as const
-export type IdleAgentLimit = (typeof IDLE_AGENT_LIMITS)[number]
-export const IDLE_AGENT_LIMIT_DEFAULT: IdleAgentLimit = 3
-
-export function loadIdleAgentLimit(): IdleAgentLimit {
-  try {
-    const raw = Number(localStorage.getItem(IDLE_AGENT_LIMIT_KEY) ?? NaN)
-    return IDLE_AGENT_LIMITS.find((limit) => limit === raw) ?? IDLE_AGENT_LIMIT_DEFAULT
-  } catch {
-    return IDLE_AGENT_LIMIT_DEFAULT
-  }
-}
-
-export function saveIdleAgentLimit(value: IdleAgentLimit) {
-  try {
-    localStorage.setItem(IDLE_AGENT_LIMIT_KEY, String(value))
-  } catch {
-    // private mode / quota
   }
 }
 

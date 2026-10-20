@@ -8,7 +8,7 @@ import {
   useState,
   useSyncExternalStore,
   type CSSProperties,
-  type PointerEvent as ReactPointerEvent,
+  type PointerEvent,
 } from "react"
 import { Composer } from "./Composer"
 import type { Worktree } from "../../source-control/model/worktrees"
@@ -21,6 +21,7 @@ import { PromptOutline } from "./PromptOutline"
 import {
   canCompactHarnessContext,
   canRunHarnessTextPrompt,
+  canForkHarnessSession,
   type ApprovalDecision,
   type UserQuestionReply,
 } from "../../../integrations/harness"
@@ -86,6 +87,7 @@ import { isOpus55Model } from "../model/opusWelcome"
 import { AstraWelcome } from "./AstraWelcome"
 import { OpusWelcome } from "./OpusWelcome"
 import { projectKey } from "../../../shared/lib/paths"
+import { branchBlockedReason } from "../model/branchFromMessage"
 import { canEditLastTurn, lastTurnRecall } from "../model/editLastTurn"
 import {
   loadProjectChatBackgroundSettings,
@@ -103,6 +105,9 @@ import {
 } from "../../settings/model/appearance"
 import type { SessionFolderTarget } from "../model/sessionFolders"
 import { markLinkedSessionUpdateSeen } from "../../inbox/model/linkedSessionSeen"
+import { SupercodeWorkflowPanel } from "../../orchestration/ui/SupercodeWorkflowPanel"
+import { SupercodePresentationCard } from "../../cards/ui/SupercodePresentationCard"
+import { BrowserPane } from "../../browser/ui/BrowserPane"
 import { RemoteSession } from "../../connections/ui/RemoteSession"
 import { isRemoteProjectPath } from "../../projects/model/recents"
 import type { HostSession } from "../../connections/model/protocol"
@@ -151,7 +156,8 @@ export type SessionPaneProps = {
   onCompactContext: (sessionId: string) => boolean
   onPlaceSessionInFolder: (sessionId: string, target: SessionFolderTarget) => void
   onDeleteQueuedMessage: (sessionId: string, messageId: string) => void
-  onEditQueuedMessage: (sessionId: string, messageId: string, text: string) => void
+  onEditQueuedMessage: (sessionId: string, messageId: string, text: string, attachments: Attachment[]) => void
+  onMoveQueuedMessage?: (sessionId: string, messageId: string, direction: -1 | 1) => void
   onQueuedMessageEditingChange: (sessionId: string, messageId?: string) => void
   onSteerQueuedMessage: (sessionId: string, messageId: string) => void
   onResumeQueue: (sessionId: string) => void
@@ -177,6 +183,7 @@ export type SessionPaneProps = {
   onBuildPlan: (sessionId: string, blockId: string, target?: PlanBuildTarget) => void
   onSecondOpinion?: (sessionId: string, target: ModelTarget, turn: Block[]) => void
   onHandoff?: (sessionId: string, target: ModelTarget, turn: Block[]) => void
+  onBranchMessage?: (sessionId: string, blockId: string) => void
   onBtwSubmit?: (
     sessionId: string,
     turn: Block[],
@@ -198,7 +205,7 @@ export type SessionPaneProps = {
   ) => void
   onNewTerminal: (sessionId: string) => void
 
-  onPaneDragStart?: (event: ReactPointerEvent<HTMLElement>) => void
+  onPaneDragStart?: (event: PointerEvent<HTMLElement>) => void
   /** Keeps this transcript mounted after the pane closes. */
   transcriptPool?: TranscriptPool
 }
@@ -266,6 +273,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
   onPlaceSessionInFolder,
   onDeleteQueuedMessage,
   onEditQueuedMessage,
+  onMoveQueuedMessage,
   onQueuedMessageEditingChange,
   onSteerQueuedMessage,
   onResumeQueue,
@@ -295,6 +303,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
   onBuildPlan,
   onSecondOpinion,
   onHandoff,
+  onBranchMessage,
   onBtwSubmit,
   onBtwRetry,
   onBtwDelete,
@@ -375,7 +384,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
   const transcriptScope = useRef<HTMLDivElement>(null)
   const [transcriptScroller, setTranscriptScroller] = useState<HTMLDivElement | null>(null)
   const focusPane = useCallback(() => onFocus(session.id), [onFocus, session.id])
-  const quoteRequestId = useRef(0)
+  const quoteRequestId = useRef(session.composerFiles?.length ? 1 : 0)
   const jumpVisibility = useTranscriptJumpVisibility()
   const [editingLastTurn, setEditingLastTurn] = useState(false)
   useEffect(() => {
@@ -395,7 +404,9 @@ const LocalSessionPane = memo(function LocalSessionPane({
     if (!remote && !session.inboxAsk && !session.worktreeRemoved)
       void orchestrator.hydrate(session.id).catch(console.error)
   }, [remote, session.id, session.inboxAsk, session.worktreeRemoved])
-  const [quoteRequest, setQuoteRequest] = useState<QuoteRequest>()
+  const [quoteRequest, setQuoteRequest] = useState<QuoteRequest | undefined>(() =>
+    session.composerFiles?.length ? { id: 1, text: "", files: session.composerFiles } : undefined,
+  )
   // The server bridge deliberately does not expose independent text runners.
   // Do not let a server-owned conversation fall through to the legacy local
   // Codex/Claude runner for `/btw` requests.
@@ -468,9 +479,9 @@ const LocalSessionPane = memo(function LocalSessionPane({
       cancelAnimationFrame(frame)
     }
   }, [visible, navigatorReady, jumpRequest, navigateBlock, session.id])
-  const addSelectionToChat = useCallback((text: string, mode?: QuoteRequest["mode"]) => {
+  const addSelectionToChat = useCallback((text: string, mode?: QuoteRequest["mode"], files?: File[]) => {
     quoteRequestId.current += 1
-    setQuoteRequest({ id: quoteRequestId.current, text, mode })
+    setQuoteRequest({ id: quoteRequestId.current, text, mode, files })
   }, [])
   const acknowledgeQuote = useCallback((handledId: number) => {
     setQuoteRequest((current) => acknowledgeQuoteRequest(current, handledId))
@@ -504,8 +515,8 @@ const LocalSessionPane = memo(function LocalSessionPane({
     if (!addToChatTarget) return
     const onAdd = (event: Event) => {
       const detail = (event as CustomEvent<AddToChatRequest>).detail
-      if (!detail?.text) return
-      addSelectionToChat(detail.text, detail.mode)
+      if (!detail?.text && !detail?.files?.length) return
+      addSelectionToChat(detail.text, detail.mode, detail.files)
     }
     window.addEventListener(ADD_TO_CHAT_EVENT, onAdd)
     return () => window.removeEventListener(ADD_TO_CHAT_EVENT, onAdd)
@@ -544,10 +555,12 @@ const LocalSessionPane = memo(function LocalSessionPane({
         harness={session.harness}
         model={session.model}
         modelSettings={session.modelSettings}
+        pendingModelSwitch={session.pendingModelSwitch}
         runtimeMode={session.runtimeMode}
         cwd={session.cwd}
         executionCwd={workCwd}
         sessionId={session.id}
+        providerSessionId={session.providerSessionId}
         compactSupported={canCompactHarnessContext(session.harness, session.serverHarnessProvider)}
         recents={recents}
         hideProjectPicker={!!session.inboxAsk || (hideProjectPicker ? !showDeckProjectPicker : false)}
@@ -629,8 +642,16 @@ const LocalSessionPane = memo(function LocalSessionPane({
         onPlaceInFolder={(target) => onPlaceSessionInFolder(session.id, target)}
         queuedMessages={session.queuedMessages}
         queueStatus={session.queueStatus}
+        sendingQueuedMessageId={session.sendingQueuedMessageId}
         onDeleteQueuedMessage={(messageId) => onDeleteQueuedMessage(session.id, messageId)}
-        onEditQueuedMessage={(messageId, text) => onEditQueuedMessage(session.id, messageId, text)}
+        onEditQueuedMessage={(messageId, text, attachments) =>
+          onEditQueuedMessage(session.id, messageId, text, attachments)
+        }
+        onMoveQueuedMessage={
+          onMoveQueuedMessage
+            ? (messageId, direction) => onMoveQueuedMessage(session.id, messageId, direction)
+            : undefined
+        }
         onQueuedMessageEditingChange={(messageId) => onQueuedMessageEditingChange(session.id, messageId)}
         onSteerQueuedMessage={(messageId) => onSteerQueuedMessage(session.id, messageId)}
         onResumeQueue={() => onResumeQueue(session.id)}
@@ -748,7 +769,6 @@ const LocalSessionPane = memo(function LocalSessionPane({
               ) : (
                 <EmptySession
                   cwd={session.cwd}
-                  hasChatBackground={Boolean(projectBackground || globalBackgroundPath)}
                   composer={
                     dockComposer ? undefined : (
                       <div ref={composerDockMotion.centeredRef} data-session-composer>
@@ -839,6 +859,18 @@ const LocalSessionPane = memo(function LocalSessionPane({
                     onRevealReady={onRevealReady}
                     onNavigateReady={onNavigateReady}
                     onScrollerChange={setTranscriptScroller}
+                    onBranchMessage={
+                      !agent && !remote && !session.inboxAsk && !session.worktreeRemoved && onBranchMessage
+                        ? (blockId) => onBranchMessage(session.id, blockId)
+                        : undefined
+                    }
+                    branchBlockedReason={(block) =>
+                      branchBlockedReason(
+                        session,
+                        block,
+                        canForkHarnessSession(session.harness, session.serverHarnessProvider),
+                      )
+                    }
                     editingLastTurn={editingLastTurn}
                     onEditLastTurn={
                       editLastTurnSupported && !assistantTranscript.viewingOlderPage
@@ -907,6 +939,18 @@ const LocalSessionPane = memo(function LocalSessionPane({
               </>
             )}
           </div>
+          {session.harness === "supercode" && session.providerSessionId && !remote ? (
+            <SupercodeWorkflowPanel sessionID={session.providerSessionId} />
+          ) : null}
+          {session.harness === "supercode" && session.providerSessionId && !remote ? (
+            <SupercodePresentationCard
+              sessionID={session.providerSessionId}
+              onNavigate={() => onOpenDiff(undefined, { sessionId: session.id, cwd: workCwd })}
+            />
+          ) : null}
+          {session.harness === "supercode" && session.providerSessionId && !remote ? (
+            <BrowserPane sessionID={session.providerSessionId} />
+          ) : null}
           {dockComposer ? (
             <div
               ref={composerDockMotion.dockedRef}

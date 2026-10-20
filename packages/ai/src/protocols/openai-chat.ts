@@ -34,9 +34,6 @@ const RESERVED_REASONING_FIELDS = new Set(["role", "content", "refusal", "tool_c
 export const DEFAULT_BASE_URL = "https://api.openai.com/v1"
 export const PATH = "/chat/completions"
 
-// =============================================================================
-// Request Body Schema
-// =============================================================================
 // The body schema is the provider-native JSON body. `fromRequest` below builds
 // this shape from the common `LLMRequest`, then `Route.make` validates and
 // JSON-encodes it before transport.
@@ -199,9 +196,6 @@ export const bodyFields = {
 const OpenAIChatBody = Schema.Struct(bodyFields)
 export type OpenAIChatBody = Schema.Schema.Type<typeof OpenAIChatBody>
 
-// =============================================================================
-// Streaming Event Schema
-// =============================================================================
 // The event schema is one decoded SSE `data:` payload. `Framing.sse` splits the
 // byte stream into strings, then `Protocol.jsonEvent` decodes each string into
 // this provider-native event shape.
@@ -317,9 +311,6 @@ export interface ParserState {
   readonly requireFinishReason: boolean
 }
 
-// =============================================================================
-// Request Lowering
-// =============================================================================
 // Lowering is the only place that knows how common LLM messages map onto the
 // OpenAI Chat wire format. Keep provider quirks here instead of leaking native
 // fields into `LLMRequest`.
@@ -838,9 +829,6 @@ export const fromRequest = Effect.fn("OpenAIChat.fromRequest")(function* (
   }
 })
 
-// =============================================================================
-// Stream Parsing
-// =============================================================================
 // Streaming parsers are small state machines: every event returns a new state
 // plus the common `LLMEvent`s produced by that event. Tool calls are accumulated
 // because OpenAI streams JSON arguments across multiple deltas.
@@ -1239,15 +1227,7 @@ const finishEvents = Effect.fn("OpenAIChat.finishEvents")(function* (state: Pars
   return events
 })
 
-// =============================================================================
-// Protocol And OpenAI Route
-// =============================================================================
-/**
- * The OpenAI Chat protocol — request body construction, body schema, and the
- * streaming-event state machine. Reused by every route that speaks OpenAI Chat
- * over HTTP+SSE: native OpenAI, DeepSeek, TogetherAI, Cerebras, Baseten,
- * Fireworks, DeepInfra, and (once added) Azure OpenAI Chat.
- */
+/** OpenAI Chat wire protocol, reused by every route that speaks OpenAI Chat over HTTP+SSE. */
 export const protocol = Protocol.make({
   id: ADAPTER,
   body: {

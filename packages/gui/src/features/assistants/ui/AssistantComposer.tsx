@@ -55,13 +55,7 @@ type Props = {
   tools?: ReactNode
 }
 
-/**
- * A messaging app's input for the Assistant: attach, type, send, whether or not
- * it is mid-reply; Escape stops a reply. Files dropped anywhere on the chat
- * attach here. Attach sits under the input, with any `controls` (the model
- * and its effort) across from it, or beside the field when there are none;
- * permissions and checkout live in the details panel.
- */
+/** The Assistant's message input. Escape stops a reply; files dropped on the chat attach here. */
 export function AssistantComposer({
   sessionId,
   name,
@@ -202,7 +196,7 @@ export function AssistantComposer({
         }
         if (incoming.length === 0) {
           if (dropped)
-            setDropError("Nothing to attach from that drop — the file may have been moved, renamed, or deleted.")
+            setDropError("Nothing to attach from that drop. The file may have been moved, renamed or deleted.")
           return
         }
         add(incoming)
@@ -337,7 +331,7 @@ export function AssistantComposer({
           </div>
         ) : null}
         {dropError ? (
-          <p role="alert" className="px-3 pt-2 text-xs text-red-400">
+          <p role="alert" className="px-3 pt-2 text-xs text-danger">
             {dropError}
           </p>
         ) : null}

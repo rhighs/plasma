@@ -39,12 +39,12 @@ describe("what a machine row states about its state", () => {
 
   test("an absent machine says when it was last seen", () => {
     const now = 1_000_000_000
-    expect(machineStatusLine("offline", now - 5 * 60_000, now)).toBe("offline · last seen 5 min ago")
-    expect(machineStatusLine("offline", now - 8 * 86_400_000, now)).toBe("offline · last seen 8 d ago")
+    expect(machineStatusLine("offline", now - 5 * 60_000, now)).toBe("offline, last seen 5 min ago")
+    expect(machineStatusLine("offline", now - 8 * 86_400_000, now)).toBe("offline, last seen 8 d ago")
   })
 
   test("a machine that has never reported is said so, not dated to never", () => {
-    expect(machineStatusLine("offline", undefined)).toBe("offline · never seen")
+    expect(machineStatusLine("offline", undefined)).toBe("offline, never seen")
   })
 
   test("a revoked key reads as unpaired, and carries no last-seen claim", () => {

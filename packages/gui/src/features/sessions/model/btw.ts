@@ -346,11 +346,7 @@ export function sealBtwResponseBlocks(
   return next
 }
 
-/**
- * A side thread as ordinary transcript blocks, so it renders through the
- * main transcript: each question is a user turn, each reply its answer, and
- * a reply still streaming is the live turn.
- */
+/** A side thread as ordinary transcript blocks, so it renders through the main transcript. */
 export function btwThreadBlocks(input: {
   messages: BtwMessage[]
   pendingBlocks?: Block[]

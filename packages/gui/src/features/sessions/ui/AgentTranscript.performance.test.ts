@@ -3,11 +3,11 @@ import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import type { Block } from "../model/session"
-import * as activity from "../model/transcriptActivity"
+import { groupTurnItems } from "../model/transcriptActivity"
 import { AgentTranscript } from "./AgentTranscript"
 
 vi.mock("../model/transcriptActivity", async (original) => {
-  const actual = await original<typeof activity>()
+  const actual = await original<{ groupTurnItems: typeof groupTurnItems }>()
   return { ...actual, groupTurnItems: vi.fn(actual.groupTurnItems) }
 })
 vi.mock("./AgentMarkdown", () => ({
@@ -69,7 +69,7 @@ it("regroups only the changing live turn, including after a tab revisit", async 
     ),
   )
   expect(host.querySelectorAll("[data-transcript-turn]")).toHaveLength(20)
-  vi.mocked(activity.groupTurnItems).mockClear()
+  vi.mocked(groupTurnItems).mockClear()
   const updated = blocks.slice()
   updated[updated.length - 1] = {
     ...updated[updated.length - 1],
@@ -84,13 +84,13 @@ it("regroups only the changing live turn, including after a tab revisit", async 
       }),
     ),
   )
-  expect(activity.groupTurnItems).toHaveBeenCalledTimes(1)
-  expect(vi.mocked(activity.groupTurnItems).mock.calls[0][1]).toEqual({
+  expect(groupTurnItems).toHaveBeenCalledTimes(1)
+  expect(vi.mocked(groupTurnItems).mock.calls[0][1]).toEqual({
     settled: false,
   })
   expect(host.textContent).toContain("Latest output")
 
-  vi.mocked(activity.groupTurnItems).mockClear()
+  vi.mocked(groupTurnItems).mockClear()
   for (const visible of [false, true]) {
     act(() =>
       root.render(
@@ -102,7 +102,7 @@ it("regroups only the changing live turn, including after a tab revisit", async 
       ),
     )
   }
-  expect(activity.groupTurnItems).not.toHaveBeenCalled()
+  expect(groupTurnItems).not.toHaveBeenCalled()
 })
 
 it("leaves offscreen messages unmeasured until the browser reveals their turn", () => {

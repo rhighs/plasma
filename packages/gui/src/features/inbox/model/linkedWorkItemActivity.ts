@@ -1,7 +1,7 @@
 import { githubReviewStateLabel, type GithubWorkItemComment, type GithubWorkItemThread } from "./githubTasks"
 import type { LinkedSessionUpdate } from "./linkedSessionUpdates"
 
-export type LinkedWorkItemActivityKind = "comment" | "review" | "review_comment" | "commit"
+type LinkedWorkItemActivityKind = "comment" | "review" | "review_comment" | "commit"
 
 export type LinkedWorkItemActivityEntry = {
   id: string
@@ -12,13 +12,13 @@ export type LinkedWorkItemActivityEntry = {
   url: string
 }
 
-export type LinkedWorkItemActivityCounts = {
+type LinkedWorkItemActivityCounts = {
   comments: number
   reviews: number
   commits: number
 }
 
-export type LinkedWorkItemTerminalState = "issue_closed" | "pr_merged" | "pr_closed"
+type LinkedWorkItemTerminalState = "issue_closed" | "pr_merged" | "pr_closed"
 
 /** In-memory, one-shot context shown when an updated linked session is opened. */
 export type LinkedWorkItemUpdateCard = {
@@ -150,7 +150,7 @@ export function linkedWorkItemUpdateSummary(card: LinkedWorkItemUpdateCard): str
   ].filter(Boolean)
   if (parts.length > 0) return parts.join(" · ")
   if (card.status === "loading") return "Loading change details…"
-  if (card.status === "error") return "Updated on GitHub · details unavailable"
+  if (card.status === "error") return "Updated on GitHub. Details failed to load."
   return "Metadata or status changed"
 }
 

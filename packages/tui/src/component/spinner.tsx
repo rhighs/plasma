@@ -14,10 +14,7 @@ const INTERVAL = 120
 /** The activity mark: a shimmer sweeps it instead of a frame rotating under it. */
 export const ACTIVITY_MARK = "✳"
 
-/**
- * The house spinner. It owns its own frame clock so no renderer-wide component has to be
- * registered: the frames advance on a signal, and with animations off the glyph holds still.
- */
+/** Owns its frame clock, so no renderer-wide component has to be registered. */
 export function Spinner(props: {
   children?: JSX.Element
   color?: RGBA

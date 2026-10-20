@@ -10,8 +10,8 @@ import {
   type ModelID,
   type OpenString,
 } from "../schema/index.js"
-import * as OpenAIChat from "../protocols/openai-chat.js"
-import * as OpenAIResponses from "../protocols/openai-responses.js"
+import { OpenAIChat } from "../protocols/openai-chat.js"
+import { OpenAIResponses } from "../protocols/openai-responses.js"
 import { withOpenAIOptions, type OpenAIProviderOptionsInput } from "./openai-options.js"
 import { OpenAIImages } from "../protocols/openai-images.js"
 import { OpenAISpeech } from "../protocols/openai-speech.js"
@@ -26,9 +26,7 @@ export const id = ProviderID.make("openai")
 
 export const routes = [OpenAIResponses.route, OpenAIChat.route]
 
-// This provider facade wraps the lower-level Responses and Chat model factories
-// with OpenAI-specific conveniences: typed options, API-key sugar, env fallback,
-// and default option normalization.
+// Wraps the Responses and Chat factories with OpenAI options, API-key sugar, and env fallback.
 export type Config = RouteDefaultsInput &
   ProviderAuthOption<"optional"> & {
     readonly baseURL?: string

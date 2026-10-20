@@ -29,7 +29,7 @@ export interface DiagramLane {
   coordinate: number
 }
 
-export interface DiagramSpan {
+interface DiagramSpan {
   start: number
   end: number
 }
@@ -127,15 +127,15 @@ export function clampPoint(point: DiagramPoint, min: DiagramPoint = { x: 0, y: 0
   return { x: Math.max(min.x, point.x), y: Math.max(min.y, point.y) }
 }
 
-export function samePoint(left: DiagramPoint, right: DiagramPoint): boolean {
+function samePoint(left: DiagramPoint, right: DiagramPoint): boolean {
   return left.x === right.x && left.y === right.y
 }
 
-export function directionAxis(direction: DiagramDirection): DiagramAxis {
+function directionAxis(direction: DiagramDirection): DiagramAxis {
   return DIRECTION_AXIS[direction]
 }
 
-export function directionSign(direction: DiagramDirection): -1 | 1 {
+function directionSign(direction: DiagramDirection): -1 | 1 {
   return DIRECTION_SIGN[direction]
 }
 
@@ -284,7 +284,7 @@ export function orthogonalPathPoints(points: readonly DiagramPoint[]): DiagramPo
   return path
 }
 
-export function orderedSpan(left: number, right: number): DiagramSpan {
+function orderedSpan(left: number, right: number): DiagramSpan {
   return left <= right ? { start: left, end: right } : { start: right, end: left }
 }
 

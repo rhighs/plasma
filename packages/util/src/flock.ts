@@ -21,7 +21,6 @@ export namespace Flock {
     return path.join(global.state, "locks")
   }
 
-  // Defaults for callers that do not provide timing options.
   const defaultOpts = {
     staleMs: 60_000,
     timeoutMs: 5 * 60_000,

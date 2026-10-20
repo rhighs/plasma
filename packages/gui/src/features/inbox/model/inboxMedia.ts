@@ -1,11 +1,7 @@
 import { invoke } from "@tauri-apps/api/core"
 import { sniffImageMime } from "../../files/model/filePreview"
 
-/**
- * Prefixes rehype-harden will keep on issue/PR markdown. The fetcher still
- * re-checks the host; this list only has to match the URLs GitHub and Linear
- * put in the markdown source, not the CDN they redirect to.
- */
+/** Prefixes rehype-harden keeps on issue/PR markdown; the fetcher re-checks the host. */
 export const INBOX_MEDIA_PREFIXES = [
   "https://github.com/user-attachments/",
   "https://www.github.com/user-attachments/",
@@ -20,7 +16,7 @@ export const INBOX_MEDIA_PREFIXES = [
   "https://uploads.linear.app/",
 ]
 
-export type InboxMediaKind = "image" | "video"
+type InboxMediaKind = "image" | "video"
 export type InboxMediaType = { kind: InboxMediaKind; mime: string }
 
 // Each file can be up to 25 MB, so keep recent bytes under a total budget

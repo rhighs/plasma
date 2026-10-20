@@ -11,7 +11,6 @@ import {
   FORMAT_ON_SAVE_DEFAULT,
   FILE_TAB_MODE_DEFAULT,
   FOLLOW_UP_BEHAVIOR_DEFAULT,
-  GRID_ARCADE_ENABLED_DEFAULT,
   KEYBINDINGS,
   LIVE_AGENTS_ENABLED_DEFAULT,
   TAB_ANIMATIONS_ENABLED_DEFAULT,
@@ -24,7 +23,6 @@ import {
   loadFormatOnSave,
   loadFileTabMode,
   loadFollowUpBehavior,
-  loadGridArcadeEnabled,
   loadLiveAgentsEnabled,
   loadNotesEnabled,
   keybindingPressed,
@@ -40,7 +38,6 @@ import {
   saveFormatOnSave,
   saveFileTabMode,
   saveFollowUpBehavior,
-  saveGridArcadeEnabled,
   saveLiveAgentsEnabled,
   saveNotesEnabled,
   saveKeybindingOverride,
@@ -57,7 +54,6 @@ const NOTES_KEY = "supercode.notesEnabled"
 const KEYBINDING_OVERRIDES_KEY = "supercode.keybindingOverrides"
 const QUICK_COMPOSER_SHORTCUT_KEY = "supercode.quickComposerShortcut"
 const LIVE_AGENTS_KEY = "supercode.liveAgentsEnabled"
-const GRID_ARCADE_KEY = "supercode.gridArcadeEnabled"
 const DIFF_VIEWER_KEY = "supercode.diffViewer"
 const FORMAT_ON_SAVE_KEY = "supercode.formatOnSave"
 const AUTOSAVE_KEY = "supercode.autosave"
@@ -356,26 +352,6 @@ describe("live agents enabled setting", () => {
   })
 })
 
-describe("grid arcade enabled setting", () => {
-  beforeEach(mockLocalStorage)
-  afterEach(() => {
-    localStorage.removeItem(GRID_ARCADE_KEY)
-  })
-
-  it("defaults to on", () => {
-    expect(GRID_ARCADE_ENABLED_DEFAULT).toBe(true)
-    expect(loadGridArcadeEnabled()).toBe(true)
-  })
-
-  it("persists an off switch", () => {
-    saveGridArcadeEnabled(false)
-    expect(localStorage.getItem(GRID_ARCADE_KEY)).toBe("0")
-    expect(loadGridArcadeEnabled()).toBe(false)
-    saveGridArcadeEnabled(true)
-    expect(loadGridArcadeEnabled()).toBe(true)
-  })
-})
-
 describe("workspace navigation keybindings", () => {
   it("keeps separate shortcuts for the project rail and session sidebar", () => {
     expect(
@@ -585,7 +561,11 @@ describe("settings navigation", () => {
       "chat",
       "providers",
       "mcp",
+      "csp",
       "skills",
+      "extensions",
+      "agents",
+      "conversations",
       "assistants",
       "inbox",
       "archive",
@@ -639,6 +619,11 @@ describe("settings search", () => {
         label: "Skills",
       },
     ])
+  })
+
+  it("matches every word regardless of hyphens", () => {
+    expect(searchSettings("dark mode").map((result) => result.label)).toContain("Dark-mode lightness")
+    expect(searchSettings("file tab").map((result) => result.label)).toContain("File tabs")
   })
 
   it("caps the result list", () => {

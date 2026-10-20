@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { getCurrentWindow } from "@tauri-apps/api/window"
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow"
-import { Copy, ExternalLink, Plus, Square, X } from "../../../shared/ui/icons"
+import { Copy, ExternalLink, Square, X } from "../../../shared/ui/icons"
 import { copyMessage } from "../../../platform/tauri/clipboard"
 import { ArtifactContent, useArtifact } from "../../artifacts/ui/ArtifactContent"
 import { artifactLabel } from "../../artifacts/artifacts"
@@ -35,11 +35,7 @@ const EMPTY: FloatingAssistantView = {
 const BUTTON =
   "grid size-7 shrink-0 place-items-center rounded-md text-content/45 hover:bg-content/8 hover:text-content disabled:opacity-30"
 const SURFACE = "sidebar-glass flex h-full min-h-0 overflow-hidden rounded-2xl font-sans text-content"
-/**
- * Inset from the window by its gap, so its corners follow the window's. Under
- * native glass both surfaces are clear, so the card's spread shadow shades
- * everything around it instead: the rail and the gaps, never the chat.
- */
+/** Native glass leaves both surfaces clear, so the card's spread shadow shades the rail and gaps, never the chat. */
 const CARD =
   "body-glass relative my-1.5 mr-1.5 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[10px] shadow-[0_0_0_100vmax_rgb(0_0_0/0.28)] [html.theme-light_&]:shadow-[0_0_0_100vmax_rgb(0_0_0/0.05)]"
 
@@ -148,12 +144,7 @@ export function FloatingAssistantChat({ onShown }: { onShown: () => void }) {
       aria-busy={loading && !failure}
       className={SURFACE}
     >
-      <AssistantRail
-        assistants={view.assistants}
-        currentId={view.assistantId}
-        onSwitch={(id) => void switchTo(id)}
-        onCreate={() => action({ kind: "create" })}
-      />
+      <AssistantRail assistants={view.assistants} currentId={view.assistantId} onSwitch={(id) => void switchTo(id)} />
       <div className={CARD}>
         <header data-tauri-drag-region className="flex shrink-0 items-center gap-2 border-b border-content/8 px-3 py-3">
           {assistant ? (
@@ -225,7 +216,7 @@ export function FloatingAssistantChat({ onShown }: { onShown: () => void }) {
         ) : (
           <>
             {failure ? (
-              <p role="alert" className="shrink-0 border-b border-content/8 px-3 py-2 text-[12px] text-red-400">
+              <p role="alert" className="shrink-0 border-b border-content/8 px-3 py-2 text-[12px] text-danger">
                 {failure}
               </p>
             ) : null}
@@ -263,14 +254,11 @@ function AssistantRail({
   assistants,
   currentId,
   onSwitch,
-  onCreate,
 }: {
   assistants: FloatingAssistantEntry[]
   currentId: string | null
   onSwitch: (assistantId: string) => void
-  onCreate: () => Promise<boolean>
 }) {
-  const [creating, setCreating] = useState(false)
   return (
     <nav
       aria-label="Assistants"
@@ -311,19 +299,6 @@ function AssistantRail({
           </div>
         )
       })}
-      <button
-        type="button"
-        title="New assistant"
-        aria-label="New assistant"
-        disabled={creating || !currentId}
-        onClick={() => {
-          setCreating(true)
-          void onCreate().finally(() => setCreating(false))
-        }}
-        className="grid size-8 shrink-0 place-items-center rounded-lg border border-content/10 bg-content/5 text-content/60 hover:bg-content/10 hover:text-content disabled:opacity-40"
-      >
-        <Plus className="size-3.5" strokeWidth={1.75} />
-      </button>
     </nav>
   )
 }

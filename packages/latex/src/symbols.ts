@@ -1,6 +1,6 @@
 import type { SymbolRole } from "./types.js"
 
-export interface SymbolDefinition {
+interface SymbolDefinition {
   value: string
   role?: SymbolRole
 }

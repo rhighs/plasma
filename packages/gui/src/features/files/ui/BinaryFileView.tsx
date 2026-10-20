@@ -122,7 +122,7 @@ export function BinaryFileView({ path, cwd, visible = true }: Props) {
         path={path}
         cwd={cwd}
         title={basename(path)}
-        detail={`${formatFileSize(state.size)} · not a readable image`}
+        detail={`${formatFileSize(state.size)}, not a readable image`}
         icon={
           <div className="mx-auto mb-3 flex justify-center">
             <FileTypeIcon name={basename(path)} isDir={false} size={28} />

@@ -6,11 +6,11 @@ import { runID } from "./shared.js"
 // One log file is shared by every supercode process on the machine and only ever appended to, so it
 // is bounded by compacting in place instead of rotating: once it passes LOG_MAX_BYTES the head is
 // dropped so roughly LOG_KEEP_BYTES remain, rounded forward to the next line boundary.
-export const LOG_MAX_BYTES = 50 * 1024 * 1024
-export const LOG_KEEP_BYTES = 25 * 1024 * 1024
-export const LOG_TRIM_INTERVAL = "1 hour"
+const LOG_MAX_BYTES = 50 * 1024 * 1024
+const LOG_KEEP_BYTES = 25 * 1024 * 1024
+const LOG_TRIM_INTERVAL = "1 hour"
 // A trim of a 1 GB log takes well under a second, so a lock older than this belongs to a dead process.
-export const LOG_TRIM_LOCK_STALE_MS = 5 * 60 * 1000
+const LOG_TRIM_LOCK_STALE_MS = 5 * 60 * 1000
 const LOG_TRIM_CHUNK = 64 * 1024
 
 function formatter(id: string = runID()) {

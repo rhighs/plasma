@@ -35,12 +35,6 @@ export const readFile = Effect.fn("Bom.readFile")(function* (fs: FSUtil.Interfac
   return decodeBytes(yield* fs.readFile(filepath))
 })
 
-export const syncFile = Effect.fn("Bom.syncFile")(function* (fs: FSUtil.Interface, filepath: string, bom: boolean) {
-  const synced = syncBytes(yield* fs.readFile(filepath), bom)
-  if (synced.bytes) yield* fs.writeWithDirs(filepath, synced.bytes)
-  return synced.text
-})
-
 function decode(content: Uint8Array) {
   return new TextDecoder("utf-8", { ignoreBOM: true }).decode(content)
 }

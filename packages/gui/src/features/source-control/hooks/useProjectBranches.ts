@@ -98,8 +98,7 @@ function stop(entry: Entry) {
   entry.unsubscribeGit = null
 }
 
-/** Branch list plus whether git has answered yet, for callers that must not
- *  confuse "still looking" with "not a repo". */
+/** Branch list plus whether git has answered, so "still looking" is not mistaken for "not a repo". */
 export function useProjectBranchesState(cwd: string, enabled: boolean): ProjectBranchesState {
   const active = enabled && Boolean(cwd) && cwd !== "~"
   const subscribe = useCallback(

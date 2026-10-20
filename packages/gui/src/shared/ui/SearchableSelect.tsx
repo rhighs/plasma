@@ -6,45 +6,63 @@ import {
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactElement,
 } from "react"
 import { Check, ChevronDown, Search } from "./icons"
 import { LAYER } from "../lib/layers"
 import type { PopoverAlign } from "../lib/popover"
 import { Popover } from "./Popover"
 
-export type SearchableSelectOption = {
+type SearchableSelectOption = {
   value: string
   label: string
   keywords?: string
 }
 
+type SearchableSelectBase = {
+  label: string
+  options: readonly SearchableSelectOption[]
+  placeholder?: string
+  searchPlaceholder?: string
+  emptyLabel?: string
+  disabled?: boolean
+  required?: boolean
+  layer?: number
+  variant?: "field" | "transparent" | "row" | "panel" | "pill"
+  searchable?: boolean
+  align?: PopoverAlign
+}
+
+type SingleSearchableSelect = SearchableSelectBase & {
+  value: string
+  onChange: (value: string) => void
+  multiple?: false
+}
+
+type MultipleSearchableSelect = SearchableSelectBase & {
+  value: readonly string[]
+  onChange: (value: string[]) => void
+  multiple: true
+}
+
+export function SearchableSelect(props: SingleSearchableSelect): ReactElement
+export function SearchableSelect(props: MultipleSearchableSelect): ReactElement
 export function SearchableSelect({
   label,
   value,
   options,
   onChange,
+  multiple = false,
   placeholder = "Choose an option…",
   searchPlaceholder = "Search options…",
   emptyLabel = "No matching options",
   disabled = false,
+  required = false,
   layer,
   variant = "field",
   searchable = true,
   align = "start",
-}: {
-  label: string
-  value: string
-  options: readonly SearchableSelectOption[]
-  onChange: (value: string) => void
-  placeholder?: string
-  searchPlaceholder?: string
-  emptyLabel?: string
-  disabled?: boolean
-  layer?: number
-  variant?: "field" | "transparent" | "row" | "panel" | "pill"
-  searchable?: boolean
-  align?: PopoverAlign
-}) {
+}: SingleSearchableSelect | MultipleSearchableSelect) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
   const [active, setActive] = useState(0)
@@ -54,8 +72,12 @@ export function SearchableSelect({
   const search = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const activeOption = useRef<HTMLButtonElement>(null)
+  const typeahead = useRef("")
+  const typeaheadTimeout = useRef<number | undefined>(undefined)
   const listId = useId()
-  const selected = options.find((option) => option.value === value)
+  const change = onChange as (value: string | string[]) => void
+  const values = Array.isArray(value) ? value : [value]
+  const selected = options.filter((option) => values.includes(option.value))
   const normalizedQuery = query.trim().toLocaleLowerCase()
   const filtered = useMemo(
     () =>
@@ -69,9 +91,16 @@ export function SearchableSelect({
   const activeId = filtered[active] != null ? `${listId}-option-${active}` : undefined
   const popoverLayer = layer ?? (root.current?.closest('[role="dialog"]') ? LAYER.dialogPopover : LAYER.popover)
 
+  const resetTypeahead = () => {
+    typeahead.current = ""
+    window.clearTimeout(typeaheadTimeout.current)
+    typeaheadTimeout.current = undefined
+  }
+
   const close = (restoreFocus = false) => {
     setOpen(false)
     setQuery("")
+    resetTypeahead()
     if (restoreFocus) trigger.current?.focus({ preventScroll: true })
   }
 
@@ -86,7 +115,7 @@ export function SearchableSelect({
     setActive(
       Math.max(
         0,
-        options.findIndex((option) => option.value === value),
+        options.findIndex((option) => option.value === values[0]),
       ),
     )
     setOpen(true)
@@ -123,11 +152,20 @@ export function SearchableSelect({
     if (!disabled) return
     setOpen(false)
     setQuery("")
+    typeahead.current = ""
+    window.clearTimeout(typeaheadTimeout.current)
+    typeaheadTimeout.current = undefined
   }, [disabled])
 
-  const pick = (next: string) => {
-    onChange(next)
-    close(true)
+  useEffect(() => resetTypeahead, [])
+
+  const pick = (next: string, restoreFocus = true) => {
+    if (multiple) {
+      change(values.includes(next) ? values.filter((entry) => entry !== next) : [...values, next])
+      return
+    }
+    change(next)
+    close(restoreFocus)
   }
 
   const onSearchKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
@@ -145,22 +183,59 @@ export function SearchableSelect({
       }
       return
     }
-    if (event.key === "Home") {
+    if (!searchable && event.key === "Home") {
       event.preventDefault()
       setActive(0)
       return
     }
-    if (event.key === "End") {
+    if (!searchable && event.key === "End") {
       event.preventDefault()
       setActive(Math.max(0, filtered.length - 1))
       return
     }
-    if (event.key === "Enter") {
+    if ((event.key === " " && !searchable) || event.key === "Enter") {
       event.preventDefault()
       const option = filtered[active]
       if (!option) return
       pick(option.value)
+      return
     }
+    if (event.key === "Escape") {
+      event.preventDefault()
+      close(true)
+      return
+    }
+    if (event.key === "Tab") {
+      // Return focus before the browser calculates Tab's next target. This keeps
+      // the portaled menu out of the document's natural tab order.
+      close(true)
+      return
+    }
+    if (
+      searchable ||
+      event.nativeEvent.isComposing ||
+      event.key.length !== 1 ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey
+    )
+      return
+    const letter = event.key.toLocaleLowerCase()
+    typeahead.current = typeahead.current === letter ? letter : `${typeahead.current}${letter}`
+    window.clearTimeout(typeaheadTimeout.current)
+    typeaheadTimeout.current = window.setTimeout(() => {
+      typeahead.current = ""
+      typeaheadTimeout.current = undefined
+    }, 500)
+    const start = typeahead.current === letter ? active + 1 : 0
+    const index = filtered.findIndex(
+      (option, optionIndex) => optionIndex >= start && option.label.toLocaleLowerCase().startsWith(typeahead.current),
+    )
+    const wrapped =
+      index < 0 && typeahead.current === letter
+        ? filtered.findIndex((option) => option.label.toLocaleLowerCase().startsWith(letter))
+        : index
+    if (wrapped >= 0) setActive(wrapped)
   }
 
   const compact = variant === "pill" || variant === "row"
@@ -173,13 +248,32 @@ export function SearchableSelect({
         variant === "pill" || variant === "row" ? "relative inline-flex max-w-56 shrink-0" : "relative min-w-0"
       }
     >
+      {required ? (
+        <input
+          aria-hidden="true"
+          tabIndex={-1}
+          value={values.join(",")}
+          required
+          disabled={disabled}
+          onChange={() => {}}
+          onInvalid={(event) => {
+            event.preventDefault()
+            openMenu()
+            trigger.current?.focus({ preventScroll: true })
+          }}
+          className="sr-only"
+        />
+      ) : null}
       <button
         ref={trigger}
         type="button"
+        role="combobox"
         disabled={disabled}
-        aria-label={`${label}: ${selected?.label ?? placeholder}`}
+        aria-required={required || undefined}
+        aria-label={`${label}: ${selected.map((option) => option.label).join(", ") || placeholder}`}
         aria-expanded={open}
         aria-haspopup="dialog"
+        aria-controls={`${listId}-dialog`}
         onClick={() => (open ? close() : openMenu())}
         onKeyDown={(event) => {
           if (open || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return
@@ -199,9 +293,9 @@ export function SearchableSelect({
         }
       >
         <span
-          className={`min-w-0 truncate ${variant === "panel" ? "flex-1 text-right" : variant === "pill" || variant === "row" ? "" : "flex-1"} ${selected ? "text-content" : "text-content/40"}`}
+          className={`min-w-0 truncate ${variant === "panel" ? "flex-1 text-right" : variant === "pill" || variant === "row" ? "" : "flex-1"} ${selected.length ? "text-content" : "text-content/40"}`}
         >
-          {selected?.label ?? placeholder}
+          {selected.length ? selected.map((option) => option.label).join(", ") : placeholder}
         </span>
         <ChevronDown
           className={`shrink-0 text-content/45 transition-transform duration-150 ease-out ${variant === "pill" || variant === "row" ? "size-3" : "size-3.5"} ${open ? "rotate-180" : ""}`}
@@ -210,6 +304,7 @@ export function SearchableSelect({
       </button>
       {open ? (
         <Popover
+          id={`${listId}-dialog`}
           anchor={root}
           side="bottom"
           align={align}
@@ -225,9 +320,8 @@ export function SearchableSelect({
           className="flex flex-col overflow-hidden"
         >
           {searchable ? (
-            <label className="flex h-8 shrink-0 items-center gap-2 border-b border-stroke px-2.5 text-content/45 focus-within:text-content/70">
+            <div className="flex h-8 shrink-0 items-center gap-2 border-b border-stroke px-2.5 text-content/45 focus-within:text-content/70">
               <Search className="size-3.5 shrink-0" strokeWidth={1.75} />
-              <span className="sr-only">{searchPlaceholder}</span>
               <input
                 ref={search}
                 role="combobox"
@@ -247,13 +341,14 @@ export function SearchableSelect({
                 onKeyDown={onSearchKeyDown}
                 className="min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/35"
               />
-            </label>
+            </div>
           ) : null}
           <div
             ref={list}
             id={listId}
             role="listbox"
             aria-label={label}
+            aria-multiselectable={multiple || undefined}
             aria-activedescendant={searchable ? undefined : activeId}
             tabIndex={searchable ? undefined : 0}
             onKeyDown={searchable ? undefined : onSearchKeyDown}
@@ -262,7 +357,7 @@ export function SearchableSelect({
             {filtered.length > 0 ? (
               filtered.map((option, index) => {
                 const highlighted = index === active
-                const isSelected = option.value === value
+                const isSelected = values.includes(option.value)
                 return (
                   <button
                     key={option.value}
@@ -274,7 +369,7 @@ export function SearchableSelect({
                     aria-selected={isSelected}
                     onMouseDown={(event) => event.preventDefault()}
                     onMouseEnter={() => setActive(index)}
-                    onClick={() => pick(option.value)}
+                    onClick={() => pick(option.value, !multiple)}
                     className={`flex w-full items-center gap-2 rounded-md px-2 text-left leading-none ${
                       compact ? "h-7 text-[12px]" : "h-8 text-[13px]"
                     } ${

@@ -106,6 +106,47 @@ export const Definition = Schema.Struct({
 }).annotate({ identifier: "Workflow.Definition" })
 export interface Definition extends Schema.Schema.Type<typeof Definition> {}
 
+export const DesignRole = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  agent: optional(Schema.String),
+  description: optional(Schema.String),
+}).annotate({ identifier: "Workflow.DesignRole" })
+export interface DesignRole extends Schema.Schema.Type<typeof DesignRole> {}
+
+export const DesignRepair = Schema.Struct({
+  task: Schema.String,
+  max: Schema.Finite,
+}).annotate({ identifier: "Workflow.DesignRepair" })
+export interface DesignRepair extends Schema.Schema.Type<typeof DesignRepair> {}
+
+export const DesignGate = Schema.Struct({
+  kind: Schema.Literals(["review", "test", "approval"]),
+  commands: optional(Schema.Array(Schema.String)),
+  repair: optional(DesignRepair),
+}).annotate({ identifier: "Workflow.DesignGate" })
+export interface DesignGate extends Schema.Schema.Type<typeof DesignGate> {}
+
+export const DesignTask = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  prompt: Schema.String,
+  role: Schema.String,
+  dependsOn: Schema.Array(Schema.String),
+  gate: optional(DesignGate),
+}).annotate({ identifier: "Workflow.DesignTask" })
+export interface DesignTask extends Schema.Schema.Type<typeof DesignTask> {}
+
+export const Design = Schema.Struct({
+  name: Schema.String,
+  description: optional(Schema.String),
+  revision: Schema.Finite,
+  roles: Schema.Array(DesignRole),
+  tasks: Schema.Array(DesignTask),
+  source: optional(Source),
+}).annotate({ identifier: "Workflow.Design" })
+export interface Design extends Schema.Schema.Type<typeof Design> {}
+
 export const Detail = Schema.Struct({
   run: Run,
   steps: Schema.Array(Step),

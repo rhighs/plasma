@@ -47,7 +47,7 @@ export type Setting = SearchEntry & {
   readonly env?: string
   readonly read: (ctx: Ctx) => unknown
   readonly write?: (ctx: Ctx, value: unknown) => Promise<unknown>
-  /** Runs instead of a value change for `kind: "action"` rows, which open a surface instead of storing a value. */
+  /** Runs instead of a value change for `kind: "action"` rows. */
   readonly run?: (ctx: Ctx) => void
   readonly screen?: Component<ScreenProps>
 }

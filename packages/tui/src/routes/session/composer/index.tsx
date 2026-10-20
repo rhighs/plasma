@@ -31,7 +31,6 @@ export function Composer(props: ComposerProps) {
   const activeTab = createMemo(() => tabList().find((t) => t.id === store.active))
   const footerHints = createMemo(() => activeTab()?.hints?.() ?? [])
 
-  // Set active tab when opened
   createEffect(() => {
     if (!props.open) return
     const tabs = tabList()

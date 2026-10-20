@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react"
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { Check, MessageSquare } from "../../../shared/ui/icons"
 import {
   CUSTOM_OPTION_ID,
@@ -9,6 +9,7 @@ import {
   type UserQuestionPrompt,
   type UserQuestionReply,
 } from "../model/userQuestion"
+import { loadQuestionDraft, saveQuestionDraft } from "../model/questionDraft"
 
 type Props = {
   prompt: UserQuestionPrompt
@@ -17,27 +18,39 @@ type Props = {
 }
 
 export function QuestionForm({ prompt, onReply, onInteraction }: Props) {
-  const [step, setStep] = useState(0)
-  const [answers, setAnswers] = useState<Record<string, string[]>>({})
-  const [custom, setCustom] = useState<Record<string, string>>({})
+  const [step, setStep] = useState(() => loadQuestionDraft(prompt.draftKey)?.step ?? 0)
+  const [answers, setAnswers] = useState<Record<string, string[]>>(
+    () => loadQuestionDraft(prompt.draftKey)?.answers ?? {},
+  )
+  const [custom, setCustom] = useState<Record<string, string>>(() => loadQuestionDraft(prompt.draftKey)?.custom ?? {})
   const [now, setNow] = useState(Date.now)
+  const [sent, setSent] = useState(false)
 
   useEffect(() => {
-    if (prompt.autoResolveAt == null) return
+    if (prompt.autoResolveAt == null && prompt.expiresAt == null) return
     setNow(Date.now())
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
-  }, [prompt.requestId, prompt.autoResolveAt])
+  }, [prompt.requestId, prompt.autoResolveAt, prompt.expiresAt])
 
   const interact = () => {
     if (prompt.autoResolveAt != null) onInteraction?.(prompt.requestId)
   }
 
+  const loaded = useRef(prompt.requestId)
   useEffect(() => {
-    setStep(0)
-    setAnswers({})
-    setCustom({})
-  }, [prompt.requestId])
+    if (loaded.current === prompt.requestId) return
+    loaded.current = prompt.requestId
+    const draft = loadQuestionDraft(prompt.draftKey)
+    setStep(draft?.step ?? 0)
+    setAnswers(draft?.answers ?? {})
+    setCustom(draft?.custom ?? {})
+    setSent(false)
+  }, [prompt.requestId, prompt.draftKey])
+
+  useEffect(() => {
+    saveQuestionDraft(prompt.draftKey, { step, answers, custom })
+  }, [prompt.draftKey, step, answers, custom])
 
   const questions = prompt.questions
   const total = questions.length
@@ -50,6 +63,8 @@ export function QuestionForm({ prompt, onReply, onInteraction }: Props) {
   )
 
   const finish = (nextAnswers = answers, nextCustom = custom) => {
+    if (sent) return
+    setSent(true)
     onReply(prompt.requestId, buildQuestionReply(questions, nextAnswers, nextCustom))
   }
 
@@ -113,13 +128,18 @@ export function QuestionForm({ prompt, onReply, onInteraction }: Props) {
               {index + 1} of {total}
             </span>
           ) : null}
-          <button
-            type="button"
-            className="h-6 shrink-0 rounded-md px-1.5 text-[11px] text-content/55 hover:bg-content/10 hover:text-content"
-            onClick={skipCurrent}
-          >
-            Skip
-          </button>
+          {question.required ? (
+            <span className="shrink-0 text-[11px] text-content/40">Required</span>
+          ) : (
+            <button
+              type="button"
+              disabled={sent}
+              className="h-6 shrink-0 rounded-md px-1.5 text-[11px] text-content/55 hover:bg-content/10 hover:text-content disabled:opacity-40"
+              onClick={skipCurrent}
+            >
+              Skip
+            </button>
+          )}
         </div>
         <div className="mt-2">
           <QuestionFields
@@ -153,6 +173,11 @@ export function QuestionForm({ prompt, onReply, onInteraction }: Props) {
           />
         </div>
         <div className="mt-2.5 flex items-center justify-end gap-2">
+          {prompt.expiresAt != null ? (
+            <span className="mr-auto text-[11px] text-content/40" data-question-expiry>
+              {prompt.expiresAt <= now ? "Expired" : `Expires in ${Math.ceil((prompt.expiresAt - now) / 1000)}s`}
+            </span>
+          ) : null}
           {prompt.autoResolveAt != null ? (
             <span className="mr-auto text-[11px] text-content/40" title="Interact to keep this question open.">
               {prompt.autoResolveAt - now > 60_000
@@ -171,10 +196,11 @@ export function QuestionForm({ prompt, onReply, onInteraction }: Props) {
           ) : null}
           <button
             type="submit"
-            disabled={!ready}
+            disabled={!ready || sent || (prompt.expiresAt != null && prompt.expiresAt <= now)}
+            aria-busy={sent}
             className="h-6 rounded-md bg-content px-2.5 text-[11px] font-medium text-background-base hover:bg-content/80 disabled:opacity-40"
           >
-            Continue
+            {sent ? "Sending…" : "Continue"}
           </button>
         </div>
       </form>
@@ -209,7 +235,7 @@ function QuestionFields({
     optionButtons.current[index]?.focus()
   }
 
-  const onOptionKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => {
+  const onOptionKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     if (event.altKey || event.ctrlKey || event.metaKey) return
 
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {

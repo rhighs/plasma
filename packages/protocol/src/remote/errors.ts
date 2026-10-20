@@ -21,10 +21,7 @@ export class ChallengeInvalidError extends Schema.TaggedError<ChallengeInvalidEr
   { httpApiStatus: 401 },
 ) {}
 
-/**
- * Raised when a caller exceeds a bounded attempt budget. The bucket that
- * tripped is named so the client can say which action was throttled.
- */
+/** Raised when a caller exceeds a bounded attempt budget; names the bucket that tripped. */
 export class RateLimitedError extends Schema.TaggedError<RateLimitedError>()(
   "RateLimitedError",
   { message: Schema.String, bucket: Schema.String, retry_after_seconds: Schema.Int },

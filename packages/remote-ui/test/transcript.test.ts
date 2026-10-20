@@ -248,7 +248,7 @@ describe("every state stays itself", () => {
     expect(new Set(titled.map((note) => note?.title)).size).toBe(notes.length)
     expect(new Set(titled.map((note) => note?.body)).size).toBe(notes.length)
     // An offline machine is not a failure, and the copy says so.
-    expect(sessionViewNote("offline")?.body).toMatch(/not.*failed|Nothing here says/)
+    expect(sessionViewNote("offline")?.body).toMatch(/not a failure/)
     // A run in progress, an empty session and a settled one explain themselves.
     expect(sessionViewNote("running")).toBeUndefined()
     expect(sessionViewNote("empty")).toBeUndefined()

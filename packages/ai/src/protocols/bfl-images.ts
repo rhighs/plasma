@@ -12,10 +12,6 @@ import { MediaInput } from "./utils/media-input.js"
 const route = MediaProtocol.identity({ id: "bfl-images", name: "Black Forest Labs", provider: "black-forest-labs" })
 export const DEFAULT_BASE_URL = "https://api.bfl.ai"
 
-// ---------------------------------------------------------------------------
-// 1. Public model input
-// ---------------------------------------------------------------------------
-
 export type BlackForestLabsImageOptions = {
   readonly safety_tolerance?: number
   readonly prompt_upsampling?: boolean
@@ -26,10 +22,6 @@ export type BlackForestLabsImageOptions = {
 } & Record<string, unknown>
 
 export type Request = ImageRequestFor<BlackForestLabsImageOptions>
-
-// ---------------------------------------------------------------------------
-// 2. Token and response schemas
-// ---------------------------------------------------------------------------
 
 /**
  * Regional clusters answer on different hosts, so the returned `polling_url` is followed verbatim. BFL reports the
@@ -73,10 +65,6 @@ const STATUS = {
 } as const satisfies Record<string, Status>
 
 const isModerated = (status: string) => status === "Content Moderated" || status === "Request Moderated"
-
-// ---------------------------------------------------------------------------
-// 5. Request body construction
-// ---------------------------------------------------------------------------
 
 interface Capabilities {
   readonly sizing: "dimensions" | "aspectRatio" | "none"
@@ -148,10 +136,6 @@ const fromRequest = Effect.fn("BlackForestLabsImages.fromRequest")(function* (re
   )
 })
 
-// ---------------------------------------------------------------------------
-// 6. Response decoding
-// ---------------------------------------------------------------------------
-
 const decodeStart = route.decodeStarted(StartResponse, (value) => ({
   token: {
     id: value.id,
@@ -196,10 +180,6 @@ const decodeResult = Effect.fn("BlackForestLabsImages.decodeResult")(function* (
     },
   })
 })
-
-// ---------------------------------------------------------------------------
-// 7. Protocol and route
-// ---------------------------------------------------------------------------
 
 export const protocol = MediaProtocol.queued<Request, ImageResponse, Token>(route, {
   token: Token,

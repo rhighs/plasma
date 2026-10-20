@@ -8,7 +8,6 @@ export function serverHarnessPresentationRequestID(interactionID: string): numbe
   return (hash >>> 0) % 2_147_483_647 || 1
 }
 
-/** Turn a provider-neutral server question into the GUI's text-answer form. */
 export function serverHarnessQuestionPrompt(input: {
   requestId: number
   interactionID: string

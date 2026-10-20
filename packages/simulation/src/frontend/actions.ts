@@ -65,14 +65,7 @@ function hit(renderer: CliRenderer, renderable: Renderable) {
   return all(renderable).some((item) => item.num === target)
 }
 
-/**
- * Builds the harness the simulation server drives.
- *
- * When the renderer is the headless simulation renderer, its TestRendererSetup
- * provides the supported testing APIs. For the visible terminal renderer the
- * harness falls back to `requestRender` + `idle` and reading the private
- * `currentRenderBuffer`.
- */
+// Headless renderers use TestRendererSetup; the visible terminal falls back to requestRender + idle.
 export function createHarness(renderer: CliRenderer): Harness {
   const setup = SimulationRenderer.setupFor(renderer)
   return {

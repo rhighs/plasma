@@ -15,13 +15,13 @@ import {
   type FloatingAssistantRequest,
 } from "../../features/assistants/model/floatingAssistant"
 
-type Host = Omit<FloatingAssistantHost, "create"> & {
-  /** Add an Assistant to the roster and return its id. */
-  create(): string
-}
-
 /** The floating webview never boots providers or persists the live transcript. */
-export function useFloatingAssistant(sessions: Session[], rosterKey: string, enabled: boolean, host: Host) {
+export function useFloatingAssistant(
+  sessions: Session[],
+  rosterKey: string,
+  enabled: boolean,
+  host: FloatingAssistantHost,
+) {
   const current = useRef({ sessions, enabled, host })
   current.current = { sessions, enabled, host }
   const active = useRef(new Set<string>())
@@ -72,7 +72,7 @@ export function useFloatingAssistant(sessions: Session[], rosterKey: string, ena
             if (disposed) break
             let error: string | null = null
             try {
-              const session = await deliverFloatingAssistantRequest(request, { ...current.current.host, create }, () =>
+              const session = await deliverFloatingAssistantRequest(request, current.current.host, () =>
                 disposed ? Promise.resolve(false) : invoke<boolean>("assistant_chat_accept", { id: request.id }),
               )
               if (session) {
@@ -96,13 +96,6 @@ export function useFloatingAssistant(sessions: Session[], rosterKey: string, ena
         return session ? [{ assistantId: assistant.id, busy: !!session.busy }] : []
       })
       return { assistants, hosted, mascots: floatingAssistantMenuMascots(assistants) }
-    }
-    // The native side only opens Assistants it has heard of. This runs inside a
-    // drain, so it must not wait on the sync queue, which waits on the drain.
-    const create = async (from: string) => {
-      const to = current.current.host.create()
-      await invoke("assistant_chat_sync", roster())
-      await invoke("assistant_chat_switch", { from, to })
     }
     const sync = () => {
       const args = roster()

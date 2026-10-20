@@ -1,9 +1,4 @@
-/**
- * Model-facing exact-edit leaf. Relative paths resolve within the active
- * Location. Absolute paths inside that Location are accepted, while explicit
- * absolute external paths retain mutation capability through a separate
- * external_directory approval before edit approval.
- */
+/** Exact-edit tool; paths outside the active Location need external_directory approval before edit approval. */
 export * as EditTool from "./edit.js"
 
 import type { Context } from "@supercode/plugin/effect/plugin"

@@ -41,7 +41,7 @@ export function cliErrorMessage(input: unknown): string | undefined {
 
   const directory = configData(input, "ConfigDirectoryTypoError")
   if (directory) {
-    return `Directory "${field(directory, "dir")}" in ${field(directory, "path")} is not valid. Rename the directory to "${field(directory, "suggestion")}" or remove it. This is a common typo.`
+    return `Directory "${field(directory, "dir")}" in ${field(directory, "path")} is not valid. Rename it to "${field(directory, "suggestion")}" or remove it.`
   }
 
   const frontmatter = configData(input, "ConfigFrontmatterError")

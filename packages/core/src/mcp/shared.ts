@@ -9,7 +9,7 @@ import type { Integration } from "../integration.js"
 import type { McpClient } from "./client.js"
 
 /** What one borrowing location contributes to a shared connection. */
-export interface Borrower {
+interface Borrower {
   /** Advertised to the server as one of its roots while the location borrows the connection. */
   readonly directory: string
   readonly elicitation: McpClient.ElicitationHandler
@@ -60,11 +60,7 @@ type Slot = {
   advertised?: string
 }
 
-/**
- * Process-global owner of MCP servers defined in global config. Every location that resolves such a
- * server to the same name and configuration borrows one connection, so a global stdio server runs
- * once per process instead of once per loaded directory. Project servers stay Location-owned.
- */
+// Process-global owner of global-config MCP servers: one connection per process, not per loaded directory.
 export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {

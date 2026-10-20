@@ -1,5 +1,5 @@
 import { lazySurface } from "../../../shared/ui/lazySurface"
-import type { PointerEvent as ReactPointerEvent } from "react"
+import type { PointerEvent } from "react"
 import { memo, useSyncExternalStore } from "react"
 import { MarkdownViewShell, useMarkdownMode } from "../../sessions/ui/MarkdownModeToggle"
 import { SurfaceTabs } from "../../workspace/ui/SurfaceTabs"
@@ -17,7 +17,7 @@ import {
 } from "../../workspace/model/layout"
 import { isImagePath, isVideoPath } from "../model/filePreview"
 import type { TerminalMetaPatch } from "../../terminal/model/terminalTab"
-import type { EditorNavigationTarget } from "../../search/model/search"
+import type { EditorNavigationTarget, OpenFileFn } from "../../search/model/search"
 import { editorPathsEqual } from "../../search/model/search"
 import { sessionWorkCwd, type PlanBuildTarget, type Session } from "../../sessions/model/session"
 import { Play } from "../../../shared/ui/icons"
@@ -68,11 +68,11 @@ type Props = {
   onDirtyChange: (fileId: string, dirty: boolean) => void
   onErrorCountChange: (fileId: string, count: number) => void
   onReorderFiles: (paneId: string, ids: string[]) => void
-  onOpenFile: (path: string) => void
+  onOpenFile: OpenFileFn
   onUpdatePlan: (sessionId: string, blockId: string, text: string) => void
   onBuildPlan: (sessionId: string, blockId: string, target?: PlanBuildTarget) => void
   editorNavigation?: EditorNavigationTarget | null
-  onPaneDragStart?: (event: ReactPointerEvent<HTMLElement>) => void
+  onPaneDragStart?: (event: PointerEvent<HTMLElement>) => void
   onTerminalMetaChange?: (fileId: string, patch: TerminalMetaPatch) => void
 }
 

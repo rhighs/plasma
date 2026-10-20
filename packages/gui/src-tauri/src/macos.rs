@@ -1,28 +1,14 @@
 //! macOS chrome: traffic lights and WindowServer background blur.
 //!
-//! The overlay titlebar is ~28pt. Our HTML tab bar is 40px (`h-10`), so the
-//! native `NSTitlebarContainerView` has to be stretched to match or the
-//! traffic-light strip looks shorter than the rest of the chrome.
+//! The overlay titlebar is ~28pt but the HTML tab bar is 40px, so the native
+//! `NSTitlebarContainerView` is pinned to 40px on install, resize, and focus.
+//! Tao's `trafficLightPosition` would reset it from `drawRect` and make the
+//! buttons jump during live resize, so that option stays unset.
 //!
-//! Tao's `trafficLightPosition` re-runs `setFrame` on the titlebar *every
-//! drawRect* using `window.frame().height`. That is why the buttons jumped
-//! during live resize. We never set that option. Buttons are Auto Layout
-//! pinned once. The container is `setFrame`'d to 40px on install,
-//! resize, and focus — not from `drawRect`.
-//!
-//! Sidebar glass uses a transparent NSWindow plus
-//! `CGSSetWindowBackgroundBlurRadius` (private WindowServer API). That
-//! blurs the desktop behind the window. The shared glass tint is painted by
-//! NSWindow so newly exposed areas are filled during resize, even before
-//! WebKit's next frame. CSS keeps opaque panes above that native tint.
-//! A nearly transparent AppKit visual-effect view behind the WKWebView keeps
-//! CSS backdrop filters stable during hover repaints and window capture.
-//!
-//! Decorated workspace windows keep tiny alpha (0.01) to avoid a chamfered
-//! shadow gap. Borderless chats use a masked NSVisualEffectView below Wry's
-//! unchanged content host, with a rounded tint view above the material.
-//! Rounded layers clip WebKit and paint the tint during live resize. They
-//! must not use the rectangular WindowServer background-blur surface.
+//! Sidebar glass uses a transparent NSWindow plus the private
+//! `CGSSetWindowBackgroundBlurRadius`. Decorated windows keep alpha 0.01 to
+//! avoid a chamfered shadow gap. Rounded borderless chats clip with a masked
+//! NSVisualEffectView and must not use the rectangular blur surface.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};

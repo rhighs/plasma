@@ -334,6 +334,27 @@ export const InstructionsUpdated = Event.durable({
 })
 export type InstructionsUpdated = typeof InstructionsUpdated.Type
 
+export const ContextReceipt = Schema.Struct({
+  provider: Schema.String,
+  items: Schema.Array(Schema.Struct({ id: Schema.String, revision: NonNegativeInt })),
+  estimated_tokens: NonNegativeInt,
+  omitted: NonNegativeInt,
+  disposition: Schema.Literals(["included", "empty", "skipped"]),
+  reason: Schema.String.pipe(optional),
+}).annotate({ identifier: "Session.Event.ContextReceipt" })
+export interface ContextReceipt extends Schema.Schema.Type<typeof ContextReceipt> {}
+
+export const ContextReceipted = Event.durable({
+  type: "session.context.receipted",
+  ...options,
+  schema: {
+    ...Base,
+    assistantMessageID: SessionMessage.ID,
+    providers: Schema.Array(ContextReceipt),
+  },
+})
+export type ContextReceipted = typeof ContextReceipted.Type
+
 export const Synthetic = Event.durable({
   type: "session.synthetic",
   ...options,
@@ -608,7 +629,7 @@ export namespace Tool {
   })
   export type Progress = typeof Progress.Type
 
-  /** Canonical terminal success: one non-empty model representation plus optional UI metadata. */
+  /** Terminal success: one non-empty model representation plus optional UI metadata. */
   export const Success = Event.durable({
     type: "session.tool.success",
     durable: {
@@ -626,7 +647,7 @@ export namespace Tool {
   export type Success = typeof Success.Type
 
   /**
-   * Canonical terminal failure: one error plus the final bounded snapshot of
+   * Terminal failure: one error plus the final bounded snapshot of
    * partial progress. The event is self-contained; projection never reaches
    * into ephemeral progress history.
    */
@@ -754,6 +775,7 @@ export const Definitions = Event.inventory(
   Execution.Failed,
   Execution.Interrupted,
   InstructionsUpdated,
+  ContextReceipted,
   Synthetic,
   Skill.Activated,
   Shell.Started,
@@ -794,7 +816,7 @@ export const DurableDefinitions = Event.inventory(
   UsageRecorded,
   MessageContentUpdated,
 )
-export const EphemeralDefinitions = Event.inventory(
+const EphemeralDefinitions = Event.inventory(
   ...Definitions.filter((definition) => definition.durability === "ephemeral"),
 )
 

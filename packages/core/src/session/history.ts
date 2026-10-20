@@ -13,11 +13,7 @@ type DatabaseService = Database.Interface["db"]
 
 const decode = Schema.decodeUnknownEffect(SessionMessage.Info)
 
-/**
- * Which completed compactions bound a history read. Local summaries always do. Native
- * windows do for model-neutral readers (`latest`), never for the original transcript
- * (`local`), and only when the target model can replay them (a provenance).
- */
+/** Which completed compactions bound a history read: local summaries always, native windows per reader. */
 export type Boundary = "latest" | "local" | SessionProviderContext.Provenance
 
 const replayable = (message: SessionMessage.Info, boundary: Boundary) =>

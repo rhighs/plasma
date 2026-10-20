@@ -121,7 +121,7 @@ export function MessageQueue({
           return (
             <div
               key={message.id}
-              className={`flex min-h-7 items-center gap-2 text-[12px] ${index > 0 ? "border-t border-stroke" : ""}`}
+              className={`flex min-h-7 items-center gap-2 text-[12px] ${editing ? "flex-wrap" : ""} ${index > 0 ? "border-t border-stroke" : ""}`}
             >
               <ListEnd className="size-3.5 shrink-0" />
               {editing ? (
@@ -129,6 +129,7 @@ export function MessageQueue({
                   <textarea
                     autoFocus
                     aria-label="Edit queued message"
+                    title="Enter to save, Esc to cancel"
                     value={editDraft}
                     rows={1}
                     onChange={(event) => setEditDraft(event.target.value)}
@@ -142,10 +143,10 @@ export function MessageQueue({
                         saveEdit(message)
                       }
                     }}
-                    className="min-h-6 min-w-0 flex-1 resize-none rounded-md border border-content/15 bg-content/5 px-1.5 py-0.5 text-[12px] text-content outline-none focus:border-content/30"
+                    className="min-h-6 min-w-48 flex-1 resize-none rounded-md border border-content/15 bg-content/5 px-1.5 py-0.5 text-[12px] text-content outline-none focus:border-content/30"
                   />
                   {editAttachments.length ? (
-                    <div className="flex min-w-0 flex-wrap gap-1 py-1">
+                    <div className="order-last flex min-w-0 basis-full flex-wrap gap-1 py-1">
                       {editAttachments.map((attachment) => (
                         <AttachmentChip
                           key={attachment.id}
@@ -184,7 +185,7 @@ export function MessageQueue({
                       {label}
                     </div>
                     {message.error ? (
-                      <p role="alert" className="text-red-400">
+                      <p role="alert" className="text-danger">
                         {message.error}
                       </p>
                     ) : null}

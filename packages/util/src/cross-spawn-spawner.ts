@@ -317,9 +317,7 @@ const makeCrossSpawnSpawner = Effect.gen(function* () {
     yield* Effect.forkScoped(
       Effect.gen(function* () {
         yield* Deferred.await(exited)
-        // Particularly on Windows, some shell calls will cause detached descendants. Inherited stdio can hang the call.
-        // Almost every ecosystem has tried to fix this; there's no single "good" answer here.
-        // Calls that trigger this are e.g. dotnet build with warmed MSBuild processes, agent-browser, etc.
+        // On Windows, shell calls (e.g. dotnet build, agent-browser) can leave detached descendants holding inherited stdio open.
         // One shared deadline covers stdout and stderr, then the output pump finishes its file.
         if ((yield* Effect.timeoutOption(Deferred.await(closed), "1 second"))._tag === "Some") return
         yield* Deferred.succeed(stopOutput, undefined)

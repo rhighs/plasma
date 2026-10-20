@@ -29,9 +29,6 @@ const ADAPTER = "open-responses"
 const NAME = "Open Responses"
 export const PATH = "/responses"
 
-// =============================================================================
-// Request Body Schema
-// =============================================================================
 export const OpenResponsesInputText = Schema.Struct({
   type: Schema.tag("input_text"),
   text: Schema.String,
@@ -438,9 +435,6 @@ interface ReasoningStreamItem {
   readonly deltaIndexes: ReadonlySet<number>
 }
 
-// =============================================================================
-// Request Lowering
-// =============================================================================
 export const lowerTool = Effect.fn("OpenResponses.lowerTool")(function* (protocolName: string, tool: ToolDefinition) {
   if (tool.native !== undefined)
     return yield* ProviderShared.invalidRequest(`${protocolName} does not support provider-native tool ${tool.name}`)
@@ -833,9 +827,6 @@ export const fromRequest = Effect.fn("OpenResponses.fromRequest")(function* (req
   return yield* decodeBody(yield* fromRequestWithAdapter(request, BASE_ADAPTER))
 })
 
-// =============================================================================
-// Stream Parsing
-// =============================================================================
 // Responses APIs report `input_tokens` (inclusive total) with a
 // cached-read and cache-write subsets, and `output_tokens` (inclusive total)
 // with a `reasoning_tokens` subset. Pass the totals through and derive the
@@ -943,7 +934,7 @@ const resolveItem = (
     `${ITEM_ID_PREFIX[item.type] ?? "item"}_${crypto.randomUUID().replaceAll("-", "")}`,
 })
 
-// Registered output slots are authoritative for `item_id` routing, and items
+// Registered output slots decide `item_id` routing, and items
 // are resolved here so everything downstream can rely on `item.id`.
 export const normalize = (state: Pick<ParserState, "outputItems">, input: Event): NormalizedEvent => ({
   ...input,
@@ -1458,13 +1449,6 @@ export const step = (state: ParserState, event: NormalizedEvent) => {
   return Effect.succeed<StepResult>([state, NO_EVENTS])
 }
 
-// =============================================================================
-// Protocol
-// =============================================================================
-/**
- * The provider-neutral Open Responses protocol. Provider-specific Responses
- * implementations compose this baseline with their own tools and event variants.
- */
 export const initial = (request: LLMRequest, adapter: ProviderAdapter = BASE_ADAPTER): ParserState => ({
   provider: request.model.provider,
   completedCompactions: new Set<string>(),

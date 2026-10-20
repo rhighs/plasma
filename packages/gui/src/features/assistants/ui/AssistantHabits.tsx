@@ -1,6 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react"
 import { Clock, Pause, Play, Trash2, Zap } from "../../../shared/ui/icons"
-import { mascotPath } from "../../projects/model/projectMascots"
 import type { AssistantState } from "../model/assistant"
 import { subscribeAssistantFiles } from "../model/assistantFiles"
 import {
@@ -15,7 +14,7 @@ import {
   type Habit,
 } from "../model/assistantHabits"
 import { RunningFor, useHabitRunning } from "./HabitPage"
-import { Empty, Section } from "./assistantPanelParts"
+import { Empty } from "./assistantPanelParts"
 
 /** Each Assistant's habits as last loaded, so switching back shows them at once. */
 const loadedHabits = new Map<string, Habit[]>()
@@ -84,7 +83,7 @@ export function habitActions(assistantId: string): HabitActions {
   }
 }
 
-export function HabitRow({ habit, actions, onOpen }: { habit: Habit; actions: HabitActions; onOpen: () => void }) {
+function HabitRow({ habit, actions, onOpen }: { habit: Habit; actions: HabitActions; onOpen: () => void }) {
   const runningSince = useHabitRunning(habit.id)
   const running = runningSince != null
   const starting = !running && habitStarting(habit)
@@ -249,95 +248,4 @@ function useTodayTick(): number {
     }
   }, [])
   return now
-}
-
-/**
- * Today's habits on the panel's front: what is still to come, then what has
- * already run. An Assistant without habits shows the empty clock instead.
- */
-export function TodayHabits({
-  habits,
-  actions,
-  onOpen,
-}: {
-  habits: Habit[] | undefined
-  actions: HabitActions
-  onOpen: (id: string) => void
-}) {
-  const now = useTodayTick()
-  if (!habits) return null
-  if (habits.length === 0) return <HabitsEmpty />
-  const today = habitsToday(habits, now)
-  if (today.length === 0) return <div className="border-t border-stroke" />
-  const upcoming = today.filter((item) => item.state !== "done")
-  const done = today.filter((item) => item.state === "done")
-  const cards = (items: typeof today) => (
-    <ul className="flex flex-col gap-px">
-      {items.map(({ habit }) => (
-        <HabitRow key={habit.id} habit={habit} actions={actions} onOpen={() => onOpen(habit.id)} />
-      ))}
-    </ul>
-  )
-  return (
-    <>
-      {upcoming.length ? <Section title="Upcoming">{cards(upcoming)}</Section> : null}
-      {done.length ? <Section title="Done">{cards(done)}</Section> : null}
-    </>
-  )
-}
-
-/**
- * A pixel alarm clock on the mascots' grid, the habits' counterpart to the
- * empty session list's terminal. The glow scatters around the bells and feet.
- */
-const CLOCK = [
-  "..##........##..",
-  ".###..####..###.",
-  ".#..##....##..#.",
-  "...#....#...#...",
-  "..#.....#....#..",
-  "..#.....#....#..",
-  "..#.....###..#..",
-  "..#..........#..",
-  "...#........#...",
-  "....##....##....",
-  "......####......",
-  "...##......##...",
-]
-
-const CLOCK_GLOW = [
-  "#..............#",
-  "................",
-  "#..............#",
-  "................",
-  "#..............#",
-  "................",
-  "...............#",
-  "#...............",
-  "................",
-  "................",
-  "..#..........#..",
-  "#..............#",
-]
-
-const CLOCK_PATH = mascotPath(CLOCK)
-const CLOCK_GLOW_PATH = mascotPath(CLOCK_GLOW)
-
-/** Empty state for an Assistant with no habits yet. */
-export function HabitsEmpty() {
-  return (
-    <div className="flex flex-col items-center justify-center gap-4 border-t border-stroke px-6 py-10 text-center">
-      <svg
-        aria-hidden
-        viewBox={`0 0 16 ${CLOCK.length}`}
-        shapeRendering="crispEdges"
-        className="w-20 text-content/25"
-        fill="currentColor"
-      >
-        <path d={CLOCK_GLOW_PATH} opacity={0.4} />
-        <path d={CLOCK_PATH} />
-      </svg>
-      <p className="text-[12px] text-content/45">No habits yet</p>
-    </div>
-  )
 }

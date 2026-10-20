@@ -24,13 +24,8 @@ export interface SessionGroups {
 }
 
 /**
- * The session list's grouping, computed from what the index actually carries.
- *
- * The control plane's index has `status` and `outcome` and nothing else — it is
- * a cache of the machine's snapshot, not a projection of live execution — so
- * "needs attention" is a failed outcome today. Pending approvals join this group
- * when the approvals feed lands; a session that is merely running is listed
- * under its own heading rather than described as needing a human.
+ * Groups sessions from the index, which carries only `status` and `outcome`. Needs attention is a
+ * failed outcome for now; pending approvals join it when the approvals feed lands.
  */
 export function groupSessions(entries: ReadonlyArray<SessionEntry>): SessionGroups {
   const byRecency = (a: SessionEntry, b: SessionEntry) => b.session.last_activity_at - a.session.last_activity_at

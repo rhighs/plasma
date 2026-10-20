@@ -51,14 +51,7 @@ function readAll(): Record<string, RemoteProject> {
   }
 }
 
-/** The remote path git operations should run in for the active session: the
- * checkout the tab itself points at — the attached host session's work path
- * or a worktree picked before the first message (`tabCwd`, a host path) —
- * then the session's own work path when it differs from the project root (a
- * linked worktree), not the terminal tab's cwd, which follows the shell a
- * session was launched from rather than the repo its changes live in. The
- * sidebar's Changes panel resolves the same order, so a diff opens in the
- * checkout whose files the panel lists. */
+/** Git cwd for the active session, matching the sidebar's Changes panel; not the terminal tab's cwd. */
 export function remoteSessionGitCwd(
   project: Pick<RemoteProject, "environmentId" | "cwd">,
   gitCwd: string | undefined,
@@ -94,8 +87,4 @@ export function rememberRemoteProject(environmentId: string, project: HostProjec
   }
   window.dispatchEvent(new Event(REMOTE_PROJECTS_CHANGED))
   return remote
-}
-
-export function remoteProjectsOn(environmentId: string): RemoteProject[] {
-  return Object.values(readAll()).filter((project) => project.environmentId === environmentId)
 }

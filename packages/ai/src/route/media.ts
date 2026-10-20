@@ -48,10 +48,6 @@ export const deployment = (
   http: HttpOptions.make(input.http),
 })
 
-// ---------------------------------------------------------------------------
-// Routes
-// ---------------------------------------------------------------------------
-
 /** One request, one response. */
 export interface InlineRoute<Request extends MediaRequest, Response> {
   readonly kind: "inline"
@@ -112,12 +108,7 @@ export interface StreamInput<Request extends MediaRequest, Event, Response, Fram
   readonly collect: (events: ReadonlyArray<Event>) => Effect.Effect<Response, AIError>
 }
 
-/**
- * Compose an inline media protocol with an endpoint and auth into a runnable route. The route owns the transport
- * plumbing every media protocol would otherwise duplicate: option merging, surrogate sanitizing, unsupported-field
- * rejection, URL and query rendering, auth headers, JSON, multipart, or binary encoding, and handing responses back
- * to the protocol.
- */
+/** Composes an inline media protocol with an endpoint and auth. The route owns the shared transport plumbing. */
 export const inline = <Request extends MediaRequest, Response>(
   input: InlineInput<Request, Response>,
 ): InlineRoute<Request, Response> => {
@@ -141,10 +132,8 @@ export const inline = <Request extends MediaRequest, Response>(
 const READ_RETRY_MAX_DELAY = Duration.seconds(30)
 
 /**
- * Status and result reads retry transient failures; `start` and `cancel` never do. Gaps grow exponentially from 1s,
- * jittered, up to 30s each, for at most 8 retries (about two minutes when every attempt fails), so a direct
- * `Generation.result()` stays bounded; `await` and `events` also cut retries off at `poll.timeout`. A provider
- * `retryAfterMs` raises the gap, still capped at 30s.
+ * Status and result reads retry transient failures, never `start` or `cancel`: up to 8 jittered exponential
+ * retries capped at 30s each. `await` and `events` also stop retrying at `poll.timeout`.
  */
 const READ_RETRY = Schedule.max([
   Schedule.min([Schedule.exponential("1 second"), Schedule.spaced(READ_RETRY_MAX_DELAY)]),
@@ -164,11 +153,7 @@ const READ_RETRY = Schedule.max([
   ),
 )
 
-/**
- * Compose a queued media protocol the same way, adding `start`/`resume` handles whose polls reuse the route's auth,
- * deployment headers, and (for `start`) the request's `http` overlay. The token is decoded once at the boundary and
- * closed over by the resulting `Generation.Route`.
- */
+/** Composes a queued media protocol. The token is decoded once at the boundary and closed over. */
 export const queued = <Request extends MediaRequest, Response, Token>(
   input: QueuedInput<Request, Response, Token>,
 ): QueuedRoute<Request, Response> => {
@@ -302,10 +287,6 @@ export const stream = <Request extends MediaRequest, Event, Response, Frame, Sta
   }
 }
 
-// ---------------------------------------------------------------------------
-// Transport plumbing shared by every kind
-// ---------------------------------------------------------------------------
-
 const makeTransport = <Request extends MediaRequest>(
   input: Composition<Request> & { readonly protocol: { readonly id: string; readonly provider: ProviderID } },
 ) => {
@@ -415,11 +396,7 @@ const encode = (body: MediaProtocol.Body | undefined, headers: Headers.Headers) 
   }
 }
 
-/**
- * Common fields are never silently dropped: a present field the protocol declared unsupported fails typed. `false`
- * counts as present because some booleans mean something when false (video `audio`); protocols reject opt-in
- * booleans such as speech `timestamps` with `=== true` in `body.from` instead of listing them.
- */
+/** A present common field the protocol declared unsupported fails typed; `false` counts as present. */
 const rejectUnsupported = <Request extends object>(
   route: string,
   provider: ProviderID,

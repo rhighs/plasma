@@ -190,14 +190,18 @@ it.each(["current", "older"])(
       expect(previousTurn.textContent).not.toContain("worked for")
     }
     const notification = legacyCompletionMessage("review", "worker", "The checkout is clean.")
-    session = acknowledgeAssistantMessage({ ...session, queuedMessages: [notification], queueStatus: "active" }, notification, {
-      mode: "new-turn",
-      cards: {
-        internal: true,
-        appRequestId: notification.id,
-        ...(version === "current" ? { assistantSessionCompletion: notification.assistantSessionCompletion } : {}),
+    session = acknowledgeAssistantMessage(
+      { ...session, queuedMessages: [notification], queueStatus: "active" },
+      notification,
+      {
+        mode: "new-turn",
+        cards: {
+          internal: true,
+          appRequestId: notification.id,
+          ...(version === "current" ? { assistantSessionCompletion: notification.assistantSessionCompletion } : {}),
+        },
       },
-    })
+    )
     render(session.blocks, session.busy)
     expectPreviousUnchanged()
     const completionTurn = container.querySelector(`[data-transcript-turn="${notification.id}"]`)!

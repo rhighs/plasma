@@ -3,10 +3,7 @@ import type { Channel } from "@supercode/schema/channel"
 import type { Session } from "@supercode/schema/session"
 import type { Effect } from "effect"
 
-/**
- * Channel failures surface as structural tagged values, so plugins can handle them
- * without importing Core. The tags mirror `Channel.NotFoundError`/`Channel.RejectedError`.
- */
+/** Structural tagged errors so plugins can handle failures without importing Core. */
 export type ChannelError =
   | { readonly _tag: "Channel.NotFoundError"; readonly channel: string }
   | { readonly _tag: "Channel.RejectedError"; readonly message: string }
@@ -29,7 +26,6 @@ export interface ChannelReadInput extends ChannelScope {
   readonly channelID: Channel.ID
   /** Posts after this seq. */
   readonly since?: number
-  /** The newest N posts. */
   readonly last?: number
   /** A post and every reply under it. */
   readonly thread?: Channel.PostID
@@ -51,10 +47,7 @@ export interface ChannelMembership {
   readonly notify: Channel.Notify
 }
 
-/**
- * Channels as a plugin sees them: the public HTTP surface plus the in-process reads
- * and membership writes that make room-style behavior possible.
- */
+/** Public HTTP channel surface plus in-process reads and membership writes. */
 export type ChannelDomain = Omit<ChannelApi<ChannelError>, "create" | "read" | "post"> & {
   /** Creates a channel in the caller's tree; `ruleRef` tags plugin-owned channels. */
   readonly create: (input: ChannelCreateInput) => Effect.Effect<Channel.Info, ChannelError>
@@ -94,7 +87,6 @@ export type ChannelDomain = Omit<ChannelApi<ChannelError>, "create" | "read" | "
   }) => Effect.Effect<ReadonlyArray<ChannelMembership>, ChannelError>
   /** Renders a post the way channel pushes do. */
   readonly envelope: (channel: Pick<Channel.Info, "name">, post: Channel.Post) => string
-  /** Lowercases and strips the leading `#`. */
   readonly normalize: (name: string) => string
   readonly validName: (name: string) => boolean
 }

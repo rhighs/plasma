@@ -3,6 +3,7 @@ import { Duration, Schema } from "effect"
 import { FastCheck } from "effect/testing"
 import { ConfigNormalize } from "@supercode/core/config/normalize"
 import { HarnessConfig } from "@supercode/core/harness/config"
+import { AbsolutePath } from "@supercode/core/schema"
 import { Document, Info } from "@supercode/schema/config"
 import { Harness } from "@supercode/schema/harness"
 
@@ -84,6 +85,7 @@ describe("ConfigNormalize", () => {
   test("resolves harness launch settings by document precedence without exposing or mutating them", () => {
     const global = new Document({
       type: "document",
+      path: AbsolutePath.make("/server/config/supercode.jsonc"),
       info: new Info({
         harness: {
           enabled: true,
@@ -97,34 +99,39 @@ describe("ConfigNormalize", () => {
     })
     const project = new Document({
       type: "document",
+      path: AbsolutePath.make("/project/supercode.json"),
       info: new Info({
         harness: {
           default: "claude",
-          providers: { codex: { profile: "/profiles/project" }, claude: { enabled: false } },
+          providers: {
+            codex: { executable: "/project/bin/codex", profile: "/profiles/project" },
+            claude: { enabled: false },
+          },
         },
       }),
     })
 
     const entries = [global, project]
-    const resolved = HarnessConfig.resolve(entries)
+    const resolved = HarnessConfig.resolve(entries, { serverConfigDirectory: "/server/config" })
     const launch = HarnessConfig.snapshot(resolved, "codex")
     const reloadedEntries = [global]
-    const reloaded = HarnessConfig.resolve(reloadedEntries)
+    const reloaded = HarnessConfig.resolve(reloadedEntries, { serverConfigDirectory: "/server/config" })
 
     expect(resolved).toEqual({
       enabled: true,
       default: "claude",
       providers: {
-        codex: { enabled: true, executable: "/opt/supercode/bin/codex", profile: "/profiles/project" },
+        codex: { enabled: true, executable: "/opt/supercode/bin/codex", profile: "/profiles/global" },
         claude: { enabled: false, executable: "/opt/supercode/bin/claude" },
       },
     })
+    expect(JSON.stringify(resolved)).not.toContain("/project/")
     expect(launch).toEqual({
       provider: "codex",
       enabled: true,
       configurationRevision: expect.stringMatching(/^hcfg_[a-f0-9]{32}$/),
       executable: "/opt/supercode/bin/codex",
-      environment: { CODEX_HOME: "/profiles/project" },
+      environment: { CODEX_HOME: "/profiles/global" },
     })
     if (!launch) throw new Error("expected eligible launch settings")
     expect(Object.isFrozen(launch)).toBe(true)
@@ -159,17 +166,21 @@ describe("ConfigNormalize", () => {
   })
 
   test("keeps malformed profile references server-local and unavailable instead of resolving them from a project", () => {
-    const resolved = HarnessConfig.resolve([
-      new Document({
-        type: "document",
-        info: new Info({
-          harness: {
-            enabled: true,
-            providers: { codex: { profile: "operator-work" }, claude: { profile: " ~/claude" } },
-          },
+    const resolved = HarnessConfig.resolve(
+      [
+        new Document({
+          type: "document",
+          path: AbsolutePath.make("/server/config/supercode.jsonc"),
+          info: new Info({
+            harness: {
+              enabled: true,
+              providers: { codex: { profile: "operator-work" }, claude: { profile: " ~/claude" } },
+            },
+          }),
         }),
-      }),
-    ])
+      ],
+      { serverConfigDirectory: "/server/config" },
+    )
 
     expect(HarnessConfig.snapshot(resolved, "codex")).toBeUndefined()
     expect(HarnessConfig.snapshot(resolved, "claude")).toBeUndefined()

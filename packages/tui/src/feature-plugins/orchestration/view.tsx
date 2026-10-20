@@ -8,17 +8,19 @@ import { AgentTreeView } from "../../component/progress/agent-tree-view"
 import { clock, GLYPH, SEP } from "../../component/progress/format"
 import { live } from "../../component/progress/pipeline"
 import { pulseAt, useNow } from "../../component/progress/pulse"
-import { activity, outputTokens as tokens } from "../../component/progress/verb"
+import { activity, outputTokens } from "../../component/progress/verb"
 import { currentRun, orchestration } from "../../context/orchestration"
 import { errorMessage } from "../../util/error"
 import { rememberedInput, saveWorkflow, startWorkflow } from "./actions"
 import { openWorkflowLauncher } from "./dialog-workflow"
 import { lines } from "./evidence"
 import {
+  agentCounts,
   elapsed,
   focusIndex,
   panelCounts,
   panelRows,
+  phaseWord,
   quiet,
   rowMeta,
   STATE_GLYPH,
@@ -97,7 +99,7 @@ export function Progress(props: {
         const messages = props.context.data.session.message.list(id)
         return {
           activity: activity(messages, (value) => props.context.ui.format.path(value)),
-          tokens: tokens(messages),
+          tokens: outputTokens(messages),
         }
       },
       { nested: true },
@@ -339,6 +341,7 @@ export function WorkflowPage(props: {
     return item ? panelRows(orchestration.steps[item.id] ?? [], tasks(), new Set()) : []
   })
   const counts = createMemo(() => panelCounts(rows()))
+  const agents = createMemo(() => agentCounts(rows()))
   const [cursor, setCursor] = createSignal(-1)
   const at = () => (cursor() < 0 ? focusIndex(rows()) : Math.max(0, Math.min(rows().length - 1, cursor())))
   const current = (): PanelRow | undefined => rows()[at()]
@@ -420,7 +423,8 @@ export function WorkflowPage(props: {
       item.workflow,
       item.status,
       `${total.done}/${total.total} steps`,
-      total.running > 0 ? `${total.running} running` : "",
+      agents().total > 0 ? `${agents().done}/${agents().total} agents` : "",
+      agents().running > 0 ? `${agents().running} running` : "",
       total.failed > 0 ? `${total.failed} failed` : "",
       phaseOf(rows(), item.currentStep),
       clock(end - item.time.created),
@@ -462,7 +466,7 @@ export function WorkflowPage(props: {
         }
       >
         {(item) => (
-          <box flexDirection="column" flexGrow={1} minHeight={0} gap={1}>
+          <box flexDirection="column" flexGrow={1} minHeight={0} gap={1} justifyContent="flex-start">
             <box flexDirection="column" flexShrink={0}>
               <text wrapMode="none" truncate fg={theme().text.base}>
                 <span style={{ fg: activeRun() ? theme().text.activity : theme().text.muted }}>
@@ -496,7 +500,7 @@ export function WorkflowPage(props: {
                 )}
               </Show>
             </box>
-            <box flexGrow={1} minHeight={0} flexDirection="column">
+            <box flexShrink={1} minHeight={0} flexDirection="column">
               <Show
                 when={rows().length > 0}
                 fallback={
@@ -538,8 +542,8 @@ export function WorkflowPage(props: {
                         minWidth={0}
                         fg={row.error ? theme().text.feedback.error.base : theme().text.muted}
                       >
-                        {row.kind === "phase" && row.group
-                          ? `${row.groupDone ?? 0}/${row.groupTotal ?? 0}`
+                        {row.kind === "phase"
+                          ? `${row.groupDone ?? 0}/${row.groupTotal ?? 0}${SEP}${phaseWord(rows(), index())}`
                           : rowMeta(row, now())}
                       </text>
                     </box>
@@ -547,9 +551,13 @@ export function WorkflowPage(props: {
                 </For>
               </Show>
             </box>
-            <box flexDirection="column" flexShrink={0}>
-              <Show when={current()}>{(row) => <StepDetail context={context} row={row()} now={now()} />}</Show>
-            </box>
+            <Show when={current()}>
+              {(row) => (
+                <box flexDirection="column" flexShrink={0}>
+                  <StepDetail context={context} row={row()} now={now()} />
+                </box>
+              )}
+            </Show>
             <text flexShrink={0} wrapMode="none" truncate fg={theme().text.muted}>
               {hints()}
             </text>

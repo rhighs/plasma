@@ -10,10 +10,6 @@ const route = MediaProtocol.identity({ id: "deepgram-speech", name: "Deepgram", 
 export const DEFAULT_BASE_URL = "https://api.deepgram.com"
 export const PATH = "/v1/speak"
 
-// ---------------------------------------------------------------------------
-// 1. Public model input
-// ---------------------------------------------------------------------------
-
 export type DeepgramEncoding = OpenString<"linear16" | "mulaw" | "alaw" | "mp3" | "opus" | "flac" | "aac">
 
 export type DeepgramSpeechOptions = {
@@ -27,15 +23,7 @@ export type DeepgramSpeechOptions = {
 
 export type Request = SpeechRequestFor<DeepgramSpeechOptions>
 
-// ---------------------------------------------------------------------------
-// 4. Parser state
-// ---------------------------------------------------------------------------
-
 type State = SpeechStream.Audio
-
-// ---------------------------------------------------------------------------
-// 5. Request body construction
-// ---------------------------------------------------------------------------
 
 const FORMATS: Readonly<Record<string, { readonly encoding: string; readonly container?: string }>> = {
   mp3: { encoding: "mp3" },
@@ -85,10 +73,6 @@ const fromRequest = Effect.fn("DeepgramSpeech.fromRequest")(function* (request: 
   )
 })
 
-// ---------------------------------------------------------------------------
-// 6. Stream parsing
-// ---------------------------------------------------------------------------
-
 /** Deepgram wraps raw encodings in WAV unless `container` is `none`, and defaults their sample rate per encoding. */
 const HEADERLESS_ENCODINGS: Readonly<
   Record<string, { readonly encoding: SpeechStream.PcmEncoding; readonly sampleRate: number }>
@@ -122,10 +106,6 @@ const finish = (state: State, context: MediaProtocol.ResponseContext<Request>) =
         : { deepgram: { requestId: requestID, modelName } },
   })
 }
-
-// ---------------------------------------------------------------------------
-// 7. Protocol and route
-// ---------------------------------------------------------------------------
 
 export const protocol = MediaProtocol.stream<Request, SpeechEvent, Uint8Array, State>(route, {
   unsupported: ["voice", "language", "instructions"],

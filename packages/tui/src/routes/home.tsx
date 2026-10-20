@@ -28,14 +28,12 @@ export function Home() {
   const location = useLocation()
   const dimensions = useTerminalDimensions()
   const dialog = useDialog()
-  // Global MCP elicitations can arrive without a session route, so keep them reachable from Home.
+  // Global MCP elicitations can arrive without a session route.
   const currentLocation = () => route.location ?? data.location.default()
   const forms = createMemo(() => data.session.form.list("global", currentLocation()) ?? [])
   let sent = false
 
-  // Track only the route location and (when absent) the default location; location.set
-  // reads other signals internally and tracking them would re-assert the route location
-  // after the user overrides it with /cd.
+  // Tracks only the route and default location; location.set reads other signals, which would re-assert the route after /cd.
   createEffect(() => {
     const target = currentLocation()
     untrack(() => location.set(target))

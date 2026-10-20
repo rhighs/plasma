@@ -4,8 +4,8 @@ import { LLMClient, LLMEvent, Message, SystemPart } from "@supercode/ai"
 import type { Agent } from "@supercode/schema/agent"
 import { Context, Effect, Layer, Stream } from "effect"
 import { makeLocationNode } from "@supercode/util/effect/app-node"
+import { AgentSettings } from "../agent-settings.js"
 import { Bus } from "../bus.js"
-import { Config } from "../config.js"
 import { llmClient } from "../effect/app-node-platform.js"
 import { SessionContext } from "./context.js"
 import { SessionEvent } from "./event.js"
@@ -36,7 +36,7 @@ export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const bus = yield* Bus.Service
-    const config = yield* Config.Service
+    const settings = yield* AgentSettings.Service
     const llm = yield* LLMClient.Service
     const context = yield* SessionContext.Service
     const store = yield* SessionStore.Service
@@ -90,7 +90,7 @@ export const layer = Layer.effect(
     })
 
     const generate = Effect.fn("SessionSuggestion.generate")(function* (sessionID: SessionSchema.ID) {
-      if (Config.latest(yield* config.entries(), "prompt_suggestion") === false) return
+      if ((yield* settings.value(sessionID, "prompt_suggestion")) === false) return
       const session = yield* store.get(sessionID)
       // Subagent sessions are not user-facing; only top-level conversations get suggestions.
       if (!session || session.parentID) return
@@ -141,5 +141,5 @@ function parse(value: string) {
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [Bus.node, Config.node, llmClient, SessionContext.node, SessionStore.node],
+  deps: [AgentSettings.node, Bus.node, llmClient, SessionContext.node, SessionStore.node],
 })

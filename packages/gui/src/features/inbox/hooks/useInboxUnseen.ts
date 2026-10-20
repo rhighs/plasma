@@ -42,6 +42,7 @@ import { consumeInboxSelfActivity, subscribeInboxSelfActivity } from "../model/i
 const POLL_MS = 2 * 60_000
 const HIDDEN_POLL_MS = 5 * 60_000
 const POLL_TICK_MS = 30_000
+const MAX_POLL_MS = 30 * 60_000
 
 type ProjectSeenEntry = InboxSeenEntry & NotificationSubject
 
@@ -88,6 +89,7 @@ export function useInboxActivity(
   const sessionsRef = useRef(sessions)
   const onAppearedRef = useRef(options?.onAppeared)
   const lastPulledAt = useRef<number | null>(null)
+  const failures = useRef(0)
 
   const applyUnseen = useCallback(() => {
     const preferences = loadNotificationPreferences()
@@ -150,6 +152,9 @@ export function useInboxActivity(
       try {
         const listed = await listInboxItems(projects, query, { force })
         if (cancelled) return
+        const throttled =
+          listed.errors.github && listed.items.length > 0 && listed.items.every((item) => item.provider === "github")
+        failures.current = throttled ? failures.current + 1 : 0
         const visible = applyInboxFilters(listed.items, filters, "")
         rememberNotificationProjects(listed.items.map(inboxNotificationProject))
         const observed = notifications.current.observe(
@@ -223,6 +228,7 @@ export function useInboxActivity(
           setWorkItems((current) => mergeSnapshots(current, snapshots))
         }
       } catch {
+        failures.current += 1
         // Leave the last known badges; a later poll can try again.
       } finally {
         pulling = false
@@ -239,7 +245,7 @@ export function useInboxActivity(
     // events share the cadence so frequent focus changes cannot flood GitHub.
     const poll = () => {
       if (pulling) return
-      const interval = document.hidden ? HIDDEN_POLL_MS : POLL_MS
+      const interval = Math.min((document.hidden ? HIDDEN_POLL_MS : POLL_MS) * 2 ** failures.current, MAX_POLL_MS)
       if (lastPulledAt.current != null && Date.now() - lastPulledAt.current < interval) return
       void pull(true)
     }
@@ -281,9 +287,4 @@ export function useInboxActivity(
     linkedSessionUpdates: updates,
     linkedSessionUpdateIds: linkedIndicators,
   }
-}
-
-/** Badge-only compatibility wrapper for consumers that do not render sessions. */
-export function useInboxUnseen(recents: RecentProject[], cwd: string): boolean {
-  return useInboxActivity(recents, cwd, []).unseen
 }

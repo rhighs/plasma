@@ -1,8 +1,6 @@
 /**
- * Putting back text a paste handler withheld from the webview. The native
- * clipboard read crosses an IPC hop, so a draft can be typed into or text
- * selected by the time the paste resolves; the captured range is reused only
- * while the draft is still the one that was captured.
+ * Puts back text a paste handler withheld. The clipboard read is async, so the
+ * captured range is reused only while the draft is still unchanged.
  */
 
 type DraftField = HTMLTextAreaElement | HTMLInputElement

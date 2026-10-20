@@ -36,10 +36,7 @@ import { GradientBlurBackground } from "../../settings/ui/GradientBlurBackground
 type Props = {
   project: string
   name: string
-  /**
-   * Only the image can change: it shows as a dimmed Haze on every chat, and
-   * nothing falls back to the global background. An Assistant's chat is like this.
-   */
+  /** Only the image can change: it shows dimmed on every chat and never falls back to the global background. */
   locked?: boolean
   onClose: () => void
 }
@@ -209,7 +206,7 @@ export function ProjectBackgroundDialog({ project, name, locked = false, onClose
               ? `Shown behind ${name}'s chat, dimmed with the Haze effect.`
               : path
                 ? "This image overrides the global background for this project."
-                : "This project currently follows the global Appearance setting."}
+                : "This project uses the global Appearance setting."}
           </p>
           {error ? <p className="mt-1.5 text-[12px] text-red-400">{error}</p> : null}
         </div>

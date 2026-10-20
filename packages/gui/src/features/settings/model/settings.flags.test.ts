@@ -1,7 +1,30 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import * as settings from "./settings"
-import * as appearance from "./appearance"
+import {
+  loadAssistantsEnabled,
+  loadCloseToTray,
+  loadComposerRunner,
+  loadLiveAgentsEnabled,
+  loadNotesEnabled,
+  loadTabAnimationsEnabled,
+  saveAssistantsEnabled,
+  saveCloseToTray,
+  saveComposerRunner,
+  saveLiveAgentsEnabled,
+  saveNotesEnabled,
+  saveTabAnimationsEnabled,
+} from "./settings"
+import {
+  BODY_GLASS_DEFAULT,
+  loadBodyGlass,
+  loadProjectRailOpen,
+  loadSessionSidebarOpen,
+  loadTranscriptAnchor,
+  saveBodyGlass,
+  saveProjectRailOpen,
+  saveSessionSidebarOpen,
+  saveTranscriptAnchor,
+} from "./appearance"
 
 const platform = vi.hoisted(() => ({ isWindows: true }))
 vi.mock("../../../platform/tauri/platform", async (importOriginal) => ({
@@ -38,65 +61,28 @@ afterEach(() => {
 })
 
 describe.each([
-  [
-    "supercode.tabAnimationsEnabled",
-    settings.loadTabAnimationsEnabled,
-    settings.saveTabAnimationsEnabled,
-    false,
-    undefined,
-  ],
-  [
-    "supercode.composerRunner",
-    settings.loadComposerRunner,
-    settings.saveComposerRunner,
-    true,
-    "supercode:composer-runner-change",
-  ],
-  [
-    "supercode.notesEnabled",
-    settings.loadNotesEnabled,
-    settings.saveNotesEnabled,
-    true,
-    "supercode:notes-enabled-change",
-  ],
+  ["supercode.tabAnimationsEnabled", loadTabAnimationsEnabled, saveTabAnimationsEnabled, false, undefined],
+  ["supercode.composerRunner", loadComposerRunner, saveComposerRunner, true, "supercode:composer-runner-change"],
+  ["supercode.notesEnabled", loadNotesEnabled, saveNotesEnabled, true, "supercode:notes-enabled-change"],
   [
     "supercode.liveAgentsEnabled",
-    settings.loadLiveAgentsEnabled,
-    settings.saveLiveAgentsEnabled,
+    loadLiveAgentsEnabled,
+    saveLiveAgentsEnabled,
     true,
     "supercode:live-agents-enabled-change",
   ],
   [
     "supercode.assistantsEnabled",
-    settings.loadAssistantsEnabled,
-    settings.saveAssistantsEnabled,
+    loadAssistantsEnabled,
+    saveAssistantsEnabled,
     true,
     "supercode:assistants-enabled-change",
   ],
-  ["supercode.closeToTray", settings.loadCloseToTray, settings.saveCloseToTray, true, undefined],
-  [
-    "supercode.gridArcadeEnabled",
-    settings.loadGridArcadeEnabled,
-    settings.saveGridArcadeEnabled,
-    true,
-    "supercode:grid-arcade-enabled-change",
-  ],
-  ["supercode.bodyGlass", appearance.loadBodyGlass, appearance.saveBodyGlass, appearance.BODY_GLASS_DEFAULT, undefined],
-  ["supercode.projectRailOpen", appearance.loadProjectRailOpen, appearance.saveProjectRailOpen, true, undefined],
-  [
-    "supercode.sessionSidebarOpen",
-    appearance.loadSessionSidebarOpen,
-    appearance.saveSessionSidebarOpen,
-    true,
-    undefined,
-  ],
-  [
-    "supercode.transcriptAnchor",
-    appearance.loadTranscriptAnchor,
-    appearance.saveTranscriptAnchor,
-    true,
-    "supercode:transcriptanchorchange",
-  ],
+  ["supercode.closeToTray", loadCloseToTray, saveCloseToTray, true, undefined],
+  ["supercode.bodyGlass", loadBodyGlass, saveBodyGlass, BODY_GLASS_DEFAULT, undefined],
+  ["supercode.projectRailOpen", loadProjectRailOpen, saveProjectRailOpen, true, undefined],
+  ["supercode.sessionSidebarOpen", loadSessionSidebarOpen, saveSessionSidebarOpen, true, undefined],
+  ["supercode.transcriptAnchor", loadTranscriptAnchor, saveTranscriptAnchor, true, "supercode:transcriptanchorchange"],
 ] as const)("%s", (key, load, save, fallback, eventName) => {
   it("uses its default when unset or unreadable", () => {
     expect(load()).toBe(fallback)
@@ -169,9 +155,9 @@ describe.each([
 
 it("disables close-to-tray outside Windows without consulting storage", () => {
   platform.isWindows = false
-  settings.saveCloseToTray(true)
+  saveCloseToTray(true)
   const read = vi.spyOn(localStorage, "getItem")
 
-  expect(settings.loadCloseToTray()).toBe(false)
+  expect(loadCloseToTray()).toBe(false)
   expect(read).not.toHaveBeenCalled()
 })

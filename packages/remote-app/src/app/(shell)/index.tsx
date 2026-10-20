@@ -3,10 +3,7 @@ import { Paths } from "@supercode/remote-ui"
 import { SessionListScreen } from "@supercode/remote-ui/screens"
 
 /**
- * Home on a phone: every paired machine and its sessions, grouped by what needs
- * attention and then by recency. On the browser the same list is the sidebar
- * and this route is `index.web.tsx`, because the browser has room for it beside
- * the thing it opens.
+ * Home on a phone: paired machines and their sessions. The browser uses `index.web.tsx` instead, since its sidebar already lists them.
  */
 export default function SessionsRoute() {
   const router = useRouter()

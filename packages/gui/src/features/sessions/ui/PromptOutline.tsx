@@ -4,8 +4,8 @@ import {
   useMemo,
   useRef,
   useState,
-  type FocusEvent as ReactFocusEvent,
-  type KeyboardEvent as ReactKeyboardEvent,
+  type FocusEvent,
+  type KeyboardEvent,
   type RefObject,
 } from "react"
 import {
@@ -157,7 +157,7 @@ export function PromptOutline({ blocks, scope, scroller: mountedScroller, visibl
     if (keyboardFocused(rail.current)) return
     close()
   }
-  const blurRail = (event: ReactFocusEvent<HTMLDivElement>) => {
+  const blurRail = (event: FocusEvent<HTMLDivElement>) => {
     if (event.currentTarget.contains(event.relatedTarget)) return
     if (pointerInside.current) return
     close()
@@ -201,7 +201,7 @@ export function PromptOutline({ blocks, scope, scroller: mountedScroller, visibl
   // One tab stop for the whole rail. Arrow keys walk it from there.
   const tabId = [focusId, activeId].find((id) => bars.some((bar) => bar.id === id)) ?? bars[0].id
 
-  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0
     if (step === 0) return
     event.preventDefault()

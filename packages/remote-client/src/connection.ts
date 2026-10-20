@@ -6,26 +6,10 @@ import type { Anchors } from "./anchor-store.js"
 import { alwaysForeground, type Adapter } from "./lifecycle.js"
 
 /**
- * The client end of the live control-plane socket, with the reconnect semantics
- * of the TUI's event stream: the same status vocabulary, the same idle
- * watchdog, and the same foreground threshold for the socket that went
- * half-open while the device slept.
- *
- * The difference is what a reconnect has to re-establish. A dropped event
- * stream can be resumed by refetching state; a dropped subscription has to say
- * where the client got to, or the transcript silently skips work. So every
- * subscribe frame carries the anchor from the anchor store, and every
- * (re)connect replays the subscriptions with the anchor they hold now.
- *
- * The same socket carries relayed requests. `request` names a machine, sends a
- * `req` and matches the `res` the control plane returns under the caller's own
- * id. Every request settles exactly once: a reply resolves it, and a socket
- * that dies with it in flight settles it as explicitly *unknown* — the machine
- * may have run the command — rather than re-sending it across the reconnect,
- * because a re-sent command is a second command.
- *
- * The socket opener is injected: the default is the global `WebSocket`, which
- * both browsers and React Native have, and tests supply a fake.
+ * The client end of the live control-plane socket, with the TUI event stream's reconnect semantics.
+ * Every subscribe frame carries its anchor, so a reconnect resumes instead of skipping work.
+ * Relayed requests settle exactly once; a request whose socket dies settles `unknown` and is never re-sent.
+ * The socket opener is injected, so tests supply a fake.
  */
 
 export type Status = "connecting" | "connected" | "reconnecting"
@@ -63,7 +47,7 @@ export interface Subscription {
 }
 
 /** One relayed request: a question for a named machine, carried by the control plane. */
-export interface RelayRequest {
+interface RelayRequest {
   readonly machineID: string
   readonly method: string
   /**
@@ -83,19 +67,10 @@ export interface RelayRequest {
 }
 
 /**
- * What became of a relayed request.
- *
- * Three outcomes rather than success-or-failure, because the distinction the
- * product cannot collapse is the third one. `refused` means the outcome is
- * known: the request never reached the machine, or the machine answered that
- * it failed. `unknown` means nobody observed what the machine did with the
- * command — it was in flight when the link went away, or the control plane
- * gave up waiting — so the caller reads state back instead of assuming either
- * way. The code is preserved verbatim from the control plane or the machine,
- * with this transport's own `disconnected`, `too_many_pending` and
- * `connection_lost` for the cases no wire frame describes.
+ * What became of a relayed request. `refused` means the outcome is known; `unknown` means nobody
+ * observed the command, so the caller must read state back rather than assume either way.
  */
-export type RelayResult =
+type RelayResult =
   | { readonly outcome: "ok"; readonly data: unknown }
   | { readonly outcome: "refused"; readonly code: string; readonly message?: string }
   | { readonly outcome: "unknown"; readonly code: string; readonly message: string }
@@ -174,22 +149,10 @@ export const defaultIdleTimeout = 45_000
 // app returns to the foreground is probably half-open after the device slept.
 export const foregroundIdleThreshold = 20_000
 
-/**
- * How many relayed requests may be in flight at once. At the cap a new request
- * is refused with `too_many_pending` before anything is sent. Refusing the
- * newest caller keeps every in-flight request correlatable; evicting an older
- * one would discard the answer it is waiting for and report an outcome nobody
- * observed as a failure.
- */
+/** Cap on in-flight relayed requests. The newest caller is refused, so no in-flight answer is discarded. */
 export const maxPendingRequests = 64
 
-/**
- * Codes after which nobody observed the machine. `machine_gone` is the control
- * plane saying its link died before the answer arrived, `timeout` is it giving
- * up while the machine stayed connected, and `connection_lost` is this socket
- * going away with the request in flight. In all three the command may have
- * run, so they settle `unknown` rather than as a failure.
- */
+/** Codes after which the machine may have run the command, so they settle `unknown`, not as a failure. */
 const unobservedCodes: ReadonlySet<string> = new Set(["machine_gone", "timeout", "connection_lost"])
 
 const failed = (code: string, message?: string): RelayResult =>

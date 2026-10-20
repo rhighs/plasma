@@ -4,6 +4,7 @@ import { Config } from "@supercode/core/config"
 import { Document, Info } from "@supercode/schema/config"
 import { Effect, Layer, Stream } from "effect"
 import { SkillPlugin } from "@supercode/core/plugin/skill"
+import { AbsolutePath } from "@supercode/core/schema"
 import { Skill } from "@supercode/core/skill"
 import { testEffect } from "../lib/effect"
 import { host } from "./host"
@@ -27,6 +28,7 @@ describe("SkillPlugin.Plugin", () => {
           app: { name: "test", version: "1.2.3", channel: "beta" },
           skill: {
             list: () => Effect.die("unused skill.list"),
+            roots: () => Effect.die("unused skill.roots"),
             transform: skill.transform,
             reload: skill.reload,
           },
@@ -45,6 +47,36 @@ describe("SkillPlugin.Plugin", () => {
       )
       expect(report?.content).toContain("- supercode version: 1.2.3")
       expect(report?.content).toContain("- install/channel: beta")
+      expect(report?.scope).toBe("bundled")
+    }),
+  )
+
+  it.effect("lets a user skill replace the bundled one with the same id", () =>
+    Effect.gen(function* () {
+      const skill = yield* Skill.Service
+      yield* skill.transform((editor) => {
+        editor.add(
+          Skill.Info.make({
+            id: Skill.ID.make("report"),
+            name: Skill.Name.make("Report"),
+            scope: "user",
+            path: AbsolutePath.make("/home/report.md"),
+            content: "mine",
+          }),
+        )
+      })
+      yield* SkillPlugin.Plugin.effect(
+        host({
+          app: { name: "test", version: "1.2.3", channel: "beta" },
+          skill: {
+            list: () => Effect.die("unused skill.list"),
+            roots: () => Effect.die("unused skill.roots"),
+            transform: skill.transform,
+            reload: skill.reload,
+          },
+        }),
+      ).pipe(Effect.provide(config()))
+      expect((yield* skill.get(Skill.ID.make("report")))?.content).toBe("mine")
     }),
   )
 
@@ -55,6 +87,7 @@ describe("SkillPlugin.Plugin", () => {
         host({
           skill: {
             list: () => Effect.die("unused skill.list"),
+            roots: () => Effect.die("unused skill.roots"),
             transform: skill.transform,
             reload: skill.reload,
           },

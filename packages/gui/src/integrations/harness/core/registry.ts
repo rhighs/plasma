@@ -7,7 +7,20 @@ import type {
 } from "../../../features/sessions/model/session"
 import { isServerHarnessProvider } from "../../../features/sessions/model/harnessIds"
 import type { UserQuestionReply } from "../../../features/sessions/model/userQuestion"
+import type { GoalCommand } from "../../../features/sessions/model/goalCommand"
 import type { NativeCommandProvider } from "./nativeCommands"
+import type { SkillRoot } from "@supercode/client"
+import type { NativeHistoryApi } from "../../../features/sessions/model/nativeHistory"
+import type { GeneratedSessionTitle } from "../../../features/sessions/model/sessionTitle"
+import type { PrContent } from "../../../features/source-control/model/gitText"
+import { hasLiveCatalog } from "../../../features/sessions/model/models"
+import type {
+  SupercodeContextInspection,
+  SupercodeSkill,
+  WorkerSnapshot,
+  WorkerTranscript,
+} from "../providers/supercode/supercodeTransport"
+import type { SessionGoal } from "@supercode/schema/session-goal"
 import type {
   ApprovalDecision,
   CompactContextInput,
@@ -18,6 +31,11 @@ import type {
   SteerTurnInput,
 } from "./types"
 
+type TitleInput = {
+  sessionId: string
+  cwd: string
+  message: string
+}
 /** One-shot, isolated text generation shared by titles and side questions. */
 export type TextPromptInput = {
   cwd: string
@@ -48,6 +66,10 @@ export type HarnessAdapter = {
   sendTurn(input: SendTurnInput): Promise<void>
   /** Trigger provider-owned compaction outside Supercode's normal user-turn path. */
   compactContext?(input: CompactContextInput): Promise<void>
+  /** Server-owned session goal, read-only here; /goal commands go through runGoal. */
+  goal?: {
+    read(threadId: string): Promise<SessionGoal.Info | undefined>
+  }
   /** Rewind provider state so the last user turn can be replaced. */
   rewindLastTurn?(input: RewindLastTurnInput): Promise<RewindLastTurnResult>
   steerTurn(input: SteerTurnInput): Promise<void>
@@ -63,9 +85,39 @@ export type HarnessAdapter = {
   /** Permanently remove a server-owned session before dropping its local binding. */
   deleteSession?(sessionId: string): Promise<void>
   /** Seed resume state from a restored Supercode session. */
-  bindSession(threadId: string, providerSessionId: string, cwd: string): void
+  bindSession(threadId: string, providerSessionId: string, cwd: string, blocks?: readonly Block[]): void
   /** Seed provider task state from a restored session's persisted panels. */
   restoreTaskLists?(threadId: string, lists: TaskListMeta[]): void
+  /** Persist an existing server session's model before allowing its next prompt. */
+  switchModel?(threadId: string, model: string, settings: Record<string, string>): Promise<void>
+  readModel?(threadId: string): Promise<{ id: string; providerID: string; variant?: string } | undefined>
+  /** Server-owned branch: copies history before a message into a new session and leaves the original untouched. */
+  forkSession?(threadId: string, beforeMessageId: string): Promise<string>
+  /** Server-owned import of a user-supplied Claude or Codex transcript. */
+  nativeHistory?: NativeHistoryApi
+  /** Refresh the model catalog overlay when supported. */
+  refreshCatalog?(directory?: string): Promise<void>
+  workerSnapshot?(rootID: string): Promise<WorkerSnapshot | null>
+  workerTranscript?(sessionID: string): Promise<WorkerTranscript | null>
+  markWorkerViewed?(sessionID: string, idle: number): Promise<void>
+  /** Apply a /goal command to the server-owned session goal; resolves to the message to show. */
+  runGoal?(threadId: string, command: GoalCommand): Promise<string>
+  /** Location-scoped server skill metadata, not desktop skill files or bodies. */
+  listSkills?(directory: string): Promise<SupercodeSkill[]>
+  /** Every skill source the server consulted at this location and whether it was found. */
+  listSkillRoots?(directory: string): Promise<SkillRoot[]>
+  /** What the server will send the model for this session's next request, with sizes. */
+  inspectContext?(threadId: string): Promise<SupercodeContextInspection>
+  /** Optional LLM tab title for the first turn. */
+  generateTitle?(input: TitleInput): Promise<GeneratedSessionTitle | null>
+  /** Optional LLM commit message from staged changes. */
+  generateCommitMessage?(cwd: string, signal?: AbortSignal, paths?: readonly string[]): Promise<string>
+  /** Optional LLM pull request title/body from branch diff context. */
+  generatePrContent?(cwd: string): Promise<(PrContent & { base: string; head: string }) | null>
+  /** Optional LLM branch name from a user message. */
+  generateBranchName?(cwd: string, message: string): Promise<string | null>
+  /** Optional warmup for text-generation backends. */
+  warmupText?(cwd: string): Promise<void>
   /** Run an isolated, read-only prompt without mutating the main session. */
   runTextPrompt?(input: TextPromptInput): Promise<string>
 }
@@ -226,6 +278,21 @@ export function sendHarnessTurn(input: SendTurnInput & { harness: HarnessId }) {
   })
 }
 
+export function canInspectHarnessContext(id: HarnessId, serverHarnessProvider?: ServerHarnessProvider): boolean {
+  const adapter = adapterFor(id, serverHarnessProvider)
+  return adapter?.live === true && adapter.inspectContext != null
+}
+
+export async function inspectHarnessContext(
+  harness: HarnessId,
+  sessionId: string,
+  serverHarnessProvider?: ServerHarnessProvider,
+): Promise<SupercodeContextInspection> {
+  const adapter = adapterForSession(harness, sessionId) ?? requireAdapter(harness, serverHarnessProvider)
+  if (!adapter.live || !adapter.inspectContext) throw new Error(`${harness} cannot inspect context`)
+  return adapter.inspectContext(sessionId)
+}
+
 export function canCompactHarnessContext(id: HarnessId, serverHarnessProvider?: ServerHarnessProvider): boolean {
   const adapter = adapterFor(id, serverHarnessProvider)
   return adapter?.live === true && adapter.compactContext != null
@@ -243,6 +310,22 @@ export function compactHarnessContext(input: CompactContextInput & { harness: Ha
     rememberSessionRoute(input.harness, input.sessionId, input.serverHarnessProvider)
     await adapter.compactContext(input)
   })
+}
+
+export function canGoalHarness(id: HarnessId, serverHarnessProvider?: ServerHarnessProvider): boolean {
+  const adapter = adapterFor(id, serverHarnessProvider)
+  return adapter?.live === true && adapter.goal != null
+}
+
+export function readHarnessGoal(
+  harness: HarnessId,
+  sessionId: string,
+  serverHarnessProvider?: ServerHarnessProvider,
+): Promise<SessionGoal.Info | undefined> {
+  return (
+    (adapterForSession(harness, sessionId) ?? adapterFor(harness, serverHarnessProvider))?.goal?.read(sessionId) ??
+    Promise.resolve(undefined)
+  )
 }
 
 export function canSteerHarness(id: HarnessId, serverHarnessProvider?: ServerHarnessProvider): boolean {
@@ -266,6 +349,33 @@ export function rewindHarnessLastTurn(
     }
     rememberSessionRoute(input.harness, input.sessionId, input.serverHarnessProvider)
     return adapter.rewindLastTurn(input)
+  })
+}
+
+export function nativeHistoryApi(
+  id: HarnessId,
+  serverHarnessProvider?: ServerHarnessProvider,
+): NativeHistoryApi | undefined {
+  const adapter = adapterFor(id, serverHarnessProvider)
+  return adapter?.live === true ? adapter.nativeHistory : undefined
+}
+
+export function canForkHarnessSession(id: HarnessId, serverHarnessProvider?: ServerHarnessProvider): boolean {
+  const adapter = adapterFor(id, serverHarnessProvider)
+  return adapter?.live === true && adapter.forkSession != null
+}
+
+export function forkHarnessSession(input: {
+  harness: HarnessId
+  sessionId: string
+  beforeMessageId: string
+  serverHarnessProvider?: ServerHarnessProvider
+}): Promise<string> {
+  return queueSessionOperation(input.sessionId, async () => {
+    const adapter =
+      adapterForSession(input.harness, input.sessionId) ?? requireAdapter(input.harness, input.serverHarnessProvider)
+    if (!adapter.forkSession) throw new Error(`${input.harness} does not support branching from a message`)
+    return adapter.forkSession(input.sessionId, input.beforeMessageId)
   })
 }
 
@@ -380,10 +490,81 @@ export function bindHarnessSession(
 ): void {
   const adapter = requireAdapter(harness, serverHarnessProvider)
   rememberSessionRoute(harness, threadId, serverHarnessProvider)
-  adapter.bindSession(threadId, providerSessionId, cwd)
+  if (blocks?.length) adapter.bindSession(threadId, providerSessionId, cwd, blocks)
+  else adapter.bindSession(threadId, providerSessionId, cwd)
   if (!blocks || !adapter?.restoreTaskLists) return
   const lists = blocks.flatMap((block) => (block.role === "tasks" && block.taskList ? [block.taskList] : []))
   if (lists.length > 0) adapter.restoreTaskLists(threadId, lists)
+}
+
+/** Probe model lists only for the harnesses the caller needs; `force` re-reads a catalog that already loaded. */
+export async function refreshHarnessCatalogs(
+  ids: Iterable<HarnessId>,
+  options?: { force?: boolean; directory?: string },
+): Promise<void> {
+  const wanted = new Set(ids)
+  if (wanted.size === 0) return
+  await Promise.all(
+    [...adapters.values()]
+      .filter((adapter) => wanted.has(adapter.id))
+      .map(async (adapter) => {
+        if (!adapter.refreshCatalog) return
+        // `force` marks an explicit user action (opening the model dropdown);
+        // routine refreshes keep skipping adapters with a live catalog.
+        if (!options?.force && hasLiveCatalog(adapter.id)) return
+        await adapter.refreshCatalog(options?.directory).catch((error: unknown) => {
+          console.debug(`[supercode] ${adapter.id} catalog`, error)
+        })
+      }),
+  )
+}
+
+export async function generateHarnessTitle(
+  harness: HarnessId,
+  input: TitleInput,
+): Promise<GeneratedSessionTitle | null> {
+  const adapter = getHarness(harness)
+  if (!adapter?.generateTitle) return null
+  return adapter.generateTitle(input)
+}
+
+export async function generateHarnessCommitMessage(
+  harness: HarnessId,
+  cwd: string,
+  signal?: AbortSignal,
+  paths?: readonly string[],
+): Promise<string> {
+  const adapter = requireHarness(harness)
+  if (!adapter.generateCommitMessage) {
+    throw new Error(`${harness} does not support commit message generation`)
+  }
+  signal?.throwIfAborted()
+  return paths === undefined
+    ? adapter.generateCommitMessage(cwd, signal)
+    : adapter.generateCommitMessage(cwd, signal, paths)
+}
+
+export async function generateHarnessPrContent(
+  harness: HarnessId,
+  cwd: string,
+): Promise<(PrContent & { base: string; head: string }) | null> {
+  const adapter = getHarness(harness)
+  if (!adapter?.generatePrContent) return null
+  return adapter.generatePrContent(cwd)
+}
+
+export async function generateHarnessBranchName(
+  harness: HarnessId,
+  cwd: string,
+  message: string,
+): Promise<string | null> {
+  const adapter = getHarness(harness)
+  if (!adapter?.generateBranchName) return null
+  return adapter.generateBranchName(cwd, message)
+}
+
+export async function warmupHarnessText(harness: HarnessId, cwd: string): Promise<void> {
+  await getHarness(harness)?.warmupText?.(cwd)
 }
 
 export function canRunHarnessTextPrompt(harness: HarnessId, serverHarnessProvider?: ServerHarnessProvider): boolean {

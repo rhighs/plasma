@@ -15,14 +15,7 @@ const navigation = [
 ]
 
 /**
- * The browser's shell: a sidebar whose body is the session list, grouped by
- * what needs attention and then by recency, with the routed screen in the main
- * pane.
- *
- * It collapses to a drawer below tablet width. That is the correction the
- * reference audit paid for: a fixed desktop sidebar inherited by a phone —
- * 288 points wide with no menu button — is the single worst thing that audit
- * found, so the narrow case is designed here rather than inherited.
+ * Browser shell: a sidebar with the session list and the routed screen in the main pane. Below tablet width the sidebar becomes a drawer.
  */
 export default function WebShellLayout() {
   const theme = Theme.useTheme()

@@ -35,11 +35,7 @@ pub struct ProjectLocation {
     identity: String,
 }
 
-/// Resolve a project by filesystem identity when its directory was renamed.
-///
-/// A rename preserves the directory identity. We only inspect direct siblings
-/// of the missing path, which keeps this bounded and avoids a filesystem watch
-/// or a broad disk search.
+/// Resolve a renamed project by filesystem identity, checking only direct siblings of the missing path.
 #[tauri::command(async)]
 pub fn resolve_project_location(
     path: String,
@@ -253,12 +249,7 @@ pub(crate) fn list_project_files_sync(cwd: &str) -> Result<Vec<ProjectFile>, Str
     list_project_files_sync_cancellable(cwd, None)
 }
 
-/// Same listing, but aborts as soon as `cancel` is set.
-///
-/// Both halves of the enumeration can outlast a cancelled search on their own,
-/// so both take the flag: `git ls-files` and the walk it falls back to. The
-/// walk is the one that can run for minutes, but the listing is the one that
-/// can hold a hundred megabytes, so neither is left uninterruptible.
+/// Same listing, aborting as soon as `cancel` is set. Both `git ls-files` and the walk take the flag.
 pub(crate) fn list_project_files_sync_cancellable(
     cwd: &str,
     cancel: Option<&AtomicBool>,
@@ -338,12 +329,7 @@ fn git_ignored_names(dir: &Path, names: &[&str]) -> Option<HashSet<String>> {
 const MAX_LS_FILES_BYTES: usize = 8 * 1024 * 1024;
 
 fn git_ls_files(root: &Path, cancel: Option<&AtomicBool>) -> Option<Vec<ProjectFile>> {
-    // Routed through the bounded reader rather than `Command::output()`: this
-    // is the path a cancelled search actually takes, because a repository with
-    // a git index never reaches the walk. `output()` buffers the whole listing
-    // before anything can look at it, so on a large monorepo it held ~100 MB
-    // and ran to completion with no way to interrupt it — the exact cost the
-    // walk's cancel check was added to avoid, one function earlier.
+    // Bounded and cancellable: `Command::output()` would buffer a whole monorepo listing before cancel could act.
     let (raw, truncated) = git_output_capped(
         root,
         &["ls-files", "-co", "--exclude-standard", "-z"],
@@ -393,11 +379,7 @@ pub(crate) struct GitInfo {
     pub repo: Option<String>,
 }
 
-/// `git_info_for` costs up to three `git` subprocesses, and it sits inside
-/// both `session_upsert` (which runs every time a transcript is persisted) and
-/// `list_by_project` (every project switch). Caching it for a beat keeps a
-/// busy session from respawning git on every keystroke-driven save; the branch
-/// can lag by at most `GIT_INFO_TTL`, which only affects a label.
+/// Caches `git_info_for`, which runs up to three git subprocesses on every session save and project switch. The branch may lag by this TTL, which only affects a label.
 const GIT_INFO_TTL: Duration = Duration::from_secs(3);
 
 static GIT_INFO_CACHE: Mutex<Option<HashMap<PathBuf, (Instant, GitInfo)>>> = Mutex::new(None);
@@ -862,16 +844,6 @@ pub struct GitHubStatus {
     pub authenticated: bool,
 }
 
-#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub enum GitHubStarStatus {
-    Starred,
-    NotStarred,
-    Unavailable,
-}
-
-const SUPERCODE_STAR_ENDPOINT: &str = "/user/starred/superaligned-to/supercode";
-
 /// Whether the GitHub CLI is installed and has an active authenticated account.
 #[tauri::command]
 pub async fn git_github_status() -> Result<GitHubStatus, String> {
@@ -905,52 +877,6 @@ fn git_github_status_for() -> GitHubStatus {
         installed: true,
         authenticated,
     }
-}
-
-/// Whether the active GitHub CLI account has starred the Supercode repository.
-#[tauri::command]
-pub async fn github_supercode_star_status() -> Result<GitHubStarStatus, String> {
-    tauri::async_runtime::spawn_blocking(github_supercode_star_status_for)
-        .await
-        .map_err(|error| error.to_string())
-}
-
-fn github_supercode_star_status_for() -> GitHubStarStatus {
-    let result = gh_run(
-        Path::new("."),
-        &["api", "--silent", SUPERCODE_STAR_ENDPOINT],
-        true,
-    );
-    github_star_status_from_result(result)
-}
-
-fn github_star_status_from_result(result: Result<String, String>) -> GitHubStarStatus {
-    match result {
-        Ok(_) => GitHubStarStatus::Starred,
-        Err(error) if error.contains("HTTP 404") => GitHubStarStatus::NotStarred,
-        Err(_) => GitHubStarStatus::Unavailable,
-    }
-}
-
-/// Star the Supercode repository for the active GitHub CLI account.
-#[tauri::command]
-pub async fn github_star_supercode() -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        gh_run(
-            Path::new("."),
-            &[
-                "api",
-                "--silent",
-                "--method",
-                "PUT",
-                SUPERCODE_STAR_ENDPOINT,
-            ],
-            true,
-        )
-        .map(|_| ())
-    })
-    .await
-    .map_err(|error| error.to_string())?
 }
 
 /// `owner/repo` for the GitHub remote of this working copy, via `gh`.
@@ -993,6 +919,64 @@ pub async fn git_github_work_items(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHubRepoProbe {
+    pub changed: bool,
+    pub etag: Option<String>,
+}
+
+/// Conditional check of a repository's newest issue or pull request update.
+/// A 304 answer is not charged to the rate limit, so polling can ask this
+/// first and list items only when the ETag moved.
+#[tauri::command]
+pub async fn git_github_repo_probe(
+    cwd: String,
+    repo: String,
+    etag: Option<String>,
+) -> Result<GitHubRepoProbe, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (owner, name) = split_github_repo(&repo)?;
+        let path =
+            format!("repos/{owner}/{name}/issues?state=all&sort=updated&direction=desc&per_page=1");
+        let header = etag.as_ref().map(|etag| format!("If-None-Match: {etag}"));
+        let mut args = vec!["api", "-i"];
+        if let Some(header) = header.as_deref() {
+            args.extend(["-H", header]);
+        }
+        args.push(&path);
+        let result = gh_checked(&expand_home(&cwd), &args);
+        parse_github_repo_probe(result, etag)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn parse_github_repo_probe(
+    result: Result<String, String>,
+    prev: Option<String>,
+) -> Result<GitHubRepoProbe, String> {
+    match result {
+        Ok(text) => {
+            let etag = text.lines().find_map(|line| {
+                let (key, val) = line.split_once(':')?;
+                key.trim()
+                    .eq_ignore_ascii_case("etag")
+                    .then(|| val.trim().to_string())
+            });
+            Ok(GitHubRepoProbe {
+                changed: etag.is_none() || etag != prev,
+                etag,
+            })
+        }
+        Err(err) if prev.is_some() && err.contains("304") => Ok(GitHubRepoProbe {
+            changed: false,
+            etag: prev,
+        }),
+        Err(err) => Err(err),
+    }
 }
 
 /// One issue or pull request by number, used when session navigation misses
@@ -4247,18 +4231,7 @@ fn git_output(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
     None
 }
 
-/// Queued 8 KiB chunks allowed between the git reader and the consumer.
-///
-/// `max_bytes` caps the buffer being built, not what the reader can run ahead:
-/// with an unbounded channel a slow or descheduled consumer lets the reader
-/// queue output with no limit at all. A small bound instead lets git's own
-/// stdout pipe (16 KiB on macOS, 64 KiB on Linux) fill and stall the child, so
-/// a read now holds `max_bytes` plus this queue, one scratch chunk, and the
-/// kernel's pipe — not `max_bytes` alone.
-///
-/// Cancelling is unaffected: the receiver is dropped on return, which unblocks
-/// a reader parked in `send`. A reader parked in `read` instead is a different
-/// case, and `stop` explains why that one is left detached.
+/// Queued 8 KiB chunks between the git reader and the consumer. An unbounded queue would let a slow consumer buffer git output without limit.
 const GIT_OUTPUT_QUEUE_CHUNKS: usize = 16;
 
 pub(crate) fn git_output_capped(
@@ -4715,13 +4688,7 @@ fn file_name(path: &Path) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// When a file walk should stop early.
-///
-/// The flag variant is what a search uses. `AfterEntries` exists so the
-/// per-entry check can be tested without a thread and a sleep: setting the flag
-/// from outside only proves the walk stops *somewhere*, which the up-front
-/// check would satisfy on its own, and timing a real cancellation is flaky on
-/// loaded CI.
+/// When a file walk should stop early. `AfterEntries` tests the per-entry check without a thread or sleep.
 #[derive(Clone, Copy)]
 enum WalkStop<'a> {
     Never,
@@ -4852,11 +4819,7 @@ fn path_has_skipped_dir(relative: &str) -> bool {
         .any(skip_walk_dir_name)
 }
 
-/// Directories the OS guards behind a consent prompt. macOS pops "would like to
-/// access data from other apps" the first time a process reads another app's
-/// container, and the grant is per-folder — so a walk that brushes past a few of
-/// them prompts again on every launch. Nothing in here is a user project, so the
-/// indexer treats them as if they did not exist.
+/// Directories macOS guards behind a per-folder consent prompt. Walking them would prompt again on every launch, and none hold user projects.
 fn is_private_dir(path: &Path) -> bool {
     if path.extension().is_some_and(|ext| ext == "app") {
         return true;
@@ -5009,7 +4972,7 @@ fn preserves_unix_backslash_filenames() {
 }
 
 /// Name-only `.gitignore` subset for directories outside a git repository.
-/// Inside a repository `git check-ignore` is the source of truth.
+/// Inside a repository, defer to `git check-ignore` instead.
 struct Ignore {
     exact: HashSet<String>,
     suffixes: Vec<String>,
@@ -5264,10 +5227,7 @@ const STREAMABLE_VIDEO_EXTENSIONS: &[&str] = &[
     "mp4", "m4v", "mov", "webm", "ogv", "avi", "mkv", "mpg", "mpeg", "3gp", "3g2",
 ];
 
-/// Let the asset protocol serve one local video, so a chat can stream it with
-/// range requests instead of reading the whole file into memory. Only that
-/// file, and only a video container, joins the scope. Returns the canonical
-/// path the caller should load.
+/// Let the asset protocol serve one local video, so a chat can stream it with range requests. Only that file, and only a video container, joins the scope. Returns the resolved path to load.
 #[tauri::command]
 pub fn allow_video_stream(app: AppHandle, path: String) -> Result<String, String> {
     let path = expand_home(&path)
@@ -6004,21 +5964,6 @@ mod tests {
         assert!(!is_png(&[]));
     }
 
-    #[test]
-    fn github_star_status_distinguishes_a_missing_star_from_an_unavailable_check() {
-        assert_eq!(
-            github_star_status_from_result(Ok(String::new())),
-            GitHubStarStatus::Starred
-        );
-        assert_eq!(
-            github_star_status_from_result(Err("gh: Not Found (HTTP 404)".into())),
-            GitHubStarStatus::NotStarred
-        );
-        assert_eq!(
-            github_star_status_from_result(Err("GitHub CLI is not installed".into())),
-            GitHubStarStatus::Unavailable
-        );
-    }
     #[test]
     fn stat_files_returns_mtime_for_existing_files_only() {
         let dir = tmp("stat-files");
@@ -7964,6 +7909,27 @@ mod tests {
     }
 
     #[test]
+    fn github_repo_probe_reads_etag_and_treats_304_as_unchanged() {
+        let ok = "HTTP/2.0 200 OK\nEtag: W/\"abc\"\nContent-Type: application/json\n\n[]";
+        let first = parse_github_repo_probe(Ok(ok.into()), None).unwrap();
+        assert!(first.changed);
+        assert_eq!(first.etag.as_deref(), Some("W/\"abc\""));
+        let same = parse_github_repo_probe(Ok(ok.into()), first.etag.clone()).unwrap();
+        assert!(!same.changed);
+        let moved = parse_github_repo_probe(Ok(ok.into()), Some("W/\"old\"".into())).unwrap();
+        assert!(moved.changed);
+        let unchanged = parse_github_repo_probe(
+            Err("gh: HTTP 304".into()),
+            Some("W/\"abc\"".into()),
+        )
+        .unwrap();
+        assert!(!unchanged.changed);
+        assert_eq!(unchanged.etag.as_deref(), Some("W/\"abc\""));
+        assert!(parse_github_repo_probe(Err("gh: HTTP 304".into()), None).is_err());
+        assert!(parse_github_repo_probe(Err("HTTP 403: rate limit".into()), None).is_err());
+    }
+
+    #[test]
     fn split_github_repo_reads_owner_and_name() {
         assert_eq!(
             split_github_repo(" superaligned-to/supercode ").unwrap(),
@@ -8666,11 +8632,7 @@ mod tests {
     #[test]
     fn git_output_capped_keeps_queued_chunks_complete_and_ordered() {
         let dir = tmp("git-output-bounded-queue");
-        // ~200 KiB, comfortably past the 128 KiB the reader queue can hold, so
-        // the reader is guaranteed to park in `send` while the consumer is
-        // behind. Every other cap test here uses a cap below a single 8 KiB
-        // chunk, which never fills one queue slot and so cannot catch a lost,
-        // duplicated, or reordered chunk.
+        // ~200 KiB exceeds the 128 KiB queue, so the reader parks in `send` while the consumer lags.
         let body: String = (0..12_000).map(|index| format!("line {index}\n")).collect();
         if !init_git_commit(&dir.0, &[("many.txt", &body)]) {
             return;

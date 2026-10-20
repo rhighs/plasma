@@ -5,7 +5,6 @@ export const tags = LayerNode.tags({
   global: [],
 })
 
-export type GlobalGraph<A, E = never> = LayerNode.Graph<A, E, (typeof tags.values)["global"]>
 export type LocationGraph<A, E = never> = LayerNode.Graph<A, E, (typeof tags.values)["location"]>
 
 export const makeGlobalNode = tags.make("global")

@@ -1,5 +1,5 @@
 import { StickyNote } from "../../../shared/ui/icons"
-import { useEffect, useRef, type MouseEvent as ReactMouseEvent } from "react"
+import { useEffect, useRef, type MouseEvent } from "react"
 import type { RankedFile } from "../../files/model/fileIndex"
 import { isNoteMentionPath } from "../../notes"
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll"
@@ -35,7 +35,7 @@ export function FileMentionPicker({ files, query, active, loading, includeNotes 
     activeRef.current?.scrollIntoView({ block: "nearest" })
   }, [active])
 
-  const onListMouseMove = (e: ReactMouseEvent<HTMLDivElement>) => {
+  const onListMouseMove = (e: MouseEvent<HTMLDivElement>) => {
     if (e.clientX === pointer.current.x && e.clientY === pointer.current.y) {
       return
     }

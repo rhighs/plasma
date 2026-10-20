@@ -54,6 +54,7 @@ import m51 from "./migration/20261002000000_channel_rooms_static.js"
 import m52 from "./migration/20261015135416_skill_usage.js"
 import m53 from "./migration/20261018142220_harness.js"
 import m54 from "./migration/20261018202051_harness-response-fingerprint.js"
+import m55 from "./migration/20261019121521_repo_set.js"
 
 export const migrations = [
   m00,
@@ -111,4 +112,5 @@ export const migrations = [
   m52,
   m53,
   m54,
+  m55,
 ] satisfies DatabaseMigration.Migration[]

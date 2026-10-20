@@ -13,10 +13,6 @@ export const DEFAULT_BASE_URL = "https://api.x.ai/v1"
 export const PATH = "/images/generations"
 export const EDIT_PATH = "/images/edits"
 
-// ---------------------------------------------------------------------------
-// 1. Public model input
-// ---------------------------------------------------------------------------
-
 /** Provider-native options. Common fields (`n`, `aspectRatio`, `images`) live on the request. */
 export type XAIImageOptions = {
   readonly resolution?: OpenString<"1k" | "2k">
@@ -25,10 +21,6 @@ export type XAIImageOptions = {
 } & Record<string, unknown>
 
 export type Request = ImageRequestFor<XAIImageOptions>
-
-// ---------------------------------------------------------------------------
-// 2. Response schema
-// ---------------------------------------------------------------------------
 
 const XAIImageResponse = Schema.Struct({
   data: Schema.Array(
@@ -41,10 +33,6 @@ const XAIImageResponse = Schema.Struct({
   ),
   usage: Schema.optional(Schema.Unknown),
 })
-
-// ---------------------------------------------------------------------------
-// 5. Request body construction
-// ---------------------------------------------------------------------------
 
 const nativeOptions = (options: XAIImageOptions | undefined) => {
   if (!options) return undefined
@@ -80,10 +68,6 @@ const fromRequest = Effect.fn("XAIImages.fromRequest")(function* (request: Reque
   )
 })
 
-// ---------------------------------------------------------------------------
-// 6. Response decoding
-// ---------------------------------------------------------------------------
-
 const decodeDocument = route.decodeJson(XAIImageResponse)
 
 const decodeResponse = Effect.fn("XAIImages.decodeResponse")(function* (
@@ -108,10 +92,6 @@ const decodeResponse = Effect.fn("XAIImages.decodeResponse")(function* (
     providerMetadata: usage === undefined ? undefined : { xai: { usage } },
   })
 })
-
-// ---------------------------------------------------------------------------
-// 7. Protocol and route
-// ---------------------------------------------------------------------------
 
 export const protocol = MediaProtocol.inline<Request, ImageResponse>(route, {
   unsupported: ["mask", "size", "seed", "format"],

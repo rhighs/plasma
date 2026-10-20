@@ -81,14 +81,9 @@ const requireString = (frame: RemoteFrame.Request, key: string) => {
 }
 
 /**
- * Maps one relayed request onto a local call and answers it.
- *
- * `id` on a prompt is the idempotency key: core already reconciles a reused
- * inbox item id whether the item is pending or already delivered, so a retried
- * prompt cannot admit a second one even without the log. The log covers the
- * gap the log is for — knowing whether a command whose outcome we never saw
- * actually ran — which is also why a permission reply, a command that can only
- * settle once, goes through it when the frame carries an idempotency key.
+ * Maps one relayed request onto a local call and answers it. A prompt's `id` is
+ * its idempotency key; core already dedupes a reused id, so the log only matters
+ * for commands whose outcome was never seen.
  */
 export const execute = (
   client: LocalCalls,
@@ -212,15 +207,7 @@ export const execute = (
     }
   })
 
-/**
- * The local server's continuation for "the page after this message".
- *
- * The server resolves the message id to a sequence position itself
- * (`SessionStore.messages`), so what the connector hands over is the same
- * opaque cursor the server would return as `cursor.next`, rebuilt from the one
- * field a remote client holds. This is the only place that format is touched,
- * and it is the server's format rather than a second one.
- */
+/** The local server's cursor for the page after a message, rebuilt from the message id. */
 export const cursorAfter = (messageID: string): string =>
   Buffer.from(JSON.stringify({ id: messageID, order: "asc", direction: "next" })).toString("base64url")
 
@@ -248,11 +235,8 @@ const readParams = (
 }
 
 /**
- * The turn range a relayed `session.diff` passes through, in the shape the
- * local endpoint declares: message ids for the boundaries and a non-negative
- * integer for the context width. A boundary of the wrong kind is refused
- * rather than dropped — a dropped `from` asks for a different range, not for
- * no range.
+ * The range a relayed `session.diff` passes through. A boundary of the wrong type
+ * is refused rather than dropped, since a dropped `from` would ask for a different range.
  */
 const diffRange = (
   frame: RemoteFrame.Request,
@@ -272,14 +256,8 @@ const diffRange = (
 }
 
 /**
- * Runs one command under the command log.
- *
- * A claim that is not fresh returns the recorded outcome instead of running
- * anything again; a call whose outcome was never observed is left `unknown`
- * for the caller to reconcile rather than recorded as a failure. The recorded
- * outcome is only an answer when it belongs to the same method: an idempotency
- * key reused across commands is a client defect, and replaying the other
- * command's outcome for it would be a lie.
+ * Runs one command under the command log. A non-fresh claim replays the recorded
+ * outcome, but only for the same method: a key reused across methods is refused.
  */
 const logged = (
   frame: RemoteFrame.Request,
@@ -307,12 +285,9 @@ const logged = (
   })
 
 /**
- * Serves the messages after a client's anchor, oldest first.
- *
- * An anchor the server cannot resolve yields an empty page, which is also the
- * honest answer when the anchor is the newest message — so the head is read to
- * tell the two apart, and a missing anchor is reported as `anchor_unavailable`
- * rather than as an empty window a client would trust.
+ * Serves the messages after a client's anchor, oldest first. An empty page is
+ * ambiguous: the anchor may be the newest message, or missing. The head is read
+ * to tell them apart.
  */
 const forwardWindow = (
   client: LocalCalls,

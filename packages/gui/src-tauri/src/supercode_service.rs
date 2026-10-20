@@ -1,10 +1,10 @@
 //! Discover the Supercode server the way every other client does: read the
 //! channel's service-registration file written by `supercode serve`.
 //!
-//! The desktop client never starts a server. An explicit URL/password in the
-//! UI wins; this command is the fallback the harness uses, and it returns
-//! `None` when no live registration exists so the caller shows a connect
-//! affordance instead of fabricating an endpoint.
+//! An explicit URL/password in the UI wins; this command is the fallback the
+//! harness uses. With no live registration it asks the installed CLI to start
+//! the background service, and returns `None` only if that fails so the caller
+//! shows a connect affordance instead of fabricating an endpoint.
 
 use serde::{Deserialize, Serialize};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -31,24 +31,48 @@ struct Registration {
 const CHANNELS: [&str; 2] = ["local", "stable"];
 const PROBE_TIMEOUT: Duration = Duration::from_millis(400);
 
+const START_TIMEOUT: Duration = Duration::from_secs(20);
+const START_POLL: Duration = Duration::from_millis(200);
+
 #[tauri::command]
 pub async fn supercode_service_endpoint() -> Result<Option<SupercodeService>, String> {
-    for channel in CHANNELS {
-        let Some(path) = registration_path(channel) else {
-            continue;
-        };
-        let Some(registration) = read_registration(&path) else {
-            continue;
-        };
-        if !is_alive(&registration.url) {
-            continue;
-        }
-        return Ok(Some(SupercodeService {
+    tauri::async_runtime::spawn_blocking(|| discover().or_else(start_and_discover))
+        .await
+        .map_err(|err| err.to_string())
+}
+
+fn discover() -> Option<SupercodeService> {
+    CHANNELS.iter().find_map(|channel| {
+        let registration = read_registration(&registration_path(channel)?)?;
+        is_alive(&registration.url).then_some(SupercodeService {
             url: registration.url,
             password: registration.password,
-        }));
+        })
+    })
+}
+
+fn start_and_discover() -> Option<SupercodeService> {
+    let bin = crate::process::resolve_gui_binary("supercode")?;
+    let mut child = std::process::Command::new(bin)
+        .args(["service", "start"])
+        .env("PATH", crate::process::gui_search_path())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let deadline = std::time::Instant::now() + START_TIMEOUT;
+    while std::time::Instant::now() < deadline {
+        if let Some(service) = discover() {
+            let _ = child.try_wait();
+            return Some(service);
+        }
+        if matches!(child.try_wait(), Ok(Some(status)) if !status.success()) {
+            return None;
+        }
+        std::thread::sleep(START_POLL);
     }
-    Ok(None)
+    None
 }
 
 fn registration_path(channel: &str) -> Option<PathBuf> {

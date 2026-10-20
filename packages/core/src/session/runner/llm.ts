@@ -1,8 +1,9 @@
 export * as SessionRunnerLLM from "./llm.js"
 
-import { Message } from "@supercode/ai"
+import { Message, SystemPart } from "@supercode/ai"
 import { and, desc, eq, sql } from "drizzle-orm"
 import { Cause, Effect, Exit, FiberMap, Layer } from "effect"
+import { Csp } from "../../csp/index.js"
 import { Database } from "../../database/database.js"
 import { Bus } from "../../bus.js"
 import { LocationLifecycle } from "../../location-lifecycle.js"
@@ -47,6 +48,7 @@ const layer = Layer.effect(
     const db = (yield* Database.Service).db
     const compaction = yield* SessionCompaction.Service
     const plugins = yield* Plugin.Service
+    const csp = yield* Csp.Service
     const title = yield* SessionTitle.Service
     const suggestion = yield* SessionSuggestion.Service
     const steps = yield* SessionStep.make
@@ -243,12 +245,25 @@ const layer = Layer.effect(
           initial: loaded.initial,
           messages: loaded.messages,
         })
+        const provided = yield* csp
+          .resolve({ sessionID, task: loaded.messages.findLast((message) => message.type === "user")?.text })
+          .pipe(
+            Effect.catchTag("CSP.RequiredProviderError", (error) =>
+              Effect.fail(new StepFailedError({ error: { type: "csp_required_provider", message: error.message } })),
+            ),
+          )
+        if (provided.receipts.length > 0)
+          yield* bus.publish(SessionEvent.ContextReceipted, {
+            sessionID,
+            assistantMessageID,
+            providers: provided.receipts,
+          })
         const prepared = yield* context.request.primary({
           session: loaded.session,
           agent: loaded.agent.id,
           model: loaded.model,
           tools: loaded.tools,
-          system: transcript.system,
+          system: [...transcript.system, ...provided.parts.map(SystemPart.make)],
           messages: stepLimitReached
             ? [...transcript.messages, Message.assistant(MAX_STEPS_PROMPT)]
             : transcript.messages,
@@ -386,6 +401,7 @@ export const node = makeLocationNode({
     SessionStore.node,
     SessionCompaction.node,
     Plugin.node,
+    Csp.node,
     SessionSuggestion.node,
     SessionTitle.node,
     Snapshot.node,

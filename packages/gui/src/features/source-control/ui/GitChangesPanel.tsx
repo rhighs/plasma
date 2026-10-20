@@ -483,7 +483,13 @@ function ChangedFiles({
     generateAbortRef.current = controller
     setBusy("generate")
     try {
-      const generated = await generateCommitMessage(cwd, textHarness, controller.signal, undefined, serverHarnessProvider)
+      const generated = await generateCommitMessage(
+        cwd,
+        textHarness,
+        controller.signal,
+        undefined,
+        serverHarnessProvider,
+      )
       if (!controller.signal.aborted) setMessage(generated)
     } catch (error) {
       if (!controller.signal.aborted) fail(error)
@@ -1229,7 +1235,6 @@ function isActive(
   return selected === file.relative && (!selectedKind || selectedKind === kind)
 }
 
-/** Nests changed files under their directories, VS Code's tree view. */
 function buildChangeTree(files: GitChangedFile[]): ChangeDir {
   const root: ChangeDir = {
     name: "",
@@ -1321,9 +1326,7 @@ function ChangeRow({
             {dir ? <span className="ml-1.5 text-[11px] text-content/40">{dir}</span> : null}
           </span>
         </button>
-        <div
-          className={` shrink-0 items-center ${active ? "flex" : "hidden group-focus-within:flex group-hover:flex"}`}
-        >
+        <div className={`shrink-0 items-center ${active ? "flex" : "hidden group-focus-within:flex group-hover:flex"}`}>
           {kind === "unstaged" ? (
             <IconAction title="Discard Changes" disabled={busy} onClick={() => onAction(file, "discard")}>
               <Undo2 className="size-3.5" strokeWidth={1.75} />

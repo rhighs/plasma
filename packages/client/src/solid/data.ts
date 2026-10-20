@@ -5,6 +5,8 @@
 
 import type {
   AgentInfo,
+  AgentSaveInput,
+  AgentUpdateInput,
   CommandInfo,
   ConfigEntry,
   SessionFormCancelInput,
@@ -361,7 +363,7 @@ export function createData(config: CreateDataInput) {
   // only rolls back unacknowledged rows and a pending re-fetch cannot wipe a
   // row the server does not know about yet. Prompts clear on their durable
   // echo, positive pending read, or rollback; compactions also reconcile the
-  // POST's canonical ID.
+  // POST's server-assigned ID.
   const outbox = new Set<string>()
 
   // Session IDs of optimistic create admissions still awaiting acknowledgement
@@ -692,7 +694,7 @@ export function createData(config: CreateDataInput) {
         if (event.data.parentID && followed.has(event.data.parentID)) follow(event.data.sessionID)
         // Sessions nobody here follows are read like any other session once a view opens them.
         if (!followed.has(event.data.sessionID)) return
-        // Band-aid: a newly created session starts empty, so live events can be its source of truth.
+        // Band-aid: a newly created session starts empty, so live events can supply its state.
         // Fetching pending inputs and projected messages separately lets promotion move an input between snapshots,
         // causing both requests to miss it and overwrite event-built state. Skip those racy initial reads until
         // hydration can load pending and projected messages atomically.
@@ -773,7 +775,7 @@ export function createData(config: CreateDataInput) {
         if (store.session.info[event.data.sessionID])
           setStore("session", "info", event.data.sessionID, "resume", resume)
         // The event can overtake the recursive parent-family read that discovers this child.
-        // Join both reads, then make the committed live projection authoritative.
+        // Join both reads, then let the committed live projection win.
         refresh(() => {
           const family = sync.pending(`session.family:${event.data.requesterID}`)
             ? result.session.sync(event.data.requesterID, { children: true })
@@ -1432,7 +1434,7 @@ export function createData(config: CreateDataInput) {
   }
 
   // A cached per-location catalog. `sync` loads once per invalidation, keyed by the
-  // effective location, and publishes under the server's canonical location; `alias`
+  // effective location, and publishes under the location the server reports; `alias`
   // also publishes under the requested key when the two differ.
   function locationResource<Field extends keyof LocationData>(
     field: Field,
@@ -1489,6 +1491,8 @@ export function createData(config: CreateDataInput) {
       data: Object.fromEntries(response.data.map((info) => [info.id, { ...info, location: ref }])),
     }
   })
+
+  const agentResource = locationResource("agent", (location) => api().agent.list({ location }))
 
   const result = {
     on: config.event.on,
@@ -2127,7 +2131,23 @@ export function createData(config: CreateDataInput) {
         result.session.form.invalidate("global", location)
       },
       vcs: { info: vcs.list, sync: vcs.sync, invalidate: vcs.invalidate },
-      agent: locationResource("agent", (location) => api().agent.list({ location })),
+      agent: {
+        ...agentResource,
+        async save(input: Omit<AgentSaveInput, "location">, ref?: LocationRef) {
+          const location = ref ?? defaultLocation()
+          const response = await api().agent.save({ ...input, location: locationQuery(location) })
+          agentResource.invalidate(location)
+          await agentResource.sync(location)
+          return response.data
+        },
+        async update(input: Omit<AgentUpdateInput, "location">, ref?: LocationRef) {
+          const location = ref ?? defaultLocation()
+          const response = await api().agent.update({ ...input, location: locationQuery(location) })
+          agentResource.invalidate(location)
+          await agentResource.sync(location)
+          return response.data
+        },
+      },
       command: locationResource("command", (location) => api().command.list({ location })),
       config: locationResource("config", async (location) => ({
         location: { directory: location.directory },

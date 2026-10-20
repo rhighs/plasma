@@ -57,7 +57,7 @@ export interface Tree {
   readonly data: Info[]
 }
 
-export const TREE_LIMIT = 500
+const TREE_LIMIT = 500
 
 export interface Interface {
   readonly send: (input: SendInput) => Effect.Effect<Info, Session.NotFoundError | Session.NativeExecutionRequiredError>

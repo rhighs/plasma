@@ -97,9 +97,7 @@ export function planComposerSwitch(session: Session, next: HarnessId): ComposerS
       fromSettings: session.modelSettings,
       ...(session.usageLimit ? { skipOutgoingRecap: true } : {}),
       ...(session.providerSessionId ? { fromProviderSessionId: session.providerSessionId } : {}),
-      ...(serverHarnessProvider(session)
-        ? { fromServerHarnessProvider: serverHarnessProvider(session) }
-        : {}),
+      ...(serverHarnessProvider(session) ? { fromServerHarnessProvider: serverHarnessProvider(session) } : {}),
     },
   }
 }

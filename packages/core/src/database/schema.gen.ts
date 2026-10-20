@@ -291,6 +291,23 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
         );
       `)
       yield* tx.run(`
+        CREATE TABLE \`repo_set\` (
+          \`id\` text PRIMARY KEY,
+          \`name\` text NOT NULL,
+          \`members\` text NOT NULL,
+          \`time_created\` integer NOT NULL
+        );
+      `)
+      yield* tx.run(`
+        CREATE TABLE \`repo_task\` (
+          \`id\` text PRIMARY KEY,
+          \`set_id\` text NOT NULL,
+          \`name\` text NOT NULL,
+          \`members\` text NOT NULL,
+          \`time_created\` integer NOT NULL
+        );
+      `)
+      yield* tx.run(`
         CREATE TABLE \`instruction_blob\` (
           \`hash\` text PRIMARY KEY,
           \`value\` text

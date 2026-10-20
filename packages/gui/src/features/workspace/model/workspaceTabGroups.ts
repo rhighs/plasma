@@ -158,7 +158,7 @@ export function filterTabsForProject(tabs: WorkspaceTab[], sessions: Session[], 
 
 export type WorkspaceTabCloseScope = "project" | "workspace"
 
-export type WorkspaceTabClosePlan = { action: "keep" } | { action: "close"; nextActiveTabId?: string }
+type WorkspaceTabClosePlan = { action: "keep" } | { action: "close"; nextActiveTabId?: string }
 
 export function planWorkspaceTabClose({
   tabs,
@@ -409,10 +409,6 @@ export function applyDetachPaneToTab({
   const nextTabs = withoutDetached.slice()
   nextTabs.splice(insertAt, 0, detached)
   return { tabs: nextTabs, activeTabId: detached.id, focusedId: paneId }
-}
-
-export function isGroupableProject(project: string | null): project is string {
-  return !!project && project !== "~"
 }
 
 export function replaceGroupInTabOrder(

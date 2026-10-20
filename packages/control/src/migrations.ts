@@ -201,4 +201,31 @@ export const migrations: ReadonlyArray<Migration> = [
       CREATE INDEX google_flow_expires_idx ON google_flow (expires_at);
     `,
   },
+  {
+    id: "0005_run_dag",
+    sql: `
+      CREATE TABLE dag_run (
+        id                text PRIMARY KEY,
+        account_id        text NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+        machine_id        text NOT NULL REFERENCES machine(id) ON DELETE CASCADE,
+        generation        integer NOT NULL,
+        revision          bigint NOT NULL DEFAULT 0,
+        status            text NOT NULL DEFAULT 'running',
+        created_at        bigint NOT NULL,
+        cancel_requested_at bigint,
+        finished_at       bigint
+      );
+      CREATE INDEX dag_run_machine_idx ON dag_run (machine_id, status);
+
+      CREATE TABLE dag_node (
+        run_id  text NOT NULL REFERENCES dag_run(id) ON DELETE CASCADE,
+        node_id text NOT NULL,
+        deps    text[] NOT NULL DEFAULT '{}',
+        state   text NOT NULL DEFAULT 'pending',
+        fence   integer NOT NULL DEFAULT 0,
+        updated_at bigint NOT NULL,
+        PRIMARY KEY (run_id, node_id)
+      );
+    `,
+  },
 ]

@@ -1,5 +1,5 @@
 import { dropContextWindow, type ContextUsage } from "./contextUsage"
-import type { UserQuestionPrompt } from "./userQuestion"
+import type { QuestionResult, UserQuestionPrompt } from "./userQuestion"
 import type { HandoffComposerCard } from "./handoff"
 import type { InboxComposerCard } from "../../inbox/model/githubTasks"
 import type { InboxAskContext } from "../../inbox/model/inboxAsk"
@@ -66,6 +66,8 @@ export type EditedResendRejection = {
 }
 export type ComposerTurnOptions = {
   intent?: TurnIntent
+  /** Resolved server skill IDs, never skill bodies; only used by Supercode. */
+  skillIDs?: readonly string[]
   resendEdited?: boolean
   /** Restore an edited prompt when the resend rejects asynchronously. */
   onResendRejected?: (recovery: EditedResendRejection) => void
@@ -250,6 +252,7 @@ export type QueuedMessage = {
   /** User bubble already shown optimistically in an Assistant's conversation. */
   blockId?: string
   text: string
+  skillIDs?: readonly string[]
   attachments: Attachment[]
   noteCard?: NoteComposerCard
   handoffCard?: HandoffComposerCard
@@ -326,6 +329,7 @@ export type Block = {
     /** Left running by the agent when it yielded; the turn waits on it. */
     background?: boolean
   }
+  questionResult?: QuestionResult
   approval?: {
     requestId: number
     decided?: "allow" | "deny" | "cancelled"
@@ -424,6 +428,8 @@ export type Session = {
   serverHarnessProvider?: ServerHarnessProvider
   model: string
   modelSettings: Record<string, string>
+  /** In-memory request; the effective model stays unchanged until the server confirms. */
+  pendingModelSwitch?: { model: string; settings: Record<string, string>; status: "pending" | "error"; error?: string }
   runtimeMode: RuntimeMode
   title: string
   /** Project / working directory for this session. */
@@ -475,6 +481,7 @@ export type Session = {
   worktreeRemoved?: boolean
   /** One-shot composer text when opening a session from Inbox. */
   composerSeed?: string
+  composerFiles?: File[]
   /** Inbox issue/PR chip shown above the composer. In-memory, one-shot. */
   inboxCard?: InboxComposerCard
   /** GitHub issue or pull request shown on the persisted session card. */
@@ -589,7 +596,7 @@ function projectSessionChoice(
   cwd: string,
 ): { harness: HarnessId; model?: string } {
   const project = loadProjectProviderSettings(cwd)
-  const seedHarness = seed?.harness ?? "claude"
+  const seedHarness = seed?.harness ?? "supercode"
   const harness = firstEnabledHarness(cwd, project.defaultHarness ?? seedHarness)
   const model =
     project.models?.[harness] ??
@@ -644,7 +651,7 @@ export function retargetSessionToProject(session: Session, cwd: string): Session
 /** New conversation carrying another session's harness, model and settings. */
 export function newSessionLike(seed: Session | undefined, cwd: string): Session {
   return {
-    ...newSession(seed?.harness ?? "claude", cwd, seed?.model, seed?.runtimeMode, seed?.modelSettings),
+    ...newSession(seed?.harness ?? "supercode", cwd, seed?.model, seed?.runtimeMode, seed?.modelSettings),
     ...(seed && serverHarnessProvider(seed) ? { serverHarnessProvider: seed.serverHarnessProvider } : {}),
   }
 }

@@ -15,6 +15,7 @@ mod fs;
 mod gitlab;
 mod inbox_media;
 mod jira;
+mod gui_config;
 mod linear;
 mod link_preview;
 #[cfg(target_os = "macos")]
@@ -263,6 +264,7 @@ pub fn run() {
             session_store::init(app.handle())?;
             control::init(app.handle())?;
             reminders::init(app.handle());
+            gui_config::watch(app.handle().clone());
             checkpoint::init(app.handle())?;
             menu::install(app.handle())?;
             #[cfg(target_os = "windows")]
@@ -361,12 +363,11 @@ pub fn run() {
             fs::git_pr_status,
             fs::git_pr_create,
             fs::git_github_status,
-            fs::github_supercode_star_status,
-            fs::github_star_supercode,
             fs::git_github_repo,
             fs::git_github_repositories,
             fs::git_github_work_item,
             fs::git_github_work_items,
+            fs::git_github_repo_probe,
             fs::git_github_work_item_details,
             fs::git_github_work_item_thread,
             fs::git_github_work_item_comment,
@@ -444,6 +445,8 @@ pub fn run() {
             skills::list_skills,
             search::search_project,
             search::cancel_project_search,
+            gui_config::gui_config_read,
+            gui_config::gui_config_write,
             pty::pty_spawn,
             pty::pty_write,
             pty::pty_resize,
@@ -482,6 +485,7 @@ pub fn run() {
             notes::notes_image_path,
             assistant::assistant_load,
             assistant::assistant_read,
+            assistant::assistant_export,
             assistant::assistant_save,
             checkpoint::session_checkpoint_ensure,
             checkpoint::session_checkpoint_begin_turn,

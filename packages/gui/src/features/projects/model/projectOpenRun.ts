@@ -16,16 +16,7 @@ export type ProjectOpenStep =
       besideTabId?: string
     }
 
-/**
- * What opening a set of folders should do, decided in one pass.
- *
- * Every step is planned against the workspace snapshot *plus* what earlier
- * steps in the same run already produced, so the caller can commit the whole
- * run in a single state transition. Deciding per folder from refs instead would
- * plan each against state React has not rendered yet: the same blank session
- * reused twice, duplicate tabs for a project already open, and tabs all
- * inserted beside the same anchor.
- */
+/** Plans each folder against earlier steps of the same run so the caller commits the whole run in one state update. */
 export function planProjectOpenRun({
   memory,
   tabs,

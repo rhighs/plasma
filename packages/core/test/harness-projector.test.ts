@@ -1,12 +1,12 @@
 import { describe, expect } from "bun:test"
 import { Effect, Exit } from "effect"
-import { asc, sql } from "drizzle-orm"
+import { asc, eq, sql } from "drizzle-orm"
 import { Bus } from "@supercode/core/bus"
 import { Database } from "@supercode/core/database/database"
 import { AppNodeBuilder } from "@supercode/core/effect/app-node-builder"
 import { HarnessProjector } from "@supercode/core/harness/projector"
 import { HarnessStore } from "@supercode/core/harness/store"
-import { HarnessLogTable } from "@supercode/core/harness/sql"
+import { HarnessLogTable, HarnessRunTable } from "@supercode/core/harness/sql"
 import { EventTable } from "@supercode/core/event/sql"
 import { Event } from "@supercode/schema/event"
 import { ProjectTable } from "@supercode/core/project/sql"
@@ -171,6 +171,56 @@ describe("HarnessProjector", () => {
       expect(Exit.isFailure(rejected)).toBe(true)
       expect((yield* store.log({ sessionID })).map((entry) => entry.event.type)).toEqual([Harness.Event.Bound.type])
       expect(yield* store.get(sessionID)).toMatchObject({ provider: "codex", lifecycle: "ready" })
+    }),
+  )
+
+  it.effect("treats a run id admitted by another Session as an invariant violation", () =>
+    Effect.gen(function* () {
+      yield* prepare()
+      const otherSessionID = SessionID.make("ses_harness_projector_other")
+      const otherLaunchID = Harness.LaunchID.make("hlaunch_projector_other")
+      const db = (yield* Database.Service).db
+      yield* db.run(sql`
+        INSERT INTO session_v2 (id, project_id, slug, directory, version, time_created, time_updated)
+        VALUES (${otherSessionID}, ${Project.ID.global}, 'harness-projector-other', '/project', 'test', 0, 0)
+      `)
+      const bus = yield* Bus.Service
+
+      yield* bus.publish(Harness.Event.Bound, { sessionID, provider: "codex" })
+      yield* bus.publish(Harness.Event.Launch.Admitted, { sessionID, launchID, provider: "codex" })
+      yield* bus.publish(Harness.Event.Run.Admitted, {
+        sessionID,
+        launchID,
+        runID,
+        text: "First durable owner",
+      })
+      yield* bus.publish(Harness.Event.Bound, { sessionID: otherSessionID, provider: "codex" })
+      yield* bus.publish(Harness.Event.Launch.Admitted, {
+        sessionID: otherSessionID,
+        launchID: otherLaunchID,
+        provider: "codex",
+      })
+
+      expect(
+        Exit.isFailure(
+          yield* Effect.exit(
+            bus.publish(Harness.Event.Run.Admitted, {
+              sessionID: otherSessionID,
+              launchID: otherLaunchID,
+              runID,
+              text: "A conflicting durable owner",
+            }),
+          ),
+        ),
+      ).toBeTrue()
+      expect(
+        yield* db
+          .select({ sessionID: HarnessRunTable.session_id })
+          .from(HarnessRunTable)
+          .where(eq(HarnessRunTable.id, runID))
+          .get()
+          .pipe(Effect.orDie),
+      ).toEqual({ sessionID })
     }),
   )
 

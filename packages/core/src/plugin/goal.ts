@@ -18,24 +18,14 @@ const PAGE = 50
 
 export const CONTINUE = `Continue working toward the session goal. If it is achieved and verified, say so and end your reply with a line containing only ${COMPLETE}.`
 
-/**
- * The continuation prompt. Acceptance criteria without met evidence become the reason the loop keeps going, the way
- * Claude Code hands the evaluator's reason to the next turn.
- */
+/** Lists acceptance criteria that still lack met evidence. */
 export const continueText = (goal: Info) => {
   const pending = (goal.acceptance ?? []).filter((criterion) => goal.evidence?.[criterion]?.status !== "met")
   if (pending.length === 0) return CONTINUE
   return `Continue working toward the session goal. Acceptance criteria still without met evidence: ${pending.join("; ")}. If it is achieved and verified, say so and end your reply with a line containing only ${COMPLETE}.`
 }
 
-/**
- * While a goal is active the session keeps working toward it without the user prompting each step: after every
- * successful run the plugin queues the next turn, a bounded number of times. It stops when the agent's reply claims
- * completion with met evidence for every criterion, when auto_complete is enabled and every criterion is met, or when
- * background work is still in flight — that work delivers its own next turn. It pauses the goal when the allowance
- * runs out or when the user interrupts or the run fails, so nothing re-arms it until the user resumes it. The count is
- * read from durable history, so a restart cannot reset it.
- */
+/** Keeps an active goal running for a bounded number of turns, counted from durable history. */
 export const Plugin = {
   id: "supercode.goal",
   effect: Effect.fn("GoalPlugin")(function* (_ctx: Context) {

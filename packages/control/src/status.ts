@@ -15,12 +15,7 @@ export interface Interface {
   readonly beginStopping: Effect.Effect<void>
 }
 
-/**
- * The same four states the local server uses, so an operator reads one
- * vocabulary across both processes. Readiness is deliberately separate from
- * liveness: a process that cannot reach Postgres is alive but must never be
- * routed to.
- */
+/** Readiness is separate from liveness: a process that cannot reach Postgres must never be routed to. */
 export class Service extends Context.Service<Service, Interface>()("@supercode/control/Status") {}
 
 export const make = Effect.fnUntraced(function* (options: { readonly initial?: State } = {}) {

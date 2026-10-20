@@ -17,6 +17,9 @@ export const CreateInput = Schema.Struct({
       "Parent directory for the new worktree. Uses the project's canonical configuration, then defaults to the server's data directory under worktree/<first six project ID characters>.",
   }),
   name: optional(Schema.String),
+  setup: optional(Schema.Boolean).annotate({
+    description: "Run the project's setup script after creating the worktree. Defaults to true; false skips it.",
+  }),
 }).annotate({ identifier: "Worktree.CreateInput" })
 export interface CreateInput extends Schema.Schema.Type<typeof CreateInput> {}
 

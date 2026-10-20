@@ -4,12 +4,7 @@ import { EOL } from "node:os"
 import { Commands } from "../../commands"
 import { Runtime } from "../../../framework/runtime"
 
-/**
- * Forgets the pairing locally. This is the machine's half of unpairing: it
- * stops the connector from reconnecting, but the account must still revoke the
- * machine from an app, because a local file cannot prove anything to the
- * control plane.
- */
+/** Forgets the pairing locally. The account must still revoke the machine from an app; a local file cannot prove anything to the control plane. */
 const handler = Effect.fn("cli.remote.unpair")(function* () {
   const found = yield* Enrollment.read.pipe(Effect.option)
   if (found._tag === "None") {

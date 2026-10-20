@@ -20,6 +20,9 @@
       "!**/.turbo",
       "!packages/client/src/**/generated",
       "!packages/client/src/effect/api",
+      "!packages/csp/src/protocol",
+      "!packages/csp/src/transport-stdio",
+      "!packages/csp/src/client",
       "!packages/ai/test/fixtures/recordings",
       "!sst-env.d.ts"
     ]

@@ -62,9 +62,9 @@ export function ToolDiffPreview({ preview, label, status, cwd, onOpen, onOpenFil
     status === "pending"
       ? "Proposed changes"
       : status === "rejected"
-        ? "Attempted changes · tool did not complete"
+        ? "Attempted changes; the tool did not complete"
         : preview.contentOnly
-          ? "Written content · previous contents unavailable"
+          ? "Written content. Previous contents unavailable."
           : "Change preview"
 
   return (

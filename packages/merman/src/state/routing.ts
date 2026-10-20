@@ -3,7 +3,7 @@ import { diagramLineGlyph } from "../core/drawing.js"
 import { orthogonalPathPoints, type DiagramDirection } from "../core/geometry.js"
 import { SpatialIndex, spatialPathClaim, spatialRectClaim } from "../core/spatial.js"
 import { diagramTextWidth, splitDiagramLines } from "../core/text.js"
-import type { StateDiagramBoxBounds as BoxBounds, StateDiagramNoteBounds } from "./layout.js"
+import type { StateDiagramBoxBounds, StateDiagramNoteBounds } from "./layout.js"
 import { stateDiagramNoteConnector } from "./note.js"
 import {
   createStateSearchBudget,
@@ -17,8 +17,8 @@ import { isHiddenCompositeMarker, type StateVisibleDiagram, type StateVisibleTra
 
 interface StateTransitionRoutePlanBase {
   transition: StateVisibleTransition
-  from: BoxBounds
-  to: BoxBounds
+  from: StateDiagramBoxBounds
+  to: StateDiagramBoxBounds
   targetIsChoice: boolean
   targetIsHiddenMarker: boolean
 }
@@ -70,7 +70,7 @@ export interface StateTransitionRenderOptions {
 
 export interface StateTransitionJunctionPlan {
   state: StateDiagramState
-  bounds: BoxBounds
+  bounds: StateDiagramBoxBounds
   connections: ReadonlySet<DiagramDirection>
   transitions: readonly StateVisibleTransition[]
   kind: "choice" | "hidden-composite-marker"
@@ -95,8 +95,8 @@ export function hasReverseTransition(diagram: StateDiagram, transition: StateDia
 
 export function isStateHorizontalFeedback(
   diagram: Pick<StateDiagram, "direction">,
-  from: BoxBounds,
-  to: BoxBounds,
+  from: StateDiagramBoxBounds,
+  to: StateDiagramBoxBounds,
 ): boolean {
   if (diagram.direction === "RL") return to.centerX > from.centerX
   return to.centerX < from.centerX
@@ -139,7 +139,7 @@ function feedbackIntervalsCross(
 
 function createFeedbackAllocations(
   diagram: StateVisibleDiagram,
-  bounds: ReadonlyMap<string, BoxBounds>,
+  bounds: ReadonlyMap<string, StateDiagramBoxBounds>,
   feedbackLaneY: number,
   laneGap: number,
   feedbackTopY?: number,
@@ -147,7 +147,7 @@ function createFeedbackAllocations(
   if (diagram.direction !== "LR" && diagram.direction !== "RL") return new Map()
   const allocations = new Map<StateVisibleTransition, FeedbackAllocation>()
   const sidedIntervals: Record<"bottom" | "top", FeedbackInterval[]> = { bottom: [], top: [] }
-  const canonicalSides = new Map<string, "bottom" | "top">()
+  const endpointSides = new Map<string, "bottom" | "top">()
   const topLaneY = feedbackTopY ?? Math.min(...[...bounds.values()].map((bound) => bound.top)) - 3
   const intervals: FeedbackInterval[] = []
 
@@ -163,12 +163,12 @@ function createFeedbackAllocations(
   for (const interval of intervals) {
     const endpointKey = `${interval.transition.from}\u0000${interval.transition.to}`
     const side =
-      canonicalSides.get(endpointKey) ??
+      endpointSides.get(endpointKey) ??
       (["bottom", "top"] as const).find(
         (candidate) => !sidedIntervals[candidate].some((existing) => feedbackIntervalsCross(existing, interval)),
       )
     if (!side) continue
-    canonicalSides.set(endpointKey, side)
+    endpointSides.set(endpointKey, side)
     interval.side = side
     sidedIntervals[side].push(interval)
   }
@@ -193,7 +193,7 @@ function createFeedbackAllocations(
 function hasOpposingTopConnector(
   diagram: StateVisibleDiagram,
   transition: StateVisibleTransition,
-  bounds: ReadonlyMap<string, BoxBounds>,
+  bounds: ReadonlyMap<string, StateDiagramBoxBounds>,
 ): boolean {
   const from = bounds.get(transition.from)
   const to = bounds.get(transition.to)
@@ -218,9 +218,9 @@ function hasOpposingTopConnector(
 function verticalCorridorCrossesUnrelatedState(
   diagram: StateVisibleDiagram,
   transition: StateVisibleTransition,
-  from: BoxBounds,
-  to: BoxBounds,
-  bounds: ReadonlyMap<string, BoxBounds>,
+  from: StateDiagramBoxBounds,
+  to: StateDiagramBoxBounds,
+  bounds: ReadonlyMap<string, StateDiagramBoxBounds>,
 ): boolean {
   const top = Math.min(from.top + from.height, to.top + to.height)
   const bottom = Math.max(from.top - 1, to.top - 1)
@@ -237,7 +237,7 @@ function verticalCorridorCrossesUnrelatedState(
   })
 }
 
-function hasVerticalCorridor(from: BoxBounds, to: BoxBounds): boolean {
+function hasVerticalCorridor(from: StateDiagramBoxBounds, to: StateDiagramBoxBounds): boolean {
   if (from.centerY < to.centerY) return from.top + from.height <= to.top - 1
   return from.top - 1 >= to.top + to.height
 }
@@ -245,9 +245,9 @@ function hasVerticalCorridor(from: BoxBounds, to: BoxBounds): boolean {
 function horizontalCorridorCrossesUnrelatedState(
   diagram: StateVisibleDiagram,
   transition: StateVisibleTransition,
-  from: BoxBounds,
-  to: BoxBounds,
-  bounds: ReadonlyMap<string, BoxBounds>,
+  from: StateDiagramBoxBounds,
+  to: StateDiagramBoxBounds,
+  bounds: ReadonlyMap<string, StateDiagramBoxBounds>,
 ): boolean {
   const leftToRight = from.centerX <= to.centerX
   const startX = leftToRight ? from.left + from.width : from.left - 1
@@ -274,9 +274,9 @@ function horizontalCorridorCrossesUnrelatedState(
 function bottomApproachX(
   diagram: StateVisibleDiagram,
   transition: StateVisibleTransition,
-  from: BoxBounds,
-  to: BoxBounds,
-  bounds: ReadonlyMap<string, BoxBounds>,
+  from: StateDiagramBoxBounds,
+  to: StateDiagramBoxBounds,
+  bounds: ReadonlyMap<string, StateDiagramBoxBounds>,
   railY: number,
 ): number {
   const targetX = to.width > 1 ? (from.centerX > to.centerX ? to.left + 1 : to.left + to.width - 2) : to.centerX
@@ -310,9 +310,9 @@ function bottomApproachX(
 function sideParallelTargetApproach(
   diagram: StateVisibleDiagram,
   transition: StateVisibleTransition,
-  from: BoxBounds,
-  to: BoxBounds,
-  bounds: ReadonlyMap<string, BoxBounds>,
+  from: StateDiagramBoxBounds,
+  to: StateDiagramBoxBounds,
+  bounds: ReadonlyMap<string, StateDiagramBoxBounds>,
   railX: number,
 ): "top" | "bottom" | undefined {
   const space = SpatialIndex.empty().add(
@@ -373,7 +373,7 @@ function innermostCommonComposite(
 
 export function createStateTransitionRoutePlans(
   diagram: StateVisibleDiagram,
-  bounds: ReadonlyMap<string, BoxBounds>,
+  bounds: ReadonlyMap<string, StateDiagramBoxBounds>,
   feedbackLaneY: number,
   feedbackTopY?: number,
 ): StateTransitionRoutePlan[] {
@@ -603,7 +603,7 @@ function addVerticalLine(
   }
 }
 
-function addRightDeparture(builder: StateTransitionRenderBuilder, bounds: BoxBounds): void {
+function addRightDeparture(builder: StateTransitionRenderBuilder, bounds: StateDiagramBoxBounds): void {
   if (bounds.width <= 1 || bounds.height <= 1) return
   addCell(builder, {
     x: bounds.left + bounds.width - 1,
@@ -612,12 +612,12 @@ function addRightDeparture(builder: StateTransitionRenderBuilder, bounds: BoxBou
   })
 }
 
-function addLeftDeparture(builder: StateTransitionRenderBuilder, bounds: BoxBounds): void {
+function addLeftDeparture(builder: StateTransitionRenderBuilder, bounds: StateDiagramBoxBounds): void {
   if (bounds.width <= 1 || bounds.height <= 1) return
   addCell(builder, { x: bounds.left, y: bounds.centerY, char: BorderChars.rounded.rightT })
 }
 
-function addBottomDeparture(builder: StateTransitionRenderBuilder, bounds: BoxBounds, x: number): void {
+function addBottomDeparture(builder: StateTransitionRenderBuilder, bounds: StateDiagramBoxBounds, x: number): void {
   if (bounds.width <= 1 || bounds.height <= 1) return
   addCell(builder, {
     x,
@@ -626,7 +626,7 @@ function addBottomDeparture(builder: StateTransitionRenderBuilder, bounds: BoxBo
   })
 }
 
-function addTopDeparture(builder: StateTransitionRenderBuilder, bounds: BoxBounds, x: number): void {
+function addTopDeparture(builder: StateTransitionRenderBuilder, bounds: StateDiagramBoxBounds, x: number): void {
   if (bounds.width <= 1 || bounds.height <= 1) return
   addCell(builder, { x, y: bounds.top, char: BorderChars.rounded.bottomT })
 }
@@ -687,11 +687,11 @@ function addSelfTransition(builder: StateTransitionRenderBuilder): void {
   if (transition.label) addLabel(builder, targetX + 2, lane === 0 ? bottomY + 1 : railY - 1, transition.label)
 }
 
-function outsideBottomY(bounds: BoxBounds): number {
+function outsideBottomY(bounds: StateDiagramBoxBounds): number {
   return bounds.top + bounds.height
 }
 
-function outsideTopY(bounds: BoxBounds): number {
+function outsideTopY(bounds: StateDiagramBoxBounds): number {
   return bounds.top - 1
 }
 
@@ -824,7 +824,7 @@ function addSideParallelTransition(builder: StateTransitionRenderBuilder): void 
   }
 }
 
-function innerConnectorX(bounds: BoxBounds, preferredX: number): number {
+function innerConnectorX(bounds: StateDiagramBoxBounds, preferredX: number): number {
   if (bounds.width <= 2) return bounds.centerX
   return Math.max(bounds.left + 1, Math.min(bounds.left + bounds.width - 2, preferredX))
 }
@@ -955,7 +955,7 @@ function createStateTransitionRenderPlan(route: StateTransitionRoutePlan): State
   return builder
 }
 
-function pointIsInsideBounds(point: StateTransitionPathPoint, bounds: BoxBounds): boolean {
+function pointIsInsideBounds(point: StateTransitionPathPoint, bounds: StateDiagramBoxBounds): boolean {
   return (
     point[0] >= bounds.left &&
     point[0] < bounds.left + bounds.width &&
@@ -967,7 +967,7 @@ function pointIsInsideBounds(point: StateTransitionPathPoint, bounds: BoxBounds)
 function routeIntersectsUnrelatedState(
   plan: StateTransitionRenderPlan,
   diagram: StateVisibleDiagram,
-  bounds: ReadonlyMap<string, BoxBounds>,
+  bounds: ReadonlyMap<string, StateDiagramBoxBounds>,
   noteBounds: readonly StateDiagramNoteBounds[],
 ): boolean {
   if (
@@ -1002,7 +1002,7 @@ function findBodySafePath(
   start: StateTransitionPathPoint,
   end: StateTransitionPathPoint,
   diagram: StateVisibleDiagram,
-  bounds: ReadonlyMap<string, BoxBounds>,
+  bounds: ReadonlyMap<string, StateDiagramBoxBounds>,
   plan: StateTransitionRenderPlan,
   search: StateSearchSpace,
   budget: StateSearchBudget,
@@ -1058,7 +1058,7 @@ function findBodySafePath(
 function bodySafeTransitionPlan(
   plan: StateTransitionRenderPlan,
   diagram: StateVisibleDiagram,
-  bounds: ReadonlyMap<string, BoxBounds>,
+  bounds: ReadonlyMap<string, StateDiagramBoxBounds>,
   noteBounds: readonly StateDiagramNoteBounds[],
   search: StateSearchSpace,
   budget: StateSearchBudget,
@@ -1090,7 +1090,7 @@ function bodySafeTransitionPlan(
 function alternateBodySafeTransitionPlan(
   plan: StateTransitionRenderPlan,
   diagram: StateVisibleDiagram,
-  bounds: ReadonlyMap<string, BoxBounds>,
+  bounds: ReadonlyMap<string, StateDiagramBoxBounds>,
   noteBounds: readonly StateDiagramNoteBounds[],
   search: StateSearchSpace,
   budget: StateSearchBudget,
@@ -1112,7 +1112,7 @@ function alternateBodySafeTransitionPlan(
   return candidates.sort((left, right) => left.path.length - right.path.length)[0] ?? plan
 }
 
-function stateRoutePorts(bounds: BoxBounds): Array<{
+function stateRoutePorts(bounds: StateDiagramBoxBounds): Array<{
   outside: StateTransitionPathPoint
   border: StateTransitionPathPoint
   char: string
@@ -1221,7 +1221,7 @@ function stateTransitionLabelCandidates(
 function placeStateTransitionLabels(
   plans: readonly StateTransitionRenderPlan[],
   diagram: StateVisibleDiagram,
-  bounds: ReadonlyMap<string, BoxBounds>,
+  bounds: ReadonlyMap<string, StateDiagramBoxBounds>,
   noteBounds: readonly StateDiagramNoteBounds[],
 ): StateTransitionRenderPlan[] {
   let space = SpatialIndex.empty().add(
@@ -1382,7 +1382,7 @@ function placeStateTransitionLabels(
 
 export function createStateTransitionRenderPlans(
   diagram: StateVisibleDiagram,
-  bounds: ReadonlyMap<string, BoxBounds>,
+  bounds: ReadonlyMap<string, StateDiagramBoxBounds>,
   feedbackLaneY: number,
   options: StateTransitionRenderOptions = {},
 ): StateTransitionRenderPlan[] {
@@ -1447,7 +1447,7 @@ function pathsIntersect(
 
 function transitionObstacles(
   diagram: StateVisibleDiagram,
-  bounds: ReadonlyMap<string, BoxBounds>,
+  bounds: ReadonlyMap<string, StateDiagramBoxBounds>,
   noteBounds: readonly StateDiagramNoteBounds[],
 ): SpatialIndex {
   return SpatialIndex.empty().add(
@@ -1486,7 +1486,7 @@ function connectionDirection(from: StateTransitionPathPoint, to: StateTransition
 
 export function createStateTransitionJunctionPlans(
   diagram: StateVisibleDiagram,
-  bounds: ReadonlyMap<string, BoxBounds>,
+  bounds: ReadonlyMap<string, StateDiagramBoxBounds>,
   renderPlans: readonly StateTransitionRenderPlan[],
 ): StateTransitionJunctionPlan[] {
   const renderPlanByTransition = new Map(renderPlans.map((plan) => [plan.route.transition, plan]))

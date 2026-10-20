@@ -111,7 +111,7 @@ describe("HttpApiCodegen.generate", () => {
     )
   })
 
-  test("allows Promise outputs to use an authoritative imported wire type", () => {
+  test("allows Promise outputs to use an imported wire type", () => {
     const contract = compileContract(
       api(HttpApiEndpoint.get("events", "/event", { success: HttpApiSchema.StreamSse({ data: Schema.Unknown }) })),
     )
@@ -1487,7 +1487,7 @@ describe("HttpApiCodegen.generate", () => {
           }),
         ),
       ),
-    ).toThrow("Effect schema requires authoritative import: session.get")
+    ).toThrow("Effect schema requires an imported definition: session.get")
   })
 
   test("rejects same-shape custom transformations", () => {
@@ -1499,7 +1499,7 @@ describe("HttpApiCodegen.generate", () => {
     )
 
     expect(() => compile(api(HttpApiEndpoint.get("get", "/session", { success: Trimmed })))).toThrow(
-      "Effect schema requires authoritative import: session.get",
+      "Effect schema requires an imported definition: session.get",
     )
   })
 
@@ -1540,7 +1540,7 @@ describe("HttpApiCodegen.generate", () => {
     const Altered = Schema.make<Schema.Top>(ast)
 
     expect(() => compile(api(HttpApiEndpoint.get("get", "/session", { success: Altered })))).toThrow(
-      "Effect schema requires authoritative import: session.get",
+      "Effect schema requires an imported definition: session.get",
     )
   })
 

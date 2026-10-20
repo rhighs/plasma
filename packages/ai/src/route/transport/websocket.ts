@@ -8,7 +8,7 @@ import {
   type HttpContext,
   type TransportOperation,
 } from "../../schema/index.js"
-import * as HttpTransport from "./http.js"
+import { jsonRequestParts } from "./http.js"
 import type { Transport } from "./index.js"
 import type {
   ChannelObservation,
@@ -464,7 +464,7 @@ export const json = <Body, Message>(input: JsonInput<Body, Message>): JsonTransp
   with: (patch) => json({ ...input, ...patch }),
   prepare: (prepareInput) =>
     Effect.gen(function* () {
-      const parts = yield* HttpTransport.jsonRequestParts({
+      const parts = yield* jsonRequestParts({
         ...prepareInput,
       })
       return {

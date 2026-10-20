@@ -6,6 +6,7 @@ import type { Event } from "@supercode/schema/event"
 import { SessionID } from "@supercode/schema/session-id"
 import { NonNegativeInt } from "@supercode/schema/schema"
 import { makeLocationNode } from "@supercode/util/effect/app-node"
+import { Global } from "@supercode/util/global"
 import { Hash } from "@supercode/util/hash"
 import { Bus } from "../bus.js"
 import { Config } from "../config.js"
@@ -121,10 +122,7 @@ export interface EventPublisher {
 export interface Store {
   readonly binding: (sessionID: SessionID) => Effect.Effect<HarnessStore.Binding | undefined>
   readonly get: (sessionID: SessionID) => Effect.Effect<HarnessStore.Snapshot | undefined>
-  readonly run: (input: {
-    readonly sessionID: SessionID
-    readonly runID: Harness.RunID
-  }) => Effect.Effect<HarnessStore.Run | undefined>
+  readonly run: (runID: Harness.RunID) => Effect.Effect<HarnessStore.StoredRun | undefined>
 }
 
 /** Server-only command plus the public-safe proof captured from that same admission snapshot. */
@@ -305,6 +303,7 @@ type InteractionCorrelation =
 export const make = (dependencies: Dependencies) =>
   Effect.gen(function* () {
     const locks = KeyedMutex.makeUnsafe<SessionID>()
+    const runLocks = KeyedMutex.makeUnsafe<Harness.RunID>()
     const launches = new Map<SessionID, LiveLaunch>()
     // Closes the gap between stopping a child and the caller's durable session deletion.
     const removals = new Set<SessionID>()
@@ -382,15 +381,18 @@ export const make = (dependencies: Dependencies) =>
           if (fact.event === Harness.Event.Run.Terminalized) {
             if (launch.terminalized) return Effect.void
             launch.terminalizing = true
+            const terminal = fact.data as Event.Data<typeof Harness.Event.Run.Terminalized>
             return cancelPendingInteractions(launch).pipe(
               Effect.andThen(
                 Effect.sync(() => {
                   launch.terminalized = true
                 }),
               ),
-              Effect.andThen(
-                publish(Harness.Event.Run.Terminalized, fact.data as Event.Data<typeof Harness.Event.Run.Terminalized>),
-              ),
+              Effect.andThen(publish(Harness.Event.Run.Terminalized, terminal)),
+              // Provider protocols may remain resident after a completed turn. Close the owned child
+              // after the durable result is visible so another run can be admitted for this Session.
+              Effect.andThen(execution.finish(launch.input.sessionID, terminal.status)),
+              Effect.asVoid,
             )
           }
           if (fact.event === Harness.Event.Interaction.Cancelled)
@@ -631,21 +633,19 @@ export const make = (dependencies: Dependencies) =>
         ),
     }
 
+    const command = (input: HarnessProcess.Input) => {
+      const launch = state(input)
+      if (!launch) throw new Error("Harness process was not admitted.")
+      return launch.command
+    }
+
     const process = yield* dependencies.process
       ? dependencies.process({
-          command: (input) => {
-            const launch = state(input)
-            if (!launch) throw new Error("Harness process was not admitted.")
-            return launch.command
-          },
+          command,
           bridge,
         })
       : HarnessContainedProcess.make({
-          command: (input) => {
-            const launch = state(input)
-            if (!launch) throw new Error("Harness process was not admitted.")
-            return launch.command
-          },
+          command,
           bridge,
         })
 
@@ -708,115 +708,120 @@ export const make = (dependencies: Dependencies) =>
           ),
         )
 
-    const run = (input: { readonly sessionID: SessionID } & RunInput) =>
-      locks.withLock(input.sessionID)(
-        Effect.gen(function* () {
-          const binding = yield* requireBinding(input.sessionID)
-          const runID = input.id ?? newRunID()
-          if (removals.has(input.sessionID)) return yield* new RunConflict({ sessionID: input.sessionID, runID })
-          const admitted = yield* dependencies.store.run({ sessionID: input.sessionID, runID })
-          if (admitted) {
-            if (admitted.text === input.text) return admitted
-            return yield* new RunConflict({ sessionID: input.sessionID, runID })
-          }
-          const snapshot = yield* dependencies.store.get(input.sessionID)
-          if (snapshot?.lifecycle === "recovery-required")
-            return yield* new RecoveryUnavailable({ sessionID: input.sessionID })
-          if (snapshot && snapshot.lifecycle !== "ready" && snapshot.lifecycle !== "settled") {
-            return yield* new RunConflict({ sessionID: input.sessionID, runID })
-          }
-          const conversation = settledConversation(snapshot, binding.provider)
-          const resumeThreadID = conversation?.provider === "codex" ? threadIDFromConversation(conversation) : undefined
-          const resumeSessionID =
-            conversation?.provider === "claude" ? ClaudeStream.sessionIDFromConversation(conversation) : undefined
-          if (
-            conversation !== undefined &&
-            ((binding.provider === "codex" && resumeThreadID === undefined) ||
-              (binding.provider === "claude" && resumeSessionID === undefined))
-          ) {
-            return yield* new RecoveryUnavailable({ sessionID: input.sessionID })
-          }
-          const launchInput: LaunchInput = {
-            sessionID: input.sessionID,
-            launchID: newLaunchID(),
-            runID,
-            provider: binding.provider,
-            text: input.text,
-            ...(conversation === undefined ? {} : { conversation }),
-          }
-          const resolved = yield* dependencies.command(launchInput)
-          const admittedInput = "command" in resolved ? { ...launchInput, evidence: resolved.evidence } : launchInput
-          const launch: LiveLaunch = {
-            input: admittedInput,
-            command: "command" in resolved ? resolved.command : resolved,
-            interactions: new Map(),
-            ...(binding.provider === "codex"
-              ? {
-                  codex: {
-                    decoder: new CodexFrameDecoder(),
-                    normalizer: new CodexNormalizer({
-                      sessionID: launchInput.sessionID,
-                      launchID: launchInput.launchID,
-                      runID: launchInput.runID,
-                      protocol: CodexProtocol.v2,
-                      ...(resumeThreadID === undefined ? {} : { threadID: resumeThreadID, conversationKnown: true }),
-                      nextTranscriptOrdinal: NonNegativeInt.make(0),
-                    }),
-                    text: new TextDecoder(),
-                    pending: new Map(),
-                    ...(resumeThreadID === undefined ? {} : { resumeThreadID }),
-                    nextRequestID: 1,
-                  },
-                }
-              : {
-                  claude: {
-                    parser: ClaudeStream.create({
-                      protocolVersion: ClaudeStream.protocolVersion,
-                      launchID: launchInput.launchID,
-                      runID: launchInput.runID,
-                      ...(resumeSessionID === undefined ? {} : { expectedSessionID: resumeSessionID }),
-                      ids: {
-                        interaction: (requestID) =>
-                          Harness.InteractionID.make(`hint_claude_${idPart(runID)}_${idPart(requestID)}`),
-                        work: (workID) => Harness.WorkID.make(`hwork_claude_${idPart(runID)}_${idPart(workID)}`),
-                      },
-                    }),
-                    text: new TextDecoder(),
-                  },
-                }),
-            dispatch: "admitted",
-            terminalized: false,
-            indeterminate: false,
-            terminalizing: false,
-          }
-          launches.set(input.sessionID, launch)
-          yield* execution.launch(launch.input).pipe(Effect.tapError(() => release(launch)))
-          if (!launch.control) {
-            yield* markIndeterminate(launch)
-            yield* execution.interrupt(input.sessionID).pipe(Effect.ignore)
-            return yield* new LiveBridgeUnavailable({ sessionID: input.sessionID })
-          }
-          launch.dispatch = "intended"
-          yield* publish(Harness.Event.Run.DispatchIntended, {
-            sessionID: input.sessionID,
-            launchID: launchInput.launchID,
-            runID,
-          })
-          yield* dispatch(launch).pipe(
-            Effect.catch(() =>
-              markIndeterminate(launch).pipe(
-                Effect.andThen(Effect.fail(new DispatchIndeterminate({ sessionID: input.sessionID, runID }))),
+    const run = (input: { readonly sessionID: SessionID } & RunInput) => {
+      const runID = input.id ?? newRunID()
+      return runLocks.withLock(runID)(
+        locks.withLock(input.sessionID)(
+          Effect.gen(function* () {
+            const binding = yield* requireBinding(input.sessionID)
+            if (removals.has(input.sessionID)) return yield* new RunConflict({ sessionID: input.sessionID, runID })
+            const admitted = yield* dependencies.store.run(runID)
+            if (admitted) {
+              if (admitted.sessionID === input.sessionID && admitted.run.text === input.text) return admitted.run
+              return yield* new RunConflict({ sessionID: input.sessionID, runID })
+            }
+            if (launches.has(input.sessionID)) return yield* new RunConflict({ sessionID: input.sessionID, runID })
+            const snapshot = yield* dependencies.store.get(input.sessionID)
+            if (snapshot?.lifecycle === "recovery-required")
+              return yield* new RecoveryUnavailable({ sessionID: input.sessionID })
+            if (snapshot && snapshot.lifecycle !== "ready" && snapshot.lifecycle !== "settled") {
+              return yield* new RunConflict({ sessionID: input.sessionID, runID })
+            }
+            const conversation = settledConversation(snapshot, binding.provider)
+            const resumeThreadID =
+              conversation?.provider === "codex" ? threadIDFromConversation(conversation) : undefined
+            const resumeSessionID =
+              conversation?.provider === "claude" ? ClaudeStream.sessionIDFromConversation(conversation) : undefined
+            if (
+              conversation !== undefined &&
+              ((binding.provider === "codex" && resumeThreadID === undefined) ||
+                (binding.provider === "claude" && resumeSessionID === undefined))
+            ) {
+              return yield* new RecoveryUnavailable({ sessionID: input.sessionID })
+            }
+            const launchInput: LaunchInput = {
+              sessionID: input.sessionID,
+              launchID: newLaunchID(),
+              runID,
+              provider: binding.provider,
+              text: input.text,
+              ...(conversation === undefined ? {} : { conversation }),
+            }
+            const resolved = yield* dependencies.command(launchInput)
+            const admittedInput = "command" in resolved ? { ...launchInput, evidence: resolved.evidence } : launchInput
+            const launch: LiveLaunch = {
+              input: admittedInput,
+              command: "command" in resolved ? resolved.command : resolved,
+              interactions: new Map(),
+              ...(binding.provider === "codex"
+                ? {
+                    codex: {
+                      decoder: new CodexFrameDecoder(),
+                      normalizer: new CodexNormalizer({
+                        sessionID: launchInput.sessionID,
+                        launchID: launchInput.launchID,
+                        runID: launchInput.runID,
+                        protocol: CodexProtocol.v2,
+                        ...(resumeThreadID === undefined ? {} : { threadID: resumeThreadID, conversationKnown: true }),
+                        nextTranscriptOrdinal: NonNegativeInt.make(0),
+                      }),
+                      text: new TextDecoder(),
+                      pending: new Map(),
+                      ...(resumeThreadID === undefined ? {} : { resumeThreadID }),
+                      nextRequestID: 1,
+                    },
+                  }
+                : {
+                    claude: {
+                      parser: ClaudeStream.create({
+                        protocolVersion: ClaudeStream.protocolVersion,
+                        launchID: launchInput.launchID,
+                        runID: launchInput.runID,
+                        ...(resumeSessionID === undefined ? {} : { expectedSessionID: resumeSessionID }),
+                        ids: {
+                          interaction: (requestID) =>
+                            Harness.InteractionID.make(`hint_claude_${idPart(runID)}_${idPart(requestID)}`),
+                          work: (workID) => Harness.WorkID.make(`hwork_claude_${idPart(runID)}_${idPart(workID)}`),
+                        },
+                      }),
+                      text: new TextDecoder(),
+                    },
+                  }),
+              dispatch: "admitted",
+              terminalized: false,
+              indeterminate: false,
+              terminalizing: false,
+            }
+            launches.set(input.sessionID, launch)
+            yield* execution.launch(launch.input).pipe(Effect.tapError(() => release(launch)))
+            if (!launch.control) {
+              yield* markIndeterminate(launch)
+              yield* execution.interrupt(input.sessionID).pipe(Effect.ignore)
+              return yield* new LiveBridgeUnavailable({ sessionID: input.sessionID })
+            }
+            launch.dispatch = "intended"
+            yield* publish(Harness.Event.Run.DispatchIntended, {
+              sessionID: input.sessionID,
+              launchID: launchInput.launchID,
+              runID,
+            })
+            yield* dispatch(launch).pipe(
+              Effect.catch(() =>
+                markIndeterminate(launch).pipe(
+                  Effect.andThen(Effect.fail(new DispatchIndeterminate({ sessionID: input.sessionID, runID }))),
+                ),
               ),
-            ),
-          )
-          return {
-            id: runID,
-            launchID: launchInput.launchID,
-            text: input.text,
-            dispatch: "intended",
-          } satisfies Harness.Run
-        }),
+            )
+            return {
+              id: runID,
+              launchID: launchInput.launchID,
+              text: input.text,
+              dispatch: "intended",
+            } satisfies Harness.Run
+          }),
+        ),
       )
+    }
 
     const steerRun = (input: { readonly sessionID: SessionID } & SteerInput) =>
       locks.withLock(input.sessionID)(
@@ -912,6 +917,16 @@ export const make = (dependencies: Dependencies) =>
         }),
       )
 
+    const interrupt = (sessionID: SessionID) =>
+      locks
+        .withLock(sessionID)(
+          Effect.sync(() => {
+            const launch = launches.get(sessionID)
+            if (launch) launch.terminalizing = true
+          }),
+        )
+        .pipe(Effect.andThen(execution.interrupt(sessionID)))
+
     const remove = <E, R>(input: RemoveInput<E, R>) =>
       Effect.gen(function* () {
         const active = yield* locks.withLock(input.sessionID)(
@@ -940,14 +955,14 @@ export const make = (dependencies: Dependencies) =>
               return false
             }
             removals.add(input.sessionID)
-            if (!launch?.terminalizing) {
-              if (launch) launch.terminalizing = true
-              yield* execution.interrupt(input.sessionID)
-            }
+            if (launch) launch.terminalizing = true
             return true
           }),
         )
-        if (active) yield* execution.awaitIdle(input.sessionID)
+        if (active) {
+          yield* execution.interrupt(input.sessionID)
+          yield* execution.awaitIdle(input.sessionID)
+        }
         yield* locks.withLock(input.sessionID)(
           Effect.gen(function* () {
             const snapshot = yield* dependencies.store.get(input.sessionID)
@@ -974,7 +989,7 @@ export const make = (dependencies: Dependencies) =>
     return {
       run,
       steer: steerRun,
-      interrupt: execution.interrupt,
+      interrupt,
       respond: respondToInteraction,
       recover,
       remove,
@@ -1020,7 +1035,6 @@ function publicInteractionState(input: HarnessStore.Interaction): Harness.Intera
   }
 }
 
-/** Builds private Claude CLI arguments from a server-owned conversation binding. */
 export function claudeArgs(conversation?: Harness.ConversationInfo): string[] {
   const resume = conversation === undefined ? undefined : ClaudeStream.sessionIDFromConversation(conversation)
   return [
@@ -1083,6 +1097,7 @@ const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const config = yield* Config.Service
+    const global = yield* Global.Service
     const profileDirectory = HarnessProfile.directoryValidator((yield* Environment.Service).files)
     const location = yield* Location.Service
     const bus = yield* Bus.Service
@@ -1094,7 +1109,9 @@ const layer = Layer.effect(
         command: (input) =>
           Effect.gen(function* () {
             if (location.workspaceID !== undefined) return yield* new CommandUnavailable(input)
-            const settings = HarnessConfig.resolve(yield* config.entries())
+            const settings = HarnessConfig.resolve(yield* config.entries(), {
+              serverConfigDirectory: global.config,
+            })
             const plan = yield* launchPlan(input, settings, location.directory, profileDirectory, readiness)
             if (!plan) return yield* new CommandUnavailable(input)
             return plan
@@ -1107,5 +1124,5 @@ const layer = Layer.effect(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [Bus.node, Config.node, Environment.node, HarnessReadiness.node, HarnessStore.node, Location.node],
+  deps: [Bus.node, Config.node, Environment.node, Global.node, HarnessReadiness.node, HarnessStore.node, Location.node],
 })

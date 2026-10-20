@@ -34,20 +34,12 @@ export type LanguageModelFactory<Base, Mode extends ApiKeyMode, LanguageModel> =
   ...args: LanguageModelArgs<Base, Mode>
 ) => LanguageModel
 
-/**
- * Require at least one of the keys in `T`. Use for option shapes where any
- * subset of fields is acceptable but at least one must be present (e.g. Azure
- * accepts `resourceName` or `baseURL`).
- */
+/** At least one key of `T` must be present (e.g. Azure accepts `resourceName` or `baseURL`). */
 export type AtLeastOne<T> = {
   [K in keyof T]: Required<Pick<T, K>> & Partial<Omit<T, K>>
 }[keyof T]
 
-/**
- * Standard bearer-auth resolution for providers: honor an explicit `auth`
- * override, otherwise resolve `apiKey` (option > config var) and apply it as
- * a bearer token.
- */
+/** Bearer auth: an explicit `auth` wins, otherwise `apiKey`, otherwise the env var. */
 export const bearer = (
   options: ProviderAuthOption<"optional">,
   envVar: string | ReadonlyArray<string>,

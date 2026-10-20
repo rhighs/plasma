@@ -899,11 +899,7 @@ const RENAMED_TOOLS: Readonly<Record<string, string>> = { bash: "shell", task: "
 const PATH_TOOLS = ["read", "edit", "write"]
 const REMOVED_TOOLS = ["todowrite"]
 
-/**
- * Tells the model about V1 tools it called in the still-visible history whose
- * V2 names or arguments differ, so it does not repeat those calls. Only tools
- * that actually appear after the last compaction are mentioned.
- */
+/** Tells the model which visible V1 tool calls (after the last compaction) use names or arguments that differ in V2. */
 function legacyToolNotice(messages: ReadonlyArray<TransformResult["messages"][number]>) {
   const start = messages.findLastIndex((message) => message.type === "compaction")
   const called = new Set(

@@ -10,10 +10,6 @@ import { FalQueue } from "./utils/fal-queue.js"
 
 const route = MediaProtocol.identity({ id: "fal-video", name: "fal Video", provider: "fal" })
 
-// ---------------------------------------------------------------------------
-// 1. Public model input
-// ---------------------------------------------------------------------------
-
 /**
  * Provider-native input. fal video endpoints are model-specific: `duration` is a string enum whose values differ per
  * model (`"8s"` for Veo, `"5"` for Kling), and last-frame fields are named per model (`end_image_url`,
@@ -24,10 +20,6 @@ export type FalVideoOptions = {
 } & Record<string, unknown>
 
 export type Request = VideoRequestFor<FalVideoOptions>
-
-// ---------------------------------------------------------------------------
-// 2. Response schema
-// ---------------------------------------------------------------------------
 
 const QueueResult = Schema.StructWithRest(
   Schema.Struct({
@@ -41,10 +33,6 @@ const QueueResult = Schema.StructWithRest(
   }),
   [Schema.Record(Schema.String, Schema.Unknown)],
 )
-
-// ---------------------------------------------------------------------------
-// 5. Request body construction
-// ---------------------------------------------------------------------------
 
 const fromRequest = Effect.fn("FalVideo.fromRequest")(function* (request: Request) {
   if (request.frames?.last !== undefined)
@@ -73,10 +61,6 @@ const fromRequest = Effect.fn("FalVideo.fromRequest")(function* (request: Reques
   )
 })
 
-// ---------------------------------------------------------------------------
-// 6. Response decoding
-// ---------------------------------------------------------------------------
-
 const decodeQueueResult = route.decodeJson(QueueResult)
 
 const decodeResult = Effect.fn("FalVideo.decodeResult")(function* (
@@ -98,10 +82,6 @@ const decodeResult = Effect.fn("FalVideo.decodeResult")(function* (
     },
   })
 })
-
-// ---------------------------------------------------------------------------
-// 7. Protocol and route
-// ---------------------------------------------------------------------------
 
 export const protocol = FalQueue.protocol<Request, VideoResponse>(route, {
   unsupported: ["n", "durationSeconds", "references"],

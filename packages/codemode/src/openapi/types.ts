@@ -21,10 +21,7 @@ export type SecurityScheme =
   | { readonly type: "oauth2" }
   | { readonly type: "openIdConnect" }
 
-/**
- * Credential material returned by a host auth resolver. `apiKey` uses the scheme's carrier;
- * `header` supports nonstandard schemes.
- */
+/** Credential material returned by a host auth resolver. `apiKey` uses the scheme's carrier; `header` supports nonstandard schemes. */
 export type Credential =
   | { readonly type: "bearer"; readonly token: string }
   | { readonly type: "basic"; readonly username: string; readonly password: string }

@@ -2,16 +2,7 @@ export * as Tokens from "./tokens.js"
 
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
 
-/**
- * Access tokens are stateless and short-lived: a signed compact payload, so
- * verifying one costs an HMAC and no database round trip. Revocation is still
- * immediate because every request also loads the login session row it names —
- * the signature proves authenticity, the row proves the device is still
- * allowed.
- *
- * Refresh tokens are opaque random strings. Only their SHA-256 is stored, and
- * the hash is rotated on every use.
- */
+/** Access tokens are signed payloads; revocation still works because each request loads its login session row. */
 export interface AccessClaims {
   readonly sub: string
   readonly sid: string
@@ -64,14 +55,4 @@ export function sameHash(left: string, right: string): boolean {
   const a = Buffer.from(left, "utf8")
   const b = Buffer.from(right, "utf8")
   return a.length === b.length && timingSafeEqual(a, b)
-}
-
-/**
- * A stable, non-secret fingerprint of a public key, shown to a human during
- * pairing so they can recognize the machine. Not a key id — derived from the
- * key material itself so it survives a re-registration.
- */
-export function keyFingerprint(publicKey: string): string {
-  const digest = createHmac("sha256", "fingerprint").update(publicKey).digest("hex")
-  return digest.slice(0, 32).replace(/(.{4})(?=.)/g, "$1:")
 }

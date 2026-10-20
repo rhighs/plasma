@@ -26,9 +26,5 @@ export type Generation = PluginDefinition & {
 
 export class Service extends Context.Service<Service, Interface>()("@supercode/Plugin") {}
 
-/**
- * Session entry points wait here before reading plugin-provided state such as commands, skills, hooks,
- * and the model catalog. A cold Location activates its plugins asynchronously, so without the wait an
- * early request observes an empty registry and admits or fails work the plugins would have shaped.
- */
+/** Session entry points wait here before reading plugin state; a cold Location activates asynchronously. */
 export const awaitActivation = Service.use((plugins) => plugins.awaitActivation)

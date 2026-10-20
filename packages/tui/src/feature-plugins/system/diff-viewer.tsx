@@ -296,7 +296,7 @@ function DiffBaseDialog(props: {
 
 type DiffPreferences = { tree?: boolean; single?: boolean; view?: "auto" | DiffView }
 
-export function DiffViewerContent(props: {
+function DiffViewerContent(props: {
   context: Plugin.Context
   files: readonly DiffFile[]
   loading?: boolean
@@ -865,9 +865,7 @@ export function DiffViewerContent(props: {
           </Match>
           <Match when={!props.loading && props.unavailable}>
             <box flexGrow={1} padding={2}>
-              <text fg={theme.text.muted}>
-                Committed comparison unavailable without base metadata. Choose a base branch from Diff source.
-              </text>
+              <text fg={theme.text.muted}>Committed comparison needs a base branch. Choose one from Diff source.</text>
             </box>
           </Match>
           <Match when={!props.loading && files().length === 0}>

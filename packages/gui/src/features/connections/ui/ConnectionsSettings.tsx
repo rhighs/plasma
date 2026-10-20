@@ -120,17 +120,17 @@ export function ConnectionsSettings() {
                 supportedProviders: REMOTE_PROVIDERS,
               })
               if (host.environmentId !== machine.environmentId) throw new Error("Host identity changed")
-              if (!host.providers.length) label = "Connected · install a supported provider on the host"
+              if (!host.providers.length) label = "Connected. Install a supported provider on the host."
               const update =
                 !host.capabilities?.includes("workspace.run") || !host.capabilities?.includes("git.worktreeCreate")
-              if (update) label = "Connected · host update needed for Explorer and Changes"
+              if (update) label = "Connected. Update the host for Explorer and Changes."
               if (!disposed)
                 setNeedsUpdate((current) => ({
                   ...current,
                   [machine.id]: update,
                 }))
             } catch {
-              label = "Offline · reconnect to check access"
+              label = "Offline. Reconnect to check access."
             }
             if (!disposed) setStatus((current) => ({ ...current, [machine.id]: label }))
           }),

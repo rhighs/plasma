@@ -4,18 +4,7 @@ import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify } 
 import { Context, Effect, Layer } from "effect"
 import { Database } from "./db.js"
 
-/**
- * The control plane's own long-lived Ed25519 identity.
- *
- * It exists from the first release even though only the relay will use it for
- * now: the pairing enrollment hands this public key to the machine, and
- * changing it later would mean re-pairing every machine. Better to mint it once
- * and grow into it.
- *
- * The private key lives in the same database as everything else, which is
- * already the trust anchor for this service. It is not a second secret to
- * protect, and it does not protect anything the database does not already hold.
- */
+// The control plane's Ed25519 identity. Pairing hands its public key to machines, so it is minted once and never rotated.
 const singletonID = "control"
 
 export interface Interface {

@@ -6,19 +6,7 @@ import { Button, Note, Row, Screen, TextField } from "../components/index.js"
 import { message, utcDateTime } from "../data/index.js"
 import { useTheme } from "../theme/index.js"
 
-/**
- * Pairing approval: the human half of the device-code ceremony, and the one
- * consequential action this client performs.
- *
- * The account is already signed in, so this screen only has to show what the
- * request is before it is honored — machine name, host, key fingerprint — and
- * let the user approve or deny. The code names the request, so the fingerprint
- * is what tells the user it is the machine they think it is.
- *
- * The reference makes a consequential action deliberate the same way: state
- * exactly what happens and what does not, keep the safe choice beside the
- * committing one, and never leave a dead request looking answerable.
- */
+/** Approves or denies a pairing request from the device-code flow. */
 export interface PairMachineScreenProps {
   readonly initialCode?: string
   readonly onApproved?: (machineName: string) => void
@@ -31,12 +19,7 @@ export interface PairingOutcome {
   readonly body: string
 }
 
-/**
- * The state of a looked-up request that is no longer a decision: pairing is
- * settled, refused, or the code is spent. `pending` is the only status the
- * screen may offer Approve or Deny on, so everything else is answered here —
- * otherwise a spent request would still render a commit button.
- */
+/** Settled requests get an outcome note; only `pending` keeps Approve and Deny. */
 export function pairingOutcome(preview: {
   readonly status: RemotePairing.Status
   readonly machine_name: string
@@ -105,11 +88,6 @@ export function PairMachineScreen(props: PairMachineScreenProps) {
     )
   }
 
-  /**
-   * The code that was looked up answers the decision, not whatever is in the
-   * field now: the user can edit the field while a request is on screen, and
-   * approving must never commit a request that was not the one reviewed.
-   */
   const decide = (previewed: RemotePairing.Preview, approve: boolean) => {
     setBusy(true)
     setError(undefined)
@@ -170,11 +148,6 @@ export function PairMachineScreen(props: PairMachineScreenProps) {
   )
 }
 
-/**
- * The decision itself. A dashed outline marks it as waiting on a person, the
- * consequence is spelled out before the buttons, and the safe answer sits
- * left of the one that grants access.
- */
 function PairingReview(props: {
   readonly preview: RemotePairing.Preview
   readonly busy: boolean

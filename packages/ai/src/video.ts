@@ -6,10 +6,6 @@ import { MediaRoute } from "./route/media.js"
 import { AIError, HttpOptions, MediaUsage, ProviderMetadata, type OpenString } from "./schema/index.js"
 import { VideoClient, Service } from "./video-client.js"
 
-// ---------------------------------------------------------------------------
-// Model
-// ---------------------------------------------------------------------------
-
 export type VideoOptions = MediaModel.Options
 
 export type VideoRoute = MediaRoute.AnyRoute<VideoRequestFor, VideoEvent, VideoResponse>
@@ -46,10 +42,6 @@ export class VideoModel<Options extends VideoOptions = VideoOptions> extends Med
 export const VideoModelSchema = Schema.declare((value): value is VideoModel => value instanceof VideoModel, {
   expected: "Video.Model",
 })
-
-// ---------------------------------------------------------------------------
-// Request
-// ---------------------------------------------------------------------------
 
 export type VideoAspectRatio = Media.AspectRatio
 export const VideoAspectRatio = Media.AspectRatio
@@ -105,10 +97,6 @@ export type VideoRequestInput<Model extends VideoModel = VideoModel> = Omit<
   readonly http?: HttpOptions.Input
 }
 
-// ---------------------------------------------------------------------------
-// Response and events
-// ---------------------------------------------------------------------------
-
 export class VideoResponse extends Schema.Class<VideoResponse>("Video.Response")({
   videos: Schema.Array(Media.AssetSchema),
   usage: Schema.optional(MediaUsage),
@@ -159,10 +147,6 @@ const collectResponse = (events: ReadonlyArray<VideoEvent>): Effect.Effect<Video
     }),
   )
 }
-
-// ---------------------------------------------------------------------------
-// Request-shaped call API
-// ---------------------------------------------------------------------------
 
 export function request<const Model extends VideoModel>(
   input: VideoRequestInput<Model>,

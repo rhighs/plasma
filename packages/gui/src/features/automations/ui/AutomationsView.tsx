@@ -665,7 +665,7 @@ function runTriggerMeta(run: AutomationRun, draft: AutomationDraft): { kind: Aut
   if (times[0]) {
     return {
       kind: "time",
-      label: `Scheduled · ${automationScheduleLabel(times[0])}`,
+      label: automationScheduleLabel(times[0]),
     }
   }
   const first = draft.triggers[0]

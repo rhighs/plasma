@@ -12,10 +12,7 @@ const HISTORY = 50
 const WAKES_PER_HOUR = 10
 const HOUR = 60 * 60 * 1000
 
-/**
- * Keeps rooms alive from the plugin side: every post on a room channel computes a round and
- * admits one synthetic post to each member it should wake. Core no longer knows about rooms.
- */
+/** Every post on a room channel computes a round and admits one synthetic post per member it should wake. */
 export function watchAlive(ctx: Context) {
   const wakes = new Map<Session.ID, number[]>()
   const recent = (target: Session.ID, now: number) => {

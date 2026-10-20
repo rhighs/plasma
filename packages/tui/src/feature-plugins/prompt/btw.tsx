@@ -55,7 +55,7 @@ export default Plugin.define({
             {
               id: "session.aside",
               title: "Ask a side question",
-              description: "One-shot answer from the session's context without adding to the conversation",
+              description: "Quick answer from the session's context, not added to the conversation",
               group: "Session",
               palette: true,
               slash: { name: "btw", arguments: true },

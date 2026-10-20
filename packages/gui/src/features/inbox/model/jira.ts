@@ -28,13 +28,13 @@ export type JiraIssue = {
   projectPath: string
 }
 
-export type JiraIssueDetails = {
+type JiraIssueDetails = {
   body: string
   author: string
   authorAvatarUrl?: string
 }
 
-export type JiraIssueComment = {
+type JiraIssueComment = {
   id: string
   kind: string
   author: string

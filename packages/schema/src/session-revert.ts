@@ -57,7 +57,7 @@ const PersistedLegacy = RevertV1.pipe(
   ),
 )
 
-/** Storage decoder for revert state written before FileDiff became canonical. */
+/** Storage decoder for revert state written before the FileDiff shape changed. */
 export const PersistedRevert = Schema.Union([PersistedCurrent, PersistedLegacy]).pipe(
   Schema.toTaggedUnion("source"),
   Schema.decodeTo(

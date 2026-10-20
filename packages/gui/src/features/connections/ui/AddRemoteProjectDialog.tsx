@@ -7,16 +7,8 @@ import { OPEN_CONNECTIONS_EVENT, remoteRequest, useRemoteMachines } from "../mod
 import { rememberRemoteProject } from "../model/remoteProjects"
 import type { HostDirectory, HostProject } from "../model/protocol"
 
-/** Adds a project whose folder is on a connected machine. Sessions in it run
- * on that machine; the project otherwise behaves like any other in the rail. */
-export function AddRemoteProjectDialog({
-  onCancel,
-  onOpen,
-}: {
-  onCancel: () => void
-  /** Receives the new project's rail key. */
-  onOpen: (key: string) => void
-}) {
+/** Adds a project whose folder is on a connected machine; its sessions run there. */
+export function AddRemoteProjectDialog({ onCancel, onOpen }: { onCancel: () => void; onOpen: (key: string) => void }) {
   const { machines, loaded } = useRemoteMachines()
   const [machineId, setMachineId] = useState<string>()
   const machine = machines.find((entry) => entry.id === machineId) ?? machines[0]
@@ -187,7 +179,7 @@ export function AddRemoteProjectDialog({
               </div>
             </div>
             {error ? (
-              <p role="alert" className="whitespace-pre-wrap break-words text-[12px] leading-snug text-red-400/90">
+              <p role="alert" className="whitespace-pre-wrap break-words text-[12px] leading-snug text-danger">
                 {error}
               </p>
             ) : null}

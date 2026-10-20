@@ -48,11 +48,7 @@ export const Plugin = define({
   }),
 })
 
-/**
- * Mercurial adapter for the Vcs service. `hg diff --git` emits git-format
- * patches for tracked changes; untracked (`?`) and missing (`!`) files never
- * appear in `hg diff`, so their patches are synthesized from file contents.
- */
+/** Mercurial Vcs adapter; untracked and missing files are not in `hg diff`, so their patches are synthesized. */
 function make(
   proc: AppProcess.Interface,
   fs: FSUtil.Interface,

@@ -19,7 +19,7 @@ type RuntimeHandler = (
 type Loader<Node extends Spec.Any> = () => Promise<{
   default: (
     input: Input<Node>,
-  ) => Effect.Effect<void, any, FileSystem.FileSystem | Global.Service | Npm.Service | Config.Service | Scope.Scope>
+  ) => Effect.Effect<void, unknown, FileSystem.FileSystem | Global.Service | Npm.Service | Config.Service | Scope.Scope>
 }>
 type ProvidedCommand = Command.Command<
   string,

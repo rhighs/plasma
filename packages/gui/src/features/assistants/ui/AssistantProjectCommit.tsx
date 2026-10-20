@@ -281,7 +281,13 @@ export function AssistantProjectCommit({
     generateAbortRef.current = controller
     setBusy("generate")
     try {
-      const generated = await generateCommitMessage(root, textHarness, controller.signal, undefined, serverHarnessProvider)
+      const generated = await generateCommitMessage(
+        root,
+        textHarness,
+        controller.signal,
+        undefined,
+        serverHarnessProvider,
+      )
       if (!controller.signal.aborted) setMessage(generated)
     } catch (error) {
       if (!controller.signal.aborted) fail(error)

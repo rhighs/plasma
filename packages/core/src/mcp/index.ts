@@ -38,7 +38,7 @@ export type Tool = McpClient.Tool & { readonly server: ServerName; readonly code
 export type ToolResultContent = McpClient.CallToolContent
 export type ToolResult = McpClient.CallToolResult & { readonly server: ServerName; readonly tool: string }
 export type Prompt = McpClient.Prompt & { readonly server: ServerName }
-export type PromptResult = McpClient.GetPromptResult & { readonly server: ServerName; readonly name: string }
+type PromptResult = McpClient.GetPromptResult & { readonly server: ServerName; readonly name: string }
 
 export const Resource = Mcp.Resource
 export type Resource = Mcp.Resource
@@ -68,7 +68,6 @@ export class ToolCallError extends Schema.TaggedError<ToolCallError>()("MCP.Tool
 type ServerEntry = {
   readonly config: Mcp.ServerConfig
   readonly global: boolean
-  // Identity under which a global server's connection is shared across locations.
   readonly shared?: string
   status: Status
   readonly startup: Latch.Latch

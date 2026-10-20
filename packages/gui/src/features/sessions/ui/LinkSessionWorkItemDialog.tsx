@@ -54,7 +54,7 @@ export function LinkSessionWorkItemDialog({
             }`}
           />
           {error ? (
-            <span id="linked-work-item-error" role="alert" className="text-[11px] text-red-400">
+            <span id="linked-work-item-error" role="alert" className="text-[11px] text-danger">
               {error}
             </span>
           ) : (

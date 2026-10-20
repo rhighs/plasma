@@ -37,7 +37,7 @@ function availableSize(
 }
 
 /** Grow letter-spacing / line-height so the cell grid covers the host (TUI mode). */
-export function stretchGridToHost(term: Terminal, host: HTMLElement, mode: TerminalFitMode): void {
+function stretchGridToHost(term: Terminal, host: HTMLElement, mode: TerminalFitMode): void {
   if (mode !== "tui") return
   const size = availableSize(host, mode, term)
   if (!size) return

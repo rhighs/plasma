@@ -131,7 +131,7 @@ export function DeleteWorktreeDialog({
           </div>
         )}
         {error && (
-          <p role="alert" className="break-words text-[12.5px] text-red-400">
+          <p role="alert" className="break-words text-[12.5px] text-danger">
             {error}
           </p>
         )}

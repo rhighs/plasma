@@ -1,7 +1,4 @@
-/**
- * Refresh helpers that keep unchanged diff data referentially stable, so a
- * live-updating review only re-renders (and re-highlights) files that changed.
- */
+/** Keeps unchanged diff data referentially stable so live reviews re-render only changed files. */
 
 /** Returns `previous` when `next` has the same own fields by identity. */
 export function reuseIfShallowEqual<T extends object>(previous: T | undefined, next: T): T {

@@ -28,11 +28,7 @@ import {
 } from "./objects.js"
 import { describeValue, isOpaque } from "./references.js"
 
-/**
- * The global bindings of one run's extensions. Everything crossing the boundary is converted: plain data and
- * built-in wrappers are copied, a host function becomes a program function whose calls cross the same way, and a
- * host Promise becomes a program promise.
- */
+/** The global bindings of one run's extensions; everything crossing the boundary is converted. */
 export const extensionGlobals = <R>(
   ctx: Interpreter<R>,
   extensions: ReadonlyArray<Extension>,
@@ -165,11 +161,7 @@ export const extensionGlobals = <R>(
   )
 }
 
-/**
- * An error crosses as its name, message, `cause`, and own enumerable fields, such as Node's `code`, `errno`,
- * `syscall`, and `path`. `stack` stays on its own side, and no field may shadow an Error method. A field that cannot
- * cross (a socket, a handle, a function) is left behind so the error itself always arrives.
- */
+/** An error crosses as name, message, `cause`, and own enumerable fields; uncrossable fields are dropped, never the error. */
 const uncrossed = new Set(["stack", "constructor", "toString", "__proto__"])
 const left = Symbol("left behind")
 const crossing = <T>(convert: () => T): T | typeof left => {

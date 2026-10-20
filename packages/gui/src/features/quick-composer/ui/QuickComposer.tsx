@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
-  type KeyboardEvent as ReactKeyboardEvent,
+  type KeyboardEvent,
 } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { emit, listen } from "@tauri-apps/api/event"
@@ -299,16 +299,7 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
   const submit = async (reveal: boolean) => {
     const launchMode = quickPromptMode(prompt.trim())
     const text = launchMode.prompt.trim()
-    if (
-      (!text && !attachments.files.length) ||
-      !cwd ||
-      busy ||
-      attachments.loading ||
-      gitOpen ||
-      !resolvedModel ||
-      (attachments.files.length > 0 && !true)
-    )
-      return
+    if ((!text && !attachments.files.length) || !cwd || busy || attachments.loading || gitOpen || !resolvedModel) return
     setBusy(true)
     setError(null)
     const picked = { harness: model.harness, model: model.id }
@@ -344,7 +335,7 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
     }
   }
 
-  const onPromptKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+  const onPromptKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing) return
     if (event.key === "Escape") {
       event.preventDefault()
@@ -389,7 +380,7 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
     }
   }
 
-  const onQueryKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+  const onQueryKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing) return
     if (event.key === "Escape") {
       event.preventDefault()
@@ -566,19 +557,14 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
         />
       </div>
 
-      {attachments.files.length && !true ? (
-        <p role="alert" className="px-5 pb-2 text-xs text-amber-400">
-          Choose a provider that supports attachments, or remove the attached files.
-        </p>
-      ) : null}
       <div className="flex shrink-0 items-center gap-1.5 border-t border-stroke px-3 py-2">
         <button
           type="button"
           ref={plusRef}
           aria-label="Add attachment"
           aria-expanded={picker === "attachments"}
-          title={true ? "Attach files or take a screenshot" : "This provider does not support attachments"}
-          disabled={!true || attachments.loading || busy}
+          title="Attach files or take a screenshot"
+          disabled={attachments.loading || busy}
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => openPicker("attachments")}
           className={`grid size-6.5 shrink-0 place-items-center rounded-md disabled:opacity-40 ${picker === "attachments" ? "bg-selection-emphasis text-content" : "text-content/70 hover:bg-selection-hover hover:text-content"}`}
@@ -651,7 +637,7 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
         >
           <button
             type="button"
-            disabled={attachments.loading || !true}
+            disabled={attachments.loading}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => {
               setPicker(null)
@@ -664,7 +650,7 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
           </button>
           <button
             type="button"
-            disabled={attachments.loading || !true}
+            disabled={attachments.loading}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => {
               setPicker(null)

@@ -39,7 +39,7 @@ test("opens an investigation draft for a failed MCP server at its originating lo
   const fixture = await renderMcp({ failed: true, location })
 
   try {
-    await fixture.app.waitForFrame((frame) => frame.includes("Failed !"))
+    await fixture.app.waitForFrame((frame) => frame.includes("Failed"))
     fixture.app.mockInput.pressEnter()
     await fixture.app.waitForFrame((frame) => frame.includes("i investigate"))
     fixture.app.mockInput.pressKey("i")
@@ -78,7 +78,7 @@ test("groups MCP servers by scope and shows each operational state", async () =>
     expect(frame.indexOf("context7")).toBeLessThan(frame.indexOf("project"))
     expect(frame.indexOf("project")).toBeLessThan(frame.indexOf("linear"))
     expect(frame).toContain("Restarting (attempt 2)")
-    expect(frame).toContain("Failed !")
+    expect(frame).toContain("Failed")
     expect(frame).toContain("Disabled ○")
     expect(frame).toContain("restart")
   } finally {

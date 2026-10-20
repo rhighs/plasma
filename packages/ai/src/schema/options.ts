@@ -57,7 +57,7 @@ export class HttpOptions extends Schema.Class<HttpOptions>("AI.HttpOptions")({
 export namespace HttpOptions {
   export type Input = HttpOptions | ConstructorParameters<typeof HttpOptions>[0]
 
-  /** Normalize HTTP option input into the canonical `HttpOptions` class; `undefined` stays `undefined`. */
+  /** Normalize HTTP option input into `HttpOptions`; `undefined` stays `undefined`. */
   export function make(input: Input): HttpOptions
   export function make(input: Input | undefined): HttpOptions | undefined
   export function make(input: Input | undefined) {
@@ -88,7 +88,7 @@ export class GenerationOptions extends Schema.Class<GenerationOptions>("LLM.Gene
 export namespace GenerationOptions {
   export type Input = GenerationOptions | ConstructorParameters<typeof GenerationOptions>[0]
 
-  /** Normalize generation option input into the canonical `GenerationOptions` class. */
+  /** Normalize generation option input into `GenerationOptions`. */
   export const make = (input: Input = {}) => (input instanceof GenerationOptions ? input : new GenerationOptions(input))
 }
 

@@ -195,8 +195,8 @@ export class Arguments extends Obj {
   }
 }
 
-export type NativeCall<R> = (thisValue: Value, args: Array<Value>) => Effect.Effect<Value, unknown, R>
-export type NativeConstruct<R> = (args: Array<Value>, newTarget: Callable) => Effect.Effect<Value, unknown, R>
+type NativeCall<R> = (thisValue: Value, args: Array<Value>) => Effect.Effect<Value, unknown, R>
+type NativeConstruct<R> = (args: Array<Value>, newTarget: Callable) => Effect.Effect<Value, unknown, R>
 
 export type NativeOptions<R> = {
   readonly name: string
@@ -485,7 +485,7 @@ export const parseArrayIndex = (key: string | number): number | undefined => {
   return index < MAX_ARRAY_INDEX ? index : undefined
 }
 
-const canonical = (key: PropertyKey): string | symbol => (typeof key === "symbol" ? key : String(key))
+const propName = (key: PropertyKey): string | symbol => (typeof key === "symbol" ? key : String(key))
 
 /** Objects whose integer keys are live elements rather than own property slots. */
 type Indexed = Arr | Bytes
@@ -499,7 +499,7 @@ const index = (target: Obj, key: string | symbol): number | undefined =>
 
 /** The own property under `key`, including an array's live indexes and `length`. */
 export const own = (target: Obj, key: PropertyKey): Slot | undefined => {
-  const name = canonical(key)
+  const name = propName(key)
   if (isIndexed(target)) {
     const at = index(target, name)
     if (at !== undefined) {
@@ -570,7 +570,7 @@ const writeElement = (target: Indexed, name: string | symbol, value: Value): boo
 
 /** [[Set]]: an inherited setter or read-only property decides before an own data property is created. */
 export const set = (target: Obj, key: PropertyKey, value: Value): boolean => {
-  const name = canonical(key)
+  const name = propName(key)
   for (let current: Obj | null = target; current !== null; current = current.proto) {
     const slot = own(current, name)
     if (slot === undefined) continue
@@ -605,17 +605,17 @@ export const rejectAddition = (target: Obj, key: string | symbol | number): void
 
 /** [[DefineOwnProperty]] for a data property, ignoring the chain. */
 export const define = (target: Obj, key: PropertyKey, value: Value, attrs: Attributes = data): void => {
-  const name = canonical(key)
+  const name = propName(key)
   if (isIndexed(target) && writeElement(target, name, value) !== undefined) return
   target.props.set(name, { value, ...attrs })
 }
 
 export const defineAccessor = (target: Obj, key: PropertyKey, get: Getter | undefined, set?: Setter): void => {
-  target.props.set(canonical(key), { get, set, enumerable: false, configurable: true })
+  target.props.set(propName(key), { get, set, enumerable: false, configurable: true })
 }
 
 export const remove = (target: Obj, key: PropertyKey): boolean => {
-  const name = canonical(key)
+  const name = propName(key)
   if (isIndexed(target)) {
     const at = index(target, name)
     if (at !== undefined) {

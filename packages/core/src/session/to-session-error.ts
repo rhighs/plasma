@@ -43,8 +43,7 @@ export function toSessionError(cause: unknown): SessionError.Error {
     return { type: "permission.rejected", message: cause.message }
   if (cause instanceof ToolFailure || cause instanceof Tool.Error) {
     if (cause.error === undefined) return { type: "tool.execution", message: cause.message }
-    // The canonical error is the sole model-visible representation, so a cause
-    // with no message must not erase the tool's curated failure message.
+    // The cause's error is what the model sees, so an empty message must not erase the tool's failure message.
     const unwrapped = toSessionError(cause.error)
     return unwrapped.message === "" ? { ...unwrapped, type: "tool.execution", message: cause.message } : unwrapped
   }

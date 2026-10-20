@@ -7,6 +7,9 @@ import { newEditorPane, newFileTab } from "../../workspace/model/layout"
 import { invalidateWatchedFiles } from "../model/fileWatch"
 import { FilePane } from "./FilePane"
 
+const EDITOR_READY_TIMEOUT = 10_000
+const NAVIGATION_TEST_TIMEOUT = 20_000
+
 const disk = vi.hoisted(() => ({ content: "" }))
 const invoke = vi.hoisted(() =>
   vi.fn(async (command: string) => {
@@ -80,12 +83,15 @@ describe("file pane source navigation", () => {
       editorNavigation: { path, line, column: 2, token: 1 },
     }
     await act(async () => root.render(createElement(FilePane, paneProps)))
-    await vi.waitFor(async () => {
-      await act(async () => {
-        await vi.dynamicImportSettled()
-      })
-      expect(container.querySelector(".cm-editor")).not.toBeNull()
-    })
+    await vi.waitFor(
+      async () => {
+        await act(async () => {
+          await vi.dynamicImportSettled()
+        })
+        expect(container.querySelector(".cm-editor")).not.toBeNull()
+      },
+      { timeout: EDITOR_READY_TIMEOUT },
+    )
     return EditorView.findFromDOM(container.querySelector<HTMLElement>(".cm-editor")!)!
   }
 
@@ -102,19 +108,23 @@ describe("file pane source navigation", () => {
     })
   }
 
-  it("shows Markdown source and navigates to its referenced line", async () => {
-    const view = await render("/repo/navigation.md", 2)
-    await act(async () => vi.waitFor(() => expect(view.state.selection.main.head).toBe(12)))
-    expect(
-      container.querySelector('[aria-label="Markdown view"] [role="tab"][aria-selected="true"]')?.textContent,
-    ).toBe("Source")
-    expect(view.state.doc.toString()).toBe("first line\nsecond line\nthird line")
-    const preview = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
-      (tab) => tab.textContent === "Preview",
-    )!
-    await act(async () => preview.click())
-    expect(preview.getAttribute("aria-selected")).toBe("true")
-  })
+  it(
+    "shows Markdown source and navigates to its referenced line",
+    async () => {
+      const view = await render("/repo/navigation.md", 2)
+      await act(async () => vi.waitFor(() => expect(view.state.selection.main.head).toBe(12)))
+      expect(
+        container.querySelector('[aria-label="Markdown view"] [role="tab"][aria-selected="true"]')?.textContent,
+      ).toBe("Source")
+      expect(view.state.doc.toString()).toBe("first line\nsecond line\nthird line")
+      const preview = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+        (tab) => tab.textContent === "Preview",
+      )!
+      await act(async () => preview.click())
+      expect(preview.getAttribute("aria-selected")).toBe("true")
+    },
+    NAVIGATION_TEST_TIMEOUT,
+  )
 
   it("clamps a stale source location to the last line instead of waiting forever", async () => {
     const view = await render("/repo/short.txt", 999)

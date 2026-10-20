@@ -155,7 +155,7 @@ function projectRunAdmitted(db: DatabaseService, event: Event.Payload<typeof Har
   return Effect.gen(function* () {
     yield* requireBinding(db, event.data.sessionID)
     if (!(yield* record(db, event))) return
-    yield* db
+    const inserted = yield* db
       .insert(HarnessRunTable)
       .values({
         id: event.data.runID,
@@ -167,8 +167,14 @@ function projectRunAdmitted(db: DatabaseService, event: Event.Payload<typeof Har
         time_updated: event.created,
       })
       .onConflictDoNothing()
-      .run()
+      .returning({ id: HarnessRunTable.id, sessionID: HarnessRunTable.session_id })
+      .get()
       .pipe(Effect.orDie)
+    if (!inserted) {
+      return yield* Effect.die(
+        new Error(`Harness run ${event.data.runID} was already admitted by another durable event.`),
+      )
+    }
     yield* updateSnapshot(db, event, {
       lifecycle: "running",
       launchID: event.data.launchID,

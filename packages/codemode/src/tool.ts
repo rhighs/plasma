@@ -65,11 +65,9 @@ export const isTool = <R = never>(value: Tool<R> | Namespace<R> | Tools<R> | und
   value !== undefined && Object.hasOwn(value, "_tag") && value._tag === "CodeModeTool"
 
 /**
- * Declares one schema-described tool available to a CodeMode program through `tools.*`.
- *
- * Effect Schemas validate values; JSON Schemas only shape the model-visible signature.
- * Without `output`, results are exposed as `void`. Hosts remain responsible for authorization
- * and durable side effects.
+ * Declares one tool for a program's `tools.*`. Effect Schemas validate values; JSON Schemas only shape the signature.
+ * Without `output`, results are exposed as `void`.
+ * Hosts remain responsible for authorization and durable side effects.
  */
 export const make = <I extends SchemaType, const O extends SchemaType | undefined = undefined, R = never>(
   options: Options<I, O, R>,

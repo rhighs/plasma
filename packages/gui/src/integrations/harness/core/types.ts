@@ -9,7 +9,7 @@ import type {
   TurnMetrics,
 } from "../../../features/sessions/model/session"
 import type { ServerHarnessProvider } from "../../../features/sessions/model/harnessIds"
-import type { UserQuestion } from "../../../features/sessions/model/userQuestion"
+import type { UserQuestion, UserQuestionReply } from "../../../features/sessions/model/userQuestion"
 
 export type HarnessEvent =
   | { type: "session.started" }
@@ -116,6 +116,8 @@ export type HarnessEvent =
       questions: UserQuestion[]
       callId?: string
       autoResolveAt?: number
+      draftKey?: string
+      expiresAt?: number
     }
   | {
       type: "question.updated"
@@ -125,7 +127,8 @@ export type HarnessEvent =
   | {
       type: "question.resolved"
       requestId: number
-      decision: "answered" | "skipped" | "cancelled"
+      decision: "answered" | "skipped" | "cancelled" | "expired"
+      reply?: UserQuestionReply
     }
   | {
       type: "tasks.updated"
@@ -173,6 +176,7 @@ export type HarnessSessionInput = {
 
 export type SendTurnInput = HarnessSessionInput & {
   text: string
+  skillIDs?: readonly string[]
   attachments?: Attachment[]
   /** Called once the provider has accepted the user turn. */
   onAccepted?: () => void
@@ -188,6 +192,7 @@ export type SteerTurnInput = {
   model: string
   modelSettings?: Record<string, string>
   text: string
+  skillIDs?: readonly string[]
   attachments?: Attachment[]
 }
 

@@ -162,9 +162,8 @@ pub fn set_window_glass_enabled(
             };
             let _ = window.set_background_color(Some(Color(0, 0, 0, alpha)));
             return crate::macos::enable_glass(&window, background, opacity);
-        } else {
-            crate::macos::disable_glass(&window, background.r, background.g, background.b);
         }
+        crate::macos::disable_glass(&window, background.r, background.g, background.b);
     }
     #[cfg(target_os = "windows")]
     {

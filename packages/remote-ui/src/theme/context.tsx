@@ -6,16 +6,9 @@ import { resolve, type ResolveOptions } from "./resolve.js"
 import type { Scheme, Theme } from "./tokens.js"
 
 /**
- * The theme every screen reads.
- *
- * `useColorScheme` follows the platform in both places this app runs — the
- * operating system on iOS and Android, `prefers-color-scheme` through
- * react-native-web in a browser — so "follow the system" needs no platform file.
- * An explicit `scheme` overrides it, which is what a settings toggle will use.
- *
- * `accent`, `diff` and `overrides` are the custom-theme surface: appearance
- * settings pass the user's accent colour, the diff palette choice and any
- * hand-authored overrides, and every role they leave out keeps its scheme value.
+ * The theme every screen reads. It follows the system scheme unless `scheme` is
+ * set. `accent`, `diff` and `overrides` customise the theme; roles left out keep
+ * their scheme value.
  */
 const context = createContext<Theme>(resolve("light"))
 

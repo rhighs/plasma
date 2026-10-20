@@ -10,17 +10,13 @@ import {
   TAB_GROUP_COLORS,
 } from "../../workspace/model/tabGroups"
 import { hasPendingApproval, type Block, type Session } from "../../sessions/model/session"
-import { PROJECT_MASCOTS, projectMascot } from "../../projects/model/projectMascots"
+import { PROJECT_MASCOTS, findMascot, projectMascot } from "../../projects/model/projectMascots"
 import { removeAssistantBackground } from "./assistantBackground"
 
 /** The project palette's colors, plus indigo for an Assistant's ninth preset. */
 export const ASSISTANT_COLORS = [...TAB_GROUP_COLORS.slice(1), "hsl(245 75% 65%)"] as const
 
-/**
- * An Assistant is a long-lived agent of its own: a name, a mascot and a color, one
- * conversation, and the projects it works on. It is not tied to any one of
- * them; it lives on the rail beside the projects and can be given more.
- */
+/** A long-lived agent: a name, a mascot, a color, one conversation, and the projects it works on. */
 export type Assistant = {
   id: string
   /** Its conversation; absent until it is first opened. */
@@ -37,10 +33,7 @@ export type Assistant = {
   useSidebarFolders?: boolean
   /** Superseded by SOUL.md; only read once, to seed it. */
   instructions?: string
-  /**
-   * From when each project had its own Assistant: the project whose agent folder
-   * it inherits. The folder moves under its id the first time it is read.
-   */
+  /** From when each project had its own Assistant: the project whose agent folder it inherits, moved under its id on first read. */
   legacyProject?: string
 }
 
@@ -138,7 +131,7 @@ function parseAssistant(value: unknown): Assistant | undefined {
     id: entry.id,
     ...(sessionId ? { sessionId } : {}),
     ...(name ? { name } : {}),
-    mascot: text("mascot") ?? PROJECT_MASCOTS[0].name,
+    mascot: findMascot(text("mascot"))?.name ?? text("mascot") ?? PROJECT_MASCOTS[0].name,
     color: text("color") ?? TAB_GROUP_COLORS[1],
     projects: Array.isArray(entry.projects)
       ? entry.projects.filter((path): path is string => typeof path === "string" && !!path)
@@ -182,10 +175,7 @@ export function isAssistantSession(sessionId: string): boolean {
   return !!assistantForSession(sessionId)
 }
 
-/**
- * The mascot and color the next Assistant gets: ones the others are not using yet,
- * where any are left.
- */
+/** The mascot and color the next Assistant gets: unused ones first, then a repeat. */
 export function nextAssistantLook(roster: readonly Pick<Assistant, "mascot" | "color">[] = listAssistants()): {
   mascot: string
   color: string
@@ -311,10 +301,7 @@ export function subscribeAssistants(onChange: () => void): () => void {
   return () => window.removeEventListener(ASSISTANTS_CHANGED, onChange)
 }
 
-/**
- * Snapshot for `useSyncExternalStore`; stable while storage is unchanged.
- * Project labels are part of it, since an Assistant's look names its projects.
- */
+/** Snapshot for `useSyncExternalStore`; includes project labels, which an Assistant's look names. */
 export function assistantsSnapshot(): string {
   migrateLegacyAssistantStorage()
   try {
@@ -324,19 +311,17 @@ export function assistantsSnapshot(): string {
   }
 }
 
-/** Mascots whose Assistant name is shorter than the mascot's. */
-const ASSISTANT_NAME: Record<string, string> = { mushroom: "Shroom" }
-
-/** The name an Assistant goes by until the user names it: "AssistantCrab", "AssistantShroom". */
+/** The name an Assistant goes by until the user names it: "AssistantOrbit", "AssistantCloud". */
 export function defaultAssistantName(mascot: string): string {
-  return `Assistant${ASSISTANT_NAME[mascot] ?? mascot.charAt(0).toUpperCase() + mascot.slice(1)}`
+  const name = findMascot(mascot)?.name ?? mascot
+  return `Assistant${name.charAt(0).toUpperCase() + name.slice(1)}`
 }
 
 /** One project an Assistant works on, as the rail labels it. */
 export type AssistantProject = { path: string; name: string }
 
 export type AssistantLook = {
-  /** The user's name for it, or its default: "AssistantInvader", "AssistantGhost". */
+  /** The user's name for it, or its default: "AssistantNode", "AssistantWisp". */
   name: string
   mascot: string
   color: string

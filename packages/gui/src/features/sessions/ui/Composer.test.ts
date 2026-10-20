@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react"
+import { act, createElement, memo, useState } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -22,7 +22,11 @@ vi.mock("../../source-control/hooks/useProjectBranches", () => ({
 }))
 
 import { Composer, ComposerAction } from "./Composer"
-import type { ComposerTurnOptions, Attachment } from "../model/session"
+import { moveQueuedMessage, updateQueuedMessage } from "../model/messageQueue"
+import { newSession, type ComposerTurnOptions, type Attachment, type Session } from "../model/session"
+import { setComposerDraft } from "../model/draftCache"
+import { registerHarness, type HarnessAdapter } from "../../../integrations/harness/core/registry"
+import { invalidateSkills, SKILLS_CHANGE_EVENT } from "../../skills/model/skills"
 import type { UserQuestionPrompt } from "../model/userQuestion"
 
 function renderAction(busy: boolean, hasValue: boolean, allowBusySubmit = true) {
@@ -38,10 +42,40 @@ function renderAction(busy: boolean, hasValue: boolean, allowBusySubmit = true) 
 }
 
 describe("ComposerAction", () => {
+  it("shows the given label when typing during a running turn", () => {
+    const typed = renderToStaticMarkup(
+      createElement(ComposerAction, {
+        busy: true,
+        hasValue: true,
+        label: "Queue message",
+        onSend: vi.fn(),
+        onStop: vi.fn(),
+      }),
+    )
+    expect(typed).toContain('aria-label="Queue message"')
+  })
+
+  it("explains why send is disabled", () => {
+    const blocked = renderToStaticMarkup(
+      createElement(ComposerAction, {
+        busy: false,
+        hasValue: false,
+        label: "Select a branch or worktree to continue",
+        onSend: vi.fn(),
+        onStop: vi.fn(),
+      }),
+    )
+    expect(blocked).toContain('title="Select a branch or worktree to continue"')
+    expect(blocked).toContain("disabled")
+  })
+
   it("replaces Stop with Send when typing during a running turn", () => {
     const empty = renderAction(true, false)
     expect(empty).toContain('aria-label="Stop"')
     expect(empty).not.toContain('aria-label="Send"')
+    expect(empty).toContain('title="Stop (Esc)"')
+    expect(empty).toContain("primary-action")
+    expect(empty).not.toContain("bg-white")
 
     const typed = renderAction(true, true)
     expect(typed).toContain('aria-label="Send"')
@@ -96,7 +130,7 @@ describe("Composer question focus", () => {
     onBtwCommand?: (text: string, options?: { draft?: boolean }) => boolean | void,
     onSubmit: (text: string, attachments: Attachment[]) => void = () => {},
     sessionId?: string,
-    harness: "claude" | "codex" = "claude",
+    harness: "claude" | "codex" | "supercode" = "claude",
   ) {
     await act(async () =>
       root.render(
@@ -126,6 +160,66 @@ describe("Composer question focus", () => {
       ),
     )
   }
+
+  it("sends server skill IDs, then blocks a stale draft until the skill is removed or reselected", async () => {
+    const listSkills = vi.fn(async () => [
+      { id: "review-v1", name: "review", description: "Server skill", path: "/repo/review" },
+    ])
+    registerHarness({ id: "supercode", live: true, listSkills } as HarnessAdapter)
+    invalidateSkills()
+    const onSubmit = vi.fn(() => true)
+    await renderComposer(
+      undefined,
+      vi.fn(),
+      false,
+      0,
+      "/review inspect",
+      undefined,
+      onSubmit,
+      "server-draft",
+      "supercode",
+    )
+    expect(listSkills).toHaveBeenCalledWith("/repo")
+    const send = container.querySelector<HTMLButtonElement>('[aria-label="Send"]')!
+    await act(async () => send.click())
+    expect(onSubmit).toHaveBeenCalledWith("/review inspect", [], expect.objectContaining({ skillIDs: ["review-v1"] }))
+
+    await renderComposer(
+      undefined,
+      vi.fn(),
+      false,
+      0,
+      "/review inspect",
+      undefined,
+      onSubmit,
+      "other-draft",
+      "supercode",
+    )
+    listSkills.mockResolvedValue([])
+    await act(async () => window.dispatchEvent(new Event(SKILLS_CHANGE_EVENT)))
+    expect(container.textContent).toContain("/review is no longer available")
+    await act(async () => root.render(null))
+    await renderComposer(
+      undefined,
+      vi.fn(),
+      false,
+      0,
+      "/review inspect",
+      undefined,
+      onSubmit,
+      "other-draft",
+      "supercode",
+    )
+    expect(container.textContent).toContain("/review is no longer available")
+    expect(container.querySelector<HTMLButtonElement>('[aria-label="/review is no longer available"]')?.disabled).toBe(
+      true,
+    )
+    const remove = [...container.querySelectorAll("button")].find((button) => button.textContent === "Remove")
+    expect(remove).toBeDefined()
+    await act(async () => remove!.click())
+    expect(container.textContent).not.toContain("is no longer available")
+    expect(container.querySelector("textarea")?.value).toBe("inspect")
+  })
 
   it.each([
     ["/btw", ""],
@@ -179,6 +273,50 @@ describe("Composer question focus", () => {
     await typeInto(textarea, "/btw why")
     expect(onBtwCommand).toHaveBeenCalledWith("why", { draft: true })
     expect(textarea.value).toBe("")
+  })
+
+  it("keeps keystrokes inside the composer without parent or sibling renders", async () => {
+    const noop = () => {}
+    const renders = { parent: 0, sibling: 0 }
+    const Sibling = memo(() => {
+      renders.sibling += 1
+      return null
+    })
+    const draft = { text: "" }
+    const onDraftChange = (text: string) => {
+      draft.text = text
+    }
+    const Parent = () => {
+      renders.parent += 1
+      return createElement(
+        "div",
+        null,
+        createElement(Sibling),
+        createElement(Composer, {
+          focused: true,
+          harness: "claude",
+          model: "claude-sonnet",
+          runtimeMode: "supervised",
+          executionCwd: "/repo",
+          hideProjectPicker: true,
+          hideBranchPicker: true,
+          onDraftChange,
+          onFocus: noop,
+          onCwdChange: noop,
+          onModelChange: noop,
+          onRuntimeModeChange: noop,
+          onSubmit: noop,
+        }),
+      )
+    }
+    await act(async () => root.render(createElement(Parent)))
+    const textarea = container.querySelector("textarea")!
+    const before = { ...renders }
+    const text = "plain words with no triggers"
+    for (let i = 1; i <= text.length; i++) await typeInto(textarea, text.slice(0, i))
+    expect(textarea.value).toBe(text)
+    expect(draft.text).toBe(text)
+    expect(renders).toEqual(before)
   })
 
   it("leaves a typed `/btw ` alone when BTW is unavailable", async () => {
@@ -253,7 +391,7 @@ describe("Composer question focus", () => {
     }
     await act(async () => root.render(createElement(Composer, { ...props, worktreeRemoved: true })))
     const textarea = container.querySelector("textarea")!
-    const send = container.querySelector<HTMLButtonElement>('[aria-label="Send"]')!
+    const send = container.querySelector<HTMLButtonElement>('[aria-label="Select a branch or worktree to continue"]')!
     expect(send.disabled).toBe(true)
     expect(textarea.placeholder).toContain("Select a branch or worktree")
     await act(async () =>
@@ -980,5 +1118,99 @@ describe("Composer question focus", () => {
 
     expect(document.activeElement).toBe(searchInput)
     portaledPicker.remove()
+  })
+})
+
+describe("Composer queued messages", () => {
+  const file: Attachment = { id: "file", name: "notes.txt", mimeType: "text/plain", kind: "file", size: 1 }
+  let container: HTMLDivElement
+  let root: Root
+
+  beforeEach(() => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+    container = document.createElement("div")
+    document.body.append(container)
+    root = createRoot(container)
+  })
+
+  afterEach(() => {
+    act(() => root.unmount())
+    container.remove()
+    vi.unstubAllGlobals()
+  })
+
+  function Harness({ initial }: { initial: Session }) {
+    const [session, setSession] = useState(initial)
+    return createElement(Composer, {
+      focused: true,
+      focusToken: 0,
+      harness: "claude",
+      model: "claude-sonnet",
+      runtimeMode: "supervised",
+      executionCwd: "/repo",
+      hideProjectPicker: true,
+      hideBranchPicker: true,
+      onFocus: () => {},
+      onCwdChange: () => {},
+      onModelChange: () => {},
+      onRuntimeModeChange: () => {},
+      onSubmit: () => {},
+      busy: true,
+      queuedMessages: session.queuedMessages,
+      sendingQueuedMessageId: session.sendingQueuedMessageId,
+      onMoveQueuedMessage: (id, direction) => setSession((prev) => moveQueuedMessage(prev, id, direction)),
+      onEditQueuedMessage: (id, text, attachments) =>
+        setSession((prev) => updateQueuedMessage(prev, id, { text, attachments })),
+    })
+  }
+
+  function session(patch: Partial<Session> = {}): Session {
+    return {
+      ...newSession("claude", "/repo"),
+      queuedMessages: [
+        { id: "a", text: "first", attachments: [file] },
+        { id: "b", text: "second", attachments: [] },
+        { id: "c", text: "third", attachments: [] },
+      ],
+      ...patch,
+    }
+  }
+
+  const buttons = (label: string) => [...container.querySelectorAll<HTMLButtonElement>(`[aria-label="${label}"]`)]
+
+  it("reorders through the move buttons and disables the boundaries", async () => {
+    await act(async () => root.render(createElement(Harness, { initial: session() })))
+    expect(buttons("Move queued message earlier").map((b) => b.disabled)).toEqual([true, false, false])
+    expect(buttons("Move queued message later").map((b) => b.disabled)).toEqual([false, false, true])
+    await act(async () => buttons("Move queued message earlier")[2].click())
+    expect(container.textContent!.indexOf("third")).toBeLessThan(container.textContent!.indexOf("second"))
+    await act(async () => buttons("Move queued message later")[0].click())
+    const text = container.textContent!
+    expect(text.indexOf("third")).toBeLessThan(text.indexOf("first"))
+    expect(text.indexOf("first")).toBeLessThan(text.indexOf("second"))
+  })
+
+  it("does not move across the message that is being sent", async () => {
+    await act(async () => root.render(createElement(Harness, { initial: session({ sendingQueuedMessageId: "a" }) })))
+    expect(buttons("Move queued message later")[0].disabled).toBe(true)
+    expect(buttons("Move queued message earlier")[1].disabled).toBe(true)
+    expect(buttons("Move queued message later")[1].disabled).toBe(false)
+    await act(async () => buttons("Move queued message earlier")[1].click())
+    expect(container.textContent!.indexOf("first")).toBeLessThan(container.textContent!.indexOf("second"))
+  })
+
+  it("saves edited text and a removed attachment", async () => {
+    await act(async () => root.render(createElement(Harness, { initial: session() })))
+    await act(async () => buttons("Edit queued message")[0].click())
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Remove notes.txt"]')!.click())
+    const field = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Edit queued message"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "first edited")
+      field.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+    await act(async () => buttons("Save queued message")[0].click())
+    expect(container.textContent).toContain("first edited")
+    await act(async () => buttons("Edit queued message")[0].click())
+    expect(container.querySelector('[aria-label="Remove notes.txt"]')).toBeNull()
   })
 })

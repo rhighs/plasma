@@ -42,11 +42,11 @@ export type ControlOutcome = {
   text: string
   error?: string
 }
-export type WorkerPreparation = {
+type WorkerPreparation = {
   scratchDir?: string
   workspace: OrchestrationWorkspace
 }
-export type OrchestrationHost = {
+type OrchestrationHost = {
   session(id: string): Session | undefined
   sessions(): Session[]
   choices(directory: string): { harness: HarnessId; models: { id: string; name: string }[] }[]
@@ -91,7 +91,7 @@ const storage: Storage = {
  * harness. Windows canonicalize uses the extended `\\?\D:\...` form while
  * providers usually report `D:\...`; both must describe the same location.
  */
-export function orchestrationPathKey(value: string): string {
+function orchestrationPathKey(value: string): string {
   let slashed = value.replace(/\\/g, "/")
   if (/^\/\/\?\/unc\//i.test(slashed)) slashed = `//${slashed.slice(8)}`
   else if (/^\/\/\?\/[a-z]:\//i.test(slashed)) slashed = slashed.slice(4)
@@ -115,7 +115,7 @@ export function orchestrationPathKey(value: string): string {
 const scopeContains = (scope: string, path: string) =>
   path === scope || path.startsWith(scope.endsWith("/") ? scope : `${scope}/`)
 
-export function scopesOverlap(a: string[], b: string[]): boolean {
+function scopesOverlap(a: string[], b: string[]): boolean {
   return a.some((left) => {
     const leftKey = orchestrationPathKey(left)
     return b.some((right) => {
@@ -134,7 +134,7 @@ const recoveryTurn = (reason: string) =>
 const ASSIGNMENT_BLOCK = /(?:\r?\n[ \t]*)*<supercode_assignment\b[^>]*>[\s\S]*?<\/supercode_assignment>/gi
 
 /** Prompt the worker receives, including the envelope the transcript hides. */
-export function workerTurnPrompt(prompt: string, files: string[], scratchDir?: string): string {
+function workerTurnPrompt(prompt: string, files: string[], scratchDir?: string): string {
   const scratch = scratchDir
     ? ` Temporary helpers and test output may be written in your private scratch directory: ${JSON.stringify(scratchDir)}. TMPDIR, TMP and TEMP point there. Use this directory for scratch files; do not write elsewhere outside the project. Deliver final changes in your assigned project files.`
     : ""

@@ -78,10 +78,20 @@ export function make(url: string): Effect.Effect<Interface, DbError, Scope.Scope
               `The database records migrations this image does not ship (${unknown.join(", ")}); it was migrated by a newer release. Deploy that release or newer, or restore a backup taken before it.`,
             )
 
+          const ordered = [...migrations].sort((left, right) => left.id.localeCompare(right.id))
+          const gaps = ordered
+            .slice(0, ordered.findLastIndex((migration) => applied.has(migration.id)) + 1)
+            .filter((migration) => !applied.has(migration.id))
+            .map((migration) => migration.id)
+          if (gaps.length > 0)
+            throw new Error(
+              `The migration journal is not a prefix of this image's migrations; ${gaps.join(", ")} sort before an applied migration but are not recorded. Restore the journal or a backup taken before the later migration.`,
+            )
+
           const appliedNow: string[] = []
           // Ids are ordered prefixes. Sorting is what guarantees the order, so a
           // migration added out of position cannot run before its prerequisites.
-          for (const migration of [...migrations].sort((left, right) => left.id.localeCompare(right.id))) {
+          for (const migration of ordered) {
             const digest = checksum(migration.sql)
             const previous = applied.get(migration.id)
             if (previous !== undefined) {
@@ -149,20 +159,12 @@ export function layer(url: string) {
   return Layer.effect(Service, make(url))
 }
 
-/**
- * Postgres error 42P01 (`undefined_table`) on the journal is an unmigrated
- * database, not an unreachable one. Bun's SQL client surfaces the SQLSTATE as
- * `errno` on the driver error.
- */
+// Bun's SQL client reports the SQLSTATE as `errno`; 42P01 is an unmigrated database, not an unreachable one.
 function isMissingJournal(cause: unknown) {
   return typeof cause === "object" && cause !== null && (cause as { errno?: unknown }).errno === "42P01"
 }
 
-/**
- * Postgres `bigint` arrives as a number, a bigint or a string depending on the
- * driver and magnitude. Every timestamp we store is epoch milliseconds, so one
- * helper normalizes at the boundary instead of every call site guessing.
- */
+// Postgres `bigint` arrives as a number, bigint or string; timestamps are epoch milliseconds.
 export function ms(value: unknown): number {
   return typeof value === "number" ? value : Number(value)
 }

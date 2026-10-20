@@ -23,17 +23,17 @@ export class Error extends Schema.TaggedError<Error>()("Snapshot.Error", {
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
-export interface CompareInput {
+interface CompareInput {
   readonly from: ID
   readonly to: ID
 }
 
-export interface DiffInput extends CompareInput {
+interface DiffInput extends CompareInput {
   readonly context?: number
   readonly paths?: readonly RelativePath[]
 }
 
-export interface RestoreInput {
+interface RestoreInput {
   /** Paths are relative to the project root. */
   readonly files: ReadonlyMap<RelativePath, ID>
   /**

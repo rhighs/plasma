@@ -35,7 +35,7 @@ it("turns each project's Assistant into one of its own that works on that projec
   expect(assistants.map((assistant) => assistant.projects)).toEqual([["/code/app"], ["/code/site"]])
   expect(assistantForSession("chat-1")).toMatchObject({
     name: "Skull",
-    mascot: "skull",
+    mascot: "lens",
     projects: ["/code/app"],
     legacyProject: "/code/app",
   })

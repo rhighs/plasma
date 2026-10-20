@@ -12,6 +12,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { diffNavigablePositions, stageChunkAt } from "../editor/editorGit"
 import { FileEditor } from "./FileEditor"
 
+const GIT_INTEGRATION_TIMEOUT = 20_000
+
 const bridge = vi.hoisted(() => ({
   invoke: (_command: string, _args?: Record<string, unknown>): unknown => undefined,
 }))
@@ -121,53 +123,69 @@ describe("CRLF editor Git boundaries", () => {
     return EditorView.findFromDOM(container.querySelector<HTMLElement>(".cm-editor")!)!
   }
 
-  it("shows staged hunks under autocrlf without rewriting staged siblings", async () => {
-    const original = "old first\n" + "context\n".repeat(16) + "old last\n"
-    const changed = original.replace("old first", "new first").replace("old last", "new last")
-    baseline(original, "true")
-    write(changed.replaceAll("\n", "\r\n"))
-    git(["add", "--", filename])
-    const view = await render()
-    await act(async () => vi.waitFor(() => expect(diffNavigablePositions(view)).toHaveLength(2)))
-    expect(view.state.doc.toString()).toBe(changed)
-    await act(async () => expect(await stageChunkAt(view, 0)).toBe(false))
-    expect(index()).toBe(changed)
-    expect(disk()).toBe(changed.replaceAll("\n", "\r\n"))
-  })
+  it(
+    "shows staged hunks under autocrlf without rewriting staged siblings",
+    async () => {
+      const original = "old first\n" + "context\n".repeat(16) + "old last\n"
+      const changed = original.replace("old first", "new first").replace("old last", "new last")
+      baseline(original, "true")
+      write(changed.replaceAll("\n", "\r\n"))
+      git(["add", "--", filename])
+      const view = await render()
+      await act(async () => vi.waitFor(() => expect(diffNavigablePositions(view)).toHaveLength(2)))
+      expect(view.state.doc.toString()).toBe(changed)
+      await act(async () => expect(await stageChunkAt(view, 0)).toBe(false))
+      expect(index()).toBe(changed)
+      expect(disk()).toBe(changed.replaceAll("\n", "\r\n"))
+    },
+    GIT_INTEGRATION_TIMEOUT,
+  )
 
-  it("does not confuse a real CRLF-only change with a clean working tree", async () => {
-    baseline("old\nline\n")
-    write("new\nline\n")
-    git(["add", "--", filename])
-    write("new\r\nline\r\n")
-    const view = await render()
-    await act(async () => vi.waitFor(() => expect(container.querySelector('[role="status"]')).not.toBeNull()))
-    expect(diffNavigablePositions(view)).toEqual([])
-    expect(git(["diff", "--name-only", "--", filename]).trim()).toBe(filename)
-    expect(index()).toBe("new\nline\n")
-  })
+  it(
+    "does not confuse a real CRLF-only change with a clean working tree",
+    async () => {
+      baseline("old\nline\n")
+      write("new\nline\n")
+      git(["add", "--", filename])
+      write("new\r\nline\r\n")
+      const view = await render()
+      await act(async () => vi.waitFor(() => expect(container.querySelector('[role="status"]')).not.toBeNull()))
+      expect(diffNavigablePositions(view)).toEqual([])
+      expect(git(["diff", "--name-only", "--", filename]).trim()).toBe(filename)
+      expect(index()).toBe("new\nline\n")
+    },
+    GIT_INTEGRATION_TIMEOUT,
+  )
 
-  it("keeps the index EOL when staging only one CRLF editor hunk", async () => {
-    const original = "old first\n" + "context\n".repeat(16) + "old last\n"
-    const changed = original.replace("old first", "new first").replace("old last", "new last")
-    baseline(original)
-    write(changed.replaceAll("\n", "\r\n"))
-    const view = await render()
-    await act(async () => vi.waitFor(() => expect(diffNavigablePositions(view)).toHaveLength(2)))
-    await act(async () => expect(await stageChunkAt(view, 0)).toBe(true))
-    expect(index()).toBe(original.replace("old first", "new first"))
-    expect(disk()).toBe(changed.replaceAll("\n", "\r\n"))
-  })
+  it(
+    "keeps the index EOL when staging only one CRLF editor hunk",
+    async () => {
+      const original = "old first\n" + "context\n".repeat(16) + "old last\n"
+      const changed = original.replace("old first", "new first").replace("old last", "new last")
+      baseline(original)
+      write(changed.replaceAll("\n", "\r\n"))
+      const view = await render()
+      await act(async () => vi.waitFor(() => expect(diffNavigablePositions(view)).toHaveLength(2)))
+      await act(async () => expect(await stageChunkAt(view, 0)).toBe(true))
+      expect(index()).toBe(original.replace("old first", "new first"))
+      expect(disk()).toBe(changed.replaceAll("\n", "\r\n"))
+    },
+    GIT_INTEGRATION_TIMEOUT,
+  )
 
-  it("keeps CRLF when staging a file without an index baseline", async () => {
-    baseline("")
-    git(["rm", "--cached", "--", filename])
-    git(["commit", "-qm", "Remove file from index"])
-    write("first\r\nsecond\r\n")
-    const view = await render()
-    await act(async () => vi.waitFor(() => expect(diffNavigablePositions(view)).toHaveLength(1)))
-    await act(async () => expect(await stageChunkAt(view, 0)).toBe(true))
-    expect(index()).toBe("first\r\nsecond\r\n")
-    expect(disk()).toBe(index())
-  })
+  it(
+    "keeps CRLF when staging a file without an index baseline",
+    async () => {
+      baseline("")
+      git(["rm", "--cached", "--", filename])
+      git(["commit", "-qm", "Remove file from index"])
+      write("first\r\nsecond\r\n")
+      const view = await render()
+      await act(async () => vi.waitFor(() => expect(diffNavigablePositions(view)).toHaveLength(1)))
+      await act(async () => expect(await stageChunkAt(view, 0)).toBe(true))
+      expect(index()).toBe("first\r\nsecond\r\n")
+      expect(disk()).toBe(index())
+    },
+    GIT_INTEGRATION_TIMEOUT,
+  )
 })

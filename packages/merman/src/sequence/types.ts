@@ -29,7 +29,7 @@ export interface SequenceNote {
   position?: "over" | "left" | "right"
 }
 
-export interface SequenceActivation {
+interface SequenceActivation {
   participant: string
   active: boolean
 }

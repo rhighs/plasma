@@ -18,7 +18,7 @@ import {
   useMemo,
   useRef,
   useState,
-  type MouseEvent as ReactMouseEvent,
+  type MouseEvent,
   type ReactNode,
 } from "react"
 import { basename } from "../../platform/tauri/fs"
@@ -88,10 +88,7 @@ type Props = {
   tabs: Tab[]
   activeId: string
   cwd: string
-  /**
-   * The Assistant filling the main area. It takes the tabs' place, and nothing
-   * project-scoped belongs beside it.
-   */
+  /** The Assistant takes the tabs' place; nothing project-scoped sits beside it. */
   assistant?: { look: AssistantLook; state: AssistantState }
   /** Shows or hides the Assistant's overview panel beside its chat. */
   onToggleAssistantOverview?: () => void
@@ -124,6 +121,7 @@ type Props = {
   onPinFile?: (fileId: string) => void
   recents?: RecentProject[]
   onSelectProject?: (path: string) => void
+  onOpenFolder?: () => void
 }
 
 function sessionMeta(tab: Tab): string {
@@ -290,7 +288,7 @@ function TitleTabItem({
   onSelect: (id: string) => void
   onClose: (id: string) => void
   onPinFile?: (fileId: string) => void
-  onContextMenu: (id: string, event: ReactMouseEvent<HTMLDivElement>) => void
+  onContextMenu: (id: string, event: MouseEvent<HTMLDivElement>) => void
   itemRef?: (el: HTMLDivElement | null) => void
 }) {
   const { headline, meta, tooltip } = tabCopy(tab)
@@ -331,6 +329,7 @@ function TitleTabItem({
         type="button"
         title={accessibleTooltip}
         aria-label={accessibleTooltip}
+        aria-current={active ? "page" : undefined}
         data-tauri-drag-region="false"
         onClick={() => {
           if (sortable.consumeClick()) return
@@ -392,7 +391,11 @@ function TitleTabItem({
             e.stopPropagation()
             onClose(tab.id)
           }}
-          className="absolute right-1 top-1/2 grid size-5 -translate-y-1/2 place-items-center rounded text-content/50 opacity-0 hover:bg-content/10 hover:text-content group-hover:opacity-100"
+          className={`absolute right-1 top-1/2 grid size-5 -translate-y-1/2 place-items-center rounded text-content/50 hover:bg-content/10 hover:text-content ${
+            active
+              ? "opacity-100"
+              : "opacity-0 focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100"
+          }`}
         >
           <X className="size-3" strokeWidth={1.75} />
         </button>
@@ -489,7 +492,7 @@ export function IconButton({
   )
 }
 
-export function DevModeLabel() {
+function DevModeLabel() {
   if (!import.meta.env.DEV) return null
   return (
     <span
@@ -596,6 +599,7 @@ function TitleBarComponent({
   onPinFile,
   recents = [],
   onSelectProject,
+  onOpenFolder,
 }: Props) {
   const tabIds = tabs.map((tab) => tab.id)
   const { displayed, setTabNode, finishMotion } = useTabCloseMotion(tabs)
@@ -936,6 +940,7 @@ function TitleBarComponent({
           placement="below"
           onCwdChange={onSelectProject}
           onNewTerminal={onNewTerminal}
+          onOpenFolder={onOpenFolder}
           buttonClassName="flex h-full min-w-0 max-w-64 shrink items-center gap-2 px-6 text-left text-sm font-medium leading-tight"
         >
           <span className="min-w-0 truncate text-content/50">No project</span>
@@ -1061,7 +1066,6 @@ function TitleBarComponent({
 
 export const TitleBar = memo(TitleBarComponent)
 
-/** In an Assistant's view the title bar names it and shows its status. */
 function AssistantTitle({ look, state }: { look: AssistantLook; state: AssistantState }) {
   return (
     <div data-assistant-title className="flex min-w-0 flex-1 items-center gap-2 px-4">

@@ -602,8 +602,6 @@ fn string_field(value: &Value, key: &str) -> Option<String> {
         .map(|text| text.trim().to_string())
 }
 
-// ---- Atlassian Document Format ----
-
 /// Descriptions and comments arrive as ADF (v3) or plain text; the Inbox renders markdown.
 fn rich_text(value: Option<&Value>) -> String {
     match value {
@@ -848,8 +846,6 @@ fn text_to_adf(text: &str) -> Value {
         .collect();
     json!({ "type": "doc", "version": 1, "content": paragraphs })
 }
-
-// ---- Config storage ----
 
 fn normalize_jira_site(raw: &str) -> Result<String, String> {
     let raw = raw.trim().trim_end_matches('/');

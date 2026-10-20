@@ -1,10 +1,6 @@
 import { Effect, JsonSchema, Schema } from "effect"
 import { Tool } from "@supercode/schema/tool"
-import type {
-  ToolCallPart,
-  ToolDefinition as ToolDefinitionClass,
-  ToolOutput as ToolOutputType,
-} from "./schema/index.js"
+import type { ToolCallPart } from "./schema/index.js"
 import { ToolDefinition, ToolFailure, ToolOutput } from "./schema/index.js"
 
 /**
@@ -58,15 +54,11 @@ export interface Definition<Parameters extends ToolSchema<any>, Success extends 
   /** @internal */
   readonly _encode: (value: Schema.Schema.Type<Success>) => Effect.Effect<unknown, Schema.SchemaError>
   /** @internal */
-  readonly _project: (
-    parameters: Schema.Schema.Type<Parameters>,
-    id: ToolCallPart["id"],
-    output: unknown,
-  ) => ToolOutputType
+  readonly _project: (parameters: Schema.Schema.Type<Parameters>, id: ToolCallPart["id"], output: unknown) => ToolOutput
   /** @internal */
   readonly _legacyResult: boolean
   /** @internal */
-  readonly _definition: ToolDefinitionClass
+  readonly _definition: ToolDefinition
 }
 
 export type AnyTool = Definition<any, any>
@@ -219,7 +211,7 @@ export type Tools = Record<string, AnyTool>
  * `_definition` is rebuilt with the correct name here. The JSON Schema body
  * is reused.
  */
-export const toDefinitions = (tools: Tools): ReadonlyArray<ToolDefinitionClass> =>
+export const toDefinitions = (tools: Tools): ReadonlyArray<ToolDefinition> =>
   Object.entries(tools).map(
     ([name, item]) =>
       new ToolDefinition({
@@ -242,7 +234,7 @@ const project = (
   parameters: unknown,
   id: ToolCallPart["id"],
   output: unknown,
-): ToolOutputType =>
+): ToolOutput =>
   ToolOutput.make(
     toStructuredOutput?.(output) ?? output,
     toModelOutput?.({ id, parameters, output }) ?? (typeof output === "string" ? [{ type: "text", text: output }] : []),

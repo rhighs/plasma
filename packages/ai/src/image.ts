@@ -6,10 +6,6 @@ import { MediaRoute } from "./route/media.js"
 import { AIError, HttpOptions, MediaUsage, ProviderMetadata, type OpenString } from "./schema/index.js"
 import { ImageClient, Service } from "./image-client.js"
 
-// ---------------------------------------------------------------------------
-// Model
-// ---------------------------------------------------------------------------
-
 export type ImageOptions = MediaModel.Options
 
 export type ImageRoute = MediaRoute.AnyRoute<ImageRequestFor, ImageEvent, ImageResponse>
@@ -46,10 +42,6 @@ export class ImageModel<Options extends ImageOptions = ImageOptions> extends Med
 export const ImageModelSchema = Schema.declare((value): value is ImageModel => value instanceof ImageModel, {
   expected: "Image.Model",
 })
-
-// ---------------------------------------------------------------------------
-// Request
-// ---------------------------------------------------------------------------
 
 export type ImageSize = `${number}x${number}`
 export const ImageSize = Schema.declare<ImageSize>(
@@ -99,10 +91,6 @@ export type ImageRequestInput<Model extends ImageModel = ImageModel> = Omit<
   readonly providerOptions?: NoInfer<ImageModelOptions<Model>>
   readonly http?: HttpOptions.Input
 }
-
-// ---------------------------------------------------------------------------
-// Response and events
-// ---------------------------------------------------------------------------
 
 export class ImageResponse extends Schema.Class<ImageResponse>("Image.Response")({
   images: Schema.Array(Media.AssetSchema),
@@ -166,10 +154,6 @@ const collectResponse = (events: ReadonlyArray<ImageEvent>): Effect.Effect<Image
     }),
   )
 }
-
-// ---------------------------------------------------------------------------
-// Request-shaped call API
-// ---------------------------------------------------------------------------
 
 export function request<const Model extends ImageModel>(
   input: ImageRequestInput<Model>,

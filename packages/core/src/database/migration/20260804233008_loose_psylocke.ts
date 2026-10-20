@@ -9,7 +9,7 @@ const migration: DatabaseMigration.Migration = {
   up(tx) {
     return Effect.gen(function* () {
       // This marker identifies the completed pre-split V2 lineage. Its V2 tables
-      // are canonical, so rename them in place instead of replaying the V1 squash.
+      // already use the final names, so rename them in place instead of replaying the V1 squash.
       if (yield* tx.get(sql`SELECT id FROM migration WHERE id = ${previousV2Marker}`)) {
         const v1Only = yield* tx.get(sql`
           SELECT 1

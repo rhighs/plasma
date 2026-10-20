@@ -8,11 +8,7 @@ import { forgetAssistantRotation } from "./assistantRotation"
 
 const openingAssistants = new Map<string, Promise<Session | undefined>>()
 
-/**
- * Load the Assistant's conversation without opening or replacing a workspace tab.
- * A new one starts with Auto permissions in the home folder: no single
- * project is its own.
- */
+/** Loads the Assistant's conversation without touching workspace tabs; a new one starts in the home folder with Auto permissions. */
 export function ensureAssistantSession(
   assistantId: string,
   host: {

@@ -13,18 +13,10 @@ export const DEFAULT_BASE_URL = "https://api.replicate.com"
 const OUTPUT_RETENTION = Duration.hours(1)
 const MAX_DATA_URL_BYTES = 256 * 1024
 
-// ---------------------------------------------------------------------------
-// 1. Public model input
-// ---------------------------------------------------------------------------
-
 /** Model-defined `input` fields under the model's own names; `Media.Asset` values lower to URLs or data URLs. */
 export type ReplicateImageOptions = Record<string, unknown>
 
 export type Request = ImageRequestFor<ReplicateImageOptions>
-
-// ---------------------------------------------------------------------------
-// 2. Token and response schemas
-// ---------------------------------------------------------------------------
 
 export const Token = Schema.Struct({ id: Schema.String, getURL: Schema.String, cancelURL: Schema.String })
 export type Token = Schema.Schema.Type<typeof Token>
@@ -52,10 +44,6 @@ const STATUS = {
   // The prediction hit its `Cancel-After` deadline before it started running.
   aborted: "expired",
 } as const satisfies Record<string, Status>
-
-// ---------------------------------------------------------------------------
-// 5. Request body construction
-// ---------------------------------------------------------------------------
 
 // Official models run by `owner/name`; anything else (`owner/name:version` or a bare version id) is a pinned version.
 const isOfficial = (model: string) => /^[^/:]+\/[^/:]+$/.test(model)
@@ -93,10 +81,6 @@ const fromRequest = Effect.fn("ReplicateImages.fromRequest")(function* (request:
     mergeJsonRecords(isOfficial(model) ? { input } : { version: model, input }, request.http?.body) ?? {},
   )
 })
-
-// ---------------------------------------------------------------------------
-// 6. Response decoding
-// ---------------------------------------------------------------------------
 
 const decodePrediction = route.decodeJson(Prediction)
 
@@ -149,10 +133,6 @@ const decodeResult = Effect.fn("ReplicateImages.decodeResult")(function* (
     providerMetadata: { replicate: { predictionId: prediction.id } },
   })
 })
-
-// ---------------------------------------------------------------------------
-// 7. Protocol and route
-// ---------------------------------------------------------------------------
 
 export const protocol = MediaProtocol.queued<Request, ImageResponse, Token>(route, {
   token: Token,

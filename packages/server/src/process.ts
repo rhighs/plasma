@@ -231,16 +231,7 @@ function unavailable(status: Status.State) {
   )
 }
 
-/**
- * The managed server owns restart continuity: at boot it resumes Sessions whose execution claim was
- * never released, then continues the workflow runs the sweep paused. Claims are written when execution
- * starts (see SessionExecution), so recovery covers graceful restarts and unclean deaths alike — no
- * shutdown hook participates.
- *
- * A turn can also be orphaned while this process stays up, where no boot sweep will ever see it.
- * The interval sweep adopts those claims too, so a killed drain resumes instead of looking like a
- * dead session until the next restart.
- */
+// Boot resumes claimed Sessions; the interval sweep adopts claims orphaned while this process stays up.
 const SWEEP_INTERVAL = "30 seconds"
 
 const installRestartContinuity = Effect.fnUntraced(function* (

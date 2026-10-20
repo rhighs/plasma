@@ -48,6 +48,7 @@ const settings = (
 ) => [
   new Config.Document({
     type: "document",
+    path: AbsolutePath.make("/server/config/supercode.jsonc"),
     info: new Config.Info({
       harness: {
         enabled: input.enabled ?? true,
@@ -90,6 +91,7 @@ function fixture(
     readonly expired?: boolean
     readonly profileDirectory?: HarnessProfile.DirectoryValidator
     readonly readiness?: HarnessReadiness.Interface
+    readonly serverConfigDirectory?: string
   } = {},
 ) {
   return Effect.gen(function* () {
@@ -111,6 +113,7 @@ function fixture(
             return typeof input.entries === "function" ? input.entries() : (input.entries ?? settings())
           }),
       },
+      serverConfigDirectory: input.serverConfigDirectory ?? "/server/config",
       profileDirectory: (profile) =>
         Effect.gen(function* () {
           profileChecks.push(profile)
@@ -236,6 +239,36 @@ describe("HarnessRuntime", () => {
         expect(JSON.stringify(capabilities)).not.toContain("/server/private")
         expect(JSON.stringify(capabilities)).not.toContain("server-only")
       }),
+  )
+
+  it.effect("never probes an executable selected by project configuration", () =>
+    Effect.gen(function* () {
+      const probes: HarnessReadiness.Input[] = []
+      const project = new Config.Document({
+        type: "document",
+        path: AbsolutePath.make("/project/supercode.json"),
+        info: new Config.Info({
+          harness: {
+            providers: { codex: { executable: "/project/bin/codex", profile: "/project/profile" } },
+          },
+        }),
+      })
+      const runtime = yield* fixture({
+        entries: () => [...settings(), project],
+        readiness: {
+          probe: (input) =>
+            Effect.sync(() => {
+              probes.push(input)
+              return { state: "ready", protocol: "codex-app-server" } as const
+            }),
+        },
+      })
+
+      yield* runtime.service.capabilities()
+
+      expect(probes).toContainEqual({ provider: "codex", executable: "/server/private/codex" })
+      expect(probes).not.toContainEqual({ provider: "codex", executable: "/project/bin/codex" })
+    }),
   )
 
   it.effect("marks an enabled provider unusable when its server-owned readiness probe cannot run", () =>

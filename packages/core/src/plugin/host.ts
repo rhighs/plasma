@@ -234,6 +234,28 @@ export const make = Effect.fn("PluginHost.make")(function* (
     },
     model: {
       list: () => response(models.available()),
+      safeCatalog: () =>
+        Effect.gen(function* () {
+          const [available, configured, fallback] = yield* Effect.all([
+            models.available(),
+            providers.available(),
+            models.default(),
+          ])
+          return {
+            location: locationInfo(),
+            data: {
+              providers: configured.map((provider) => ({ id: provider.id, name: provider.name })),
+              models: available.map((model) => ({
+                id: model.id,
+                providerID: model.providerID,
+                name: model.name,
+                variants: model.variants.map((item) => item.id),
+                contextWindow: model.limit.context,
+              })),
+              ...(fallback ? { defaultModel: { id: fallback.id, providerID: fallback.providerID } } : {}),
+            },
+          }
+        }),
       default: () => response(models.default()),
       reload: models.reload,
       transform: (callback) =>
@@ -525,6 +547,7 @@ export const make = Effect.fn("PluginHost.make")(function* (
     },
     skill: {
       list: () => response(skill.list().pipe(Effect.flatMap((skills) => skillUsage.list(skills)))),
+      roots: () => response(skill.roots()),
       reload: skill.reload,
       transform: (callback) =>
         skill.transform((editor) => {

@@ -29,25 +29,7 @@ export type EffectDrizzleSQLiteConfig<TRelations extends AnyRelations = EmptyRel
 
 export const DefaultServices = Layer.merge(EffectCache.Default, EffectLogger.Default)
 
-/**
- * Creates an EffectSQLiteDatabase instance.
- *
- * Requires a generic Effect `SqlClient`, `EffectLogger`, and `EffectCache` services to be provided.
- * Drizzle only depends on the generic `SqlClient`; install and provide a compatible SQLite provider such as
- * `@effect/sql-sqlite-node`, `@effect/sql-sqlite-bun`, or another package that exposes `SqlClient`.
- *
- * @example
- * ```ts
- * import { SqliteClient } from "@effect/sql-sqlite-node"
- * import { EffectDrizzleSqlite } from "@supercode/core/database/drizzle"
- * import { Effect } from "effect"
- *
- * const db = yield* EffectDrizzleSqlite.make({ relations }).pipe(
- *   Effect.provide(EffectDrizzleSqlite.DefaultServices),
- *   Effect.provide(SqliteClient.layer({ filename: "sqlite.db" })),
- * )
- * ```
- */
+/** Requires SqlClient, EffectLogger and EffectCache; provide a SQLite SqlClient layer such as @effect/sql-sqlite-node. */
 export const make = Effect.fn("SQLiteDrizzle.make")(function* <TRelations extends AnyRelations = EmptyRelations>(
   config: EffectDrizzleSQLiteConfig<TRelations> = {},
 ) {
@@ -72,9 +54,7 @@ export const make = Effect.fn("SQLiteDrizzle.make")(function* <TRelations extend
   return db
 })
 
-/**
- * Convenience function that creates an EffectSQLiteDatabase with `DefaultServices` already provided.
- */
+/** Like `make`, with `DefaultServices` already provided. */
 export const makeWithDefaults = <TRelations extends AnyRelations = EmptyRelations>(
   config: EffectDrizzleSQLiteConfig<TRelations> = {},
 ) => make(config).pipe(Effect.provide(DefaultServices))

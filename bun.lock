@@ -170,6 +170,7 @@
         "@standard-schema/spec": "catalog:",
         "@supercode/ai": "workspace:*",
         "@supercode/codemode": "workspace:*",
+        "@supercode/csp": "workspace:*",
         "@supercode/plugin": "workspace:*",
         "@supercode/schema": "workspace:*",
         "@supercode/util": "workspace:*",
@@ -216,6 +217,19 @@
         "drizzle-kit": "catalog:",
       },
     },
+    "packages/csp": {
+      "name": "@supercode/csp",
+      "version": "2.0.18",
+      "dependencies": {
+        "zod": "catalog:",
+      },
+      "devDependencies": {
+        "@tsconfig/bun": "catalog:",
+        "@types/bun": "catalog:",
+        "@typescript/native-preview": "catalog:",
+        "typescript": "catalog:",
+      },
+    },
     "packages/gui": {
       "name": "@supercode/gui",
       "version": "2.0.19",
@@ -250,9 +264,11 @@
         "@lezer/common": "1.5.3",
         "@lezer/highlight": "1.2.3",
         "@replit/codemirror-lang-svelte": "6.0.0",
+        "@replit/codemirror-vim": "6.4.0",
         "@streamdown/code": "1.1.1",
         "@streamdown/mermaid": "1.0.2",
         "@supercode/client": "workspace:*",
+        "@supercode/schema": "workspace:*",
         "@tauri-apps/api": "2.11.1",
         "@tauri-apps/plugin-dialog": "2.7.2",
         "@tauri-apps/plugin-opener": "2.5.4",
@@ -274,6 +290,7 @@
         "remend": "catalog:",
         "shiki": "3.23.0",
         "streamdown": "2.5.0",
+        "yaml": "2.9.1",
       },
       "devDependencies": {
         "@playwright/test": "catalog:",
@@ -581,6 +598,7 @@
       "version": "2.0.18",
       "dependencies": {
         "@opentui/core": "catalog:",
+        "@supercode/schema": "workspace:*",
         "effect": "catalog:",
       },
       "devDependencies": {
@@ -1621,6 +1639,10 @@
 
     "@replit/codemirror-lang-svelte": ["@replit/codemirror-lang-svelte@6.0.0", "", { "peerDependencies": { "@codemirror/autocomplete": "^6.0.0", "@codemirror/lang-css": "^6.0.1", "@codemirror/lang-html": "^6.2.0", "@codemirror/lang-javascript": "^6.1.1", "@codemirror/language": "^6.0.0", "@codemirror/state": "^6.0.0", "@codemirror/view": "^6.0.0", "@lezer/common": "^1.0.0", "@lezer/highlight": "^1.0.0", "@lezer/javascript": "^1.2.0", "@lezer/lr": "^1.0.0" } }, "sha512-U2OqqgMM6jKelL0GNWbAmqlu1S078zZNoBqlJBW+retTc5M4Mha6/Y2cf4SVg6ddgloJvmcSpt4hHrVoM4ePRA=="],
 
+    "@replit/codemirror-vim": ["@replit/codemirror-vim@6.4.0", "", { "dependencies": { "@replit/codemirror-vim-core": "^0.1.0" }, "peerDependencies": { "@codemirror/commands": "6.x.x", "@codemirror/language": "6.x.x", "@codemirror/search": "6.x.x", "@codemirror/state": "6.x.x", "@codemirror/view": "6.x.x" } }, "sha512-t9UMDNhkmeAkl0uRbiJVotv97bGD6mf4GyJJoEbrjUqa/Pov0s9eL+4AaI0Xto3OGri17i9qwIpT0JbVlVXt8A=="],
+
+    "@replit/codemirror-vim-core": ["@replit/codemirror-vim-core@0.1.0", "", {}, "sha512-1i6EBKpcNfDKvTmTh6N6g9lL6udD5t+uFNh4JCqozRnVlvUGOps7h/QzS2ne4zcvPUjvApKpmcP7Grc3fNbZiQ=="],
+
     "@rolldown/pluginutils": ["@rolldown/pluginutils@1.0.0-beta.27", "", {}, "sha512-+d0F4MKMCbeVUJwG96uQ4SgAznZNSq93I3V+9NHA4OpvqG8mRCpGdKmK8l/dl02h2CCDHwW2FqilnTyDcAnqjA=="],
 
     "@rollup/rollup-android-arm-eabi": ["@rollup/rollup-android-arm-eabi@4.62.4", "", { "os": "android", "cpu": "arm" }, "sha512-RrPokAb7dmbxFoeO3TloqHyOjgye8RkBhSqmp4aJMIex4c9r46ZstPnleDQOq1t46VOVjwIuwNogIqbodV1Vvg=="],
@@ -1750,6 +1772,8 @@
     "@supercode/control": ["@supercode/control@workspace:packages/control"],
 
     "@supercode/core": ["@supercode/core@workspace:packages/core"],
+
+    "@supercode/csp": ["@supercode/csp@workspace:packages/csp"],
 
     "@supercode/gui": ["@supercode/gui@workspace:packages/gui"],
 

@@ -143,6 +143,28 @@ export function reconcileServerHarnessSessions(
   return { sessions, bound, changed }
 }
 
+/**
+ * A discovery response can carry an older snapshot than a follower event that
+ * arrived while its list/detail requests were in flight. Keep that live state
+ * for one pass; the next quiet discovery remains authoritative.
+ */
+export function preserveLiveServerHarnessSessions(
+  current: readonly Session[],
+  reconciliation: ServerHarnessReconciliation,
+  updatedServerSessionIDs: ReadonlySet<string>,
+): ServerHarnessReconciliation {
+  if (updatedServerSessionIDs.size === 0) return reconciliation
+  const sessions = reconciliation.sessions.map((session) => {
+    if (!session.providerSessionId || !updatedServerSessionIDs.has(session.providerSessionId)) return session
+    return current.find((existing) => existing.id === session.id) ?? session
+  })
+  const bound = reconciliation.bound.map(
+    (session) => sessions.find((existing) => existing.id === session.id) ?? session,
+  )
+  const changed = sessions.length !== current.length || sessions.some((session, index) => session !== current[index])
+  return { sessions, bound, changed }
+}
+
 export function hydrateServerHarnessSession(
   source: SupercodeHarnessSession,
   id = source.id,

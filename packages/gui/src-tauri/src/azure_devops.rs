@@ -516,8 +516,6 @@ fn azure_devops_mr_diff_for(
     })
 }
 
-// ---- Pull requests ----
-
 fn azure_list_prs_for(
     config: &AzureDevOpsConfig,
     project: &str,
@@ -627,8 +625,6 @@ fn azure_list_pr_reviews_for(
     Ok(items)
 }
 
-// ---- Work items (Boards) ----
-
 fn azure_list_wit_for(
     config: &AzureDevOpsConfig,
     project: Option<&str>,
@@ -721,8 +717,6 @@ fn azure_fetch_wit_batch(
     items.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
     Ok(items)
 }
-
-// ---- Parsing ----
 
 fn parse_pr_list(
     value: &Value,
@@ -1510,8 +1504,6 @@ fn latest_iteration_commits(value: &Value) -> Option<(i64, String, String)> {
     Some((id, source, base))
 }
 
-// ---- Validation ----
-
 fn validate_kind(kind: &str) -> Result<(), String> {
     if kind == "issue" || kind == "pr" {
         Ok(())
@@ -1562,8 +1554,6 @@ fn validate_repo(repo: &str) -> Result<String, String> {
     }
     Ok(repo.to_string())
 }
-
-// ---- HTTP ----
 
 struct AzureResponse {
     value: Value,
@@ -1727,8 +1717,6 @@ fn string_field(value: &Value, key: &str) -> Option<String> {
         .and_then(Value::as_str)
         .map(|value| value.trim().to_string())
 }
-
-// ---- URLs / remotes ----
 
 fn normalize_azure_devops_url(raw: &str) -> Result<String, String> {
     let raw = raw.trim().trim_end_matches('/');
@@ -1995,8 +1983,6 @@ fn valid_repo_parts(project: &str, repo: &str) -> bool {
     }
     !project.contains('/') && !repo.contains('/')
 }
-
-// ---- Config storage ----
 
 fn config_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(app

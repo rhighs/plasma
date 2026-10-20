@@ -207,6 +207,46 @@ const Root = Spec.make(typeof SUPERCODE_CLI_NAME === "string" ? SUPERCODE_CLI_NA
         }),
       ],
     }),
+    Spec.make("csp", {
+      description: "Manage Context Server Protocol providers",
+      commands: [
+        Spec.make("list", { description: "List configured context providers" }),
+        Spec.make("add", {
+          description: "Add a context provider to your configuration",
+          params: {
+            name: Argument.string("name").pipe(
+              Argument.withDescription("Name of the provider; it must match the id the provider reports"),
+            ),
+            command: Argument.string("command").pipe(
+              Argument.withDescription("Command and arguments that start the provider, passed after --"),
+              Argument.variadic({ min: 0 }),
+            ),
+            env: Flag.keyValuePair("env").pipe(
+              Flag.withDescription("Environment variable for the provider, as name=value"),
+              Flag.optional,
+            ),
+            required: Flag.boolean("required").pipe(
+              Flag.withDescription("Fail a model step when this provider cannot resolve"),
+              Flag.withDefault(false),
+            ),
+            global: Flag.boolean("global").pipe(
+              Flag.withDescription("Write to the global config instead of the project config"),
+              Flag.withDefault(false),
+            ),
+          },
+        }),
+        Spec.make("remove", {
+          description: "Remove a context provider from your configuration",
+          params: {
+            name: Argument.string("name").pipe(Argument.withDescription("Name of the provider")),
+            global: Flag.boolean("global").pipe(
+              Flag.withDescription("Remove from the global config instead of the project config"),
+              Flag.withDefault(false),
+            ),
+          },
+        }),
+      ],
+    }),
     Spec.make("plugin", {
       description: "Manage plugins",
       commands: [
@@ -248,6 +288,63 @@ const Root = Spec.make(typeof SUPERCODE_CLI_NAME === "string" ? SUPERCODE_CLI_NA
           params: {
             package: Argument.string("package").pipe(Argument.withDescription("configured package specifier")),
           },
+        }),
+      ],
+    }),
+    Spec.make("extension", {
+      description: "Manage local extensions",
+      commands: [
+        Spec.make("list", {
+          description: "List installed extensions, or those offered by a local index file",
+          params: {
+            index: Flag.string("index").pipe(Flag.withDescription("Local index file to list"), Flag.optional),
+          },
+        }),
+        Spec.make("install", {
+          description: "Install an extension from a local directory or index entry; it starts disabled and ungranted",
+          params: {
+            source: Argument.string("source").pipe(Argument.withDescription("Directory, or extension id with --index")),
+            index: Flag.string("index").pipe(Flag.withDescription("Local index file"), Flag.optional),
+          },
+        }),
+        Spec.make("update", {
+          description: "Update an installed extension to a newer local version",
+          params: {
+            source: Argument.string("source").pipe(Argument.withDescription("Directory, or extension id with --index")),
+            index: Flag.string("index").pipe(Flag.withDescription("Local index file"), Flag.optional),
+          },
+        }),
+        Spec.make("enable", {
+          description: "Enable an installed extension",
+          params: { id: Argument.string("id").pipe(Argument.withDescription("Extension id")) },
+        }),
+        Spec.make("disable", {
+          description: "Disable an installed extension",
+          params: { id: Argument.string("id").pipe(Argument.withDescription("Extension id")) },
+        }),
+        Spec.make("grant", {
+          description: "Grant declared permissions to an extension",
+          params: {
+            id: Argument.string("id").pipe(Argument.withDescription("Extension id")),
+            permissions: Argument.string("permission").pipe(
+              Argument.withDescription("fs.read, fs.write, network, shell or session"),
+              Argument.variadic({ min: 1 }),
+            ),
+          },
+        }),
+        Spec.make("revoke", {
+          description: "Revoke granted permissions from an extension",
+          params: {
+            id: Argument.string("id").pipe(Argument.withDescription("Extension id")),
+            permissions: Argument.string("permission").pipe(
+              Argument.withDescription("fs.read, fs.write, network, shell or session"),
+              Argument.variadic({ min: 1 }),
+            ),
+          },
+        }),
+        Spec.make("uninstall", {
+          description: "Uninstall an extension and delete its files",
+          params: { id: Argument.string("id").pipe(Argument.withDescription("Extension id")) },
         }),
       ],
     }),
@@ -440,6 +537,8 @@ const Root = Spec.make(typeof SUPERCODE_CLI_NAME === "string" ? SUPERCODE_CLI_NA
         Spec.make("restart", { description: "Restart the background server" }),
         Spec.make("status", { description: "Show background server status" }),
         Spec.make("stop", { description: "Stop the background server" }),
+        Spec.make("install", { description: "Start the background server at login and keep it running (macOS)" }),
+        Spec.make("uninstall", { description: "Remove the login service for the background server (macOS)" }),
         Spec.make("get", {
           description: "Get service configuration",
           params: {

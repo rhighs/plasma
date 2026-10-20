@@ -53,6 +53,7 @@ export function host(overrides: Overrides = {}): Plugin.Context {
     },
     model: overrides.model ?? {
       list: () => Effect.die("unused model.list"),
+      safeCatalog: () => Effect.die("unused model.safeCatalog"),
       default: () => Effect.die("unused model.default"),
       transform: () => Effect.die("unused model.transform"),
       reload: () => Effect.die("unused model.reload"),
@@ -147,6 +148,7 @@ export function host(overrides: Overrides = {}): Plugin.Context {
     },
     skill: overrides.skill ?? {
       list: () => Effect.die("unused skill.list"),
+      roots: () => Effect.die("unused skill.roots"),
       transform: () => Effect.die("unused skill.transform"),
       reload: () => Effect.die("unused skill.reload"),
     },
@@ -298,6 +300,7 @@ export const noProviders: Plugin.Context["provider"] = {
 export function modelHost(models: Model.Interface): Plugin.Context["model"] {
   return {
     list: () => models.available().pipe(Effect.map(located)),
+    safeCatalog: () => Effect.die("unused model.safeCatalog"),
     default: () => models.default().pipe(Effect.map(located)),
     reload: models.reload,
     transform: (callback) =>

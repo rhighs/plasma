@@ -1370,7 +1370,7 @@ describe("toolCallLabel", () => {
 })
 
 describe("editVerb", () => {
-  it("canonicalises past-tense harness phrasing", () => {
+  it("normalizes past-tense harness phrasing", () => {
     expect(editVerb("Edited src/App.tsx")).toBe("Edit")
     expect(editVerb("Deleted src/old.ts")).toBe("Delete")
     expect(editVerb("Renamed src/a.ts")).toBe("Move")

@@ -6,8 +6,7 @@ import { pathKey, prettyCwd } from "../../../shared/lib/paths"
 import { Popover } from "../../../shared/ui/Popover"
 import { Check, ChevronsUpDown, FolderTree, GitBranch, Loader, Plus, Search } from "../../../shared/ui/icons"
 
-/** The sidebar title. Picking a worktree narrows the sidebar, and the
- * sessions opened from it, to that working copy and names it here. */
+/** Sidebar title; picking a worktree narrows the sidebar to that working copy. */
 export function SidebarWorktreeSwitcher({
   cwd,
   tabStats,
@@ -44,7 +43,7 @@ export function SidebarWorktreeSwitcher({
       branch: main?.branch ?? null,
       isMain: true,
       label: main?.branch ?? "Project folder",
-      detail: "Project folder · all sessions",
+      detail: "All sessions",
     },
     ...worktrees.map((tree) => ({
       path: tree.path,
@@ -136,10 +135,7 @@ export function SidebarWorktreeSwitcher({
         aria-busy={pending || creating}
         disabled={creating}
         title={focus ? `${focus.branch ?? "detached"}\n${prettyCwd(focus.path)}` : (main?.branch ?? "Project folder")}
-        onClick={() => {
-          if (open) closePicker()
-          else openPicker()
-        }}
+        onClick={() => (open ? closePicker() : openPicker())}
         onKeyDown={(event) => {
           if (open || event.key !== "ArrowDown") return
           event.preventDefault()
@@ -195,7 +191,7 @@ export function SidebarWorktreeSwitcher({
                   event.preventDefault()
                   const tree = rows[activeIndex]
                   if (tree) pick(tree)
-                  else if (canCreate) void create()
+                  if (!tree && canCreate) void create()
                 }
               }}
               className="min-w-0 flex-1 bg-transparent text-[13px] text-content outline-none placeholder:text-content/35 disabled:opacity-60"
@@ -248,7 +244,7 @@ export function SidebarWorktreeSwitcher({
             ) : null}
           </div>
           {creationError || switchError || error ? (
-            <p role="alert" className="px-2 py-2 text-[11px] text-red-400">
+            <p role="alert" className="px-2 py-2 text-[11px] text-danger">
               {creationError || switchError || error}
             </p>
           ) : null}

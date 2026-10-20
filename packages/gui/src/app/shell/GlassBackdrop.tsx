@@ -1,10 +1,6 @@
 import type { Ref } from "react"
 
-/**
- * Keep glass beside the interactive content, inside a positioned, isolated
- * frame. Neither this layer nor its ancestors should animate: backdrop-filter
- * already handles compositing without translateZ/backface-visibility hints.
- */
+/** Neither this layer nor its ancestors should animate; backdrop-filter composites on its own. */
 export function GlassBackdrop({
   className = "popover-backdrop",
   ref,

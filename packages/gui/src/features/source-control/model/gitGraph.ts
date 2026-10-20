@@ -90,14 +90,10 @@ export const GRAPH_ROW_PX = SWIMLANE_HEIGHT
 /** Lane colors, cycled as new branches appear. */
 export const COLOR_REGISTRY = ["#FFB000", "#DC267F", "#994F00", "#40B0A6", "#B66DFF"] as const
 
-/** Current branch. */
 export const HISTORY_ITEM_REF_COLOR = "#75BEFF"
-/** Upstream of the current branch. */
 export const HISTORY_ITEM_REMOTE_REF_COLOR = "#B180D7"
 /** Fallback when a node has no swimlane color. */
 const HISTORY_ITEM_REF_FALLBACK = HISTORY_ITEM_REF_COLOR
-
-export const GRAPH_LANE_COLORS = COLOR_REGISTRY
 
 function rot(index: number, modulo: number): number {
   return ((index % modulo) + modulo) % modulo
@@ -109,20 +105,12 @@ function refId(ref: { name: string; kind: string }): string {
 
 function buildColorMap(commits: GraphCommit[]): Map<string, string | undefined> {
   const colorMap = new Map<string, string | undefined>()
-  const head = commits.find((commit) => commit.head)
-  const local = head?.refs?.find((ref) => ref.kind === "local")
-  const remote = local
-    ? head?.refs?.find(
-        (ref) => ref.kind === "remote" && (ref.name === local.name || ref.name.endsWith(`/${local.name}`)),
-      )
-    : undefined
-  const currentLocalId = local ? refId(local) : undefined
-  const currentRemoteId = remote ? refId(remote) : undefined
+  const current = currentRefIds(commits)
 
-  if (currentLocalId) {
-    colorMap.set(currentLocalId, HISTORY_ITEM_REF_COLOR)
-    if (currentRemoteId) {
-      colorMap.set(currentRemoteId, HISTORY_ITEM_REMOTE_REF_COLOR)
+  if (current.local) {
+    colorMap.set(current.local, HISTORY_ITEM_REF_COLOR)
+    if (current.remote) {
+      colorMap.set(current.remote, HISTORY_ITEM_REMOTE_REF_COLOR)
     }
   }
 
@@ -258,11 +246,6 @@ function findLastIndex(nodes: Swimlane[], id: string): number {
     if (nodes[i]?.id === id) return i
   }
   return -1
-}
-
-export function historyItemIndex(viewModel: HistoryItemViewModel): number {
-  const inputIndex = viewModel.inputSwimlanes.findIndex((node) => node.id === viewModel.sha)
-  return inputIndex !== -1 ? inputIndex : viewModel.inputSwimlanes.length
 }
 
 /** One row of graph paths and circles. */

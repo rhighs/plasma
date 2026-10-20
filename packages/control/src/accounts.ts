@@ -8,10 +8,7 @@ import type { ControlConfig } from "./config.js"
 import { Database, ms } from "./db.js"
 import { Tokens } from "./tokens.js"
 
-/**
- * A fixed hash used to spend the same work on an unknown email as on a known
- * one, so login latency does not reveal whether an account exists.
- */
+/** Spends the same hashing work on unknown emails, so login latency does not reveal which accounts exist. */
 let decoyHash: Promise<string> | undefined
 const decoy = () => (decoyHash ??= Bun.password.hash("decoy-password-placeholder", { algorithm: "argon2id" }))
 
@@ -43,12 +40,7 @@ export interface Issued {
   readonly loginSessionID: RemoteAccount.LoginSessionID
 }
 
-/**
- * A Google identity the sign-in flow has already admitted: a stable subject
- * and a verified email address. Admission — signature, issuer, audience,
- * `email_verified` and the domain allowlist — happens where Google's answer
- * enters the control plane, before anything reaches this row layer.
- */
+/** A Google identity already admitted by the sign-in flow: subject and verified email. */
 export interface GoogleIdentity {
   readonly subject: string
   readonly email: string
@@ -206,15 +198,7 @@ export function make(config: ControlConfig.Info): Effect.Effect<Interface, never
         return issued
       })
 
-    /**
-     * Adopts or creates the account a Google identity signs in as.
-     *
-     * One account per normalized email, as for password sign-in: an identity
-     * whose verified address already exists links to that row, which is how
-     * someone registered before Google sign-in keeps their machines and
-     * sessions. A new address creates the row. The unique indexes decide the
-     * races; the reads only name the loser.
-     */
+    /** Links a verified Google identity to the account with that email, or creates one. The unique indexes decide races. */
     const adoptGoogleIdentity = (
       identity: GoogleIdentity,
       emailLower: string,

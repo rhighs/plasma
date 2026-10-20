@@ -366,6 +366,7 @@ export function fromPromise(plugin: Plugin) {
           },
           model: {
             list: adaptApiMethod(ModelEndpoints["model.list"], host.model.list),
+            safeCatalog: adaptApiMethod(ModelEndpoints["model.safeCatalog"], host.model.safeCatalog),
             default: adaptApiMethod(ModelEndpoints["model.default"], host.model.default),
             transform: transform(host.model),
             reload: () => run(host.model.reload()),
@@ -478,6 +479,7 @@ export function fromPromise(plugin: Plugin) {
           rpc: yield* rpcFromEffect(host.rpc, streams),
           skill: {
             list: adaptApiMethod(SkillEndpoints["skill.list"], host.skill.list),
+            roots: adaptApiMethod(SkillEndpoints["skill.roots"], host.skill.roots),
             transform: transform(host.skill),
             reload: () => run(host.skill.reload()),
           },

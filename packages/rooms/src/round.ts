@@ -1,12 +1,12 @@
 import type { Channel } from "@supercode/schema/channel"
 import type { Session } from "@supercode/schema/session"
 
-export interface RoundMember {
+interface RoundMember {
   readonly sessionID: Session.ID
   readonly notify: Channel.Notify
 }
 
-export interface RoundPost {
+interface RoundPost {
   readonly seq: number
   readonly from: string
 }

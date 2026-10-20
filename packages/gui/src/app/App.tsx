@@ -21,6 +21,11 @@ import {
 import { modelsFor } from "../features/sessions/model/models"
 import { isServerHarnessReady } from "../integrations/harness/providers/supercode/serverHarnessCapabilities"
 import {
+  pendingSupercodeSwitch,
+  confirmedSupercodeSwitch,
+  rejectedSupercodeSwitch,
+} from "../features/sessions/model/supercodeSwitch"
+import {
   completeOrchestrationProposal,
   completeOrRepairOrchestrationProposal,
   orchestrationPlanningPrompt,
@@ -30,6 +35,8 @@ import {
   withOrchestrationProposal,
   type OrchestrationProposal,
 } from "../features/orchestration/model/orchestrationPlan"
+import { SupercodeWorkerDock } from "../features/orchestration/ui/SupercodeWorkerDock"
+import { WikiDialog } from "../features/sessions/ui/WikiDialog"
 import { discoverOrchestrationSettings } from "../features/orchestration/model/orchestrationCatalog"
 import {
   attachOrchestrationWorkers,
@@ -61,7 +68,7 @@ import { useStableValue } from "../shared/hooks/useStableValue"
 import { Sidebar } from "./shell/Sidebar"
 import { ApprovalToasts } from "../features/sessions/ui/ApprovalToasts"
 import { WhatsNewDialog } from "./shell/WhatsNewDialog"
-import { TitleBar, type Tab as TitleTab } from "./shell/TitleBar"
+import { TitleBar, type Tab } from "./shell/TitleBar"
 import { WindowControls } from "./shell/WindowControls"
 import { AssistantOverview, type AssistantOverviewTab } from "../features/assistants/ui/AssistantOverview"
 import { AssistantSettingsDialog } from "../features/assistants/ui/AssistantSettingsDialog"
@@ -121,13 +128,17 @@ import {
 } from "../features/settings/model/uiScale"
 import { resolveZoomKeybinding } from "../features/settings/model/zoomKeybinding"
 import { resolveAppShortcut } from "../features/settings/model/appShortcuts"
-import { runUpdateFlow } from "./model/updater"
+import { readAppVersion, runUpdateFlow } from "./model/updater"
+import { SelfInspect } from "../features/self-inspect/ui/SelfInspect"
+import type { ReportRequest } from "../features/self-inspect/model/report"
+import { listSupercodeMcp } from "../features/settings/model/supercodeMcp"
 import { displayAttachments, prepareAttachments } from "../features/sessions/model/attachments"
 import {
   basename,
   homeDir,
   notifyGitChanged,
   pickFolders,
+  readTextFile,
   type GitFileDiffKind,
   type GitHistoryCommit,
 } from "../platform/tauri/fs"
@@ -226,6 +237,7 @@ import {
   bindHarnessSession,
   cancelHarnessTurn,
   canCompactHarnessContext,
+  canForkHarnessSession,
   canRewindHarnessLastTurn,
   canSteerHarness,
   compactHarnessContext,
@@ -233,6 +245,9 @@ import {
   forgetHarnessSession,
   generateBranchName,
   generateSessionTitle,
+  forkHarnessSession,
+  getHarness,
+  nativeHistoryApi,
   isLiveHarness,
   registerBuiltinHarnesses,
   promoteLastAssistantToPlan,
@@ -253,6 +268,7 @@ import { deleteHarnessSession } from "../integrations/harness/core/registry"
 import {
   createServerHarnessRefreshLoop,
   createServerHarnessSynchronizer,
+  preserveLiveServerHarnessSessions,
   reconcileServerHarnessSessions,
 } from "../integrations/harness/providers/supercode/serverHarnessDiscovery"
 import { createSupercodeTransport } from "../integrations/harness/providers/supercode/supercodeTransport"
@@ -287,25 +303,30 @@ import {
 } from "../features/sessions/model/btw"
 
 import { isEditTool } from "../integrations/harness/core/preview"
-import { sessionEditPaths } from "../features/sessions/model/checkpointEdits"
+import { sessionEditPaths, trackSessionEdits } from "../features/sessions/model/checkpointEdits"
 import { useSessionChangeTotals } from "../features/sessions/ui/SessionReview"
+import { branchFromMessage } from "../features/sessions/model/branchFromMessage"
+import { nativeImportedSession, type NativeHistoryApi } from "../features/sessions/model/nativeHistory"
+import { NativeHistoryDialog } from "../features/sessions/ui/NativeHistoryDialog"
 import { createEditedResendAttempt, createEditedResendCoordinator } from "../features/sessions/model/editLastTurn"
 import {
   beginSessionTurn,
   finishSessionTurn,
   applySessionCheckpoint,
-  captureSessionCheckpoint,
   forgetSessionCheckpoint,
   flushSessionCheckpoint,
   keepSessionChanges,
   notifyReviewChanged,
-  prepareSessionCheckpoint,
   sessionCheckpointCleanupSafe,
 } from "../features/sessions/model/checkpoint"
 import { notifyDirsChanged } from "../features/files/model/fileTree"
 import { invalidateWatchedFiles, nudgeWatchedFiles } from "../features/files/model/fileWatch"
-import { type EditorNavigationTarget, type OpenFileFn } from "../features/search/model/search"
+import { editorPathsEqual, type EditorNavigationTarget, type OpenFileFn } from "../features/search/model/search"
+import { fileRevision } from "../features/files/model/codeView"
+import { useCodeView } from "../features/files/model/useCodeView"
+import { CodeViewBar } from "../features/files/ui/CodeViewBar"
 import {
+  findModel,
   mergeModelSettings,
   nativeModelId,
   preferredModelSettings,
@@ -403,8 +424,10 @@ import {
   canDispatchQueuedHead,
   canSteerQueuedHead,
   dequeueQueuedMessage,
+  moveQueuedMessage,
   queuedMessageForSubmit,
   resolveFollowUpBehavior,
+  updateQueuedMessage,
 } from "../features/sessions/model/messageQueue"
 import { deliverQueuedFollowUp } from "../features/sessions/model/queuedFollowUp"
 import {
@@ -471,7 +494,6 @@ import {
 } from "../features/workspace/model/tabVisitHistory"
 import { preparePrompt } from "../features/sessions/model/promptPreparation"
 import {
-  createAssistant,
   findAssistant,
   isAssistantSession,
   listAssistants,
@@ -862,7 +884,7 @@ function confirmDiscardUnsaved(message: string): Promise<boolean> {
   return ask(message, { title: "Supercode", kind: "warning" })
 }
 
-function titleTabsEqual(a: TitleTab[], b: TitleTab[]): boolean {
+function titleTabsEqual(a: Tab[], b: Tab[]): boolean {
   if (a.length !== b.length) return false
   return a.every((tab, index) => {
     const other = b[index]
@@ -889,7 +911,7 @@ function titleTabsEqual(a: TitleTab[], b: TitleTab[]): boolean {
 }
 
 // Register capabilities before composer hooks choose their discovery strategy.
-registerBuiltinHarnesses()
+void registerBuiltinHarnesses()
 
 // Discovery is a client of the public server API. It owns no local provider
 // process, and it only hydrates sessions the server explicitly marks as harnesses.
@@ -903,9 +925,19 @@ type AppProps = {
   historyCwd?: string | null
 }
 
-/** The worktree a project's workspace currently shows. */
 function currentWorkspace(project: string): string {
   return worktreeFocus(project)?.path ?? project
+}
+
+const requireNativeHistory = (): NativeHistoryApi => {
+  const api = nativeHistoryApi("supercode")
+  if (!api) throw new Error("Connect a Supercode server to import history")
+  return api
+}
+
+const nativeHistory: NativeHistoryApi = {
+  preview: (source, content) => requireNativeHistory().preview(source, content),
+  import: (source, content, cwd) => requireNativeHistory().import(source, content, cwd),
 }
 
 export default function App(props: AppProps) {
@@ -1149,10 +1181,24 @@ function Workspace({
   const activeTabIdRef = useRef(activeTabId)
   activeTabIdRef.current = activeTabId
   const serverHarnessRefresh = useRef<ReturnType<typeof createServerHarnessRefreshLoop> | null>(null)
+  const serverHarnessEventEpoch = useRef(0)
+  const serverHarnessEventUpdates = useRef(new Map<string, number>())
 
   const syncServerHarnesses = useCallback(async () => {
+    const startEpoch = serverHarnessEventEpoch.current
     const discovered = await serverHarnessSynchronizer.discover()
-    const reconciliation = reconcileServerHarnessSessions(sessionsRef.current, discovered)
+    const updatedServerSessionIDs = new Set(
+      [...serverHarnessEventUpdates.current].flatMap(([sessionID, epoch]) => (epoch > startEpoch ? [sessionID] : [])),
+    )
+    const reconciliation = preserveLiveServerHarnessSessions(
+      sessionsRef.current,
+      reconcileServerHarnessSessions(sessionsRef.current, discovered),
+      updatedServerSessionIDs,
+    )
+    const discoveredSessionIDs = new Set(discovered.sessionIDs)
+    for (const sessionID of serverHarnessEventUpdates.current.keys()) {
+      if (!discoveredSessionIDs.has(sessionID)) serverHarnessEventUpdates.current.delete(sessionID)
+    }
     bindResumedSessions(reconciliation.bound)
     if (reconciliation.changed) {
       sessionsRef.current = reconciliation.sessions
@@ -1209,10 +1255,7 @@ function Workspace({
   }, [])
 
   const projectWorktree = useWorktreeFocus(projectCwd)
-  /** Tab or session id -> the workspace it was opened or moved in. A tab
-   * belongs to the workspace it was opened in, whatever worktree it runs in:
-   * opening a session, or moving one from its composer, never switches the
-   * workspace. Unpinned tabs (restored ones) group by their own worktree. */
+  /** Tab or session id -> the workspace it was opened or moved in. Opening or moving a session never switches workspace. */
   // Only the default workspace's tabs were saved, so every restored tab
   // belongs to it, including one its composer moved to a worktree.
   const [restoredPins] = useState(
@@ -1235,8 +1278,7 @@ function Workspace({
     return workspaceTabWorktree(tab, list)
   }, [])
   const tabWorktreeOf = useCallback((tab: WorkspaceTab) => tabWorkspace(tab, sessionsRef.current), [tabWorkspace])
-  /** Saved tabs: the app reopens on each project's default workspace, so
-   * tabs from other worktrees close with it instead of piling up. */
+  /** Tabs from other worktrees close with the saved workspace instead of piling up. */
   const keepWorkspaceTab = useCallback(
     (tab: WorkspaceTab) => {
       const project = workspaceTabCwd(tab, sessionsRef.current)
@@ -1287,7 +1329,6 @@ function Workspace({
   const foregroundSurfaceRef = useRef<{
     workspaceVisible: boolean
     standaloneSessionId?: string
-    /** A session shown beside the Assistant's chat. */
     sideSessionId?: string
   }>({ workspaceVisible: true })
   foregroundSurfaceRef.current = {
@@ -1468,7 +1509,17 @@ function Workspace({
     [flushHarnessEvents],
   )
 
-  const enqueueHarnessEvent = harnessEvents.enqueue
+  const enqueueHarnessEvent = useCallback(
+    (sessionId: string, event: HarnessEvent) => {
+      const session = sessionsRef.current.find((entry) => entry.id === sessionId)
+      if (session?.providerSessionId && serverHarnessProvider(session)) {
+        serverHarnessEventEpoch.current += 1
+        serverHarnessEventUpdates.current.set(session.providerSessionId, serverHarnessEventEpoch.current)
+      }
+      harnessEvents.enqueue(sessionId, event)
+    },
+    [harnessEvents],
+  )
 
   useEffect(() => {
     if (resumed?.sessions.length) bindResumedSessions(resumed.sessions)
@@ -1500,6 +1551,10 @@ function Workspace({
   const active =
     sessions.find((session) => session.id === activeTab?.focusedId) ??
     sessions.find((session) => activeTab && leafIds(activeTab.layout).includes(session.id))
+  const focusTabSession = (sessionId: string) =>
+    setTabs((prev) =>
+      prev.map((tab) => (tab.id === activeTabId ? { ...tab, focusedId: sessionId, diffFocused: false } : tab)),
+    )
   const assistantViewSession = assistantViewId ? sessions.find((session) => session.id === assistantViewId) : undefined
   const assistantCovers = !!assistantViewId
   const activeTabSessionIds = activeTab ? leafIds(activeTab.layout) : []
@@ -1527,7 +1582,7 @@ function Workspace({
   useEffect(() => {
     const openSessionForAddToChat = (event: Event) => {
       const detail = (event as CustomEvent<AddToChatRequest>).detail
-      if (!detail?.text) return
+      if (!detail?.text && !detail?.files?.length) return
 
       const result = applyAddToChatRequest({
         sessions: sessionsRef.current,
@@ -1538,6 +1593,7 @@ function Workspace({
         defaultRuntimeMode: sessionDefaults?.runtimeMode,
         text: detail.text,
         mode: detail.mode,
+        files: detail.files,
       })
       if (!result) return
 
@@ -2180,6 +2236,37 @@ function Workspace({
     setComposerFocused(true)
     return session.id
   }, [appendTab, sessionDefaults?.runtimeMode, sidebarCwd])
+
+  const [appVersion, setAppVersion] = useState("0.0.0")
+  useEffect(() => {
+    void readAppVersion().then(setAppVersion)
+  }, [])
+
+  const onInvestigateUi = useCallback(
+    (text: string) => {
+      const session = {
+        ...newWorkspaceSession(sidebarCwd, sessionDefaults?.runtimeMode),
+        title: "Investigate GUI issue",
+        blocks: [{ id: crypto.randomUUID(), role: "user" as const, text, draft: true }],
+      }
+      const tab = newTab(session.id)
+      setSessions((prev) => [...prev, session])
+      appendTab(tab, sidebarCwd)
+      setActiveTabId(tab.id)
+      setComposerFocused(true)
+    },
+    [appendTab, sessionDefaults?.runtimeMode, sidebarCwd],
+  )
+
+  const listReportServers = useCallback(
+    async () =>
+      (await listSupercodeMcp(sidebarCwd)).filter((srv) => srv.status.status === "connected").map((srv) => srv.name),
+    [sidebarCwd],
+  )
+  const onReportUi = useCallback(
+    (req: ReportRequest) => createSupercodeTransport().reportEndurance(sidebarCwd, req),
+    [sidebarCwd],
+  )
 
   const onSelectRemoteSession = useCallback(
     (project: string, remoteSessionId: string) => {
@@ -3193,8 +3280,7 @@ function Workspace({
     [onClosePane, onCloseTab, tabCloseScope],
   )
 
-  /** Open tabs per workspace in the sidebar's project, keyed by worktree
-   * path, so the switcher can show what each worktree still has open. */
+  /** Open tabs per worktree path, so the switcher shows what each worktree still has open. */
   const worktreeTabStats = useMemo(() => {
     const stats = new Map<string, { tabs: number; busy: boolean }>()
     if (!sidebarCwd || sidebarCwd === "~" || isRemoteProjectPath(sidebarCwd)) return stats
@@ -3603,6 +3689,27 @@ function Workspace({
         sessionsRef.current = next
         setSessions(next)
       }
+      if (restored.harness === "supercode" && restored.providerSessionId) {
+        void getHarness("supercode")
+          ?.readModel?.(restored.id)
+          .then((effective) => {
+            if (!effective) return
+            setSessions((prev) =>
+              prev.map((session) =>
+                session.id === restored.id &&
+                session.providerSessionId === restored.providerSessionId &&
+                !session.pendingModelSwitch
+                  ? {
+                      ...session,
+                      model: `supercode:${effective.providerID}/${effective.id}`,
+                      modelSettings: { ...session.modelSettings, variant: effective.variant ?? "" },
+                    }
+                  : session,
+              ),
+            )
+          })
+          .catch(() => undefined)
+      }
       return restored
     },
     [loadStoredSession, refreshHistory, sidebarCwd],
@@ -3717,7 +3824,7 @@ function Workspace({
                   : undefined
           session = {
             ...newDefaultSession(cwd),
-            title: `Ask · ${item.title}`,
+            title: `Ask: ${item.title}`,
             inboxAsk: {
               key,
               title: item.title,
@@ -3842,13 +3949,6 @@ function Workspace({
     const assistantId = (last && findAssistant(last) ? last : undefined) ?? listAssistants()[0]?.id
     if (assistantId) void onOpenAssistant(assistantId)
   }, [closeAssistantView, assistantsEnabled, onOpenAssistant])
-
-  /** A new Assistant opens straight away, ready to be told what it works on. */
-  const onCreateAssistant = useCallback(() => {
-    const assistantId = createAssistant().id
-    setAssistantSettingsFor(assistantId)
-    void onOpenAssistant(assistantId)
-  }, [onOpenAssistant])
 
   const onResetAssistant = useCallback(
     async (sessionId: string): Promise<void> => {
@@ -4946,12 +5046,7 @@ function Workspace({
     [workspaceNavigation.selectWorkspace, closeAssistantView],
   )
 
-  /**
-   * Open a run of folders from one snapshot, committed in a single transition.
-   *
-   * Planning per folder from refs would read state React has not rendered yet,
-   * so the whole run is planned first and applied here in selection order.
-   */
+  /** Opens a run of folders from one snapshot, planned in full before any state changes. */
   const openProjects = useCallback(
     (paths: readonly string[]) => {
       const steps = planProjectOpenRun({
@@ -5283,20 +5378,26 @@ function Workspace({
                 created,
                 (tabs, tab) => insertBesideActive(tabs, tab, fileProjectCwd),
                 pin,
+                options?.beside ? tab.id : undefined,
               )
               target = result
               return result.tabs
             })
           })
-          if (target?.paneId) activateTab(target.tabId, target.paneId)
-          else if (target) setActiveTabId(target.tabId)
-          setProjectTerminalFocused(false)
-          setComposerFocused(false)
+          if (!(options?.background && target?.tabId === activeTabIdRef.current)) {
+            if (target?.paneId) activateTab(target.tabId, target.paneId)
+            else if (target) setActiveTabId(target.tabId)
+          }
+          if (!options?.background) {
+            setProjectTerminalFocused(false)
+            setComposerFocused(false)
+          }
           if (navigation) {
             editorNavigationToken.current += 1
             setEditorNavigation({
               path: resolved,
               ...navigation,
+              ...(options?.background ? { background: true } : {}),
               token: editorNavigationToken.current,
             })
           }
@@ -5309,6 +5410,7 @@ function Workspace({
             return openEditorTab(entry, file, {
               split: focusedSession?.blocks.length === 0 ? "left" : "right",
               pin,
+              ...(options?.beside ? { beside: true } : {}),
             })
           }),
         )
@@ -5317,14 +5419,64 @@ function Workspace({
           setEditorNavigation({
             path: resolved,
             ...navigation,
+            ...(options?.background ? { background: true } : {}),
             token: editorNavigationToken.current,
           })
         }
-        setComposerFocused(false)
+        if (!options?.background) setComposerFocused(false)
       })()
     },
     [activateTab, insertBesideActive, closeAssistantView],
   )
+
+  const codeView = useCodeView(isLocalProject(projectCwd) ? projectCwd : undefined, {
+    readRevision: async (path) => readTextFile(path).then(fileRevision, () => undefined),
+    isDirty: (path) =>
+      tabsRef.current.some((tab) =>
+        tab.editorPanes.some((pane) =>
+          pane.files.some(
+            (file) => isFilesystemTab(file) && editorPathsEqual(file.path, path) && dirtyFilesRef.current.has(file.id),
+          ),
+        ),
+      ),
+    isTyping: () => {
+      const el = document.activeElement
+      return (
+        el instanceof HTMLElement &&
+        (el.isContentEditable || el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement)
+      )
+    },
+    layout: () => {
+      const tab = tabsRef.current.find((entry) => entry.id === activeTabIdRef.current)
+      const panes = tab?.editorPanes ?? []
+      const pane = panes.find((entry) => entry.id === tab?.focusedId) ?? panes[0]
+      const active = pane?.files.find((file) => file.id === pane.activeFileId)
+      return {
+        paths: panes.flatMap((entry) => entry.files.filter(isFilesystemTab).map((file) => file.path)),
+        ...(active && isFilesystemTab(active) ? { active: active.path } : {}),
+      }
+    },
+    open: (op, focus) =>
+      onOpenFile(
+        op.anchor.path,
+        {
+          line: op.anchor.line ?? 1,
+          column: 1,
+          ...(op.anchor.line && op.anchor.endLine ? { endLine: op.anchor.endLine } : {}),
+        },
+        {
+          exact: true,
+          pin: op.placement === "split",
+          ...(op.placement === "split" ? { beside: true } : {}),
+          background: !focus,
+        },
+      ),
+    activate: (path) => onOpenFile(path, undefined, { exact: true, background: true }),
+    close: (paths) =>
+      setTabs((prev) =>
+        prev.map((tab) => dropOpenFiles(tab, (filePath) => paths.some((path) => editorPathsEqual(path, filePath)))),
+      ),
+  })
 
   const onOpenPlan = useCallback(
     (sessionId: string, blockId: string) => {
@@ -5391,53 +5543,105 @@ function Workspace({
     setComposerFocused(false)
   }, [])
 
-  const onModelChange = useCallback((sessionId: string, harness: HarnessId, model: string) => {
-    const current = sessionsRef.current.find((s) => s.id === sessionId)
-    if (!current) return
-    if (isPreparingHandoff(current)) return
-    const resolved = resolveModel(harness, model)
-    saveRecentModelChoice(resolved.harness, resolved.id)
-    if (current.modelSettings) {
-      saveLastModelSettings(current.modelSettings, "fill")
-    }
-    const modelSettings = preferredModelSettings(resolved, current.modelSettings)
-    const plan = planComposerSwitch(current, harness)
-    const recoverLimit =
-      !current.busy && !!current.usageLimit && (current.harness !== harness || current.model !== resolved.id)
-    if (plan.kind === "empty") {
-      void forgetHarnessSession(plan.forget, sessionId)
-    }
-    setSessions((prev) =>
-      prev.map((s) => {
-        if (s.id !== sessionId) return s
-        let next = withHarnessChoice(s, harness, resolved.id, modelSettings)
-        if (plan.kind === "arm") {
-          next = { ...next, pendingSwitch: plan.pending }
-        } else if (plan.kind === "revert") {
-          next = {
-            ...next,
-            pendingSwitch: undefined,
-            ...(plan.restoreProviderSessionId
-              ? { providerSessionId: plan.restoreProviderSessionId }
-              : { providerSessionId: undefined }),
-            ...(plan.restoreServerHarnessProvider ? { serverHarnessProvider: plan.restoreServerHarnessProvider } : {}),
-          }
-        } else if (plan.kind === "empty") {
-          next = { ...next, pendingSwitch: undefined }
-        }
-        return recoverLimit
-          ? isAssistantSession(sessionId)
-            ? resumeAssistantUsageLimit(next)
-            : resumeUsageLimitedSession(next)
-          : next
-      }),
-    )
-  }, [])
+  const switchingSupercodeModels = useRef(new Set<string>())
+  const switchExistingSupercodeModel = useCallback(
+    (sessionId: string, model: string, settings: Record<string, string>) => {
+      if (switchingSupercodeModels.current.has(sessionId)) return
+      const switcher = getHarness("supercode")?.switchModel
+      if (!switcher) return
+      switchingSupercodeModels.current.add(sessionId)
+      setSessions((prev) =>
+        prev.map((session) => (session.id === sessionId ? pendingSupercodeSwitch(session, model, settings) : session)),
+      )
+      void switcher(sessionId, model, settings)
+        .then(() => {
+          saveLastModelSettings(settings)
+          setSessions((prev) =>
+            prev.map((session) =>
+              session.id === sessionId ? confirmedSupercodeSwitch(session, model, settings) : session,
+            ),
+          )
+        })
+        .catch((error: unknown) => {
+          setSessions((prev) =>
+            prev.map((session) =>
+              session.id === sessionId ? rejectedSupercodeSwitch(session, model, settings, error) : session,
+            ),
+          )
+        })
+        .finally(() => switchingSupercodeModels.current.delete(sessionId))
+    },
+    [],
+  )
 
-  const onModelSettingsChange = useCallback((sessionId: string, modelSettings: Record<string, string>) => {
-    saveLastModelSettings(modelSettings)
-    setSessions((prev) => prev.map((s) => (s.id === sessionId ? { ...s, modelSettings } : s)))
-  }, [])
+  const onModelChange = useCallback(
+    (sessionId: string, harness: HarnessId, model: string) => {
+      const current = sessionsRef.current.find((s) => s.id === sessionId)
+      if (!current) return
+      if (isPreparingHandoff(current)) return
+      const resolved = resolveModel(harness, model)
+      saveRecentModelChoice(resolved.harness, resolved.id)
+      if (current.modelSettings) {
+        saveLastModelSettings(current.modelSettings, "fill")
+      }
+      const modelSettings = preferredModelSettings(resolved, current.modelSettings)
+      if (current.harness === "supercode" && harness === "supercode" && current.providerSessionId) {
+        switchExistingSupercodeModel(sessionId, resolved.id, modelSettings)
+        return
+      }
+      const plan = planComposerSwitch(current, harness)
+      const recoverLimit =
+        !current.busy && !!current.usageLimit && (current.harness !== harness || current.model !== resolved.id)
+      if (plan.kind === "empty") {
+        void forgetHarnessSession(plan.forget, sessionId)
+      }
+      setSessions((prev) =>
+        prev.map((s) => {
+          if (s.id !== sessionId) return s
+          let next = withHarnessChoice(s, harness, resolved.id, modelSettings)
+          if (plan.kind === "arm") {
+            next = { ...next, pendingSwitch: plan.pending }
+          } else if (plan.kind === "revert") {
+            next = {
+              ...next,
+              pendingSwitch: undefined,
+              ...(plan.restoreProviderSessionId
+                ? { providerSessionId: plan.restoreProviderSessionId }
+                : { providerSessionId: undefined }),
+              ...(plan.restoreServerHarnessProvider
+                ? { serverHarnessProvider: plan.restoreServerHarnessProvider }
+                : { serverHarnessProvider: undefined }),
+            }
+          } else if (plan.kind === "empty") {
+            next = { ...next, pendingSwitch: undefined }
+          }
+          return recoverLimit
+            ? isAssistantSession(sessionId)
+              ? resumeAssistantUsageLimit(next)
+              : resumeUsageLimitedSession(next)
+            : next
+        }),
+      )
+    },
+    [switchExistingSupercodeModel],
+  )
+
+  const onModelSettingsChange = useCallback(
+    (sessionId: string, modelSettings: Record<string, string>) => {
+      const current = sessionsRef.current.find((session) => session.id === sessionId)
+      if (
+        current?.harness === "supercode" &&
+        current.providerSessionId &&
+        current.modelSettings.variant !== modelSettings.variant
+      ) {
+        switchExistingSupercodeModel(sessionId, current.model, modelSettings)
+        return
+      }
+      saveLastModelSettings(modelSettings)
+      setSessions((prev) => prev.map((s) => (s.id === sessionId ? { ...s, modelSettings } : s)))
+    },
+    [switchExistingSupercodeModel],
+  )
 
   const onRuntimeModeChange = useCallback((sessionId: string, runtimeMode: RuntimeMode) => {
     setSessions((prev) => prev.map((s) => (s.id === sessionId ? { ...s, runtimeMode } : s)))
@@ -5557,6 +5761,14 @@ function Workspace({
       )
         return false
       const storedCurrent = sessionsRef.current.find((s) => s.id === sessionId)
+      if (switchingSupercodeModels.current.has(sessionId) || storedCurrent?.pendingModelSwitch?.status === "pending")
+        return false
+      if (
+        storedCurrent?.harness === "supercode" &&
+        storedCurrent.model !== "supercode:default" &&
+        !findModel(storedCurrent.model)
+      )
+        return false
       if (options?.appRequestId && storedCurrent?.busy) return false
       if (
         options?.ciRepair &&
@@ -5653,6 +5865,7 @@ function Workspace({
                 {
                   id: crypto.randomUUID(),
                   text,
+                  skillIDs: current.harness === "supercode" ? options?.skillIDs : undefined,
                   attachments,
                   noteCard,
                   handoffCard,
@@ -5707,6 +5920,7 @@ function Workspace({
               model: current.model,
               modelSettings: current.modelSettings,
               text: inboxAskPrompt(rawCommand ? undefined : current.inboxAsk, prepared.text),
+              skillIDs: current.harness === "supercode" ? options?.skillIDs : undefined,
               attachments: prepared.attachments,
             }),
           delivered: () => {
@@ -5756,6 +5970,7 @@ function Workspace({
                       {
                         id: crypto.randomUUID(),
                         text,
+                        skillIDs: current.harness === "supercode" ? options?.skillIDs : undefined,
                         attachments,
                         noteCard,
                         handoffCard,
@@ -5814,6 +6029,7 @@ function Workspace({
               model: current.model,
               modelSettings: current.modelSettings,
               text: inboxAskPrompt(rawCommand ? undefined : current.inboxAsk, prompt),
+              skillIDs: current.harness === "supercode" ? options?.skillIDs : undefined,
               attachments: prepared,
             })
           } catch (error: unknown) {
@@ -6262,7 +6478,7 @@ function Workspace({
             revealHandoff(wrap.text)
           }
           nudgeOpenEditors(event, workCwd)
-          if (!orchestrator.forSession(sessionId)) trackSessionEdits(sessionId, workCwd, event)
+          if (!orchestrator.run(sessionId)) trackSessionEdits(sessionId, workCwd, event)
           const routed = routePlanEvent(event)
           if (routed) enqueueHarnessEvent(sessionId, routed)
         }
@@ -6292,7 +6508,7 @@ function Workspace({
         }
 
         const checkpointTurnId =
-          !current.inboxAsk && !orchestrator.forSession(sessionId)
+          !current.inboxAsk && !orchestrator.run(sessionId)
             ? await beginSessionTurn(sessionId, workCwd, sessionEditPaths(current.blocks))
             : undefined
         if (turnGen.current.get(sessionId) !== gen) {
@@ -6382,6 +6598,7 @@ function Workspace({
               runtimeMode: current.runtimeMode,
               intent: intent === "orchestrate" ? "plan" : intent,
               text,
+              skillIDs: current.harness === "supercode" ? options?.skillIDs : undefined,
               attachments: turnAttachments,
               ...(editedResend ? { onAccepted: acceptEditedResend } : {}),
               onEvent: routeTurnEvent,
@@ -7099,6 +7316,7 @@ function Workspace({
           try {
             const accepted = await submitSession(session.id, head.text, head.attachments, {
               queuedMessageId: head.id,
+              skillIDs: head.skillIDs,
               followUpBehavior: steering ? "steer" : undefined,
               noteCard: head.noteCard,
               handoffCard: head.handoffCard,
@@ -7188,19 +7406,20 @@ function Workspace({
     )
   }, [])
 
-  const onEditQueuedMessage = useCallback((sessionId: string, messageId: string, text: string) => {
+  const onEditQueuedMessage = useCallback(
+    (sessionId: string, messageId: string, text: string, attachments: Attachment[]) => {
+      setSessions((prev) =>
+        prev.map((session) =>
+          session.id === sessionId ? updateQueuedMessage(session, messageId, { text, attachments }) : session,
+        ),
+      )
+    },
+    [],
+  )
+
+  const onMoveQueuedMessage = useCallback((sessionId: string, messageId: string, direction: -1 | 1) => {
     setSessions((prev) =>
-      prev.map((session) =>
-        session.id === sessionId
-          ? {
-              ...session,
-              queuedMessages: session.queuedMessages?.map((message) =>
-                message.id === messageId ? { ...message, text, error: undefined } : message,
-              ),
-              editingQueuedMessageId: undefined,
-            }
-          : session,
-      ),
+      prev.map((session) => (session.id === sessionId ? moveQueuedMessage(session, messageId, direction) : session)),
     )
   }, [])
 
@@ -7220,6 +7439,7 @@ function Workspace({
       onSubmit(sessionId, message.text, message.attachments, {
         followUpBehavior: "steer",
         queuedMessageId: message.id,
+        skillIDs: message.skillIDs,
         noteCard: message.noteCard,
         handoffCard: message.handoffCard,
         intent: message.intent,
@@ -7878,6 +8098,67 @@ function Workspace({
       openSessionBeside(sourceId, session, source.cwd, true)
     },
     [openSessionBeside],
+  )
+
+  const onBranchMessage = useCallback(
+    async (sourceId: string, blockId: string) => {
+      const source = sessionsRef.current.find((session) => session.id === sourceId)
+      if (!source || source.worktreeRemoved) return
+      const display = sessionDisplayTitle(source.title, source.harness)
+      try {
+        const branch = await branchFromMessage({
+          session: source,
+          blockId,
+          canFork: canForkHarnessSession(source.harness),
+          fork: (before) =>
+            forkHarnessSession({ harness: source.harness, sessionId: sourceId, beforeMessageId: before }),
+          seed: {
+            ...newSession(source.harness, source.cwd, source.model, source.runtimeMode),
+            worktreeCwd: source.worktreeCwd,
+            branch: source.branch,
+            modelSettings: source.modelSettings,
+            title: formatSessionTitle(source.harness, `${display} (branch)`),
+          },
+        })
+        bindHarnessSession(branch.harness, branch.id, branch.providerSessionId!, sessionWorkCwd(branch))
+        openSessionBeside(sourceId, branch, source.cwd, true)
+      } catch (err: unknown) {
+        const next = sessionsRef.current.map((session) =>
+          session.id === sourceId
+            ? applyHarnessEvent(session, {
+                type: "status",
+                text: `Could not branch: ${err instanceof Error ? err.message : String(err)}`,
+              })
+            : session,
+        )
+        sessionsRef.current = next
+        setSessions(next)
+      }
+    },
+    [openSessionBeside],
+  )
+
+  const [nativeImportOpen, setNativeImportOpen] = useState(false)
+  const [wikiOpen, setWikiOpen] = useState(false)
+  const [wikiTransport] = useState(() => createSupercodeTransport())
+  const onNativeImported = useCallback(
+    (imported: Awaited<ReturnType<NativeHistoryApi["import"]>>) => {
+      const existing = sessionsRef.current.find((session) => session.providerSessionId === imported.session.id)
+      if (existing && focusOpenSession(existing.id)) return
+      const session = nativeImportedSession(
+        existing ?? newSession("supercode", sidebarCwd, undefined, sessionDefaults?.runtimeMode),
+        imported,
+      )
+      bindHarnessSession(session.harness, session.id, imported.session.id, sidebarCwd)
+      const tab = newTab(session.id)
+      const next = [...sessionsRef.current.filter((entry) => entry.id !== session.id), session]
+      sessionsRef.current = next
+      setSessions(next)
+      appendTab(tab, sidebarCwd)
+      setActiveTabId(tab.id)
+      setNativeImportOpen(false)
+    },
+    [appendTab, focusOpenSession, sessionDefaults?.runtimeMode, sidebarCwd],
   )
 
   const autoContinueKey = sessions
@@ -8562,9 +8843,7 @@ function Workspace({
     [onOpenApprovalSession],
   )
 
-  const nextTitleTabs: TitleTab[] = deckProjectTabs.map((tab) =>
-    toTitleTab(tab, sessions, dirtyFiles, unseenFinishedIds),
-  )
+  const nextTitleTabs: Tab[] = deckProjectTabs.map((tab) => toTitleTab(tab, sessions, dirtyFiles, unseenFinishedIds))
   tabProjectsRef.current = new Map(nextTitleTabs.map((tab) => [tab.id, tab.project]))
   const titleTabsRef = useRef(nextTitleTabs)
   if (!titleTabsEqual(titleTabsRef.current, nextTitleTabs)) {
@@ -9512,7 +9791,6 @@ function Workspace({
     },
     openFile: onOpenFile,
     resume: onUsageLimitResume,
-    create: () => createAssistant().id,
   })
 
   const sessionPaneProps = {
@@ -9539,6 +9817,7 @@ function Workspace({
     onPlaceSessionInFolder,
     onDeleteQueuedMessage,
     onEditQueuedMessage,
+    onMoveQueuedMessage,
     onQueuedMessageEditingChange,
     onSteerQueuedMessage,
     onResumeQueue,
@@ -9561,6 +9840,7 @@ function Workspace({
     onBuildPlan,
     onSecondOpinion,
     onHandoff,
+    onBranchMessage,
     onBtwSubmit,
     onBtwRetry,
     onBtwDelete,
@@ -9572,7 +9852,6 @@ function Workspace({
   // Renames, mascot picks and new projects show up on the rail.
   const assistantViewAssistant = assistantViewId ? assistantForSession(assistantViewId) : undefined
   const selectedAssistantActivity = resolveAssistantActivity(assistantActivity, assistantViewSession)
-  // The chat marks the turn whose activity the overview is showing.
   const assistantActivityShownTurnId =
     assistantOverviewOpen && assistantOverviewTab === "activity" ? selectedAssistantActivity?.turnId : undefined
   const assistantViewBlocks = assistantViewSession?.blocks
@@ -9766,7 +10045,6 @@ function Workspace({
       if (count) unseen.set(assistant.id, count)
     }
     return { states, unseen }
-    // The roster is read through its snapshot.
   }, [assistantsSnap, sessions, assistantReplies.counts])
   const assistantRail = useStableValue(assistantRailState)
   const busyProjectPaths = useStableValue(
@@ -9786,18 +10064,10 @@ function Workspace({
             states: assistantRail.states,
             unseenCounts: assistantRail.unseen,
             onOpen: onOpenRailAssistant,
-            onCreate: onCreateAssistant,
             onDelete: onDeleteRailAssistant,
           }
         : undefined,
-    [
-      assistantsEnabled,
-      assistantViewAssistant?.id,
-      assistantRail,
-      onOpenRailAssistant,
-      onCreateAssistant,
-      onDeleteRailAssistant,
-    ],
+    [assistantsEnabled, assistantViewAssistant?.id, assistantRail, onOpenRailAssistant, onDeleteRailAssistant],
   )
   const onDismissUpdate = useCallback(() => setUpdateNotice(null), [])
 
@@ -9808,7 +10078,6 @@ function Workspace({
   const compactTitleBar = compactTitleNavigation && !assistantCovers
   const workspaceTitleBar = (
     <TitleBar
-      // An Assistant in full view stands apart from the project's tabs.
       tabs={assistantCovers ? NO_TITLE_TABS : titleTabs}
       assistant={
         assistantCovers && assistantViewAssistant && assistantViewSession
@@ -10042,6 +10311,13 @@ function Workspace({
                           )
                         })}
                         <div className="relative flex min-h-0 min-w-0 flex-row" style={{ gridArea: "main" }}>
+                          <CodeViewBar
+                            state={codeView.state}
+                            cwd={projectCwd}
+                            onFollow={(on) => codeView.controller?.setFollow(on)}
+                            onPin={(on) => codeView.controller?.setPinned(on)}
+                            onRestore={() => void codeView.controller?.restore()}
+                          />
                           <div className="relative min-h-0 min-w-0 flex-1">
                             {tabs.map((tab) => (
                               <div
@@ -10131,6 +10407,13 @@ function Workspace({
                                 )
                               })}
                           </div>
+                          {!assistantCovers && active?.harness === "supercode" && active.providerSessionId ? (
+                            <SupercodeWorkerDock
+                              key={active.providerSessionId}
+                              rootID={active.providerSessionId}
+                              onFocusRoot={() => focusTabSession(active.id)}
+                            />
+                          ) : null}
                         </div>
                       </div>
                       {[...linkedWorkItemPanels.values()].map((panel) => (
@@ -10303,9 +10586,37 @@ function Workspace({
               initialQuery={filePickerInitialQuery}
               onOpenFile={onOpenFile}
               onRunAction={(id) => {
-                if (id === "reload") actions.current.onReload()
+                const a = actions.current
+                if (id === "reload") a.onReload()
+                if (id === "import-history") setNativeImportOpen(true)
+                if (id === "open-wiki") setWikiOpen(true)
+                if (id === "manage-extensions") openSettings("extensions")
+                if (id === "open-settings") a.openSettings()
+                if (id === "new-session") a.onNewFocused()
+                if (id === "new-terminal") a.onNewTerminal()
+                if (id === "toggle-sidebar") a.onToggleSidebar()
+                if (id === "toggle-session-sidebar") a.onToggleSessionSidebar()
+                if (id === "switch-project") void a.pickProject()
+                if (id === "search") a.onOpenSearch()
+                if (id === "open-inbox") a.onOpenInbox()
+                if (id === "open-notes") a.onOpenNotes()
+                if (id === "close-tab") a.onCloseFocused()
               }}
+              onOpenSetting={(section, settingId) => openSettings(section, settingId ?? undefined)}
               onClose={() => setFilePickerOpen(false)}
+            />
+          ) : null}
+
+          {wikiOpen ? (
+            <WikiDialog cwd={sidebarCwd} transport={wikiTransport} onClose={() => setWikiOpen(false)} />
+          ) : null}
+
+          {nativeImportOpen ? (
+            <NativeHistoryDialog
+              api={nativeHistory}
+              cwd={sidebarCwd}
+              onClose={() => setNativeImportOpen(false)}
+              onImported={onNativeImported}
             />
           ) : null}
 
@@ -10334,6 +10645,12 @@ function Workspace({
             onRetry={sessionReminders.refresh}
             onOpenSettings={() => openSettings("general", "notifications")}
             onHeightChange={setReminderNoticesHeight}
+          />
+          <SelfInspect
+            build={{ version: appVersion, sha: null, platform: navigator.platform }}
+            onInvestigate={onInvestigateUi}
+            listServers={listReportServers}
+            onReport={onReportUi}
           />
           {whatsNewVersion ? (
             <WhatsNewDialog version={whatsNewVersion} onClose={() => setWhatsNewVersion(null)} />
@@ -10401,7 +10718,7 @@ function toTitleTab(
   sessions: Session[],
   dirtyFiles: Set<string>,
   unseenFinishedIds: ReadonlySet<string>,
-): TitleTab {
+): Tab {
   const paneIds = leafIds(tab.layout)
   const multiPane = paneIds.length > 1
   const tabSessions = paneIds
@@ -10526,23 +10843,6 @@ function dropOpenFiles(tab: WorkspaceTab, shouldDrop: (path: string) => boolean)
     })
   }
   return { ...tab, layout, focusedId, editorPanes }
-}
-
-function trackSessionEdits(sessionId: string, cwd: string, event: HarnessEvent) {
-  if (event.type !== "tool.started" && event.type !== "tool.updated") return
-  if (!isEditTool(event.kind, event.title, event.preview)) return
-  const paths = [...(event.paths ?? []), ...(event.preview?.path ? [event.preview.path] : [])].filter(
-    (path, index, all) => all.indexOf(path) === index,
-  )
-  if (paths.length === 0 || cwd === "~") return
-  const completed = event.type === "tool.updated" && (event.status === "completed" || event.status === "success")
-  if (!completed) {
-    void prepareSessionCheckpoint(sessionId, cwd, paths).catch(() => undefined)
-    return
-  }
-  void captureSessionCheckpoint(sessionId, cwd, paths)
-    .catch(() => undefined)
-    .then(() => notifyReviewChanged(sessionId))
 }
 
 function nudgeWorkspace(cwd?: string) {

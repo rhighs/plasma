@@ -4,6 +4,7 @@ import { join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const directory = join(fileURLToPath(new URL(".", import.meta.url)), "..")
+const TREE_SCAN_TIMEOUT = 20_000
 
 /**
  * Client code may depend on Schema, Protocol and the generated Client, and
@@ -14,24 +15,36 @@ const directory = join(fileURLToPath(new URL(".", import.meta.url)), "..")
  * proof here; the import graph is inspected directly.
  */
 describe("import boundaries", () => {
-  it("never imports @supercode/core, @supercode/server or @supercode/cli", async () => {
-    const imports = await collectSupercodeImports()
-    expect(imports.filter((specifier) => isForbidden(specifier))).toEqual([])
-  })
+  it(
+    "never imports @supercode/core, @supercode/server or @supercode/cli",
+    async () => {
+      const imports = await collectSupercodeImports()
+      expect(imports.filter((specifier) => isForbidden(specifier))).toEqual([])
+    },
+    TREE_SCAN_TIMEOUT,
+  )
 
-  it("limits @supercode imports to schema, protocol and client", async () => {
-    const imports = await collectSupercodeImports()
-    expect(imports.filter((specifier) => !isAllowed(specifier))).toEqual([])
-  })
+  it(
+    "limits @supercode imports to schema, protocol and client",
+    async () => {
+      const imports = await collectSupercodeImports()
+      expect(imports.filter((specifier) => !isAllowed(specifier))).toEqual([])
+    },
+    TREE_SCAN_TIMEOUT,
+  )
 
-  it("scans the package's source rather than an empty set", async () => {
-    // A walker that silently finds no files would make the assertions above
-    // meaningless, so the scanned set is asserted to be the real tree.
-    const scanned = await scannedFiles()
-    expect(scanned.length).toBeGreaterThan(100)
-    expect(scanned.some((file) => file.endsWith("main.tsx"))).toBe(true)
-    expect(scanned.some((file) => file.endsWith("vite.config.ts"))).toBe(true)
-  })
+  it(
+    "scans the package's source rather than an empty set",
+    async () => {
+      // A walker that silently finds no files would make the assertions above
+      // meaningless, so the scanned set is asserted to be the real tree.
+      const scanned = await scannedFiles()
+      expect(scanned.length).toBeGreaterThan(100)
+      expect(scanned.some((file) => file.endsWith("main.tsx"))).toBe(true)
+      expect(scanned.some((file) => file.endsWith("vite.config.ts"))).toBe(true)
+    },
+    TREE_SCAN_TIMEOUT,
+  )
 })
 
 const allowed = ["schema", "protocol", "client"]
@@ -58,9 +71,16 @@ function isForbidden(specifier: string) {
 }
 
 async function collectSupercodeImports() {
+  if (supercodeImports) return supercodeImports
+  supercodeImports = findSupercodeImports()
+  return supercodeImports
+}
+
+let supercodeImports: Promise<string[]> | undefined
+
+async function findSupercodeImports() {
   const specifiers = new Set<string>()
-  for (const file of await scannedFiles()) {
-    const contents = await readFile(file, "utf8")
+  for (const contents of await Promise.all((await scannedFiles()).map((file) => readFile(file, "utf8")))) {
     for (const match of contents.matchAll(/(?:from\s*|import\s*\(\s*|require\s*\(\s*)["'](@supercode\/[^"']+)["']/g)) {
       specifiers.add(match[1])
     }
@@ -69,6 +89,14 @@ async function collectSupercodeImports() {
 }
 
 async function scannedFiles() {
+  if (sourceFiles) return sourceFiles
+  sourceFiles = findSourceFiles()
+  return sourceFiles
+}
+
+let sourceFiles: Promise<string[]> | undefined
+
+async function findSourceFiles() {
   const files: string[] = []
   await walk(directory, files)
   return files

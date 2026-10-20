@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react"
+import { useState } from "react"
+import { useVisibleInterval } from "../../../app/hooks/useVisibleInterval"
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll"
 import { formatLiveElapsed, type LiveAgent } from "../model/liveAgents"
 import { projectKey, projectName } from "../../../shared/lib/paths"
@@ -53,11 +54,7 @@ export function LiveAgentsPreview({
   const lockList = useLockOverscroll<HTMLDivElement>()
   const ticking = agents.length >= LIVE_AGENT_MIN && agents.some((agent) => !agent.done && agent.startedAt != null)
 
-  useEffect(() => {
-    if (!ticking) return
-    const id = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => window.clearInterval(id)
-  }, [ticking])
+  useVisibleInterval(() => setNow(Date.now()), 1000, ticking)
 
   if (agents.length < LIVE_AGENT_MIN) return null
 

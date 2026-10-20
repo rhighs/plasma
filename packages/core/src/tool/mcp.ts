@@ -10,9 +10,7 @@ import { Mcp } from "../mcp/index.js"
 import { Permission } from "../permission.js"
 import { Tool } from "../tool.js"
 
-/**
- * Registry namespace and permission action names for MCP tools.
- */
+/** Registry namespace and permission action names for MCP tools. */
 export const namespace = (server: string) => server.replace(/[^a-zA-Z0-9_-]/g, "_")
 export const name = (server: string, tool: string) => `${namespace(server)}_${tool.replace(/[^a-zA-Z0-9_-]/g, "_")}`
 

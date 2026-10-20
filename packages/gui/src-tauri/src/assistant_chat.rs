@@ -281,7 +281,7 @@ fn menu(
     if assistants.is_empty() {
         let empty = MenuItemBuilder::with_id(
             "assistant-chat-empty",
-            "Create an Assistant in Supercode to chat here",
+            "Open a project in Supercode to start a session",
         )
         .enabled(false)
         .build(app)?;
@@ -839,7 +839,6 @@ pub async fn assistant_chat_action(
     if !matches!(
         kind,
         "submit"
-            | "create"
             | "stop"
             | "approval"
             | "question"

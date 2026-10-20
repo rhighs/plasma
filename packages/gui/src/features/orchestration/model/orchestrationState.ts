@@ -17,7 +17,6 @@ export type WorkspacePolicy = "shared" | "isolated-child" | "isolated-top-level"
 export type OrchestrationWorkspace = {
   /** Stable comparison identity; not a display path. */
   id: string
-  /** Project identity used by recents, history and project-level settings. */
   projectCwd: string
   /** Concrete checkout in which this run may read and write. */
   checkoutCwd: string

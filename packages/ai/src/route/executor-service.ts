@@ -2,8 +2,7 @@ import { Context, type Effect } from "effect"
 import type { HttpClientRequest, HttpClientResponse } from "effect/unstable/http"
 import type { AIError } from "../schema/errors.js"
 
-// The service tag lives in its own leaf module so `Media.Asset` (imported by the schema layer) can require the
-// executor without pulling the full executor implementation, and therefore the schema barrel, into a cycle.
+// Leaf module: `Media.Asset` needs this tag without importing the executor, which would create a schema import cycle.
 export interface Interface {
   readonly execute: (
     request: HttpClientRequest.HttpClientRequest,

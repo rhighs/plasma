@@ -11,8 +11,9 @@ and a client never supplies an executable path, profile, environment, PID, or cr
 ## Configure the server
 
 Put the `harness` block in the server configuration that the server reads, normally
-`~/.config/supercode/supercode.jsonc`. Project configuration can override it using the normal configuration precedence,
-but the resolved launch settings remain local to the server.
+`~/.config/supercode/supercode.jsonc`. Project configuration may select enabled providers or a default provider using
+normal configuration precedence, but it cannot override a provider executable or profile. Those launch-local values are
+accepted only from the server's configuration directory.
 
 ```jsonc
 {

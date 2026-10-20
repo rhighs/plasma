@@ -3,13 +3,8 @@ import { ScrollView, Text, View } from "react-native"
 import { useTheme } from "../theme/index.js"
 
 /**
- * The page frame every screen sits in: one heading, an optional second line,
- * and a body that scrolls.
- *
- * `ScrollView` rather than a virtualized list on every platform. The reference
- * research is unambiguous that react-native-web's `FlatList` family is not
- * optimized for the web, so a list component is a decision for the unit that
- * builds the transcript's prepend-stable window, not a default to inherit here.
+ * The page frame every screen sits in: one heading, an optional second line, and a scrolling body.
+ * It uses `ScrollView` rather than a virtualized list, since `FlatList` is not optimized for react-native-web.
  */
 export interface ScreenProps {
   readonly title: string
@@ -42,7 +37,11 @@ export function Screen(props: ScreenProps) {
         )}
         {props.header}
       </View>
-      <ScrollView contentContainerStyle={{ paddingBottom: theme.space.xxl, paddingTop: theme.space.md }}>
+      <ScrollView
+        automaticallyAdjustKeyboardInsets
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ paddingBottom: theme.space.xxl, paddingTop: theme.space.md }}
+      >
         {props.children}
       </ScrollView>
     </View>

@@ -41,7 +41,7 @@ const TABS: {
 ]
 
 /** The conversation's recorded changes, reviewed and committed on their tab. */
-export type AssistantOverviewChanges = {
+type AssistantOverviewChanges = {
   sessionId: string
   cwd: string
   /** Null while the conversation has no changes. */

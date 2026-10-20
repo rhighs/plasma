@@ -50,6 +50,12 @@ export interface Run {
   readonly reason?: string
 }
 
+/** A durable run identity is global, so admission must retain its owning Session. */
+export interface StoredRun {
+  readonly sessionID: SessionID
+  readonly run: Run
+}
+
 export interface Interaction {
   readonly id: Harness.InteractionID
   readonly runID: Harness.RunID
@@ -91,11 +97,8 @@ export interface Interface {
   readonly active: Effect.Effect<ReadonlySet<SessionID>>
   /** Reads a current projection and its replay watermark from one durable point. */
   readonly current: (sessionID: SessionID) => Effect.Effect<Snapshot | undefined>
-  /** Finds an admitted run by its caller-supplied id, including after restart. */
-  readonly run: (input: {
-    readonly sessionID: SessionID
-    readonly runID: Harness.RunID
-  }) => Effect.Effect<Run | undefined>
+  /** Finds an admitted run by its caller-supplied global id, including after restart. */
+  readonly run: (runID: Harness.RunID) => Effect.Effect<StoredRun | undefined>
   readonly log: (input: {
     readonly sessionID: SessionID
     readonly after?: number
@@ -148,7 +151,7 @@ const layer = Layer.effect(
       get: (sessionID) => snapshot(db, sessionID),
       active: active(db),
       current: (sessionID) => db.transaction(() => snapshot(db, sessionID)).pipe(Effect.orDie),
-      run: (input) => run(db, input),
+      run: (runID) => run(db, runID),
       log: (input) => log(db, decodeReplayFact, input),
       replay: (input) => db.transaction(() => replay(db, decodeReplayFact, input)).pipe(Effect.orDie),
       read: (input) =>
@@ -261,23 +264,26 @@ function binding(db: Database.Interface["db"], sessionID: SessionID) {
     )
 }
 
-function run(db: Database.Interface["db"], input: { readonly sessionID: SessionID; readonly runID: Harness.RunID }) {
+function run(db: Database.Interface["db"], runID: Harness.RunID) {
   return db
     .select()
     .from(HarnessRunTable)
-    .where(and(eq(HarnessRunTable.session_id, input.sessionID), eq(HarnessRunTable.id, input.runID)))
+    .where(eq(HarnessRunTable.id, runID))
     .get()
     .pipe(
       Effect.orDie,
       Effect.map((row) =>
         row
           ? {
-              id: row.id,
-              launchID: row.launch_id,
-              text: row.text,
-              dispatch: row.dispatch,
-              ...(row.status !== null ? { status: row.status } : {}),
-              ...(row.reason !== null ? { reason: row.reason } : {}),
+              sessionID: row.session_id,
+              run: {
+                id: row.id,
+                launchID: row.launch_id,
+                text: row.text,
+                dispatch: row.dispatch,
+                ...(row.status !== null ? { status: row.status } : {}),
+                ...(row.reason !== null ? { reason: row.reason } : {}),
+              },
             }
           : undefined,
       ),

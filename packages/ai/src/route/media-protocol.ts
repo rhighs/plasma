@@ -16,10 +16,6 @@ import {
   UnsupportedOperationError,
 } from "../schema/index.js"
 
-// ---------------------------------------------------------------------------
-// Bodies
-// ---------------------------------------------------------------------------
-
 /** Array values become repeated parameters (`keyterm=a&keyterm=b`). */
 export type Query = Readonly<Record<string, string | ReadonlyArray<string>>>
 
@@ -51,10 +47,6 @@ export type Send = (path: string, body: Body) => Effect.Effect<HttpClientRespons
 
 /** Runs after unsupported-field rejection and before `body.from`, for providers that need an upload first. */
 export type Prepare<Request> = (request: Request, send: Send) => Effect.Effect<Request, AIError>
-
-// ---------------------------------------------------------------------------
-// Protocol kinds
-// ---------------------------------------------------------------------------
 
 export interface DecodeContext<Request> {
   readonly request: Request
@@ -88,11 +80,7 @@ export interface Started<Token> {
   readonly snapshot: Snapshot
 }
 
-/**
- * A follow-up call's inputs: the decoded token and the auth headers the route sent, so a protocol can attach them
- * to output URLs that require the same credentials to download (Veo). `materialize` downloads an output through the
- * route's executor, for URLs that expire too soon to hand back (BFL).
- */
+/** Follow-up inputs: the decoded token and auth headers, plus `materialize` to download expiring outputs. */
 export interface PollContext<Token> {
   readonly token: Token
   readonly auth: Record<string, string>
@@ -100,11 +88,8 @@ export interface PollContext<Token> {
 }
 
 /**
- * Submit, then poll. `start` posts the body to the route endpoint; `status`, `result`, and `cancel` are follow-up
- * calls addressed by the token. Paths are relative to the route base URL unless the provider hands back absolute
- * URLs (fal `status_url`), in which case they are used verbatim. `result` is always its own GET: providers that
- * return the output inside the status body (Veo, xAI, Runway) point `result.path` at the status path and decode the
- * same document, so `Generation.await` and `Video.resume(...).await()` behave identically everywhere.
+ * Submit, then poll. `status`, `result`, and `cancel` address the returned token. `result` is always its own GET,
+ * so `await` behaves the same after `start` and after `resume`.
  */
 export interface Queued<Request, Response, Token> {
   readonly kind: "queued"
@@ -160,10 +145,7 @@ export interface ResponseContext<Request> extends DecodeContext<Addressed<Reques
   readonly http: HttpContext
 }
 
-/**
- * One request whose body is parsed incrementally, like LLM protocols: `frames` → `step`* → `finish`. `generate` and
- * `stream` share this state machine; `request.mode` lets a protocol pick a different body, path, or framing.
- */
+/** One request parsed incrementally (`frames`, `step`, `finish`). `generate` and `stream` share it. */
 export interface Streamed<Request, Event, Frame, State> {
   readonly kind: "stream"
   readonly id: string
@@ -186,10 +168,6 @@ export const stream = <Request, Event, Frame, State>(
   input: Omit<Streamed<Request, Event, Frame, State>, "kind" | "id" | "provider">,
 ): Streamed<Request, Event, Frame, State> => ({ kind: "stream", id: route.id, provider: route.provider, ...input })
 
-// ---------------------------------------------------------------------------
-// Response helpers
-// ---------------------------------------------------------------------------
-
 /** Reasons a provider can report for a `failed` generation; anything it does not classify is `ProviderInternal`. */
 const FAILURES = {
   InvalidRequest: InvalidRequestError,
@@ -209,13 +187,7 @@ export const identity = (input: { readonly id: string; readonly name: string; re
   const frameError = (message: string, body?: string, cause?: unknown) =>
     new AIError({ reason: new InvalidProviderOutputError({ route: input.id, message, body, cause }) })
 
-  /**
-   * Read a text body while retaining the original payload and HTTP context on every downstream error. `invalid` is a
-   * malformed provider document; `ended` is a generation that reached a terminal status without output (`failed`
-   * carries the provider's classification, defaulting to `ProviderInternal`; `cancelled`/`expired` mean the result
-   * will never exist); `pending` is a `result()` read before the generation finished, which is caller misuse;
-   * `contentPolicy` is a moderated result.
-   */
+  /** Typed failures that keep the original body and HTTP context. `pending` is a `result()` read before the generation finished. */
   const text = Effect.fn("MediaProtocol.text")(function* (response: HttpClientResponse.HttpClientResponse) {
     const http = context(response)
     const body = yield* response.text.pipe(

@@ -228,7 +228,7 @@ describe("harness registry", () => {
     })
   })
 
-  it("exposes the native compaction support matrix", () => {
+  it("exposes the server compaction support matrix", () => {
     registerBuiltinHarnesses()
     expect(Object.fromEntries(HARNESSES.map((id) => [id, canCompactHarnessContext(id)]))).toEqual({
       supercode: true,
@@ -281,7 +281,7 @@ describe("harness registry", () => {
     expect(runTextPrompt).toHaveBeenCalledOnce()
   })
 
-  it("exposes the edit-last-turn support matrix", () => {
+  it("exposes the edit-last-turn support matrix", async () => {
     registerBuiltinHarnesses()
     expect(Object.fromEntries(HARNESSES.map((id) => [id, canRewindHarnessLastTurn(id)]))).toEqual({
       supercode: false,
@@ -296,7 +296,7 @@ describe("harness registry", () => {
    * registration must name the same set, or a removal has silently left a
    * dangling reference behind.
    */
-  it("registers exactly the expected provider set", () => {
+  it("registers exactly the expected provider set", async () => {
     registerBuiltinHarnesses()
     expect([...HARNESSES].sort()).toEqual(["claude", "codex", "supercode"])
     // The desktop map owns only generic Supercode. External provider names
@@ -386,7 +386,12 @@ describe("harness registry", () => {
     ])
     bindHarnessSession("supercode", "s2", "sess_2", "/repo")
 
-    expect(bindSession).toHaveBeenCalledWith("s1", "sess_1", "/repo")
+    expect(bindSession).toHaveBeenCalledWith(
+      "s1",
+      "sess_1",
+      "/repo",
+      expect.arrayContaining([{ id: "b1", role: "user", text: "go" }]),
+    )
     expect(bindSession).toHaveBeenCalledWith("s2", "sess_2", "/repo")
     expect(restoreTaskLists).toHaveBeenCalledTimes(1)
     expect(restoreTaskLists).toHaveBeenCalledWith("s1", [taskList])

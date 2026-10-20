@@ -4,46 +4,20 @@ import { useTheme, type Theme } from "../theme/index.js"
 import { Button, Divider } from "./primitives.js"
 import { epochMillis, relativeTime } from "../data/format.js"
 
-/**
- * The machine list: the things this account owns, and the state each one is in.
- *
- * This is our project list. The reference's rail is a vertical list — a label
- * with one add affordance above project rows that carry their name, their
- * detail line and their state — and its machines list repeats the shape under
- * each machine's own name ("Offline · reconnect to check access"). A
- * horizontal strip of chips, which is what this used to be, hides the third
- * machine off-screen on a phone and leaves no line for the host or the last
- * contact; a row has room for both. `MachineChip` stays for a caller that
- * wants the same facts on one line.
- */
-
 export function machineStatusLabel(status: RemoteMachine.Status): string {
   if (status === "online") return "online"
   if (status === "offline") return "offline"
   return "unpaired"
 }
 
-/**
- * The status line a machine row states: which state, and — only while the
- * machine is absent — when it was last seen. A live machine is not dated,
- * because its last contact is now; a machine that has never reported is said
- * so rather than dated to "never".
- */
+/** Only an absent machine is dated; one that never reported says so. */
 export function machineStatusLine(status: RemoteMachine.Status, lastSeen?: number, now: number = Date.now()): string {
   if (status === "online") return "online"
   if (status !== "offline") return "unpaired"
-  return lastSeen === undefined ? "offline · never seen" : `offline · last seen ${relativeTime(lastSeen, now)}`
+  return lastSeen === undefined ? "offline, never seen" : `offline, last seen ${relativeTime(lastSeen, now)}`
 }
 
-/**
- * The colour a machine state paints its dot and its label with.
- *
- * The status vocabulary is the theme's own word for this ("what a machine or
- * session row paints its dot and label with"): a reachable machine is the
- * emerald the reference reserves for a good state, an absent one is the idle
- * grey it paints content at 45-55% with, and a revoked key is the refusal role
- * — present, but no longer allowed to act.
- */
+/** Online uses the done status, offline the idle status, and unpaired the refused status. */
 export function presenceColor(theme: Theme, status: RemoteMachine.Status): string {
   if (status === "online") return theme.status.done
   if (status === "offline") return theme.status.idle
@@ -129,8 +103,7 @@ function MachineRow(props: {
   const detail = host === "" ? `paired ${relativeTime(epochMillis(props.machine.created))}` : host
   const fill = (pressed: boolean) =>
     props.selected ? theme.selection.default : pressed ? theme.selection.hover : "transparent"
-  // Labels sit tight — the reference's only custom leading token — so a row
-  // that carries three lines still reads as one entry.
+  // Tight label leading keeps a three-line row reading as one entry.
   const label = { fontSize: theme.type.size.xs, lineHeight: theme.type.size.xs * theme.type.lineHeight.label }
 
   const content = (
@@ -166,8 +139,7 @@ function MachineRow(props: {
     borderRadius: theme.radius.sm,
     flexDirection: "row" as const,
     gap: theme.space.sm,
-    // The floor for a touch row; a machine row is a control on the phone and a
-    // list entry on the web, and both are the same component.
+    // Touch target floor; the same row is a control on the phone and a list entry on the web.
     minHeight: 44,
     paddingHorizontal: theme.space.md,
     paddingVertical: theme.space.sm,
@@ -195,14 +167,7 @@ export interface MachineStripProps {
   readonly onPair?: () => void
 }
 
-/**
- * The list of paired machines above whatever the screen lists underneath:
- * every machine, its state, and the one action that adds another.
- *
- * With no machines it renders nothing. Every caller that can show an empty
- * list already owns that story — a title, an explanation and the pairing
- * action — and a second invitation here would say it twice.
- */
+/** Paired machines above a screen's list. Renders nothing when empty; callers own the empty state. */
 export function MachineStrip(props: MachineStripProps) {
   const theme = useTheme()
   if (props.machines.length === 0) return null

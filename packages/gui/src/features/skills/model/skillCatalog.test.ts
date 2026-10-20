@@ -5,26 +5,29 @@ const mocks = vi.hoisted(() => ({
   discoverOmpCommands: vi.fn(),
   subscribe: vi.fn(),
   listSkills: vi.fn(),
+  serverSkills: vi.fn(),
   readTextFile: vi.fn(),
 }))
 
 vi.mock("../../../integrations/harness/core/registry", () => ({
   getHarness: (id: string) =>
-    id === "pi"
-      ? {
-          commands: {
-            discover: ({ cwd }: { cwd: string }) => mocks.discoverPiSkills(cwd),
-          },
-        }
-      : id === "omp"
+    id === "supercode"
+      ? { listSkills: mocks.serverSkills }
+      : id === "pi"
         ? {
             commands: {
-              discover: mocks.discoverOmpCommands,
-              subscribe: mocks.subscribe,
-              rawSlashCommands: true,
+              discover: ({ cwd }: { cwd: string }) => mocks.discoverPiSkills(cwd),
             },
           }
-        : undefined,
+        : id === "omp"
+          ? {
+              commands: {
+                discover: mocks.discoverOmpCommands,
+                subscribe: mocks.subscribe,
+                rawSlashCommands: true,
+              },
+            }
+          : undefined,
 }))
 
 vi.mock("../../../platform/tauri/fs", () => ({
@@ -85,11 +88,56 @@ beforeEach(() => {
   ])
   mocks.subscribe.mockReset()
   mocks.listSkills.mockReset()
+  mocks.serverSkills.mockReset()
   mocks.discoverPiSkills.mockResolvedValue([piSkill("architect")])
   mocks.listSkills.mockResolvedValue([])
+  mocks.serverSkills.mockResolvedValue([])
 })
 
 describe("provider-aware skill catalog", () => {
+  it("loads only server skills at the execution location, without desktop discovery or body injection", async () => {
+    mocks.serverSkills.mockImplementation(async (cwd: string) =>
+      cwd === "/remote"
+        ? [
+            {
+              id: "remote-id",
+              name: "review",
+              description: "Server review",
+              path: "/remote/.agents/skills/review/SKILL.md",
+            },
+          ]
+        : [],
+    )
+    const context = { harness: "supercode" as const, cwd: "/remote" }
+    expect(await loadSkills(context)).toEqual([
+      {
+        kind: "server",
+        id: "remote-id",
+        name: "review",
+        invocation: "review",
+        description: "Server review",
+        path: "/remote/.agents/skills/review/SKILL.md",
+        scope: "server",
+        source: "supercode",
+      },
+    ])
+    expect(await loadSkills({ harness: "supercode", cwd: "/other" })).toEqual([])
+    expect(mocks.serverSkills).toHaveBeenCalledWith("/remote")
+    expect(mocks.listSkills).not.toHaveBeenCalled()
+    await expect(applySkillsToTurn("/review inspect", context)).resolves.toBe("/review inspect")
+    expect(mocks.readTextFile).not.toHaveBeenCalled()
+  })
+
+  it("does not fabricate a local catalog or keep stale rows on server failure", async () => {
+    const context = { harness: "supercode" as const, cwd: "/remote" }
+    mocks.serverSkills.mockResolvedValueOnce([{ id: "old", name: "old", description: "", path: "/remote/old" }])
+    await loadSkills(context)
+    mocks.serverSkills.mockRejectedValueOnce(new Error("Server disconnected"))
+    await expect(loadSkills(context, { refresh: true })).rejects.toThrow("Server disconnected")
+    expect(peekSkills(context)).toBeNull()
+    await expect(loadSkills(context)).resolves.toEqual([])
+    expect(mocks.listSkills).not.toHaveBeenCalled()
+  })
   it("uses Pi discovery without adding Supercode's built-in row", async () => {
     const catalog = await loadSkills({ harness: "pi", cwd: "/repo/" })
 

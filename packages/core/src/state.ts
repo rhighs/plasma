@@ -2,14 +2,8 @@ export * as State from "./state.js"
 
 import { Cause, Context, Effect, Exit, Fiber, Scope } from "effect"
 
-/**
- * A synchronous, replayable edit to the current domain state.
- *
- * Domain editors expose readable and writable state while preserving concise
- * plugin/config code. Transforms synchronously rebuild derived state.
- */
 type TransformCallback<Editor> = (editor: Editor) => void
-export type MakeEditor<State, Editor> = (state: State) => Editor
+type MakeEditor<State, Editor> = (state: State) => Editor
 
 export interface Registration {
   readonly dispose: Effect.Effect<void>

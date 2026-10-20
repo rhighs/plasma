@@ -144,7 +144,7 @@ export function CreateWorktreeDialog({
         )}
         {defaultRoot && <p className="break-all text-[11px] text-content/40">Created in {prettyCwd(defaultRoot)}</p>}
         {error && (
-          <p role="alert" className="text-[12px] text-red-400">
+          <p role="alert" className="text-[12px] text-danger">
             {error}
           </p>
         )}

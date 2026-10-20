@@ -12,10 +12,6 @@ const route = MediaProtocol.identity({ id: "deepgram-transcription", name: "Deep
 export const DEFAULT_BASE_URL = "https://api.deepgram.com"
 export const PATH = "/v1/listen"
 
-// ---------------------------------------------------------------------------
-// 1. Public model input
-// ---------------------------------------------------------------------------
-
 export type DeepgramTranscriptionOptions = {
   readonly smart_format?: boolean
   readonly punctuate?: boolean
@@ -31,10 +27,6 @@ export type DeepgramTranscriptionOptions = {
 } & Record<string, unknown>
 
 export type Request = TranscriptionRequestFor<DeepgramTranscriptionOptions>
-
-// ---------------------------------------------------------------------------
-// 2. Response schema
-// ---------------------------------------------------------------------------
 
 const Word = Schema.Struct({
   word: Schema.String,
@@ -72,10 +64,6 @@ const ListenResponse = Schema.Struct({
   }),
 })
 
-// ---------------------------------------------------------------------------
-// 5. Request body construction
-// ---------------------------------------------------------------------------
-
 const query = (request: Request) =>
   MediaInput.query(
     route.id,
@@ -105,10 +93,6 @@ const fromRequest = Effect.fn("DeepgramTranscription.fromRequest")(function* (re
   const audio = yield* MediaInput.inlineBytes(route.id, request.audio)
   return MediaProtocol.binary(audio, request.audio.mediaType, yield* query(request))
 })
-
-// ---------------------------------------------------------------------------
-// 6. Response decoding
-// ---------------------------------------------------------------------------
 
 const decodeListen = route.decodeJson(ListenResponse)
 
@@ -159,10 +143,6 @@ const decodeResponse = Effect.fn("DeepgramTranscription.decodeResponse")(functio
     providerMetadata: requestID === undefined ? undefined : { deepgram: { requestId: requestID } },
   })
 })
-
-// ---------------------------------------------------------------------------
-// 7. Protocol and route
-// ---------------------------------------------------------------------------
 
 export const protocol = MediaProtocol.inline<Request, TranscriptionResponse>(route, {
   unsupported: ["prompt", "speakers"],

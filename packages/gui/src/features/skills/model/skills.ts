@@ -81,7 +81,15 @@ export type NativeSkill = NativeCommand & {
   kind: "native"
 }
 
-export type Skill = FileSkill | BuiltinSkill | NativeSkill
+export type ServerSkill = SkillCommon & {
+  kind: "server"
+  id: string
+  path: string
+  source: "supercode"
+  scope: "server"
+}
+
+export type Skill = FileSkill | BuiltinSkill | NativeSkill | ServerSkill
 
 export const BUILTIN_CREATE_SKILL: BuiltinSkill = {
   kind: "builtin",
@@ -126,6 +134,28 @@ export function skillCatalogKey(context: SkillCatalogContext): string {
 
 export function hasNativeCommands(harness: HarnessId): boolean {
   return !!getHarness(harness)?.commands
+}
+
+export function serverSkillIDs(
+  text: string,
+  selected: readonly ServerSkill[],
+  available: readonly Skill[],
+): {
+  ids: string[]
+  broken: ServerSkill[]
+  selected: ServerSkill[]
+} {
+  const names = skillNamesInText(text)
+  const matched = names.flatMap((name) => {
+    const prior = selected.find((skill) => skill.name === name)
+    const current = available.find((skill): skill is ServerSkill => skill.kind === "server" && skill.name === name)
+    return prior ? [prior] : current ? [current] : []
+  })
+  return {
+    ids: matched.map((skill) => skill.id),
+    broken: matched.filter((skill) => !available.some((item) => item.kind === "server" && item.id === skill.id)),
+    selected: matched,
+  }
 }
 
 export function isNativeCommandPrompt(text: string, harness: HarnessId): boolean {
@@ -207,7 +237,7 @@ export function loadSkills(context: SkillCatalogContext, options?: { refresh?: b
   if (entry.inFlight?.generation === entry.generation) {
     return entry.inFlight.promise
   }
-  if (!hasNativeCommands(normalized.harness) && entry.skills) {
+  if (normalized.harness !== "supercode" && !hasNativeCommands(normalized.harness) && entry.skills) {
     return Promise.resolve(entry.skills)
   }
   if (hasNativeCommands(normalized.harness) && entry.skills && now - entry.loadedAt < NATIVE_SKILL_TTL_MS) {
@@ -231,9 +261,13 @@ function startCatalogLoad(key: string, entry: CatalogEntry, context: SkillCatalo
       entry.retryAt = 0
       return skills
     })
-    .catch(() => {
+    .catch((err: unknown) => {
       if (catalogEntries.get(key) !== entry || entry.generation !== generation) {
         return catalogEntries.get(key)?.skills ?? []
+      }
+      if (context.harness === "supercode") {
+        entry.skills = null
+        throw err
       }
       if (hasNativeCommands(context.harness)) {
         entry.retryAt = Date.now() + NATIVE_SKILL_RETRY_MS
@@ -254,6 +288,22 @@ function startCatalogLoad(key: string, entry: CatalogEntry, context: SkillCatalo
 }
 
 async function loadCatalog(context: SkillCatalogContext): Promise<Skill[]> {
+  if (context.harness === "supercode") {
+    const provider = getHarness("supercode")?.listSkills
+    if (!provider) throw new Error("Supercode skill catalog is unavailable")
+    return (await provider(context.cwd)).map(
+      (skill): ServerSkill => ({
+        kind: "server",
+        id: skill.id,
+        name: skill.name,
+        description: skill.description,
+        invocation: skill.name,
+        path: skill.path,
+        source: "supercode",
+        scope: "server",
+      }),
+    )
+  }
   const provider = getHarness(context.harness)?.commands
   if (provider) {
     const commands = await provider.discover(context)
@@ -378,6 +428,7 @@ export function injectSkillPrompt(text: string, skills: Skill[], bodies: Record<
 }
 
 export async function applySkillsToTurn(text: string, context: SkillCatalogContext): Promise<string> {
+  if (context.harness === "supercode") return text
   if (hasNativeCommands(context.harness)) return text
   const names = skillNamesInText(text)
   if (names.length === 0) return text

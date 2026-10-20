@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react"
 import { setGrabbing, suppressTextSelection } from "../../../shared/lib/drag"
@@ -17,7 +18,7 @@ import {
   type TitleTabDropPosition,
 } from "../model/paneDrop"
 import type { ApprovalDecision, UserQuestionReply } from "../../../integrations/harness"
-import type { EditorNavigationTarget } from "../../search/model/search"
+import type { EditorNavigationTarget, OpenFileFn } from "../../search/model/search"
 import {
   layoutLeaves,
   layoutSashes,
@@ -93,7 +94,8 @@ type Shared = {
   onCompactContext: (sessionId: string) => boolean
   onPlaceSessionInFolder: (sessionId: string, target: SessionFolderTarget) => void
   onDeleteQueuedMessage: (sessionId: string, messageId: string) => void
-  onEditQueuedMessage: (sessionId: string, messageId: string, text: string) => void
+  onEditQueuedMessage: (sessionId: string, messageId: string, text: string, attachments: Attachment[]) => void
+  onMoveQueuedMessage?: (sessionId: string, messageId: string, direction: -1 | 1) => void
   onQueuedMessageEditingChange: (sessionId: string, messageId?: string) => void
   onSteerQueuedMessage: (sessionId: string, messageId: string) => void
   onResumeQueue: (sessionId: string) => void
@@ -110,7 +112,7 @@ type Shared = {
   onApproval: (sessionId: string, requestId: number, decision: ApprovalDecision) => void
   onQuestionReply: (sessionId: string, requestId: number, reply: UserQuestionReply) => void
   onQuestionInteraction?: (sessionId: string, requestId: number) => void
-  onOpenFile: (path: string) => void
+  onOpenFile: OpenFileFn
   editorNavigation?: EditorNavigationTarget | null
   onOpenDiff: (path?: string, session?: { sessionId: string; cwd: string }) => void
   onOpenPlan: (sessionId: string, blockId: string) => void
@@ -118,6 +120,7 @@ type Shared = {
   onBuildPlan: (sessionId: string, blockId: string, target?: PlanBuildTarget) => void
   onSecondOpinion?: (sessionId: string, target: ModelTarget, turn: Block[]) => void
   onHandoff?: (sessionId: string, target: ModelTarget, turn: Block[]) => void
+  onBranchMessage?: (sessionId: string, blockId: string) => void
   onBtwSubmit?: (
     sessionId: string,
     turn: Block[],
@@ -195,6 +198,7 @@ function PaneTreeComponent({
   onPlaceSessionInFolder,
   onDeleteQueuedMessage,
   onEditQueuedMessage,
+  onMoveQueuedMessage,
   onQueuedMessageEditingChange,
   onSteerQueuedMessage,
   onResumeQueue,
@@ -224,6 +228,7 @@ function PaneTreeComponent({
   onBtwStop,
   onBtwModelChange,
   onHandoff,
+  onBranchMessage,
   onMovePane,
   onDetachPane,
   onNewTerminal,
@@ -468,6 +473,7 @@ function PaneTreeComponent({
                   onPlaceSessionInFolder={onPlaceSessionInFolder}
                   onDeleteQueuedMessage={onDeleteQueuedMessage}
                   onEditQueuedMessage={onEditQueuedMessage}
+                  onMoveQueuedMessage={onMoveQueuedMessage}
                   onQueuedMessageEditingChange={onQueuedMessageEditingChange}
                   onSteerQueuedMessage={onSteerQueuedMessage}
                   onResumeQueue={onResumeQueue}
@@ -490,6 +496,7 @@ function PaneTreeComponent({
                   onBuildPlan={onBuildPlan}
                   onSecondOpinion={onSecondOpinion}
                   onHandoff={onHandoff}
+                  onBranchMessage={onBranchMessage}
                   onBtwSubmit={onBtwSubmit}
                   onBtwRetry={onBtwRetry}
                   onBtwDelete={onBtwDelete}
@@ -609,10 +616,25 @@ function Sash({
   const row = sash.dir === "right"
   const boundary = sash.sizes.slice(0, sash.index + 1).reduce((sum, size) => sum + size, 0)
   const group = sash.group
+  const equal = (sash.index + 1) / sash.sizes.length
+
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const step = e.shiftKey ? 0.1 : 0.02
+    const dec = row ? "ArrowLeft" : "ArrowUp"
+    const inc = row ? "ArrowRight" : "ArrowDown"
+    if (e.key === dec) onCommit(boundary - step)
+    else if (e.key === inc) onCommit(boundary + step)
+    else if (e.key === "Home" || e.key === "Enter") onCommit(equal)
+    else return
+    e.preventDefault()
+  }
 
   return (
     <div
       role="separator"
+      tabIndex={0}
+      aria-label="Resize pane"
+      onKeyDown={onKeyDown}
       aria-orientation={row ? "vertical" : "horizontal"}
       aria-valuemin={0}
       aria-valuemax={100}
@@ -638,6 +660,7 @@ function Sash({
             ? "absolute inset-y-0 -left-1.5 -right-1.5 cursor-col-resize touch-none"
             : "absolute inset-x-0 -top-1.5 -bottom-1.5 cursor-row-resize touch-none"
         }
+        onDoubleClick={() => onCommit(equal)}
         onPointerDown={(e) => {
           e.preventDefault()
           e.stopPropagation()

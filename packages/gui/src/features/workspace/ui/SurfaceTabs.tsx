@@ -1,5 +1,5 @@
 import { GitCompare, GripVertical, Terminal, X } from "../../../shared/ui/icons"
-import type { PointerEvent as ReactPointerEvent, ReactNode } from "react"
+import type { PointerEvent, ReactNode } from "react"
 import { useLayoutEffect, useRef, useState } from "react"
 import { copyText } from "../../../platform/tauri/clipboard"
 import { basename, openPathWithDefaultApp, revealPath } from "../../../platform/tauri/fs"
@@ -40,12 +40,12 @@ type Props = {
   /** Double-click makes a preview tab permanent. */
   onPinFile?: (fileId: string) => void
   onReorder: (ids: string[]) => void
-  onPaneDragStart?: (event: ReactPointerEvent<HTMLElement>) => void
+  onPaneDragStart?: (event: PointerEvent<HTMLElement>) => void
   label?: string
   trailing?: ReactNode
 }
 
-export type SurfaceTabPresentation = {
+type SurfaceTabPresentation = {
   name: string
   label: string
   iconName: string
@@ -129,7 +129,7 @@ export function surfaceTabPresentation(file: FilePaneTab): SurfaceTabPresentatio
       name,
       label: name,
       iconName: "AGENT",
-      tooltip: `${name} — orchestration agent`,
+      tooltip: `${name} (agent)`,
     }
   }
 
@@ -249,6 +249,11 @@ export function SurfaceTabs({
         ref={lockOverscroll}
         role="tablist"
         aria-label={label}
+        onWheel={(event) => {
+          const el = event.currentTarget
+          if (el.scrollWidth <= el.clientWidth) return
+          if (event.deltaX === 0 && event.deltaY !== 0) el.scrollLeft += event.deltaY
+        }}
         className="scrollbar-none flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto overscroll-none pl-1.5 pr-2.5"
       >
         {onPaneDragStart ? (
@@ -375,7 +380,9 @@ export function SurfaceTabs({
                   onCloseFile(file.id)
                 }}
                 className={`absolute right-1 top-1/2 grid size-5 -translate-y-1/2 place-items-center rounded text-content/50 hover:bg-content/10 hover:text-content ${
-                  active ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+                  active
+                    ? "opacity-100"
+                    : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 group-focus-within:opacity-100"
                 }`}
               >
                 <X className="size-3" strokeWidth={1.75} />

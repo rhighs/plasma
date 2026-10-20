@@ -2,21 +2,11 @@ export * as ControlConfig from "./config.js"
 
 import { Context, Effect, Layer, Schema } from "effect"
 
-/**
- * The control plane is configured by environment only. It has no config file:
- * it is deployed as a container, and a file would be one more thing to keep in
- * sync with the environment that actually runs it.
- */
-
 /** Google client credentials plus the policy that decides who may sign in. */
 export interface GoogleConfig {
   readonly clientID: string
   readonly clientSecret: string
-  /**
-   * The domains a Google account may belong to. An empty list denies everyone:
-   * Google sign-in can create accounts, so a half-configured deployment must
-   * fail closed rather than hand out access.
-   */
+  /** An empty list denies everyone, so a half-configured deployment fails closed. */
   readonly allowedDomains: ReadonlyArray<string>
   /** How long a started sign-in stays claimable, in seconds. */
   readonly flowTtlSeconds: number
@@ -26,12 +16,7 @@ export interface GoogleConfig {
   readonly callbackURI: string
 }
 
-/**
- * Where Google sends the browser back. The deployment registers
- * `${PUBLIC_BASE_URL}${googleCallbackPath}` in the Google Cloud console. The
- * route answers with a redirect rather than JSON, so it is served beside the
- * API router.
- */
+/** Registered in Google Cloud as `${PUBLIC_BASE_URL}${googleCallbackPath}`. */
 export const googleCallbackPath = "/api/remote/account/google/callback"
 
 export interface Info {
@@ -65,11 +50,7 @@ const defaults = {
 /** The smallest secret we will accept; short secrets are a deployment mistake, not a preference. */
 export const minimumSecretLength = 32
 
-/**
- * The domains a Google account may belong to, parsed from `GOOGLE_ALLOWED_DOMAINS`
- * (comma-separated, a leading `@` tolerated). Matching happens on the part after
- * the last `@`, because the local part may legally contain one.
- */
+/** Parses `GOOGLE_ALLOWED_DOMAINS`; a leading `@` is tolerated. */
 export function allowedGoogleDomains(raw: string | undefined): ReadonlyArray<string> {
   return (raw ?? "")
     .split(",")
@@ -192,10 +173,6 @@ export function load(env: Record<string, string | undefined> = process.env): Eff
   })
 }
 
-/**
- * The loaded configuration as a service, so handlers read it from the context
- * rather than closing over it.
- */
 export class Service extends Context.Service<Service, Info>()("@supercode/control/Config") {}
 
 export const layer = (info: Info) => Layer.succeed(Service, Service.of(info))

@@ -22,11 +22,7 @@ export interface Anchors {
 }
 
 export interface Store extends Anchors {
-  /**
-   * Records the last message the client holds and persists the map. Called once
-   * per applied message, so a storage implementation that persists slowly is
-   * where coalescing belongs, not here.
-   */
+  /** Records the last message held and persists the map. A slow storage should coalesce writes itself. */
   readonly record: (machineID: string, sessionID: string, messageID: string) => Promise<void>
   readonly forget: (machineID: string, sessionID: string) => Promise<void>
   /**

@@ -192,7 +192,7 @@ test("prompt highlights a known slash command and flags an unknown one", async (
 
   for (let i = 0; i < "/review now".length; i++) setup.mockInput.pressBackspace()
   await setup.mockInput.typeText("/nope fix it")
-  const unknown = await setup.waitForFrame((f) => f.includes("unknown command · sent as text"), { maxPasses: 200 })
+  const unknown = await setup.waitForFrame((f) => f.includes("unknown command, sent as text"), { maxPasses: 200 })
   if (process.env.PROMPT_FRAMES) console.log(`--- unknown ---\n${lastLines(unknown, 6)}`)
   expect(unknown).not.toContain("No provider selected")
   setup.mockInput.pressEscape()

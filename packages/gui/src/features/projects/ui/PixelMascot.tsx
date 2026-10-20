@@ -2,7 +2,7 @@ import type { CSSProperties } from "react"
 import { BULB, PIXEL_GRID, pixelLayers, type PixelLayers, type PixelRect } from "../model/pixelMascots"
 
 /** What a mascot's agent is doing: idle bobs, working hops, waiting gets an idea. */
-export type PixelMascotStatus = "idle" | "working" | "needs-you"
+type PixelMascotStatus = "idle" | "working" | "needs-you"
 
 type Props = {
   /** Project mascot name; see `projectMascots`. */
@@ -30,13 +30,7 @@ const PIXEL_VIEW_BOX = `0 0 ${PIXEL_GRID} ${PIXEL_GRID}`
 /** Shaded pixel mascot, the high-fidelity take on `ProjectMascot`. */
 export function PixelMascot({ name, color, status = "idle", still = false, className = "size-7 shrink-0" }: Props) {
   return (
-    <svg
-      aria-hidden
-      viewBox={PIXEL_VIEW_BOX}
-      overflow="visible"
-      shapeRendering="crispEdges"
-      className={`pixel-mascot ${className}`}
-    >
+    <svg aria-hidden viewBox={PIXEL_VIEW_BOX} overflow="visible" className={`pixel-mascot ${className}`}>
       <PixelArt name={name} color={color} status={status} still={still} />
     </svg>
   )
@@ -46,7 +40,7 @@ function Rects({ rects }: { rects: readonly PixelRect[] }) {
   return (
     <>
       {rects.map(({ x, y, w, h, fill }, i) => (
-        <rect key={i} x={x} y={y} width={w} height={h} fill={fill} />
+        <rect key={i} x={x} y={y} width={w} height={h} rx={Math.min(w, h) / 2} fill={fill} />
       ))}
     </>
   )

@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core"
-import { basename, pickFiles as pickFilePaths } from "../../../platform/tauri/fs"
+import { basename, pickFiles } from "../../../platform/tauri/fs"
 import type { Attachment, AttachmentKind } from "./session"
 
 export const MAX_ATTACHMENTS = 20
@@ -14,7 +14,7 @@ type PathInfo = {
 
 type NativeFile = File & { path?: string }
 
-export type PromptContentBlock =
+type PromptContentBlock =
   | { type: "text"; text: string }
   | { type: "image"; mimeType: string; data: string; uri?: string }
   | {
@@ -218,7 +218,7 @@ function dropMacScreenshotTwins(files: File[]): File[] {
 }
 
 export async function pickAttachments(): Promise<Attachment[]> {
-  const paths = await pickFilePaths()
+  const paths = await pickFiles()
   if (!paths?.length) return []
   return attachmentsFromPaths(paths)
 }

@@ -169,7 +169,7 @@ export function toolOutputText(name: string, content: ReadonlyArray<{ type: stri
 }
 
 /** Read's model content is a JSON page envelope; unwrap the human-facing text. */
-export function readDisplayText(text: string): string | undefined {
+function readDisplayText(text: string): string | undefined {
   if (!text.startsWith("{")) return undefined
   const parsed = (() => {
     try {

@@ -1,13 +1,13 @@
 import type { EditorTraits } from "@opentui/core"
 
-export type PromptMode = "normal" | "shell"
+type PromptMode = "normal" | "shell"
 
-export interface PromptTraitsInput {
+interface PromptTraitsInput {
   mode: PromptMode
   autocompleteVisible: boolean
 }
 
-export type PromptTraits = EditorTraits & {
+type PromptTraits = EditorTraits & {
   owner: "supercode"
   role: "prompt"
 }

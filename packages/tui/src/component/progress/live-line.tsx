@@ -3,17 +3,13 @@ import type { ResolvedTheme } from "@supercode/theme/tui"
 import { createEffect, createMemo, createSignal, on, Show } from "solid-js"
 import { tint } from "../../theme/color"
 import { createAnimatable, tween } from "../../ui/animation"
-import { clock, count, SEP } from "./format"
+import { clock, count, formatCost, SEP } from "./format"
 import { accent } from "./pipeline-view"
 import { stringWidth } from "../../util/string-width"
 
-/**
- * Cost is omitted when it is unknown or unspent: a provider that declares no prices resolves to
- * zero for every step, and printing `$0.00` there claims a price nobody reported. Elapsed time is
- * omitted when the clock is not running.
- */
+/** Cost is omitted when no price was reported, so `$0.00` never claims an unpriced step; elapsed is omitted when the clock is stopped. */
 export function liveMeta(cost?: number, elapsed?: number): string {
-  return [cost ? `$${cost.toFixed(2)}` : "", elapsed === undefined ? "" : clock(elapsed)].filter(Boolean).join(SEP)
+  return [formatCost(cost), elapsed === undefined ? "" : clock(elapsed)].filter(Boolean).join(SEP)
 }
 
 export function InterruptStatus(props: {

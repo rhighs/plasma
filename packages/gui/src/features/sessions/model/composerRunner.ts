@@ -37,7 +37,7 @@ export const CRASH_SHAKE_MS = 480
 export const STAR_SIZE = 8
 export const STAR_COUNT = 3
 export const STAR_ORBIT = 11
-/** One full star orbit. Longer than the old 280ms spin so it reads as a daze, not a blur. */
+/** One full star orbit, slow enough to read as a daze rather than a blur. */
 export const STAR_SPIN_MS = 520
 
 export const COIN_FACE_PATH = mascotPath([

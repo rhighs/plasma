@@ -55,8 +55,8 @@ export async function selectIntegration(choices: IntegrationChoice[], kind = "in
         ...(start + maxItems < this.filteredOptions.length ? [`${color.cyan(S_BAR)}  ${color.dim("…")}`] : []),
         `${color.cyan(S_BAR)}  ${color.dim(
           (process.stdout.columns ?? 80) < 50
-            ? "↑/↓ navigate • Enter select"
-            : "↑/↓ to select • Enter: confirm • Type: to search",
+            ? "↑/↓ select, Enter confirm"
+            : "↑/↓ select, Enter confirm, type to search",
         )}`,
         color.cyan(S_BAR_END),
       ].join("\n")

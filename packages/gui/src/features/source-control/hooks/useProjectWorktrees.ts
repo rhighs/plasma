@@ -49,10 +49,10 @@ function load(entry: Entry, invalidated = false): Promise<boolean> {
       const data = await listWorktrees(entry.cwd)
       publish(entry, { data })
       loaded = true
-    } catch (error) {
+    } catch (err) {
       // A background failure must not replace a usable list with a loading or
       // error screen. The caller can still surface the error beside the list.
-      publish(entry, { ...entry.snapshot, error: String(error) })
+      publish(entry, { ...entry.snapshot, error: String(err) })
     }
     entry.inFlight = undefined
     if (entry.invalidated) {

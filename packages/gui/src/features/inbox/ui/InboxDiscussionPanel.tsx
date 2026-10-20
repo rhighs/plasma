@@ -73,7 +73,7 @@ export function InboxDiscussionPanel({
         className="absolute inset-y-0 -left-1 z-20 w-2 cursor-col-resize max-[1100px]:hidden"
       />
       <header className="flex h-11 shrink-0 items-center border-b border-stroke px-3">
-        <span className="min-w-0 flex-1 truncate text-[13px] font-medium">Ask · {inboxItemRef(item)}</span>
+        <span className="min-w-0 flex-1 truncate text-[13px] font-medium">Ask about {inboxItemRef(item)}</span>
         <IconButton
           label="Restart conversation"
           disabled={loading}
@@ -95,7 +95,7 @@ export function InboxDiscussionPanel({
         </IconButton>
       </header>
       {error ? (
-        <p role="alert" className="p-3 text-xs text-red-400">
+        <p role="alert" className="p-3 text-xs text-danger">
           {error}
         </p>
       ) : null}

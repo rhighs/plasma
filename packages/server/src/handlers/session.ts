@@ -3,6 +3,7 @@ import { SessionStats } from "@supercode/core/session/stats"
 import { SessionContextBreakdown } from "@supercode/core/session/context-breakdown"
 import { SessionTitle } from "@supercode/core/session/title"
 import { SessionTransfer } from "@supercode/core/session/transfer"
+import { SessionNativeImport } from "@supercode/core/session/native-import"
 import { InstructionEntry } from "@supercode/core/session/instruction-entry"
 import { Form } from "@supercode/core/form"
 import { HarnessController } from "@supercode/core/harness/controller"
@@ -37,6 +38,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
   Effect.gen(function* () {
     const session = yield* Session.Service
     const transfer = yield* SessionTransfer.Service
+    const nativeImport = yield* SessionNativeImport.Service
     const requireOwnedForm = Effect.fnUntraced(function* (sessionID: Form.Info["sessionID"], formID: Form.ID) {
       const form = yield* Form.Service
       const info = yield* form.get(formID).pipe(Effect.catchTag("Form.NotFoundError", () => missingForm(formID)))
@@ -171,6 +173,40 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                       message: `Session already exists: ${error.sessionID}`,
                       resource: error.sessionID,
                     }),
+                ),
+              ),
+          }
+        }),
+      )
+      .handle(
+        "session.nativePreview",
+        Effect.fn(function* (ctx) {
+          return {
+            data: yield* nativeImport
+              .preview(ctx.payload)
+              .pipe(
+                Effect.catchTag(
+                  "SessionNativeImport.ParseError",
+                  (error) => new InvalidRequestError({ message: error.message }),
+                ),
+              ),
+          }
+        }),
+      )
+      .handle(
+        "session.nativeImport",
+        Effect.fn(function* (ctx) {
+          return {
+            data: yield* nativeImport
+              .import({
+                source: ctx.payload.source,
+                content: ctx.payload.content,
+                location: ctx.payload.location ?? { directory: AbsolutePath.make(process.cwd()) },
+              })
+              .pipe(
+                Effect.catchTag(
+                  "SessionNativeImport.ParseError",
+                  (error) => new InvalidRequestError({ message: error.message }),
                 ),
               ),
           }

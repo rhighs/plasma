@@ -370,14 +370,7 @@ fn begin_session_search(owner: &str) -> Option<SessionSearchToken> {
     })
 }
 
-/// Release the entry a finished search was holding, on every exit path.
-///
-/// Every search runs under a fresh `searchOwner` (`SearchView` mints a UUID per
-/// keystroke), so an entry left behind is never reused or overwritten — it just
-/// accumulates for the life of the process. A plain call after the search would
-/// not do: the search returns through `?` on any SQLite error, and `SearchView`
-/// swallows the rejection, so the error path is the common case, not the rare
-/// one. `Drop` covers the early return and the unwind both.
+/// Releases the search entry on every exit path, including `?` errors and unwinding.
 struct SessionSearchRelease(Option<SessionSearchToken>);
 
 impl Drop for SessionSearchRelease {
@@ -386,15 +379,7 @@ impl Drop for SessionSearchRelease {
     }
 }
 
-/// The generation check happens under the map lock, not before it.
-///
-/// `begin_session_search` bumps the counter while holding that same lock, so
-/// checking `is_current` outside the critical section leaves a window: a newer
-/// search can register in between, and since both tokens share one `Arc`, the
-/// `ptr_eq` test cannot tell them apart. Removing the entry then would strip
-/// the live search of its registration, leaving it running and impossible to
-/// cancel. The superseded search must leave the newer counter alone, so the
-/// whole decision has to be atomic with respect to registration.
+/// Checks the generation under the map lock; a check outside it can race a newer registration and strip its entry.
 fn end_session_search(token: Option<&SessionSearchToken>) {
     let Some(token) = token else {
         return;
@@ -805,16 +790,9 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         ensure_session_column(conn, column, decl)?;
     }
     if current < 9 {
-        // v8 stopped the blob scan but still cost a table seek per row, and
-        // every summary column (`created_at`, `updated_at`, `branch`,
-        // `archived`) is stored *after* `blocks_json` in the record — so
-        // reaching them meant walking past a ~180 KB transcript's overflow
-        // pages, 120 times over, on each project switch. Widening the index to
-        // cover the whole projection keeps the query inside the index and off
-        // the table entirely: measured 7.3 ms -> 0.24 ms for 120 sessions.
-        // Version rows are not proof the columns landed: a DB can carry a
-        // recorded version from another build without the ALTER that went with
-        // it, and indexing a missing column aborts the whole migration.
+        // The index must cover the whole projection: summary columns stored after
+        // `blocks_json` force a seek past each transcript's overflow pages.
+        // Version rows are not proof the columns landed; indexing a missing column aborts the migration.
         ensure_column(conn, "branch", "TEXT")?;
         ensure_column(conn, "archived", "INTEGER NOT NULL DEFAULT 0")?;
         ensure_column(conn, "has_user_message", "INTEGER NOT NULL DEFAULT 0")?;
@@ -1010,12 +988,7 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         "CREATE INDEX IF NOT EXISTS sessions_legacy_inbox
          ON sessions (id) WHERE inbox_ask IS NOT NULL;",
     )?;
-    // Unscoped session search pins this index with `INDEXED BY`, and SQLite
-    // rejects that statement outright when the index is missing instead of
-    // falling back to another plan. The versioned blocks above are the normal
-    // path, but a recorded version can outlive the schema it describes, so
-    // restore the index here for the same reason the tables above are
-    // restored: a missing index would fail every search without a `cwd`.
+    // Unscoped search pins this index with `INDEXED BY`, which fails outright when the index is missing.
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS sessions_cwd_cover_idx
            ON sessions (cwd, has_user_message, updated_at DESC, id, harness,
@@ -1363,15 +1336,8 @@ fn search_sessions_sql(include_archived: bool, cwd_scoped: bool) -> String {
          FROM sessions",
     );
     if !cwd_scoped {
-        // Without a `cwd` equality to anchor the leading index column, the
-        // planner answers this from a table scan, and every column it reads
-        // (`inbox_ask`, `archived`, `has_user_message`, `updated_at`) sits after
-        // `blocks_json` in the record, so it walks each transcript's overflow
-        // pages before the size guard can reject the row. The partial inbox
-        // index answers the same filter without the table, and pinning the
-        // covering index keeps the rest of the predicate and the projection
-        // inside it: the table is then reached only for `blocks_json` rows that
-        // are already known to fit the budget.
+        // Without a `cwd` equality the planner scans the table, walking each transcript's overflow pages
+        // before the size guard can reject it. The partial inbox index and the covering index keep the filter off the table.
         sql.push_str(" INDEXED BY sessions_cwd_cover_idx");
     }
     sql.push_str(
@@ -2355,10 +2321,7 @@ mod tests {
         );
     }
 
-    /// The sidebar query must stay answerable from the index alone. Selecting a
-    /// column the index does not carry silently reintroduces a table seek per
-    /// row, and every summary column sits behind a ~180 KB `blocks_json` blob
-    /// in the record, so that regression is worth ~30x on a real project.
+    /// The sidebar query must stay answerable from the covering index alone.
     #[test]
     fn list_by_project_is_served_by_a_covering_index() {
         let store = SessionStore::open_in_memory().unwrap();

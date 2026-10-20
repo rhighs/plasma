@@ -5,17 +5,7 @@ import { Context, Layer } from "effect"
 import { makeLocationNode } from "@supercode/util/effect/app-node"
 import type { Generation } from "../plugin.js"
 
-/**
- * Holds the plugins one instance is born with. Unlike the host-global
- * `SdkPlugins` store, this list is a birth argument of a single instance:
- * `Instance.layer` binds it through the replacement mechanism, so two
- * instances in one process can carry different plugins. The list is immutable
- * for the instance's lifetime; runtime dynamism lives inside plugins through
- * the container transform/reload APIs.
- *
- * Config plugin operations may disable instance plugins by id, matching
- * `SdkPlugins` behavior.
- */
+/** Plugins one instance is born with; immutable for the instance's lifetime. */
 export type List = readonly Plugin[]
 
 export interface Interface {

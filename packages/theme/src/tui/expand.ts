@@ -15,7 +15,7 @@ export function expandTheme<Definition extends ModeDefinition>(definition: Defin
   }
 }
 
-export function expandTokens(definition: ThemeTokensDefinition, semanticFallbacks = true): ThemeTokensDefinition {
+function expandTokens(definition: ThemeTokensDefinition, semanticFallbacks = true): ThemeTokensDefinition {
   return {
     ...definition,
     text: expandText(definition.text, semanticFallbacks),
@@ -23,18 +23,7 @@ export function expandTokens(definition: ThemeTokensDefinition, semanticFallback
   }
 }
 
-export function mergeTheme(...values: unknown[]): Record<string, unknown> {
-  return values.reduce<Record<string, unknown>>((result, value) => {
-    if (!isRecord(value)) return result
-    return Object.entries(value).reduce<Record<string, unknown>>((next, [key, item]) => {
-      if (item === undefined) return next
-      return {
-        ...next,
-        [key]: isRecord(item) ? mergeTheme(next[key], item) : item,
-      }
-    }, result)
-  }, {})
-}
+export { mergeTheme } from "@supercode/schema/theme-resolve"
 
 function expandText(definition: TextDefinition | undefined, semanticFallbacks: boolean): TextDefinition | undefined {
   if (!definition) return
@@ -102,8 +91,4 @@ function expandActions<Definition extends Partial<Record<string, StatefulColorDe
       ]
     }),
   ) as Definition
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }

@@ -30,6 +30,7 @@ const fixture = (
   ) => Effect.Effect<{ readonly sessionID: SessionID; readonly provider: Harness.Provider } | undefined> = (
     sessionID,
   ) => Effect.succeed({ sessionID, provider: "codex" }),
+  input?: { readonly onRunTerminalized?: () => Effect.Effect<void> },
 ) =>
   Effect.gen(function* () {
     const exits = new Map<Harness.LaunchID, Deferred.Deferred<HarnessProcess.Exit, HarnessProcess.Failure>>()
@@ -60,7 +61,8 @@ const fixture = (
       events: {
         launchAdmitted: record("launch.admitted"),
         runAdmitted: record("run.admitted"),
-        runTerminalized: record("run.terminalized"),
+        runTerminalized: (value) =>
+          record("run.terminalized")(value).pipe(Effect.andThen(input?.onRunTerminalized?.() ?? Effect.void)),
         launchEnded: record("launch.ended"),
         recoveryRequired: record("launch.recovery-required"),
       },
@@ -197,6 +199,34 @@ describe("HarnessExecution", () => {
       expect(harness.events.find((event) => event.type === "run.terminalized")?.input).toMatchObject({
         status: "interrupted",
       })
+    }),
+  )
+
+  it.effect("publishes terminal callbacks after releasing its execution lock", () =>
+    Effect.gen(function* () {
+      let execution: HarnessExecution.Interface | undefined
+      const harness = yield* fixture(undefined, {
+        onRunTerminalized: () => {
+          if (!execution) return Effect.die(new Error("Execution was not initialized."))
+          return execution.interrupt(first.sessionID).pipe(
+            Effect.asVoid,
+            Effect.catch(() => Effect.void),
+          )
+        },
+      })
+      execution = harness.execution
+
+      yield* harness.execution.launch(first)
+      yield* harness.exit(first.launchID, 0)
+      yield* harness.execution.awaitIdle(first.sessionID)
+
+      expect(harness.events.map((event) => event.type)).toEqual([
+        "launch.admitted",
+        "run.admitted",
+        "run.terminalized",
+        "launch.ended",
+      ])
+      expect(yield* harness.execution.isActive(first.sessionID)).toBeFalse()
     }),
   )
 })

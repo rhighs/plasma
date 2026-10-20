@@ -6,14 +6,7 @@ import { RemoteClient, TransportError } from "./client.js"
 import { Enrollment } from "./enrollment.js"
 import { Identity, KeyError } from "./identity.js"
 
-/**
- * The machine half of the pairing ceremony.
- *
- * The connector — not the control plane and not the user's editor — owns this:
- * it mints the key, shows the human code, waits for approval, and stores what
- * it learned. Nothing here can complete without a signed-in account approving
- * from an app, which is the whole point of the ceremony.
- */
+/** Machine side of pairing: mints the key, shows the code, waits for approval, stores the enrollment. */
 export interface Options {
   readonly serverURL: string
   readonly name?: string

@@ -1,12 +1,12 @@
 import type { GitChangedFile, GitFileDiffKind } from "../../../platform/tauri/fs"
 
-export type WorkingTreeDiffEntry = {
+type WorkingTreeDiffEntry = {
   id: string
   kind: GitFileDiffKind
   file: GitChangedFile
 }
 
-export function workingTreeDiffEntryId(kind: GitFileDiffKind, relative: string): string {
+function workingTreeDiffEntryId(kind: GitFileDiffKind, relative: string): string {
   return `${kind}:${relative}`
 }
 

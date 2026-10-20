@@ -3,15 +3,7 @@ export * as Audit from "./audit.js"
 import { Context, Effect, Layer } from "effect"
 import { Database } from "../db.js"
 
-/**
- * The audit trail.
- *
- * One row per security-relevant event: who acted, what they did, to which
- * target, and how it ended. The interface deliberately has no payload
- * parameter — an action is recorded by name, never by what it carried — so
- * "the audit table contains no content" is a property of the type, not of
- * every call site remembering to trim its arguments.
- */
+/** One row per security-relevant event. Actions are recorded by name only; there is no payload parameter. */
 export interface Event {
   readonly accountID?: string
   readonly machineID?: string

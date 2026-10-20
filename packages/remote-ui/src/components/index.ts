@@ -1,8 +1,4 @@
-/**
- * The shared pieces the screens are assembled from. Every one of them reads the
- * theme rather than a colour literal, and every interactive one is at least 44
- * points tall so the phone build is not a desktop layout with a smaller font.
- */
+/** The shared pieces the screens are built from. They read the theme, and interactive targets are 44 points tall. */
 export { Button, Chip, Divider, Row, TextField } from "./primitives.js"
 export type { ButtonProps, ChipProps, TextFieldProps } from "./primitives.js"
 export { ConnectionStatusLine, EmptyState, ErrorState, LoadingState, Note } from "./states.js"

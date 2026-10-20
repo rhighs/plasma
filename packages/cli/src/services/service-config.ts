@@ -7,9 +7,7 @@ import { randomBytes } from "crypto"
 import path from "path"
 import { selfCommand } from "../util/process"
 
-// The CLI's service configuration file, plus the Service.EnsureOptions binding that
-// points the client package's service operations at this CLI: which
-// registration file (by channel), which version, and how to spawn supercode.
+// Service config file and the Service.EnsureOptions binding that points the client at this CLI.
 
 export const Info = Schema.Struct({
   hostname: Schema.optional(Schema.String),

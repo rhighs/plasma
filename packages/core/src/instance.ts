@@ -21,6 +21,7 @@ import { Location } from "./location.js"
 import { LocationLifecycle } from "./location-lifecycle.js"
 import { FileAccess } from "./file-access.js"
 import { ModelResolver } from "./model-resolver.js"
+import { Csp } from "./csp/index.js"
 import { Mcp } from "./mcp/index.js"
 import { Permission } from "./permission.js"
 import { Plugin } from "./plugin.js"
@@ -41,6 +42,7 @@ import { SessionCompaction } from "./session/compaction.js"
 import { SessionSuggestion } from "./session/suggestion.js"
 import { SessionTitle } from "./session/title.js"
 import { SessionContext } from "./session/context.js"
+import { AgentIdentity } from "./agent-identity.js"
 import { Skill } from "./skill.js"
 import { SkillInstructions } from "./skill/instructions.js"
 import { Snapshot } from "./snapshot.js"
@@ -52,6 +54,7 @@ import { McpTool } from "./tool/mcp.js"
 import { ReadToolFileSystem } from "./tool/read-filesystem.js"
 import { Tool } from "./tool.js"
 import { ToolOutput } from "./tool-output.js"
+import { Lsp } from "./lsp.js"
 import { Vcs } from "./vcs.js"
 import { TaskRunner } from "./task/runner.js"
 import { HarnessController } from "./harness/controller.js"
@@ -66,6 +69,7 @@ const nodes = [
   Environment.node,
   Config.node,
   Agent.node,
+  AgentIdentity.node,
   Command.node,
   Reference.node,
   Rpc.node,
@@ -91,7 +95,9 @@ const nodes = [
   FileAccess.node,
   FileMutation.node,
   Formatter.node,
+  Lsp.node,
   Mcp.node,
+  Csp.node,
   Permission.node,
   Tool.node,
   ToolOutput.node,

@@ -1,11 +1,5 @@
 import type { ModelInfo, SessionInboxInfo, SessionMessageAssistant, SessionMessageInfo } from "@supercode/client"
-import { Locale } from "./locale"
-
-/**
- * Whether an interrupt should resume: a queued prompt survives the stop, and the first
- * one becomes the successor turn. Steered input and control items are not queued prompts,
- * so on their own they keep the full stop.
- */
+/** Whether a queued prompt survives an interrupt. Steered input and control items do not count. */
 export function hasQueuedPrompt(pending: readonly SessionInboxInfo[]) {
   return pending.some((item) => item.type === "user" && item.delivery === "queue")
 }
@@ -58,10 +52,7 @@ export function lastAssistantWithUsage(messages: ReadonlyArray<SessionMessageInf
   )
 }
 
-/**
- * Assistant messages that belong to the active context: after the last completed compaction and
- * before a staged revert boundary. Returns undefined when the boundary is not in the loaded window.
- */
+/** Assistant messages after the last completed compaction and before a staged revert boundary; undefined when the boundary is not loaded. */
 function usageMessages(messages: ReadonlyArray<SessionMessageInfo>, boundary?: string) {
   const boundaryIndex = boundary ? messages.findIndex((message) => message.id === boundary) : -1
   if (boundary && boundaryIndex === -1) return undefined
@@ -94,16 +85,11 @@ export function contextUsage(
     tokens: last.tokens,
     window: window || undefined,
     percent: window ? Math.round((last.tokens / window) * 100) : undefined,
-    /** Per-step context totals for the active context, oldest first; the last point is the current one. */
+    /** Oldest first; the last point is the current step. */
     series: points.map((point) => point.tokens),
   }
 }
 
 function contextTokens(tokens: NonNullable<SessionMessageAssistant["tokens"]>) {
   return tokens.input + tokens.output + tokens.reasoning + tokens.cache.read + tokens.cache.write
-}
-
-export function formatContextUsage(tokens: number, percent?: number) {
-  const value = Locale.number(tokens)
-  return percent === undefined ? value : `${value} (${percent}%)`
 }

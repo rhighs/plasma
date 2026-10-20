@@ -20,21 +20,7 @@ export class TurnRangeError extends Schema.TaggedError<TurnRangeError>()("Sessio
 
 const decodeLocation = Schema.decodeUnknownSync(Schema.fromJsonString(Location.Ref))
 
-/**
- * Diff the files changed by the turn containing a user message. A turn runs from
- * the first prompt after the Session was last idle until the next idle marker, so
- * prompts steered in while it was busy belong to the same turn; `to` extends the
- * range through the turn containing a later user message. Compares the range's
- * first recorded start snapshot with its last recorded end snapshot; only a step
- * still running in the active Session compares against the working copy. Like VCS
- * diffs, an omitted `context` yields full-file patches.
- *
- * A Session without any idle marker predates them, so its prompts span until the
- * next user message instead.
- *
- * Snapshot trees live in the repository of the Location that captured them, so a
- * range spanning a location switch is rejected rather than diffed wrongly.
- */
+/** Diffs files changed by the turn containing a user message; rejects ranges that span a location switch. */
 export const turn = Effect.fn("SessionDiff.turn")(function* (
   db: Database.Interface["db"],
   locations: Context.Service.Shape<typeof LocationServiceMap.Service>,

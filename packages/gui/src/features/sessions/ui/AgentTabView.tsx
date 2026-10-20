@@ -8,14 +8,7 @@ import { HARNESS_TITLE, sessionDisplayTitle, sessionWorkCwd, type Session } from
 import { createNote, noteTitle } from "../../notes"
 import { loadNotesEnabled, subscribeNotesEnabled } from "../../settings/model/settings"
 
-/**
- * One orchestration worker, watched from its lead's workspace.
- *
- * Read-only on purpose: the run belongs to the orchestrator, which decides
- * what each worker is asked and when. A composer here would put a second
- * voice into a conversation the lead is holding, so the way to change course
- * is to say so in the lead's own transcript.
- */
+/** Read-only view of an orchestration worker; course changes go through the lead's transcript. */
 export function AgentTabView({
   title,
   session,
@@ -112,7 +105,7 @@ export function AgentTabView({
         <span className="min-w-0 truncate" title={title}>
           {model} · {HARNESS_TITLE[session.harness]}
         </span>
-        <span className="ml-auto shrink-0">Run by the orchestrator · read-only</span>
+        <span className="ml-auto shrink-0">Read-only, run by the orchestrator</span>
       </footer>
     </div>
   )

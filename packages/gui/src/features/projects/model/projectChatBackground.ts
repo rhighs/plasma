@@ -13,9 +13,9 @@ import {
 
 const KEY = "supercode:project-chat-backgrounds"
 
-export const PROJECT_CHAT_BACKGROUND_CHANGED = "supercode:project-chat-background-changed"
+const PROJECT_CHAT_BACKGROUND_CHANGED = "supercode:project-chat-background-changed"
 
-export type ProjectChatBackground = {
+type ProjectChatBackground = {
   path: string
   opacity: number
   scope: ChatBackgroundScope
@@ -156,7 +156,7 @@ export function rebaseProjectChatBackgroundSetting(from: string, to: string) {
   notifyProjectChatBackgroundChanged()
 }
 
-export function notifyProjectChatBackgroundChanged(imageChanged = true) {
+function notifyProjectChatBackgroundChanged(imageChanged = true) {
   revision += 1
   if (imageChanged) imageRevision += 1
   window.dispatchEvent(new CustomEvent(PROJECT_CHAT_BACKGROUND_CHANGED))

@@ -1,14 +1,4 @@
-/**
- * One join for every provider's streamed body text.
- *
- * Providers send either a new token or a resent snapshot of the whole message
- * so far. This function is the only place that distinguishes the two, so a new
- * harness does not need its own merge logic.
- *
- * Tokens append. A longer chunk that already starts with the current text is a
- * snapshot and replaces. Overlap matching is never used: it ate blank lines,
- * headings, table rows, and doubled letters.
- */
+/** Joins streamed body text. Tokens append; a longer chunk that starts with the current text is a snapshot and replaces it. */
 export function joinStreamText(existing: string, incoming: string): string {
   if (!incoming) return existing
   if (!existing) return incoming
@@ -30,14 +20,7 @@ export function joinStreamText(existing: string, incoming: string): string {
   return existing + incoming
 }
 
-/**
- * How much of a completed snapshot to emit after tokens already landed.
- *
- * Claude and Codex send the full message again when a turn (or item) finishes.
- * If that copy is the same as — or already contained in — what we streamed,
- * emit nothing. If it only adds a suffix, emit the suffix. If it is a new
- * stretch (text after a tool, no tokens yet), emit the whole snapshot.
- */
+/** Emits only what a completed snapshot adds after streamed tokens; a snapshot already contained in them emits nothing. */
 export function snapshotRemainder(already: string, snapshot: string): string {
   if (!snapshot) return ""
   if (!already) return snapshot

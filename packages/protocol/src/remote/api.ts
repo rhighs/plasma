@@ -1,16 +1,5 @@
 /**
- * The remote control-plane API.
- *
- * Deliberately narrow and separate from the local server's `"server"` API:
- * exposing the local surface to the internet would publish `fs.*`, `pty.*`,
- * `credential.*` and `debug.*` to any authenticated account. This contract
- * carries only account, pairing, machine and (in later units) relayed session
- * operations.
- *
- * Authenticated endpoints declare `UnauthorizedError` rather than depending on
- * an HTTP middleware identity: the control plane resolves the caller from the
- * request in the handler, and the declared error is what makes the requirement
- * visible in the contract and in the OpenAPI document.
+ * Kept separate from the local server's `"server"` API: exposing that surface to the internet would publish `fs.*`, `pty.*`, `credential.*` and `debug.*` to any account.
  */
 import { HttpApi, OpenApi } from "effect/unstable/httpapi"
 import { AccountPublicGroup, AccountSessionGroup } from "./groups/account.js"

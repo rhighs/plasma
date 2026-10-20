@@ -2,7 +2,7 @@ import type { LinkedWorkItem } from "../../sessions/model/session"
 import type { GithubWorkItem } from "./githubTasks"
 import type { SessionSummary } from "../../sessions/data/sessionStore"
 
-export type LinkedWorkItemTarget = {
+type LinkedWorkItemTarget = {
   key: string
   item: LinkedWorkItem
 }

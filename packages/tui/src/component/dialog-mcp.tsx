@@ -29,7 +29,7 @@ function Status(props: { status: McpServer["status"] }) {
     return <span style={{ attributes: TextAttributes.BOLD }}>Ready ✓</span>
   }
   if (props.status.status === "failed") {
-    return <>Failed !</>
+    return <>Failed</>
   }
   if (props.status.status === "needs_auth") {
     return <>Sign in required →</>
@@ -61,7 +61,6 @@ export function DialogMcp(props: { initialServer?: string; details?: boolean } =
   const [detail, setDetail] = createSignal<McpServer | undefined>(
     props.details && initial?.status.status === "failed" ? initial : undefined,
   )
-  // Label shown while a request for the server is in flight.
   const [loading, setLoading] = createSignal<ReadonlyMap<string, string>>(new Map())
 
   const statusColor = (status: McpServer["status"]) => {
@@ -136,7 +135,6 @@ export function DialogMcp(props: { initialServer?: string; details?: boolean } =
     )
   }
 
-  // Auth-gated servers enter the integration flow; running or starting servers stop; others start.
   const toggle = (name: string) => {
     const server = servers().find((entry) => entry.name === name)
     if (!server) return

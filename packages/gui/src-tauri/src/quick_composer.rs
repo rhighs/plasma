@@ -1,12 +1,7 @@
-//! Spotlight-style composer: a global shortcut floats a small panel over
-//! whatever app is in front, and its prompt starts a session in a workspace
-//! window without bringing that window forward.
-//!
-//! The panel is a WKWebView window re-classed as a non-activating `NSPanel`.
-//! A plain `NSWindow` would have to activate Supercode to take keys, which pulls
-//! the workspace window over the browser and leaves focus with Supercode after
-//! the panel hides. A non-activating panel takes keys while the other app
-//! stays active, and it can join a full-screen Space.
+//! Spotlight-style composer: a global shortcut floats a panel over the front app,
+//! and its prompt starts a session without bringing the workspace window forward.
+//! The panel is a WKWebView window re-classed as a non-activating `NSPanel`, so
+//! it takes keys without activating Supercode.
 
 mod delivery;
 pub mod git_popup;

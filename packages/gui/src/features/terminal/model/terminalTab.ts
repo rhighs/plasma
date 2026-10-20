@@ -60,7 +60,7 @@ export function listRunningTerminals(files: Iterable<FilePaneTab>): RunningTermi
   return running
 }
 
-/** Status-bar chip copy: `vite`, or `vite · jest`, or `vite ×2`. */
+/** Status-bar chip label: `vite`, `vite · jest`, or `vite ×2`. */
 export function runningTerminalChipLabel(terminals: RunningTerminal[]): string {
   if (terminals.length === 0) return ""
   const counts = new Map<string, number>()
@@ -103,15 +103,7 @@ export function scanOscCwd(chunk: string, buffer: string): { cwd?: string; rest:
   return { cwd, rest }
 }
 
-/**
- * Working directory for a terminal opened by the general New Terminal
- * commands.
- *
- * A session working in a worktree opens terminals in that worktree, even when
- * the focused pane is a file or terminal from another checkout. Without a
- * worktree, the focused pane's directory wins, then the session's, then
- * `fallback`.
- */
+/** Session worktree wins over the focused pane's directory, then the session's, then `fallback`. */
 export function newTerminalCwd({
   activeFile,
   session,

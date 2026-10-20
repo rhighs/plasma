@@ -1,4 +1,6 @@
 import { describe, expect, setDefaultTimeout } from "bun:test"
+import { mkdirSync, writeFileSync } from "fs"
+import path from "path"
 import { Context, Deferred, Effect, Layer, Schedule } from "effect"
 import { Bus } from "@supercode/core/bus"
 import { Database } from "@supercode/core/database/database"
@@ -11,6 +13,9 @@ import { SessionExecution } from "@supercode/core/session/execution"
 import { SessionRunCoordinator } from "@supercode/core/session/run-coordinator"
 import { Shell } from "@supercode/core/shell"
 import { Watch } from "@supercode/core/watch"
+import { Workflow } from "@supercode/core/workflow"
+import { Global } from "@supercode/util/global"
+import { tempGlobalLayer } from "./fixture/global"
 import { LayerNode } from "@supercode/util/effect/layer-node"
 import { offlineModels } from "./fixture/models"
 import { tmpdirScoped } from "./fixture/tmpdir"
@@ -64,8 +69,13 @@ const it = testEffect(
       SessionExecution.node,
       LocationServiceMap.node,
       Watch.node,
+      Workflow.node,
     ]),
-    [SessionExecution.node.replace(executionLayer.pipe(Layer.provide(controlLayer))), offlineModels],
+    [
+      SessionExecution.node.replace(executionLayer.pipe(Layer.provide(controlLayer))),
+      Global.node.replace(tempGlobalLayer),
+      offlineModels,
+    ],
   ).pipe(Layer.provideMerge(controlLayer)),
 )
 
@@ -245,6 +255,29 @@ describe("Watch", () => {
     }),
   )
 
+  it.live("explicit resume of an idle-paused watcher restarts the idle clock", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup
+      const watcher = yield* fixture.watch.start({
+        sessionID: fixture.created.id,
+        command: "printf 'tick\\n'; sleep 30",
+        windowMs: 150,
+        pollMs: 40,
+        idleTimeoutMs: 600,
+        maxRuntimeMs: 0,
+      })
+      yield* until(fixture.session.inbox(fixture.created.id), (items) => items.length >= 1)
+      yield* until(fixture.watch.get(watcher.id), (info) => info?.state === "paused")
+
+      const resumed = yield* fixture.watch.resume(watcher.id)
+      expect(resumed).toMatchObject({ state: "running" })
+      yield* Effect.sleep("300 millis")
+      expect(yield* fixture.watch.get(watcher.id)).toMatchObject({ state: "running" })
+      yield* until(fixture.watch.get(watcher.id), (info) => info?.state === "paused")
+      yield* fixture.watch.stop(watcher.id)
+    }),
+  )
+
   it.live("stops when the session is deleted", () =>
     Effect.gen(function* () {
       const fixture = yield* setup
@@ -259,6 +292,98 @@ describe("Watch", () => {
       yield* fixture.session.remove(fixture.created.id)
       const stopped = yield* until(fixture.watch.get(watcher.id), (info) => info?.state === "stopped")
       expect(stopped?.reason).toBe("session ended")
+    }),
+  )
+
+  it.live("stops after the injection budget and queues no further item", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup
+      const watcher = yield* fixture.watch.start({
+        sessionID: fixture.created.id,
+        command: "for i in $(seq 1 100); do printf 'tick %s\\n' \"$i\"; sleep 0.1; done",
+        windowMs: 150,
+        pollMs: 40,
+        idleTimeoutMs: 0,
+        maxRuntimeMs: 0,
+        maxInjections: 2,
+      })
+
+      const stopped = yield* until(fixture.watch.get(watcher.id), (info) => info?.state === "stopped")
+      expect(stopped).toMatchObject({ injections: 2, reason: "injection budget 2 reached" })
+      yield* Effect.sleep("400 millis")
+      expect(yield* fixture.session.inbox(fixture.created.id)).toHaveLength(2)
+    }),
+  )
+
+  it.live("starts the named workflow with the injected batch as its input", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup
+      mkdirSync(path.join(fixture.tmp.path, ".supercode", "workflows"), { recursive: true })
+      writeFileSync(
+        path.join(fixture.tmp.path, ".supercode", "workflows", "react.ts"),
+        'export default async (ctx) => "ok"',
+      )
+      const workflows = yield* Workflow.Service
+      const watcher = yield* fixture.watch.start({
+        sessionID: fixture.created.id,
+        command: "printf 'deploy failed\\n'; sleep 30",
+        windowMs: 150,
+        pollMs: 40,
+        idleTimeoutMs: 0,
+        maxRuntimeMs: 0,
+        workflow: "react",
+      })
+
+      const info = yield* until(fixture.watch.get(watcher.id), (item) => (item?.workflowRuns ?? 0) >= 1)
+      expect(info).toMatchObject({ workflow: "react", workflowRuns: 1, injections: 1 })
+      const runs = yield* workflows.list({ sessionID: fixture.created.id })
+      expect(runs).toHaveLength(1)
+      expect(runs[0]).toMatchObject({ workflow: "react" })
+      expect(runs[0].input).toContain("deploy failed")
+      expect((yield* fixture.session.inbox(fixture.created.id))[0]).toMatchObject({ delivery: "queue" })
+      yield* fixture.watch.stop(watcher.id)
+    }),
+  )
+
+  it.live("skips the workflow while the session already runs one", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup
+      mkdirSync(path.join(fixture.tmp.path, ".supercode", "workflows"), { recursive: true })
+      writeFileSync(
+        path.join(fixture.tmp.path, ".supercode", "workflows", "slow.ts"),
+        'export default async (ctx) => { await new Promise((r) => setTimeout(r, 30000)); return "ok" }',
+      )
+      const watcher = yield* fixture.watch.start({
+        sessionID: fixture.created.id,
+        command: "printf 'one\\n'; sleep 0.5; printf 'two\\n'; sleep 30",
+        windowMs: 100,
+        pollMs: 40,
+        idleTimeoutMs: 0,
+        maxRuntimeMs: 0,
+        workflow: "slow",
+      })
+      yield* until(fixture.watch.get(watcher.id), (item) => (item?.injections ?? 0) >= 2)
+      expect((yield* fixture.watch.get(watcher.id))?.workflowRuns).toBe(1)
+      expect(yield* (yield* Workflow.Service).list({ sessionID: fixture.created.id })).toHaveLength(1)
+      yield* fixture.watch.stop(watcher.id)
+    }),
+  )
+
+  it.live("a watcher without a workflow starts none", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup
+      const watcher = yield* fixture.watch.start({
+        sessionID: fixture.created.id,
+        command: "printf 'line\\n'; sleep 30",
+        windowMs: 150,
+        pollMs: 40,
+        idleTimeoutMs: 0,
+        maxRuntimeMs: 0,
+      })
+      yield* until(fixture.session.inbox(fixture.created.id), (items) => items.length >= 1)
+      expect(yield* (yield* Workflow.Service).list({ sessionID: fixture.created.id })).toHaveLength(0)
+      expect((yield* fixture.watch.get(watcher.id))?.workflowRuns).toBe(0)
+      yield* fixture.watch.stop(watcher.id)
     }),
   )
 })

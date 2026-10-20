@@ -159,3 +159,19 @@ export const Info = Schema.Struct({
         }) satisfies Info,
     })),
   )
+
+/** Browser-safe model discovery. Deliberately excludes settings, headers, and body overlays. */
+export interface Catalog extends Schema.Schema.Type<typeof Catalog> {}
+export const Catalog = Schema.Struct({
+  providers: Schema.Array(Schema.Struct({ id: Provider.ID, name: Schema.String })),
+  models: Schema.Array(
+    Schema.Struct({
+      id: ID,
+      providerID: Provider.ID,
+      name: Schema.String,
+      variants: Schema.Array(VariantID),
+      contextWindow: Schema.Int,
+    }),
+  ),
+  defaultModel: Ref.pipe(optional),
+}).annotate({ identifier: "Model.Catalog" })

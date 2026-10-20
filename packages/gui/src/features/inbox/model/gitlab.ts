@@ -2,9 +2,9 @@ import { invoke } from "@tauri-apps/api/core"
 import { recordInboxSelfActivity } from "./inboxSelfActivity"
 import { normalizeProjectPath } from "../../projects/model/recents"
 
-export type GitlabKind = "issue" | "pr"
+type GitlabKind = "issue" | "pr"
 
-export type GitlabStatus = {
+type GitlabStatus = {
   connected: boolean
   url: string
 }
@@ -23,7 +23,7 @@ export type GitlabWorkItem = {
   attentionReason: string
 }
 
-export type GitlabWorkItemDetails = {
+type GitlabWorkItemDetails = {
   body: string
   author: string
   authorAvatarUrl?: string
@@ -32,7 +32,7 @@ export type GitlabWorkItemDetails = {
   reviewDecision?: string
 }
 
-export type GitlabWorkItemComment = {
+type GitlabWorkItemComment = {
   id: string
   kind: string
   author: string
@@ -56,7 +56,7 @@ export type GitlabWorkItemThread = {
   headRefName: string
 }
 
-export type GitlabMrDiff = {
+type GitlabMrDiff = {
   additions: number
   deletions: number
   files: { path: string; additions: number; deletions: number }[]
@@ -234,7 +234,7 @@ export async function gitlabMrDiff(repo: string, number: number): Promise<Gitlab
   return pending
 }
 
-export function notifyGitlabChange() {
+function notifyGitlabChange() {
   if (typeof window === "undefined") return
   window.dispatchEvent(new Event(GITLAB_CHANGE_EVENT))
 }
