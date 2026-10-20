@@ -49,6 +49,16 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+const trigger = (label: string) => host.querySelector<HTMLButtonElement>(`[aria-label^="${label}:"]`)!
+const choose = async (label: string, text: string) => {
+  await act(async () => trigger(label).click())
+  await act(async () =>
+    [...document.body.querySelectorAll<HTMLElement>('[role="option"]')]
+      .find((o) => o.textContent?.includes(text))
+      ?.click(),
+  )
+}
+
 function transport(
   overrides: Partial<Pick<SupercodeTransport, "connect" | "settings" | "catalog" | "updateSettings">> = {},
 ) {
@@ -62,6 +72,16 @@ function transport(
 }
 
 describe("Supercode safe server settings", () => {
+  beforeEach(() => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    )
+  })
+
   it("loads for the selected location, cancels drafts and saves only changed global model fields", async () => {
     const client = transport()
     const settings = vi.spyOn(client, "settings")
@@ -69,21 +89,12 @@ describe("Supercode safe server settings", () => {
       root.render(createElement(SupercodeServerSettings, { directory: "/project", transport: client })),
     )
     expect(settings).toHaveBeenCalledWith("/project")
-    const select = host.querySelector<HTMLSelectElement>('select[aria-label="Global default model"]')!
-    await act(async () => {
-      select.value = "custom/fast#deep"
-      select.dispatchEvent(new Event("change", { bubbles: true }))
-    })
-    expect(host.textContent).toContain("Effective model: custom/chat")
+    await choose("Global default model", "Fast · deep")
+    expect(host.textContent).toContain("custom/chat (configured)")
     await act(async () => [...host.querySelectorAll("button")].find((item) => item.textContent === "Cancel")?.click())
-    expect(select.value).toBe("custom/chat")
-    await act(async () => {
-      select.value = "custom/fast#deep"
-      select.dispatchEvent(new Event("change", { bubbles: true }))
-    })
-    await act(async () =>
-      [...host.querySelectorAll("button")].find((item) => item.textContent === "Save global settings")?.click(),
-    )
+    expect(trigger("Global default model").getAttribute("aria-label")).toContain("Chat · Custom")
+    await choose("Global default model", "Fast · deep")
+    await act(async () => [...host.querySelectorAll("button")].find((item) => item.textContent === "Save")?.click())
     expect(client.updateSettings).toHaveBeenCalledWith({ model: { providerID: "custom", id: "fast", variant: "deep" } })
   })
 
@@ -96,16 +107,10 @@ describe("Supercode safe server settings", () => {
     await act(async () =>
       root.render(createElement(SupercodeServerSettings, { directory: "/project", transport: client })),
     )
-    const select = host.querySelector<HTMLSelectElement>('select[aria-label="Global default model"]')!
-    await act(async () => {
-      select.value = "custom/fast"
-      select.dispatchEvent(new Event("change", { bubbles: true }))
-    })
-    await act(async () =>
-      [...host.querySelectorAll("button")].find((item) => item.textContent === "Save global settings")?.click(),
-    )
+    await choose("Global default model", "Fast · Custom")
+    await act(async () => [...host.querySelectorAll("button")].find((item) => item.textContent === "Save")?.click())
     expect(host.querySelector('[role="alert"]')?.textContent).toBe("Server rejected update")
-    expect(select.value).toBe("custom/fast")
+    expect(trigger("Global default model").getAttribute("aria-label")).toContain("Fast · Custom")
   })
 
   it("never presents stale results from a prior location after switching projects", async () => {
@@ -121,7 +126,7 @@ describe("Supercode safe server settings", () => {
     await act(async () => root.render(createElement(SupercodeServerSettings, { directory: "/old", transport: client })))
     await act(async () => root.render(createElement(SupercodeServerSettings, { directory: "/new", transport: client })))
     await act(async () => finish?.({ ...summary, model: { providerID: "other", id: "stale" } }))
-    expect(host.textContent).toContain("Effective model: custom/chat")
+    expect(host.textContent).toContain("custom/chat (configured)")
     expect(host.textContent).not.toContain("other/stale")
   })
 
@@ -131,7 +136,7 @@ describe("Supercode safe server settings", () => {
       root.render(createElement(SupercodeServerSettings, { directory: "/project", transport: client })),
     )
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("server is unavailable")
-    expect(host.querySelector('select[aria-label="Global default model"]')).toBeNull()
+    expect(host.querySelector('[aria-label^="Global default model:"]')).toBeNull()
     expect(host.querySelector("button")?.textContent).toBe("Refresh")
   })
 })

@@ -39,6 +39,6 @@ it("gives every mascot open and closed eyes", () => {
 })
 
 it("softens the project color into a pastel body", () => {
-  const [face] = pixelLayers("wisp", "not a color").body.filter((rect) => rect.x === 5 && rect.y === 3.5)
+  const [face] = pixelLayers("wisp", "not a color").body
   expect(face.fill).toMatch(/^hsl\(280 \d+% \d+%\)$/)
 })

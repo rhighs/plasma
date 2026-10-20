@@ -1,3 +1,4 @@
+import { SearchableSelect } from "../../../shared/ui/SearchableSelect"
 import { useCallback, useEffect, useState } from "react"
 import { SecondaryButton } from "../../../shared/ui/SecondaryButton"
 import { createSupercodeTransport } from "../../../integrations/harness/providers/supercode/supercodeTransport"
@@ -66,19 +67,13 @@ export function WorktreeCreate({ directory, transport }: { directory?: string; t
       {notice ? <p role="status">{notice}</p> : null}
       <label className="block space-y-1">
         <span>Base branch</span>
-        <select
-          aria-label="Base branch"
-          className="w-full rounded border border-content/10 bg-transparent px-2 py-1"
+        <SearchableSelect
+          label="Base branch"
+          variant="field"
           value={branch}
-          onChange={(e) => setBranch(e.target.value)}
-        >
-          <option value="">Current HEAD</option>
-          {ctx.branches.map((b) => (
-            <option key={b} value={b}>
-              {b}
-            </option>
-          ))}
-        </select>
+          options={[{ value: "", label: "Current HEAD" }, ...ctx.branches.map((b) => ({ value: b, label: b }))]}
+          onChange={setBranch}
+        />
       </label>
       <label className="block space-y-1">
         <span>Location</span>

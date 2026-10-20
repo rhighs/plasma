@@ -269,6 +269,21 @@ html.has-ui-font #root {
   height: 0;
 }
 
+.settings-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--color-content) 22%, transparent) transparent;
+}
+
+.settings-scroll::-webkit-scrollbar {
+  display: block;
+  width: 8px;
+}
+
+.settings-scroll::-webkit-scrollbar-thumb {
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--color-content) 22%, transparent);
+}
+
 /* Keep this policy in Tailwind's utilities layer. An unlayered zero-specificity
    rule would still override a layered utility such as cursor-grab. */
 @layer utilities {
@@ -1799,6 +1814,7 @@ html.has-user-accent .primary-action:disabled {
 .composer-field {
   color: transparent;
   caret-color: var(--color-content);
+  caret-shape: block;
   -webkit-text-fill-color: transparent;
 }
 

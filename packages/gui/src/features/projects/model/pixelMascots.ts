@@ -151,8 +151,7 @@ function pastel([h, s, l]: Hsl): Hsl {
 
 const EYE = "#263331"
 const GLINT = "rgba(255,255,244,0.75)"
-const TOP_LIGHT = "rgba(255,255,237,0.24)"
-const LEFT_LIGHT = "rgba(255,255,237,0.13)"
+const DOT_GAP = 0.08
 
 /** A rect on the 16-unit grid. */
 export type PixelRect = {
@@ -205,17 +204,9 @@ export function pixelLayers(name: string, color: string, talking = false): Pixel
     for (let x = 0; x < SIZE; x++) if (filled(x, y)) cells.push([x, y])
   }
 
-  const body: PixelRect[] = []
-  // Extruded edge: the silhouette again, nudged down-right in shade.
-  const depth = 0.14
-  for (const [x, y] of cells) {
-    body.push(rect(x + depth, y + depth * 0.66, 1, 1, css(tone(material(x, y), -0.32))))
-  }
-  for (const [x, y] of cells) {
-    body.push(rect(x, y, 1, 1, css(material(x, y))))
-    if (!filled(x, y - 1)) body.push(rect(x, y, 1, 0.08, TOP_LIGHT))
-    if (!filled(x - 1, y)) body.push(rect(x, y, 0.06, 1, LEFT_LIGHT))
-  }
+  const body: PixelRect[] = cells.map(([x, y]) =>
+    rect(x + DOT_GAP, y + DOT_GAP, 1 - DOT_GAP * 2, 1 - DOT_GAP * 2, css(material(x, y))),
+  )
   for (const [x, y, w, h, fill] of (talking ? fig.details?.talk : fig.details?.rest) ?? []) {
     body.push(rect(x, y, w, h, fill))
   }

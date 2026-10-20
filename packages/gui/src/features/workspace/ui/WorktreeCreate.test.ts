@@ -9,6 +9,13 @@ let host: HTMLDivElement
 let root: ReturnType<typeof createRoot>
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  )
   host = document.createElement("div")
   document.body.append(host)
   root = createRoot(host)
@@ -49,12 +56,10 @@ describe("WorktreeCreate", () => {
   it("sends the chosen base branch, location and name, and skips setup unless approved", async () => {
     const { t, calls } = server("pnpm install")
     await act(async () => root.render(createElement(WorktreeCreate, { directory: "/repo", transport: t })))
-    expect([...field<HTMLSelectElement>("Base branch").options].map((o) => o.value)).toEqual(["", "main", "dev"])
-    await act(async () => {
-      const select = field<HTMLSelectElement>("Base branch")
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(select, "dev")
-      select.dispatchEvent(new Event("change", { bubbles: true }))
-    })
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label^="Base branch:"]')!.click())
+    const options = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')]
+    expect(options.map((o) => o.textContent)).toEqual(["Current HEAD", "main", "dev"])
+    await act(async () => options[2].click())
     await act(async () => type(field("Location"), "/trees"))
     await act(async () => type(field("Name"), "task-1"))
     await act(async () => button("Create worktree").click())

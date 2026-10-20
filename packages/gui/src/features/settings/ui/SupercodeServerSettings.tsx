@@ -1,6 +1,8 @@
 import type { ConfigSettingsSummary, ConfigUpdateSafeSettingsInput } from "@supercode/client"
 import { useEffect, useState, useSyncExternalStore } from "react"
+import { SearchableSelect } from "../../../shared/ui/SearchableSelect"
 import { SecondaryButton } from "../../../shared/ui/SecondaryButton"
+import { Group, Row } from "./SettingsParts"
 import {
   getHarnessAvailabilitySnapshot,
   subscribeHarnessAvailability,
@@ -121,81 +123,78 @@ export function SupercodeServerSettings({
     }
   }
 
+  const pick = (label: string, val: string, set: (next: string) => void) => (
+    <SearchableSelect
+      label={label}
+      variant="row"
+      value={val}
+      options={options}
+      disabled={status === "saving"}
+      onChange={set}
+    />
+  )
+  const note = (item?: { globalDiffers: boolean; model?: Parameters<typeof key>[0] }) =>
+    item?.globalDiffers ? `Effective: ${key(item.model)} (project override)` : undefined
+
   return (
-    <section
-      aria-label="Supercode server settings"
-      className="space-y-3 rounded-xl border border-content/10 p-4 text-[12px]"
+    <Group
+      title="Supercode server"
+      description="Models for this project. Global defaults save here; project config is read-only."
+      action={<SecondaryButton onClick={() => setRefresh((value) => value + 1)}>Refresh</SecondaryButton>}
     >
-      <div className="flex items-center justify-between">
-        <div>
-          <h3 className="font-medium text-content">Supercode server settings</h3>
-          <p className="text-content/55">
-            Models for this project. You can save global model defaults here; project config is read-only.
-          </p>
-        </div>
-        <SecondaryButton onClick={() => setRefresh((value) => value + 1)}>Refresh</SecondaryButton>
-      </div>
-      {status === "loading" ? <p role="status">Loading server settings…</p> : null}
+      {status === "loading" ? <Row label="Loading server settings…" /> : null}
       {error ? (
-        <p role="alert" className="text-danger">
-          {error}
-        </p>
+        <Row
+          label={
+            <span role="alert" className="text-danger">
+              {error}
+            </span>
+          }
+        />
       ) : null}
       {summary && draft ? (
         <>
-          <p>
-            Effective model: {key(summary.model) || "No configured model"} ({summary.modelSource})
-            {summary.globalDiffers ? " · A project override takes precedence over the global default" : ""}
-          </p>
-          <div className="grid gap-2 sm:grid-cols-2">
-            {(["model", "fast", "standard", "strong"] as const).map((field) => (
-              <label key={field} className="flex flex-col gap-1 text-content/70">
-                {field === "model" ? "Default model" : `${field[0].toUpperCase()}${field.slice(1)} model`}
-                {field !== "model" && summary.tiers.find((item) => item.tier === field)?.globalDiffers
-                  ? ` · Effective: ${key(summary.tiers.find((item) => item.tier === field)?.model)} (project override)`
-                  : ""}
-                <select
-                  aria-label={field === "model" ? "Global default model" : `${field} tier`}
-                  value={draft[field]}
-                  disabled={status === "saving"}
-                  onChange={(event) => setDraft((value) => value && { ...value, [field]: event.target.value })}
-                  className="rounded-md border border-content/20 bg-background-base px-2 py-1 text-content focus-visible:outline-2 focus-visible:outline-accent"
-                >
-                  {options.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ))}
-            {summary.agents.map((agent) => (
-              <label key={agent.id} className="flex flex-col gap-1 text-content/70">
-                {`${agent.id[0].toUpperCase()}${agent.id.slice(1)} agent`}
-                {agent.globalDiffers ? ` · Effective: ${key(agent.model)} (project override)` : ""}
-                <select
-                  aria-label={`${agent.id} agent model`}
-                  value={draft.agents[agent.id] ?? ""}
-                  disabled={status === "saving"}
-                  onChange={(event) =>
-                    setDraft(
-                      (value) => value && { ...value, agents: { ...value.agents, [agent.id]: event.target.value } },
-                    )
-                  }
-                  className="rounded-md border border-content/20 bg-background-base px-2 py-1 text-content focus-visible:outline-2 focus-visible:outline-accent"
-                >
-                  {options.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ))}
-          </div>
-          <div className="flex gap-3">
+          <Row
+            label="Effective model"
+            description={
+              summary.globalDiffers ? "A project override takes precedence over the global default" : undefined
+            }
+          >
+            <span className="text-[12px] text-content/70">
+              {key(summary.model) || "No configured model"} ({summary.modelSource})
+            </span>
+          </Row>
+          <Row label="Default model">
+            {pick("Global default model", draft.model, (next) =>
+              setDraft((value) => value && { ...value, model: next }),
+            )}
+          </Row>
+          {(["fast", "standard", "strong"] as const).map((tier) => (
+            <Row
+              key={tier}
+              label={`${tier[0].toUpperCase()}${tier.slice(1)} model`}
+              description={note(summary.tiers.find((item) => item.tier === tier))}
+            >
+              {pick(`${tier} tier`, draft[tier], (next) => setDraft((value) => value && { ...value, [tier]: next }))}
+            </Row>
+          ))}
+          {summary.agents.map((agent) => (
+            <Row
+              key={agent.id}
+              label={`${agent.id[0].toUpperCase()}${agent.id.slice(1)} agent`}
+              description={note(agent)}
+            >
+              {pick(`${agent.id} agent model`, draft.agents[agent.id] ?? "", (next) =>
+                setDraft((value) => value && { ...value, agents: { ...value.agents, [agent.id]: next } }),
+              )}
+            </Row>
+          ))}
+          <Row
+            label="Global settings"
+            description="Secrets, MCP credentials and project overrides are managed in the server CLI."
+          >
             <SecondaryButton disabled={!changed || status === "saving"} onClick={() => void save()}>
-              Save global settings
+              Save
             </SecondaryButton>
             <SecondaryButton
               disabled={!changed || status === "saving"}
@@ -207,12 +206,9 @@ export function SupercodeServerSettings({
             >
               Cancel
             </SecondaryButton>
-          </div>
-          <p className="text-content/50">
-            Secrets, MCP credentials, project overrides, and unsupported settings are managed in the server CLI.
-          </p>
+          </Row>
         </>
       ) : null}
-    </section>
+    </Group>
   )
 }

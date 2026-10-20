@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core"
 import { openUrl } from "@tauri-apps/plugin-opener"
 import { ConnectionsSettings } from "../../connections/ui/ConnectionsSettings"
+import { Group, RevealedSetting, Row, settingDomId } from "./SettingsParts"
 import { ColorThemeSettings } from "./ColorThemeSettings"
 import { ExtensionsSettings } from "./ExtensionsSettings"
 import { SupercodeServerSettings } from "./SupercodeServerSettings"
@@ -27,7 +28,6 @@ import {
   X,
 } from "../../../shared/ui/icons"
 import {
-  createContext,
   useCallback,
   useContext,
   useEffect,
@@ -402,11 +402,6 @@ function serverSessionLinks(live: Session[] | undefined) {
   )
 }
 
-const settingDomId = (id: string) => `setting-${id}`
-
-/** The row or group Settings just jumped to, so it can flash where you landed. */
-const RevealedSetting = createContext<string | null>(null)
-
 type Props = {
   section: SettingsSectionId
   /** Card to scroll to; the General page is too long to land at the top. */
@@ -532,7 +527,10 @@ export function SettingsView({
         />
       ) : (
         <RevealedSetting.Provider value={revealed}>
-          <div ref={lockOverscroll} className="@container/settings min-h-0 flex-1 overflow-y-auto overscroll-none">
+          <div
+            ref={lockOverscroll}
+            className="@container/settings settings-scroll min-h-0 flex-1 overflow-y-auto overscroll-none"
+          >
             <div className="mx-auto w-full max-w-5xl px-5 py-6 pb-16 @min-[560px]/settings:px-8 @min-[560px]/settings:py-8">
               <PageHeader
                 title={settingsSectionLabel(section)}
@@ -3153,9 +3151,11 @@ function ProvidersPage({ cwd, recents }: { cwd?: string; recents?: RecentProject
 
       <SupercodeServerSettings directory={project ?? cwd} />
 
-      <WorktreeCreate directory={project ?? cwd} />
+      <div className="space-y-8 pt-8">
+        <WorktreeCreate directory={project ?? cwd} />
 
-      <WorktreeCleanup directory={project ?? cwd} />
+        <WorktreeCleanup directory={project ?? cwd} />
+      </div>
 
       <RepoTasks />
 
@@ -3928,102 +3928,6 @@ function PageHeader({ title, description, action }: { title: string; description
       </div>
       {action}
     </header>
-  )
-}
-
-/** A titled card of related settings, so a page reads as topics instead of one long list of switches. */
-function Group({
-  id,
-  title,
-  description,
-  action,
-  children,
-}: {
-  /** Matches a `SETTINGS_INDEX` id when the whole card is the search target. */
-  id?: string
-  title: ReactNode
-  description?: string
-  action?: ReactNode
-  children: ReactNode
-}) {
-  const revealed = useContext(RevealedSetting)
-  const flash = id != null && revealed === id
-
-  return (
-    <section id={id ? settingDomId(id) : undefined} data-setting-id={id} className="pt-8 first:pt-0">
-      <div className="flex items-end gap-4 pb-2.5">
-        <div className="min-w-0 flex-1">
-          <h2 className="text-[13px] font-semibold text-content">{title}</h2>
-          {description ? <p className="mt-1 text-[12px] leading-relaxed text-content/45">{description}</p> : null}
-        </div>
-        {action ? <div className="shrink-0 pb-0.5">{action}</div> : null}
-      </div>
-      <div
-        className={`overflow-hidden rounded-xl border bg-content/3 transition-colors ${
-          flash ? "border-accent/60" : "border-content/10"
-        }`}
-      >
-        {children}
-      </div>
-    </section>
-  )
-}
-
-function Row({
-  id,
-  label,
-  description,
-  modified = false,
-  onReset,
-  scope,
-  children,
-}: {
-  /** Matches a `SETTINGS_INDEX` id so search can scroll here. */
-  id?: string
-  label: ReactNode
-  description?: string
-  modified?: boolean
-  onReset?: () => void
-  scope?: "device" | "user" | "project"
-  children?: ReactNode
-}) {
-  const revealed = useContext(RevealedSetting)
-  const flash = id != null && revealed === id
-
-  return (
-    <div
-      id={id ? settingDomId(id) : undefined}
-      data-setting-id={id}
-      className={`settings-row flex items-start gap-6 border-b border-content/5 px-4 py-3.5 transition-colors last:border-b-0 ${
-        flash ? "bg-accent/10" : ""
-      }`}
-    >
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2 text-[13px] font-medium text-content">
-          {label}
-          {scope ? (
-            <span className="rounded border border-content/10 px-1 text-[10px] font-normal uppercase tracking-wide text-content/45">
-              {scope}
-            </span>
-          ) : null}
-        </div>
-        {description ? <p className="mt-1 text-[12px] leading-relaxed text-content/45">{description}</p> : null}
-      </div>
-      <div className="settings-row-control flex min-w-0 max-w-[60%] shrink-0 flex-wrap items-center justify-end gap-2">
-        {modified && onReset ? (
-          <button
-            type="button"
-            title="Reset to default"
-            aria-label={`Reset ${typeof label === "string" ? label : (id ?? "setting")}`}
-            onClick={onReset}
-            className="grid size-6 place-items-center rounded-md text-content/40 hover:bg-content/10 hover:text-content focus-visible:outline-2 focus-visible:outline-accent"
-          >
-            <RotateCcw className="size-3.5" strokeWidth={1.75} />
-          </button>
-        ) : null}
-        {children}
-      </div>
-    </div>
   )
 }
 
