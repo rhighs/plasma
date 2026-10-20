@@ -556,6 +556,7 @@ describe("settings navigation", () => {
       "chat",
       "providers",
       "mcp",
+      "csp",
       "skills",
       "extensions",
       "agents",

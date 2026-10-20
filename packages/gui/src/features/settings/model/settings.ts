@@ -19,6 +19,7 @@ export type SettingsSectionId =
   | "chat"
   | "providers"
   | "mcp"
+  | "csp"
   | "skills"
   | "extensions"
   | "agents"
@@ -95,6 +96,13 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     label: "MCP",
     description: "Find MCP servers across providers and manage their connections.",
     keywords: "tools servers connections oauth authenticate login provider",
+  },
+  {
+    id: "csp",
+    group: "agents",
+    label: "Context providers",
+    description: "Context Server Protocol providers that add project context to each model request.",
+    keywords: "csp context server protocol provider notes docs receipts budget tokens",
   },
   {
     id: "skills",
@@ -188,6 +196,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     section: "mcp",
     label: "MCP servers",
     keywords: "provider tools connections oauth authenticate login add remove",
+  },
+  {
+    id: "csp-providers",
+    section: "csp",
+    label: "Context providers",
+    keywords: "csp context server protocol provider add remove enable required budget timeout",
   },
   {
     id: "assistants-enabled",

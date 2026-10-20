@@ -2,7 +2,7 @@ export * as ConfigSettings from "./settings.js"
 
 import { Schema } from "effect"
 import { Model } from "../model.js"
-import { optional } from "../schema.js"
+import { PositiveInt, optional } from "../schema.js"
 import { ConfigModel } from "./model.js"
 
 export interface Summary extends Schema.Schema.Type<typeof Summary> {}
@@ -42,4 +42,19 @@ export const Patch = Schema.Struct({
     strong: Schema.NullOr(Model.Ref).pipe(optional),
   }).pipe(optional),
   agents: Schema.Record(Schema.String, Schema.Struct({ model: Schema.NullOr(Model.Ref) })).pipe(optional),
+  csp: Schema.Struct({
+    providers: Schema.Record(
+      Schema.String,
+      Schema.NullOr(
+        Schema.Struct({
+          command: Schema.Array(Schema.String).pipe(optional),
+          enabled: Schema.Boolean.pipe(optional),
+          required: Schema.Boolean.pipe(optional),
+          max_tokens: PositiveInt.pipe(optional),
+          max_items: PositiveInt.pipe(optional),
+          timeout_ms: PositiveInt.pipe(optional),
+        }),
+      ),
+    ),
+  }).pipe(optional),
 }).annotate({ identifier: "ConfigSettings.Patch" })

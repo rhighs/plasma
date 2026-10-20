@@ -1046,6 +1046,29 @@ export interface McpApi<E = never> {
   readonly resource: { readonly catalog: McpResourceCatalogOperation<E> }
 }
 
+export type CspListInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
+export type CspListOutput = {
+  readonly location: Location.PublicRef
+  readonly data: ReadonlyArray<{
+    readonly id: string
+    readonly enabled: boolean
+    readonly required: boolean
+    readonly command: ReadonlyArray<string>
+    readonly env_keys: ReadonlyArray<string>
+    readonly max_tokens: number
+    readonly max_items: number
+    readonly timeout_ms: number
+    readonly state: "idle" | "connected" | "failed"
+    readonly items?: number | undefined
+    readonly error?: string | undefined
+  }>
+}
+export type CspListOperation<E = never> = (input?: CspListInput) => Effect.Effect<CspListOutput, E>
+
+export interface CspApi<E = never> {
+  readonly list: CspListOperation<E>
+}
+
 export type CredentialUpdateInput = { readonly credentialID: Credential.ID; readonly label: string }
 export type CredentialUpdateOutput = void
 export type CredentialUpdateOperation<E = never> = (
@@ -1958,6 +1981,20 @@ export type ConfigUpdateSafeSettingsInput = {
       }
     | undefined
   readonly agents?: { readonly [x: string]: { readonly model: Model.Ref | null } } | undefined
+  readonly csp?:
+    | {
+        readonly providers: {
+          readonly [x: string]: {
+            readonly command?: ReadonlyArray<string> | undefined
+            readonly enabled?: boolean | undefined
+            readonly required?: boolean | undefined
+            readonly max_tokens?: number | undefined
+            readonly max_items?: number | undefined
+            readonly timeout_ms?: number | undefined
+          } | null
+        }
+      }
+    | undefined
 }
 export type ConfigUpdateSafeSettingsOutput = void
 export type ConfigUpdateSafeSettingsOperation<E = never> = (
@@ -2968,6 +3005,7 @@ export interface AppApi<E = never> {
   readonly provider: ProviderApi<E>
   readonly integration: IntegrationApi<E>
   readonly mcp: McpApi<E>
+  readonly csp: CspApi<E>
   readonly credential: CredentialApi<E>
   readonly project: ProjectApi<E>
   readonly form: FormApi<E>

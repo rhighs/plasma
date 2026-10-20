@@ -1,6 +1,8 @@
 import { Config } from "@supercode/core/config"
+import { Csp } from "@supercode/core/csp/index"
 import { Document } from "@supercode/schema/config"
 import { Model } from "@supercode/core/model"
+import { ConfigCSP } from "@supercode/schema/config/csp"
 import { ConfigModel } from "@supercode/schema/config/model"
 import { ConfigSettings } from "@supercode/schema/config/settings"
 import { ShellSelect } from "@supercode/core/shell/select"
@@ -121,8 +123,27 @@ export const ConfigHandler = HttpApiBuilder.group(Api, "server.config", (handler
           })
         if (Object.keys(ctx.payload.agents ?? {}).some((id) => !/^[a-zA-Z][a-zA-Z0-9_.-]*$/.test(id)))
           return yield* new InvalidRequestError({ message: "Invalid agent ID", field: "agents" })
+        const csp = ctx.payload.csp?.providers ?? {}
+        if (Object.keys(csp).some((id) => !/^[a-zA-Z][a-zA-Z0-9_.-]*$/.test(id)))
+          return yield* new InvalidRequestError({ message: "Invalid context provider ID", field: "csp" })
+        const known = Csp.providers(yield* config.entries())
+        if (Object.entries(csp).some(([id, change]) => change && !known.has(id) && !change.command?.length))
+          return yield* new InvalidRequestError({ message: "A new context provider needs a command", field: "csp" })
         if (!config.update) return yield* Effect.die(new Error("Config updates are unavailable"))
         const patch = {
+          ...(ctx.payload.csp
+            ? {
+                csp: {
+                  providers: Object.fromEntries(
+                    Object.entries(csp).flatMap(([id, change]): [string, ConfigCSP.Provider | null][] => {
+                      if (!change) return [[id, null]]
+                      const command = change.command ?? known.get(id)?.command
+                      return command ? [[id, { ...known.get(id), ...change, command }]] : []
+                    }),
+                  ),
+                },
+              }
+            : {}),
           ...(ctx.payload.model !== undefined ? { model: ctx.payload.model ? encode(ctx.payload.model) : null } : {}),
           ...(ctx.payload.model_tiers
             ? {

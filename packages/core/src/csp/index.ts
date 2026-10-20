@@ -36,7 +36,13 @@ export interface Status {
   readonly id: string
   readonly enabled: boolean
   readonly required: boolean
+  readonly command: ReadonlyArray<string>
+  readonly env_keys: ReadonlyArray<string>
+  readonly max_tokens: number
+  readonly max_items: number
+  readonly timeout_ms: number
   readonly state: "idle" | "connected" | "failed"
+  readonly items?: number
   readonly error?: string
 }
 
@@ -98,6 +104,7 @@ export const layer = (options?: { readonly clientInfo?: { readonly name: string;
       const location = yield* Location.Service
       const connections = new Map<string, Connection>()
       const failures = new Map<string, string>()
+      const counts = new Map<string, number>()
       const scope = createHash("sha1").update(location.directory).digest("hex").slice(0, 16)
       const info = options?.clientInfo ?? { name: "supercode", version: "unknown" }
 
@@ -200,11 +207,18 @@ export const layer = (options?: { readonly clientInfo?: { readonly name: string;
           const entries = providers(yield* config.entries())
           return Array.from(entries, ([id, provider]) => {
             const error = failures.get(id)
+            const items = counts.get(id)
             return {
               id,
               enabled: provider.enabled !== false,
               required: provider.required === true,
+              command: provider.command,
+              env_keys: Object.keys(provider.env ?? {}),
+              max_tokens: provider.max_tokens ?? MAX_TOKENS,
+              max_items: provider.max_items ?? MAX_ITEMS,
+              timeout_ms: provider.timeout_ms ?? TIMEOUT_MS,
               state: error ? ("failed" as const) : connections.has(id) ? ("connected" as const) : ("idle" as const),
+              ...(items === undefined ? {} : { items }),
               ...(error ? { error } : {}),
             }
           })
@@ -244,6 +258,7 @@ export const layer = (options?: { readonly clientInfo?: { readonly name: string;
               return
             }
             const { kept, ...receipt } = result.success
+            counts.set(id, kept.length)
             receipts.push(receipt)
             if (kept.length > 0) parts.push(render(id, kept))
           })

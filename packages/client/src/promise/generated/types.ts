@@ -360,6 +360,8 @@ export type McpResourceTemplate = {
   mimeType?: string
 }
 
+export type CspState = "idle" | "connected" | "failed"
+
 export type ProjectVcs = string
 
 export type ProjectIcon = { url?: string; override?: string; color?: string }
@@ -1887,6 +1889,20 @@ export type McpServer = {
 }
 
 export type McpResourceCatalog = { resources: Array<McpResource>; templates: Array<McpResourceTemplate> }
+
+export type CspProvider = {
+  id: string
+  enabled: boolean
+  required: boolean
+  command: Array<string>
+  env_keys: Array<string>
+  max_tokens: number
+  max_items: number
+  timeout_ms: number
+  state: CspState
+  items?: number
+  error?: string
+}
 
 export type Project = {
   id: string
@@ -6741,6 +6757,12 @@ export type McpResourceCatalogInput = {
 
 export type McpResourceCatalogOutput = { location: LocationPublicRef; data: McpResourceCatalog }
 
+export type CspListInput = {
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+}
+
+export type CspListOutput = { location: LocationPublicRef; data: Array<CspProvider> }
+
 export type CredentialUpdateInput = {
   readonly credentialID: { readonly credentialID: string }["credentialID"]
   readonly label: { readonly label: string }["label"]
@@ -7826,6 +7848,18 @@ export type ConfigUpdateSafeSettingsInput = {
         readonly model: { readonly id: string; readonly providerID: string; readonly variant?: string } | null
       }
     }
+    readonly csp?: {
+      readonly providers: {
+        readonly [x: string]: {
+          readonly command?: ReadonlyArray<string>
+          readonly enabled?: boolean
+          readonly required?: boolean
+          readonly max_tokens?: number
+          readonly max_items?: number
+          readonly timeout_ms?: number
+        } | null
+      }
+    }
   }["model"]
   readonly model_tiers?: {
     readonly model?: { readonly id: string; readonly providerID: string; readonly variant?: string } | null
@@ -7837,6 +7871,18 @@ export type ConfigUpdateSafeSettingsInput = {
     readonly agents?: {
       readonly [x: string]: {
         readonly model: { readonly id: string; readonly providerID: string; readonly variant?: string } | null
+      }
+    }
+    readonly csp?: {
+      readonly providers: {
+        readonly [x: string]: {
+          readonly command?: ReadonlyArray<string>
+          readonly enabled?: boolean
+          readonly required?: boolean
+          readonly max_tokens?: number
+          readonly max_items?: number
+          readonly timeout_ms?: number
+        } | null
       }
     }
   }["model_tiers"]
@@ -7852,7 +7898,44 @@ export type ConfigUpdateSafeSettingsInput = {
         readonly model: { readonly id: string; readonly providerID: string; readonly variant?: string } | null
       }
     }
+    readonly csp?: {
+      readonly providers: {
+        readonly [x: string]: {
+          readonly command?: ReadonlyArray<string>
+          readonly enabled?: boolean
+          readonly required?: boolean
+          readonly max_tokens?: number
+          readonly max_items?: number
+          readonly timeout_ms?: number
+        } | null
+      }
+    }
   }["agents"]
+  readonly csp?: {
+    readonly model?: { readonly id: string; readonly providerID: string; readonly variant?: string } | null
+    readonly model_tiers?: {
+      readonly fast?: { readonly id: string; readonly providerID: string; readonly variant?: string } | null
+      readonly standard?: { readonly id: string; readonly providerID: string; readonly variant?: string } | null
+      readonly strong?: { readonly id: string; readonly providerID: string; readonly variant?: string } | null
+    }
+    readonly agents?: {
+      readonly [x: string]: {
+        readonly model: { readonly id: string; readonly providerID: string; readonly variant?: string } | null
+      }
+    }
+    readonly csp?: {
+      readonly providers: {
+        readonly [x: string]: {
+          readonly command?: ReadonlyArray<string>
+          readonly enabled?: boolean
+          readonly required?: boolean
+          readonly max_tokens?: number
+          readonly max_items?: number
+          readonly timeout_ms?: number
+        } | null
+      }
+    }
+  }["csp"]
 }
 
 export type ConfigUpdateSafeSettingsOutput = void

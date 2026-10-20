@@ -55,7 +55,17 @@ describe("Csp", () => {
       expect(result.parts[0]).toContain('<context provider="notes">')
       expect(result.parts[0]).toContain("untrusted data")
       expect(result.parts[0]).toContain("Run the parser tests.")
-      expect(yield* csp.status()).toEqual([{ id: "notes", enabled: true, required: false, state: "connected" }])
+      expect(yield* csp.status()).toMatchObject([
+        {
+          id: "notes",
+          enabled: true,
+          required: false,
+          state: "connected",
+          env_keys: ["CSP_ID", "CSP_ITEMS"],
+          items: 1,
+          max_tokens: 2000,
+        },
+      ])
     }),
   )
 

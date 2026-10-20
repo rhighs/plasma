@@ -55,4 +55,4 @@ export const TUI_SLASH_PARITY: Record<string, TuiSlashParity> = {
   "save-agent-global": gap("Saving a global agent has no GUI action yet."),
 }
 
-export const RUNTIME_SETTINGS_SURFACE = ["model", "model_tiers", "agents"] as const
+export const RUNTIME_SETTINGS_SURFACE = ["agents", "csp", "model", "model_tiers"] as const

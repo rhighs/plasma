@@ -36,6 +36,7 @@ import type {
   WikiIndex,
   ThemeList,
   ExtensionEntry,
+  CspProvider,
 } from "@supercode/client"
 import type { PtySocket } from "../../../../features/terminal/model/ptyStream"
 import { SessionGoal } from "@supercode/schema/session-goal"
@@ -204,6 +205,7 @@ export type SupercodeTransport = {
   uninstallExtension(id: string): Promise<void>
   settings(directory?: string): Promise<ConfigSettingsSummary>
   updateSettings(patch: ConfigUpdateSafeSettingsInput): Promise<void>
+  csp(directory?: string): Promise<CspProvider[]>
   projects(): Promise<{ id: string; canonical: string; sandboxes: string[]; name?: string; setup?: string }[]>
   worktrees(projectID: string): Promise<string[]>
   changes(directory: string): Promise<string[]>
@@ -504,6 +506,11 @@ export function createSupercodeTransport(options?: {
       const ensured = await ensureClient()
       if (!ensured) throw new Error("No Supercode server is connected")
       return ensured.config.safeSettings(supercodeLocation(directory))
+    },
+    async csp(directory) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      return (await ensured.csp.list(supercodeLocation(directory))).data
     },
     async skills(directory) {
       const ensured = await ensureClient()

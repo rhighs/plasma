@@ -177,6 +177,8 @@ import type {
   McpDisconnectOutput,
   McpResourceCatalogInput,
   McpResourceCatalogOutput,
+  CspListInput,
+  CspListOutput,
   CredentialUpdateInput,
   CredentialUpdateOutput,
   CredentialActivateInput,
@@ -1273,6 +1275,13 @@ const adaptGroupMcp = (raw: RawClient["server.mcp"]) => ({
   resource: { catalog: EndpointMcpResourceCatalog(raw) },
 })
 
+const EndpointCspList = (raw: RawClient["server.csp"]) => (input?: CspListInput) =>
+  preserveEffect<CspListOutput>()(
+    raw["csp.list"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const adaptGroupCsp = (raw: RawClient["server.csp"]) => ({ list: EndpointCspList(raw) })
+
 const EndpointCredentialUpdate = (raw: RawClient["server.credential"]) => (input: CredentialUpdateInput) =>
   preserveEffect<CredentialUpdateOutput>()(
     raw["credential.update"]({
@@ -1971,7 +1980,12 @@ const EndpointConfigSafeSettings = (raw: RawClient["server.config"]) => (input?:
 const EndpointConfigUpdateSafeSettings = (raw: RawClient["server.config"]) => (input?: ConfigUpdateSafeSettingsInput) =>
   preserveEffect<ConfigUpdateSafeSettingsOutput>()(
     raw["config.updateSafeSettings"]({
-      payload: { model: input?.["model"], model_tiers: input?.["model_tiers"], agents: input?.["agents"] },
+      payload: {
+        model: input?.["model"],
+        model_tiers: input?.["model_tiers"],
+        agents: input?.["agents"],
+        csp: input?.["csp"],
+      },
     }).pipe(Effect.mapError(mapClientError)),
   )
 
@@ -2299,6 +2313,7 @@ const adaptClient = (raw: RawClient) => ({
   provider: adaptGroupProvider(raw["server.provider"]),
   integration: adaptGroupIntegration(raw["server.integration"]),
   mcp: adaptGroupMcp(raw["server.mcp"]),
+  csp: adaptGroupCsp(raw["server.csp"]),
   credential: adaptGroupCredential(raw["server.credential"]),
   project: adaptGroupProject(raw["server.project"]),
   form: adaptGroupForm(raw["server.form"]),

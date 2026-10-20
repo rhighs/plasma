@@ -82,7 +82,9 @@ describe("runtime settings drift", () => {
   })
 
   it("keeps the settings page wired to each surfaced key", () => {
-    const page = readFileSync(resolve(src, "features/settings/ui/SupercodeServerSettings.tsx"), "utf8")
+    const page = ["SupercodeServerSettings", "CspSettings"]
+      .map((name) => readFileSync(resolve(src, `features/settings/ui/${name}.tsx`), "utf8"))
+      .join("\n")
     RUNTIME_SETTINGS_SURFACE.forEach((key) => expect(page, key).toContain(key))
   })
 })

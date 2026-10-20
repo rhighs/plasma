@@ -170,6 +170,8 @@ import type {
   McpDisconnectOutput,
   McpResourceCatalogInput,
   McpResourceCatalogOutput,
+  CspListInput,
+  CspListOutput,
   CredentialUpdateInput,
   CredentialUpdateOutput,
   CredentialActivateInput,
@@ -1700,6 +1702,20 @@ export function make(options: ClientOptions) {
           ),
       },
     },
+    csp: {
+      list: (input?: CspListInput, requestOptions?: RequestOptions) =>
+        request<CspListOutput>(
+          {
+            method: "GET",
+            path: `/api/csp`,
+            query: { location: input?.["location"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401],
+            empty: false,
+          },
+          requestOptions,
+        ),
+    },
     credential: {
       update: (input: CredentialUpdateInput, requestOptions?: RequestOptions) =>
         request<CredentialUpdateOutput>(
@@ -2727,7 +2743,12 @@ export function make(options: ClientOptions) {
           {
             method: "PATCH",
             path: `/api/config/settings`,
-            body: { model: input?.["model"], model_tiers: input?.["model_tiers"], agents: input?.["agents"] },
+            body: {
+              model: input?.["model"],
+              model_tiers: input?.["model_tiers"],
+              agents: input?.["agents"],
+              csp: input?.["csp"],
+            },
             successStatus: 204,
             declaredStatuses: [400, 401, 409, 503],
             empty: true,

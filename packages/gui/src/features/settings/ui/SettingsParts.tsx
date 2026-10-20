@@ -1,4 +1,5 @@
 import { RotateCcw } from "../../../shared/ui/icons"
+import { playCue } from "../model/sounds"
 import { createContext, useContext, type ReactNode } from "react"
 
 export const settingDomId = (id: string) => `setting-${id}`
@@ -98,5 +99,38 @@ export function Row({
         {children}
       </div>
     </div>
+  )
+}
+
+export function Toggle({
+  label,
+  on,
+  onChange,
+  disabled = false,
+}: {
+  label: string
+  on: boolean
+  onChange: (on: boolean) => void
+  disabled?: boolean
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-label={label}
+      aria-checked={on}
+      disabled={disabled}
+      onClick={() => {
+        onChange(!on)
+        playCue("switch")
+      }}
+      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-40 ${
+        on ? "bg-accent" : "bg-selection-strong"
+      }`}
+    >
+      <span
+        className={`absolute top-0.5 size-4 rounded-full bg-white transition-[left] motion-reduce:transition-none ${on ? "left-4.5" : "left-0.5"}`}
+      />
+    </button>
   )
 }

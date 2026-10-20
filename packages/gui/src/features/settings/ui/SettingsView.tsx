@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core"
 import { openUrl } from "@tauri-apps/plugin-opener"
 import { ConnectionsSettings } from "../../connections/ui/ConnectionsSettings"
-import { Group, RevealedSetting, Row, settingDomId } from "./SettingsParts"
+import { Group, RevealedSetting, Row, Toggle, settingDomId } from "./SettingsParts"
+import { CspSettings } from "./CspSettings"
 import { ColorThemeSettings } from "./ColorThemeSettings"
 import { ExtensionsSettings } from "./ExtensionsSettings"
 import { SupercodeServerSettings } from "./SupercodeServerSettings"
@@ -356,7 +357,7 @@ import {
   type SettingsSearchResult,
   type SettingsSectionId,
 } from "../model/settings"
-import { loadSoundsEnabled, playCue, saveSoundsEnabled } from "../model/sounds"
+import { loadSoundsEnabled, saveSoundsEnabled } from "../model/sounds"
 import { setQuickComposerShortcut } from "../../quick-composer/model/quickComposer"
 import {
   isGlobalShortcut,
@@ -549,6 +550,7 @@ export function SettingsView({
               ) : null}
               {section === "agents" ? <AgentsPage cwd={cwd} /> : null}
               {section === "mcp" ? <McpSettings cwd={cwd} recents={recents} /> : null}
+              {section === "csp" ? <CspSettings directory={cwd} /> : null}
               {section === "providers" ? <ProvidersPage cwd={cwd} recents={recents} /> : null}
               {section === "worktrees" ? (
                 <WorktreesPage
@@ -4082,39 +4084,6 @@ function NotificationsBlocked() {
         </button>
       ) : null}
     </span>
-  )
-}
-
-function Toggle({
-  label,
-  on,
-  onChange,
-  disabled = false,
-}: {
-  label: string
-  on: boolean
-  onChange: (on: boolean) => void
-  disabled?: boolean
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-label={label}
-      aria-checked={on}
-      disabled={disabled}
-      onClick={() => {
-        onChange(!on)
-        playCue("switch")
-      }}
-      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-40 ${
-        on ? "bg-accent" : "bg-selection-strong"
-      }`}
-    >
-      <span
-        className={`absolute top-0.5 size-4 rounded-full bg-white transition-[left] motion-reduce:transition-none ${on ? "left-4.5" : "left-0.5"}`}
-      />
-    </button>
   )
 }
 

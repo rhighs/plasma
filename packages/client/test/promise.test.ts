@@ -19,6 +19,7 @@ test("exposes every standard HTTP API group", () => {
     "provider",
     "integration",
     "mcp",
+    "csp",
     "credential",
     "project",
     "form",
