@@ -202,7 +202,8 @@ fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> L
     };
     let running = live(agent.status);
     let (mark, role) = match agent.status {
-        TaskStatus::Running | TaskStatus::Waiting => (spinner(now, theme), TextRole::Running),
+        TaskStatus::Running => (spinner(now, theme), TextRole::Running),
+        TaskStatus::Waiting => (theme.bullet(), TextRole::Waiting),
         TaskStatus::Completed => (theme.check(), TextRole::Done),
         TaskStatus::Failed | TaskStatus::TimedOut => (theme.cross(), TextRole::Failed),
         TaskStatus::Cancelled => (theme.cross(), TextRole::Faint),
@@ -232,7 +233,12 @@ fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> L
         Span::styled(separator.clone(), theme.style(TextRole::Faint)),
         Span::styled(sanitise(&agent.title), theme.style(TextRole::Dim)),
     ];
-    if let Some(activity) = &agent.activity {
+    if agent.status == TaskStatus::Waiting {
+        spans.push(Span::styled(
+            format!("{separator}needs you · enter"),
+            theme.style(TextRole::Waiting),
+        ));
+    } else if let Some(activity) = &agent.activity {
         spans.push(Span::styled(
             format!("{separator}{}", sanitise(activity)),
             theme.style(TextRole::Faint),

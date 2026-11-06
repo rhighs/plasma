@@ -69,7 +69,17 @@ class Mock(http.server.BaseHTTPRequestHandler):
             self.wfile.flush()
             time.sleep(30)
             return
-        if "file" in user and not tool_done:
+        if "spawn" in user and not tool_done:
+            chunks = tool_chunks(
+                "agent",
+                {
+                    "subagent_type": "general-purpose",
+                    "description": "helper job",
+                    "prompt": "say hi",
+                    "run_in_background": True,
+                },
+            )
+        elif "file" in user and not tool_done:
             content = "always" if "always" in user else "again" if "again" in user else "ok"
             chunks = tool_chunks("write", {"path": "smoke.txt", "content": content})
         elif tool_done:
@@ -200,6 +210,9 @@ def main():
     p.send("!")
     p.submit("printf 'shell-%s' ok")
     check("a ! command shows its output", p.wait_for("shell-ok"))
+
+    p.submit("spawn helper")
+    check("a background agent reports back", p.wait_for('Agent "helper job" completed', 30))
 
     p.submit("hang now")
     check("a hanging stream shows its partial text", p.wait_for("partial answer"))

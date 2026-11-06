@@ -163,13 +163,16 @@ pub fn children(state: &AppState) -> Vec<ChildRow> {
     rows
 }
 
-/// The child session enter should open: the newest subagent block, then the
-/// newest child session.
+/// The child session enter should open: a subagent waiting on a permission
+/// or question, then the newest subagent block, then the newest child session.
 pub fn newest_child(state: &AppState) -> Option<String> {
-    subagents(state)
-        .into_iter()
+    let blocks = subagents(state);
+    blocks
+        .iter()
         .rev()
-        .find_map(|block| block.session_id)
+        .find(|block| block.status == TaskStatus::Waiting)
+        .or_else(|| blocks.iter().rev().find(|block| block.session_id.is_some()))
+        .and_then(|block| block.session_id.clone())
         .or_else(|| {
             children(state)
                 .first()
@@ -229,7 +232,7 @@ pub fn revealed_reasoning(state: &AppState) -> Vec<BlockId> {
 }
 
 /// The tools that start or continue a subagent.
-const SPAWNING_TOOLS: &[&str] = &["subagent", "session_resume"];
+const SPAWNING_TOOLS: &[&str] = &["agent", "subagent", "session_resume"];
 
 /// One unit of the transcript in reading order.
 #[derive(Debug, Clone, Copy)]
@@ -1150,7 +1153,7 @@ fn call_body(call: &ToolCall, width: u16, theme: Theme) -> Vec<Line<'static>> {
 fn shows_output(name: &str) -> bool {
     !matches!(
         name,
-        "read" | "write" | "edit" | "patch" | "subagent" | "task" | "question" | "skill"
+        "read" | "write" | "edit" | "patch" | "agent" | "subagent" | "task" | "question" | "skill"
     )
 }
 
@@ -1444,7 +1447,7 @@ pub fn tool_verb(name: &str) -> &'static str {
         "bash" | "shell" => "Running",
         "webfetch" | "fetch" => "Fetching",
         "websearch" => "Searching the web",
-        "subagent" | "task" => "Starting",
+        "agent" | "subagent" | "task" => "Starting",
         "question" => "Asking",
         "list" => "Listing",
         _ => "Calling",
@@ -1457,7 +1460,7 @@ fn tool_label(name: &str) -> String {
         "bash" | "shell" => "Shell".to_string(),
         "webfetch" | "fetch" => "Fetch".to_string(),
         "websearch" => "Web search".to_string(),
-        "subagent" | "task" => "Agent".to_string(),
+        "agent" | "subagent" | "task" => "Agent".to_string(),
         "question" => "Asked".to_string(),
         other => {
             let mut chars = other.chars();
@@ -1475,7 +1478,7 @@ fn tool_kind(name: &str) -> &str {
         "grep" | "glob" | "search" | "websearch" => "search",
         "bash" | "shell" => "command",
         "webfetch" | "fetch" => "fetch",
-        "subagent" | "task" => "agent",
+        "agent" | "subagent" | "task" => "agent",
         "list" => "list",
         other => other,
     }

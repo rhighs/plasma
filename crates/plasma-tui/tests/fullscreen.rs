@@ -440,3 +440,38 @@ fn a_long_tree_shows_the_newest_running_agent_and_scrolls_to_the_focus() {
     assert_eq!(plasma_tui::agents::window(&panel, Some(1)), 1..6);
     assert_eq!(plasma_tui::agents::window(&panel, Some(5)), 3..8);
 }
+
+#[test]
+fn a_waiting_agent_shows_it_needs_the_operator() {
+    let mut state = fixture::ready();
+    update(
+        &mut state,
+        Msg::TasksLoaded {
+            session_id: "ses_1".to_string(),
+            tasks: vec![fixture::task(
+                "task_1",
+                "ses_1",
+                "ses_child",
+                "ask first",
+                TaskStatus::Waiting,
+                1_000.0,
+                1_000.0,
+            )],
+        },
+    );
+    let panel = plasma_tui::agents::panel(&state);
+    let lines: Vec<String> = plasma_tui::agents::panel_lines(&panel, None, 1_005.0, 120, theme())
+        .iter()
+        .map(text)
+        .collect();
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("ask first") && line.contains("needs you")),
+        "{lines:#?}"
+    );
+    assert_eq!(
+        plasma_tui::transcript::newest_child(&state).as_deref(),
+        Some("ses_child")
+    );
+}

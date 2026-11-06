@@ -1211,7 +1211,10 @@ fn message_blocks(message: &TranscriptMessage, reasoning_visible: bool) -> Vec<B
     match &message.kind {
         MessageKind::User { text } => blocks.push(Block {
             id: BlockId::new(message.id.clone(), 0),
-            kind: BlockKind::User { text: text.clone() },
+            kind: task_notification(text).map_or_else(
+                || BlockKind::User { text: text.clone() },
+                |text| BlockKind::System { text },
+            ),
             complete: !message.local,
             version: message.revision,
         }),
@@ -1384,12 +1387,23 @@ fn code_calls(code: &str) -> String {
     calls.join(", ")
 }
 
+/// A background agent's completion arrives as a `<task-notification>` user
+/// prompt; it shows as its one-line summary, not as something the user typed.
+pub fn task_notification(text: &str) -> Option<String> {
+    let body = text.trim().strip_prefix("<task-notification>")?;
+    let summary = body
+        .split_once("<summary>")
+        .and_then(|(_, rest)| rest.split_once("</summary>"))
+        .map_or("Background agent finished", |(summary, _)| summary.trim());
+    Some(summary.to_string())
+}
+
 fn detail_key(name: &str) -> &'static str {
     match name {
         "patch" => "patchText",
         "bash" | "shell" => "command",
         "grep" | "glob" | "search" => "pattern",
-        "subagent" | "task" => "description",
+        "agent" | "subagent" | "task" => "description",
         "webfetch" | "fetch" => "url",
         "websearch" => "query",
         "skill" => "id",
