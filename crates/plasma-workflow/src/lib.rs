@@ -20,7 +20,7 @@ use tokio_util::sync::CancellationToken;
 pub use project::{
     Detail, Projection, Run, RunTime, Source, Status, Step, StepKind, StepState, StepTime, fold,
 };
-pub use run::{Control, End, Start, recover, run};
+pub use run::{Control, End, Start, recover, run, started};
 pub use schema::validate;
 
 /// Reason a restart leaves on a run that was in flight.
@@ -115,6 +115,8 @@ pub struct Meta {
 pub struct Script {
     pub meta: Meta,
     pub body: String,
+    /// The whole file as parsed, `meta` included.
+    pub source: String,
 }
 
 /// A launchable workflow.
@@ -159,7 +161,11 @@ pub fn parse(src: &str) -> Result<Script, String> {
         .trim_start_matches(|c: char| c.is_whitespace() || c == ';')
         .to_owned();
     js::check(&body)?;
-    Ok(Script { meta, body })
+    Ok(Script {
+        meta,
+        body,
+        source: text,
+    })
 }
 
 /// The built-in workflows.
@@ -210,6 +216,15 @@ pub fn discover(project: &Path, global: Option<&Path>) -> (Vec<Def>, Vec<String>
         }
     }
     (defs, errs)
+}
+
+/// The SHA-256 of a script, hex-encoded, as the launcher's approval digest.
+pub fn digest(src: &str) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(src.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 fn trivia(s: &str, mut i: usize) -> usize {

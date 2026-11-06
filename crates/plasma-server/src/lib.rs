@@ -3,6 +3,7 @@
 //! answers are the ones the client was built against.
 
 mod events;
+mod flows;
 mod view;
 
 use std::convert::Infallible;
@@ -293,9 +294,7 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
             app.task(&t)
         }
         "task.restart" => app.task(&app.k.restart_task(sid()).await?),
-        "workflow.list" | "workflow.recent" | "workflow.definition.list" => {
-            Ok(json!({ "data": [] }))
-        }
+        o if o.starts_with("workflow.") => flows::handle(app, o, p, q, body).await,
         "session.list" => {
             let r = app.read();
             let mut all = r.sessions()?.val;
@@ -568,6 +567,13 @@ async fn events(app: Arc<App>, after: Option<i64>) -> Response<Body> {
                     return;
                 }
             }
+            if let Signal::Durable(e) = &sig {
+                for b in workflow_frames(&reader, e) {
+                    if tx.send(b).await.is_err() {
+                        return;
+                    }
+                }
+            }
         }
     });
     let stream = futures_util::stream::unfold(out, |mut rx| async move {
@@ -617,8 +623,30 @@ async fn backlog(
                     return false;
                 }
             }
+            for b in workflow_frames(r, e) {
+                if tx.send(b).await.is_err() {
+                    return false;
+                }
+            }
         }
     }
+}
+
+/// A workflow event is folded with its run's history, so a client gets whole
+/// run and step snapshots.
+fn workflow_frames(r: &Reader, e: &plasma_store::Event) -> Vec<Bytes> {
+    if !e.kind.starts_with("workflow.") {
+        return Vec::new();
+    }
+    let history = r.aggregate(&e.aggregate_id).unwrap_or_default();
+    flows::updates(e, &history)
+        .into_iter()
+        .enumerate()
+        .map(|(i, (t, data))| {
+            let v = events::envelope(&format!("{}:w{i}", e.id), t, e.created, data, Some(e));
+            line(Some(e.stream_seq), &v)
+        })
+        .collect()
 }
 
 fn line(seq: Option<i64>, v: &Value) -> Bytes {

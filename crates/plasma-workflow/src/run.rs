@@ -50,6 +50,50 @@ pub enum End {
     Cancelled,
 }
 
+/// The `workflow.started` event for `start`; it carries the script so a later process can resume the run.
+pub fn started(start: &Start) -> NewEvent {
+    let m = &start.def.script.meta;
+    ev(
+        &start.run_id,
+        kind::STARTED,
+        json!({
+            "session_id": start.session_id,
+            "workflow": m.name,
+            "source": start.def.source,
+            "path": start.def.path.as_ref().map(|p| p.display().to_string()),
+            "description": m.description,
+            "input": start.input,
+            "args": start.args,
+            "phases": m.phases,
+            "script": start.def.script.source,
+        }),
+    )
+}
+
+impl Start {
+    /// Rebuilds a run's start from its `workflow.started` event, for resume and retry.
+    pub fn from_history(history: &[Event], parallel: usize) -> Result<Self, String> {
+        let e = history
+            .iter()
+            .find(|e| e.kind == kind::STARTED)
+            .ok_or("the run has no start event")?;
+        let s = |k: &str| e.data.get(k).and_then(Value::as_str).map(str::to_owned);
+        Ok(Self {
+            run_id: e.aggregate_id.clone(),
+            session_id: s("session_id").unwrap_or_default(),
+            def: Def {
+                source: serde_json::from_value(e.data.get("source").cloned().unwrap_or_default())
+                    .map_err(|err| err.to_string())?,
+                path: s("path").map(Into::into),
+                script: crate::parse(&s("script").ok_or("the run has no stored script")?)?,
+            },
+            args: e.data.get("args").cloned().unwrap_or_default(),
+            input: s("input"),
+            parallel,
+        })
+    }
+}
+
 /// The event that pauses a run a previous process left in flight; `None` when the run is not live.
 pub fn recover(history: &[Event]) -> Option<NewEvent> {
     let d = fold(history)?;
@@ -93,26 +137,14 @@ pub async fn run(runner: &dyn Runner, start: Start, history: &[Event], ctl: Cont
         d.journal
             .insert(key, e.data.get("value").cloned().unwrap_or(Value::Null));
     }
-    let first = if history.iter().any(|e| e.kind == kind::STARTED) {
-        ev(&d.id, kind::RESUMED, json!({}))
-    } else {
-        let m = &start.def.script.meta;
-        ev(
-            &d.id,
-            kind::STARTED,
-            json!({
-                "session_id": start.session_id,
-                "workflow": m.name,
-                "source": start.def.source,
-                "path": start.def.path.as_ref().map(|p| p.display().to_string()),
-                "description": m.description,
-                "input": start.input,
-                "args": start.args,
-                "phases": m.phases,
-            }),
-        )
+    let first = match fold(history) {
+        None => Some(started(&start)),
+        Some(r) if r.run.status != Status::Running => Some(ev(&d.id, kind::RESUMED, json!({}))),
+        Some(_) => None,
     };
-    if let Err(e) = d.record(vec![first]).await {
+    if let Some(first) = first
+        && let Err(e) = d.record(vec![first]).await
+    {
         return End::Failed(e);
     }
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();

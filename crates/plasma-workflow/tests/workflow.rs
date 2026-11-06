@@ -377,6 +377,13 @@ async fn a_restart_leaves_a_live_run_paused_with_its_reason() -> Test {
         .ok_or("no task")?;
     assert_eq!(slow.state, StepState::Interrupted);
     assert!(recover(&fake.history("run_1")?).is_none());
+
+    fake.delay = |_| Duration::ZERO;
+    let h = fake.history("run_1")?;
+    let again = Start::from_history(&h, 4)?;
+    assert_eq!(again.def.script.meta.name, "t");
+    let end = run(&fake, again, &h, Control::default()).await;
+    assert_eq!(end, End::Completed(json!("re:slow")));
     Ok(())
 }
 

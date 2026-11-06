@@ -1,0 +1,170 @@
+use std::path::Path;
+
+use plasma_kernel::Kernel;
+use plasma_store::Event;
+use plasma_workflow::{self as wf, Def, Detail, Source, Status};
+use serde_json::{Value, json};
+
+use crate::{ApiErr, App, Query, Res, bad, missing};
+
+pub async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> Res {
+    let first = p.first().map_or("", String::as_str);
+    match op {
+        "workflow.list" => runs(app.k.workflows(first)?),
+        "workflow.recent" => {
+            let mut all = match q.get("sessionID") {
+                Some(sid) => app.k.workflows(sid)?,
+                None => {
+                    let ids: Vec<String> = app
+                        .read()
+                        .sessions()?
+                        .val
+                        .into_iter()
+                        .map(|s| s.id)
+                        .collect();
+                    let mut out = Vec::new();
+                    for sid in ids {
+                        out.extend(app.k.workflows(&sid)?);
+                    }
+                    out
+                }
+            };
+            all.sort_by(|a, b| b.run.time.created.total_cmp(&a.run.time.created));
+            all.truncate(q.get("limit").and_then(|l| l.parse().ok()).unwrap_or(20));
+            runs(all)
+        }
+        "workflow.definition.list" => {
+            let data: Vec<Value> = defs(app, first)?
+                .iter()
+                .map(|d| {
+                    json!({
+                        "name": d.script.meta.name,
+                        "description": d.script.meta.description,
+                        "phases": d.script.meta.phases,
+                        "source": d.source,
+                        "path": d.path,
+                    })
+                })
+                .collect();
+            Ok(json!({ "data": data }))
+        }
+        "workflow.definition.source" => {
+            let name = p.get(1).map_or("", String::as_str);
+            let d = find(&defs(app, first)?, name)?;
+            Ok(json!({ "script": d.script.source, "digest": wf::digest(&d.script.source) }))
+        }
+        "workflow.start" => {
+            let input = body.get("input").and_then(Value::as_str).map(str::to_owned);
+            let def = match body.get("script").and_then(Value::as_str) {
+                Some(src) => Def {
+                    source: Source::Dynamic,
+                    path: None,
+                    script: wf::parse(src).map_err(|e| bad(&e))?,
+                },
+                None => {
+                    let name = body
+                        .get("workflow")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| bad("workflow is required"))?;
+                    let d = find(&defs(app, first)?, name)?;
+                    if let Some(want) = body.get("digest").and_then(Value::as_str)
+                        && d.path.is_some()
+                        && wf::digest(&d.script.source) != want
+                    {
+                        return Err(ApiErr(
+                            409,
+                            format!("the {name} workflow changed since it was approved"),
+                        ));
+                    }
+                    d
+                }
+            };
+            run(&app.k.start_workflow(first, def, input).await?)
+        }
+        "workflow.get" => {
+            let d = detail(&app.k, first)?;
+            Ok(json!({ "run": d.run, "steps": d.steps }))
+        }
+        "workflow.pause" => {
+            if !app.k.pause_workflow(first) {
+                detail(&app.k, first)?;
+                return Err(ApiErr(409, format!("workflow run {first} is not running")));
+            }
+            run(&detail(&app.k, first)?)
+        }
+        "workflow.resume" | "workflow.retry" => {
+            let d = detail(&app.k, first)?;
+            let ok = if op == "workflow.resume" {
+                d.run.status == Status::Paused
+            } else {
+                matches!(d.run.status, Status::Failed | Status::Cancelled)
+            };
+            if !ok || !app.k.continue_workflow(first).await? {
+                return Err(ApiErr(
+                    409,
+                    format!(
+                        "workflow run {first} cannot {} while {:?}",
+                        op.trim_start_matches("workflow."),
+                        d.run.status
+                    ),
+                ));
+            }
+            run(&detail(&app.k, first)?)
+        }
+        "workflow.cancel" => {
+            let d = detail(&app.k, first)?;
+            if matches!(d.run.status, Status::Completed | Status::Cancelled) {
+                return Err(ApiErr(409, format!("workflow run {first} already ended")));
+            }
+            app.k.cancel_workflow(first).await?;
+            run(&detail(&app.k, first)?)
+        }
+        other => Err(missing(&format!("{other} is not available in this build"))),
+    }
+}
+
+/// The SSE frames for one durable workflow event: the run, and every step the event touched.
+pub fn updates(e: &Event, history: &[Event]) -> Vec<(&'static str, Value)> {
+    let Some(d) = wf::fold(history) else {
+        return Vec::new();
+    };
+    #[expect(clippy::cast_precision_loss, reason = "epoch milliseconds fit in f64")]
+    let at = e.created as f64;
+    let mut out = vec![("workflow.run.updated", json!({ "run": d.run }))];
+    out.extend(
+        d.steps
+            .iter()
+            .filter(|s| s.time.updated == at)
+            .map(|s| ("workflow.step.updated", json!({ "step": s }))),
+    );
+    out
+}
+
+fn defs(app: &App, sid: &str) -> Result<Vec<Def>, ApiErr> {
+    let dir = app
+        .read()
+        .session(sid)?
+        .val
+        .map_or_else(|| app.opts.dir.clone(), |s| s.directory);
+    Ok(Kernel::workflow_defs(Path::new(&dir)).0)
+}
+
+fn find(defs: &[Def], name: &str) -> Result<Def, ApiErr> {
+    defs.iter()
+        .find(|d| d.script.meta.name == name)
+        .cloned()
+        .ok_or_else(|| missing(&format!("unknown workflow {name}")))
+}
+
+fn detail(k: &Kernel, run_id: &str) -> Result<Detail, ApiErr> {
+    k.workflow(run_id)?
+        .ok_or_else(|| missing(&format!("unknown workflow run {run_id}")))
+}
+
+fn run(d: &Detail) -> Res {
+    Ok(json!(d.run))
+}
+
+fn runs(all: Vec<Detail>) -> Res {
+    Ok(json!({ "data": all.into_iter().map(|d| d.run).collect::<Vec<_>>() }))
+}

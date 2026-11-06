@@ -564,3 +564,77 @@ async fn a_subagent_task_decodes_as_task_info_over_http_and_sse() -> Test {
     h.shutdown().await;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_workflow_runs_its_agents_as_subagents_and_streams_its_run() -> Test {
+    let h = Harness::start(vec![text(&["alpha"]), text(&["{\"n\": 2}"])]).await?;
+    let mut ev = h.events().await?;
+    let sid = h.session().await?;
+    let defs = h.client.workflow_definitions(&sid).await?;
+    assert!(
+        defs.iter()
+            .any(|d| d.name == "ultra" && d.phases.len() == 7)
+    );
+    assert_eq!(
+        h.client.workflow_script(&sid, "ultra").await?.digest.len(),
+        64
+    );
+
+    let script = "export const meta = { name: 'pair', description: 'two agents', phases: [{ title: 'Go' }] }\nphase('Go')\nconst a = await agent('first')\nconst b = await agent('count', { schema: { type: 'object', required: ['n'], properties: { n: { type: 'number' } } } })\nreturn { a, n: b.n }";
+    let run = h
+        .client
+        .start_workflow(
+            &sid,
+            &plasma_protocol::WorkflowStartRequest {
+                workflow: "pair".into(),
+                input: None,
+                script: Some(script.into()),
+                path: None,
+                digest: None,
+            },
+        )
+        .await?;
+    assert_eq!(run.source, plasma_protocol::WorkflowSource::Dynamic);
+    let mut steps = 0;
+    loop {
+        let e = tokio::time::timeout(WAIT, ev.next()).await??;
+        if e.event_type == "workflow.step.updated" {
+            serde_json::from_value::<plasma_protocol::WorkflowStep>(e.data["step"].clone())?;
+            steps += 1;
+        }
+        if e.event_type == "workflow.run.updated" {
+            let r: plasma_protocol::WorkflowRun = serde_json::from_value(e.data["run"].clone())?;
+            if r.status == plasma_protocol::WorkflowStatus::Completed {
+                assert_eq!(r.result, Some(json!({ "a": "alpha", "n": 2 })));
+                break;
+            }
+        }
+    }
+    assert!(steps >= 4, "{steps}");
+
+    let d = h.client.workflow(&run.id).await?;
+    let tasks: Vec<_> = d
+        .steps
+        .iter()
+        .filter(|s| s.kind == plasma_protocol::WorkflowStepKind::Task)
+        .collect();
+    assert_eq!(tasks.len(), 2);
+    assert!(
+        tasks
+            .iter()
+            .all(|s| s.task_id.is_some() && s.phase.as_deref() == Some("Go"))
+    );
+    assert_eq!(h.client.tasks(&sid).await?.len(), 2);
+    assert_eq!(h.client.workflows(&sid).await?.len(), 1);
+    assert!(h.client.pause_workflow(&run.id).await.is_err());
+    assert!(h.client.retry_workflow(&run.id).await.is_err());
+    let err = h
+        .client
+        .workflow("wfr_missing")
+        .await
+        .err()
+        .ok_or("found")?;
+    assert!(matches!(err, plasma_protocol::Error::NotFound(_)), "{err}");
+    h.shutdown().await;
+    Ok(())
+}
