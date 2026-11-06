@@ -1,0 +1,408 @@
+{
+  "product_ux": {
+    "platforms": "GitHub ships GitHub Mobile as two separate native apps — iOS (iPhone and iPad) and Android — plus the full review surface on github.com in the browser; there is no first-party desktop review client (GitHub Desktop is a different product). The iOS and Android apps are written separately rather than sharing a UI layer.",
+    "screen_inventory": "GitHub Mobile: a bottom tab bar of Home (customizable \"My Work\" and \"Favorites\" sections), Inbox (the notifications inbox, with a Focused filter), Explore and Profile, plus a Copilot tab added to the navigation bar on Android in April 2026; repository views; a pull request screen whose documented parts include a Reviews section (with Request Reviews) and a Checks section, a Files Changed view, a merge box, and separate \"Request Reviewers\" and \"Merge Options\" screens; and Copilot surfaces including a session list and native session logs. Web: the home dashboard (My Work and Feed tabs, default since 1 October 2026), the notifications inbox, the refreshed repository pull-requests list (GA 21 September 2026, filterable by review status, with status-check counts and unread-update indicators), and the pull request page with Conversation, Files changed and Checks surfaces. The common path from list to live detail is notification or dashboard → pull request → Files changed → review submission.",
+    "live_activity": "On the web, the new Files changed page (public preview 26 June 2025; default since 22 January 2026) is the live review surface: a Refresh control pulls in changes pushed by others without a full page reload, merge status can sit at the top of every pull request page as a public preview since 5 March 2026, checks are grouped by status with failing checks first and ordered alphabetically in the merge box (improved merge experience preview 3 December 2024, GA March 2025, with a flat-vs-grouped preference from 3 April 2025), and check annotations appear in a side panel and as dots in the file tree. On mobile, the merge box was aligned with github.com in May 2021 so colour and iconography show the state of reviews, checks and mergeability at a glance, with a contextual call to action in the Files Changed cell when your review is required or new changes were pushed since your last review. Checks have a dedicated mobile flow from January 2023: a View All button in the Checks section opens a screen listing every check for the pull request with parent workflow summaries, per-step logs, cancel/re-trigger actions, and push notifications when a run finishes including a failed-runs-only option. Agent work is increasingly the live object: Copilot code review can be requested from the Reviews section; Live Activities (26 February 2026, extended to remote Copilot CLI sessions 8 July 2026) show the related pull request title and one of In progress / Completed / Failed / Cancelled and tap through to the PR; a refreshed Copilot tab (1 April 2026) adds a session list with filters, real-time updates as sessions start, and native session logs. \"Someone else is still pushing\" is handled server-side by stale-review dismissal rules (the approval is dismissed when a code-modifying commit lands on a branch with that protection set), and surfaced in the UI by outdated thread handling, by mobile fixes so review comments show the review submission date, and by the Files Changed contextual CTA described above.",
+    "approvals_and_control": "On mobile, reviews can be started, continued and submitted on the go (enhanced code review, 9 April 2024); the PR screen has an Add your review entry point and a Reviews section whose Request Reviews sheet can add reviewers including Copilot (GitHub's documented mobile flow). Comments and suggested changes can be left on any line of a changed file, including expanded unchanged lines (3 February 2026). Approve, request changes, comment and merge are all supported, and when reviews and checks are passing the merge can be done from the view without opening a dialog (May 2021). One-tap agentic actions make the phone a control surface for follow-up work: Fix with Copilot on a failed Actions check asks Copilot to open a fix pull request on top of the existing one and tag you for review (23 July 2026); the same entry point exists on Copilot code review comments (17 July 2026); and on merge conflicts the merge box button pre-fills a comment asking Copilot to resolve the conflicts (8 July 2026). The tap cost of the common paths is deliberately low — contextual CTA, direct merge, swipe actions in the inbox, long-press Profile to switch accounts. What is left to other surfaces: executing code, tests or a terminal; repository management beyond browsing and editing files in a pull request; and, at the launch of the new web Files changed page, batching multiple suggestion applications, review of a single commit, code-scanning alerts and annotations on unchanged files (June 2025 known-issues list — single-commit review and rich diffs were added later in 2025). On the web, Request changes is informational and only blocks merging where a ruleset or branch protection enforces it.",
+    "diff_review": "Web (current default page, since 22 January 2026): a resizable file tree that can be collapsed beside the diff, with indicators for files that have comments, errors or warnings; a searchable side panel for comments and a side panel for check annotations; a Minimize-comments default (toggle with i) and a Compact-line-height preference; split and unified views switched without reloading and remembered across pull requests, with hide-whitespace remembered per PR; files marked Viewed collapse, and a file un-marks itself if it changes; a progress bar counts viewed files. Comments can go on any line, pending comments appear in the review submission panel before submission, and new comments and replies are saved as local drafts that survive refresh. Commit-by-commit review and a commit selector arrived 11 December 2025 (P/N move between commits, T opens the file filter, C opens the commit filter). Rich diffs cover images (2-up, swipe and onion-skin modes) and markdown/SVG with a rich/source toggle (31 July 2025); dependency review rich diffs for manifest and lock files are documented in the review docs. Large changes: single-file mode with next/previous-file buttons engages automatically for very large PRs, and the file limit was raised from 300 to 1,000 files (11 September 2025); an experimental virtualized mode (22 January 2026) improves memory and responsiveness but breaks find-in-page, select-all, printing and some browser extensions. Mobile: the Files Changed view is a read-and-comment surface over a diff, with comments and suggested changes anywhere in a changed file including expanded unchanged context (3 February 2026) and better content descriptions for screen readers. GitHub does not document a split/unified toggle, file tree, side panel or per-file navigation in the app's Files Changed view (a third-party accessibility guide describes it as a simplified single-column diff, and a third-party review describes large multi-file PRs as painful with no way to jump between files — commentary, not documentation). The new web Files changed page shipped in June 2025 without small-screen support; by January 2026 GitHub had fixed mobile scroll jumps and accessibility issues affecting smaller screens. Files in a pull request can also be edited from the mobile app.",
+    "notifications_and_routing": "GitHub Mobile push notifications cover four documented event types — direct mentions, assignments to issues or pull requests, requests to review a pull request, and requests to approve a deployment — with per-type toggles and a Working Hours schedule (docs). Changelogs add push notifications for review activities on your own pull requests (approvals, comments and request-changes, November 2021), workflow-run completion with a failed-runs-only option (January 2023), and Live Activities for agent sessions (February 2026). Notifications land in the mobile Inbox, which syncs with the web inbox (installing the app automatically opts you into web notifications), and the Inbox's Focused filter (October 2024) narrows the list to items you authored, were mentioned in, are assigned or manually subscribed to. Routing uses Universal Links: on iOS any GitHub link opens in the app instead of Safari by default (docs), and Live Activity taps open the pull request in the app. Payloads are largely undocumented: GitHub documents only that notifications strip HTML comments (April 2025) and that Live Activities show the related pull request title and current status, so PR titles can appear on the lock screen; there is no documented content-hiding control and no documented suppression when the user is already present — the only documented suppression levers are the per-type toggles and Working Hours.",
+    "reconnect_and_suspension": "GitHub Mobile is a networked client with no documented offline mode; downloading repositories for offline use is a standing community feature request, not a supported feature. Documented resilience details are narrow: on iOS the app preserves scroll position on a long README when backgrounded and resumed (January 2025 fix), Live Activities require iOS 17.2+ or Android 16+ with older OS versions still receiving progress notifications (February 2026), and on GitHub Enterprise Server push notifications depend on background fetch, so \"you may experience a delay\"; the docs also warn the app may not work against an enterprise reachable only over VPN. Live agent notifications cover only cloud-run sessions today, so work on the user's own machine is not streamed to the phone. GitHub does not document what happens to review submission, comment drafts or check state across a dropped connection, app suspension or account switching.",
+    "multi_device_handoff": "Handoff is notification-led: the mobile and web notification inboxes are the same inbox, read and saved state syncs (including with email when image loading is allowed), and on iOS GitHub links open in the app by default. The app is positioned for interruption-sized work that continues elsewhere — GitHub's own copy when creating a PR from an existing branch on mobile: \"You can then continue testing or making adjustments on the desktop\" (22 January 2025) — and the March 2026 Android navigation work makes each tab preserve where it left off.",
+    "notable_details": "A merge animation that plays when a pull request is merged from the app (2021); inbox swipe actions that animate, including unsubscribe as a swipe for team mentions (January 2025); Working Hours as a first-class schedule on the notification settings screen; the first Live Activity notification carries a \"Disable Live Updates\" button for one-tap opt-out (February 2026); Fix with Copilot pre-fills the comment instead of opening a blank composer (July 2026); the web file tree's comment/error/warning dots and the pending-comments panel before you submit; local draft persistence so a refresh loses no review comments; the 1,000-file limit announced with a party emoji; and the Focused notifications design, where GitHub chose an opinionated default set (mentions, assignments, review requests) rather than asking users to rebuild settings, and shipped three different re-engagement banners for new users, existing users and users who had previously disabled push (designer's public case study — unofficial)."
+  },
+  "implementation": {
+    "design_system": "Primer is GitHub's design system and is public at primer.style — Product UI components, Primitives design tokens for colour/spacing/typography, Octicons, and accessibility guidance including a Mobile Checklist that explicitly covers native iOS/Android patterns. GitHub's 2022 accessibility post cites \"Primer for building an accessible component library,\" and GitHub open-sourced its Annotation Toolkit (with iOS/Android annotation support) in September 2025. The public Primer packages and docs are web-focused; there is no public native component library. A designer's personal case studies claim an internal \"Primer iOS\" SwiftUI/UIKit package (about 597 colour tokens) was built for GitHub Mobile with an Android equivalent still unwritten — that is an individual's account, not GitHub documentation.",
+    "shared_code_approach": "The mobile apps are native and separately built: Swift/UIKit for iOS and Kotlin for Android, by two platform teams that replicate a design rather than share a UI layer — a secondary report on the 2020 GA says GitHub chose a native look and feel over a cross-platform UI or mimicking the website. What is shared is the API and conventions: GitHub's engineering blog describes using Apollo GraphQL on both platforms with generated static types (\"we no longer have to consider this foundational step of app development\"), and the app's founding engineer says in an interview that almost 100% of the app uses GraphQL, that it is an ordinary OAuth client of the public API, and explains why he rejected React Native. Release engineering is separate per platform on a weekly cadence, with Xcode/fastlane/TestFlight pipelines driven by GitHub Actions (first-party post, January 2022). Web and mobile share the GraphQL schema, Octicons and design language, not components.",
+    "accessibility_and_input": "Web review is keyboard-first: the new Files changed page has documented keyboard navigation and screen-reader landmarks, P/N to move between commits, T to focus the file filter, C for the commit filter and i to toggle minimized comments, plus an increased line-spacing option. On mobile, GitHub Mobile supports large accessibility text sizes across review screens, announces review and merge controls to VoiceOver/TalkBack, accepts a hardware keyboard (Escape dismisses forms and sheets; full keyboard access covers the PR creation commit list), and has had repeated contrast and touch-target fixes. One-handed use is designed in via the bottom tab bar, swipe actions and a long-press on Profile to switch accounts.",
+    "sources": [
+      "GitHub Docs, GitHub Mobile — https://docs.github.com/en/get-started/using-github/github-mobile (accessed 2026-10-15)",
+      "GitHub Docs, Configuring notifications (including managing notification settings with GitHub Mobile) — https://docs.github.com/en/subscriptions-and-notifications/get-started/configuring-notifications (accessed 2026-10-15)",
+      "GitHub Docs, Using GitHub Copilot code review (mobile tab) — https://docs.github.com/en/copilot/how-tos/agents/copilot-code-review/using-copilot-code-review?tool=mobile (accessed 2026-10-15)",
+      "GitHub Docs, Reviewing proposed changes in a pull request — https://docs.github.com/en/pull-requests/how-tos/review-pull-requests/reviewing-proposed-changes-in-a-pull-request (accessed 2026-10-15)",
+      "GitHub Docs, Filtering files in a pull request — https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/reviewing-changes-in-pull-requests/filtering-files-in-a-pull-request (accessed 2026-10-15)",
+      "GitHub Docs, About comparing branches in pull requests — https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/proposing-changes-to-your-work-with-pull-requests/about-comparing-branches-in-pull-requests (accessed 2026-10-15)",
+      "GitHub Docs, Approving a pull request with required reviews — https://docs.github.com/en/pull-requests/how-tos/review-pull-requests/approving-a-pull-request-with-required-reviews (accessed 2026-10-15)",
+      "GitHub Docs, Dismissing a pull request review — https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/reviewing-changes-in-pull-requests/dismissing-a-pull-request-review (accessed 2026-10-15)",
+      "GitHub Docs, Status checks — https://docs.github.com/en/pull-requests/reference/status-checks (accessed 2026-10-15)",
+      "GitHub Changelog, Improved pull request \"Files changed\" page on by default (2026-01-22) — https://github.blog/changelog/2026-01-22-improved-pull-request-files-changed-page-on-by-default/ (accessed 2026-10-15)",
+      "GitHub Changelog, Improved pull request files changed experience now in public preview (2025-06-26) — https://github.blog/changelog/2025-06-26-improved-pull-request-files-changed-experience-now-in-public-preview (accessed 2026-10-15)",
+      "GitHub Changelog, Pull request \"Files changed\" public preview experience — September 11 updates (2025-09-11) — https://github.blog/changelog/2025-09-11-pull-request-files-changed-public-preview-experience-september-11-updates/ (accessed 2026-10-15)",
+      "GitHub Changelog, Review commit-by-commit, improved filtering, and more in the pull request \"Files changed\" public preview (2025-12-11) — https://github.blog/changelog/2025-12-11-review-commit-by-commit-improved-filtering-and-more-in-the-pull-request-files-changed-public-preview/ (accessed 2026-10-15)",
+      "GitHub Changelog, Pull request \"Files changed\" public preview experience — July 31 updates (2025-07-31) — https://github.blog/changelog/2025-07-31-pull-request-files-changed-public-preview-experience-july-31-updates/ (accessed 2026-10-15)",
+      "GitHub Changelog, Improved pull request merge experience now in public preview (2024-12-03) — https://github.blog/changelog/2024-12-03-improved-pull-request-merge-experience-now-in-public-preview/ (accessed 2026-10-15)",
+      "GitHub Changelog, Pull request merge experience — April 3 update (2025-04-03) — https://github.blog/changelog/2025-04-03-pull-request-merge-experience-march-31-update/ (accessed 2026-10-15)",
+      "GitHub Changelog, Quick access to merge status in pull requests is in public preview (2026-03-05) — https://github.blog/changelog/2026-03-05-quick-access-to-merge-status-in-pull-requests-in-public-preview/ (accessed 2026-10-15)",
+      "GitHub Changelog, Introducing Enhanced Code Review on GitHub Mobile (2024-04-09) — https://github.blog/changelog/2024-04-09-introducing-enhanced-code-review-on-github-mobile/ (accessed 2026-10-15)",
+      "GitHub Changelog, Working with pull requests on GitHub Mobile is now much easier (2021-05-11) — https://github.blog/changelog/2021-05-11-working-with-pull-requests-on-github-mobile-is-now-much-easier/ (accessed 2026-10-15)",
+      "GitHub Changelog, GitHub Mobile: Comment on unchanged lines in pull request files (2026-02-03) — https://github.blog/changelog/2026-02-03-github-mobile-comment-on-unchanged-lines-in-pull-request-files/ (accessed 2026-10-15)",
+      "GitHub Changelog, Push notifications for pull request review activities on GitHub Mobile (2021-11-22) — https://github.blog/changelog/2021-11-22-push-notifications-for-pull-request-review-activities-on-github-mobile/ (accessed 2026-10-15)",
+      "GitHub Changelog, New push notification types, schedules on GitHub Mobile (2021-04-01) — https://github.blog/changelog/2021-04-01-new-push-notification-types-schedules-on-github-mobile/ (accessed 2026-10-15)",
+      "GitHub Blog, Bringing GitHub Actions to GitHub Mobile (2023-01-20) — https://github.blog/news-insights/product-news/bringing-github-actions-to-github-mobile/ (accessed 2026-10-15)",
+      "GitHub Changelog, GitHub Mobile: Fix failing Actions checks with Copilot cloud agent (2026-07-23) — https://github.blog/changelog/2026-07-23-github-mobile-fix-failing-actions-checks-with-copilot-cloud-agent/ (accessed 2026-10-15)",
+      "GitHub Changelog, GitHub Mobile: Fix merge conflicts with Copilot cloud agent (2026-07-08) — https://github.blog/changelog/2026-07-08-github-mobile-fix-merge-conflicts-with-copilot-cloud-agent/ (accessed 2026-10-15)",
+      "GitHub Changelog, GitHub Mobile: Fix pull request comments with Copilot cloud agent (2026-07-17) — https://github.blog/changelog/2026-07-17-github-mobile-fix-pull-request-comments-with-copilot-cloud-agent/ (accessed 2026-10-15)",
+      "GitHub Changelog, GitHub Mobile: Track coding agent progress in real time with Live Notifications (2026-02-26) — https://github.blog/changelog/2026-02-26-github-mobile-track-coding-agent-progress-in-real-time-with-live-notifications/ (accessed 2026-10-15)",
+      "GitHub Changelog, GitHub Mobile: Live notifications for Copilot CLI sessions (2026-07-08) — https://github.blog/changelog/2026-07-08-github-mobile-live-notifications-for-copilot-cli-sessions/ (accessed 2026-10-15)",
+      "GitHub Changelog, GitHub Mobile: Stay in flow with a refreshed Copilot tab and native session logs (2026-04-01) — https://github.blog/changelog/2026-04-01-github-mobile-stay-in-flow-with-a-refreshed-copilot-tab-and-native-session-logs/ (accessed 2026-10-15)",
+      "GitHub Changelog, A smoother navigation experience in GitHub Mobile for Android (2026-03-20) — https://github.blog/changelog/2026-03-20-a-smoother-navigation-experience-in-github-mobile-for-android/ (accessed 2026-10-15)",
+      "GitHub Changelog, What's new in Mobile, January update (2025-01-24) — https://github.blog/changelog/2025-01-24-whats-new-in-mobile-january-update/ (accessed 2026-10-15)",
+      "GitHub Changelog, Create pull request from an existing branch on GitHub Mobile (2025-01-22) — https://github.blog/changelog/2025-01-22-create-pull-request-from-an-existing-branch-on-github-mobile/ (accessed 2026-10-15)",
+      "GitHub Changelog, What's New in Mobile, September update (2024-09-16) — https://github.blog/changelog/2024-09-16-whats-new-in-mobile-september-update/ (accessed 2026-10-15)",
+      "GitHub Changelog, What's New in Mobile, October update (2024-10-14) — https://github.blog/changelog/2024-10-14-whats-new-in-mobile-october-update/ (accessed 2026-10-15)",
+      "GitHub Changelog, Introducing Focused Notifications (2024-10-09) — https://github.blog/changelog/2024-10-09-introducing-focused-notifications/ (accessed 2026-10-15)",
+      "GitHub Changelog, Mobile monthly: February's general availability and more (2025-02-28) — https://github.blog/changelog/2025-02-28-mobile-monthly-februarys-general-availability-and-more/ (accessed 2026-10-15)",
+      "GitHub Changelog, Mobile monthly: April's general availability and more (2025-04-21) — https://github.blog/changelog/2025-04-21-mobile-monthly-aprils-general-availability-and-more/ (accessed 2026-10-15)",
+      "GitHub Changelog, Copilot code review now generally available on GitHub Mobile (2025-07-08) — https://github.blog/changelog/2025-07-08-copilot-code-review-now-generally-available-on-github-mobile/ (accessed 2026-10-15)",
+      "GitHub Changelog, Improvements to the home dashboard available in public preview (2025-08-28) — https://github.blog/changelog/2025-08-28-improvements-to-the-home-dashboard-available-in-public-preview/ (accessed 2026-10-15)",
+      "GitHub Changelog, New dashboard experience now the default (2026-10-01) — https://github.blog/changelog/2026-10-01-new-dashboard-experience-now-the-default/ (accessed 2026-10-15)",
+      "GitHub Changelog, Refreshed repository pull requests page generally available (2026-09-21) — https://github.blog/changelog/2026-09-21-refreshed-repository-pull-requests-page-generally-available/ (accessed 2026-10-15)",
+      "GitHub Blog (engineering), GitHub Mobile and GraphQL (2020-09-23) — https://github.blog/engineering/architecture-optimization/github-mobile-and-graphql/ (accessed 2026-10-15)",
+      "GitHub Blog (engineering), How we ship GitHub Mobile every week (2022-01-12) — https://github.blog/engineering/infrastructure/how-we-ship-github-mobile-every-week/ (accessed 2026-10-15)",
+      "Software Engineering Daily, SED1102 transcript — GitHub Mobile interview with Ryan Nystrom and Brian Lovin (2020-07) — https://softwareengineeringdaily.com/wp-content/uploads/2020/07/SED1102-Github-Mobile.pdf (accessed 2026-10-15)",
+      "Primer (GitHub design system) — https://primer.style/ (accessed 2026-10-15)",
+      "Primer, Mobile Checklist — https://www.primer.style/accessibility/tools-and-resources/checklists/mobile-checklist/ (accessed 2026-10-15)",
+      "GitHub Changelog, Open sourcing the GitHub Annotation Toolkit (2025-09-22) — https://github.blog/changelog/2025-09-22-open-sourcing-the-github-annotation-toolkit/ (accessed 2026-10-15)",
+      "GitHub Blog (engineering), How we're continuing to enable all developers to build (2022-05-19) — https://github.blog/engineering/user-experience/how-were-continuing-to-enable-all-developers-to-build/ (accessed 2026-10-15)",
+      "github/roadmap issue 1102, Improved Pull Request Files Changed Page [Public Preview] (2025-02-20) — https://github.com/github/roadmap/issues/1102 (accessed 2026-10-15)",
+      "Commentary (unofficial): The Register, Closed source? Pull the other one... GitHub Mobile GA (2020-03-18) — https://www.theregister.com/2020/03/18/github_mobile_app_closed_source/ (accessed 2026-10-15)",
+      "Commentary (unofficial, by a GitHub Mobile designer): Primer iOS Case Study — https://cfahlbusch.com/primer-ios.html (accessed 2026-10-15)",
+      "Commentary (unofficial, by a GitHub Mobile designer): GitHub Mobile Focused Notifications Case Study — https://cfahlbusch.com/focused-notifications.html (accessed 2026-10-15)",
+      "Commentary (third-party accessibility guide): GIT Going with GitHub, Appendix V: GitHub Mobile — https://community-access.org/git-going-with-github/docs/appendix-v-github-mobile.html (accessed 2026-10-15)",
+      "Commentary (third-party review): GitHub Mobile App Review 2026, AiTechWorlds — https://www.aitechworlds.com/category/software-reviews/app-reviews/github-mobile-app-review/ (accessed 2026-10-15)"
+    ]
+  },
+  "_sources": [
+    {
+      "url": "https://docs.github.com/en/get-started/using-github/github-mobile",
+      "title": "GitHub Mobile — GitHub Docs",
+      "what_it_supports": "Platforms (iOS/Android), documented feature scope, multiple accounts, languages, Universal Links behaviour, GHES background-fetch delay and VPN caveat, iPad references.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://docs.github.com/en/subscriptions-and-notifications/get-started/configuring-notifications",
+      "title": "Configuring notifications — GitHub Docs",
+      "what_it_supports": "Mobile push notification types (mentions, assignments, review requests, deployment approvals), Working Hours scheduling, inbox sync with web, auto opt-in to web notifications on install, GHES delay.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://docs.github.com/en/copilot/how-tos/agents/copilot-code-review/using-copilot-code-review?tool=mobile",
+      "title": "Using GitHub Copilot code review — GitHub Docs (mobile)",
+      "what_it_supports": "Documented mobile flow: open PR, Reviews section, Request Reviews, add Copilot; re-review behaviour; approval dismissal on new commits.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://docs.github.com/en/pull-requests/how-tos/review-pull-requests/reviewing-proposed-changes-in-a-pull-request",
+      "title": "Reviewing proposed changes in a pull request — GitHub Docs",
+      "what_it_supports": "Web review flow: file-by-file review, Viewed collapse and un-mark on change, progress bar, submit Comment/Approve/Request changes, stale review dismissal note.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/reviewing-changes-in-pull-requests/filtering-files-in-a-pull-request",
+      "title": "Filtering files in a pull request — GitHub Docs",
+      "what_it_supports": "Unified vs split view toggle and persistence, whitespace hiding, file filters and file tree navigation on the web Files changed page.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/proposing-changes-to-your-work-with-pull-requests/about-comparing-branches-in-pull-requests",
+      "title": "About comparing branches in pull requests — GitHub Docs",
+      "what_it_supports": "Unified/split/rich/source diff modes, three-dot diff semantics, filters for large pull requests.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://docs.github.com/en/pull-requests/how-tos/review-pull-requests/approving-a-pull-request-with-required-reviews",
+      "title": "Approving a pull request with required reviews — GitHub Docs",
+      "what_it_supports": "Stale approval dismissal when a code-modifying commit is pushed with the branch protection set; manual dismissal.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/reviewing-changes-in-pull-requests/dismissing-a-pull-request-review",
+      "title": "Dismissing a pull request review — GitHub Docs",
+      "what_it_supports": "Dismissing an outdated review requires a comment added to the conversation; used from the Conversation tab.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://docs.github.com/en/pull-requests/reference/status-checks",
+      "title": "Status checks — GitHub Docs",
+      "what_it_supports": "How checks and statuses are modelled, Checks tab, annotations appearing on the Files tab.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/changelog/2026-01-22-improved-pull-request-files-changed-page-on-by-default/",
+      "title": "Improved pull request \"Files changed\" page on by default (2026-01-22)",
+      "what_it_supports": "Current web review surface: comment on any line, Overview panel, resizable file tree with indicators, pending comments panel, local drafts, Refresh without full reload, keyboard/screen-reader support, experimental virtualized mode and its limitations, mobile scroll fixes.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/changelog/2025-06-26-improved-pull-request-files-changed-experience-now-in-public-preview",
+      "title": "Improved pull request files changed experience now in public preview (2025-06-26)",
+      "what_it_supports": "Launch scope of the new page and its known-issues list: small-screen support missing, 300-file limit, no batch suggestions, no single-commit review, no rich diffs, no code-scanning alerts; side panel, minimize comments, compact line height.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/changelog/2025-09-11-pull-request-files-changed-public-preview-experience-september-11-updates/",
+      "title": "Pull request \"Files changed\" public preview — September 11 updates (2025-09-11)",
+      "what_it_supports": "Single file mode with next/previous navigation for very large PRs; file limit raised from 300 to 1,000.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/changelog/2025-12-11-review-commit-by-commit-improved-filtering-and-more-in-the-pull-request-files-changed-public-preview/",
+      "title": "Review commit-by-commit, improved filtering, and more in the pull request \"Files changed\" public preview (2025-12-11)",
+      "what_it_supports": "Commit-by-commit review and commit selector on the new page; T and C keyboard shortcuts; file filter improvements.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/changelog/2025-07-31-pull-request-files-changed-public-preview-experience-july-31-updates/",
+      "title": "Pull request \"Files changed\" public preview — July 31 updates (2025-07-31)",
+      "what_it_supports": "Rich image diffs (2-up, swipe, onion skin), markdown/SVG rich vs source toggle, file tree ordering.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/changelog/2024-12-03-improved-pull-request-merge-experience-now-in-public-preview/",
+      "title": "Improved pull request merge experience now in public preview (2024-12-03)",
+      "what_it_supports": "Merge box checks grouped by status with failing first, alphabetical ordering, accessibility improvements, opt-in preview.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/changelog/2025-04-03-pull-request-merge-experience-march-31-update/",
+      "title": "Pull request merge experience — April 3 update (2025-04-03)",
+      "what_it_supports": "Merge experience GA in March 2025; grouped vs flat check list preference; check timing and long-name fixes.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/changelog/2026-03-05-quick-access-to-merge-status-in-pull-requests-in-public-preview/",
+      "title": "Quick access to merge status in pull requests is in public preview (2026-03-05)",
+      "what_it_supports": "Merge status at the top of every pull request page, including on the new Files changed page, clickable for blockers.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/changelog/2024-04-09-introducing-enhanced-code-review-on-github-mobile/",
+      "title": "Introducing Enhanced Code Review on GitHub Mobile (2024-04-09)",
+      "what_it_supports": "Mobile reviews can be started, continued and submitted on the go.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/changelog/2021-05-11-working-with-pull-requests-on-github-mobile-is-now-much-easier/",
+      "title": "Working with pull requests on GitHub Mobile is now much easier (2021-05-11)",
+      "what_it_supports": "Merge box parity with github.com showing reviews/checks/mergeability; contextual CTA when review required or new changes pushed; merge without dialogs; merge animation.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/changelog/2026-02-03-github-mobile-comment-on-unchanged-lines-in-pull-request-files/",
+      "title": "GitHub Mobile: Comment on unchanged lines in pull request files (2026-02-03)",
+      "what_it_supports": "Mobile Files Changed view can expand unchanged code and accept comments or suggested changes anywhere in a changed file; comments interop with github.com.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/changelog/2021-11-22-push-notifications-for-pull-request-review-activities-on-github-mobile/",
+      "title": "Push notifications for pull request review activities on GitHub Mobile (2021-11-22)",
+      "what_it_supports": "Push notifications for approvals, comments and request-changes on your PRs; toggles under Settings > Notifications.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/changelog/2021-04-01-new-push-notification-types-schedules-on-github-mobile/",
+      "title": "New push notification types, schedules on GitHub Mobile (2021-04-01)",
+      "what_it_supports": "Push notifications for review requests, assignments and deployment reviews; push notification schedules.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/news-insights/product-news/bringing-github-actions-to-github-mobile/",
+      "title": "Bringing GitHub Actions to GitHub Mobile (2023-01-20)",
+      "what_it_supports": "Mobile checks UX: Checks section, View All screen, parent workflow summaries, per-step logs, cancel/re-trigger, push notification when a run finishes with failed-runs-only option.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/changelog/2026-07-23-github-mobile-fix-failing-actions-checks-with-copilot-cloud-agent/",
+      "title": "GitHub Mobile: Fix failing Actions checks with Copilot cloud agent (2026-07-23)",
+      "what_it_supports": "One-tap Fix with Copilot on a failed check; Copilot opens a fix PR on top of the existing PR and tags the user for review.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/changelog/2026-07-08-github-mobile-fix-merge-conflicts-with-copilot-cloud-agent/",
+      "title": "GitHub Mobile: Fix merge conflicts with Copilot cloud agent (2026-07-08)",
+      "what_it_supports": "Merge conflict alerts in the app; Fix with Copilot in the merge box pre-populates a comment asking Copilot to resolve conflicts.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/changelog/2026-07-17-github-mobile-fix-pull-request-comments-with-copilot-cloud-agent/",
+      "title": "GitHub Mobile: Fix pull request comments with Copilot cloud agent (2026-07-17)",
+      "what_it_supports": "Fix with Copilot on review comments, from the PR main view and from individual comments.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/changelog/2026-02-26-github-mobile-track-coding-agent-progress-in-real-time-with-live-notifications/",
+      "title": "GitHub Mobile: Track coding agent progress in real time with Live Notifications (2026-02-26)",
+      "what_it_supports": "Live Activities show PR title and status (In progress/Completed/Failed/Cancelled), tap through to the PR, cloud-run sessions only, iOS 17.2+/Android 16, disable button in first notification.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/changelog/2026-07-08-github-mobile-live-notifications-for-copilot-cli-sessions/",
+      "title": "GitHub Mobile: Live notifications for Copilot CLI sessions (2026-07-08)",
+      "what_it_supports": "Live notifications extend to remote Copilot CLI sessions; platform requirements and progress-notification fallback.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/changelog/2026-04-01-github-mobile-stay-in-flow-with-a-refreshed-copilot-tab-and-native-session-logs/",
+      "title": "GitHub Mobile: Stay in flow with a refreshed Copilot tab and native session logs (2026-04-01)",
+      "what_it_supports": "Copilot moved to the Android navigation bar; session list with filters and real-time updates; view full session logs natively; create PR from session; review outcome; stop a running session.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/changelog/2026-03-20-a-smoother-navigation-experience-in-github-mobile-for-android/",
+      "title": "A smoother navigation experience in GitHub Mobile for Android (2026-03-20)",
+      "what_it_supports": "Android navigation revamp: consistent bottom navigation, tabs preserve place, Home and Inbox key areas.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/changelog/2025-01-24-whats-new-in-mobile-january-update/",
+      "title": "What's new in Mobile, January update (2025-01-24)",
+      "what_it_supports": "Swipe-to-unsubscribe with animation, review submission date fix, Add your review button bug, accessibility fixes, scroll position preserved on long README after background/resume, iPad editing window, hardware keyboard behaviours.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/changelog/2025-01-22-create-pull-request-from-an-existing-branch-on-github-mobile/",
+      "title": "Create pull request from an existing branch on GitHub Mobile (2025-01-22)",
+      "what_it_supports": "Mobile PR creation from an existing branch and the desktop-continuation framing quote.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/changelog/2024-09-16-whats-new-in-mobile-september-update/",
+      "title": "What's New in Mobile, September update (2024-09-16)",
+      "what_it_supports": "Large accessibility size support across review screens, VoiceOver iteration of reviewer info, merge button/option announcements, Escape-key dismissals, Files Changed content descriptions (Android).",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/changelog/2024-10-14-whats-new-in-mobile-october-update/",
+      "title": "What's New in Mobile, October update (2024-10-14)",
+      "what_it_supports": "Focused filter in Inbox; large accessibility sizes; Home tab keyboard navigation; PR review suggestions accessible via keyboard navigation.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/changelog/2024-10-09-introducing-focused-notifications/",
+      "title": "Introducing Focused Notifications (2024-10-09)",
+      "what_it_supports": "Definition of the Focused filter: recent notifications you authored, were mentioned in, assigned or subscribed to; GA on iOS and Android.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/changelog/2025-02-28-mobile-monthly-februarys-general-availability-and-more/",
+      "title": "Mobile monthly: February's general availability and more (2025-02-28)",
+      "what_it_supports": "Notification-preference check-in prompt; Copilot branding on mobile reviews; review submission date fixes; file header fixes.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/changelog/2025-04-21-mobile-monthly-aprils-general-availability-and-more/",
+      "title": "Mobile monthly: April's general availability and more (2025-04-21)",
+      "what_it_supports": "Notifications no longer display HTML comments; find-in-file on iOS; merge uses selected email; fork PR base/head owner display.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/changelog/2025-07-08-copilot-code-review-now-generally-available-on-github-mobile/",
+      "title": "Copilot code review now generally available on GitHub Mobile (2025-07-08)",
+      "what_it_supports": "Request Copilot review from a PR in the app and act on its comment, including merging, from mobile.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/changelog/2025-08-28-improvements-to-the-home-dashboard-available-in-public-preview/",
+      "title": "Improvements to the home dashboard available in public preview (2025-08-28)",
+      "what_it_supports": "Web home dashboard My Work and Feed tabs; most-recently updated PRs/issues with filtering; actionable next steps for authored PRs.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/changelog/2026-10-01-new-dashboard-experience-now-the-default/",
+      "title": "New dashboard experience now the default (2026-10-01)",
+      "what_it_supports": "Current web dashboard default: agent sessions, issues and PRs in one place, filters, up to 12 items per list, Feed tab.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/changelog/2026-09-21-refreshed-repository-pull-requests-page-generally-available/",
+      "title": "Refreshed repository pull requests page generally available (2026-09-21)",
+      "what_it_supports": "Current repo PR list: filters, review-status click-to-filter, status check counts, unread indicators, bulk actions.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/engineering/architecture-optimization/github-mobile-and-graphql/",
+      "title": "GitHub Mobile and GraphQL — GitHub Blog (engineering, 2020-09-23)",
+      "what_it_supports": "Apollo GraphQL on iOS and Android, generated static types, platform differences between the two clients.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/engineering/infrastructure/how-we-ship-github-mobile-every-week/",
+      "title": "How we ship GitHub Mobile every week — GitHub Blog (engineering, 2022-01-12)",
+      "what_it_supports": "Weekly release cadence, separate iOS/Android build pipelines (Xcode, fastlane, TestFlight), release automation with GitHub Actions.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://softwareengineeringdaily.com/wp-content/uploads/2020/07/SED1102-Github-Mobile.pdf",
+      "title": "SED1102 transcript — GitHub Mobile interview (Software Engineering Daily, 2020-07)",
+      "what_it_supports": "First-person account from the app's founding engineer: native apps, two platform teams, rejection of React Native, almost 100% GraphQL usage, OAuth client of the public API, product philosophy of being a productivity tool rather than an endless feed.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://www.theregister.com/2020/03/18/github_mobile_app_closed_source/",
+      "title": "The Register — GitHub Mobile GA coverage (2020-03-18)",
+      "what_it_supports": "Secondary report that GitHub built the apps separately in Swift and Kotlin for a native look rather than a cross-platform UI.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://primer.style/",
+      "title": "Primer — The design system for GitHub",
+      "what_it_supports": "Official Primer surface: Product UI, Brand UI, Primitives tokens, Octicons, accessibility guidance.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://www.primer.style/accessibility/tools-and-resources/checklists/mobile-checklist/",
+      "title": "Primer — Mobile Checklist",
+      "what_it_supports": "Official native iOS/Android accessibility checklist for GitHub products, including consistent identification across a suite of apps.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/changelog/2025-09-22-open-sourcing-the-github-annotation-toolkit/",
+      "title": "Open sourcing the GitHub Annotation Toolkit (2025-09-22)",
+      "what_it_supports": "GitHub's Figma annotation toolkit, developed from internal accessibility work, supports iOS and Android platforms.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.blog/engineering/user-experience/how-were-continuing-to-enable-all-developers-to-build/",
+      "title": "How we're continuing to enable all developers to build — GitHub Blog (2022-05-19)",
+      "what_it_supports": "GitHub accessibility team cites Primer as the component library for building accessible product UI across github.com and GitHub Mobile.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.com/github/roadmap/issues/1102",
+      "title": "github/roadmap issue 1102 — Improved Pull Request Files Changed Page [Public Preview] (2025-02-20)",
+      "what_it_supports": "Roadmap statement of intent for the new Files changed page: context at a glance, filtering, larger and more complex PRs, accessibility.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://cfahlbusch.com/primer-ios.html",
+      "title": "Primer iOS Case Study (Christoph Fahlbusch, personal site) — unofficial",
+      "what_it_supports": "Designer's first-person account of an internal Primer iOS package for GitHub Mobile: 597 colour tokens, SwiftUI components with UIKit twins, adoption by engineering; Android equivalent not yet built. Commentary, not GitHub documentation.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://cfahlbusch.com/focused-notifications.html",
+      "title": "GitHub Mobile Focused Notifications Case Study (Christoph Fahlbusch, personal site) — unofficial",
+      "what_it_supports": "Designer's account of Focused as an opinionated default (direct mentions, assignments, review requests), CI statuses filtered out, and three recovery banners for different user cohorts. Commentary, not GitHub documentation.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://community-access.org/git-going-with-github/docs/appendix-v-github-mobile.html",
+      "title": "GIT Going with GitHub, Appendix V: GitHub Mobile — third-party accessibility guide",
+      "what_it_supports": "Third-party description of the mobile app's simplified single-column Files Changed diff and VoiceOver/TalkBack announcements; used only as labelled commentary.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://www.aitechworlds.com/category/software-reviews/app-reviews/github-mobile-app-review/",
+      "title": "GitHub Mobile App Review 2026 — AiTechWorlds (third-party review)",
+      "what_it_supports": "Third-party assessment that large multi-file PRs are painful on the phone with no per-file navigation and no side-by-side diff; used only as labelled commentary.",
+      "accessed": "2026-10-15"
+    }
+  ],
+  "_gaps": [
+    "GitHub does not document the contents of GitHub Mobile push notification payloads beyond Live Activities (PR title and status), nor any lock-screen privacy control, so what a notification may reveal cannot be established from primary sources.",
+    "No documented presence-based suppression exists for GitHub Mobile push notifications (for example, staying quiet while the user is reviewing on the web); the only documented suppression levers are per-type toggles and Working Hours.",
+    "The mobile Files Changed view's layout details (split vs unified, file tree, per-file navigation, behaviour on very large diffs) are not documented by GitHub; only third-party accounts describe them.",
+    "The current state of the mobile-web (browser) review experience on a phone is not documented beyond fixed mobile scroll and small-screen issues in the January 2026 changelog; GitHub never announced dedicated small-screen support for the new Files changed page.",
+    "Nothing is documented about review submissions, comment drafts or check state across a dropped connection, app suspension, or account switching in GitHub Mobile.",
+    "Whether the web half of the reference (github.com review surfaces) and the mobile half share any code is not documented beyond the shared GraphQL API, Octicons and design language."
+  ]
+}

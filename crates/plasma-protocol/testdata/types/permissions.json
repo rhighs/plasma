@@ -1,0 +1,14 @@
+{
+  "location": { "directory": "/tmp/app" },
+  "data": [
+    {
+      "id": "per_1",
+      "sessionID": "ses_1",
+      "action": "bash",
+      "resources": ["cargo test", "cargo build"],
+      "save": ["bash:*"],
+      "metadata": { "command": "cargo test" },
+      "message": "The agent wants to run the test suite."
+    }
+  ]
+}

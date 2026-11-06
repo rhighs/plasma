@@ -1,0 +1,6 @@
+{
+  "version": "0.2.0",
+  "pid": 4211,
+  "urls": ["http://127.0.0.1:4096"],
+  "paths": { "tmp": "/tmp/plasma" }
+}

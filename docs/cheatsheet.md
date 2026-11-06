@@ -1,0 +1,268 @@
+# Cheatsheet
+
+Every key and slash command the Rust TUI implements. This page is built from two sources:
+
+- `crates/plasma-tui/src/keys.rs`: the default chords (`KeyMap::default`), the ids that rebind them (`BINDINGS`), and the fixed keys of each surface.
+- `packages/cli/src/config/keybind-manifest.json`: the committed keybind manifest. It is generated from `packages/cli/src/config/keybind.ts`, and `bun run --cwd packages/cli generate:keybind-manifest --check` keeps it current.
+
+The manifest lists 257 ids, because `cli.json` files written for earlier clients must still load. The Rust client binds 18 of them. The other ids parse and are ignored. See [Ids this client does not bind](#ids-this-client-does-not-bind).
+
+## Reading this page
+
+- Modifiers are joined with `+`. A sequence is two keys separated by a space: `ctrl+x t` means press `ctrl+x`, release it, then press `t`.
+- The **client default** is what the Rust client binds when `cli.json` has no override. The manifest also has a default for each id. For most ids the two are different, because the manifest defaults belong to the earlier client. Only the client default applies.
+- Rebind an id in `~/.config/plasma/cli.json`. The CLI writes this file; the client only reads it. See [settings](settings.md).
+
+  ```jsonc
+  {
+    "keybinds": {
+      "session.list": "ctrl+o",
+      "workflow.stop": "x",
+      "session.toggle.thinking": "<leader>r",
+      "model.list": "none"
+    }
+  }
+  ```
+
+  A value is one chord, a comma-separated list (the first chord that parses is used), `"none"`, or `false`. `"none"` and `false` unbind the default. A chord that does not parse leaves the id unbound.
+- Override limits in v1:
+  - `session.toggle.thinking` is the only id that accepts a `<leader>` sequence. `leader` (default `ctrl+x`) only sets the first key of that sequence.
+  - `session.page.up` and `session.page.down` take a plain key or a `ctrl+` chord.
+  - The other global ids take one `ctrl+` chord. A plain key or a `<leader>` sequence for them parses but never fires.
+  - The workflow ids take a plain key or a `ctrl+` chord, active only inside the workflow surfaces.
+
+## Rebindable keys
+
+| Client default | Action | Keybind id | Manifest default |
+|---|---|---|---|
+| `ctrl+x t` | Show or hide reasoning for this session | `session.toggle.thinking` | `<leader>shift+t` |
+| `ctrl+c` | Interrupt the running turn (see [Global keys](#global-keys)) | `session.interrupt` | `ctrl+c` |
+| `ctrl+b` | Move the session's running foreground tools to the background | `session.background` | `ctrl+b` |
+| `ctrl+s` | Sessions overlay | `session.list` | `<leader>l` |
+| `ctrl+t` | Models overlay | `model.list` | `<leader>m` |
+| `ctrl+p` | Commands overlay (palette) | `command.palette.show` | `ctrl+p` |
+| `ctrl+a` | Tasks overlay: children of this session (`/tasks`) | `agents.focus` | `<leader>o` |
+| `ctrl+w` | Workflows overlay: runs across sessions | `workflow.list` | `ctrl+w` |
+| `ctrl+g` | Help sheet | `help.show` | `f1` |
+| `ctrl+r` | Retry the newest rejected prompt | `session.retry` | `<leader>shift+r` |
+| `pageup` | Scroll the fullscreen transcript one page toward older output | `session.page.up` | `pageup,ctrl+alt+b` |
+| `pagedown` | Scroll the fullscreen transcript one page toward newer output | `session.page.down` | `pagedown,ctrl+alt+f` |
+| `p` | Pause or resume the run (progress view) | `workflow.pause` | `p` |
+| `s` | Stop the run (progress view) | `workflow.stop` | `s` |
+| `r` | Restart the selected agent (progress view) | `workflow.restart` | `r` |
+| `w` | Save the run's script (progress view) | `workflow.save` | `w` |
+| `f` | Cycle the status filter (progress view) | `workflow.filter` | `f` |
+| `a` | Saved approvals (progress view; in the workflow list only when rebound to a `ctrl` chord, or use `/approvals`) | `workflow.approvals` | `a` |
+| `ctrl+x` | First key of a `<leader>` sequence | `leader` | `ctrl+x` |
+
+`ctrl+m`, `ctrl+enter` and `shift+enter` send the same byte as `enter` in most terminals. Without the Kitty keyboard protocol (`terminal.kitty_keyboard`, probed at startup) they submit the draft, so no default uses them: the models overlay is `ctrl+t`, and `alt+enter` or `ctrl+j` inserts a newline everywhere.
+
+## Global keys
+
+These keys are fixed. They apply when no popup, request, workflow surface or overlay is open.
+
+| Key | Action |
+|---|---|
+| `enter` | Submit the draft. On an empty draft, open the newest child session. |
+| `alt+enter`, `ctrl+j` | Insert a newline. `shift+enter` too, where the terminal reports it apart from `enter`. |
+| `ctrl+c` | In this order: leave shell mode (empty draft), interrupt the running turn, clear the draft, quit. |
+| `ctrl+u` | Clear the draft. |
+| `ctrl+l` | Write the transcript again at the current width. |
+| `ctrl+o` | Expand the newest tool run. Press again, or `↑`/`↓`, to step to older or newer runs. |
+| `esc` | Leave shell mode when the draft is empty. Otherwise close the run detail, then the top overlay, then return to the parent session. |
+| `!` (empty draft) | Toggle shell mode. A submitted draft then runs as a shell command. |
+| `?` (empty draft), `f1` | Help sheet. |
+| `↑` `↓` `←` `→` `home` `end` | Move the cursor. |
+| `shift+` arrows, `shift+home`, `shift+end` | Extend the selection. |
+| `alt+↑` / `alt+↓` | Previous / next submitted prompt. |
+| `backspace`, `delete` | Delete backward / forward. |
+| `tab` | Insert a tab. |
+
+A bracketed paste is inserted as text. Its control bytes are removed, so a paste cannot submit, approve or launch anything.
+
+## Popups
+
+`/` at the start of the draft opens the slash-command popup. `@` at the start of a word opens the mention popup: agents, configured references and files in the location. A picked file is attached to the prompt while its `@path` stays in the text.
+
+| Key | Action |
+|---|---|
+| `enter`, `tab` | Accept the selected item. |
+| `esc` | Dismiss. |
+| `↑` / `↓` | Previous / next item. |
+| `←` `→` `home` `end` `backspace` `delete`, typing | Edit the draft. The popup filters as you type. |
+
+## Requests in the composer box
+
+A pending permission or form takes the composer box's place until it is answered; the draft is kept.
+
+| Key | Permission request | Form |
+|---|---|---|
+| `1`, `a` | Allow once | `1`–`9` pick that numbered choice of the focused field; a single question submits with its pick. While a custom answer is typed, digits are text |
+| `2`, `s` | Allow always | — |
+| `3`, `d`, `esc`, `ctrl+c` | Reject | `0` (on a choice with no custom answer typed), `esc` and `ctrl+c` cancel |
+| `↑` `↓` `pgup` `pgdn` | Scroll a long request | `↑` / `↓` previous / next field |
+| `enter` | — | Submit; a focused choice nobody picked answers with the option the arrow points at |
+| `tab` / `shift+tab` | — | Next / previous field |
+| `←` / `→` | — | Move between the options of a choice; a single choice selects the option it lands on |
+| `space` | — | Toggle a checkbox, pick or cycle a single choice, add or remove the highlighted option of a multiselect, or type a space in free text |
+
+A permission or form raised by a subagent of the active session appears here too, marked with the subagent's session, and is answered from the parent view. A form taller than the box keeps the focused field and the key hints in view, and "N more waiting" counts only the requests this view can answer.
+
+## Overlays
+
+Sessions, models, agents, tasks, commands, skills, MCP servers, integrations, themes, settings, approvals, the `/btw` answer and help:
+
+| Key | Action |
+|---|---|
+| `enter` | Open or select the row. |
+| `esc` | Close the overlay. |
+| `↑` / `↓`, `pgup` / `pgdn` | Move the selection. |
+| typing, `backspace` | Filter the rows. |
+
+## Workflow surfaces
+
+Workflow list (`ctrl+w` or `/workflows`):
+
+| Key | Action |
+|---|---|
+| `enter` | Open a run's progress view, or launch the selected definition. |
+| `↑` `↓`, `pgup` `pgdn` | Move the selection. |
+| typing, `backspace` | Filter. Every letter goes to the filter; to stop a run, open it and press `s`. |
+| `esc` | Back. |
+
+Progress view:
+
+| Key | Action |
+|---|---|
+| `↑` `↓`, `k` `j` | Select a phase or an agent. On the agent detail, scroll it. |
+| `pgup` / `pgdn` | Move five rows, or scroll the agent detail ten rows. |
+| `enter` | Drill down: phase, then agent detail. On the agent detail, return to its phase. |
+| `p` | Pause, or resume a paused or waiting run. |
+| `s` | Stop the run. |
+| `r` | Restart the selected agent. |
+| `w` | Save the run's script. |
+| `f` | Cycle the filter: all, running, waiting, failed, done. |
+| `a` | Saved approvals. |
+| `esc` | Back one level. |
+
+Launch approval dialog: `o` once, `a` always, `d` deny, `esc` back. `↑` `↓`, `k` `j`, `pgup` `pgdn` scroll the phases and the whole script; the digest and the answers stay on the bottom row.
+
+Save dialog: type the name, `tab` switches between project and personal scope, `enter` saves, `esc` goes back.
+
+Saved approvals: `↑` `↓` or `k` `j` move, `x` or `d` revokes, `esc` goes back.
+
+## Slash commands
+
+Only a draft that starts with `/` is a command; `clear` typed as a word is a prompt. `/` at the start of the draft opens fuzzy completion over every name and alias below plus the server's own commands, and `/help` (or `f1`, `ctrl+g`, `?` on an empty draft) opens the same list grouped, with the live chord of each command. An unknown `/name` sends nothing, keeps the draft and adds a notice naming the closest command (`unknown command /claer; did you mean /clear?`). Server commands that are not listed here (MCP prompts, commands from `command(s)/` directories and plugin commands, as `GET /api/command` lists them) run on the server.
+
+The tables below are generated from the command manifest in `crates/plasma-tui-core/src/commands.rs`. Regenerate them with `PLASMA_UPDATE_CHEATSHEET=1 cargo test -p plasma-tui-core --test commands`; the same test fails when they drift.
+
+<!-- commands:start (generated from crates/plasma-tui-core/src/commands.rs) -->
+
+### App
+
+| Command | Aliases | Key | Source | What it does |
+|---|---|---|---|---|
+| `/help` |  | `ctrl+g` | client | Show every command and key. |
+| `/exit` | `/quit`, `/q` |  | client | Quit the client. |
+| `/settings` |  |  | client | Client settings, saved to state.json. |
+| `/theme [auto\|truecolor\|256\|16\|mono]` | `/themes` |  | client | Pick the colour tier. |
+| `/mode [fullscreen\|inline]` |  |  | client | Switch between the fullscreen and the inline screen. |
+| `/fullscreen` |  |  | client | Draw on the alternate screen with a scrollable transcript. |
+| `/inline` |  |  | client | Draw an inline viewport under the terminal's scrollback. |
+| `/reload` |  |  | client | Reload the location's configuration. |
+
+### Session
+
+| Command | Aliases | Key | Source | What it does |
+|---|---|---|---|---|
+| `/new` |  |  | client | Start a new session with the next prompt, keeping the model and agent. |
+| `/clear` |  |  | client | Like /new, and clear the screen. |
+| `/sessions` | `/resume`, `/continue` | `ctrl+s` | client | Switch to another session. |
+| `/rename [title]` |  |  | client | Rename the session; without a title the server writes one. |
+| `/fork` |  |  | client | Copy the session into a new one and switch to it. |
+| `/export [md\|json]` |  |  | client | Write the transcript to a file in the temporary directory. |
+| `/cd <directory>` |  |  | client | Move the session to another directory; before a session, switch the location. |
+| `/save-agent <id>` |  |  | client | Save the session's agent to the project under the given id. |
+| `/save-agent-global <id>` |  |  | client | Save the session's agent to the global configuration under the given id. |
+| `/tasks` | `/subagents` | `ctrl+a` | client | Open a child session: a task, subagent or teammate. |
+
+### Conversation
+
+| Command | Aliases | Key | Source | What it does |
+|---|---|---|---|---|
+| `/goal [text\|status\|clear\|pause\|resume]` |  |  | client | Show, set, clear, pause or resume the session goal. |
+| `/btw <question>` |  |  | client | Ask a side question; the answer is not added to the session. |
+| `/undo` | `/revert` |  | client | Take back the last prompt and put its text in the draft. |
+| `/redo` |  |  | client | Drop the staged undo and restore the history. |
+| `/context` |  |  | client | Show what the next request carries, by category. |
+| `/diff` |  |  | client | List the files the session changed. |
+| `/compact` |  |  | client | Summarise the history to free context. |
+| `/retry` |  |  | client | Retry a step that is waiting out its backoff now. |
+| `/review [commit\|branch\|pr]` |  |  | server | Review changes; defaults to uncommitted changes. |
+| `/init` |  |  | server | Guided AGENTS.md setup. |
+
+### Model and agent
+
+| Command | Aliases | Key | Source | What it does |
+|---|---|---|---|---|
+| `/models [provider/model]` | `/model` | `ctrl+t` | client | Switch the session's model. |
+| `/effort [level]` |  |  | client | Pick the reasoning effort for the session's model. |
+| `/agents [name]` | `/agent` |  | client | Switch the session's primary agent. |
+
+### Tools and integrations
+
+| Command | Aliases | Key | Source | What it does |
+|---|---|---|---|---|
+| `/skills` |  |  | client | Browse installed skills; enter mentions one in the draft. |
+| `/mcp` | `/mcps` |  | client | MCP servers; enter connects or disconnects one. |
+| `/connect [integration [key\|code]]` |  |  | client | Connect a provider: OAuth, a login command or an API key. |
+| `/status` |  |  | client | Show the server version and the MCP servers' state. |
+
+### Workflows
+
+| Command | Aliases | Key | Source | What it does |
+|---|---|---|---|---|
+| `/workflows` |  | `ctrl+w` | client | Workflow runs across sessions and launchable definitions. |
+| `/approvals` |  |  | client | Saved workflow launch approvals. |
+| `/ultracode [on\|off]` |  |  | client | Plan every substantive task of the session as a dynamic workflow; toggles without an argument. |
+
+<!-- commands:end -->
+
+Notes:
+
+- `/new` and `/clear` leave the session; the next prompt creates a new one with the agent and model of the session you left. `/clear` also clears the screen and its scrollback. Server data is never deleted.
+- `/settings` and `/theme` write the `settings` object under `preferences` in the Rust-owned `state.json` (`$XDG_STATE_HOME/plasma/state.json`); `cli.json` stays read-only. A `--screen` flag still wins over the stored screen.
+- `/goal <text>` sets an active goal under the session metadata `goal` and starts the turn; `/goal pause` and `/goal resume` change its status, resume also continues the turn; `/goal clear` removes it. A child session refuses `/goal`.
+- `/undo` cancels the newest prompt while it is still queued; otherwise it interrupts a running turn, waits for idle and stages a revert at that prompt. The prompt text returns to the draft. `/redo` drops the staged revert; the next prompt commits it.
+- `/connect <integration> <key>` never records the line in the prompt history. `/connect <integration>` or enter in the `/connect` list starts the integration's OAuth method, or else its login command, and waits for it. An OAuth method in `code` mode prints the URL and waits for `/connect <integration> <code>`.
+- `/context`, `/diff` and `/status` print their report as a notice. `/effort` opens a picker of the session model's effort levels; `/effort <level>` sets one and `/effort default` clears it. Before a session exists, `/effort` and a `/models` pick apply to the next session.
+- `/export` writes `plasma-<session>.md` or `.json` to the temporary directory and names the path in a notice.
+- `/cd <directory>` moves the open session (`POST /api/session/{id}/move`), which the server resolves against the session's directory and applies at the next step boundary. Before a session exists it switches the location the next session starts in; a relative directory is resolved against the current one.
+- `/save-agent <id>` and `/save-agent-global <id>` save the session's agent (`POST /api/agent`) to the project or the global configuration.
+- `/ultracode` toggles the session metadata `ultracode`; `/ultracode on` and `/ultracode off` set it. See [Ultracode](workflows.md#ultracode).
+
+## Commands of the old TUI this client does not have
+
+The TypeScript TUI removed in `5dca86a99f` had these commands. Each is left out on purpose:
+
+| Command | Why it is not here |
+|---|---|
+| `/timeline` | Jumping to a message needs a scroll anchor for a block in the fullscreen view; inline mode leaves scrollback to the terminal. Client work, not server work. |
+| `/worktrees` | Managing workspaces (`/api/worktree`) is planned with explicit workspace placement, which the server reserves but does not implement. |
+| `/open`, `/projects`, `/project` | Opening another project (`/api/project`) restarts the location; the CLI's `plasma <dir>` does this. |
+| `/plugins` | Plugin management (`/api/plugin`) belongs to the CLI. |
+| `/codex`, `/claude` | Harness sessions (`/api/harness`) need a harness transcript surface this client does not draw. |
+| `/watch`, `/channel`, `/conversations` | Watches, channels and the mailbox (`/api/watch`, `/api/session/{id}/channel`, `/api/session/{id}/mailbox`) need their own panels; out of scope for v1. |
+| `/share`, `/editor` | Sharing is a removed hosted service; an external editor needs a suspend-and-resume terminal path. |
+| `/search` | Searching the session needs a match index over the cached rows and a highlight pass in the fullscreen view; in inline mode the terminal's own search covers the scrollback. Client work, not server work. |
+| `/copy` | The client can write the clipboard with OSC 52, but nothing selects the message to copy: that needs a message cursor in the fullscreen view. In inline mode the terminal's own selection copies scrollback. |
+| `/restart` | The CLI supervises the server process; this client talks only to the endpoint in its handshake and follows a restarted server through the registration file. |
+| `/debug` | `/api/debug/location` is a diagnostic dump; `/status` reports the server and MCP state, and `plasma debug` prints the rest. |
+| `/terminal` | `/api/experimental/session/{id}/terminal` is an experimental persistent PTY that needs an embedded terminal pane; `!` runs one shell command in the session. |
+
+## Ids this client does not bind
+
+**Tombstoned ids.** These ids are `reserved: true` in the manifest. They exist only so that older `cli.json` files still parse, and they have no command in any client: `session.tab.history.forward`, `session.child.next`, `session.child.previous`, `dialog.plugins.install`, `session.sidebar.toggle`, `which-key.toggle`, `which-key.layout.toggle`, `which-key.pending.toggle`, `which-key.group.previous`, `which-key.group.next`, `which-key.scroll.up`, `which-key.scroll.down`, `which-key.page.up`, `which-key.page.down`, `which-key.home`, `which-key.end`.
+
+**Ids the Rust v1 client ignores.** All other manifest ids, for example `app.exit`, `plasma.settings`, `session.new`, `session.tab.*`, `session.quick_switch.*`, `terminal.toggle`, `mcp.list`, `diff.*`, `input.*`, `prompt.*` and `dialog.*`, parse and have no effect. Some of their features are slash commands here (`/exit`, `/settings`, `/new`, `/mcp`) without a rebindable key; tabs, the terminal pane, the diff viewer, the stash, the timeline and search are not in v1. The full list is in the manifest.

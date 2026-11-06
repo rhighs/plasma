@@ -1,0 +1,145 @@
+//! The facts the always-visible footer shows for the active session.
+
+use crate::app::AppState;
+use crate::session::model_slug;
+use crate::transcript::MessageKind;
+use plasma_protocol::{ModelInfo, TokenUsage};
+
+/// Context fill above this percentage is a warning.
+pub const CONTEXT_WARNING: f64 = 70.0;
+/// Context fill above this percentage is critical.
+pub const CONTEXT_CRITICAL: f64 = 90.0;
+
+/// How full the context window is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UsageLevel {
+    Normal,
+    Warning,
+    Critical,
+}
+
+/// The tokens the newest step left in context, against the model's window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContextUsage {
+    pub used: u64,
+    pub window: Option<u64>,
+}
+
+impl ContextUsage {
+    /// The fill percentage, when the window is known.
+    pub fn percent(&self) -> Option<f64> {
+        self.window
+            .filter(|window| *window > 0)
+            .map(|window| self.used as f64 * 100.0 / window as f64)
+    }
+
+    pub fn level(&self) -> UsageLevel {
+        match self.percent() {
+            Some(percent) if percent > CONTEXT_CRITICAL => UsageLevel::Critical,
+            Some(percent) if percent > CONTEXT_WARNING => UsageLevel::Warning,
+            _ => UsageLevel::Normal,
+        }
+    }
+}
+
+/// One footer's worth of session facts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Footer {
+    /// The model the active or next session runs on, suffixed with
+    /// `(fallback)` when the catalog picked it because the configuration names
+    /// none, so the line never hides which model a first send will use.
+    pub model: Option<String>,
+    pub context: ContextUsage,
+    pub input: u64,
+    pub output: u64,
+    /// The session's spend, when the server reported a non-zero cost.
+    pub cost: Option<f64>,
+    pub directory: Option<String>,
+    pub branch: Option<String>,
+}
+
+impl AppState {
+    /// The footer for the active session. Usage comes from the session
+    /// summary; the context fill comes from the newest step that reported
+    /// tokens, which the stream keeps current during a turn.
+    pub fn footer(&self) -> Footer {
+        let session_id = self.active_session();
+        let summary = session_id.and_then(|session_id| self.sessions.get(session_id));
+        let newest = session_id.and_then(|session_id| {
+            self.transcript
+                .messages(session_id)
+                .iter()
+                .rev()
+                .find_map(|message| match &message.kind {
+                    MessageKind::Assistant(assistant) if assistant.tokens.is_some() => {
+                        Some(assistant.as_ref())
+                    }
+                    _ => None,
+                })
+        });
+        let selected = summary
+            .and_then(|summary| summary.model.clone())
+            .or_else(|| newest.and_then(|assistant| assistant.model.as_ref().map(model_slug)))
+            .or_else(|| self.location.config.model.clone());
+        // The server lists its available models newest first and `Model.default`
+        // runs the first of them, so an unconfigured location starts here.
+        let fallback = selected
+            .is_none()
+            .then(|| self.catalog.models.items.first())
+            .flatten();
+        let slug = selected
+            .or_else(|| fallback.map(|model| format!("{}/{}", model.provider_id, model.model_id)));
+        let model = slug.as_ref().map(|slug| {
+            if fallback.is_some() {
+                format!("{slug} (fallback)")
+            } else {
+                slug.clone()
+            }
+        });
+        let used = newest
+            .and_then(|assistant| assistant.tokens.as_ref())
+            .map_or(0, context_tokens);
+        Footer {
+            context: ContextUsage {
+                used,
+                window: context_window(&self.catalog.models.items, slug.as_deref()),
+            },
+            model,
+            input: summary.map_or(0, |summary| count(summary.tokens.input)),
+            output: summary.map_or(0, |summary| count(summary.tokens.output)),
+            cost: summary
+                .map(|summary| summary.cost)
+                .filter(|cost| *cost > 0.0),
+            directory: self.location.directory().map(str::to_string),
+            branch: self.location.branch.clone(),
+        }
+    }
+}
+
+/// The tokens one step leaves in the window: its prompt, cache and output.
+pub fn context_tokens(tokens: &TokenUsage) -> u64 {
+    count(tokens.input)
+        .saturating_add(count(tokens.output))
+        .saturating_add(count(tokens.cache.read))
+        .saturating_add(count(tokens.cache.write))
+}
+
+/// The context window of a `provider/model#variant` slug.
+pub fn context_window(models: &[ModelInfo], slug: Option<&str>) -> Option<u64> {
+    let (provider, model) = slug?.split_once('/')?;
+    let model = model.split('#').next().unwrap_or(model);
+    models
+        .iter()
+        .find(|candidate| candidate.provider_id == provider && candidate.model_id == model)
+        .map(|candidate| candidate.limit.context)
+}
+
+/// A token count as an integer; negative and non-finite values count as zero.
+pub fn count(value: f64) -> u64 {
+    if !value.is_finite() || value <= 0.0 {
+        return 0;
+    }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let rounded = value as u64;
+    rounded
+}

@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# The one Rust gate: formatting, lint, build and every test lane.
+#
+# Guidelines: GEN-EP-010 (one gate), GEN-RS-005 (pinned toolchain, fmt, clippy,
+# tests, committed lockfile), GEN-RS-019 (workspace lints, warnings denied in
+# CI). The surface check lives in crates/plasma-tui-core/tests/surface.rs and
+# runs with the test lane.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo build --workspace --locked
+cargo test --workspace --locked

@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "private": true,
+  "name": "@plasma/control",
+  "version": "2.0.18",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "start": "bun run src/index.ts",
+    "migrate": "bun run script/migrate.ts",
+    "test": "bun test --only-failures",
+    "typecheck": "tsgo --noEmit",
+    "smoke": "bun run script/smoke.ts"
+  },
+  "dependencies": {
+    "@plasma/protocol": "workspace:*",
+    "@plasma/schema": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@tsconfig/bun": "catalog:",
+    "@types/bun": "catalog:",
+    "@typescript/native-preview": "catalog:",
+    "@plasma/remote": "workspace:*"
+  }
+}

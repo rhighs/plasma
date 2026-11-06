@@ -1,0 +1,24 @@
+{
+  "location": { "directory": "/tmp/app" },
+  "data": [
+    {
+      "id": "build",
+      "name": "Build",
+      "description": "Implements changes",
+      "model": { "id": "claude-sonnet-4-6", "providerID": "anthropic" },
+      "mode": "primary",
+      "hidden": false,
+      "color": "blue",
+      "steps": 40,
+      "timeout": 600000,
+      "permissions": [{ "action": "edit", "resource": "*", "effect": "ask" }]
+    },
+    {
+      "id": "explore",
+      "name": "Explore",
+      "mode": "subagent",
+      "hidden": true,
+      "permissions": []
+    }
+  ]
+}

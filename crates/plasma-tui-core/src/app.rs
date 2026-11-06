@@ -1,0 +1,1241 @@
+//! The complete client state.
+//!
+//! Everything the renderer needs is reachable from [`AppState`]. Sub-states
+//! own one concern each so the reducer mutates the narrowest field it can and
+//! the renderer reads derived views instead of assembling facts itself.
+
+use crate::composer::Composer;
+use crate::config::Config;
+use crate::overlay::Overlays;
+use crate::scroll::TranscriptScroll;
+use crate::session::Sessions;
+use crate::transcript::{Block, Emission, Transcript};
+use crate::workflow::WorkflowState;
+use plasma_protocol::{
+    AgentInfo, CommandInfo, FileEntry, FormAnswer, FormField, FormInfo, FormOption, FormValue,
+    IntegrationInfo, LocationInfo, McpServer, ModelInfo, ModelRef, PermissionReply,
+    PermissionRequest, ReferenceInfo, SkillInfo,
+};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+/// Up to this many event IDs are remembered for duplicate suppression.
+const SEEN_EVENT_LIMIT: usize = 4096;
+
+/// What the event stream is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectionStatus {
+    Disconnected,
+    Connecting,
+    Connected,
+    Reconnecting,
+}
+
+/// Connection state, the client clock and duplicate-event suppression.
+///
+/// `now` advances only while the stream is connected, so elapsed timers stop
+/// the moment the connection drops and never catch up on a missed interval.
+#[derive(Debug, Clone)]
+pub struct Connection {
+    status: ConnectionStatus,
+    attempt: u32,
+    error: Option<String>,
+    now: f64,
+    frozen_at: Option<f64>,
+    connected_once: bool,
+    seen: SeenEvents,
+}
+
+impl Default for Connection {
+    fn default() -> Self {
+        Self {
+            status: ConnectionStatus::Disconnected,
+            attempt: 0,
+            error: None,
+            now: 0.0,
+            frozen_at: None,
+            connected_once: false,
+            seen: SeenEvents::default(),
+        }
+    }
+}
+
+impl Connection {
+    pub fn status(&self) -> ConnectionStatus {
+        self.status
+    }
+
+    pub fn attempt(&self) -> u32 {
+        self.attempt
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    pub fn now(&self) -> f64 {
+        self.now
+    }
+
+    pub fn frozen_at(&self) -> Option<f64> {
+        self.frozen_at
+    }
+
+    pub fn is_connected(&self) -> bool {
+        self.status == ConnectionStatus::Connected
+    }
+
+    pub fn connected_once(&self) -> bool {
+        self.connected_once
+    }
+
+    /// Advance the clock. A disconnected client ignores ticks, which freezes
+    /// every elapsed timer derived from `now`.
+    pub(crate) fn tick(&mut self, now: f64) {
+        if self.status == ConnectionStatus::Connected {
+            self.now = now;
+        }
+    }
+
+    /// Enter the connected state. Returns whether this was a new connection,
+    /// which is when the caller refetches volatile state; a duplicate
+    /// `server.connected`/connection message is a no-op.
+    pub(crate) fn connect(&mut self) -> bool {
+        let was_connected = self.status == ConnectionStatus::Connected;
+        self.status = ConnectionStatus::Connected;
+        self.attempt = 0;
+        self.error = None;
+        self.frozen_at = None;
+        self.connected_once = true;
+        !was_connected
+    }
+
+    /// Enter a disconnected state. Returns whether the stream had been live,
+    /// which is when one notice is warranted.
+    pub(crate) fn disconnect(
+        &mut self,
+        status: ConnectionStatus,
+        attempt: u32,
+        error: Option<String>,
+    ) -> bool {
+        let was_connected = self.status == ConnectionStatus::Connected;
+        if was_connected {
+            self.frozen_at = Some(self.now);
+        }
+        self.status = status;
+        self.attempt = attempt;
+        self.error = error;
+        was_connected
+    }
+
+    pub(crate) fn shutdown(&mut self) {
+        if self.status == ConnectionStatus::Connected {
+            self.frozen_at = Some(self.now);
+        }
+        self.status = ConnectionStatus::Disconnected;
+        self.attempt = 0;
+        self.error = None;
+    }
+
+    /// Remember an event ID. Returns false for a duplicate that must be ignored.
+    pub(crate) fn record_event(&mut self, event_id: &str) -> bool {
+        self.seen.insert(event_id)
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+struct SeenEvents {
+    order: VecDeque<String>,
+    ids: BTreeSet<String>,
+}
+
+impl SeenEvents {
+    fn insert(&mut self, event_id: &str) -> bool {
+        if !self.ids.insert(event_id.to_string()) {
+            return false;
+        }
+        self.order.push_back(event_id.to_string());
+        if self.order.len() <= SEEN_EVENT_LIMIT {
+            return true;
+        }
+        if let Some(expired) = self.order.pop_front() {
+            self.ids.remove(&expired);
+        }
+        true
+    }
+}
+
+/// The location this client is attached to and its configuration.
+#[derive(Debug, Clone, Default)]
+pub struct LocationState {
+    pub info: Option<LocationInfo>,
+    pub config: Config,
+    /// Set by `location.shutdown`; a read is pending.
+    pub stale: bool,
+    /// The checked-out branch from `vcs.get`, when the location has one.
+    pub branch: Option<String>,
+}
+
+impl LocationState {
+    pub fn directory(&self) -> Option<&str> {
+        self.info.as_ref().map(|info| info.directory.as_str())
+    }
+}
+
+/// The answer being typed into one form.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FormInput {
+    values: BTreeMap<String, String>,
+    /// The chosen values of each multiselect, kept as a list because an
+    /// option value can contain any character, a comma included.
+    picks: BTreeMap<String, Vec<String>>,
+    focus: usize,
+    /// The highlighted option of the focused field, for fields with options.
+    option: usize,
+    error: Option<String>,
+}
+
+impl FormInput {
+    fn for_form(form: &FormInfo) -> Self {
+        let values = form
+            .fields
+            .iter()
+            .filter(|field| !field_hidden(field))
+            .map(|field| (field.key().to_string(), field_default(field)))
+            .collect();
+        let picks = form
+            .fields
+            .iter()
+            .filter_map(|field| match field {
+                FormField::Multiselect { key, default, .. } if !field_hidden(field) => {
+                    Some((key.clone(), default.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        let mut input = Self {
+            values,
+            picks,
+            focus: 0,
+            option: 0,
+            error: None,
+        };
+        input.option = visible_fields(form)
+            .first()
+            .map_or(0, |field| input.selected_option(field));
+        input
+    }
+
+    /// The option index the field's current value names, or the first one.
+    fn selected_option(&self, field: &FormField) -> usize {
+        let first = match field {
+            FormField::Multiselect { .. } => self.picks(field.key()).first(),
+            _ => self.values.get(field.key()),
+        };
+        let options = field_options(field);
+        options
+            .iter()
+            .position(|option| Some(&option.value) == first)
+            .unwrap_or(match first {
+                Some(value) if typable(field) && !value.is_empty() => options.len(),
+                _ => 0,
+            })
+    }
+
+    pub fn value(&self, key: &str) -> Option<&str> {
+        self.values.get(key).map(String::as_str)
+    }
+
+    /// The chosen values of a multiselect, options in declared order first.
+    pub fn picks(&self, key: &str) -> &[String] {
+        self.picks.get(key).map_or(&[], Vec::as_slice)
+    }
+
+    pub fn focus(&self) -> usize {
+        self.focus
+    }
+
+    /// The highlighted option of the focused field.
+    pub fn option(&self) -> usize {
+        self.option
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    pub fn set_error(&mut self, error: Option<String>) {
+        self.error = error;
+    }
+}
+
+/// Pending interactive requests in arrival order.
+///
+/// The first permission and the first form own the request zone; resolving one
+/// reveals the next without reordering the queue. `scroll` moves the visible
+/// window without changing which request receives the answer.
+#[derive(Debug, Clone, Default)]
+pub struct Requests {
+    permissions: Vec<PermissionRequest>,
+    forms: Vec<FormInfo>,
+    inputs: BTreeMap<String, FormInput>,
+    scroll: usize,
+}
+
+impl Requests {
+    pub fn permissions(&self) -> &[PermissionRequest] {
+        &self.permissions
+    }
+
+    pub fn forms(&self) -> &[FormInfo] {
+        &self.forms
+    }
+
+    pub fn permission_head(&self) -> Option<&PermissionRequest> {
+        self.permissions.first()
+    }
+
+    pub fn form_head(&self) -> Option<&FormInfo> {
+        self.forms.first()
+    }
+
+    /// The first permission that belongs to the active session.
+    pub fn permission_for(&self, session_id: &str) -> Option<&PermissionRequest> {
+        self.permissions
+            .iter()
+            .find(|request| request.session_id == session_id)
+    }
+
+    /// The first form that belongs to the active session.
+    pub fn form_for(&self, session_id: &str) -> Option<&FormInfo> {
+        self.forms.iter().find(|form| form.session_id == session_id)
+    }
+
+    /// The first permission raised by any session in `scope`, in arrival
+    /// order: the active session and its descendants.
+    pub fn permission_in(&self, scope: &[String]) -> Option<&PermissionRequest> {
+        self.permissions
+            .iter()
+            .find(|request| scope.contains(&request.session_id))
+    }
+
+    /// The first form raised by any session in `scope`, in arrival order.
+    pub fn form_in(&self, scope: &[String]) -> Option<&FormInfo> {
+        self.forms
+            .iter()
+            .find(|form| scope.contains(&form.session_id))
+    }
+
+    /// Permissions plus forms queued for one session.
+    pub fn pending_for(&self, session_id: &str) -> usize {
+        self.permissions
+            .iter()
+            .filter(|request| request.session_id == session_id)
+            .count()
+            + self
+                .forms
+                .iter()
+                .filter(|form| form.session_id == session_id)
+                .count()
+    }
+
+    /// Every session with a queued permission or form.
+    pub fn sessions(&self) -> BTreeSet<&str> {
+        self.permissions
+            .iter()
+            .map(|request| request.session_id.as_str())
+            .chain(self.forms.iter().map(|form| form.session_id.as_str()))
+            .collect()
+    }
+
+    /// The visible window into the request queue.
+    pub fn scroll(&self) -> usize {
+        self.scroll
+    }
+
+    /// Scroll the request zone. The answer target never moves with it.
+    pub fn scroll_by(&mut self, delta: isize, total_rows: usize) {
+        let max = total_rows.saturating_sub(1);
+        let next = if delta < 0 {
+            self.scroll.saturating_sub(delta.unsigned_abs())
+        } else {
+            self.scroll.saturating_add(delta.unsigned_abs())
+        };
+        self.scroll = next.min(max);
+    }
+
+    pub fn reset_scroll(&mut self) {
+        self.scroll = 0;
+    }
+
+    /// Queue a permission request. The same ID is only queued once.
+    pub fn queue_permission(&mut self, request: PermissionRequest) {
+        if self
+            .permissions
+            .iter()
+            .any(|queued| queued.id == request.id)
+        {
+            return;
+        }
+        self.permissions.push(request);
+    }
+
+    /// Queue a form and prepare its editable answer. A known ID is ignored.
+    pub fn queue_form(&mut self, form: FormInfo) {
+        if self.forms.iter().any(|queued| queued.id == form.id) {
+            return;
+        }
+        self.inputs
+            .insert(form.id.clone(), FormInput::for_form(&form));
+        self.forms.push(form);
+    }
+
+    pub fn resolve_permission(&mut self, request_id: &str) -> Option<PermissionRequest> {
+        let index = self
+            .permissions
+            .iter()
+            .position(|request| request.id == request_id)?;
+        Some(self.permissions.remove(index))
+    }
+
+    pub fn resolve_form(&mut self, form_id: &str) -> Option<FormInfo> {
+        let index = self.forms.iter().position(|form| form.id == form_id)?;
+        self.inputs.remove(form_id);
+        Some(self.forms.remove(index))
+    }
+
+    pub fn form_input(&self, form_id: &str) -> Option<&FormInput> {
+        self.inputs.get(form_id)
+    }
+
+    pub fn form_input_mut(&mut self, form_id: &str) -> Option<&mut FormInput> {
+        self.inputs.get_mut(form_id)
+    }
+
+    /// Move the form's focus one visible field forward or backward.
+    pub fn focus_form(&mut self, form_id: &str, delta: isize) {
+        let Some(form) = self.forms.iter().find(|form| form.id == form_id) else {
+            return;
+        };
+        let fields = visible_fields(form);
+        let count = fields.len();
+        let Some(input) = self.inputs.get_mut(form_id) else {
+            return;
+        };
+        if count == 0 {
+            input.focus = 0;
+            return;
+        }
+        let current = input.focus.min(count - 1);
+        let next = if delta < 0 {
+            (current + count - delta.unsigned_abs() % count) % count
+        } else {
+            (current + delta.unsigned_abs()) % count
+        };
+        input.focus = next;
+        input.option = input.selected_option(fields[next]);
+    }
+
+    /// Move the highlighted choice of the focused field. A single choice or a
+    /// yes/no selects the choice it lands on; a multiselect only moves.
+    pub fn move_form_option(&mut self, form_id: &str, delta: isize) {
+        let Some(form) = self.forms.iter().find(|form| form.id == form_id) else {
+            return;
+        };
+        let fields = visible_fields(form);
+        let Some(input) = self.inputs.get_mut(form_id) else {
+            return;
+        };
+        let Some(field) = fields.get(input.focus) else {
+            return;
+        };
+        let choices = field_choices(field);
+        if choices.is_empty() {
+            return;
+        }
+        let count = choices.len() + usize::from(typable(field));
+        let current = input.option.min(count - 1);
+        input.option = if delta < 0 {
+            (current + count - delta.unsigned_abs() % count) % count
+        } else {
+            (current + delta.unsigned_abs()) % count
+        };
+        if matches!(field, FormField::String { .. } | FormField::Boolean { .. })
+            && let Some(buffer) = input.values.get_mut(field.key())
+        {
+            *buffer = choices
+                .get(input.option)
+                .map(|choice| choice.0.clone())
+                .unwrap_or_default();
+            input.error = None;
+        }
+    }
+
+    /// Enter on a single choice or a yes/no that nothing was picked for yet:
+    /// take the highlighted choice. A typed answer is kept.
+    pub fn pick_form_option(&mut self, form_id: &str) {
+        let Some(form) = self.forms.iter().find(|form| form.id == form_id) else {
+            return;
+        };
+        let fields = visible_fields(form);
+        let Some(input) = self.inputs.get_mut(form_id) else {
+            return;
+        };
+        let Some(field) = fields.get(input.focus) else {
+            return;
+        };
+        if !matches!(field, FormField::String { .. } | FormField::Boolean { .. })
+            || typing_custom(input, field)
+        {
+            return;
+        }
+        let choices = field_choices(field);
+        if let Some((value, _)) = choices.get(input.option.min(choices.len().saturating_sub(1)))
+            && let Some(buffer) = input.values.get_mut(field.key())
+            && buffer.is_empty()
+        {
+            *buffer = value.clone();
+            input.error = None;
+        }
+    }
+
+    /// The focused field of a form.
+    pub fn focused_field(&self, form_id: &str) -> Option<&FormField> {
+        let form = self.forms.iter().find(|form| form.id == form_id)?;
+        let focus = self.inputs.get(form_id).map_or(0, FormInput::focus);
+        visible_fields(form).get(focus).copied()
+    }
+
+    /// Whether the focus is on the form's last visible field.
+    pub fn form_at_last(&self, form_id: &str) -> bool {
+        let Some(form) = self.forms.iter().find(|form| form.id == form_id) else {
+            return true;
+        };
+        let focus = self.inputs.get(form_id).map_or(0, FormInput::focus);
+        focus + 1 >= visible_fields(form).len()
+    }
+
+    /// Insert a character into the focused form field.
+    pub fn insert_form(&mut self, form_id: &str, value: char) {
+        let Some(form) = self.forms.iter().find(|form| form.id == form_id) else {
+            return;
+        };
+        let fields = visible_fields(form);
+        let Some(field) = fields.get(self.inputs.get(form_id).map_or(0, FormInput::focus)) else {
+            return;
+        };
+        if matches!(
+            field,
+            FormField::Boolean { .. } | FormField::External { .. } | FormField::Multiselect { .. }
+        ) {
+            return;
+        }
+        if let FormField::String {
+            options,
+            custom: Some(false),
+            ..
+        } = field
+            && !options.is_empty()
+        {
+            return;
+        }
+        let picked = field_options(field)
+            .iter()
+            .map(|option| option.value.clone())
+            .collect::<Vec<_>>();
+        let single = matches!(field, FormField::String { .. });
+        let key = field.key().to_string();
+        if let Some(input) = self.inputs.get_mut(form_id)
+            && let Some(buffer) = input.values.get_mut(&key)
+        {
+            // Typing over a picked option starts a custom answer.
+            if single && picked.contains(buffer) {
+                buffer.clear();
+            }
+            buffer.push(value);
+            if single && !picked.is_empty() {
+                input.option = picked.len();
+            }
+            input.error = None;
+        }
+    }
+
+    /// Delete the last character of the focused form field.
+    pub fn backspace_form(&mut self, form_id: &str) {
+        let Some(form) = self.forms.iter().find(|form| form.id == form_id) else {
+            return;
+        };
+        let fields = visible_fields(form);
+        let Some(field) = fields.get(self.inputs.get(form_id).map_or(0, FormInput::focus)) else {
+            return;
+        };
+        if matches!(
+            field,
+            FormField::Boolean { .. } | FormField::External { .. } | FormField::Multiselect { .. }
+        ) {
+            return;
+        }
+        let key = field.key().to_string();
+        if let Some(input) = self.inputs.get_mut(form_id)
+            && let Some(buffer) = input.values.get_mut(&key)
+        {
+            buffer.pop();
+            input.error = None;
+        }
+    }
+
+    /// The space key on the focused field: toggle a boolean, pick or cycle
+    /// the option of a single choice, add or remove the highlighted option of
+    /// a multiselect, and type a space into free text.
+    pub fn toggle_form(&mut self, form_id: &str) {
+        let Some(form) = self.forms.iter().find(|form| form.id == form_id) else {
+            return;
+        };
+        let fields = visible_fields(form);
+        let Some(field) = fields.get(self.inputs.get(form_id).map_or(0, FormInput::focus)) else {
+            return;
+        };
+        let key = field.key().to_string();
+        let Some(input) = self.inputs.get_mut(form_id) else {
+            return;
+        };
+        if let FormField::Multiselect { options, .. } = field {
+            let Some(option) = options.get(input.option) else {
+                return;
+            };
+            let mut chosen = input.picks.remove(&key).unwrap_or_default();
+            match chosen.iter().position(|value| *value == option.value) {
+                Some(index) => {
+                    chosen.remove(index);
+                }
+                None => chosen.push(option.value.clone()),
+            }
+            // Options keep their declared order; values outside them follow.
+            let ordered = options
+                .iter()
+                .filter(|option| chosen.contains(&option.value))
+                .map(|option| option.value.clone())
+                .chain(
+                    chosen
+                        .iter()
+                        .filter(|value| !options.iter().any(|option| option.value == **value))
+                        .cloned(),
+                )
+                .collect();
+            input.picks.insert(key, ordered);
+            input.error = None;
+            return;
+        }
+        let Some(buffer) = input.values.get_mut(&key) else {
+            return;
+        };
+        match field {
+            FormField::Boolean { .. } => {
+                *buffer = if buffer == "true" { "false" } else { "true" }.to_string();
+                input.error = None;
+            }
+            FormField::String { options, .. }
+                if input.option < options.len()
+                    && (buffer.is_empty()
+                        || options.iter().any(|option| option.value == *buffer)) =>
+            {
+                let current = input.option.min(options.len() - 1);
+                if options[current].value == *buffer {
+                    input.option = (current + 1) % options.len();
+                } else {
+                    input.option = current;
+                }
+                *buffer = options[input.option].value.clone();
+                input.error = None;
+            }
+            FormField::Multiselect { .. } | FormField::External { .. } => {}
+            _ => self.insert_form(form_id, ' '),
+        }
+    }
+
+    /// Pick the `number`th choice (counted from one) of the focused field: a
+    /// boolean's yes or no, a single choice's option, or a multiselect option
+    /// to toggle. False when the field offers no such choice, so the caller
+    /// can treat the key as typed text instead.
+    pub fn choose_form(&mut self, form_id: &str, number: usize) -> bool {
+        let Some(form) = self.forms.iter().find(|form| form.id == form_id) else {
+            return false;
+        };
+        let fields = visible_fields(form);
+        let Some(input) = self.inputs.get_mut(form_id) else {
+            return false;
+        };
+        let Some(field) = fields.get(input.focus) else {
+            return false;
+        };
+        if typing_custom(input, field) {
+            return false;
+        }
+        let choices = field_choices(field);
+        let Some(index) = number.checked_sub(1).filter(|index| *index < choices.len()) else {
+            return false;
+        };
+        input.option = index;
+        input.error = None;
+        if matches!(field, FormField::Multiselect { .. }) {
+            self.toggle_form(form_id);
+            return true;
+        }
+        if let Some(buffer) = input.values.get_mut(field.key()) {
+            *buffer = choices[index].0.clone();
+        }
+        true
+    }
+
+    /// Whether the focused field holds a typed answer that names none of its
+    /// options, so a digit is part of that answer rather than a pick.
+    pub fn form_typing(&self, form_id: &str) -> bool {
+        let Some(form) = self.forms.iter().find(|form| form.id == form_id) else {
+            return false;
+        };
+        let Some(input) = self.inputs.get(form_id) else {
+            return false;
+        };
+        visible_fields(form)
+            .get(input.focus)
+            .is_some_and(|field| typing_custom(input, field))
+    }
+
+    /// How many numbered choices the focused field offers.
+    pub fn form_choices(&self, form_id: &str) -> usize {
+        let Some(form) = self.forms.iter().find(|form| form.id == form_id) else {
+            return 0;
+        };
+        let focus = self.inputs.get(form_id).map_or(0, FormInput::focus);
+        visible_fields(form)
+            .get(focus)
+            .map_or(0, |field| field_choices(field).len())
+    }
+
+    /// Whether the form is one question answered by one pick, so choosing
+    /// an option can submit it at once.
+    pub fn form_single_choice(&self, form_id: &str) -> bool {
+        self.forms
+            .iter()
+            .find(|form| form.id == form_id)
+            .is_some_and(|form| match visible_fields(form).as_slice() {
+                [FormField::Boolean { .. }] => true,
+                [FormField::String { options, .. }] => !options.is_empty(),
+                _ => false,
+            })
+    }
+
+    /// Validate and convert the typed answer. An empty required field is an
+    /// error, never an empty submission.
+    pub fn form_answer(&self, form_id: &str) -> Result<FormAnswer, String> {
+        let form = self
+            .forms
+            .iter()
+            .find(|form| form.id == form_id)
+            .ok_or_else(|| "the form is no longer pending".to_string())?;
+        let input = self
+            .inputs
+            .get(form_id)
+            .ok_or_else(|| "the form has no answer buffer".to_string())?;
+        let mut answer = FormAnswer::new();
+        for (index, field) in visible_fields(form).into_iter().enumerate() {
+            let value = input.values.get(field.key()).cloned().unwrap_or_default();
+            // Enter on a choice the operator has not picked takes the option
+            // the arrow points at, as the focused field draws it.
+            let value = match field {
+                FormField::String { options, .. } if index == input.focus && value.is_empty() => {
+                    options
+                        .get(input.option)
+                        .map_or(value, |option| option.value.clone())
+                }
+                _ => value,
+            };
+            match field {
+                FormField::String { required, .. } => {
+                    if required.unwrap_or(false) && value.trim().is_empty() {
+                        return Err(required_message(field));
+                    }
+                    if !value.trim().is_empty() {
+                        answer.insert(field.key().to_string(), FormValue::String(value));
+                    }
+                }
+                FormField::Number { required, .. } => {
+                    if required.unwrap_or(false) && value.trim().is_empty() {
+                        return Err(required_message(field));
+                    }
+                    if !value.trim().is_empty() {
+                        let parsed = value
+                            .trim()
+                            .parse::<f64>()
+                            .map_err(|_| format!("{} must be a number", field_label(field)))?;
+                        answer.insert(field.key().to_string(), FormValue::Number(parsed));
+                    }
+                }
+                FormField::Integer { required, .. } => {
+                    if required.unwrap_or(false) && value.trim().is_empty() {
+                        return Err(required_message(field));
+                    }
+                    if !value.trim().is_empty() {
+                        let parsed = value.trim().parse::<i64>().map_err(|_| {
+                            format!("{} must be a whole number", field_label(field))
+                        })?;
+                        #[allow(clippy::cast_precision_loss)]
+                        answer.insert(field.key().to_string(), FormValue::Number(parsed as f64));
+                    }
+                }
+                FormField::Boolean { .. } => {
+                    answer.insert(field.key().to_string(), FormValue::Boolean(value == "true"));
+                }
+                FormField::Multiselect { required, .. } => {
+                    let values = input.picks(field.key()).to_vec();
+                    if required.unwrap_or(false) && values.is_empty() {
+                        return Err(required_message(field));
+                    }
+                    if !values.is_empty() {
+                        answer.insert(field.key().to_string(), FormValue::Strings(values));
+                    }
+                }
+                FormField::External { .. } => {}
+            }
+        }
+        if answer.is_empty()
+            && visible_fields(form)
+                .iter()
+                .any(|field| !matches!(field, FormField::External { .. }))
+        {
+            return Err("answer at least one question or press esc".to_string());
+        }
+        Ok(answer)
+    }
+
+    /// Replace one session's permissions without disturbing other sessions.
+    pub fn replace_permissions(&mut self, session_id: &str, requests: Vec<PermissionRequest>) {
+        self.permissions
+            .retain(|request| request.session_id != session_id);
+        for request in requests {
+            self.queue_permission(request);
+        }
+    }
+
+    /// Replace one session's forms without disturbing other owners.
+    pub fn replace_forms(&mut self, session_id: &str, forms: Vec<FormInfo>) {
+        self.forms.retain(|form| form.session_id != session_id);
+        for form in forms {
+            self.queue_form(form);
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.permissions.clear();
+        self.forms.clear();
+        self.inputs.clear();
+        self.scroll = 0;
+    }
+}
+
+fn typing_custom(input: &FormInput, field: &FormField) -> bool {
+    let FormField::String { options, .. } = field else {
+        return false;
+    };
+    let value = input.values.get(field.key()).map_or("", String::as_str);
+    !options.is_empty()
+        && (input.option >= options.len()
+            || (!value.is_empty() && !options.iter().any(|option| option.value == value)))
+}
+
+/// Whether a choice field also takes a typed answer, offered as a last row.
+pub fn typable(field: &FormField) -> bool {
+    matches!(field, FormField::String { options, custom, .. } if !options.is_empty() && *custom != Some(false))
+}
+
+/// The visible fields of a form, in display order.
+pub fn visible_fields(form: &FormInfo) -> Vec<&FormField> {
+    form.fields
+        .iter()
+        .filter(|field| !field_hidden(field))
+        .collect()
+}
+
+/// The options a field offers: a single choice or a multiselect.
+pub fn field_options(field: &FormField) -> &[FormOption] {
+    match field {
+        FormField::String { options, .. } | FormField::Multiselect { options, .. } => options,
+        _ => &[],
+    }
+}
+
+/// The numbered choices a field offers as `(value, label)`: a boolean's yes
+/// and no, or a choice field's options. Free text offers none.
+pub fn field_choices(field: &FormField) -> Vec<(String, String)> {
+    match field {
+        FormField::Boolean { .. } => vec![
+            ("true".to_string(), "Yes".to_string()),
+            ("false".to_string(), "No".to_string()),
+        ],
+        field => field_options(field)
+            .iter()
+            .map(|option| (option.value.clone(), option.label.clone()))
+            .collect(),
+    }
+}
+
+/// Whether a form field is hidden from the operator.
+pub fn field_hidden(field: &FormField) -> bool {
+    match field {
+        FormField::String { hidden, .. }
+        | FormField::Number { hidden, .. }
+        | FormField::Integer { hidden, .. }
+        | FormField::Boolean { hidden, .. }
+        | FormField::Multiselect { hidden, .. } => hidden.unwrap_or(false),
+        FormField::External { .. } => false,
+    }
+}
+
+/// The label a form field is shown with.
+pub fn field_label(field: &FormField) -> String {
+    let key = field.key().to_string();
+    match field {
+        FormField::String { title, .. }
+        | FormField::Number { title, .. }
+        | FormField::Integer { title, .. }
+        | FormField::Boolean { title, .. }
+        | FormField::Multiselect { title, .. }
+        | FormField::External { title, .. } => title.clone().unwrap_or(key),
+    }
+}
+
+/// The decision recorded for one answered permission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnswerKind {
+    Once,
+    Always,
+    Rejected,
+}
+
+impl From<PermissionReply> for AnswerKind {
+    fn from(reply: PermissionReply) -> Self {
+        match reply {
+            PermissionReply::Once => Self::Once,
+            PermissionReply::Always => Self::Always,
+            PermissionReply::Reject => Self::Rejected,
+        }
+    }
+}
+
+impl AnswerKind {
+    pub fn verb(self) -> &'static str {
+        match self {
+            Self::Once => "allowed once",
+            Self::Always => "allowed always",
+            Self::Rejected => "rejected",
+        }
+    }
+}
+
+fn field_default(field: &FormField) -> String {
+    match field {
+        FormField::String {
+            default,
+            options,
+            custom,
+            ..
+        } => default
+            .clone()
+            .or_else(|| {
+                if custom.unwrap_or(false) {
+                    return None;
+                }
+                options.first().map(|option| option.value.clone())
+            })
+            .unwrap_or_default(),
+        FormField::Number { default, .. } | FormField::Integer { default, .. } => {
+            default.as_ref().map(number_text).unwrap_or_default()
+        }
+        FormField::Boolean { default, .. } => {
+            if default.unwrap_or(false) {
+                "true".to_string()
+            } else {
+                "false".to_string()
+            }
+        }
+        FormField::Multiselect { .. } | FormField::External { .. } => String::new(),
+    }
+}
+
+fn number_text(number: &plasma_protocol::FormNumber) -> String {
+    match number {
+        plasma_protocol::FormNumber::Finite(value) => value.to_string(),
+        plasma_protocol::FormNumber::Unbounded(value) => value.clone(),
+    }
+}
+
+fn required_message(field: &FormField) -> String {
+    format!("{} is required", field_label(field))
+}
+
+/// A value read once from the server and refreshed on request.
+#[derive(Debug, Clone)]
+pub struct Loaded<T> {
+    pub items: Vec<T>,
+    pub loaded: bool,
+    pub loading: bool,
+    pub error: Option<String>,
+}
+
+impl<T> Default for Loaded<T> {
+    fn default() -> Self {
+        Self {
+            items: Vec::new(),
+            loaded: false,
+            loading: false,
+            error: None,
+        }
+    }
+}
+
+impl<T> Loaded<T> {
+    /// Mark a read as in flight, clearing a previous error.
+    pub fn begin(&mut self) {
+        self.loading = true;
+        self.error = None;
+    }
+
+    /// Apply a successful read.
+    pub fn succeed(&mut self, items: Vec<T>) {
+        self.items = items;
+        self.loaded = true;
+        self.loading = false;
+        self.error = None;
+    }
+
+    /// Record a failed read without dropping the last known items.
+    pub fn fail(&mut self, error: String) {
+        self.loading = false;
+        self.error = Some(error);
+    }
+}
+
+/// One catalogue a read can target, so a failure reaches the right overlay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CatalogPart {
+    Sessions,
+    Models,
+    Agents,
+    Commands,
+    References,
+    Workflows,
+    Skills,
+    Mcp,
+    Integrations,
+}
+
+impl CatalogPart {
+    /// The overlay this catalogue feeds.
+    pub fn overlay(self) -> crate::overlay::Overlay {
+        match self {
+            Self::Sessions => crate::overlay::Overlay::Sessions,
+            Self::Models => crate::overlay::Overlay::Models,
+            Self::Agents => crate::overlay::Overlay::AgentPicker,
+            Self::Skills => crate::overlay::Overlay::Skills,
+            Self::Mcp => crate::overlay::Overlay::Mcp,
+            Self::Integrations => crate::overlay::Overlay::Connect,
+            Self::Commands => crate::overlay::Overlay::Palette,
+            Self::References => crate::overlay::Overlay::Palette,
+            Self::Workflows => crate::overlay::Overlay::Workflows,
+        }
+    }
+}
+
+/// The server-owned catalogues the composer overlays read.
+#[derive(Debug, Clone, Default)]
+pub struct Catalog {
+    pub models: Loaded<ModelInfo>,
+    pub agents: Loaded<AgentInfo>,
+    pub commands: Loaded<CommandInfo>,
+    pub references: Loaded<ReferenceInfo>,
+    pub skills: Loaded<SkillInfo>,
+    pub mcp: Loaded<McpServer>,
+    pub integrations: Loaded<IntegrationInfo>,
+    pub files: FileMatches,
+}
+
+/// The newest `fs.find` answer for the `@` popup.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileMatches {
+    /// The newest query sent to `fs.find`. Searches run concurrently, so an
+    /// answer to any other query arrived late and is dropped.
+    pub requested: Option<String>,
+    pub query: String,
+    /// The directory the entry paths are relative to.
+    pub directory: Option<String>,
+    pub entries: Vec<FileEntry>,
+}
+
+/// The whole client state.
+#[derive(Debug, Clone, Default)]
+pub struct AppState {
+    pub connection: Connection,
+    pub location: LocationState,
+    pub sessions: Sessions,
+    pub active_session: Option<String>,
+    pub transcript: Transcript,
+    pub composer: Composer,
+    pub catalog: Catalog,
+    pub overlays: Overlays,
+    pub requests: Requests,
+    pub workflow: WorkflowState,
+    /// The first prompt of a session create that is still in flight. A submit
+    /// while it is set is ignored, so one Enter creates one session.
+    pub creating: Option<String>,
+    /// A transient client-level notice shown on the status line, for
+    /// outcomes that have no session to append to.
+    pub notice: Option<Notice>,
+    /// The newest message-page request per session. A response tagged with an
+    /// older generation is stale and dropped.
+    pub message_fetches: BTreeMap<String, u64>,
+    /// The newest `session.active` request. A response tagged with an older
+    /// generation is stale and dropped.
+    pub active_fetch: u64,
+    /// Per session, the newest `session.active` generation issued when a live
+    /// execution event last set its running state. A snapshot requested no later
+    /// than that event is older than it and leaves the session alone.
+    pub status_events: BTreeMap<String, u64>,
+    /// Inbox items announced by `session.inbox.enqueued`, shown when their
+    /// `session.inbox.delivered` arrives.
+    pub queued: BTreeMap<String, QueuedItem>,
+    /// The fullscreen transcript position for the active session.
+    pub scroll: TranscriptScroll,
+    /// The session whose retained range is held because the operator is
+    /// scrolled away from its newest row: trimming the top would move the
+    /// rows in view.
+    pub scroll_hold: Option<String>,
+    /// The settings stored in `state.json`.
+    pub settings: crate::settings::Settings,
+    /// The screen the runtime draws on.
+    pub screen: crate::config::ScreenMode,
+    /// The live chord label per keybind id, set by the runtime from its
+    /// keymap. An id missing here shows the manifest default; an empty label
+    /// means the id is unbound.
+    pub keybinds: BTreeMap<String, String>,
+    /// The newest `/btw` question and its answer, `None` while it is asked.
+    pub btw: Option<(String, Option<String>)>,
+    /// The agent and model the next created session starts with, carried
+    /// from the session `/new` or `/clear` left, or picked before any exists.
+    pub carry: Carry,
+    /// An OAuth attempt waiting for the code the provider showed;
+    /// `/connect <integration> <code>` finishes it until it expires.
+    pub oauth: Option<OAuthCode>,
+}
+
+/// An OAuth attempt that completes with a pasted code.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OAuthCode {
+    pub integration: String,
+    pub attempt: String,
+    /// Epoch milliseconds after which the server no longer accepts the code.
+    pub expires: f64,
+}
+
+/// What a session created by the next prompt inherits.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Carry {
+    pub agent: Option<String>,
+    pub model: Option<ModelRef>,
+}
+
+/// A status-line notice and whether it reports a failure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notice {
+    pub text: String,
+    pub error: bool,
+}
+
+impl Notice {
+    pub fn info(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            error: false,
+        }
+    }
+
+    pub fn error(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            error: true,
+        }
+    }
+}
+
+/// One enqueued user or synthetic inbox item awaiting delivery.
+#[derive(Debug, Clone, PartialEq)]
+pub struct QueuedItem {
+    pub session_id: String,
+    pub synthetic: bool,
+    pub text: String,
+    pub description: Option<String>,
+    pub source: Option<String>,
+}
+
+impl AppState {
+    pub fn active_session(&self) -> Option<&str> {
+        self.active_session.as_deref()
+    }
+
+    /// The sessions whose requests the active view answers: the active session
+    /// first, then every descendant known from a session read or a task.
+    /// Empty without an active session.
+    pub fn request_scope(&self) -> Vec<String> {
+        let Some(active) = self.active_session.clone() else {
+            return Vec::new();
+        };
+        let edges: Vec<(&str, &str)> = self
+            .sessions
+            .summaries()
+            .into_iter()
+            .filter_map(|summary| {
+                summary
+                    .parent_id
+                    .as_deref()
+                    .map(|parent| (parent, summary.id.as_str()))
+            })
+            .chain(self.workflow.tasks().filter_map(|task| {
+                task.session_id
+                    .as_deref()
+                    .map(|child| (task.parent_id.as_str(), child))
+            }))
+            .collect();
+        let mut scope = vec![active];
+        let mut index = 0;
+        while index < scope.len() {
+            let parent = scope[index].clone();
+            for (_, child) in edges.iter().filter(|(from, _)| *from == parent) {
+                if !scope.iter().any(|known| known == child) {
+                    scope.push((*child).to_string());
+                }
+            }
+            index += 1;
+        }
+        scope
+    }
+
+    /// Blocks for the active session with the current reasoning preference.
+    pub fn blocks(&self) -> Vec<std::sync::Arc<Block>> {
+        let Some(session_id) = self.active_session() else {
+            return Vec::new();
+        };
+        let visible = self.overlays.reasoning_visible(session_id);
+        self.transcript.blocks(session_id, visible)
+    }
+
+    /// The startup/session-switch page for the active session.
+    pub fn emission(&self) -> Option<Emission> {
+        let session_id = self.active_session()?;
+        let visible = self.overlays.reasoning_visible(session_id);
+        Some(self.transcript.emit_recent(session_id, visible))
+    }
+
+    /// Milliseconds from `started` to the client clock. The value stops moving
+    /// while disconnected because ticks are ignored.
+    pub fn elapsed_ms(&self, started: f64) -> f64 {
+        self.connection.now() - started
+    }
+}

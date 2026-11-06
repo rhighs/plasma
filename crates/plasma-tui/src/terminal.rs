@@ -1,0 +1,755 @@
+//! Terminal lifecycle: the fullscreen alternate screen or an inline viewport,
+//! bracketed paste, focus events, a keyboard-protocol probe and a restore that
+//! survives panics and signals.
+//!
+//! Fullscreen owns the alternate screen and reports the mouse wheel so the
+//! transcript can scroll. Inline mode never enables the mouse: committed
+//! history belongs in native scrollback, and the viewport is the live tail
+//! anchored to the bottom row.
+
+use crate::layout::inline_height;
+use crate::link;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use plasma_tui_core::ScreenMode;
+use ratatui::backend::{Backend, ClearType, CrosstermBackend, WindowSize};
+use ratatui::buffer::Cell;
+use ratatui::crossterm::style::{
+    Attribute, Print, PrintStyledContent, SetAttribute, StyledContent,
+};
+use ratatui::crossterm::terminal::{
+    BeginSynchronizedUpdate, EndSynchronizedUpdate, disable_raw_mode, enable_raw_mode,
+};
+use ratatui::layout::{Position, Size};
+use ratatui::prelude::IntoCrossterm;
+use ratatui::text::Line;
+use ratatui::{Terminal, TerminalOptions, Viewport};
+use std::io::{self, Write};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Mutex, MutexGuard, Once};
+use unicode_segmentation::UnicodeSegmentation;
+
+/// Cursor-position queries and key reads share one input parser. Holding this
+/// lock keeps the input thread from consuming a `CSI 6 n` reply before the
+/// renderer sees it.
+static TERMINAL_IO: Mutex<()> = Mutex::new(());
+
+/// Serialise terminal queries with key reads.
+pub fn lock_io() -> MutexGuard<'static, ()> {
+    match TERMINAL_IO.lock() {
+        Ok(guard) => guard,
+        // A panic while holding the lock does not corrupt the terminal; the
+        // panic hook restored it before unwinding.
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+/// Bracketed paste is on for the whole session.
+pub const BRACKETED_PASTE_ON: &str = "\x1b[?2004h";
+/// Bracketed paste is off on restore.
+pub const BRACKETED_PASTE_OFF: &str = "\x1b[?2004l";
+/// Focus reporting lets the client know when the viewport is actually visible.
+pub const FOCUS_ON: &str = "\x1b[?1004h";
+pub const FOCUS_OFF: &str = "\x1b[?1004l";
+/// The Kitty keyboard protocol is pushed only when the probe succeeded.
+pub const KEYBOARD_ON: &str = "\x1b[>1u";
+pub const KEYBOARD_OFF: &str = "\x1b[<u";
+/// The alternate screen, entered only in fullscreen mode.
+pub const ALT_SCREEN_ON: &str = "\x1b[?1049h";
+pub const ALT_SCREEN_OFF: &str = "\x1b[?1049l";
+/// Button and drag reporting with SGR coordinates, for the wheel and mouse
+/// selection in fullscreen mode.
+pub const MOUSE_ON: &str = "\x1b[?1000h\x1b[?1002h\x1b[?1006h";
+pub const MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1002l\x1b[?1000l";
+pub const CURSOR_ON: &str = "\x1b[?25h";
+pub const CURSOR_OFF: &str = "\x1b[?25l";
+/// Clear the terminal's scrollback. Only sent when the transcript switches
+/// sessions or is deliberately re-emitted, never at startup.
+pub const CLEAR_SCROLLBACK: &str = "\x1b[3J";
+/// Clear the visible screen, home the cursor and then drop the scrollback, so
+/// no row of the previous page stays on screen above the new one.
+pub const CLEAR_ALL: &str = "\x1b[2J\x1b[H\x1b[3J";
+/// Save the window title on the terminal's title stack.
+pub const TITLE_PUSH: &str = "\x1b[22;0t";
+/// Restore the window title saved by [`TITLE_PUSH`].
+pub const TITLE_POP: &str = "\x1b[23;0t";
+/// OSC 52 writes the system clipboard through the terminal.
+pub const OSC52_PREFIX: &str = "\x1b]52;c;";
+pub const OSC52_SUFFIX: &str = "\x07";
+
+/// The terminal capabilities this client turns on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Setup {
+    pub keyboard_enhancement: bool,
+    pub bracketed_paste: bool,
+    pub focus_events: bool,
+    /// The client writes the window title, so the previous one is saved on the
+    /// title stack at startup and restored on every exit path.
+    pub title: bool,
+    /// The alternate screen and wheel reporting are on.
+    pub fullscreen: bool,
+}
+
+impl Setup {
+    pub fn new(keyboard_enhancement: bool) -> Self {
+        Self {
+            keyboard_enhancement,
+            bracketed_paste: true,
+            focus_events: true,
+            title: false,
+            fullscreen: false,
+        }
+    }
+
+    pub fn with_title(self, title: bool) -> Self {
+        Self { title, ..self }
+    }
+
+    pub fn with_fullscreen(self, fullscreen: bool) -> Self {
+        Self { fullscreen, ..self }
+    }
+
+    /// The startup sequence. Only fullscreen mode reports the mouse.
+    pub fn startup(&self) -> String {
+        let mut sequence = String::new();
+        if self.fullscreen {
+            sequence.push_str(ALT_SCREEN_ON);
+            sequence.push_str(MOUSE_ON);
+        }
+        if self.bracketed_paste {
+            sequence.push_str(BRACKETED_PASTE_ON);
+        }
+        if self.focus_events {
+            sequence.push_str(FOCUS_ON);
+        }
+        if self.keyboard_enhancement {
+            sequence.push_str(KEYBOARD_ON);
+        }
+        if self.title {
+            sequence.push_str(TITLE_PUSH);
+        }
+        sequence.push_str(CURSOR_OFF);
+        sequence
+    }
+
+    /// The restore sequence, in the reverse order of `startup`.
+    pub fn restore(&self) -> String {
+        let mut sequence = String::from(CURSOR_ON);
+        if self.title {
+            sequence.push_str(TITLE_POP);
+        }
+        if self.keyboard_enhancement {
+            sequence.push_str(KEYBOARD_OFF);
+        }
+        if self.focus_events {
+            sequence.push_str(FOCUS_OFF);
+        }
+        if self.bracketed_paste {
+            sequence.push_str(BRACKETED_PASTE_OFF);
+        }
+        if self.fullscreen {
+            sequence.push_str(MOUSE_OFF);
+            sequence.push_str(ALT_SCREEN_OFF);
+        }
+        sequence
+    }
+}
+
+/// Probe the keyboard protocol once, before the input thread starts. The probe
+/// enables raw mode itself when it is not already on.
+pub fn probe_keyboard() -> bool {
+    ratatui::crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false)
+}
+
+/// Move the controlling terminal onto stdin when the CLI handed us a pipe.
+///
+/// The CLI writes one JSON handshake to stdin and closes it, so crossterm would
+/// otherwise try to read keys from a pipe at EOF. Reading the handshake is the
+/// only thing that uses the pipe; afterwards the operator's terminal is stdin.
+///
+/// stdout is duplicated first because it is the real pty the CLI inherited.
+/// Reopening `/dev/tty` here would point the event source at the special device
+/// node, which kqueue cannot monitor on macOS.
+///
+/// Windows needs no move: crossterm reads keys from the console input buffer
+/// (`CONIN$`), not from the stdin handle, so a console on stdout is enough.
+pub fn attach_terminal() -> Result<(), String> {
+    use std::io::IsTerminal;
+    if std::io::stdin().is_terminal() {
+        return Ok(());
+    }
+    if std::io::stdout().is_terminal() {
+        #[cfg(unix)]
+        return rustix::stdio::dup2_stdin(std::io::stdout())
+            .map_err(|error| format!("could not attach the terminal to stdin: {error}"));
+        #[cfg(not(unix))]
+        return Ok(());
+    }
+    if std::io::stderr().is_terminal() {
+        #[cfg(unix)]
+        return rustix::stdio::dup2_stdin(std::io::stderr())
+            .map_err(|error| format!("could not attach the terminal to stdin: {error}"));
+        #[cfg(not(unix))]
+        return Ok(());
+    }
+    Err(
+        "plasma needs an interactive terminal, but stdin, stdout and stderr are not one."
+            .to_string(),
+    )
+}
+
+/// Refuse a terminal that cannot run an interactive client.
+///
+/// `TERM=dumb` means no cursor addressing, no colour and no reliable keys. The
+/// message is plain text because the terminal may not render anything else.
+pub fn require_capable(get: &impl Fn(&str) -> Option<String>) -> Result<(), String> {
+    if get("TERM").is_some_and(|term| term.trim().eq_ignore_ascii_case("dumb")) {
+        return Err(
+            "TERM=dumb cannot run the interactive client: it has no cursor addressing or colour. Run plasma from a real terminal or set TERM=xterm-256color.".to_string(),
+        );
+    }
+    Ok(())
+}
+
+/// What a clipboard write can honestly claim.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipboardWrite {
+    /// A host clipboard was written and can be read back.
+    Confirmed,
+    /// Only an OSC 52 sequence was sent; the terminal did not report success.
+    Unconfirmed,
+}
+
+/// The OSC 52 sequence for one string. `c` selects the system clipboard.
+pub fn clipboard_sequence(text: &str) -> String {
+    format!("{OSC52_PREFIX}{}{OSC52_SUFFIX}", STANDARD.encode(text))
+}
+
+/// Send one OSC 52 write. There is no reply to wait for, so a write is always
+/// reported as unconfirmed rather than pretending the clipboard changed.
+pub fn copy_to_clipboard(text: &str) -> io::Result<ClipboardWrite> {
+    let mut stdout = io::stdout();
+    stdout.write_all(clipboard_sequence(text).as_bytes())?;
+    stdout.flush()?;
+    Ok(ClipboardWrite::Unconfirmed)
+}
+
+/// The user-facing notice for a write. A confirmed copy stays silent; an
+/// unconfirmed one says how to make the terminal accept it.
+pub fn clipboard_notice(result: ClipboardWrite) -> Option<&'static str> {
+    match result {
+        ClipboardWrite::Confirmed => None,
+        ClipboardWrite::Unconfirmed => Some(
+            "Copied via OSC 52, but the terminal did not confirm clipboard access. Enable it in the terminal (tmux: set -g set-clipboard on).",
+        ),
+    }
+}
+
+/// No inline viewport is on screen.
+const NO_VIEWPORT: u32 = u32::MAX;
+/// The top row of the inline viewport the last frame drew, so every exit
+/// path can erase it.
+static VIEWPORT_TOP: AtomicU32 = AtomicU32::new(NO_VIEWPORT);
+/// The capabilities currently on, for the panic and signal restores.
+static ACTIVE: Mutex<Option<Setup>> = Mutex::new(None);
+/// Set by a stop signal; the runtime loop quits through its normal path.
+static STOP: AtomicBool = AtomicBool::new(false);
+static HOOKS: Once = Once::new();
+/// How long the runtime gets to quit after a stop signal before the signal
+/// thread restores the terminal and exits by itself.
+#[cfg(unix)]
+const STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Record where the inline viewport starts. `None` when no viewport is on
+/// screen, such as in fullscreen mode.
+pub fn record_viewport(top: Option<u16>) {
+    VIEWPORT_TOP.store(top.map_or(NO_VIEWPORT, u32::from), Ordering::Relaxed);
+}
+
+/// Whether a stop signal asked the client to quit.
+pub fn stop_requested() -> bool {
+    STOP.load(Ordering::Relaxed)
+}
+
+/// Everything a restore writes: the inline viewport is erased from its top
+/// row first, so the next writer starts on a clean row instead of after the
+/// stale prompt, and then the capabilities are turned off.
+pub fn restore_sequence(setup: Setup, viewport_top: Option<u16>) -> String {
+    let mut sequence = String::new();
+    if let Some(top) = viewport_top.filter(|_| !setup.fullscreen) {
+        sequence.push_str(&format!("\x1b[{};1H\x1b[J", u32::from(top) + 1));
+    }
+    sequence.push_str(&setup.restore());
+    sequence
+}
+
+/// Write the restore sequence and leave raw mode. Safe to call twice: the
+/// viewport is erased only once.
+pub fn restore_now(setup: Setup) {
+    let top = VIEWPORT_TOP.swap(NO_VIEWPORT, Ordering::Relaxed);
+    let top = u16::try_from(top).ok();
+    let mut stdout = io::stdout();
+    let _ = stdout.write_all(restore_sequence(setup, top).as_bytes());
+    let _ = stdout.flush();
+    let _ = disable_raw_mode();
+}
+
+fn active() -> Option<Setup> {
+    ACTIVE.try_lock().ok().and_then(|setup| *setup)
+}
+
+fn set_active(setup: Option<Setup>) {
+    match ACTIVE.lock() {
+        Ok(mut active) => *active = setup,
+        Err(poisoned) => *poisoned.into_inner() = setup,
+    }
+}
+
+/// Turn a stop signal into a quit the runtime loop sees on its next tick, so
+/// the normal shutdown erases the viewport with its real geometry. A second
+/// signal, or a loop that does not quit in time, restores here and exits.
+#[cfg(unix)]
+fn watch_signals() -> io::Result<()> {
+    use signal_hook::consts::signal::{SIGHUP, SIGINT, SIGTERM};
+    use signal_hook::iterator::Signals;
+    let mut signals = Signals::new([SIGTERM, SIGINT, SIGHUP])?;
+    std::thread::spawn(move || {
+        if signals.forever().next().is_none() {
+            return;
+        }
+        STOP.store(true, Ordering::Relaxed);
+        let started = std::time::Instant::now();
+        while started.elapsed() < STOP_GRACE {
+            if signals.pending().next().is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        if let Some(setup) = active() {
+            restore_now(setup);
+        }
+        std::process::exit(130);
+    });
+    Ok(())
+}
+
+/// Raw mode on Windows turns Ctrl+C into a key event, and a closed console
+/// takes the process with it, so there is no signal to restore on.
+#[cfg(not(unix))]
+fn watch_signals() -> io::Result<()> {
+    Ok(())
+}
+
+/// Turn the capabilities on and arm the panic and signal restores once per
+/// process; a screen-mode switch only changes the setup they restore.
+///
+/// A panic restores the terminal and then ends the process: a panic in a
+/// spawned task would otherwise leave the client drawing onto a cooked,
+/// echoing terminal.
+fn enter(setup: Setup) -> io::Result<()> {
+    set_active(Some(setup));
+    let mut armed = Ok(());
+    HOOKS.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if let Some(setup) = active() {
+                restore_now(setup);
+            }
+            previous(info);
+        }));
+        armed = watch_signals();
+    });
+    let mut stdout = io::stdout();
+    stdout.write_all(setup.startup().as_bytes())?;
+    stdout.flush()?;
+    armed
+}
+
+/// The terminal the runtime draws on.
+pub type Screen = Terminal<FrameBackend<io::Stdout>>;
+
+/// Crossterm output that writes nothing for a frame that changes nothing.
+///
+/// ratatui resets the colours after every diff and hides the cursor on every
+/// draw, so a redraw of an unchanged screen still writes bytes. This backend
+/// drops an empty diff and a repeated hide, and opens the synchronized update
+/// of a frame only once something is actually written, so an idle client
+/// stays silent however often its state is marked dirty.
+pub struct FrameBackend<W: Write> {
+    inner: CrosstermBackend<W>,
+    batch: Batch,
+    cursor_hidden: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Batch {
+    Off,
+    Armed,
+    Open,
+}
+
+impl<W: Write> FrameBackend<W> {
+    pub fn new(writer: W) -> Self {
+        Self {
+            inner: CrosstermBackend::new(writer),
+            batch: Batch::Off,
+            cursor_hidden: false,
+        }
+    }
+
+    /// Start a frame: the synchronized update opens before its first write.
+    pub fn begin_frame(&mut self) {
+        self.batch = Batch::Armed;
+    }
+
+    /// Close the frame's synchronized update if one was opened.
+    pub fn end_frame(&mut self) -> io::Result<()> {
+        let open = self.batch == Batch::Open;
+        self.batch = Batch::Off;
+        if open {
+            ratatui::crossterm::execute!(self.inner, EndSynchronizedUpdate)?;
+        }
+        Ok(())
+    }
+
+    /// Draw cells that carry link marks: each run of cells with one URL is
+    /// written inside an OSC 8 hyperlink, with the marks stripped.
+    fn draw_links(&mut self, cells: Vec<(u16, u16, &Cell)>) -> io::Result<()> {
+        let mut run: Vec<(u16, u16, Cell)> = Vec::new();
+        let mut open: Option<String> = None;
+        for (x, y, cell) in cells {
+            let (text, url) = link::split(cell.symbol());
+            if url != open {
+                self.inner
+                    .draw(run.iter().map(|(x, y, cell)| (*x, *y, cell)))?;
+                run.clear();
+                write!(self.inner, "\x1b]8;;{}\x1b\\", url.as_deref().unwrap_or(""))?;
+                open = url;
+            }
+            let mut cell = cell.clone();
+            cell.set_symbol(text);
+            run.push((x, y, cell));
+        }
+        self.inner
+            .draw(run.iter().map(|(x, y, cell)| (*x, *y, cell)))?;
+        if open.is_some() {
+            write!(self.inner, "\x1b]8;;\x1b\\")?;
+        }
+        Ok(())
+    }
+
+    fn open(&mut self) -> io::Result<()> {
+        if self.batch == Batch::Armed {
+            self.batch = Batch::Open;
+            ratatui::crossterm::execute!(self.inner, BeginSynchronizedUpdate)?;
+        }
+        Ok(())
+    }
+}
+
+impl<W: Write> Backend for FrameBackend<W> {
+    type Error = io::Error;
+
+    fn draw<'a, I>(&mut self, content: I) -> io::Result<()>
+    where
+        I: Iterator<Item = (u16, u16, &'a Cell)>,
+    {
+        let cells: Vec<(u16, u16, &Cell)> = content.collect();
+        if cells.is_empty() {
+            return Ok(());
+        }
+        self.open()?;
+        if !cells.iter().any(|(_, _, cell)| link::marked(cell.symbol())) {
+            return self.inner.draw(cells.into_iter());
+        }
+        self.draw_links(cells)
+    }
+
+    fn append_lines(&mut self, n: u16) -> io::Result<()> {
+        self.open()?;
+        self.inner.append_lines(n)
+    }
+
+    fn hide_cursor(&mut self) -> io::Result<()> {
+        if self.cursor_hidden {
+            return Ok(());
+        }
+        self.open()?;
+        self.inner.hide_cursor()?;
+        self.cursor_hidden = true;
+        Ok(())
+    }
+
+    fn show_cursor(&mut self) -> io::Result<()> {
+        self.open()?;
+        self.inner.show_cursor()?;
+        self.cursor_hidden = false;
+        Ok(())
+    }
+
+    fn get_cursor_position(&mut self) -> io::Result<Position> {
+        self.open()?;
+        self.inner.get_cursor_position()
+    }
+
+    fn set_cursor_position<P: Into<Position>>(&mut self, position: P) -> io::Result<()> {
+        self.open()?;
+        self.inner.set_cursor_position(position)
+    }
+
+    fn clear(&mut self) -> io::Result<()> {
+        self.open()?;
+        self.inner.clear()
+    }
+
+    fn clear_region(&mut self, clear_type: ClearType) -> io::Result<()> {
+        self.open()?;
+        self.inner.clear_region(clear_type)
+    }
+
+    fn size(&self) -> io::Result<Size> {
+        self.inner.size()
+    }
+
+    fn window_size(&mut self) -> io::Result<WindowSize> {
+        self.inner.window_size()
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Backend::flush(&mut self.inner)
+    }
+
+    fn scroll_region_up(
+        &mut self,
+        region: std::ops::Range<u16>,
+        line_count: u16,
+    ) -> io::Result<()> {
+        self.open()?;
+        self.inner.scroll_region_up(region, line_count)
+    }
+
+    fn scroll_region_down(
+        &mut self,
+        region: std::ops::Range<u16>,
+        line_count: u16,
+    ) -> io::Result<()> {
+        self.open()?;
+        self.inner.scroll_region_down(region, line_count)
+    }
+}
+
+/// What `ratatui::try_init_with_options` does, on the quiet backend: a panic
+/// restores the terminal before the report, and raw mode is on.
+fn init_screen(viewport: Viewport) -> io::Result<Screen> {
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        ratatui::restore();
+        hook(info);
+    }));
+    enable_raw_mode()?;
+    Terminal::with_options(
+        FrameBackend::new(io::stdout()),
+        TerminalOptions { viewport },
+    )
+}
+
+/// The live terminal plus the capability setup it owns.
+pub struct TerminalSession {
+    terminal: Screen,
+    setup: Setup,
+    mode: ScreenMode,
+    restored: bool,
+}
+
+impl TerminalSession {
+    /// Enter the default screen with the keyboard protocol enabled, after the
+    /// probe. Used by tests and by a default configuration.
+    pub fn start() -> io::Result<Self> {
+        Self::start_with(true, false, ScreenMode::default())
+    }
+
+    /// Enter the screen `mode` names. `kitty_keyboard` comes from `cli.json`;
+    /// the capability probe still has to succeed before the escape is sent,
+    /// and it always runs before the input thread is spawned.
+    ///
+    /// Raw mode is on from the moment ratatui initialises, so every later
+    /// failure restores the terminal before it returns.
+    pub fn start_with(kitty_keyboard: bool, title: bool, mode: ScreenMode) -> io::Result<Self> {
+        let (_, height) = ratatui::crossterm::terminal::size()?;
+        record_viewport(None);
+        let viewport = match mode {
+            ScreenMode::Fullscreen => Viewport::Fullscreen,
+            ScreenMode::Inline => {
+                // The viewport is anchored where the cursor is; starting on the
+                // bottom row keeps the prompt on the last rows of the screen.
+                let mut stdout = io::stdout();
+                stdout.write_all(bottom_row(height).as_bytes())?;
+                stdout.flush()?;
+                Viewport::Inline(inline_height(height))
+            }
+        };
+        let terminal = init_screen(viewport).inspect_err(|_| {
+            let _ = disable_raw_mode();
+        })?;
+        let setup = Setup::new(kitty_keyboard && probe_keyboard())
+            .with_title(title)
+            .with_fullscreen(mode == ScreenMode::Fullscreen);
+        enter(setup).inspect_err(|_| restore_now(setup))?;
+        Ok(Self {
+            terminal,
+            setup,
+            mode,
+            restored: false,
+        })
+    }
+
+    pub fn mode(&self) -> ScreenMode {
+        self.mode
+    }
+
+    /// Re-anchor the inline viewport to the bottom rows after the terminal
+    /// size changed. ratatui would keep the cursor's row, which leaves the
+    /// prompt mid-screen after a resize. The caller holds [`lock_io`].
+    pub fn anchor_bottom(&mut self) -> io::Result<()> {
+        let size = self.terminal.size()?;
+        let area = ratatui::layout::Rect::new(0, 0, size.width, size.height);
+        let shrank = size.width < self.terminal.get_frame().area().width;
+        self.place_bottom(area)?;
+        // A narrower terminal makes ratatui clear and move the viewport to
+        // the top; place it once more now that the width is settled.
+        if shrank {
+            self.place_bottom(area)?;
+        }
+        Ok(())
+    }
+
+    fn place_bottom(&mut self, area: ratatui::layout::Rect) -> io::Result<()> {
+        let viewport = self.terminal.get_frame().area();
+        self.terminal
+            .set_cursor_position((0, viewport.y + viewport.height.saturating_sub(1)))?;
+        let mut stdout = io::stdout();
+        stdout.write_all(bottom_row(area.height).as_bytes())?;
+        stdout.flush()?;
+        self.terminal.resize(area)
+    }
+
+    pub fn terminal_mut(&mut self) -> &mut Screen {
+        &mut self.terminal
+    }
+
+    /// Bracket one frame; see [`FrameBackend::begin_frame`].
+    pub fn begin_frame(&mut self) {
+        self.terminal.backend_mut().begin_frame();
+    }
+
+    pub fn end_frame(&mut self) -> io::Result<()> {
+        self.terminal.backend_mut().end_frame()
+    }
+
+    pub fn setup(&self) -> Setup {
+        self.setup
+    }
+
+    /// Clear the screen and the scrollback before a switch re-emits a page,
+    /// then place the inline viewport at the top again so the new page is
+    /// inserted on a clean screen. Terminals that do not implement `CSI 3 J`
+    /// keep their scrollback; the plan records the tmux/Zellij fallback as
+    /// deferred work.
+    pub fn clear_scrollback(&mut self) -> io::Result<()> {
+        if self.mode == ScreenMode::Fullscreen {
+            return self.terminal.clear();
+        }
+        let mut stdout = io::stdout();
+        stdout.write_all(CLEAR_ALL.as_bytes())?;
+        stdout.flush()?;
+        let _guard = lock_io();
+        let size = self.terminal.size()?;
+        self.place_bottom(ratatui::layout::Rect::new(0, 0, size.width, size.height))
+    }
+
+    /// Write rows above the viewport, once, as committed history.
+    pub fn insert(&mut self, lines: &[Line<'static>]) -> io::Result<()> {
+        if lines.is_empty() {
+            return Ok(());
+        }
+        let height = u16::try_from(lines.len()).unwrap_or(u16::MAX);
+        self.terminal.insert_before(height, |buffer| {
+            for (index, line) in lines.iter().enumerate() {
+                let Ok(offset) = u16::try_from(index) else {
+                    break;
+                };
+                let y = buffer.area.y.saturating_add(offset);
+                if y >= buffer.area.bottom() {
+                    break;
+                }
+                buffer.set_line(buffer.area.x, y, line, buffer.area.width);
+            }
+        })
+    }
+
+    /// Restore once. Drop also calls this. The inline viewport is erased and
+    /// the cursor left on its top row.
+    pub fn restore(&mut self) {
+        if self.restored {
+            return;
+        }
+        self.restored = true;
+        let _ = self.terminal.show_cursor();
+        restore_now(self.setup);
+        set_active(None);
+    }
+
+    /// The top row of the inline viewport; `None` in fullscreen mode.
+    pub fn viewport_top(&mut self) -> Option<u16> {
+        (self.mode == ScreenMode::Inline).then(|| self.terminal.get_frame().area().y)
+    }
+}
+
+/// Move the cursor to the first column of the last row.
+fn bottom_row(height: u16) -> String {
+    format!("\x1b[{};1H", height.max(1))
+}
+
+/// Write styled rows to the main screen, once the client left the alternate
+/// screen, so the conversation stays in the operator's scrollback.
+pub fn print_lines(lines: &[Line<'static>]) -> io::Result<()> {
+    let mut stdout = io::stdout();
+    for line in lines {
+        let mut open: Option<String> = None;
+        for span in &line.spans {
+            let style = line.style.patch(span.style).into_crossterm();
+            if !link::marked(&span.content) {
+                ratatui::crossterm::queue!(
+                    stdout,
+                    PrintStyledContent(StyledContent::new(style, span.content.as_ref())),
+                    SetAttribute(Attribute::Reset)
+                )?;
+                continue;
+            }
+            for grapheme in span.content.graphemes(true) {
+                let (text, url) = link::split(grapheme);
+                if url != open {
+                    let target = url.as_deref().unwrap_or("");
+                    ratatui::crossterm::queue!(stdout, Print(format!("\x1b]8;;{target}\x1b\\")))?;
+                    open = url;
+                }
+                ratatui::crossterm::queue!(
+                    stdout,
+                    PrintStyledContent(StyledContent::new(style, text))
+                )?;
+            }
+            ratatui::crossterm::queue!(stdout, SetAttribute(Attribute::Reset))?;
+        }
+        if open.is_some() {
+            ratatui::crossterm::queue!(stdout, Print("\x1b]8;;\x1b\\"))?;
+        }
+        ratatui::crossterm::queue!(stdout, Print("\r\n"))?;
+    }
+    stdout.flush()
+}
+
+impl Drop for TerminalSession {
+    fn drop(&mut self) {
+        self.restore();
+    }
+}

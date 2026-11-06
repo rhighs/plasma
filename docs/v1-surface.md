@@ -1,0 +1,207 @@
+# Plasma v1 surface
+
+The checked parity manifest for the Rust rewrite. Every operation exported by
+`plasma-protocol`, every TUI command in `plasma-tui-core`, and every event the
+TUI reducer handles appears exactly once across the kept and deferred tables.
+
+The Rust build serves the kept operations and events. Deferred items stay in the
+client until U8, where they are deleted together with their TUI call sites. A
+deferred item is never a runtime feature flag: it is either present in v1 or gone.
+
+U8 consolidates duplicate list and definition operations; this manifest records
+intent and coverage, not the final path names of the simplified API.
+
+Guidelines applied: `general/rust` (`GEN-RS-001`–`GEN-RS-020`),
+`general/engineering-practices`, `general/code-style`. Resolved pack
+`d945fb88b9a49cf4b1d1c9f222e0e71ea11d06c127f62f2be003796865b0d4a6`
+(52 rules) against catalogue commit `b2d438b9153bcfbeda1407b70e082da1164b3cde`.
+
+## Kept HTTP operations
+
+| Operation | Method | Path |
+| --- | --- | --- |
+| `server.info` | GET | `/api/info` |
+| `config.get` | GET | `/api/config` |
+| `location.get` | GET | `/api/location` |
+| `vcs.get` | GET | `/api/vcs` |
+| `location.reload` | POST | `/api/location/reload` |
+| `session.list` | GET | `/api/session` |
+| `session.create` | POST | `/api/session` |
+| `session.active` | GET | `/api/session/active` |
+| `session.get` | GET | `/api/session/{sessionID}` |
+| `session.message.list` | GET | `/api/session/{sessionID}/message` |
+| `session.prompt` | POST | `/api/session/{sessionID}/prompt` |
+| `session.shell` | POST | `/api/session/{sessionID}/shell` |
+| `session.switchModel` | POST | `/api/session/{sessionID}/model` |
+| `session.interrupt` | POST | `/api/session/{sessionID}/interrupt` |
+| `session.background` | POST | `/api/session/{sessionID}/background` |
+| `session.permission.list` | GET | `/api/session/{sessionID}/permission` |
+| `session.permission.reply` | POST | `/api/session/{sessionID}/permission/{requestID}/reply` |
+| `session.form.list` | GET | `/api/session/{sessionID}/form` |
+| `session.form.reply` | POST | `/api/session/{sessionID}/form/{formID}/reply` |
+| `session.form.cancel` | DELETE | `/api/session/{sessionID}/form/{formID}` |
+| `permission.request.list` | GET | `/api/permission/request` |
+| `reference.list` | GET | `/api/reference` |
+| `model.list` | GET | `/api/model` |
+| `agent.list` | GET | `/api/agent` |
+| `task.list` | GET | `/api/session/{sessionID}/task` |
+| `task.get` | GET | `/api/task/{taskID}` |
+| `task.cancel` | POST | `/api/task/{taskID}/cancel` |
+| `task.restart` | POST | `/api/task/{taskID}/restart` |
+| `workflow.list` | GET | `/api/session/{sessionID}/workflow` |
+| `workflow.recent` | GET | `/api/workflow` |
+| `workflow.definition.list` | GET | `/api/session/{sessionID}/workflow/definition` |
+| `workflow.definition.source` | GET | `/api/session/{sessionID}/workflow/definition/{workflow}/source` |
+| `workflow.start` | POST | `/api/session/{sessionID}/workflow` |
+| `workflow.get` | GET | `/api/workflow/{runID}` |
+| `workflow.pause` | POST | `/api/workflow/{runID}/pause` |
+| `workflow.resume` | POST | `/api/workflow/{runID}/resume` |
+| `workflow.retry` | POST | `/api/workflow/{runID}/retry` |
+| `workflow.cancel` | POST | `/api/workflow/{runID}/cancel` |
+| `workflow.skip` | POST | `/api/workflow/{runID}/step/{stepID}/skip` |
+| `vcs.status` | GET | `/api/vcs/status` |
+| `fs.find` | GET | `/api/fs/find` |
+| `event.subscribe` | GET | `/api/event` |
+| `session.update` | PATCH | `/api/session/{sessionID}` |
+| `session.switchAgent` | POST | `/api/session/{sessionID}/agent` |
+| `session.move` | POST | `/api/session/{sessionID}/move` |
+| `session.retry` | POST | `/api/session/{sessionID}/retry` |
+| `session.inbox.cancel` | DELETE | `/api/session/{sessionID}/inbox/{inboxID}` |
+| `experimental.session.wait` | POST | `/api/experimental/session/{sessionID}/wait` |
+| `session.diff` | GET | `/api/session/{sessionID}/diff` |
+
+Kept: 49 of 73 operations.
+
+## Deferred HTTP operations
+
+| Operation | Method | Path |
+| --- | --- | --- |
+| `session.command` | POST | `/api/session/{sessionID}/command` |
+| `command.list` | GET | `/api/command` |
+| `workflow.save` | POST | `/api/workflow/{runID}/save` |
+| `agent.save` | POST | `/api/agent` |
+| `session.synthetic` | POST | `/api/session/{sessionID}/synthetic` |
+| `session.fork` | POST | `/api/session/{sessionID}/fork` |
+| `session.compact` | POST | `/api/session/{sessionID}/compact` |
+| `session.generate` | POST | `/api/session/{sessionID}/generate` |
+| `session.revert.stage` | POST | `/api/session/{sessionID}/revert/stage` |
+| `session.revert.clear` | DELETE | `/api/session/{sessionID}/revert` |
+| `experimental.session.export` | GET | `/api/experimental/session/{sessionID}/export` |
+| `skill.list` | GET | `/api/skill` |
+| `mcp.list` | GET | `/api/mcp` |
+| `experimental.mcp.connect` | POST | `/api/experimental/mcp/{server}/connect` |
+| `experimental.mcp.disconnect` | POST | `/api/experimental/mcp/{server}/disconnect` |
+| `integration.list` | GET | `/api/integration` |
+| `integration.connect.key` | POST | `/api/integration/{integrationID}/connect/key` |
+| `integration.oauth.connect` | POST | `/api/integration/{integrationID}/connect/oauth` |
+| `integration.oauth.status` | GET | `/api/integration/{integrationID}/connect/oauth/{attemptID}` |
+| `integration.oauth.complete` | POST | `/api/integration/{integrationID}/connect/oauth/{attemptID}/complete` |
+| `integration.command.connect` | POST | `/api/integration/{integrationID}/connect/command` |
+| `integration.command.status` | GET | `/api/integration/{integrationID}/connect/command/{attemptID}` |
+| `session.contextBreakdown` | GET | `/api/session/{sessionID}/context/breakdown` |
+| `mermaid.render` | POST | `/api/mermaid` |
+
+Deferred: 24 of 73 operations.
+
+## Kept events
+
+| Event | Surface |
+| --- | --- |
+| `config.updated` | SSE live or durable |
+| `form.cancelled` | SSE live or durable |
+| `form.created` | SSE live or durable |
+| `form.replied` | SSE live or durable |
+| `location.shutdown` | SSE live or durable |
+| `permission.asked` | SSE live or durable |
+| `permission.replied` | SSE live or durable |
+| `server.connected` | SSE live or durable |
+| `session.execution.failed` | SSE live or durable |
+| `session.execution.interrupted` | SSE live or durable |
+| `session.execution.started` | SSE live or durable |
+| `session.execution.succeeded` | SSE live or durable |
+| `session.idle` | SSE live or durable |
+| `session.inbox.cancelled` | SSE live or durable |
+| `session.inbox.delivered` | SSE live or durable |
+| `session.inbox.enqueued` | SSE live or durable |
+| `session.reasoning.delta` | SSE live or durable |
+| `session.reasoning.ended` | SSE live or durable |
+| `session.reasoning.started` | SSE live or durable |
+| `session.retry.scheduled` | SSE live or durable |
+| `session.status` | SSE live or durable |
+| `session.step.ended` | SSE live or durable |
+| `session.step.failed` | SSE live or durable |
+| `session.step.started` | SSE live or durable |
+| `session.step.streamed` | SSE live or durable |
+| `session.text.delta` | SSE live or durable |
+| `session.text.ended` | SSE live or durable |
+| `session.text.started` | SSE live or durable |
+| `session.tool.called` | SSE live or durable |
+| `session.tool.failed` | SSE live or durable |
+| `session.tool.input.delta` | SSE live or durable |
+| `session.tool.input.ended` | SSE live or durable |
+| `session.tool.input.started` | SSE live or durable |
+| `session.tool.progress` | SSE live or durable |
+| `session.tool.success` | SSE live or durable |
+| `session.usage.updated` | SSE live or durable |
+| `task.updated` | SSE live or durable |
+| `workflow.run.updated` | SSE live or durable |
+| `workflow.step.updated` | SSE live or durable |
+
+Kept: 39 events. There are no deferred events: every event the TUI reducer
+handles belongs to the conversation loop or orchestration.
+
+## Deferred events
+
+None. A deferred surface emits no events because its emitters are deleted with it.
+
+## Kept TUI commands
+
+| Command | Scope |
+| --- | --- |
+| `help` | client |
+| `exit` | client |
+| `settings` | client |
+| `theme` | client |
+| `mode` | client |
+| `fullscreen` | client |
+| `inline` | client |
+| `reload` | client |
+| `new` | client |
+| `clear` | client |
+| `sessions` | client |
+| `rename` | client |
+| `cd` | client |
+| `tasks` | client |
+| `goal` | client |
+| `diff` | client |
+| `retry` | client |
+| `models` | client |
+| `effort` | client |
+| `agents` | client |
+| `connect` | client |
+| `status` | client |
+| `workflows` | client |
+| `approvals` | client |
+| `ultracode` | client |
+
+Kept: 25 commands.
+
+## Deferred TUI commands
+
+| Command | Reason |
+| --- | --- |
+| `fork` | session surgery is deferred |
+| `export` | session export is deferred |
+| `save-agent` | agent authoring is deferred |
+| `save-agent-global` | agent authoring is deferred |
+| `btw` | side-question chat is deferred |
+| `undo` | session revert is deferred |
+| `redo` | session revert is deferred |
+| `context` | context breakdown is deferred |
+| `compact` | compaction control is deferred; compaction itself is native |
+| `review` | custom server commands are deferred |
+| `init` | custom server commands are deferred |
+| `skills` | skills are deferred |
+| `mcp` | MCP is deferred |
+
+Deferred: 13 commands.

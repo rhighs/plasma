@@ -1,0 +1,12 @@
+{
+  "provider": {},
+  "permission": {},
+  "plugins": ["../packages/rooms"],
+  "references": {
+    "effect": {
+      "repository": "github.com/Effect-TS/effect-smol",
+      "description": "Use for Effect v4 and effect-smol implementation details"
+    }
+  },
+  "mcp": {}
+}

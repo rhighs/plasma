@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "private": true,
+  "name": "@plasma/simulation",
+  "version": "2.0.18",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    "./backend": "./src/backend/index.ts",
+    "./backend/*": "./src/backend/*.ts",
+    "./protocol": "./src/protocol/index.ts"
+  },
+  "scripts": {
+    "test": "bun test --timeout 30000 --only-failures",
+    "typecheck": "tsgo -b"
+  },
+  "dependencies": {
+    "@plasma/core": "workspace:*",
+    "@plasma/ai": "workspace:*",
+    "@plasma/plugin": "workspace:*",
+    "@plasma/protocol": "workspace:*",
+    "@plasma/util": "workspace:*",
+    "effect": "catalog:",
+    "ws": "8.21.0"
+  },
+  "devDependencies": {
+    "@tsconfig/bun": "catalog:",
+    "@types/bun": "catalog:",
+    "@types/ws": "8.18.1",
+    "@typescript/native-preview": "catalog:"
+  }
+}

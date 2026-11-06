@@ -1,0 +1,128 @@
+{
+  "_contract": 2,
+  "Basic Information": {
+    "item_name": "Current plugin and TUI contribution surface",
+    "category": "Local architecture"
+  },
+  "Current State and Evidence": {
+    "question": "Which Plasma surfaces are already extensible, what exact live-TUI contributions are supported, and which boundaries must be made explicit before promising a stable broad plugin framework? This is a current-checkout architecture inspection, not a security audit or measurement of third-party ecosystem quality.",
+    "current_evidence": "Plasma already has separate server, TUI, and portable RPC plugin entrypoints. Server plugins can extend agents, commands, integrations, MCP, models, providers, references, skills, tools, VCS, web search, worktrees, sessions, permissions, shell creation, and tool execution. TUI plugins run in the host JS/Solid/OpenTUI process and currently receive renderer, generated Client, reactive data, storage, dialogs, toasts, attention, routes, keymaps, panels, and Markdown fence renderers. The host-managed semantic slot map includes `app`, `home.footer`, `home.footer.status`, `prompt.footer`, `prompt.footer.status`, `prompt.footer.file`, `session.composer.top`, `session.panel`, `sidebar.content`, and `sidebar.footer`; claims compose by position/order and replacements have defined suppression behavior. Plugin-owned full-page routes, contextual commands/keymaps, one active session panel, dialogs, durable JSON storage, reload-surviving memory, and read-only resolved theme tokens are also supported. Non-code extension surfaces already include theme JSON, Markdown agents/commands/skills, configuration, workflows, and lifecycle shell hooks.",
+    "constraints_and_failure_modes": "Current code plugins are trusted local process code. Server/TUI hook and slot ordering is behavioral, activation can recreate plugin generations, and API compatibility has no manifest-level version/capability negotiation. There is no supported public API for arbitrary component-tree, transcript-row, settings-page, terminal-pane, prompt-editor, or generic Markdown-AST injection; raw renderer access is an intentional escape hatch outside host lifecycle guarantees. Theme JSON is discovered from files, but plugins cannot register themes or semantic token schemas through the public API. Duplicate-ID, replacement, and slot-suppression behavior differs by host and is not uniformly visible to plugins. TUI reload-surviving stores and source watchers can retain resources; volatile plugin event streams can overflow and reconnects can miss events."
+  },
+  "Strategic Assessment": {
+    "high_leverage_opportunities": "Productize the existing foundation rather than replace it: introduce a versioned manifest before executable import; define capability requests and option schemas; make contribution and conflict semantics visible; stabilize semantic slots, managed panels/pages, commands/keybindings, typed RPC, theme roles, tool schemas, and workflow-step behavior; and expand the slot graph only from demonstrated product needs. A single contribution registry can cover low-code themes/commands/workflows and code-backed panes/data providers while preserving host layout authority.",
+    "performance_and_memory_implications": "Plugin activation currently participates in prompt admission and agent execution paths, while TUI plugins run in the rendering process with direct renderer/data access. More raw in-process API surface therefore increases risk to input latency, first-token latency, hot reload time, and retained state. Manifest-first lazy activation, host-managed visible panels, targeted slots, cancellation/disposal ownership, bounded reload-surviving memory, and async data providers keep extension breadth from becoming permanent startup/render cost.",
+    "measurement_and_acceptance_signals": "Track plugin discovery and activation time, per-plugin setup/hook duration, contribution conflicts/suppression, input-to-paint and first-token latency with representative plugins enabled, reload time/RSS, active versus hidden-panel retention, watcher/listener/timer counts, event loss/queue overflow, and success of explicit dispose/restart paths. A reference plugin should exercise a panel, command/keybinding, async data provider, typed RPC, persisted option/state, and semantic theme roles without raw renderer access.",
+    "recommended_direction": "Freeze a narrow host-owned public contract, not arbitrary raw TUI access. Stable: manifest/version/capabilities, additive semantic slots, managed panels/pages, contextual commands/keybindings, typed RPC, declarative theme roles, option schemas, data-provider contracts, and workflow/tool contributions. Experimental/trusted only: raw renderer/store access, slot replacement, global input interception, session-request mutation, provider transports, and high-frequency streaming hooks. Preserve existing native plugins as a trusted legacy tier while new public/community extensions move toward manifest-validated asynchronous capabilities."
+  },
+  "Sources": {
+    "sources_summary": "Primary local sources: `packages/plugin/src/effect/plugin.ts`, `packages/plugin/src/host.ts`, `packages/plugin/src/tui/context.ts`, `packages/plugin/src/tui/structure.ts`, `packages/tui/src/plugin/api.tsx`, `packages/core/src/plugin/host.ts`, `packages/core/src/plugin/hooks.ts`, `packages/core/src/rpc.ts`, `packages/protocol/src/groups/rpc.ts`, `packages/tui/src/theme/discovery.ts`, `docs/skills.md`, and `docs/workflows.md`."
+  },
+  "_claims": {
+    "basic_information.item_name": {
+      "sources": ["file:///Users/rhighs/repos/plasma/packages/plugin/src/tui/context.ts"],
+      "confidence": "low",
+      "reason": "`packages/plugin/src/tui/context.ts` defines the TUI plugin context but does not identify or substantiate the research-item label “Current plugin and TUI contribution surface.”",
+      "verdict": "unsupported"
+    },
+    "basic_information.category": {
+      "sources": ["file:///Users/rhighs/repos/plasma/docs/architecture.md"],
+      "confidence": "low",
+      "reason": "`docs/architecture.md` describes the TUI→server→core architecture but does not classify this research item as “Local architecture.”",
+      "verdict": "unsupported"
+    },
+    "current_state_and_evidence.question": {
+      "sources": [
+        "file:///Users/rhighs/repos/plasma/AGENTS.md",
+        "file:///Users/rhighs/repos/plasma/docs/architecture.md"
+      ],
+      "confidence": "low",
+      "reason": "`AGENTS.md` and `docs/architecture.md` describe project boundaries and current architecture, but neither defines this inspection’s scope or its security-audit and third-party-quality exclusions.",
+      "verdict": "partial"
+    },
+    "current_state_and_evidence.current_evidence": {
+      "sources": [
+        "file:///Users/rhighs/repos/plasma/packages/plugin/src/effect/plugin.ts",
+        "file:///Users/rhighs/repos/plasma/packages/plugin/src/host.ts",
+        "file:///Users/rhighs/repos/plasma/packages/plugin/src/tui/context.ts",
+        "file:///Users/rhighs/repos/plasma/packages/plugin/src/tui/structure.ts",
+        "file:///Users/rhighs/repos/plasma/packages/tui/src/plugin/api.tsx",
+        "file:///Users/rhighs/repos/plasma/packages/core/src/rpc.ts",
+        "file:///Users/rhighs/repos/plasma/packages/tui/src/theme/discovery.ts",
+        "file:///Users/rhighs/repos/plasma/docs/skills.md",
+        "file:///Users/rhighs/repos/plasma/docs/workflows.md"
+      ],
+      "confidence": "low",
+      "reason": "Direct local code in `plugin.ts`, `host.ts`, and TUI context establishes entrypoints and most listed APIs, but cited `packages/plugin/src/tui/structure.ts` is absent and the cited sources do not establish Markdown-agent support.",
+      "verdict": "partial"
+    },
+    "current_state_and_evidence.constraints_and_failure_modes": {
+      "sources": [
+        "file:///Users/rhighs/repos/plasma/packages/core/src/plugin/module.ts",
+        "file:///Users/rhighs/repos/plasma/packages/plugin/src/tui/context.ts",
+        "file:///Users/rhighs/repos/plasma/packages/tui/src/plugin/context.tsx",
+        "file:///Users/rhighs/repos/plasma/packages/tui/src/theme/index.ts",
+        "file:///Users/rhighs/repos/plasma/packages/core/src/plugin/supervisor.ts",
+        "file:///Users/rhighs/repos/plasma/packages/server/src/event-feed.ts"
+      ],
+      "confidence": "low",
+      "reason": "Direct local module, TUI, supervisor, and event-feed code shows in-process generations, ordering, reload-resident state, and a 4,096-event overflow, but not the raw-renderer lifecycle guarantee or reconnect event-loss claim.",
+      "verdict": "partial"
+    },
+    "strategic_assessment.high_leverage_opportunities": {
+      "sources": [
+        "file:///Users/rhighs/repos/plasma/packages/plugin/src/tui/context.ts",
+        "file:///Users/rhighs/repos/plasma/packages/tui/src/plugin/api.tsx",
+        "file:///Users/rhighs/repos/plasma/packages/core/src/workflow/api.ts"
+      ],
+      "confidence": "low",
+      "reason": "Direct local TUI and workflow APIs document current contribution mechanisms; the manifest/capability registry, its priority, and its claimed leverage are unsupported synthesis.",
+      "verdict": "partial"
+    },
+    "strategic_assessment.performance_and_memory_implications": {
+      "sources": [
+        "file:///Users/rhighs/repos/plasma/packages/core/src/session/prompt.ts",
+        "file:///Users/rhighs/repos/plasma/packages/core/src/session/runner/llm.ts",
+        "file:///Users/rhighs/repos/plasma/packages/tui/src/plugin/context.tsx",
+        "file:///Users/rhighs/repos/plasma/packages/tui/src/context/storage.tsx"
+      ],
+      "confidence": "low",
+      "reason": "Direct local prompt/runner code awaits plugin activation and TUI context exposes renderer/data, but the latency/RSS risks and proposed mitigation effects are unmeasured synthesis.",
+      "verdict": "partial"
+    },
+    "strategic_assessment.measurement_and_acceptance_signals": {
+      "sources": [
+        "file:///Users/rhighs/repos/plasma/docs/benchmarks.md",
+        "file:///Users/rhighs/repos/plasma/packages/tui/test/render-budget.test.tsx"
+      ],
+      "confidence": "low",
+      "reason": "`docs/benchmarks.md` and `render-budget.test.tsx` establish current startup/RSS/render-pass measures, but not the proposed per-plugin suite or reference-plugin acceptance contract.",
+      "verdict": "partial"
+    },
+    "strategic_assessment.recommended_direction": {
+      "sources": [
+        "file:///Users/rhighs/repos/plasma/AGENTS.md",
+        "file:///Users/rhighs/repos/plasma/packages/plugin/src/tui/context.ts",
+        "file:///Users/rhighs/repos/plasma/packages/core/src/plugin/module.ts"
+      ],
+      "confidence": "low",
+      "reason": "Direct local TUI context and module-loading code show raw access and an unversioned module shape, but the stable/experimental taxonomy and legacy migration policy are unsupported direction synthesis.",
+      "verdict": "partial"
+    },
+    "sources.sources_summary": {
+      "sources": [
+        "file:///Users/rhighs/repos/plasma/packages/plugin/src/tui/context.ts",
+        "file:///Users/rhighs/repos/plasma/packages/tui/src/plugin/api.tsx",
+        "file:///Users/rhighs/repos/plasma/docs/skills.md"
+      ],
+      "confidence": "low",
+      "reason": "`packages/plugin/src/tui/context.ts`, `packages/tui/src/plugin/api.tsx`, and `docs/skills.md` substantiate only part of the inventory; `packages/plugin/src/tui/structure.ts` named in the summary is absent from this checkout.",
+      "verdict": "partial"
+    }
+  },
+  "uncertain": [],
+  "_critique": {
+    "status": "graded",
+    "method": "agent"
+  }
+}

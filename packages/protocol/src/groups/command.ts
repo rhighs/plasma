@@ -1,0 +1,29 @@
+import { Command } from "@plasma/schema/command"
+import { Location } from "@plasma/schema/location"
+import { Schema } from "effect"
+import { HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/unstable/httpapi"
+import { ServiceUnavailableError } from "../errors.js"
+import { LocationQuery, locationQueryOpenApi } from "./location.js"
+
+export const CommandGroup = HttpApiGroup.make("server.command")
+  .add(
+    HttpApiEndpoint.get("command.list", "/api/command", {
+      query: LocationQuery,
+      success: Location.response(Schema.Array(Command.Info)),
+      error: ServiceUnavailableError,
+    })
+      .annotateMerge(locationQueryOpenApi)
+      .annotateMerge(
+        OpenApi.annotations({
+          identifier: "command.list",
+          summary: "List commands",
+          description: "Retrieve currently registered commands.",
+        }),
+      ),
+  )
+  .annotateMerge(
+    OpenApi.annotations({
+      title: "command",
+      description: "Experimental command routes.",
+    }),
+  )

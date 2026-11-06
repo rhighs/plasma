@@ -1,0 +1,48 @@
+export * as SessionGoal from "./goal.js"
+
+import { COMPLETE, fromMetadata } from "@plasma/schema/session-goal"
+import { optional } from "@plasma/schema/schema"
+import { Effect, Schema } from "effect"
+import { Instructions } from "../instructions/index.js"
+import type { SessionSchema } from "./schema.js"
+
+const Goal = Schema.Struct({ text: Schema.String, acceptance: Schema.Array(Schema.String).pipe(optional) })
+type Goal = typeof Goal.Type
+
+/** The Session's active goal as an instruction source; subagents ignore their parent's goal. */
+export const instructions = (session: SessionSchema.Info): Instructions.List => {
+  if (session.parentID) return Instructions.empty
+  const goal = fromMetadata(session.metadata)
+  return Instructions.make({
+    key: Instructions.Key.make("core/goal"),
+    codec: Schema.toCodecJson(Goal),
+    read: Effect.succeed(
+      goal?.status !== "active"
+        ? Instructions.removed
+        : goal.acceptance?.length
+          ? { text: goal.text, acceptance: goal.acceptance }
+          : { text: goal.text },
+    ),
+    render: {
+      initial: render,
+      changed: (_previous, current) =>
+        ["The session goal changed and replaces the previous one.", render(current)].join("\n\n"),
+      removed: (previous) =>
+        `The session goal "${previous.text}" is no longer active. Do not keep working toward it unless the user asks.`,
+    },
+  })
+}
+
+function render(goal: Goal) {
+  return [
+    "# Session goal",
+    "The user set this goal for the session. Keep working toward it across turns until it is achieved:",
+    goal.text,
+    ...(goal.acceptance?.length
+      ? ["Acceptance criteria:", ...goal.acceptance.map((criterion) => `- ${criterion}`)]
+      : []),
+    goal.acceptance?.length
+      ? `Verify every acceptance criterion, record met evidence for each with the goal tool, then report completion and end your reply with a line containing only ${COMPLETE}. The harness will complete the goal. The user can reopen or clear it.`
+      : "Verify and report your progress. Add acceptance criteria before completing the goal; the user can reopen or clear it.",
+  ].join("\n")
+}

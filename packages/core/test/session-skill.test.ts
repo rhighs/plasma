@@ -1,0 +1,205 @@
+import path from "path"
+import { describe, expect } from "bun:test"
+import { Effect, Layer, LayerMap } from "effect"
+import { Database } from "@plasma/core/database/database"
+import { AppNodeBuilder } from "@plasma/core/effect/app-node-builder"
+import { LayerNode } from "@plasma/util/effect/layer-node"
+import { makeGlobalNode } from "@plasma/util/effect/app-node"
+import { Bus } from "@plasma/core/bus"
+import { Image } from "@plasma/core/image"
+import { Location } from "@plasma/core/location"
+import { LocationServiceMap } from "@plasma/core/location-service-map"
+import type { LocationServices } from "@plasma/core/location-services"
+import { Project } from "@plasma/core/project"
+import { Plugin } from "@plasma/core/plugin"
+import { PluginHooks } from "@plasma/core/plugin/hooks"
+import { AbsolutePath } from "@plasma/core/schema"
+import { Session } from "@plasma/core/session"
+import { SessionExecution } from "@plasma/core/session/execution"
+import { SessionEvent } from "@plasma/core/session/event"
+import { SessionMessage } from "@plasma/core/session/message"
+import { SessionProjector } from "@plasma/core/session/projector"
+import { SessionStore } from "@plasma/core/session/store"
+import { SessionInbox } from "@plasma/core/session/inbox"
+import { Skill } from "@plasma/core/skill"
+import { SkillUsage } from "@plasma/core/skill/usage"
+import { Event } from "@plasma/schema/event"
+import { testEffect } from "./lib/effect"
+import { globalProjectNode } from "./lib/project"
+
+const location = Location.Ref.make({ directory: AbsolutePath.make("/project") })
+const info = Skill.Info.make({
+  id: Skill.ID.make("effect"),
+  name: Skill.Name.make("Effect"),
+  description: "Effect guidance",
+  path: AbsolutePath.make(path.resolve("/skills/effect.md")),
+  content: "  Use Effect\n",
+})
+const locations = makeGlobalNode({
+  service: LocationServiceMap.Service,
+  layer: Layer.effect(
+    LocationServiceMap.Service,
+    LayerMap.make(
+      (_ref: Location.Ref) =>
+        // These tests need skill activation and prompt preparation from the same location services.
+        // oxlint-disable-next-line typescript-eslint/no-unsafe-type-assertion
+        Layer.mergeAll(
+          LayerNode.compile(LayerNode.group([PluginHooks.node, Image.node])),
+          Layer.mock(Skill.Service, {
+            get: (id) => Effect.succeed(id === info.id ? info : undefined),
+            list: () => Effect.succeed([info]),
+          }),
+          Layer.mock(Plugin.Service, { awaitActivation: Effect.void }),
+        ) as unknown as Layer.Layer<LocationServices>,
+    ),
+  ),
+  deps: [],
+})
+const it = testEffect(
+  AppNodeBuilder.build(
+    LayerNode.group([Database.node, Bus.node, SessionProjector.node, SessionStore.node, Session.node, SkillUsage.node]),
+    [
+      LocationServiceMap.node.replace(locations),
+      Project.node.replace(globalProjectNode),
+      SessionExecution.node.replace(SessionExecution.noopLayer),
+    ],
+  ),
+)
+
+describe("Session.skill", () => {
+  it.effect("materializes mentioned skills on their owning prompt", () =>
+    Effect.gen(function* () {
+      const sessions = yield* Session.Service
+      const database = yield* Database.Service
+      const bus = yield* Bus.Service
+      const session = yield* sessions.create({ location })
+      const id = SessionMessage.ID.make("msg_skill_attachment")
+
+      yield* sessions.prompt({
+        id,
+        sessionID: session.id,
+        text: "Apply @effect and @effect",
+        skills: [
+          { id: Skill.ID.make("effect"), mention: { start: 6, end: 13, text: "@effect" } },
+          { id: Skill.ID.make("effect"), mention: { start: 18, end: 25, text: "@effect" } },
+        ],
+        resume: false,
+      })
+      expect(yield* sessions.messages({ sessionID: session.id })).toEqual([])
+      yield* SessionInbox.promote(database.db, bus, session.id, "steer")
+
+      expect(yield* sessions.messages({ sessionID: session.id })).toEqual([
+        expect.objectContaining({
+          id,
+          type: "user",
+          text: "Apply @effect and @effect",
+          skills: [
+            {
+              id: "effect",
+              name: "Effect",
+              text: Skill.toModelOutput(info, []),
+              mention: { start: 6, end: 13, text: "@effect" },
+            },
+            {
+              id: "effect",
+              name: "Effect",
+              mention: { start: 18, end: 25, text: "@effect" },
+            },
+          ],
+        }),
+      ])
+      // The delivered message repeats the skill; one delivery is one load.
+      const usage = yield* SkillUsage.Service
+      expect((yield* usage.list([info]))[0].usage).toMatchObject({
+        loads: 1,
+        lastCaller: "user",
+        lastSessionID: session.id,
+      })
+    }),
+  )
+
+  it.effect("excludes mentioned skills when forking before their prompt", () =>
+    Effect.gen(function* () {
+      const sessions = yield* Session.Service
+      const database = yield* Database.Service
+      const bus = yield* Bus.Service
+      const session = yield* sessions.create({ location })
+      const initial = SessionMessage.ID.make("msg_before_skill_attachment")
+      const selected = SessionMessage.ID.make("msg_fork_skill_attachment")
+
+      yield* sessions.prompt({ id: initial, sessionID: session.id, text: "Before the skill", resume: false })
+      yield* SessionInbox.promote(database.db, bus, session.id, "steer")
+      yield* sessions.prompt({
+        id: selected,
+        sessionID: session.id,
+        text: "Apply @effect",
+        skills: [{ id: info.id, mention: { start: 6, end: 13, text: "@effect" } }],
+        resume: false,
+      })
+      yield* SessionInbox.promote(database.db, bus, session.id, "steer")
+      const forked = yield* sessions.fork({ sessionID: session.id, before: selected })
+
+      expect(yield* sessions.messages({ sessionID: forked.id })).toEqual([
+        expect.objectContaining({ type: "user", text: "Before the skill" }),
+      ])
+    }),
+  )
+
+  it.effect("commits a staged revert before activating a skill", () =>
+    Effect.gen(function* () {
+      const sessions = yield* Session.Service
+      const database = yield* Database.Service
+      const bus = yield* Bus.Service
+      const session = yield* sessions.create({ location })
+      const boundary = SessionMessage.ID.make("msg_skill_revert_boundary")
+      yield* sessions.prompt({ id: boundary, sessionID: session.id, text: "Undone prompt", resume: false })
+      yield* SessionInbox.promote(database.db, bus, session.id, "steer")
+      yield* bus.publish(SessionEvent.RevertEvent.Staged, {
+        sessionID: session.id,
+        revert: { messageID: boundary, files: [] },
+      })
+
+      yield* sessions.skill({ sessionID: session.id, skill: info.id, resume: false })
+
+      expect((yield* sessions.get(session.id)).revert).toBeUndefined()
+      expect(yield* sessions.messages({ sessionID: session.id })).toEqual([
+        expect.objectContaining({ type: "skill", skill: "effect" }),
+      ])
+    }),
+  )
+
+  it.effect("publishes raw standalone content under the caller-supplied ID without inbox admission", () =>
+    Effect.gen(function* () {
+      const sessions = yield* Session.Service
+      const bus = yield* Bus.Service
+      const session = yield* sessions.create({ location })
+      const id = SessionMessage.ID.make("msg_caller_skill")
+      const events: Event.Payload[] = []
+      yield* bus.listen((event) =>
+        Effect.sync(() => {
+          events.push(event)
+        }),
+      )
+
+      yield* sessions.skill({ messageID: id, sessionID: session.id, skill: Skill.ID.make("effect"), resume: false })
+
+      expect(events).toEqual([
+        expect.objectContaining({
+          id: "evt_caller_skill",
+          type: SessionEvent.Skill.Activated.type,
+          data: { sessionID: session.id, id: info.id, name: info.name, text: info.content },
+        }),
+      ])
+      expect(yield* sessions.messages({ sessionID: session.id })).toEqual([
+        expect.objectContaining({ id, type: "skill", skill: "effect", name: "Effect", text: info.content }),
+      ])
+      expect(yield* sessions.inbox(session.id)).toEqual([])
+      const usage = yield* SkillUsage.Service
+      expect((yield* usage.list([info]))[0].usage).toMatchObject({
+        loads: 1,
+        lastCaller: "user",
+        lastSessionID: session.id,
+      })
+    }),
+  )
+})

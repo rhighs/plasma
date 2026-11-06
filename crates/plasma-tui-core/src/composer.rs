@@ -1,0 +1,768 @@
+//! The multiline prompt editor and its per-session drafts.
+//!
+//! The editor is char-indexed so cursor movement never cuts a grapheme, and it
+//! keeps a selection anchor beside the cursor. History is appended only when a
+//! prompt is submitted, so an abandoned draft never pollutes it.
+//!
+//! Paste cleaning lives here rather than in the renderer: the core owns what a
+//! prompt may contain, and the terminal layer only forwards a bracketed paste.
+
+use crate::prompt::Outbox;
+use plasma_protocol::CommandInfo;
+use std::collections::BTreeMap;
+
+/// The largest paste the editor accepts, in characters. Longer pastes are cut
+/// instead of being allowed to grow the viewport without bound.
+pub const PASTE_LIMIT: usize = 64 * 1024;
+/// How many submitted prompts are remembered.
+pub const HISTORY_LIMIT: usize = 100;
+
+/// Whether the editor submits a prompt or a shell command.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Mode {
+    #[default]
+    Prompt,
+    Shell,
+}
+
+/// A submitted prompt, and which surface it belongs to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Submitted {
+    pub client_id: String,
+    pub prompt_id: String,
+    pub session_id: String,
+    pub text: String,
+    pub shell: bool,
+    pub files: Vec<AttachedFile>,
+    pub skills: Vec<AttachedSkill>,
+}
+
+/// A skill picked from `/skills` whose `@name` mention is in the prompt.
+/// `start` and `end` are char offsets of the mention, `@` included.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachedSkill {
+    pub id: String,
+    pub name: String,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// A file picked from the `@` popup whose `@path` mention is in the prompt.
+/// `start` and `end` are char offsets of the mention, `@` included.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachedFile {
+    pub path: String,
+    pub absolute: String,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// Clean bracketed-paste content.
+///
+/// The bracketed-paste start and end markers are removed, carriage returns
+/// normalise to newlines, every other control byte and escape sequence is
+/// stripped, and the result is capped at [`PASTE_LIMIT`] characters. A paste can
+/// therefore never submit, approve or launch anything.
+pub fn prepare_paste(input: &str) -> String {
+    let mut out = String::with_capacity(input.len().min(PASTE_LIMIT));
+    let mut chars = input.chars().peekable();
+    let mut written = 0usize;
+    while let Some(ch) = chars.next() {
+        if written >= PASTE_LIMIT {
+            break;
+        }
+        match ch {
+            '\u{1b}' => skip_escape(&mut chars),
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                out.push('\n');
+                written += 1;
+            }
+            '\n' | '\t' => {
+                out.push(ch);
+                written += 1;
+            }
+            value if is_control(value) => {}
+            value => {
+                out.push(value);
+                written += 1;
+            }
+        }
+    }
+    out
+}
+
+/// Split a leading slash command into its name and arguments.
+///
+/// `None` for text that does not start a command, including `//path` and a bare
+/// slash. The name never contains whitespace.
+pub fn slash_command(text: &str) -> Option<(&str, &str)> {
+    let rest = text.trim_start().strip_prefix('/')?;
+    if rest.is_empty() || rest.starts_with('/') {
+        return None;
+    }
+    let name = rest
+        .split_once(char::is_whitespace)
+        .map_or(rest, |(name, _)| name);
+    let arguments = rest.get(name.len()..).unwrap_or_default().trim_start();
+    Some((name, arguments))
+}
+
+/// Whether a command name is one the server advertised.
+pub fn is_known_command(commands: &[CommandInfo], name: &str) -> bool {
+    commands.iter().any(|command| command.name == name)
+}
+
+/// One editing cursor over the prompt text.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Editor {
+    text: String,
+    /// Cursor position in characters.
+    cursor: usize,
+    /// The fixed end of a selection, when one is active.
+    anchor: Option<usize>,
+    history: Vec<String>,
+    /// The history entry currently shown, newest is `len - 1`.
+    history_at: Option<usize>,
+    /// The draft restored when history navigation moves back past the newest.
+    before_history: Option<String>,
+    mode: Mode,
+}
+
+impl Editor {
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    pub fn set_mode(&mut self, mode: Mode) {
+        self.mode = mode;
+    }
+
+    pub fn toggle_shell(&mut self) {
+        self.mode = match self.mode {
+            Mode::Prompt => Mode::Shell,
+            Mode::Shell => Mode::Prompt,
+        };
+    }
+
+    pub fn cursor(&self) -> usize {
+        self.cursor
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.text.is_empty()
+    }
+
+    /// The sorted selection, or `None` when nothing is selected.
+    pub fn selection(&self) -> Option<(usize, usize)> {
+        let anchor = self.anchor?;
+        let start = anchor.min(self.cursor);
+        let end = anchor.max(self.cursor);
+        (start != end).then_some((start, end))
+    }
+
+    pub fn selected_text(&self) -> Option<String> {
+        let (start, end) = self.selection()?;
+        Some(self.chars()[start..end].iter().collect())
+    }
+
+    /// Replace the text and put the cursor at the end.
+    pub fn set_text(&mut self, text: impl Into<String>) {
+        self.text = text.into();
+        self.cursor = self.char_len();
+        self.anchor = None;
+        self.reset_history_nav();
+    }
+
+    /// Put the cursor at a character index, clamped to the text.
+    pub fn set_cursor(&mut self, cursor: usize) {
+        self.cursor = cursor.min(self.char_len());
+        self.anchor = None;
+    }
+
+    /// Replace everything with empty text. History is kept.
+    pub fn clear(&mut self) {
+        self.text.clear();
+        self.cursor = 0;
+        self.anchor = None;
+        self.mode = Mode::Prompt;
+        self.reset_history_nav();
+    }
+
+    /// Take the text out of the editor, leaving it empty.
+    pub fn take(&mut self) -> String {
+        let text = std::mem::take(&mut self.text);
+        self.cursor = 0;
+        self.anchor = None;
+        self.mode = Mode::Prompt;
+        self.reset_history_nav();
+        text
+    }
+
+    pub fn insert(&mut self, inserted: &str) {
+        self.delete_selection();
+        self.reset_history_nav();
+        let at = self.byte_index(self.cursor);
+        self.text.insert_str(at, inserted);
+        self.cursor = self.cursor.saturating_add(inserted.chars().count());
+    }
+
+    pub fn insert_char(&mut self, value: char) {
+        let mut buffer = String::new();
+        buffer.push(value);
+        self.insert(&buffer);
+    }
+
+    pub fn insert_newline(&mut self) {
+        self.insert("\n");
+    }
+
+    pub fn delete_backward(&mut self) {
+        self.reset_history_nav();
+        if self.delete_selection() {
+            return;
+        }
+        if self.cursor == 0 {
+            return;
+        }
+        let start = self.byte_index(self.cursor - 1);
+        let end = self.byte_index(self.cursor);
+        self.text.replace_range(start..end, "");
+        self.cursor -= 1;
+    }
+
+    pub fn delete_forward(&mut self) {
+        self.reset_history_nav();
+        if self.delete_selection() {
+            return;
+        }
+        if self.cursor >= self.char_len() {
+            return;
+        }
+        let start = self.byte_index(self.cursor);
+        let end = self.byte_index(self.cursor + 1);
+        self.text.replace_range(start..end, "");
+    }
+
+    pub fn move_left(&mut self) {
+        self.anchor = None;
+        self.cursor = self.cursor.saturating_sub(1);
+    }
+
+    pub fn move_right(&mut self) {
+        self.anchor = None;
+        self.cursor = self.cursor.saturating_add(1).min(self.char_len());
+    }
+
+    /// Move to the start of the cursor's logical line.
+    pub fn move_home(&mut self) {
+        self.anchor = None;
+        self.cursor = self.line_bounds().0;
+    }
+
+    /// Move to the end of the cursor's logical line.
+    pub fn move_end(&mut self) {
+        self.anchor = None;
+        self.cursor = self.line_bounds().1;
+    }
+
+    /// Move one logical line up, keeping the column where possible.
+    pub fn move_up(&mut self) {
+        self.anchor = None;
+        let (start, _) = self.line_bounds();
+        if start == 0 {
+            return;
+        }
+        let column = self.cursor - start;
+        let previous_end = start - 1;
+        let previous_start = self.chars()[..previous_end]
+            .iter()
+            .rposition(|value| *value == '\n')
+            .map_or(0, |index| index + 1);
+        self.cursor = (previous_start + column).min(previous_end);
+    }
+
+    /// Move one logical line down, keeping the column where possible.
+    pub fn move_down(&mut self) {
+        self.anchor = None;
+        let (start, end) = self.line_bounds();
+        let column = self.cursor - start;
+        if end >= self.char_len() {
+            return;
+        }
+        let next_start = end + 1;
+        let next_end = self.chars()[next_start..]
+            .iter()
+            .position(|value| *value == '\n')
+            .map_or(self.char_len(), |index| next_start + index);
+        self.cursor = (next_start + column).min(next_end);
+    }
+
+    /// Extend the selection one character left.
+    pub fn select_left(&mut self) {
+        self.start_selection();
+        self.cursor = self.cursor.saturating_sub(1);
+    }
+
+    /// Extend the selection one character right.
+    pub fn select_right(&mut self) {
+        self.start_selection();
+        self.cursor = self.cursor.saturating_add(1).min(self.char_len());
+    }
+
+    /// Extend the selection one line up.
+    pub fn select_up(&mut self) {
+        self.start_selection();
+        self.move_up();
+    }
+
+    /// Extend the selection one line down.
+    pub fn select_down(&mut self) {
+        self.start_selection();
+        self.move_down();
+    }
+
+    /// Extend the selection to the start of the line.
+    pub fn select_home(&mut self) {
+        self.start_selection();
+        self.move_home();
+    }
+
+    /// Extend the selection to the end of the line.
+    pub fn select_end(&mut self) {
+        self.start_selection();
+        self.move_end();
+    }
+
+    pub fn select_all(&mut self) {
+        self.anchor = Some(0);
+        self.cursor = self.char_len();
+    }
+
+    /// Delete the active selection and return whether anything was removed.
+    pub fn delete_selection(&mut self) -> bool {
+        let Some((start, end)) = self.selection() else {
+            return false;
+        };
+        let start_byte = self.byte_index(start);
+        let end_byte = self.byte_index(end);
+        self.text.replace_range(start_byte..end_byte, "");
+        self.cursor = start;
+        self.anchor = None;
+        true
+    }
+
+    /// Append a submitted prompt to history, skipping an immediate repeat.
+    pub fn record_history(&mut self, text: &str) {
+        if text.trim().is_empty() {
+            return;
+        }
+        if self.history.last().is_some_and(|last| last == text) {
+            return;
+        }
+        self.history.push(text.to_string());
+        if self.history.len() > HISTORY_LIMIT {
+            self.history.remove(0);
+        }
+        self.reset_history_nav();
+    }
+
+    pub fn history(&self) -> &[String] {
+        &self.history
+    }
+
+    /// Step to the previous submitted prompt. The draft being edited is
+    /// restored when navigation returns past the newest entry.
+    pub fn history_previous(&mut self) {
+        if self.history.is_empty() {
+            return;
+        }
+        let next = match self.history_at {
+            None => {
+                self.before_history = Some(self.text.clone());
+                self.history.len().saturating_sub(1)
+            }
+            Some(index) => index.saturating_sub(1),
+        };
+        self.history_at = Some(next);
+        self.text = self.history[next].clone();
+        self.cursor = self.char_len();
+        self.anchor = None;
+    }
+
+    /// Step to the next submitted prompt.
+    pub fn history_next(&mut self) {
+        let Some(index) = self.history_at else {
+            return;
+        };
+        let next = index + 1;
+        if next < self.history.len() {
+            self.history_at = Some(next);
+            self.text = self.history[next].clone();
+            self.cursor = self.char_len();
+            self.anchor = None;
+            return;
+        }
+        self.history_at = None;
+        self.text = self.before_history.take().unwrap_or_default();
+        self.cursor = self.char_len();
+        self.anchor = None;
+    }
+
+    /// The draft this editor can restore for another session.
+    pub fn draft(&self) -> Draft {
+        Draft {
+            text: self.text.clone(),
+            cursor: self.cursor,
+            mode: self.mode,
+        }
+    }
+
+    /// Restore a draft without touching history.
+    pub fn restore(&mut self, draft: Draft) {
+        self.text = draft.text;
+        self.cursor = draft.cursor.min(self.char_len());
+        self.mode = draft.mode;
+        self.anchor = None;
+        self.reset_history_nav();
+    }
+
+    fn start_selection(&mut self) {
+        if self.anchor.is_none() {
+            self.anchor = Some(self.cursor);
+        }
+    }
+
+    fn reset_history_nav(&mut self) {
+        self.history_at = None;
+        self.before_history = None;
+    }
+
+    fn char_len(&self) -> usize {
+        self.text.chars().count()
+    }
+
+    fn chars(&self) -> Vec<char> {
+        self.text.chars().collect()
+    }
+
+    fn byte_index(&self, index: usize) -> usize {
+        self.text
+            .char_indices()
+            .nth(index)
+            .map_or(self.text.len(), |(byte, _)| byte)
+    }
+
+    /// The char range of the logical line the cursor sits on.
+    fn line_bounds(&self) -> (usize, usize) {
+        let chars = self.chars();
+        let start = chars[..self.cursor.min(chars.len())]
+            .iter()
+            .rposition(|value| *value == '\n')
+            .map_or(0, |index| index + 1);
+        let end = chars[start..]
+            .iter()
+            .position(|value| *value == '\n')
+            .map_or(chars.len(), |index| start + index);
+        (start, end)
+    }
+}
+
+/// One restorable prompt.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Draft {
+    pub text: String,
+    pub cursor: usize,
+    pub mode: Mode,
+}
+
+impl Draft {
+    pub fn is_empty(&self) -> bool {
+        self.text.is_empty()
+    }
+}
+
+/// The prompt surface: the editor, per-session drafts and the outbox.
+#[derive(Debug, Clone, Default)]
+pub struct Composer {
+    editor: Editor,
+    drafts: BTreeMap<String, Draft>,
+    session: Option<String>,
+    outbox: Outbox,
+    /// Files picked from the `@` popup: relative and absolute path. Only the
+    /// ones still mentioned in the text are attached on submit.
+    picked: Vec<(String, String)>,
+    /// Skills picked from `/skills`: name and id. Only the ones whose `@name`
+    /// mention is in the submitted text are attached.
+    picked_skills: Vec<(String, String)>,
+}
+
+impl Composer {
+    pub fn draft(&self) -> &str {
+        self.editor.text()
+    }
+
+    pub fn set_draft(&mut self, text: impl Into<String>) {
+        self.editor.set_text(text);
+    }
+
+    pub fn clear_draft(&mut self) {
+        self.editor.clear();
+    }
+
+    pub fn editor(&self) -> &Editor {
+        &self.editor
+    }
+
+    pub fn editor_mut(&mut self) -> &mut Editor {
+        &mut self.editor
+    }
+
+    pub fn mode(&self) -> Mode {
+        self.editor.mode()
+    }
+
+    pub fn set_mode(&mut self, mode: Mode) {
+        self.editor.set_mode(mode);
+    }
+
+    /// Show another session's draft. The draft being edited is saved first, so
+    /// switching away and back never loses typed text.
+    pub fn select_session(&mut self, session_id: &str) {
+        if self.session.as_deref() == Some(session_id) {
+            return;
+        }
+        if let Some(current) = self.session.replace(session_id.to_string()) {
+            let draft = self.editor.draft();
+            if draft.is_empty() {
+                self.drafts.remove(&current);
+            } else {
+                self.drafts.insert(current, draft);
+            }
+        }
+        match self.drafts.remove(session_id) {
+            Some(draft) => self.editor.restore(draft),
+            None => self.editor.clear(),
+        }
+    }
+
+    /// Leave the current session for a fresh one. Its draft is kept for when
+    /// the operator returns, and the editor starts empty.
+    pub fn deselect(&mut self) {
+        let Some(current) = self.session.take() else {
+            return;
+        };
+        let draft = self.editor.draft();
+        if draft.is_empty() {
+            self.drafts.remove(&current);
+        } else {
+            self.drafts.insert(current, draft);
+        }
+        self.editor.clear();
+    }
+
+    pub fn draft_for(&self, session_id: &str) -> Option<&Draft> {
+        self.drafts.get(session_id)
+    }
+
+    /// Record a skill picked from `/skills` and mention it in the draft.
+    pub fn attach_skill(&mut self, name: String, id: String) {
+        let mention = format!("@{name} ");
+        let editor = &mut self.editor;
+        if !editor.text().is_empty() && !editor.text().ends_with(char::is_whitespace) {
+            editor.move_end();
+            editor.insert(" ");
+        }
+        editor.insert(&mention);
+        if !self.picked_skills.iter().any(|(picked, _)| *picked == name) {
+            self.picked_skills.push((name, id));
+        }
+    }
+
+    /// Record a file picked from the `@` popup.
+    pub fn attach_file(&mut self, path: String, absolute: String) {
+        if !self.picked.iter().any(|(picked, _)| *picked == path) {
+            self.picked.push((path, absolute));
+        }
+    }
+
+    /// Submit the draft, returning `None` for an empty prompt. History records
+    /// exactly what was submitted, and the editor is cleared synchronously.
+    pub fn submit(&mut self, session_id: &str) -> Option<Submitted> {
+        if self.editor.text().trim().is_empty() {
+            return None;
+        }
+        let shell = self.editor.mode() == Mode::Shell;
+        let text = self.editor.take();
+        self.editor.record_history(&text);
+        let files = mentioned(&std::mem::take(&mut self.picked), &text);
+        let skills = skills_in(&std::mem::take(&mut self.picked_skills), &text);
+        let mut submitted = self.enqueue(session_id, text, shell);
+        submitted.files = files;
+        submitted.skills = skills;
+        Some(submitted)
+    }
+
+    /// Take the draft for a shell command or a slash command, which are not
+    /// admitted through the prompt outbox. History records the text.
+    pub fn take_for_command(&mut self) -> Option<String> {
+        if self.editor.text().trim().is_empty() {
+            return None;
+        }
+        let text = self.editor.take();
+        self.editor.record_history(&text);
+        Some(text)
+    }
+
+    /// Submit text that is not in the draft: the first prompt of a created
+    /// session and the rejection retry. Picked files it mentions go with it.
+    pub fn submit_text(&mut self, session_id: &str, text: String) -> Submitted {
+        self.editor.record_history(&text);
+        let files = mentioned(&self.picked, &text);
+        let skills = skills_in(&self.picked_skills, &text);
+        self.picked_skills
+            .retain(|(name, _)| !skills.iter().any(|skill| skill.name == *name));
+        self.picked
+            .retain(|(path, _)| !files.iter().any(|file| file.path == *path));
+        let mut submitted = self.enqueue(session_id, text, false);
+        submitted.files = files;
+        submitted.skills = skills;
+        submitted
+    }
+
+    fn enqueue(&mut self, session_id: &str, text: String, shell: bool) -> Submitted {
+        let entry = self.outbox.enqueue(session_id, text);
+        Submitted {
+            client_id: entry.client_id,
+            prompt_id: entry.prompt_id,
+            session_id: entry.session_id,
+            text: entry.text,
+            shell,
+            files: Vec::new(),
+            skills: Vec::new(),
+        }
+    }
+
+    /// Acknowledge one admission. Returns `None` for an unknown (stale) ID.
+    pub fn admit(&mut self, client_id: &str) -> Option<crate::prompt::OutboxEntry> {
+        self.outbox.admit(client_id)
+    }
+
+    /// Roll back one admission. The draft is restored only when nothing new was
+    /// typed after submission.
+    pub fn reject(&mut self, client_id: &str) -> Option<crate::prompt::OutboxEntry> {
+        let entry = self.outbox.reject(client_id)?;
+        if self.editor.is_empty() {
+            self.editor.set_text(entry.text.clone());
+        }
+        Some(entry)
+    }
+
+    /// Set the tag that makes this process's prompt ids unique.
+    pub fn set_process(&mut self, process: String) {
+        self.outbox.set_process(process);
+    }
+
+    pub fn pending(&self) -> impl Iterator<Item = &crate::prompt::OutboxEntry> {
+        self.outbox.pending()
+    }
+
+    pub fn outbox_len(&self) -> usize {
+        self.outbox.len()
+    }
+
+    pub fn is_pending(&self, client_id: &str) -> bool {
+        self.outbox.contains(client_id)
+    }
+}
+
+/// The picked files whose `@path` token is in `text`, with its char offsets.
+/// A token ends at whitespace, so `@src/a.rs` does not match `@src/a.rsx`.
+fn mentioned(picked: &[(String, String)], text: &str) -> Vec<AttachedFile> {
+    picked
+        .iter()
+        .filter_map(|(path, absolute)| {
+            let token = format!("@{path}");
+            let byte = text.match_indices(&token).find_map(|(byte, _)| {
+                let end = byte + token.len();
+                let ends = text[end..].chars().next().is_none_or(char::is_whitespace);
+                let starts = text[..byte]
+                    .chars()
+                    .next_back()
+                    .is_none_or(char::is_whitespace);
+                (starts && ends).then_some(byte)
+            })?;
+            let start = text[..byte].chars().count();
+            Some(AttachedFile {
+                path: path.clone(),
+                absolute: absolute.clone(),
+                start,
+                end: start + token.chars().count(),
+            })
+        })
+        .collect()
+}
+
+/// The picked skills whose `@name` token is in `text`, with its char offsets.
+fn skills_in(picked: &[(String, String)], text: &str) -> Vec<AttachedSkill> {
+    mentioned(picked, text)
+        .into_iter()
+        .map(|file| AttachedSkill {
+            id: file.absolute,
+            name: file.path,
+            start: file.start,
+            end: file.end,
+        })
+        .collect()
+}
+
+/// C0 (except newline and tab), DEL, C1 and the Unicode bidi controls, which
+/// could reorder a pasted command on a terminal that applies bidi.
+fn is_control(value: char) -> bool {
+    let code = u32::from(value);
+    (code < 0x20 && value != '\n' && value != '\t')
+        || code == 0x7f
+        || (0x80..=0x9f).contains(&code)
+        || matches!(
+            value,
+            '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+        )
+}
+
+/// Consume one escape sequence, leaving the iterator after it. OSC, DCS, SOS,
+/// PM and APC end at BEL or ST; CSI ends at its final byte. Any other escape is
+/// dropped.
+fn skip_escape(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) {
+    let Some(kind) = chars.peek().copied() else {
+        return;
+    };
+    if kind == '[' {
+        chars.next();
+        for next in chars.by_ref() {
+            if (0x40..=0x7e).contains(&u32::from(next)) {
+                break;
+            }
+        }
+        return;
+    }
+    if matches!(kind, ']' | 'P' | 'X' | '^' | '_') {
+        chars.next();
+        while let Some(next) = chars.next() {
+            if next == '\u{07}' {
+                break;
+            }
+            if next == '\u{1b}' {
+                if chars.peek() == Some(&'\\') {
+                    chars.next();
+                }
+                break;
+            }
+        }
+    }
+}

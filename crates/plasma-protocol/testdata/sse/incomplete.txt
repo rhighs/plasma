@@ -1,0 +1,7 @@
+: the frame below is complete
+
+data: {"id":"evt_1","type":"server.connected","created":1.0,"data":{}}
+
+: trailing heartbeat
+
+data: {"id":"evt_partial","type":"session.text.delta","created":2.0,

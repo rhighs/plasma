@@ -1,0 +1,91 @@
+# Theme and terminal tiers
+
+The Rust TUI v1 ships one palette, **Console**, defined in `crates/plasma-tui/src/theme.rs`. `/theme` (alias `/themes`) picks its colour tier, not another palette, and stores the choice in `state.json`; `auto` keeps the detection below. The client does not load custom theme files. On a light background the state and feedback roles take darker values (see [Light background](#light-background)). The 31 built-in themes of the earlier TypeScript client were removed with it.
+
+Two independent tiers adapt Console to the terminal: a **colour tier** and a **glyph tier**. A tier changes only how a semantic role is painted. It never changes the layout: every tier keeps the same columns.
+
+## Semantic roles
+
+Colour carries state only. Role identity, for example planner or reviewer, is an emoji from a fixed set, never a colour.
+
+| Role (`TextRole`) | Truecolor | 16-colour | Used for |
+|---|---|---|---|
+| `Primary`, `User` | terminal foreground | terminal foreground | Body text; the user prompt (bold). Drawn in the terminal's own foreground in every tier, so it reads on a light or a dark background |
+| `Code` | terminal foreground | terminal foreground | Code outside a highlighted fence. Inside a fence the highlighter's plain text also uses the terminal foreground; only keywords, strings and other accent scopes keep a colour |
+| `Dim` | `#8b909c` | gray | Secondary text; reasoning (dim italic) |
+| `Faint` | `#6b7280` | gray | Separators, key hints, help descriptions, paths. At least 3:1 on `#1e1e1e`, black and white |
+| `Running`, `BarFill` | `#e9a13b` | yellow | Work in progress; filled bar cells |
+| `Waiting` | `#7aa7ff` | light blue | Waiting for input or a timer; a stream that is connecting |
+| `Done` | `#6fd39a` | light green | Completed |
+| `Failed` | `#ef6f6b` | light red | Failed; context at 80 % or more |
+| `Queued` | `#8b909c` | gray | Queued, ready or cancelled rows |
+| `Blocked` | `#d98c5f` | magenta | A row that cannot start until something else finishes |
+| `BarTrack` | `#5c6370` | dark gray | Empty bar cells (decoration only) |
+| `OverlayBorder` | `#8b909c` | gray | The frame of a summoned overlay |
+| `Info` | `#a6adbb` | gray | An informational status-line notice, such as the model the next session starts on |
+| `FeedbackWarning` | `#e5c07b` | light yellow | A warning outcome: a workflow warning, a stream that is reconnecting |
+| `FeedbackError` | `#ef6f6b` | light red | A failure outcome: a failed command notice, a rejected prompt, a lost (`offline`) stream |
+| `Attention` | `#5fc8d8` | light cyan | The footer's `new output` marker while the view is scrolled or unfocused |
+| `FormSelected` | `#7aa7ff` | light blue | The highlighted or picked choice and its marker, in forms, the palette and completion popups |
+| `Phase(n)` | 6-step ramp | blue, cyan, magenta, … | Workflow phases only. Tells adjacent phases apart; never encodes state |
+
+The 16-colour fallback is chosen per role, not by RGB distance, because the muted Console colours are closer to grey than to their own hue. The 256-colour tier uses the nearest xterm-256 index (`nearest_256`).
+
+Role marks reserve two cells: 🧭 planner, 🔎 explore, 🛠️ build, 🔍 review, 🧪 verify, ⚙️ any other agent. With emoji off, the ASCII marks are `pl`, `ex`, `bu`, `re`, `ve` and `ru`.
+
+## Colour tier
+
+| Tier | Output |
+|---|---|
+| `truecolor` | 24-bit RGB |
+| `256` | xterm-256 indices |
+| `16` | The 16 ANSI colours |
+| `mono` | No foreground colour; bold and italic stay, and `Faint`, `Dim`, `Queued` and the composer and overlay frames are dim |
+
+`ColorTier::detect` uses the first rule that matches:
+
+1. `PLASMA_COLOR` set to `truecolor` (or `24bit`, `rgb`), `256` (or `ansi256`), `16` (or `ansi`, `ansi16`), or `mono` (or `none`, `off`). An unknown value is ignored.
+2. A non-empty `NO_COLOR` gives `mono`. Only colour is removed: bold and italic emphasis stay.
+3. `TERM=dumb` gives `mono` in detection. The client refuses to start on `TERM=dumb`, though: it prints `TERM=dumb cannot run the interactive client …` and exits before it touches the terminal (`terminal::require_capable`).
+4. `COLORTERM` containing `truecolor` or `24bit` gives `truecolor`.
+5. `TERM` containing `truecolor` or `24bit` gives `truecolor`; `TERM` containing `256` gives `256`.
+6. Anything else, including no `TERM`, `xterm`, `screen` and `vt100`, gives `16`. Truecolor is used only when the terminal reports it.
+
+Under tmux, set `COLORTERM=truecolor` (or `PLASMA_COLOR=truecolor`) if the outer terminal supports it.
+
+## Glyph tier
+
+| Tier | Rule, bar | Check, cross | Bullet, arrow, cursor | Separator, ellipsis, overflow |
+|---|---|---|---|---|
+| `blocks` | `─` `━` | `✓` `✗` | `•` `›` `▊` | `·` `…` `→` |
+| `ascii` | `-` `=` | `+` `x` | `-` `>` `_` | `-` `~` `>` |
+
+`GlyphTier::detect`: `PLASMA_GLYPHS=ascii` or `PLASMA_GLYPHS=blocks` wins. Otherwise `TERM=dumb`, `TERM=linux`, a `vt100`-style `TERM`, or a locale that is not UTF-8 gives `ascii`. The locale is the first non-empty of `LC_ALL`, `LC_CTYPE` and `LANG`, so `C` and `POSIX` give `ascii` and `C.UTF-8` gives `blocks`. Everything else, including an unset locale, gives `blocks`.
+
+Assistant text wraps at 80 columns; code blocks and tables use the full width. `#` and `##` headings sit centred between rules, `> [!NOTE]` and `> **Note**` quotes draw as callout boxes (Note, Tip, Important, Warning, Caution), inline code sits on a background (none in mono), and task lists draw `☐`/`☑` (`[ ]`/`[x]` in `ascii`).
+
+Links are clickable OSC 8 hyperlinks, with the host shown beside the text so a link never hides where it goes. `PLASMA_HYPERLINKS=on` or `off` wins; otherwise Terminal.app, tmux, screen, `TERM=dumb` and `TERM=linux` show the full URL instead.
+
+Role emoji are on only in the `blocks` tier. `terminal.emoji: false` in `cli.json`, or `PLASMA_EMOJI=off` (or `0`), turns them off and keeps the two-cell slot, so the columns do not move. `PLASMA_EMOJI=on` (or `1`) wins over `cli.json`.
+
+![ASCII tier](screenshots/ascii.png)
+
+## Theme names in `cli.json`
+
+`theme.name` is accepted and mapped to Console (`Theme::from_config`). Every name gives the same palette, including the old ids (`darkened`, `brightened`, `catppuccin-mocha`, `tokyo-night`, `plasma-dark`, …) and names that never existed. The name is never rejected, so a `cli.json` from an earlier client starts without a warning. Only the environment changes the tiers.
+
+## Light background
+
+`light_background` decides once at startup. `PLASMA_BACKGROUND=light` or `dark` wins; otherwise the background index of `COLORFGBG` (`fg;bg`, set by rxvt, Konsole and some iTerm2 profiles) is light when it is `7` or `15`. Without either the background counts as dark: the client does not query the terminal for its colour.
+
+On a light background every state and feedback role (`Running`, `Waiting`, `Done`, `Failed`, `Warning`, `FeedbackWarning`, `FeedbackError`, `Blocked`, `Attention`, `Info`, `Thinking`, `Dim`, the diff roles) takes a darker value with at least 4.5:1 on white (`TextRole::light_rgb`), and the empty bar track a light grey. The 16-colour tier swaps each bright colour for its normal one and gray for dark gray. Code fences use the `InspiredGitHub` palette instead of `base16-ocean.dark`.
+
+## Deferred
+
+- Detecting the background with an OSC 11 query.
+- Custom theme files and a theme picker.
+- Per-role overrides.
+
+## Changing the palette
+
+Add a semantic role to `TextRole` with its RGB value and its 16-colour fallback, then use the role in a component. Do not reuse a role because its colour looks right. `crates/plasma-tui/tests/theme.rs` and `crates/plasma-tui/tests/tiers.rs` cover the roles, the fallbacks and the tier detection; run `cargo test -p plasma-tui` after a change.

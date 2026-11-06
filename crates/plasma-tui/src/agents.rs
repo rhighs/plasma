@@ -1,0 +1,347 @@
+//! The agents panel under the composer, and the working line above it: every
+//! agent the active session started, finished or running, as a tree with
+//! nested agents under the agent that spawned them.
+//!
+//! Progress comes from what the parent stream already carries: the task
+//! record for name, description and timing, and the child session's own
+//! transcript for the newest activity.
+
+use crate::layout::{AGENT_ROWS, clip_line, duration};
+use crate::sanitise::sanitise;
+use crate::theme::{GlyphTier, TextRole, Theme};
+use crate::transcript::tool_verb;
+use plasma_protocol::{TaskInfo, TaskStatus};
+use plasma_tui_core::transcript::tool_detail;
+use plasma_tui_core::{AppState, AssistantPart, MessageKind};
+use ratatui::style::Modifier;
+use ratatui::text::{Line, Span};
+use std::ops::Range;
+
+/// One agent of the tree, placed under the agent that spawned it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AgentRow {
+    pub name: String,
+    pub title: String,
+    pub status: TaskStatus,
+    pub started: f64,
+    pub completed: Option<f64>,
+    /// A running agent's newest visible activity, such as the tool it calls.
+    pub activity: Option<String>,
+    /// The child session the agent runs in.
+    pub session_id: Option<String>,
+    /// The tree drawn before a nested agent, such as `│  └─ `.
+    pub branch: String,
+}
+
+/// Every agent the active session started, finished or not, as a tree in
+/// start order.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AgentPanel {
+    pub agents: Vec<AgentRow>,
+}
+
+impl AgentPanel {
+    /// How many agents of the tree still run.
+    pub fn running(&self) -> usize {
+        self.agents
+            .iter()
+            .filter(|agent| live(agent.status))
+            .count()
+    }
+}
+
+fn live(status: TaskStatus) -> bool {
+    matches!(status, TaskStatus::Running | TaskStatus::Waiting)
+}
+
+/// Collect the tree for the active session.
+pub fn panel(state: &AppState) -> AgentPanel {
+    let Some(active) = state.active_session() else {
+        return AgentPanel::default();
+    };
+    let mut agents = Vec::new();
+    collect(state, active, None, &mut agents);
+    AgentPanel { agents }
+}
+
+/// Push the children of `parent`, each followed by its own. `indent` is the
+/// tree drawn before a nested level; `None` at the top.
+fn collect(state: &AppState, parent: &str, indent: Option<&str>, out: &mut Vec<AgentRow>) {
+    let started = |task: &TaskInfo| task.time.started.unwrap_or(task.time.created);
+    let mut tasks: Vec<_> = state
+        .workflow
+        .tasks()
+        .filter(|task| task.parent_id == parent)
+        .collect();
+    tasks.sort_by(|left, right| {
+        started(left)
+            .total_cmp(&started(right))
+            .then_with(|| left.title.cmp(&right.title))
+    });
+    let count = tasks.len();
+    for (index, task) in tasks.into_iter().enumerate() {
+        let last = index + 1 == count;
+        out.push(AgentRow {
+            name: task.agent.clone().unwrap_or_else(|| "agent".to_string()),
+            title: task.title.clone(),
+            status: task.status,
+            started: started(task),
+            completed: task.time.completed,
+            activity: task
+                .session_id
+                .as_deref()
+                .filter(|_| live(task.status))
+                .and_then(|session_id| activity(state, session_id)),
+            session_id: task.session_id.clone(),
+            branch: indent.map_or_else(String::new, |indent| {
+                format!("{indent}{}", if last { "└─ " } else { "├─ " })
+            }),
+        });
+        if let Some(session_id) = &task.session_id {
+            let nested = indent.map_or_else(String::new, |indent| {
+                format!("{indent}{}", if last { "   " } else { "│  " })
+            });
+            collect(state, session_id, Some(&nested), out);
+        }
+    }
+}
+
+/// The rows of the tree on screen: the newest running agents when nothing
+/// is focused, scrolled just enough to keep a focused row in view.
+pub fn window(panel: &AgentPanel, focus: Option<usize>) -> Range<usize> {
+    let count = panel.agents.len();
+    let room = usize::from(AGENT_ROWS) - 2;
+    let anchor = panel
+        .agents
+        .iter()
+        .rposition(|agent| live(agent.status))
+        .map_or(count, |index| index + 1);
+    let end = anchor.max(room.min(count));
+    let start = end.saturating_sub(room);
+    match focus.filter(|focus| *focus < count) {
+        Some(focus) if focus < start => focus..count.min(focus + room),
+        Some(focus) if focus >= end => (focus + 1).saturating_sub(room)..focus + 1,
+        _ => start..end,
+    }
+}
+
+/// The panel rows: shown while an agent runs or a row is focused, at most
+/// [`AGENT_ROWS`] tall: a blank row apart from the composer, the agents,
+/// then the key hints.
+pub fn panel_lines(
+    panel: &AgentPanel,
+    focus: Option<usize>,
+    now: f64,
+    width: u16,
+    theme: Theme,
+) -> Vec<Line<'static>> {
+    let focus = focus.filter(|focus| *focus < panel.agents.len());
+    if panel.running() == 0 && focus.is_none() {
+        return Vec::new();
+    }
+    let shown = window(panel, focus);
+    let separator = format!(" {} ", theme.separator());
+    let hidden = panel.agents.len() - shown.len();
+    let mut lines = vec![Line::default()];
+    lines.extend(
+        panel.agents[shown.clone()]
+            .iter()
+            .zip(shown)
+            .map(|(agent, index)| row(agent, focus == Some(index), now, width, theme)),
+    );
+    let mut summary = Vec::new();
+    if hidden > 0 {
+        summary.push(format!("+{hidden} more"));
+    }
+    summary.push(if focus.is_some() {
+        format!(
+            "{}{} move{separator}enter open{separator}esc back",
+            theme.up(),
+            theme.down()
+        )
+    } else {
+        format!("{} select", theme.down())
+    });
+    lines.push(Line::from(Span::styled(
+        format!("  {}", summary.join(&separator)),
+        theme.style(TextRole::Faint),
+    )));
+    lines
+}
+
+fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> Line<'static> {
+    let separator = format!(" {} ", theme.separator());
+    let branch = if agent.branch.is_empty() {
+        String::new()
+    } else {
+        let branch = format!("  {}", agent.branch);
+        match theme.glyph_tier() {
+            GlyphTier::Blocks => branch,
+            GlyphTier::Ascii => branch
+                .chars()
+                .map(|ch| match ch {
+                    '│' | '├' => '|',
+                    '└' => '`',
+                    '─' => '-',
+                    other => other,
+                })
+                .collect(),
+        }
+    };
+    let running = live(agent.status);
+    let (mark, role) = match agent.status {
+        TaskStatus::Running | TaskStatus::Waiting => (spinner(now, theme), TextRole::Running),
+        TaskStatus::Completed => (theme.check(), TextRole::Done),
+        TaskStatus::Failed | TaskStatus::TimedOut => (theme.cross(), TextRole::Failed),
+        TaskStatus::Cancelled => (theme.cross(), TextRole::Faint),
+        TaskStatus::Pending | TaskStatus::Blocked | TaskStatus::Ready => {
+            (theme.separator(), TextRole::Queued)
+        }
+    };
+    let mut spans = vec![
+        Span::styled(
+            if focused {
+                format!("{} ", theme.arrow())
+            } else {
+                "  ".to_string()
+            },
+            theme.style(TextRole::FormSelected),
+        ),
+        Span::styled(branch, theme.style(TextRole::Faint)),
+        Span::styled(format!("{mark} "), theme.style(role)),
+        Span::styled(
+            sanitise(&agent.name),
+            if running {
+                theme.style(TextRole::Primary).add_modifier(Modifier::BOLD)
+            } else {
+                theme.style(TextRole::Dim)
+            },
+        ),
+        Span::styled(separator.clone(), theme.style(TextRole::Faint)),
+        Span::styled(sanitise(&agent.title), theme.style(TextRole::Dim)),
+    ];
+    if let Some(activity) = &agent.activity {
+        spans.push(Span::styled(
+            format!("{separator}{}", sanitise(activity)),
+            theme.style(TextRole::Faint),
+        ));
+    }
+    let elapsed = if running {
+        Some(now - agent.started)
+    } else {
+        agent.completed.map(|completed| completed - agent.started)
+    };
+    if let Some(elapsed) = elapsed {
+        spans.push(Span::styled(
+            format!("{separator}{}", duration(elapsed)),
+            theme.style(TextRole::Faint),
+        ));
+    }
+    clip_line(Line::from(spans), width, theme)
+}
+
+/// Columns the working line gives the activity before the clock and the key.
+const ACTIVITY_WIDTH: u16 = 48;
+
+pub fn spinner(now: f64, theme: Theme) -> &'static str {
+    const BLOCKS: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+    const ASCII: [&str; 4] = ["|", "/", "-", "\\"];
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let frame = (now.max(0.0) / 100.0) as usize;
+    match theme.glyph_tier() {
+        GlyphTier::Blocks => BLOCKS[frame % BLOCKS.len()],
+        GlyphTier::Ascii => ASCII[frame % ASCII.len()],
+    }
+}
+
+/// The line above the composer while the active session works: a spinner,
+/// what it is doing, how long the turn has run and how to stop it.
+pub fn working(
+    state: &AppState,
+    now: f64,
+    interrupt: &str,
+    width: u16,
+    theme: Theme,
+) -> Option<Line<'static>> {
+    let session_id = state.active_session()?;
+    if !state.sessions.is_running(session_id) {
+        return None;
+    }
+    let messages = state.transcript.messages(session_id);
+    let since = messages
+        .iter()
+        .rev()
+        .find(|message| matches!(message.kind, MessageKind::User { .. }))
+        .or_else(|| messages.last())
+        .map_or(now, |message| message.created);
+    let doing = activity(state, session_id);
+    let (text, role) = match doing.as_deref() {
+        None | Some("thinking") => ("Thinking".to_string(), TextRole::Thinking),
+        Some("writing") => ("Writing".to_string(), TextRole::Primary),
+        Some(other) => (capitalise(other), TextRole::Primary),
+    };
+    // A long command would push the clock and the interrupt key off the row.
+    let text = clip_line(Line::from(text), ACTIVITY_WIDTH, theme)
+        .spans
+        .into_iter()
+        .map(|span| span.content.into_owned())
+        .collect::<String>();
+    let separator = format!(" {} ", theme.separator());
+    Some(clip_line(
+        Line::from(vec![
+            Span::styled(
+                format!(" {} ", spinner(now, theme)),
+                theme.style(TextRole::Running),
+            ),
+            Span::styled(
+                format!("{}{}", sanitise(&text), theme.ellipsis()),
+                theme.style(role),
+            ),
+            Span::styled(
+                format!(
+                    "{separator}{}{separator}{interrupt} to interrupt",
+                    duration(now - since)
+                ),
+                theme.style(TextRole::Faint),
+            ),
+        ]),
+        width,
+        theme,
+    ))
+}
+
+fn capitalise(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
+}
+
+/// The child's newest activity: the tool it is calling, or whether it is
+/// thinking or writing. `None` before the child's first step reaches the
+/// stream.
+fn activity(state: &AppState, session_id: &str) -> Option<String> {
+    let assistant = state
+        .transcript
+        .messages(session_id)
+        .iter()
+        .rev()
+        .find_map(|message| match &message.kind {
+            MessageKind::Assistant(assistant) => Some(assistant),
+            _ => None,
+        })?;
+    match assistant.content.last()? {
+        AssistantPart::Tool(tool) => {
+            let verb = tool_verb(&tool.name);
+            Some(match tool_detail(tool) {
+                Some(detail) => format!(
+                    "{verb} {}",
+                    detail.lines().next().unwrap_or_default().trim()
+                ),
+                None => format!("{verb} {}", tool.name),
+            })
+        }
+        AssistantPart::Reasoning(_) => Some("thinking".to_string()),
+        AssistantPart::Text(_) => Some("writing".to_string()),
+    }
+}

@@ -1,0 +1,84 @@
+{
+  "item": "github-mobile-and-web-review",
+  "fields": {
+    "platforms": {
+      "confidence": "high",
+      "basis": "GitHub Docs plus iPad-era changelog entries are lead-tier for the iOS/Android/iPad and web platforms, and the separately built native apps are corroborated by The Register and the founding engineer's interview.",
+      "conflicts": []
+    },
+    "screen_inventory": {
+      "confidence": "medium",
+      "basis": "Each named screen is individually evidenced by official docs/changelogs (Home, Inbox, Explore, Profile, Android Copilot tab, Reviews and Checks sections, dashboard, refreshed PR list), but no primary source enumerates the tab set as a whole and one third-party guide names the tabs differently.",
+      "conflicts": [
+        "Third-party accessibility guide lists Home / Notifications / Explore / Pull Requests / Profile and no Copilot tab; official changelogs document Home, Inbox, Explore, Profile and an Android Copilot tab."
+      ]
+    },
+    "live_activity": {
+      "confidence": "high",
+      "basis": "Every dated mechanism (Files changed default, Refresh without full reload, merge-status preview, grouped checks, mobile Checks View All with logs and run notifications, Live Activities) is stated in official docs/changelogs at the matching version, with overlapping posts corroborating the mobile checks flow.",
+      "conflicts": []
+    },
+    "approvals_and_control": {
+      "confidence": "medium",
+      "basis": "Review submission, comment-anywhere and the Fix-with-Copilot entry points are directly documented; the closing claim that executing code/tests/terminals is left to other surfaces is supported by no cited source.",
+      "conflicts": []
+    },
+    "diff_review": {
+      "confidence": "high",
+      "basis": "Layout, limits and trade-offs (split/unified persistence, file tree indicators, drafts, commit-by-commit, 300-to-1,000-file limit, single-file and virtualized modes) come from official docs/changelogs at the matching version; the mobile-layout gap is framed as undocumented and the two third-party descriptions are explicitly labelled commentary.",
+      "conflicts": []
+    },
+    "notifications_and_routing": {
+      "confidence": "medium",
+      "basis": "Types, scheduling, the Focused filter and Universal Links routing are documented in docs/changelogs, but the docs' four-type push list disagrees with older changelogs, and the payload and presence-suppression answers are negative findings (undocumented), which no source can positively confirm.",
+      "conflicts": [
+        "Docs list four push-notification types (mentions, assignments, review requests, deployment approvals); Nov 2021 and Jan 2023 changelogs describe additional pushes for review activities on your PRs and workflow-run completion that are absent from that list."
+      ]
+    },
+    "reconnect_and_suspension": {
+      "confidence": "medium",
+      "basis": "Only peripheral facts are sourced (GHES background-fetch delay and VPN caveat, iOS scroll restore, OS requirements for Live Activities, cloud-only sessions); the field's core question is answered as undocumented and one assertion cites no source at all.",
+      "conflicts": []
+    },
+    "multi_device_handoff": {
+      "confidence": "medium",
+      "basis": "Inbox sync, Universal Links, the desktop-continuation quote and tab state are sourced to docs/changelogs, but 'saved state syncs' overstates the documented read/unread email sync.",
+      "conflicts": []
+    },
+    "notable_details": {
+      "confidence": "medium",
+      "basis": "Most details are direct changelog facts (merge animation, swipe animation, Working Hours, Disable Live Updates button, prefilled Fix with Copilot), but the Focused re-engagement banner story rests on a single unofficial case study and its filter composition diverges from the official changelog.",
+      "conflicts": [
+        "Focused filter composition differs: official changelog says authored / mentioned / assigned / subscribed within 30 days; the designer case study says mentions, assignments and review requests with CI statuses filtered out."
+      ]
+    },
+    "design_system": {
+      "confidence": "medium",
+      "basis": "Primer, the Mobile Checklist and the Annotation Toolkit are official first-party sources, but the GitHub Mobile component-system picture relies on a single unofficial personal case study and on an absence claim about public native libraries.",
+      "conflicts": []
+    },
+    "shared_code_approach": {
+      "confidence": "medium",
+      "basis": "First-party engineering writing and an engineer interview establish native Swift/Kotlin apps and Apollo GraphQL, but the newest cited evidence is 2022 and nothing cited confirms the 2026 architecture; only one secondary source corroborates the split.",
+      "conflicts": []
+    },
+    "accessibility_and_input": {
+      "confidence": "high",
+      "basis": "Each shortcut (P/N, T, C, i), landmark and mobile accessibility fix is documented in 2024-2026 changelogs, with multiple corroborating entries across iOS, Android and web.",
+      "conflicts": []
+    },
+    "sources": {
+      "confidence": "high",
+      "basis": "The 54 URLs exist and match the support mapping given; official docs and changelogs dominate and the handful of third-party items are explicitly labelled as commentary.",
+      "conflicts": []
+    }
+  },
+  "unsupported_claims": [
+    "platforms: 'there is no first-party desktop review client (GitHub Desktop is a different product)' — no cited source states this; the scope of GitHub Desktop is asserted, not sourced.",
+    "approvals_and_control: 'executing code, tests or a terminal' is left to other surfaces — no cited source states this limit.",
+    "reconnect_and_suspension: 'a standing community feature request' to download repositories for offline use — no community or third-party source is cited in _sources.",
+    "multi_device_handoff: 'read and saved state syncs' — GitHub Docs document read/unread email sync, not saved-state sync.",
+    "design_system: 'there is no public native component library' — an absence claim supported by no cited source."
+  ],
+  "notes": "The result is unusually well anchored in version-matched official docs and changelogs, so feature and layout claims grade high; the weak spots are the questions GitHub genuinely does not document (push payloads, presence suppression, reconnection behaviour), the mobile tab inventory synthesized across scattered posts, and native-app design-system and architecture detail that depends on 2020-2022 or unofficial single-origin commentary."
+}

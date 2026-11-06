@@ -1,0 +1,469 @@
+//! Durable event log and rebuildable projections for the Plasma kernel.
+//!
+//! One `Store` per data directory owns the write connection and an exclusive
+//! lock file. Readers open their own read-only connections, so snapshot and
+//! SSE reads never wait on the writer under WAL.
+
+use std::collections::HashMap;
+use std::fmt;
+use std::fs::{File, OpenOptions, TryLockError};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use rusqlite::{Connection, ErrorCode, OpenFlags, Row, Transaction, TransactionBehavior, params};
+use serde_json::Value;
+
+mod project;
+
+pub mod kind {
+    pub const SESSION_CREATED: &str = "session.created";
+    pub const SESSION_UPDATED: &str = "session.updated";
+    pub const SESSION_DELETED: &str = "session.deleted";
+    pub const MESSAGE_CREATED: &str = "message.created";
+    pub const MESSAGE_PART_UPDATED: &str = "message.part.updated";
+}
+
+const DB: &str = "kernel.db";
+const LOCK: &str = "kernel.lock";
+const BUSY: Duration = Duration::from_secs(5);
+const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_init.sql")];
+const EVENT_SELECT: &str =
+    "SELECT stream_seq, id, aggregate_id, aggregate_seq, type, version, data, created FROM events";
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Debug)]
+pub enum Error {
+    Locked(PathBuf),
+    Duplicate(String),
+    Sqlite(rusqlite::Error),
+    Io(std::io::Error),
+    Json(serde_json::Error),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Locked(p) => write!(f, "store locked by another process: {}", p.display()),
+            Self::Duplicate(id) => write!(f, "duplicate event id {id}"),
+            Self::Sqlite(e) => e.fmt(f),
+            Self::Io(e) => e.fmt(f),
+            Self::Json(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Locked(_) | Self::Duplicate(_) => None,
+            Self::Sqlite(e) => Some(e),
+            Self::Io(e) => Some(e),
+            Self::Json(e) => Some(e),
+        }
+    }
+}
+
+impl From<rusqlite::Error> for Error {
+    fn from(e: rusqlite::Error) -> Self {
+        Self::Sqlite(e)
+    }
+}
+
+impl From<std::io::Error> for Error {
+    fn from(e: std::io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+
+impl From<serde_json::Error> for Error {
+    fn from(e: serde_json::Error) -> Self {
+        Self::Json(e)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewEvent {
+    pub id: String,
+    pub aggregate_id: String,
+    pub kind: String,
+    pub version: u32,
+    pub data: Value,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Event {
+    pub stream_seq: i64,
+    pub id: String,
+    pub aggregate_id: String,
+    pub aggregate_seq: i64,
+    pub kind: String,
+    pub version: u32,
+    pub data: Value,
+    pub created: i64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Snapshot<T> {
+    pub at: i64,
+    pub val: T,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Tail {
+    Events(Vec<Event>),
+    Reset { floor: i64, head: i64 },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Session {
+    pub id: String,
+    pub parent_id: Option<String>,
+    pub title: String,
+    pub directory: String,
+    pub model: Option<String>,
+    pub agent: Option<String>,
+    pub status: String,
+    pub created: i64,
+    pub updated: i64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Message {
+    pub id: String,
+    pub session_id: String,
+    pub role: String,
+    pub data: Value,
+    pub created: i64,
+    pub parts: Vec<Part>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Part {
+    pub id: String,
+    pub kind: String,
+    pub data: Value,
+}
+
+pub fn default_dir() -> Option<PathBuf> {
+    std::env::var_os("XDG_DATA_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+        .map(|d| d.join("plasma"))
+}
+
+#[derive(Debug)]
+pub struct Store {
+    conn: Connection,
+    path: PathBuf,
+    _lock: File,
+}
+
+impl Store {
+    pub fn open(dir: &Path) -> Result<Self> {
+        std::fs::create_dir_all(dir)?;
+        let lock_path = dir.join(LOCK);
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&lock_path)?;
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => return Err(Error::Locked(lock_path)),
+            Err(TryLockError::Error(e)) => return Err(e.into()),
+        }
+        let path = dir.join(DB);
+        let mut conn = Connection::open(&path)?;
+        conn.busy_timeout(BUSY)?;
+        conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get::<_, String>(0))?;
+        // WAL + NORMAL survives a process crash; a power loss may drop the last commits.
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        migrate(&mut conn)?;
+        Ok(Self {
+            conn,
+            path,
+            _lock: lock,
+        })
+    }
+
+    pub fn reader(&self) -> Result<Reader> {
+        let conn = Connection::open_with_flags(
+            &self.path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        conn.busy_timeout(BUSY)?;
+        Ok(Reader { conn })
+    }
+
+    pub fn append(&mut self, evs: Vec<NewEvent>) -> Result<Vec<Event>> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let created = now();
+        let mut out = Vec::with_capacity(evs.len());
+        for ev in evs {
+            let data = serde_json::to_string(&ev.data)?;
+            let aggregate_seq: i64 = tx
+                .prepare_cached(
+                    "INSERT INTO aggregates (id, seq) VALUES (?1, 0)
+                     ON CONFLICT (id) DO UPDATE SET seq = seq + 1 RETURNING seq",
+                )?
+                .query_row([&ev.aggregate_id], |r| r.get(0))?;
+            let stream_seq: i64 = tx
+                .prepare_cached(
+                    "INSERT INTO events (id, aggregate_id, aggregate_seq, type, version, data, created)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) RETURNING stream_seq",
+                )?
+                .query_row(
+                    params![ev.id, ev.aggregate_id, aggregate_seq, ev.kind, ev.version, data, created],
+                    |r| r.get(0),
+                )
+                .map_err(|e| duplicate(e, &ev.id))?;
+            let ev = Event {
+                stream_seq,
+                id: ev.id,
+                aggregate_id: ev.aggregate_id,
+                aggregate_seq,
+                kind: ev.kind,
+                version: ev.version,
+                data: ev.data,
+                created,
+            };
+            project::apply(&tx, &ev)?;
+            out.push(ev);
+        }
+        tx.commit()?;
+        Ok(out)
+    }
+
+    /// Drops the whole history of deleted aggregates that ended at or below
+    /// `floor`, then raises the retention floor. Cursors below it reset.
+    pub fn prune(&mut self, floor: i64) -> Result<usize> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let floor = floor.min(head(&tx)?).max(retention_floor(&tx)?);
+        let n = tx.execute(
+            "DELETE FROM events WHERE aggregate_id IN (
+               SELECT a.id FROM aggregates a WHERE a.deleted = 1
+               AND (SELECT max(e.stream_seq) FROM events e WHERE e.aggregate_id = a.id) <= ?1)",
+            [floor],
+        )?;
+        tx.execute(
+            "INSERT INTO meta (key, value) VALUES ('floor', ?1)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            [floor],
+        )?;
+        tx.commit()?;
+        Ok(n)
+    }
+
+    pub fn rebuild(&mut self) -> Result<()> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute_batch(
+            "DELETE FROM sessions; DELETE FROM messages; DELETE FROM message_parts;
+             UPDATE aggregates SET deleted = 0;",
+        )?;
+        {
+            let mut stmt = tx.prepare(&format!("{EVENT_SELECT} ORDER BY stream_seq"))?;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                project::apply(&tx, &event(row)?)?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+#[derive(Debug)]
+pub struct Reader {
+    conn: Connection,
+}
+
+impl Reader {
+    pub fn head(&self) -> Result<i64> {
+        head(&self.conn)
+    }
+
+    pub fn sessions(&self) -> Result<Snapshot<Vec<Session>>> {
+        self.snapshot(|tx| {
+            let mut stmt = tx.prepare_cached(
+                "SELECT id, parent_id, title, directory, model, agent, status, created, updated
+                 FROM sessions ORDER BY created, id",
+            )?;
+            let rows = stmt.query_map([], session)?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+    }
+
+    pub fn session(&self, id: &str) -> Result<Snapshot<Option<Session>>> {
+        self.snapshot(|tx| {
+            let mut stmt = tx.prepare_cached(
+                "SELECT id, parent_id, title, directory, model, agent, status, created, updated
+                 FROM sessions WHERE id = ?1",
+            )?;
+            let mut rows = stmt.query_map([id], session)?;
+            Ok(rows.next().transpose()?)
+        })
+    }
+
+    pub fn messages(&self, session_id: &str) -> Result<Snapshot<Vec<Message>>> {
+        self.snapshot(|tx| {
+            let mut msgs = Vec::new();
+            let mut idx = HashMap::new();
+            let mut stmt = tx.prepare_cached(
+                "SELECT id, role, data, created FROM messages WHERE session_id = ?1 ORDER BY ord",
+            )?;
+            let mut rows = stmt.query([session_id])?;
+            while let Some(row) = rows.next()? {
+                let id: String = row.get(0)?;
+                idx.insert(id.clone(), msgs.len());
+                msgs.push(Message {
+                    id,
+                    session_id: session_id.to_owned(),
+                    role: row.get(1)?,
+                    data: serde_json::from_str(&row.get::<_, String>(2)?)?,
+                    created: row.get(3)?,
+                    parts: Vec::new(),
+                });
+            }
+            let mut stmt = tx.prepare_cached(
+                "SELECT p.message_id, p.id, p.kind, p.data FROM message_parts p
+                 JOIN messages m ON m.id = p.message_id
+                 WHERE m.session_id = ?1 ORDER BY p.ord",
+            )?;
+            let mut rows = stmt.query([session_id])?;
+            while let Some(row) = rows.next()? {
+                let mid: String = row.get(0)?;
+                if let Some(m) = idx.get(&mid).and_then(|&i| msgs.get_mut(i)) {
+                    m.parts.push(Part {
+                        id: row.get(1)?,
+                        kind: row.get(2)?,
+                        data: serde_json::from_str(&row.get::<_, String>(3)?)?,
+                    });
+                }
+            }
+            Ok(msgs)
+        })
+    }
+
+    pub fn aggregate(&self, id: &str) -> Result<Vec<Event>> {
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "{EVENT_SELECT} WHERE aggregate_id = ?1 ORDER BY aggregate_seq"
+        ))?;
+        collect(stmt.query([id])?)
+    }
+
+    /// Durable events after `cursor`, or a reset when the cursor is below the
+    /// retention floor or ahead of this store's head.
+    pub fn events_after(&self, cursor: i64, limit: usize) -> Result<Tail> {
+        let tx = self.conn.unchecked_transaction()?;
+        let head = head(&tx)?;
+        let floor = retention_floor(&tx)?;
+        if cursor < floor || cursor > head {
+            return Ok(Tail::Reset { floor, head });
+        }
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let evs = {
+            let mut stmt = tx.prepare_cached(&format!(
+                "{EVENT_SELECT} WHERE stream_seq > ?1 ORDER BY stream_seq LIMIT ?2"
+            ))?;
+            collect(stmt.query([cursor, limit])?)?
+        };
+        tx.commit()?;
+        Ok(Tail::Events(evs))
+    }
+
+    fn snapshot<T>(&self, f: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<Snapshot<T>> {
+        let tx = self.conn.unchecked_transaction()?;
+        let at = head(&tx)?;
+        let val = f(&tx)?;
+        tx.commit()?;
+        Ok(Snapshot { at, val })
+    }
+}
+
+fn migrate(conn: &mut Connection) -> Result<()> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let cur: u32 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    for sql in MIGRATIONS.iter().skip(cur as usize) {
+        tx.execute_batch(sql)?;
+    }
+    tx.pragma_update(None, "user_version", MIGRATIONS.len() as u32)?;
+    tx.commit()?;
+    Ok(())
+}
+
+// sqlite_sequence keeps the highest stream_seq ever issued, even after pruning.
+fn head(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name = 'events'), 0)",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
+fn retention_floor(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT coalesce((SELECT value FROM meta WHERE key = 'floor'), 0)",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
+fn event(row: &Row<'_>) -> Result<Event> {
+    Ok(Event {
+        stream_seq: row.get(0)?,
+        id: row.get(1)?,
+        aggregate_id: row.get(2)?,
+        aggregate_seq: row.get(3)?,
+        kind: row.get(4)?,
+        version: row.get(5)?,
+        data: serde_json::from_str(&row.get::<_, String>(6)?)?,
+        created: row.get(7)?,
+    })
+}
+
+fn collect(mut rows: rusqlite::Rows<'_>) -> Result<Vec<Event>> {
+    let mut out = Vec::new();
+    while let Some(row) = rows.next()? {
+        out.push(event(row)?);
+    }
+    Ok(out)
+}
+
+fn session(r: &Row<'_>) -> rusqlite::Result<Session> {
+    Ok(Session {
+        id: r.get(0)?,
+        parent_id: r.get(1)?,
+        title: r.get(2)?,
+        directory: r.get(3)?,
+        model: r.get(4)?,
+        agent: r.get(5)?,
+        status: r.get(6)?,
+        created: r.get(7)?,
+        updated: r.get(8)?,
+    })
+}
+
+// The only unique key an append can violate is the event id: the aggregate
+// slot is assigned inside the same write transaction.
+fn duplicate(err: rusqlite::Error, id: &str) -> Error {
+    match err {
+        rusqlite::Error::SqliteFailure(e, _) if e.code == ErrorCode::ConstraintViolation => {
+            Error::Duplicate(id.to_owned())
+        }
+        e => Error::Sqlite(e),
+    }
+}
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}

@@ -1,0 +1,99 @@
+use rusqlite::{Transaction, params};
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::{Event, Result, kind};
+
+#[derive(Deserialize)]
+struct SessionCreated {
+    parent_id: Option<String>,
+    title: String,
+    directory: String,
+    model: Option<String>,
+    agent: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct SessionUpdated {
+    title: Option<String>,
+    model: Option<String>,
+    agent: Option<String>,
+    status: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct MessageCreated {
+    id: String,
+    role: String,
+}
+
+#[derive(Deserialize)]
+struct PartUpdated {
+    message_id: String,
+    id: String,
+    kind: String,
+    data: Value,
+}
+
+// Projections read only the event, never the clock, so a rebuild reproduces
+// the live tables exactly. Kinds without a projection are log-only.
+pub(crate) fn apply(tx: &Transaction<'_>, ev: &Event) -> Result<()> {
+    let sid = &ev.aggregate_id;
+    match ev.kind.as_str() {
+        kind::SESSION_CREATED => {
+            let d = SessionCreated::deserialize(&ev.data)?;
+            tx.prepare_cached(
+                "INSERT INTO sessions (id, parent_id, title, directory, model, agent, status, created, updated)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'idle', ?7, ?7) ON CONFLICT (id) DO NOTHING",
+            )?
+            .execute(params![sid, d.parent_id, d.title, d.directory, d.model, d.agent, ev.created])?;
+            tx.prepare_cached("UPDATE aggregates SET deleted = 0 WHERE id = ?1")?
+                .execute([sid])?;
+        }
+        kind::SESSION_UPDATED => {
+            let d = SessionUpdated::deserialize(&ev.data)?;
+            tx.prepare_cached(
+                "UPDATE sessions SET title = coalesce(?2, title), model = coalesce(?3, model),
+                 agent = coalesce(?4, agent), status = coalesce(?5, status), updated = ?6 WHERE id = ?1",
+            )?
+            .execute(params![sid, d.title, d.model, d.agent, d.status, ev.created])?;
+        }
+        kind::SESSION_DELETED => {
+            tx.prepare_cached(
+                "DELETE FROM message_parts WHERE message_id IN (SELECT id FROM messages WHERE session_id = ?1)",
+            )?
+            .execute([sid])?;
+            tx.prepare_cached("DELETE FROM messages WHERE session_id = ?1")?
+                .execute([sid])?;
+            tx.prepare_cached("DELETE FROM sessions WHERE id = ?1")?
+                .execute([sid])?;
+            tx.prepare_cached("UPDATE aggregates SET deleted = 1 WHERE id = ?1")?
+                .execute([sid])?;
+        }
+        kind::MESSAGE_CREATED => {
+            let d = MessageCreated::deserialize(&ev.data)?;
+            tx.prepare_cached(
+                "INSERT INTO messages (id, session_id, ord, role, data, created)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (id) DO NOTHING",
+            )?
+            .execute(params![
+                d.id,
+                sid,
+                ev.stream_seq,
+                d.role,
+                serde_json::to_string(&ev.data)?,
+                ev.created
+            ])?;
+        }
+        kind::MESSAGE_PART_UPDATED => {
+            let d = PartUpdated::deserialize(&ev.data)?;
+            tx.prepare_cached(
+                "INSERT INTO message_parts (message_id, id, ord, kind, data) VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT (message_id, id) DO UPDATE SET kind = excluded.kind, data = excluded.data",
+            )?
+            .execute(params![d.message_id, d.id, ev.stream_seq, d.kind, serde_json::to_string(&d.data)?])?;
+        }
+        _ => {}
+    }
+    Ok(())
+}

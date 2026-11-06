@@ -1,0 +1,233 @@
+//! Session summaries and their running state.
+//!
+//! Streaming transcripts are kept per session in [`crate::transcript`]; this
+//! module holds the small facts the switcher and status line need even for
+//! sessions whose transcript is not loaded.
+
+use plasma_protocol::{ModelRef, SessionInfo, TokenUsage};
+use std::collections::BTreeMap;
+
+/// Whether a session has local execution in flight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionStatus {
+    Idle,
+    Running,
+}
+
+/// The read model for one session.
+#[derive(Debug, Clone)]
+pub struct SessionSummary {
+    pub id: String,
+    pub title: Option<String>,
+    pub parent_id: Option<String>,
+    pub agent: Option<String>,
+    pub model: Option<String>,
+    pub cost: f64,
+    pub tokens: TokenUsage,
+    pub updated: f64,
+    pub status: SessionStatus,
+    /// The session metadata, where `/goal` keeps the goal.
+    pub metadata: Option<serde_json::Value>,
+    /// The model the session runs, as the server reported it.
+    pub model_ref: Option<ModelRef>,
+}
+
+impl SessionSummary {
+    fn new(id: &str) -> Self {
+        Self {
+            id: id.to_string(),
+            title: None,
+            parent_id: None,
+            agent: None,
+            model: None,
+            cost: 0.0,
+            tokens: TokenUsage::default(),
+            updated: 0.0,
+            status: SessionStatus::Idle,
+            metadata: None,
+            model_ref: None,
+        }
+    }
+
+    fn from_info(info: &SessionInfo) -> Self {
+        Self {
+            id: info.id.clone(),
+            title: info.title.clone(),
+            parent_id: info.parent_id.clone(),
+            agent: info.agent.clone(),
+            model: info.model.as_ref().map(model_slug),
+            cost: info.cost,
+            tokens: info.tokens.clone(),
+            updated: info.time.updated,
+            status: SessionStatus::Idle,
+            metadata: info.metadata.clone(),
+            model_ref: info.model.clone(),
+        }
+    }
+}
+
+/// Every session summary the client has seen.
+#[derive(Debug, Clone, Default)]
+pub struct Sessions {
+    entries: BTreeMap<String, SessionSummary>,
+    loaded: bool,
+    loading: bool,
+    error: Option<String>,
+}
+
+impl Sessions {
+    pub fn get(&self, session_id: &str) -> Option<&SessionSummary> {
+        self.entries.get(session_id)
+    }
+
+    /// Mark a list read as in flight.
+    pub fn begin(&mut self) {
+        self.loading = true;
+        self.error = None;
+    }
+
+    /// Apply a successful list read and record that a read has completed.
+    pub fn succeed(&mut self) {
+        self.loaded = true;
+        self.loading = false;
+        self.error = None;
+    }
+
+    /// Record a failed list read without dropping known summaries.
+    pub fn fail(&mut self, error: String) {
+        self.loading = false;
+        self.error = Some(error);
+    }
+
+    pub fn loaded(&self) -> bool {
+        self.loaded
+    }
+
+    pub fn loading(&self) -> bool {
+        self.loading
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    /// Show an optimistic model switch until the next session read confirms it.
+    pub fn set_model(&mut self, session_id: &str, model: ModelRef) {
+        let entry = self
+            .entries
+            .entry(session_id.to_string())
+            .or_insert_with(|| SessionSummary::new(session_id));
+        entry.model = Some(model_slug(&model));
+        entry.model_ref = Some(model);
+    }
+
+    /// Show an optimistic metadata change until the next session read.
+    pub fn set_metadata(&mut self, session_id: &str, metadata: serde_json::Value) {
+        let entry = self
+            .entries
+            .entry(session_id.to_string())
+            .or_insert_with(|| SessionSummary::new(session_id));
+        entry.metadata = Some(metadata);
+    }
+
+    /// Show an optimistic title change until the next session read.
+    pub fn set_title(&mut self, session_id: &str, title: String) {
+        let entry = self
+            .entries
+            .entry(session_id.to_string())
+            .or_insert_with(|| SessionSummary::new(session_id));
+        entry.title = Some(title);
+    }
+
+    /// Show an optimistic agent switch until the next session read.
+    pub fn set_agent(&mut self, session_id: &str, agent: String) {
+        let entry = self
+            .entries
+            .entry(session_id.to_string())
+            .or_insert_with(|| SessionSummary::new(session_id));
+        entry.agent = Some(agent);
+    }
+
+    /// Insert or refresh a summary without dropping the local running state.
+    pub fn insert(&mut self, info: &SessionInfo) {
+        let status = self
+            .entries
+            .get(&info.id)
+            .map_or(SessionStatus::Idle, |existing| existing.status);
+        let mut summary = SessionSummary::from_info(info);
+        summary.status = status;
+        self.entries.insert(info.id.clone(), summary);
+    }
+
+    /// Update token and cost accounting from a session fact.
+    pub fn apply_usage(&mut self, session_id: &str, cost: f64, tokens: &TokenUsage) {
+        let entry = self
+            .entries
+            .entry(session_id.to_string())
+            .or_insert_with(|| SessionSummary::new(session_id));
+        entry.cost = cost;
+        entry.tokens = tokens.clone();
+    }
+
+    /// Add one finished step to a known session's totals, so the footer moves
+    /// during a turn. The next session read replaces them with the server's.
+    pub fn add_usage(&mut self, session_id: &str, cost: f64, tokens: &TokenUsage) {
+        let Some(entry) = self.entries.get_mut(session_id) else {
+            return;
+        };
+        entry.cost += cost;
+        entry.tokens.input += tokens.input;
+        entry.tokens.output += tokens.output;
+        entry.tokens.reasoning += tokens.reasoning;
+        entry.tokens.cache.read += tokens.cache.read;
+        entry.tokens.cache.write += tokens.cache.write;
+    }
+
+    pub fn set_status(&mut self, session_id: &str, status: SessionStatus) {
+        let entry = self
+            .entries
+            .entry(session_id.to_string())
+            .or_insert_with(|| SessionSummary::new(session_id));
+        entry.status = status;
+    }
+
+    pub fn status(&self, session_id: &str) -> Option<SessionStatus> {
+        self.entries.get(session_id).map(|entry| entry.status)
+    }
+
+    pub fn is_running(&self, session_id: &str) -> bool {
+        self.status(session_id) == Some(SessionStatus::Running)
+    }
+
+    /// Summaries newest first, with the ID as a deterministic tie-breaker.
+    pub fn summaries(&self) -> Vec<&SessionSummary> {
+        let mut summaries: Vec<&SessionSummary> = self.entries.values().collect();
+        summaries.sort_by(|left, right| {
+            right
+                .updated
+                .total_cmp(&left.updated)
+                .then_with(|| left.id.cmp(&right.id))
+        });
+        summaries
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Remove one summary, used when the server reports deletion.
+    pub fn remove(&mut self, session_id: &str) -> Option<SessionSummary> {
+        self.entries.remove(session_id)
+    }
+}
+
+pub(crate) fn model_slug(model: &ModelRef) -> String {
+    match &model.variant {
+        Some(variant) => format!("{}/{}#{variant}", model.provider_id, model.id),
+        None => format!("{}/{}", model.provider_id, model.id),
+    }
+}

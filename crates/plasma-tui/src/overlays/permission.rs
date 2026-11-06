@@ -1,0 +1,74 @@
+//! A pending permission inside the composer box.
+//!
+//! There is no auto-accept path: the only answers are the three numbered
+//! choices (or their letter keys `a`, `s` and `d`), or escape, which rejects.
+
+use crate::layout::{clip_line, wrap_spans};
+use crate::sanitise::one_line;
+use crate::theme::{TextRole, Theme};
+use plasma_protocol::PermissionRequest;
+use ratatui::style::Modifier;
+use ratatui::text::{Line, Span};
+
+/// The answers in key order.
+const CHOICES: [&str; 3] = ["Allow once", "Allow always", "Reject"];
+
+/// The permission header, its resources, the numbered answers and the hints.
+pub fn lines(request: &PermissionRequest, width: u16, theme: Theme) -> Vec<Line<'static>> {
+    let mut header = vec![
+        Span::styled(
+            "! ".to_string(),
+            theme.style(TextRole::Waiting).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            one_line(&request.action),
+            theme.style(TextRole::Primary).add_modifier(Modifier::BOLD),
+        ),
+    ];
+    if let Some(message) = &request.message {
+        header.push(Span::styled(
+            format!(" {} {}", theme.separator(), one_line(message)),
+            theme.style(TextRole::Dim),
+        ));
+    }
+    let mut lines = wrap_spans(&header, width);
+    let resources = request
+        .resources
+        .iter()
+        .map(|resource| one_line(resource))
+        .collect::<Vec<_>>()
+        .join(" ");
+    if !resources.is_empty() {
+        lines.extend(wrap_spans(
+            &[Span::styled(
+                format!("  {resources}"),
+                theme.style(TextRole::Dim),
+            )],
+            width,
+        ));
+    }
+    for (index, choice) in CHOICES.iter().enumerate() {
+        lines.push(clip_line(
+            Line::from(vec![
+                Span::raw("    "),
+                Span::styled(
+                    format!("{}. ", index + 1),
+                    theme.style(TextRole::FormOrdinal),
+                ),
+                Span::styled(*choice, theme.style(TextRole::FormOption)),
+            ]),
+            width,
+            theme,
+        ));
+    }
+    let separator = theme.separator();
+    lines.push(clip_line(
+        Line::from(Span::styled(
+            format!("  1/a allow {separator} 2/s always {separator} 3/d/esc reject"),
+            theme.style(TextRole::Faint),
+        )),
+        width,
+        theme,
+    ));
+    lines
+}

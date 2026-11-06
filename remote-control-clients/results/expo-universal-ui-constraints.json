@@ -1,0 +1,336 @@
+{
+  "_meta": {
+    "item": "expo-universal-ui-constraints",
+    "researched": "2026-10-15",
+    "product_state_at_research": "Expo SDK 58 is current (server rendering documented as stable from SDK 58; API routes enabled by default with web.output: 'server'). react-native-web docs and the necolas/react-native-web repo are the current web implementation; FlashList v2 is the current Shopify list. Expo Router web navigation fixes are still landing: PR #37747 fixed browser back/forward, and expo/expo#45588 (opened against expo-router 6.0.23) reports a remaining popstate regression that its author says was still present on main at the time of writing.",
+    "note": "This item documents a stack, not a shipping product, so the product_ux fields are answered as the constraints that stack imposes on that surface rather than as a reference product's UI. Every claim below is either quoted or paraphrased from a cited source; where the sources disagree (maintainVisibleContentPosition on web) that is stated as contested rather than resolved. GitHub issues are used where official documentation is silent; they are labelled as reports, not specifications."
+  },
+  "product_ux": {
+    "platforms": "One Expo Router project with react-native-web targets web, iOS and Android from a single React source tree; web is not a separate app but the same components rendered to the DOM. Expo's docs describe react-native-web as optional for web yet 'often recommended ... when building across platforms as it maximizes code reuse', with web-only React DOM components allowed as an explicit escape hatch.",
+    "screen_inventory": "The stack defines no product screens; what it defines is one navigation model both form factors inherit. Routes live in src/app/, each route file is a URL on web and a screen on native, and dynamic segments ([id].tsx), route groups ((app)/) and shared layouts (_layout.tsx) behave identically everywhere, with deep linking enabled for every route automatically. Divergence is meant to be expressed in the layout, not the route list: Expo's own example renders a plain web header plus <Slot/> from a _layout.web.tsx while the native layout returns <Tabs>. Authentication is a runtime, client-side concern: Stack.Protected guard={...} redirects navigation away from a protected group to its anchor route, and because a deep link into a protected route hits the same guard, the sign-in route has to sit outside the protected group (or be presented as a modal over the app).",
+    "live_activity": "Nothing in the stack renders a live stream for you, and the documented limits land hardest on exactly that surface. react-native-web's own docs warn that FlatList, SectionList and VirtualizedList 'are not optimized for the web' and point at third-party lists instead; FlashList v2 is a JavaScript-only rewrite that Shopify says 'works a lot better on the web compared to v1', with maintainVisibleContentPosition enabled by default, which is precisely the behaviour a transcript needs when rows are prepended or grow. That prop's availability on web is contested and should be verified rather than assumed: a react-native-web PR implemented it in 2023 but the change was released under a fork (quantizor/react-native-web-fork 0.20.2), Legend List's maintainer wrote in 2025 that 'maintainVisibleContentPosition is not supported in react-native-web ScrollView implementation', and a 2026 list library's README claims the string does not appear anywhere in react-native-web 0.21.2. Layout can also shift underneath a scrolling view: expo/expo#39799 reports that on SDK 54 web a ScrollView with flex: 1 and no numeric height stops scrolling entirely, with reporters finding that removing flex and giving any numeric height restores it (also affecting Animated.ScrollView and Tamagui's ScrollView). And if you export with static or single output, page data is baked at build time, so live activity can only arrive client-side after hydration.",
+    "approvals_and_control": "The stack ships no approval UI, and its two obvious control primitives split across platforms. Alert is listed as 'Not started' in react-native-web's compatibility table (#1026), so an approval prompt built on Alert.alert is a silent no-op on web and must be a custom modal there; RefreshControl (#1027) and TouchableNativeFeedback (#1024) are likewise unimplemented, and BackHandler, Keyboard, StatusBar, KeyboardAvoidingView and AccessibilityInfo are mocks with 'no equivalent web APIs'. Pushing a decision into the notification itself is native-only: expo-notifications lists android and ios as its platforms, and interactive categories with action buttons are an iOS/Android feature. Foreground behaviour is code you own, which is also where 'the user is already looking at this session' suppression has to live: from SDK 58 a notification arriving while the app is foregrounded is shown by default (sound, banner, list entry, badge), and a handler that does not answer within 3 seconds is treated as dropped, with setNotificationHandler's shouldShowBanner/shouldShowList/shouldPlaySound/shouldSetBadge as the documented levers. Two container-level traps affect modal-based approvals: Expo Router applies pointer-events: none to body while its own modal overlay is open (one shipped Expo Router app had to add pointerEvents: 'auto' to its modal container and stop event propagation so an alert modal's button became clickable), and browser back/forward on web remains fragile - expo/expo#31747 (state not restored) was fixed by PR #37747, while #45588 reports popstate pulling the URL back to the old route on expo-router 6.0.23 and says both underlying bugs were still present on main.",
+    "diff_review": "Diff review is where the split is widest. Text is selectable on web by default - react-native-web's maintainer closed a report on exactly that basis ('this feature is already the default') - but selection has historically been broken by gesture and scroll containers: react-native-gesture-handler only made text selectable in 2.6.1 with its new web implementation, enabled by default from 2.10.0, and Text explicitly has no onLongPress on web (#1011), so long-press-to-copy or long-press-a-line gestures are native-only. Long diffs inherit the list warning above: react-native-web recommends against its own list components on web, there is no RefreshControl, and web scroll anchoring is the contested maintainVisibleContentPosition question. The documented web escape hatch is real: react-native-web supports all long-form CSS properties, and Expo supports web-only React DOM components, so a pane that wants CSS grid, ::selection or a real <pre> can be a .web.tsx file or a 'use dom' component - but the same style object throws on iOS ('gridTemplateColumns is not a valid style property'), so grid must sit behind Platform.select or in a platform file, and text styles such as fontFamily only apply on Text/TextInput, never on View.",
+    "notifications_and_routing": "expo-notifications declares Android and iOS only - there is no web push in the Expo SDK - so a responsive web client needs its own Web Push path, and the shared layer should treat notifications as a native-shaped capability. The documented routing pattern is a URL in the payload: put a url in notification.request.content.data, read getLastNotificationResponse() on mount to cover a cold start, subscribe to addNotificationResponseReceivedListener for a tap while running, and hand the string to router.push(url) (Expo's own notification-tester app does exactly this). Payload budget and delivery caveats matter for what a notification may carry: the total payload must be at most 4096 bytes with data capped at about 4 KiB, and Expo warns that Android OS battery-optimisation settings can prevent delivery while the app is closed. The URLs those payloads carry should be the same URLs the web app serves, so universal linking is part of the design: scheme for myapp://, ios.associatedDomains plus an AASA file at public/.well-known/apple-app-site-association, and android.intentFilters with autoVerify plus public/.well-known/assetlinks.json. Rewriting awkward incoming links has no web counterpart - +native-intent.tsx and its redirectSystemPath 'will not work on the web', and Expo says web redirects must be handled with server redirects or in the root _layout instead.",
+    "reconnect_and_suspension": "Nothing in the stack documents what a UI should show when a link drops or a machine sleeps; the pieces you would build it from differ per platform. AppState is implemented on web, but BackHandler is a mock with 'no equivalent web APIs', so intercepting a hardware or browser back is native-only. On web the visible failures are navigation and layout rather than connectivity: browser back/forward state restoration has been a recurring Expo Router bug class (#31747, #45588) and SDK 54 shipped a web ScrollView regression, both of which read to a user as 'the app broke' after returning. expo-notifications adds two OS-level caveats for work that resumes through a notification: Android battery settings can suppress delivery when the app is closed, and a tap can arrive as a cold start, which is why getLastNotificationResponse() has to be read on mount rather than only through a listener.",
+    "multi_device_handoff": "Only URL-level continuity is documented: every Expo Router route is a URL on web and the same route is deep-linkable on native, so a link (or a universal link) is the handoff primitive the stack provides. No session, scroll-position or selection handoff between devices is documented by the stack.",
+    "notable_details": "Worth stealing: (1) the 'use dom' directive is Expo's sanctioned escape hatch for web-only UI - the file renders as-is on web and inside an @expo/dom-webview on native, with serialisable props in and async 'native actions' back, but it is SPA-only ('no SSR or SSG'), cannot take children or native children, and layout routes can never be DOM components. (2) Zeego's and Solito 5's file convention inverts the usual one: make the base index.tsx the web implementation and use .ios/.android/.native for native, because 'Vite, Next.js, Remix, and the like have no idea that they should be looking for .web files'. (3) Context menus are a per-platform component, not a shared one: with Zeego a right-click opens on web while a long-press opens on iOS/Android, and props are platform-scoped (side/align/collisionPadding are web-only, action defaults to longPress on native). (4) File picking works on web but is a hidden <input type=\"file\">: it must be called from a user gesture ('the system UI can only be shown after user activation'), the cancelled result is not returned in browsers, and current expo-document-picker returns a blob URL on web with base64 off by default - so large picks are instant instead of base64-expensive. (5) Safe areas: under Expo Router on web, useSafeAreaInsets() and useSafeAreaFrame() return zero and SafeAreaView adds no spacing in every web rendering mode, so use CSS env() for web spacing. (6) Keyboard: react-native-web exposes onKeyDown/onKeyDownCapture/onKeyUp on View and TextInput and an aria-keyshortcuts accessibility prop, but Pressable overrides onKeyDown - the community workaround is onKeyDownCapture. (7) Third-party projects report that react-native-web registers React's event delegation at the app root element, so an overlay portalled outside it renders but its click handlers never fire; point the popover/menu container at the app root."
+  },
+  "implementation": {
+    "design_system": "Nothing ships: neither the Expo SDK nor react-native-web provides tokens or a theme layer, and react-native-web's StyleSheet compiles style objects to vendor-prefixed utility CSS with no support for @-rules, selectors, pseudo-selectors or pseudo-elements. The ecosystem has been moving away from that abstraction on web: Zeego 2 dropped react-native-web so its web menu components are plain Radix with 'no custom UI or React Native Web wrappers' and accept className, and Solito 5 dropped it from Link/TextLink/Image so className, DOM props and Tailwind work and style must be a plain object. For one visual language across three targets the published account that most closely matches this plan is the Expo blog's Noona migration: NativeWind in the shared layer ('took some time to get right w.r.t. CSS variables and dark mode'), with web-native leaves - Radix/base-ui components, next/image, a paired lucide icon set - and a provider bridging auth, analytics, feature flags and theme so the shared UI only calls interfaces.",
+    "shared_code_approach": "Expo documents three mechanisms as the supported way to split: Metro platform extensions (.web.tsx, .ios.tsx, .android.tsx, .native.tsx), the Platform module (Platform.OS / Platform.select) for render-time branches, and web-only React DOM components. Inside src/app a platform file is only honoured when a non-platform version also exists, 'so routes are universal across platforms for deep linking'; outside src/app platform files are unrestricted, and production builds apply 'platform shaking' to strip the other platform's code. Metro's resolver tries platform.extension, then .native.extension (preferNativePlatform is true), then the bare extension. What teams deliberately do not share: Noona shared screens and feature packages but kept per-platform leaves (Radix/base-ui vs native pickers; expo-image on native vs next/image on web; lucide-react-native vs lucide-react as two files per icon; hooks with two implementations such as useNavigate, useSearchParams, useSessionStorage, useWindowFocus, some of them no-ops on one side), while Solito 5 and Zeego 2 go further and invert the file convention to web-first with .native/.ios/.android for native. DOM components are the incremental-migration tool for the residue: 'use dom' moves one component at a time to real web React, renders through @expo/dom-webview on native from SDK 56 onward, and is explicitly recommended for rich text, markdown, WebGL and auxiliary routes rather than for the main UI.",
+    "accessibility_and_input": "Keyboard: react-native-web gives tabIndex on View, onKeyDown/onKeyDownCapture/onKeyUp on views and inputs, an aria-keyshortcuts prop, and UIManager.focus() for programmatic focus, while React Native's accessible/focusable props are not implemented on web. Pressable exposes pressed/hovered/focused state to style and children callbacks, but hover is mouse-only. One-handed use: under Expo Router, web insets are zero and SafeAreaView adds nothing, so bottom-anchored controls have to use CSS env(safe-area-inset-*) on web, while native keeps useSafeAreaInsets()/SafeAreaView with contentInsetAdjustmentBehavior='automatic' on scroll views.",
+    "sources": "Primary sources are Expo's documentation (Publish websites, Develop websites, DOM components, Authentication in Expo Router, platform-specific modules, static and server rendering, Customizing links, iOS Universal Links, Android App Links, Linking into your app, Handle incoming notifications, Send notifications with the Expo Push Service, the expo-notifications and document-picker/image-picker/safe-area-context SDK references, and the Expo Router v3 changelog), react-native-web's own docs (react-native-web compatibility, Lists, Pressable, Styling, Interactions, Accessibility, View) and its GitHub issues and PRs, Expo's first-party blog account of going universal, Shopify's FlashList v2 engineering post and docs, Zeego's and Solito's release notes and docs, Legend List's issue tracker, and the expo/expo issue and PR tracker for web navigation, scroll and pointer-events defects."
+  },
+  "_sources": [
+    {
+      "url": "https://docs.expo.dev/router/advanced/platform-specific-modules/",
+      "title": "Platform-specific extensions and module (Expo Router docs)",
+      "what_it_supports": "How Expo recommends splitting platform code: .web/.ios/.android/.native extensions only honoured in src/app when a non-platform file also exists, and Platform.OS branching in layouts",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://docs.expo.dev/workflow/web/",
+      "title": "Develop websites with Expo",
+      "what_it_supports": "react-native-web as the recommended cross-platform layer, web-only React DOM components as an escape hatch, platform shaking in production builds",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://docs.expo.dev/distribution/publishing-websites/",
+      "title": "Publish websites (Expo)",
+      "what_it_supports": "web.output single/server/static semantics, single output requires a catch-all rewrite to /index.html (public/_redirects), default output and template behaviour in SDK 58",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://docs.expo.dev/router/web/static-rendering/",
+      "title": "Static rendering (Expo Router docs)",
+      "what_it_supports": "Dynamic routes do not work out of the box with static output and need generateStaticParams; rendering at request time requires server output",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://docs.expo.dev/router/web/server-rendering/",
+      "title": "Server rendering (Expo Router docs)",
+      "what_it_supports": "Server rendering stable in SDK 58, dynamic routes rendered automatically, requires a runtime server, server and static cannot be mixed",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://docs.expo.dev/router/advanced/authentication/",
+      "title": "Authentication in Expo Router",
+      "what_it_supports": "Stack.Protected guards, sign-in outside the protected group, client-side redirect plus loading state, and the statement that Expo Router on the web 'only supports build-time static generation and has no support for custom middleware or serving'",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://docs.expo.dev/router/advanced/native-intent/",
+      "title": "Customizing links / +native-intent (Expo Router docs)",
+      "what_it_supports": "Redirecting native deep links with redirectSystemPath, that +native-intent is native-only and 'will not work on the web', and the server-redirect vs client-redirect options for web",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://docs.expo.dev/linking/into-your-app/",
+      "title": "Linking into your app (Expo)",
+      "what_it_supports": "Custom scheme configuration, deep link testing, and the stated limitation that deep links fail if the app is not installed (universal links are the alternative)",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://docs.expo.dev/linking/ios-universal-links/",
+      "title": "iOS Universal Links (Expo)",
+      "what_it_supports": "AASA file at public/.well-known/apple-app-site-association for Expo Router sites, ios.associatedDomains config, --tunnel testing",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://docs.expo.dev/linking/android-app-links/",
+      "title": "Android App Links (Expo)",
+      "what_it_supports": "android.intentFilters with autoVerify, assetlinks.json at public/.well-known/assetlinks.json, SHA256 fingerprint sourcing, verification timing",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://docs.expo.dev/versions/latest/sdk/notifications/",
+      "title": "Expo Notifications (SDK reference)",
+      "what_it_supports": "Platform list (android, ios only - no web), the useNotificationObserver pattern that pushes a data.url into Expo Router, setNotificationHandler options and the 3-second handler timeout, notification categories for interactive actions",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://docs.expo.dev/push-notifications/receiving-notifications/",
+      "title": "Handle incoming notifications (Expo)",
+      "what_it_supports": "Received/response listeners, and foreground presentation defaults: not shown by default in SDK 57 and earlier, shown by default in SDK 58 with shouldShowBanner/shouldShowList/shouldPlaySound/shouldSetBadge controls",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://docs.expo.dev/push-notifications/sending-notifications/",
+      "title": "Send notifications with the Expo Push Service",
+      "what_it_supports": "Payload budget: total notification payload at most 4096 bytes with data 'up to about 4KiB', and MessageTooBig as the resulting error",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.com/expo/expo/blob/main/apps/notification-tester/src/useNotificationResponseRedirect.ts",
+      "title": "Expo's own useNotificationResponseRedirect hook (expo/expo)",
+      "what_it_supports": "First-party proof of the cold-start plus listener redirect pattern: getLastNotificationResponse() then router.push(data.url)",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://docs.expo.dev/guides/dom-components/",
+      "title": "Using React DOM in Expo native apps ('use dom')",
+      "what_it_supports": "The escape hatch for web-only UI: renders as-is on web and in @expo/dom-webview on native from SDK 56, SPA-only, no children, layout routes cannot be DOM components, limitations and recommended uses",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://docs.expo.dev/versions/unversioned/sdk/safe-area-context/",
+      "title": "react-native-safe-area-context (Expo SDK reference)",
+      "what_it_supports": "Expo Router sets up safe area context automatically and on web useSafeAreaInsets()/useSafeAreaFrame() return zero while SafeAreaView adds no spacing in all web rendering modes; use CSS env() on web",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://docs.expo.dev/versions/latest/sdk/document-picker/",
+      "title": "expo-document-picker (Expo SDK reference)",
+      "what_it_supports": "Web notes: the system UI can only be shown after user activation and the cancel event is not returned in browsers; web returns a File object and base64/blob-URL options",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.com/expo/expo/tree/main/packages/expo-document-picker/CHANGELOG.md",
+      "title": "expo-document-picker CHANGELOG (expo/expo)",
+      "what_it_supports": "On web getDocumentAsync no longer returns base64 by default; uri is now a Blob URL, so large file selection is near-instant",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://docs.expo.dev/versions/latest/sdk/imagepicker/",
+      "title": "expo-image-picker (Expo SDK reference)",
+      "what_it_supports": "Web notes (user activation required, cancelled not returned), and that allowsEditing/quality/videoMaxDuration are Android/iOS only",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://expo.dev/changelog/2024-01-23-router-3",
+      "title": "Expo Router v3 changelog",
+      "what_it_supports": "Link supports target, rel and download (web-only props shimmed on native) and className on web; bundle splitting shipped web-only in v3",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://docs.expo.dev/router/migrate/from-expo-webpack/",
+      "title": "Migrate from Expo Webpack (Expo)",
+      "what_it_supports": "Expo Router position on web output: static rendering recommended over single-page output, and auto-enabled deep linking in Expo Router",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://necolas.github.io/react-native-web/docs/react-native-compatibility/",
+      "title": "React Native compatibility (react-native-web docs)",
+      "what_it_supports": "The authoritative list of what does not cross: Alert not started (#1026), RefreshControl (#1027), TouchableNativeFeedback (#1024), Settings; mocks for BackHandler, Keyboard, StatusBar, KeyboardAvoidingView, AccessibilityInfo; Text missing onLongPress (#1011); Share only over HTTPS",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://necolas.github.io/react-native-web/docs/lists/",
+      "title": "Lists (react-native-web docs)",
+      "what_it_supports": "Explicit warning that FlatList, SectionList and VirtualizedList 'are not optimized for the web' with a pointer to third-party list modules",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://necolas.github.io/react-native-web/docs/styling/",
+      "title": "Styling (react-native-web docs)",
+      "what_it_supports": "All long-form CSS properties are supported but there is no support for @-rules, selectors, pseudo-selectors or pseudo-elements",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://necolas.github.io/react-native-web/docs/pressable/",
+      "title": "Pressable (react-native-web docs)",
+      "what_it_supports": "Pressable responds to touch, mouse and keyboard, exposes pressed/hovered/focused state, and hover is activated only by mouse interactions",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://necolas.github.io/react-native-web/docs/interactions/",
+      "title": "Interactions (react-native-web docs)",
+      "what_it_supports": "Pointer, focus and keyboard event props available on supporting elements (onKeyDown, onKeyDownCapture, onKeyUp, onKeyUpCapture, onFocus, onBlur)",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://necolas.github.io/react-native-web/docs/accessibility/",
+      "title": "Accessibility (react-native-web docs)",
+      "what_it_supports": "tabIndex instead of accessible/focusable (not implemented on web), aria-keyshortcuts, and UIManager.focus() for programmatic focus",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://necolas.github.io/react-native-web/docs/view/",
+      "title": "View (react-native-web docs)",
+      "what_it_supports": "View supports dataSet, href/hrefAttrs, tabIndex and keyboard/focus/pointer props; raw text children are not allowed and text styles such as fontFamily only apply to Text/TextInput",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.com/necolas/react-native-web/issues/1831",
+      "title": "Can we use CSS in react-native-web for a CSS feature not supported by React Native? (react-native-web #1831)",
+      "what_it_supports": "CSS grid works in react-native-web when values are strings but throws on iOS ('gridTemplateColumns is not a valid style property'), so it must be platform-gated with Platform.select or a platform file",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.com/necolas/react-native-web/issues/1594",
+      "title": "Make text selectable on web (react-native-web #1594)",
+      "what_it_supports": "Maintainer statement that text is selectable on web by default and that the reported breakage came from react-navigation",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.com/software-mansion/react-native-gesture-handler/issues/1046",
+      "title": "Text not selectable on web (react-native-gesture-handler #1046)",
+      "what_it_supports": "Text selection on web was broken by gesture handling and restored in 2.6.1, enabled by default from 2.10.0; selection inside a ScrollView could still be affected",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.com/necolas/react-native-web/issues/1862",
+      "title": "Support for onKeyDown in Pressable (react-native-web #1862)",
+      "what_it_supports": "Pressable overrides onKeyDown; onKeyDownCapture is the working workaround for keyboard handling on web",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.com/necolas/react-native-web/pull/2588",
+      "title": "Implement maintainVisibleContentPosition (react-native-web PR #2588)",
+      "what_it_supports": "The web implementation of maintainVisibleContentPosition that normalises Chrome/Safari prepend behaviour; a comment records it as released under the quantizor/react-native-web-fork (0.20.2)",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.com/LegendApp/legend-list/issues/136",
+      "title": "[web] Bidirectional infinite list (Legend List #136)",
+      "what_it_supports": "Maintainer statement that maintainVisibleContentPosition is not supported in react-native-web's ScrollView, that perfect web support is not a goal for 1.0, and that view recycling has no benefit on web",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.com/theRizwan/react-native-virtual-list",
+      "title": "theRizwan/react-native-virtual-list README",
+      "what_it_supports": "Third-party claim (contradicting the 2023 PR) that react-native-web 0.21.2 does not implement maintainVisibleContentPosition at all, plus a description of the workaround used on web",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://shopify.engineering/flashlist-v2",
+      "title": "FlashList v2: A ground-up rewrite for React Native's New Architecture (Shopify Engineering)",
+      "what_it_supports": "FlashList v2 is JavaScript-only, 'works a lot better on the web compared to v1', and maintainVisibleContentPosition is enabled by default with resizing handled without layout jumps",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://shopify.github.io/flash-list/docs/usage",
+      "title": "FlashList usage (FlashList docs)",
+      "what_it_supports": "List configuration guidance and platform-specific behaviours such as inverted lists using CSS transforms on iOS/web",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.com/expo/expo/issues/31747",
+      "title": "expo-router: doesn't restore state when using browser back/forward buttons (expo/expo #31747)",
+      "what_it_supports": "Web-only navigation-state loss on browser back/forward, version ranges affected, and the fix path (PR #33524 referenced, closed by marklawlor)",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.com/expo/expo/issues/45588",
+      "title": "[expo-router][web] popstate URL pulled back to old route (expo/expo #45588)",
+      "what_it_supports": "Report against expo-router 6.0.23 of a popstate regression that needs two back presses on mobile Safari, with the author's claim that two underlying bugs were still present on main",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.com/expo/expo/pull/37747",
+      "title": "[expo-router] fix web back/forward buttons (expo/expo PR #37747)",
+      "what_it_supports": "Confirms a class of web back/forward failures (404 routes, reload then back) and the fix being landed with Playwright tests",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.com/expo/expo/issues/39799",
+      "title": "Expo SDK 54 Web: ScrollView no longer scrolls (expo/expo #39799)",
+      "what_it_supports": "SDK 54 web ScrollView regression: flex: 1 without a numeric height stops scrolling, workaround is a numeric height; affects stock ScrollView, Animated.ScrollView and Tamagui, worked in SDK 53",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.com/expo/expo/issues/38594",
+      "title": "Inconsistent back behaviour on web using tabs router (expo/expo #38594)",
+      "what_it_supports": "Tab navigation history and usePreventRemove behave inconsistently with the browser back button on web",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.com/slopus/happy/commit/a57f73520f147a84feb9b73c591985d2b59ba64f",
+      "title": "fix(web): alert modals not clickable when shown above expo-router modals (slopus/happy)",
+      "what_it_supports": "Third-party product fix documenting that expo-router sets pointer-events: none on body with pointer-events: auto on its own overlay, making a modal's button unclickable until pointerEvents: 'auto' and propagation stops are added",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://expo.dev/blog/from-a-brownfield-react-native-and-next-js-stack-to-one-expo-app",
+      "title": "Going Universal: From a brownfield React Native and Next.js stack to one Expo app (Expo blog, 19 Nov 2025)",
+      "what_it_supports": "First-party account of one shared UI across web/iOS/Android: packages/ui on React Native primitives with react-native-web, NativeWind, web-only leaves (Radix/base-ui, next/image, paired lucide icons), per-platform hooks, a temporary provider bridging auth/analytics/flags/theme, and the migration timeline ('took months, not weeks')",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.com/nandorojo/solito/releases/tag/v5.0.0",
+      "title": "Solito v5 release notes (21 Oct 2025)",
+      "what_it_supports": "Solito 5 drops react-native-web: web components are plain Next.js with className and DOM props, StyleSheet.create removal, and the web-first file convention (.native/.ios/.android for native)",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.com/nandorojo/zeego/releases/tag/v2.0.0",
+      "title": "Zeego 2.0 release notes",
+      "what_it_supports": "Zeego 2 drops react-native-web so the web layer is thin Radix; states the rationale for web-first file extensions and that the decision came out of 'tons of pain ... getting React Native libraries to work on Web ... usually full of config hell'",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://zeego.dev/components/context-menu",
+      "title": "Context Menu (Zeego docs)",
+      "what_it_supports": "Context menus on web are triggered by right-click and on iOS/Android by long-press, backed by Radix on web and native menus elsewhere, with platform-scoped props and keyboard navigation",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://github.com/facebook/metro/blob/main/docs/Resolution.md",
+      "title": "Resolution (Metro docs)",
+      "what_it_supports": "Exact platform-extension resolution order and preferNativePlatform (native before bare extension)",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://reactnavigation.org/docs/handling-safe-area/",
+      "title": "Supporting safe areas (React Navigation docs)",
+      "what_it_supports": "Native safe-area guidance: useSafeAreaInsets over SafeAreaView, contentInsetAdjustmentBehavior='automatic' on scroll views, and Android edge-to-edge requirements",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://mxstbr.com/thoughts/tech-choice-regrets-at-spectrum/",
+      "title": "Tech Choices I Regret at Spectrum (Max Stoiber, Jan 2019)",
+      "what_it_supports": "Commentary/engineering writing used only for the mobile-first lesson: building a desktop-first web app made the later mobile work harder, and shared base components would have made the native apps faster to build",
+      "accessed": "2026-10-15"
+    }
+  ],
+  "_gaps": [
+    "This item is a technology stack, not a product, so no first-party reference UI exists for the transcript, approval or diff surfaces; those product_ux fields report the constraints the stack imposes rather than a shipped design.",
+    "Whether react-native-web currently implements maintainVisibleContentPosition is unresolved: a 2023 react-native-web PR implemented it and was released under a fork, while a 2025 maintainer comment and a 2026 library README state it is absent from react-native-web (0.21.2). The primary sources disagree and I did not verify against the installed package.",
+    "No changelog entry confirms that SDK 58 Expo Router web reliably restores scroll position and screen state across browser back/forward; the evidence is a closed issue plus a 2026 report claiming two bugs were still on main.",
+    "Expo's authentication guide (updated 14 Sep 2026) still says Expo Router on the web 'only supports build-time static generation and has no support for custom middleware or serving', while the server-rendering page documents SSR as stable in SDK 58; the docs do not reconcile which applies to which output mode.",
+    "Web push is undocumented in Expo: expo-notifications lists only Android and iOS, so how a shared layer should model notifications on the web client has no first-party guidance.",
+    "No independent benchmarks were found for react-native-web list performance versus FlashList v2 claims; the performance evidence is vendor-stated.",
+    "No first-party Expo or react-native-web guidance was found on web keyboard-shortcut architecture (global shortcuts, command palette, focus traps) beyond the low-level key event props."
+  ]
+}

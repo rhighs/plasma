@@ -1,0 +1,45 @@
+{
+  "data": [
+    {
+      "id": "tsk_1",
+      "title": "Rewrite the protocol crate",
+      "description": "Hand-written types and a contract test",
+      "parentID": "ses_1",
+      "sessionID": "ses_2",
+      "owner": "build",
+      "status": "running",
+      "dependencies": [],
+      "agent": "build",
+      "model": "anthropic/claude-sonnet-4-6",
+      "background": true,
+      "isolation": "worktree",
+      "worktree": { "directory": "/tmp/wt", "branch": "protocol", "base": "main", "kept": false },
+      "workflow": { "runID": "wfr_1", "stepID": "step_1" },
+      "teamID": "team_1",
+      "usage": {
+        "cost": 0.42,
+        "tokens": { "input": 120, "output": 30, "reasoning": 4, "cache": { "read": 10, "write": 2 } }
+      },
+      "attempt": 2,
+      "stalled": true,
+      "waitingUntil": 1760000100000,
+      "result": "Started",
+      "time": {
+        "created": 1760000000000,
+        "updated": 1760000001000,
+        "started": 1760000000500,
+        "completed": 1760000002000
+      }
+    },
+    {
+      "id": "tsk_2",
+      "title": "Waiting task",
+      "parentID": "ses_1",
+      "status": "timed_out",
+      "dependencies": ["tsk_1"],
+      "background": false,
+      "error": "deadline exceeded",
+      "time": { "created": 1760000003000, "updated": 1760000004000 }
+    }
+  ]
+}

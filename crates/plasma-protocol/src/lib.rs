@@ -1,0 +1,26 @@
+//! Typed wire types and the HTTP/SSE client for the plasma server.
+//!
+//! The surface is a hand-written subset of `packages/protocol/openapi.json`.
+//! [`client::OPERATIONS`] is the committed operation table; the contract test
+//! fails when an operation, method, path or required field the client uses
+//! disappears from the document.
+
+pub mod client;
+pub mod error;
+pub mod location;
+pub mod sse;
+pub mod types;
+
+pub use client::{
+    Client, MessageListQuery, Method, OPERATIONS, OperationSpec, Order, PromptRequest,
+    Registration, SchemaCheck, SessionListQuery, USERNAME, WorkflowRecentQuery,
+    WorkflowSaveRequest, WorkflowStartRequest, basic_authorization,
+};
+pub use client::{
+    CommandRequest, Endpoint, PromptFile, PromptMention, PromptSkill, ResponseKind,
+    SessionCreateRequest, SessionUpdate, SyntheticRequest,
+};
+pub use error::{Error, Result};
+pub use location::LocationQuery;
+pub use sse::{ConnectionState, EventClient, EventSource, Frame, MAX_FRAME_BYTES, SseDecoder};
+pub use types::*;

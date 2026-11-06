@@ -1,0 +1,26 @@
+{
+  "location": { "directory": "/tmp/app" },
+  "data": [
+    {
+      "id": "anthropic/claude-sonnet-4-6",
+      "modelID": "claude-sonnet-4-6",
+      "providerID": "anthropic",
+      "canonical": "anthropic/claude-sonnet-4-6",
+      "family": "claude",
+      "name": "Claude Sonnet 4.6",
+      "capabilities": { "tools": true, "input": ["text", "image"], "output": ["text"] },
+      "variants": [{ "id": "thinking" }],
+      "time": { "released": 1760000000000 },
+      "cost": [
+        {
+          "input": 3.0,
+          "output": 15.0,
+          "cache": { "read": 0.3, "write": 3.75 }
+        }
+      ],
+      "status": "active",
+      "enabled": true,
+      "limit": { "context": 200000, "input": 180000, "output": 8192 }
+    }
+  ]
+}

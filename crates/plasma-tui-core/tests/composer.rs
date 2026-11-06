@@ -1,0 +1,236 @@
+//! The multiline editor, paste rules, history, shell mode and drafts.
+
+mod common;
+
+use common::{Test, ready};
+use plasma_protocol::CommandInfo;
+use plasma_tui_core::{
+    AppState, Composer, Editor, Effect, Mode, Msg, PASTE_LIMIT, prepare_paste, update,
+};
+use serde_json::json;
+
+fn command(name: &str) -> Result<CommandInfo, Box<dyn std::error::Error>> {
+    Ok(serde_json::from_value(json!({
+        "name": name,
+        "description": format!("run {name}")
+    }))?)
+}
+
+#[test]
+fn multiline_editing_preserves_newlines_and_submit_clears_the_draft() -> Test {
+    let mut composer = Composer::default();
+    composer.set_draft("first");
+    composer.editor_mut().insert_newline();
+    composer.editor_mut().insert("second");
+    composer.editor_mut().move_up();
+    composer.editor_mut().move_down();
+    composer.editor_mut().move_home();
+    composer.editor_mut().move_end();
+    assert_eq!(composer.draft(), "first\nsecond");
+
+    let submitted = composer
+        .submit("ses_1")
+        .ok_or("a non-empty draft submits")?;
+    assert_eq!(submitted.text, "first\nsecond");
+    assert!(!submitted.shell);
+    assert_eq!(composer.draft(), "");
+    assert_eq!(composer.pending().count(), 1);
+    Ok(())
+}
+
+#[test]
+fn cursor_movement_and_selection_are_char_indexed() {
+    let mut editor = Editor::default();
+    editor.set_text("hello world");
+    editor.set_cursor(5);
+    editor.select_right();
+    assert_eq!(editor.selection(), Some((5, 6)));
+    assert_eq!(editor.selected_text().as_deref(), Some(" "));
+    assert!(editor.delete_selection());
+    assert_eq!(editor.text(), "helloworld");
+    assert_eq!(editor.cursor(), 5);
+
+    editor.select_all();
+    editor.insert("x");
+    assert_eq!(editor.text(), "x");
+    assert_eq!(editor.cursor(), 1);
+
+    editor.set_text("one\ntwo");
+    editor.set_cursor(7);
+    editor.move_up();
+    assert_eq!(editor.cursor(), 3, "the column is kept across lines");
+    editor.move_home();
+    assert_eq!(editor.cursor(), 0);
+    editor.move_down();
+    assert_eq!(editor.cursor(), 4);
+}
+
+#[test]
+fn history_steps_through_submissions_and_restores_the_draft() {
+    let mut composer = Composer::default();
+    composer.set_draft("alpha");
+    composer.submit("ses_1");
+    composer.set_draft("beta");
+    composer.submit("ses_1");
+
+    composer.set_draft("typing");
+    composer.editor_mut().history_previous();
+    assert_eq!(composer.draft(), "beta");
+    composer.editor_mut().history_previous();
+    assert_eq!(composer.draft(), "alpha");
+    composer.editor_mut().history_next();
+    assert_eq!(composer.draft(), "beta");
+    composer.editor_mut().history_next();
+    assert_eq!(composer.draft(), "typing");
+    assert_eq!(composer.editor().history().len(), 2);
+}
+
+#[test]
+fn history_skips_an_immediate_duplicate() {
+    let mut composer = Composer::default();
+    composer.set_draft("same");
+    composer.submit("ses_1");
+    composer.set_draft("same");
+    composer.submit("ses_1");
+    assert_eq!(composer.editor().history(), ["same"]);
+}
+
+#[test]
+fn paste_strips_the_terminator_controls_and_normalises_cr() {
+    let pasted = "\u{1b}[201~one\r\ntwo\rthree\u{1b}[31m!\u{1b}[0m\u{1}";
+    assert_eq!(prepare_paste(pasted), "one\ntwo\nthree!");
+    assert_eq!(prepare_paste("\u{1b}[200~safe\u{1b}[201~"), "safe");
+    assert_eq!(
+        prepare_paste("rm \u{202e}fdp.exe\u{2066}\u{2069}\u{200e}"),
+        "rm fdp.exe"
+    );
+}
+
+#[test]
+fn paste_is_capped() {
+    let long = "a".repeat(PASTE_LIMIT.saturating_add(64));
+    let cleaned = prepare_paste(&long);
+    assert_eq!(cleaned.chars().count(), PASTE_LIMIT);
+}
+
+#[test]
+fn shell_mode_submits_a_shell_command_instead_of_a_prompt() -> Test {
+    let mut state = ready();
+    state.composer.editor_mut().set_mode(Mode::Shell);
+    state.composer.set_draft("cargo test");
+    let effects = update(&mut state, Msg::SubmitPrompt);
+    assert_eq!(
+        effects,
+        vec![Effect::RunShell {
+            session_id: "ses_1".to_string(),
+            command: "cargo test".to_string(),
+        }]
+    );
+    assert_eq!(state.composer.draft(), "");
+    assert_eq!(state.composer.outbox_len(), 0);
+    Ok(())
+}
+
+#[test]
+fn a_known_slash_command_runs_and_an_unknown_one_is_marked() -> Test {
+    let mut state = ready();
+    update(&mut state, Msg::CommandsLoaded(vec![command("deploy")?]));
+
+    state.composer.set_draft("/deploy now");
+    let effects = update(&mut state, Msg::SubmitPrompt);
+    assert_eq!(
+        effects,
+        vec![Effect::RunCommand {
+            session_id: "ses_1".to_string(),
+            name: "deploy".to_string(),
+            text: "now".to_string(),
+        }]
+    );
+
+    state.composer.set_draft("/nope with args");
+    let effects = update(&mut state, Msg::SubmitPrompt);
+    assert!(effects.is_empty(), "an unknown command is never sent");
+    assert_eq!(
+        state.composer.draft(),
+        "/nope with args",
+        "the operator keeps the text to fix it"
+    );
+    let notice = state
+        .blocks()
+        .into_iter()
+        .find_map(|block| match &block.kind {
+            plasma_tui_core::BlockKind::Notice { text } => Some(text.clone()),
+            _ => None,
+        })
+        .ok_or("unknown commands are marked in the transcript")?;
+    assert!(notice.contains("unknown command /nope"));
+    Ok(())
+}
+
+#[test]
+fn a_double_slash_is_not_a_command() -> Test {
+    let mut state = ready();
+    state.composer.set_draft("//tmp/app");
+    let effects = update(&mut state, Msg::SubmitPrompt);
+    assert_eq!(effects.len(), 1);
+    assert!(matches!(effects[0], Effect::AdmitPrompt { .. }));
+    Ok(())
+}
+
+#[test]
+fn drafts_survive_session_switching_and_keep_shell_mode() -> Test {
+    let mut state = AppState::default();
+    update(
+        &mut state,
+        Msg::SelectSession {
+            session_id: "ses_1".to_string(),
+        },
+    );
+    state.composer.set_draft("parent draft");
+
+    update(
+        &mut state,
+        Msg::SelectSession {
+            session_id: "ses_2".to_string(),
+        },
+    );
+    assert_eq!(state.composer.draft(), "");
+    state.composer.editor_mut().set_mode(Mode::Shell);
+    state.composer.set_draft("ls");
+
+    update(
+        &mut state,
+        Msg::SelectSession {
+            session_id: "ses_1".to_string(),
+        },
+    );
+    assert_eq!(state.composer.draft(), "parent draft");
+    assert_eq!(state.composer.mode(), Mode::Prompt);
+
+    update(
+        &mut state,
+        Msg::SelectSession {
+            session_id: "ses_2".to_string(),
+        },
+    );
+    assert_eq!(state.composer.draft(), "ls");
+    assert_eq!(state.composer.mode(), Mode::Shell);
+    Ok(())
+}
+
+#[test]
+fn a_rejection_restores_the_draft_only_when_nothing_new_was_typed() -> Test {
+    let mut composer = Composer::default();
+    composer.set_draft("send me");
+    let submitted = composer.submit("ses_1").ok_or("submitted")?;
+    let entry = composer.reject(&submitted.client_id).ok_or("rejected")?;
+    assert_eq!(entry.text, "send me");
+    assert_eq!(composer.draft(), "send me");
+
+    composer.set_draft("send me");
+    let submitted = composer.submit("ses_1").ok_or("submitted")?;
+    composer.set_draft("new typing");
+    composer.reject(&submitted.client_id);
+    assert_eq!(composer.draft(), "new typing");
+    Ok(())
+}

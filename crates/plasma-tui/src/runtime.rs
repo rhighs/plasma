@@ -1,0 +1,2246 @@
+//! The event loop: input, the event stream, the reducer and the one draw pass.
+//!
+//! There is exactly one writer: the reducer. Tokio tasks live at the I/O edge
+//! and send messages back. Tokio never mutates `AppState`.
+//!
+//! Fullscreen mode draws the whole retained transcript on the alternate
+//! screen from cached wrapped rows and prints it to the main screen on quit.
+//! Inline mode commits finished blocks to native scrollback: session switches
+//! clear the viewport and re-emit the recent page once the message read
+//! settles, and committed rows are never repainted, so the omission line and
+//! the page it introduces are written exactly once.
+//!
+//! Stream messages only mark the screen dirty; frames are drawn on input or on
+//! the next tick, so a burst of deltas costs one frame.
+
+use crate::agents;
+use crate::composer::{self, Popup};
+use crate::keys::{Action, KeyContext, KeyMap, KeyState, WorkflowInput};
+use crate::layout::{self, StatusInput};
+use crate::logging::Logger;
+use crate::overlays;
+pub use crate::overlays::OverlayView;
+use crate::terminal::{self, TerminalSession};
+use crate::theme::{TextRole, Theme};
+use crate::transcript::{self, Renderer};
+use crate::wiring::{self, Handshake, HandshakeArgs, Session};
+use plasma_protocol::LocationQuery;
+use plasma_protocol::client::Client;
+use plasma_tui_core::{
+    AppState, ApprovalDecision, BlockId, BlockKind, CliConfig, ConnectionStatus, Effect, Msg,
+    Overlay, ScreenMode, WorkflowDialog, prepare_paste, surface_rows, update,
+};
+use ratatui::Frame;
+use ratatui::crossterm::event::{self, KeyEvent, MouseButton, MouseEventKind};
+use ratatui::layout::Rect;
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Clear, Paragraph};
+use std::collections::BTreeSet;
+use std::io::{self, Write};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+
+/// The tick that keeps elapsed timers moving while a turn is live. It also
+/// bounds how often stream messages can redraw.
+const TICK: Duration = Duration::from_millis(33);
+/// The tick while nothing moves on screen. It only advances the clock and
+/// notices a stop signal, well inside the signal thread's grace period.
+const IDLE_TICK: Duration = Duration::from_millis(250);
+/// Rows one wheel notch scrolls the fullscreen transcript.
+const WHEEL_ROWS: isize = 3;
+
+/// Everything one draw pass renders. It is built before the terminal is
+/// borrowed, which keeps the borrow of the frame short.
+#[derive(Debug, Clone, Default)]
+pub struct Screen {
+    pub breadcrumb: Option<Line<'static>>,
+    pub tail: Vec<Line<'static>>,
+    pub request: Vec<Line<'static>>,
+    pub popup: Vec<Line<'static>>,
+    pub live: Option<Line<'static>>,
+    /// The running-agents panel under the composer.
+    pub agents: Vec<Line<'static>>,
+    pub rule: Option<Line<'static>>,
+    pub prompt: Vec<Line<'static>>,
+    pub status: Line<'static>,
+}
+
+/// A dialog drawn in the composer box: the filter being typed when the list
+/// takes one, the rows, then the key hint pinned last. At most `rows` rows.
+pub fn dialog_contents(
+    view: &OverlayView,
+    filter: Option<&str>,
+    rows: usize,
+    theme: Theme,
+) -> Vec<Line<'static>> {
+    let mut head = Vec::new();
+    if let Some(filter) = filter {
+        head.push(Line::from(vec![
+            Span::styled(
+                format!("{} ", theme.arrow()),
+                theme.style(TextRole::ComposerMarker),
+            ),
+            Span::styled(
+                crate::sanitise::one_line(filter),
+                theme.style(TextRole::ComposerText),
+            ),
+            Span::styled(
+                theme.cursor().to_string(),
+                theme.style(TextRole::ComposerText),
+            ),
+        ]));
+        head.push(Line::default());
+    }
+    let tail: Vec<Line<'static>> = view
+        .footer
+        .iter()
+        .flat_map(|footer| [Line::default(), footer.clone()])
+        .collect();
+    let body = rows.saturating_sub(head.len() + tail.len()).max(1);
+    head.into_iter()
+        .chain(view.lines.iter().take(body).cloned())
+        .chain(tail)
+        .collect()
+}
+
+/// What the composer box holds: a pending permission or form in the active
+/// session's scope takes the draft's place, so the question sits where the
+/// answer is typed. The rows are wrapped to the box's inner width.
+pub fn composer_contents(
+    state: &AppState,
+    width: u16,
+    rows: usize,
+    theme: Theme,
+) -> Vec<Line<'static>> {
+    let inner = width.saturating_sub(layout::COMPOSER_INSET);
+    let request =
+        overlays::request_zone_in(&state.requests, &state.request_scope(), inner, rows, theme);
+    if request.is_empty() {
+        return composer::prompt_lines(state, inner, theme);
+    }
+    request
+}
+
+/// Who owns the next key press, from the state and the runtime's own view.
+pub fn key_context(
+    state: &AppState,
+    popup: bool,
+    run_detail: bool,
+    workflow: WorkflowInput,
+) -> KeyContext {
+    let active = state.active_session();
+    let scope = state.request_scope();
+    let permission = state.requests.permission_in(&scope).is_some();
+    let form = state.requests.form_in(&scope).is_some();
+    // An overlay or the run detail can cover the request zone, so it keeps the
+    // keys: a filter typed there must never answer a request the operator
+    // cannot see. The request owns the keys again once it is closed.
+    let overlay = !state.overlays.is_empty() || run_detail;
+    KeyContext {
+        // A request drawn in the draft's place owns the keys; the popup of the
+        // hidden draft waits until it is answered.
+        popup: popup && !permission && !form,
+        overlay,
+        permission: permission && !overlay,
+        form: form && !overlay,
+        running: active.is_some_and(|session_id| state.sessions.is_running(session_id)),
+        draft_empty: state.composer.draft().is_empty(),
+        shell: state.composer.mode() == plasma_tui_core::Mode::Shell,
+        workflow,
+    }
+}
+
+/// Draw a prepared screen. Commits are written before this runs.
+pub fn render_screen(frame: &mut Frame<'_>, screen: &Screen, theme: Theme) {
+    let area = frame.area();
+    let view = layout::viewport_layout(
+        area,
+        u16::try_from(screen.prompt.len()).unwrap_or(1),
+        u16::try_from(screen.request.len()).unwrap_or(0),
+        screen.live.is_some(),
+        u16::try_from(screen.agents.len()).unwrap_or(0),
+    );
+    let breadcrumb_height = u16::from(screen.breadcrumb.is_some()).min(view.tail.height);
+    if let Some(breadcrumb) = &screen.breadcrumb
+        && breadcrumb_height > 0
+    {
+        frame.render_widget(
+            Paragraph::new(breadcrumb.clone()),
+            Rect::new(view.tail.x, view.tail.y, view.tail.width, 1),
+        );
+    }
+    if view.tail.height > breadcrumb_height {
+        let tail = Rect::new(
+            view.tail.x,
+            view.tail.y + breadcrumb_height,
+            view.tail.width,
+            view.tail.height - breadcrumb_height,
+        );
+        frame.render_widget(Paragraph::new(tail_rows(&screen.tail, tail.height)), tail);
+    }
+    if view.request.height > 0 {
+        frame.render_widget(
+            Paragraph::new(tail_rows(&screen.request, view.request.height)),
+            view.request,
+        );
+    }
+    if view.live.height > 0
+        && let Some(live) = &screen.live
+    {
+        frame.render_widget(Paragraph::new(live.clone()), view.live);
+    }
+    if view.agents.height > 0 {
+        frame.render_widget(
+            Paragraph::new(head_rows(&screen.agents, view.agents.height)),
+            view.agents,
+        );
+    }
+    if view.rule.height > 0 {
+        frame.render_widget(
+            Paragraph::new(
+                screen
+                    .rule
+                    .clone()
+                    .unwrap_or_else(|| layout::rule_line(area.width, theme)),
+            ),
+            view.rule,
+        );
+    }
+    if view.prompt.height > 0 {
+        let rows: Vec<Line<'static>> = tail_rows(&screen.prompt, view.prompt.height)
+            .iter()
+            .map(|line| layout::composer_row(line, area.width, theme))
+            .collect();
+        frame.render_widget(Paragraph::new(rows), view.prompt);
+    }
+    if view.bottom.height > 0 && view.bottom.y > view.rule.y {
+        frame.render_widget(
+            Paragraph::new(layout::composer_bottom(area.width, theme)),
+            view.bottom,
+        );
+    }
+    frame.render_widget(Paragraph::new(screen.status.clone()), view.status);
+
+    if !screen.popup.is_empty() {
+        let height = u16::try_from(screen.popup.len())
+            .unwrap_or(1)
+            .min(area.height.saturating_sub(2).max(1));
+        let y = view.rule.y.saturating_sub(height).max(area.y);
+        let rect = Rect::new(area.x, y, area.width, height);
+        frame.render_widget(Clear, rect);
+        frame.render_widget(Paragraph::new(screen.popup.clone()), rect);
+    }
+}
+
+fn tail_rows(lines: &[Line<'static>], height: u16) -> Vec<Line<'static>> {
+    let height = usize::from(height);
+    let start = lines.len().saturating_sub(height);
+    lines[start..].to_vec()
+}
+
+fn head_rows(lines: &[Line<'static>], height: u16) -> Vec<Line<'static>> {
+    lines.iter().take(usize::from(height)).cloned().collect()
+}
+
+/// One input event from the terminal thread.
+#[derive(Debug, Clone)]
+enum Input {
+    Key(KeyEvent),
+    Paste(String),
+    /// Wheel rows; negative scrolls toward older output.
+    Wheel(isize),
+    /// A left-button press, drag or release at a (column, row) cell.
+    Mouse(Press, u16, u16),
+    Resize,
+    Focus(bool),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Press {
+    Down,
+    Drag,
+    Up,
+}
+
+/// The page a switch or a re-emit writes to scrollback.
+#[derive(Debug, Clone, Default)]
+pub struct HistoryEmission {
+    pub omitted: Option<Line<'static>>,
+    pub rows: Vec<Line<'static>>,
+    pub ids: Vec<BlockId>,
+}
+
+/// Render every retained block for the active session. `ctrl+l` uses this so a
+/// deliberate re-emit keeps the whole retained window at the new width; unlike
+/// a switch it writes no omission line.
+pub fn reemit(
+    renderer: &mut Renderer,
+    state: &AppState,
+    now: f64,
+    width: u16,
+) -> Option<HistoryEmission> {
+    state.active_session()?;
+    let blocks = state.blocks();
+    let subagents = transcript::subagents(state);
+    let mut output = HistoryEmission::default();
+    for item in transcript::sequence(&blocks, &subagents) {
+        if !item.complete() {
+            continue;
+        }
+        output.ids.push(item.id().clone());
+        output.rows.extend(renderer.render_item(item, now, width));
+        output.rows.push(Line::default());
+    }
+    Some(output)
+}
+
+/// Render the recent page for one session: the last 50 messages plus the last
+/// turn, an omission line when older history exists, and one blank row between
+/// blocks. `None` when there is no session.
+pub fn emission(
+    renderer: &mut Renderer,
+    state: &AppState,
+    now: f64,
+    width: u16,
+) -> Option<HistoryEmission> {
+    let emission = state.emission()?;
+    let mut output = HistoryEmission {
+        omitted: emission
+            .omitted_line()
+            .map(|line| transcript::omitted_line(line, width, renderer.theme())),
+        ..HistoryEmission::default()
+    };
+    // The page is a suffix of the session's blocks; subagents keep their place
+    // inside it, and one spawned before the page stays outside it.
+    let blocks = state.blocks();
+    let subagents = transcript::subagents(state);
+    let items = transcript::sequence(&blocks, &subagents);
+    // A run left out because its subagents draw it has no item; the page
+    // starts at the first of its blocks that has one.
+    let start = match emission.blocks.first() {
+        Some(_) => emission
+            .blocks
+            .iter()
+            .find_map(|block| items.iter().position(|item| item.id() == &block.id)),
+        None => items
+            .iter()
+            .rposition(|item| {
+                matches!(
+                    item,
+                    transcript::Item::Block(_) | transcript::Item::Spawner(_)
+                )
+            })
+            .map(|index| index + 1),
+    }
+    .unwrap_or(0);
+    for item in &items[start..] {
+        // An open turn is not part of a frozen page: it stays in the viewport
+        // and keeps streaming, so writing it here would duplicate it.
+        if !item.complete() {
+            continue;
+        }
+        output.ids.push(item.id().clone());
+        output.rows.extend(renderer.render_item(*item, now, width));
+        output.rows.push(Line::default());
+    }
+    Some(output)
+}
+
+/// The session a relaunch reopens: the top of the view, not a subagent's
+/// child session the operator drilled into, so prompts after the reload go to
+/// the conversation they belong to.
+pub fn reload_session<'a>(state: &'a AppState, trail: &'a Trail) -> Option<&'a str> {
+    let active = state.active_session()?;
+    let mut session = trail.parents().first().map_or(active, String::as_str);
+    let mut seen = BTreeSet::new();
+    while seen.insert(session) {
+        let Some(parent) = state
+            .sessions
+            .get(session)
+            .and_then(|summary| summary.parent_id.as_deref())
+        else {
+            break;
+        };
+        session = parent;
+    }
+    Some(session)
+}
+
+/// What a relaunch reopens: the session [`reload_session`] names, else the
+/// empty prompt in the resolved directory. `None` before either is known.
+pub fn reload_state(state: &AppState, trail: &Trail) -> Option<wiring::ReloadState> {
+    if let Some(session_id) = reload_session(state, trail) {
+        return Some(wiring::ReloadState::session(session_id));
+    }
+    state.location.directory().map(wiring::ReloadState::home)
+}
+
+/// The sessions a child was opened from, innermost last. Escape walks back
+/// one level at a time.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Trail {
+    parents: Vec<String>,
+}
+
+impl Trail {
+    /// Record `current` before opening `child`. Opening the shown session again
+    /// adds nothing.
+    pub fn enter(&mut self, current: Option<&str>, child: &str) {
+        if let Some(current) = current
+            && current != child
+        {
+            self.parents.push(current.to_string());
+        }
+    }
+
+    /// The session escape returns to.
+    pub fn back(&mut self) -> Option<String> {
+        self.parents.pop()
+    }
+
+    pub fn parents(&self) -> &[String] {
+        &self.parents
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.parents.is_empty()
+    }
+}
+
+/// Inline display state that is not part of the core model.
+#[derive(Debug, Clone, Default)]
+struct View {
+    popup: Option<Popup>,
+    /// Escape closed the popup; editing opens it again.
+    popup_dismissed: bool,
+    run_detail: Option<BlockId>,
+    /// The sessions escape returns to.
+    trail: Trail,
+    /// The `@` query the last file lookup was sent for.
+    file_query: Option<String>,
+    /// The agent row under the composer the arrows moved to.
+    agent_focus: Option<usize>,
+}
+
+/// The running client.
+pub struct Runtime {
+    state: AppState,
+    renderer: Renderer,
+    terminal: TerminalSession,
+    theme: Theme,
+    client: Arc<Client>,
+    location: Option<LocationQuery>,
+    inbox: UnboundedReceiver<Msg>,
+    inputs: UnboundedReceiver<Input>,
+    effect_tx: UnboundedSender<Msg>,
+    /// Mutating effects run one at a time, in the order the reducer emitted
+    /// them, so two prompts reach the server inbox in submission order.
+    ordered_tx: UnboundedSender<(Effect, Option<LocationQuery>)>,
+    effects: Vec<Effect>,
+    keymap: KeyMap,
+    keys: KeyState,
+    /// The fullscreen mouse selection, and whether the next frame copies it.
+    selection: Option<crate::select::Selection>,
+    copy_selection: bool,
+    view: View,
+    mode: ScreenMode,
+    /// Transcript rows the last fullscreen frame showed, for paging.
+    page_rows: usize,
+    quit: bool,
+    dirty: bool,
+    focused: bool,
+    attention: bool,
+    /// The session whose recent page was already written.
+    emitted: Option<String>,
+    /// Rewrite every retained block on the next draw (`ctrl+l`).
+    reemit_all: bool,
+    /// The width of the last draw, used for request-zone scrolling.
+    last_width: u16,
+    /// The dialog body rows of the last draw, used for card scrolling.
+    dialog_rows: usize,
+    /// The terminal area the inline viewport was last anchored in.
+    last_area: Rect,
+    /// `terminal.title` from `cli.json`.
+    terminal_title: bool,
+    /// `session.thinking` from `cli.json`, applied to a session the first time
+    /// it is shown unless the operator toggled it in this process.
+    reasoning_default: bool,
+    reasoning_touched: BTreeSet<String>,
+    log: Logger,
+    /// When the handshake arrived (the server is ready); cleared by the first
+    /// frame, which logs the cold-start time the smoke gates on.
+    handshake_at: Option<std::time::Instant>,
+    /// The launch arguments: a connect that finds no active session resumes
+    /// the newest one only for `--continue`.
+    launch: HandshakeArgs,
+    /// `PLASMA_TUI_RELOAD_STATE`: where the active session is recorded for
+    /// the CLI's relaunch after an installed replacement.
+    reload_file: Option<std::path::PathBuf>,
+}
+
+impl Runtime {
+    /// Read the handshake, connect, and build the running client.
+    pub async fn start() -> Result<Self, String> {
+        // A dumb terminal cannot host an inline viewport. Refuse before the
+        // handshake, so the operator gets the plain message immediately.
+        terminal::require_capable(&environment)?;
+        let loaded = crate::config::load();
+        let logger = Logger::init();
+        if let Some(warning) = &loaded.warning {
+            eprintln!("plasma-tui: {warning}; using defaults");
+            logger.event(&format!("config warning: {warning}"));
+        }
+        let theme = Theme::from_config(
+            loaded.config.theme.as_deref(),
+            loaded.config.terminal.emoji,
+            environment,
+        );
+        let handshake = wiring::read_handshake()?;
+        let handshake_at = std::time::Instant::now();
+        // Version and endpoint problems are reported before the terminal is
+        // touched, so a non-interactive launch still names both versions.
+        handshake.endpoint()?;
+        // The handshake consumed stdin. Terminal input needs the tty back before
+        // the event source or the input thread can be created.
+        terminal::attach_terminal()?;
+        Self::with_handshake(handshake, handshake_at, theme, loaded.config, logger).await
+    }
+
+    async fn with_handshake(
+        handshake: Handshake,
+        handshake_at: std::time::Instant,
+        theme: Theme,
+        config: CliConfig,
+        log: Logger,
+    ) -> Result<Self, String> {
+        let Session { client, events } = wiring::connect(&handshake)?;
+        let settings = crate::state::load_preferences().settings;
+        let session_id =
+            wiring::initial_session(&client, &handshake.args, handshake.initial_state.as_ref())
+                .await
+                .unwrap_or(None);
+        let mode = handshake
+            .args
+            .screen
+            .as_deref()
+            .and_then(ScreenMode::parse)
+            .or(settings.screen_mode())
+            .or(config.terminal.screen)
+            .unwrap_or_default();
+        let theme = themed(theme, &settings);
+        let terminal = TerminalSession::start_with(
+            config.terminal.kitty_keyboard.unwrap_or(true),
+            config.terminal.title.unwrap_or(true),
+            mode,
+        )
+        .map_err(|error| format!("could not start the terminal: {error}"))?;
+        // The terminal's hook restores first; this one writes the report and
+        // prints the final line naming the log file.
+        crate::logging::install_panic_hook(log.clone());
+        log.event(&format!(
+            "start {} session={}",
+            wiring::version_line(),
+            session_id.as_deref().unwrap_or("-")
+        ));
+
+        let (inbox_tx, inbox) = tokio::sync::mpsc::unbounded_channel();
+        let (input_tx, inputs) = tokio::sync::mpsc::unbounded_channel();
+        spawn_input(input_tx);
+        spawn_events(events, inbox_tx.clone());
+
+        let ordered_tx = spawn_ordered(Arc::clone(&client), inbox_tx.clone());
+        let mut state = AppState::default();
+        state.composer.set_process(wiring::process_tag());
+        state.workflow.set_thresholds(config.workflow.thresholds());
+        update(&mut state, Msg::StateLoaded(crate::state::load()));
+        let keymap = KeyMap::from_config(&config);
+        state.keybinds = keymap.labels();
+        state.screen = mode;
+        let reasoning_default = settings
+            .thinking
+            .or(config.session.thinking)
+            .unwrap_or(true);
+        update(&mut state, Msg::SettingsLoaded(settings));
+        if let Some(session_id) = session_id {
+            update(&mut state, Msg::SelectSession { session_id });
+        }
+        if let Some(session_id) = state.active_session().map(str::to_string) {
+            state
+                .overlays
+                .set_reasoning_visible(&session_id, reasoning_default);
+        }
+        let runtime = Self {
+            state,
+            renderer: Renderer::new(theme),
+            terminal,
+            theme,
+            client,
+            location: None,
+            inbox,
+            inputs,
+            ordered_tx,
+            effect_tx: inbox_tx,
+            effects: Vec::new(),
+            keymap,
+            keys: KeyState::default(),
+            selection: None,
+            copy_selection: false,
+            view: View::default(),
+            mode,
+            page_rows: 0,
+            quit: false,
+            dirty: true,
+            focused: true,
+            attention: false,
+            emitted: None,
+            reemit_all: false,
+            last_width: 80,
+            dialog_rows: OVERLAY_BODY_ROWS,
+            last_area: Rect::default(),
+            terminal_title: config.terminal.title.unwrap_or(true),
+            reasoning_default,
+            reasoning_touched: BTreeSet::new(),
+            log,
+            handshake_at: Some(handshake_at),
+            launch: handshake.args.clone(),
+            reload_file: std::env::var_os(wiring::RELOAD_STATE_ENV).map(std::path::PathBuf::from),
+        };
+        // The launch session is recorded before any switch: the CLI may stop
+        // this client before the operator does anything.
+        runtime.record_reload_state();
+        Ok(runtime)
+    }
+
+    fn record_reload_state(&self) {
+        let Some(path) = &self.reload_file else {
+            return;
+        };
+        let state = reload_state(&self.state, &self.view.trail);
+        if let Err(error) = wiring::write_reload_state(path, state.as_ref()) {
+            self.log
+                .event(&format!("reload state not written: {error}"));
+        }
+    }
+
+    /// Run until the operator quits.
+    pub async fn run(mut self) -> Result<(), String> {
+        let mut next_tick = tokio::time::Instant::now() + TICK;
+        loop {
+            // A stream message only marks the screen dirty; the next input or
+            // tick draws it, so a burst of deltas costs one frame.
+            let (frame, ticked) = tokio::select! {
+                Some(input) = self.inputs.recv() => {
+                    self.on_input(input);
+                    (true, None)
+                }
+                Some(msg) = self.inbox.recv() => {
+                    self.on_message(msg);
+                    (false, None)
+                }
+                () = tokio::time::sleep_until(next_tick) => (true, Some(self.on_tick())),
+            };
+            // The fast tick runs only while a clock moves on screen or a
+            // message left the screen dirty; an idle client wakes four times
+            // a second instead of thirty.
+            let now = tokio::time::Instant::now();
+            if let Some(redraws) = ticked {
+                next_tick = now + tick_period(redraws);
+            } else if self.dirty && !frame {
+                next_tick = next_tick.min(now + TICK);
+            }
+            self.spawn_effects();
+            if self.dirty && frame {
+                self.draw()
+                    .map_err(|error| format!("render failed: {error}"))?;
+                self.dirty = false;
+                self.effects.extend(
+                    self.renderer
+                        .take_diagrams()
+                        .into_iter()
+                        .map(|(source, width)| Effect::RenderMermaid { source, width }),
+                );
+                self.spawn_effects();
+                if let Some(at) = self.handshake_at.take() {
+                    self.log.event(&format!(
+                        "interactive {}ms after handshake",
+                        at.elapsed().as_millis()
+                    ));
+                }
+            }
+            if self.quit {
+                break;
+            }
+        }
+        update(&mut self.state, Msg::Shutdown);
+        self.terminal.restore();
+        // A stop signal is a relaunch or a kill, not the operator leaving:
+        // printing the transcript would stack a copy in scrollback per reload.
+        if self.mode == ScreenMode::Fullscreen && !terminal::stop_requested() {
+            terminal::print_lines(&self.transcript_rows())
+                .map_err(|error| format!("could not print the transcript: {error}"))?;
+        }
+        if !terminal::stop_requested()
+            && let Some(session_id) = self.resumable_session()
+        {
+            println!("\n Resume this session with: plasma --session {session_id}\n");
+        }
+        Ok(())
+    }
+
+    /// The top-level session the operator was in, once it holds a message:
+    /// a child session resumes through its parent.
+    fn resumable_session(&self) -> Option<String> {
+        let mut id = self.state.active_session()?.to_string();
+        while let Some(parent) = self
+            .state
+            .sessions
+            .get(&id)
+            .and_then(|summary| summary.parent_id.clone())
+        {
+            id = parent;
+        }
+        (!self.state.transcript.messages(&id).is_empty()).then_some(id)
+    }
+
+    /// The whole retained transcript as the fullscreen view joins it.
+    fn transcript_rows(&mut self) -> Vec<Line<'static>> {
+        let now = self.state.connection.now();
+        let blocks = self.state.blocks();
+        let subagents = transcript::subagents(&self.state);
+        let items = transcript::sequence(&blocks, &subagents);
+        let mut rows = transcript_head(&self.state, self.last_width, self.theme);
+        let total = self.renderer.measure(&items, now, self.last_width);
+        rows.extend(self.renderer.rows(&items, 0..total));
+        rows
+    }
+
+    fn on_input(&mut self, input: Input) {
+        if !matches!(input, Input::Mouse(..) | Input::Focus(_)) && self.selection.take().is_some() {
+            self.dirty = true;
+        }
+        match input {
+            Input::Mouse(press, column, row) => {
+                match press {
+                    Press::Down => self.selection = Some(crate::select::Selection::at(column, row)),
+                    Press::Drag | Press::Up => {
+                        if let Some(selection) = &mut self.selection {
+                            selection.head = (column, row);
+                        }
+                    }
+                }
+                if press == Press::Up {
+                    // A click selects nothing; a drag copies on the next frame.
+                    if self.selection.is_some_and(|selection| selection.is_empty()) {
+                        self.selection = None;
+                    } else {
+                        self.copy_selection = true;
+                    }
+                }
+                self.dirty = true;
+            }
+            Input::Key(key) => {
+                let context = self.context();
+                let action = self.keys.dispatch(key, &self.keymap, &context);
+                if let Some(action) = action {
+                    self.apply(action);
+                }
+            }
+            Input::Paste(text) => self.paste(&text),
+            Input::Wheel(delta) => {
+                if !self.state.overlays.is_empty() {
+                    self.send(Msg::OverlayMove {
+                        delta: delta.signum(),
+                    });
+                    return;
+                }
+                self.scroll_transcript(delta);
+            }
+            Input::Resize => {
+                self.keys.cancel();
+                self.dirty = true;
+            }
+            Input::Focus(focused) => {
+                self.focused = focused;
+                if focused {
+                    self.attention = false;
+                    self.write_title(false);
+                }
+                self.dirty = true;
+            }
+        }
+    }
+
+    fn context(&self) -> KeyContext {
+        key_context(
+            &self.state,
+            self.view.popup.is_some(),
+            self.view.run_detail.is_some(),
+            self.workflow_input(),
+        )
+    }
+
+    fn workflow_input(&self) -> WorkflowInput {
+        match self.state.overlays.top() {
+            Some(Overlay::Approvals) => WorkflowInput::Approvals,
+            Some(Overlay::Workflows) => match self.state.workflow.dialog() {
+                Some(WorkflowDialog::Approval(_)) => WorkflowInput::Approval,
+                Some(WorkflowDialog::Save(_)) => WorkflowInput::Save,
+                None => match self.state.workflow.view().map(|view| view.level) {
+                    Some(plasma_tui_core::WorkflowLevel::Agent) => WorkflowInput::Detail,
+                    Some(_) => WorkflowInput::Progress,
+                    None => WorkflowInput::List,
+                },
+            },
+            _ => WorkflowInput::None,
+        }
+    }
+
+    fn paste(&mut self, text: &str) {
+        let text = prepare_paste(text);
+        if text.is_empty() {
+            return;
+        }
+        let context = self.context();
+        if context.permission {
+            return;
+        }
+        if context.form {
+            if let Some(form) = self.form_id() {
+                for value in text.chars().filter(|value| *value != '\n') {
+                    self.state.requests.insert_form(&form, value);
+                }
+                self.dirty = true;
+            }
+            return;
+        }
+        if context.workflow == WorkflowInput::Save {
+            for value in text.chars().filter(|value| *value != '\n') {
+                self.send(Msg::WorkflowSaveName { value });
+            }
+            return;
+        }
+        if context.overlay {
+            for value in text.chars().filter(|value| *value != '\n') {
+                self.filter_push(value);
+            }
+            return;
+        }
+        self.state.composer.editor_mut().insert(&text);
+        self.view.popup_dismissed = false;
+        self.refresh_popup();
+        self.dirty = true;
+    }
+
+    fn apply(&mut self, action: Action) {
+        match action {
+            Action::Quit => self.quit = true,
+            Action::Interrupt => self.send(Msg::Interrupt),
+            Action::Background => self.send(Msg::Background),
+            Action::ClearDraft => {
+                self.state.composer.clear_draft();
+                self.view.popup = None;
+                self.view.popup_dismissed = false;
+                self.dirty = true;
+            }
+            Action::Submit => {
+                self.view.popup = None;
+                self.view.popup_dismissed = false;
+                self.send(Msg::SubmitPrompt);
+            }
+            Action::Newline => {
+                self.state.composer.editor_mut().insert_newline();
+                self.view.popup_dismissed = false;
+                self.refresh_popup();
+                self.dirty = true;
+            }
+            Action::ToggleReasoning => {
+                if let Some(session_id) = self.state.active_session().map(str::to_string) {
+                    self.reasoning_touched.insert(session_id);
+                }
+                self.send(Msg::ToggleReasoning);
+                // Reasoning that finished while hidden is history: it is never
+                // written below newer output. Only reasoning from now on shows.
+                self.renderer
+                    .mark_committed(&transcript::revealed_reasoning(&self.state));
+            }
+            Action::TranscriptPageUp => {
+                self.scroll_transcript(-page(self.page_rows));
+            }
+            Action::TranscriptPageDown => {
+                self.scroll_transcript(page(self.page_rows));
+            }
+            Action::Reemit => {
+                let _ = self.terminal.clear_scrollback();
+                self.renderer.reset();
+                self.emitted = None;
+                self.reemit_all = true;
+                self.dirty = true;
+            }
+            Action::RetryRejected => {
+                let rejection =
+                    self.state
+                        .blocks()
+                        .into_iter()
+                        .rev()
+                        .find_map(|block| match &block.kind {
+                            BlockKind::Rejected { retry_id, .. } => Some(retry_id.clone()),
+                            _ => None,
+                        });
+                if let Some(rejection_id) = rejection {
+                    self.send(Msg::RetryPrompt { rejection_id });
+                }
+            }
+            Action::ToggleShell => {
+                self.state.composer.editor_mut().toggle_shell();
+                self.dirty = true;
+            }
+            Action::OpenChild => {
+                let focused = self
+                    .view
+                    .agent_focus
+                    .take()
+                    .and_then(|index| agents::panel(&self.state).agents.into_iter().nth(index))
+                    .and_then(|agent| agent.session_id);
+                if let Some(child) = focused.or_else(|| transcript::newest_child(&self.state)) {
+                    self.open_session(child);
+                }
+            }
+            Action::OpenAgents => self.push(Overlay::Agents),
+            Action::OpenSessions => self.push(Overlay::Sessions),
+            Action::OpenModels => self.push(Overlay::Models),
+            Action::OpenPalette => self.push(Overlay::Palette),
+            Action::OpenWorkflows => self.push(Overlay::Workflows),
+            Action::OpenHelp => self.push(Overlay::Help),
+            // The first press opens the newest run; each further press steps
+            // to the next older one.
+            Action::OpenRunDetail => {
+                let current = self.view.run_detail.clone();
+                if let Some(id) = transcript::step_run(&self.state, current.as_ref(), -1) {
+                    self.view.run_detail = Some(id);
+                    self.dirty = true;
+                }
+            }
+            Action::Back => {
+                if self.view.popup.take().is_some() || self.view.agent_focus.take().is_some() {
+                    self.dirty = true;
+                    return;
+                }
+                if self.view.run_detail.take().is_some() {
+                    self.dirty = true;
+                    return;
+                }
+                if !self.state.overlays.is_empty() {
+                    self.send(Msg::PopOverlay);
+                    return;
+                }
+                if let Some(parent) = self.view.trail.back() {
+                    self.switch_session(parent);
+                }
+            }
+            Action::Up => self.move_row(-1),
+            Action::Down => self.move_row(1),
+            Action::ScrollUp => self.scroll(-1),
+            Action::ScrollDown => self.scroll(1),
+            Action::Left => self.edit(|editor| editor.move_left()),
+            Action::Right => self.edit(|editor| editor.move_right()),
+            Action::Home => self.edit(|editor| editor.move_home()),
+            Action::End => {
+                self.edit(|editor| editor.move_end());
+                if !self.state.scroll.following() {
+                    self.send(Msg::FollowTranscript);
+                }
+            }
+            Action::SelectLeft => self.edit(|editor| editor.select_left()),
+            Action::SelectRight => self.edit(|editor| editor.select_right()),
+            Action::SelectUp => self.edit(|editor| editor.select_up()),
+            Action::SelectDown => self.edit(|editor| editor.select_down()),
+            Action::SelectHome => self.edit(|editor| editor.select_home()),
+            Action::SelectEnd => self.edit(|editor| editor.select_end()),
+            Action::DeleteBackward => self.delete_backward(),
+            Action::DeleteForward => self.edit(|editor| editor.delete_forward()),
+            Action::Insert(value) => self.insert(value),
+            Action::PopupAccept => {
+                let accepted = self
+                    .view
+                    .popup
+                    .as_ref()
+                    .is_some_and(|popup| composer::accept(&mut self.state, popup));
+                if accepted {
+                    self.view.popup_dismissed = false;
+                    self.refresh_popup();
+                } else {
+                    self.view.popup = None;
+                    self.view.popup_dismissed = true;
+                }
+                self.dirty = true;
+            }
+            Action::PopupDismiss => {
+                self.view.popup = None;
+                self.view.popup_dismissed = true;
+                self.dirty = true;
+            }
+            Action::PopupPrevious => {
+                if let Some(popup) = &mut self.view.popup {
+                    popup.move_selection(-1);
+                }
+                self.dirty = true;
+            }
+            Action::PopupNext => {
+                if let Some(popup) = &mut self.view.popup {
+                    popup.move_selection(1);
+                }
+                self.dirty = true;
+            }
+            Action::RequestAllowOnce => {
+                self.answer_permission(plasma_protocol::PermissionReply::Once)
+            }
+            Action::RequestAllowAlways => {
+                self.answer_permission(plasma_protocol::PermissionReply::Always)
+            }
+            Action::RequestReject => {
+                self.answer_permission(plasma_protocol::PermissionReply::Reject)
+            }
+            Action::FormNext => self.focus_form(1),
+            Action::FormPrevious => self.focus_form(-1),
+            // Enter answers the focused question and moves to the next one;
+            // on the last it submits the form.
+            Action::FormSubmit => {
+                if let Some(form_id) = self.form_id() {
+                    self.state.requests.pick_form_option(&form_id);
+                    if self.state.requests.form_at_last(&form_id) {
+                        self.send(Msg::ReplyForm { form_id });
+                    } else {
+                        self.state.requests.focus_form(&form_id, 1);
+                    }
+                }
+                self.dirty = true;
+            }
+            Action::FormCancel => {
+                if let Some(form_id) = self.form_id() {
+                    self.send(Msg::CancelForm { form_id });
+                }
+                self.dirty = true;
+            }
+            Action::FormToggle => {
+                if let Some(form_id) = self.form_id() {
+                    self.state.requests.toggle_form(&form_id);
+                }
+                self.dirty = true;
+            }
+            Action::FormChoose(digit) => {
+                if let Some(form_id) = self.form_id() {
+                    let choices = self.state.requests.form_choices(&form_id);
+                    if digit == 0 && choices > 0 && !self.state.requests.form_typing(&form_id) {
+                        self.send(Msg::CancelForm { form_id });
+                    } else if self
+                        .state
+                        .requests
+                        .choose_form(&form_id, usize::from(digit))
+                    {
+                        // One question answered by one pick needs no enter;
+                        // a pick on an earlier question moves to the next.
+                        let multi = matches!(
+                            self.state.requests.focused_field(&form_id),
+                            Some(plasma_protocol::FormField::Multiselect { .. })
+                        );
+                        if self.state.requests.form_single_choice(&form_id) {
+                            self.send(Msg::ReplyForm { form_id });
+                        } else if !multi && !self.state.requests.form_at_last(&form_id) {
+                            self.state.requests.focus_form(&form_id, 1);
+                        }
+                    } else {
+                        self.state
+                            .requests
+                            .insert_form(&form_id, char::from(b'0' + digit));
+                    }
+                }
+                self.dirty = true;
+            }
+            Action::FormOption(delta) => {
+                if let Some(form_id) = self.form_id() {
+                    self.state.requests.move_form_option(&form_id, delta);
+                }
+                self.dirty = true;
+            }
+            Action::OverlayAccept => {
+                // Opening a child from the agents list is a drill-down: escape
+                // must return to the parent, so the runtime owns the stack.
+                if let Some(surface) = self.state.overlays.top_surface()
+                    && surface.kind() == Overlay::Agents
+                {
+                    let row = surface_rows(&self.state, surface)
+                        .items()
+                        .get(surface.selected())
+                        .map(|row| row.id.clone());
+                    if let Some(session_id) = row {
+                        self.open_session(session_id);
+                        return;
+                    }
+                }
+                self.send(Msg::OverlayAccept);
+            }
+            Action::HistoryPrevious => self.edit(|editor| editor.history_previous()),
+            Action::HistoryNext => self.edit(|editor| editor.history_next()),
+            Action::WorkflowUp => self.send(Msg::WorkflowMove { delta: -1 }),
+            Action::WorkflowDown => self.send(Msg::WorkflowMove { delta: 1 }),
+            Action::WorkflowPageUp => self.send(Msg::WorkflowMove { delta: -5 }),
+            Action::WorkflowPageDown => self.send(Msg::WorkflowMove { delta: 5 }),
+            Action::WorkflowScroll(delta) => {
+                let max = crate::workflow::scroll_limit(
+                    &self.state,
+                    self.last_width.saturating_sub(layout::COMPOSER_INSET),
+                    self.dialog_rows,
+                    self.theme,
+                );
+                self.send(Msg::WorkflowScroll { delta, max });
+            }
+            Action::WorkflowDrill => self.send(Msg::WorkflowDrill),
+            Action::WorkflowBack => self.send(Msg::WorkflowBack),
+            Action::WorkflowClose => self.send(Msg::WorkflowClose),
+            Action::WorkflowPause => self.send(Msg::WorkflowPause),
+            Action::WorkflowStop => self.workflow_stop(),
+            Action::WorkflowRestart => self.send(Msg::WorkflowRestart),
+            Action::WorkflowSave => self.send(Msg::WorkflowSaveOpen),
+            Action::WorkflowFilter => self.send(Msg::WorkflowCycleFilter),
+            Action::WorkflowApprovals => self.push(Overlay::Approvals),
+            Action::WorkflowRevoke => self.workflow_revoke(),
+            Action::WorkflowApproveOnce => self.send(Msg::WorkflowApproval {
+                decision: ApprovalDecision::Once,
+            }),
+            Action::WorkflowApproveAlways => self.send(Msg::WorkflowApproval {
+                decision: ApprovalDecision::Always,
+            }),
+            Action::WorkflowApproveDeny => self.send(Msg::WorkflowApproval {
+                decision: ApprovalDecision::Deny,
+            }),
+            Action::WorkflowToggleScope => self.send(Msg::WorkflowSaveScope),
+            Action::WorkflowSubmitSave => self.send(Msg::WorkflowSaveSubmit),
+        }
+    }
+
+    /// Stop acts on the selected run: the list row, or the run in view.
+    fn workflow_stop(&mut self) {
+        if self.state.overlays.top() == Some(Overlay::Workflows)
+            && self.state.workflow.view().is_none()
+        {
+            let Some(surface) = self.state.overlays.top_surface() else {
+                return;
+            };
+            let Some(row) = surface_rows(&self.state, surface)
+                .items()
+                .get(surface.selected())
+                .filter(|row| row.kind == plasma_tui_core::RowKind::Item)
+                .map(|row| row.id.clone())
+            else {
+                return;
+            };
+            self.send(Msg::WorkflowStop { run_id: Some(row) });
+            return;
+        }
+        self.send(Msg::WorkflowStop { run_id: None });
+    }
+
+    fn workflow_revoke(&mut self) {
+        let Some(surface) = self.state.overlays.top_surface() else {
+            return;
+        };
+        let workflow = surface_rows(&self.state, surface)
+            .items()
+            .get(surface.selected())
+            .map(|row| row.id.clone());
+        if let Some(workflow) = workflow {
+            self.send(Msg::WorkflowRevoke { workflow });
+        }
+    }
+
+    fn edit(&mut self, apply: impl FnOnce(&mut plasma_tui_core::Editor)) {
+        apply(self.state.composer.editor_mut());
+        self.view.agent_focus = None;
+        self.view.popup_dismissed = false;
+        self.refresh_popup();
+        self.dirty = true;
+    }
+
+    fn insert(&mut self, value: char) {
+        let context = self.context();
+        if context.form {
+            if let Some(form_id) = self.form_id() {
+                self.state.requests.insert_form(&form_id, value);
+            }
+            self.dirty = true;
+            return;
+        }
+        if context.workflow == WorkflowInput::Save {
+            self.send(Msg::WorkflowSaveName { value });
+            return;
+        }
+        if context.overlay {
+            self.filter_push(value);
+            return;
+        }
+        self.state.composer.editor_mut().insert_char(value);
+        self.view.popup_dismissed = false;
+        self.refresh_popup();
+        self.dirty = true;
+    }
+
+    fn delete_backward(&mut self) {
+        let context = self.context();
+        if context.form {
+            if let Some(form_id) = self.form_id() {
+                self.state.requests.backspace_form(&form_id);
+            }
+            self.dirty = true;
+            return;
+        }
+        if context.workflow == WorkflowInput::Save {
+            self.send(Msg::WorkflowSaveBackspace);
+            return;
+        }
+        if context.overlay {
+            self.filter_pop();
+            return;
+        }
+        self.state.composer.editor_mut().delete_backward();
+        self.view.popup_dismissed = false;
+        self.refresh_popup();
+        self.dirty = true;
+    }
+
+    fn filter_push(&mut self, value: char) {
+        let filter = format!(
+            "{}{value}",
+            self.state
+                .overlays
+                .top_surface()
+                .map_or("", plasma_tui_core::Surface::filter)
+        );
+        self.send(Msg::OverlayFilter { filter });
+    }
+
+    fn filter_pop(&mut self) {
+        let mut filter = self
+            .state
+            .overlays
+            .top_surface()
+            .map_or(String::new(), |surface| surface.filter().to_string());
+        filter.pop();
+        self.send(Msg::OverlayFilter { filter });
+    }
+
+    fn move_row(&mut self, delta: isize) {
+        if !self.state.overlays.is_empty() {
+            self.send(Msg::OverlayMove { delta });
+            return;
+        }
+        if let Some(current) = self.view.run_detail.clone() {
+            if let Some(id) = transcript::step_run(&self.state, Some(&current), delta) {
+                self.view.run_detail = Some(id);
+                self.dirty = true;
+            }
+            return;
+        }
+        // Down from an empty draft walks into the agents under the composer;
+        // up from the first of them returns to the draft.
+        let panel = agents::panel(&self.state);
+        let agents = panel.agents.len();
+        let focus = match self.view.agent_focus {
+            Some(_) if agents == 0 => None,
+            Some(0) if delta < 0 => None,
+            Some(focus) => Some(focus.saturating_add_signed(delta).min(agents - 1)),
+            None if delta > 0 && panel.running() > 0 && self.state.composer.draft().is_empty() => {
+                Some(agents::window(&panel, None).start)
+            }
+            None if delta < 0 => return self.edit(|editor| editor.move_up()),
+            None => return self.edit(|editor| editor.move_down()),
+        };
+        self.view.agent_focus = focus;
+        self.dirty = true;
+    }
+
+    fn scroll(&mut self, delta: isize) {
+        if !self.state.overlays.is_empty() {
+            self.send(Msg::OverlayMove { delta });
+            return;
+        }
+        if self.form_id().is_some() {
+            self.focus_form(delta);
+            return;
+        }
+        if self
+            .state
+            .requests
+            .permission_in(&self.state.request_scope())
+            .is_some()
+        {
+            let total = self.request_rows();
+            self.send(Msg::ScrollRequests {
+                delta,
+                total_rows: total,
+            });
+        }
+    }
+
+    /// Scroll the fullscreen transcript. Inline mode leaves scrolling to the
+    /// terminal's own scrollback.
+    fn scroll_transcript(&mut self, delta: isize) {
+        if self.mode != ScreenMode::Fullscreen {
+            return;
+        }
+        self.send(Msg::ScrollTranscript { delta });
+    }
+
+    fn request_rows(&self) -> usize {
+        overlays::request_zone(
+            &self.state.requests,
+            &self.state.request_scope(),
+            self.last_width.saturating_sub(layout::COMPOSER_INSET),
+            self.theme,
+        )
+        .len()
+    }
+
+    fn form_id(&self) -> Option<String> {
+        self.state
+            .requests
+            .form_in(&self.state.request_scope())
+            .map(|form| form.id.clone())
+    }
+
+    fn focus_form(&mut self, delta: isize) {
+        if let Some(form_id) = self.form_id() {
+            self.state.requests.focus_form(&form_id, delta);
+        }
+        self.dirty = true;
+    }
+
+    fn answer_permission(&mut self, decision: plasma_protocol::PermissionReply) {
+        let Some(request_id) = self
+            .state
+            .requests
+            .permission_in(&self.state.request_scope())
+            .map(|request| request.id.clone())
+        else {
+            return;
+        };
+        self.send(Msg::ReplyPermission {
+            request_id,
+            decision,
+        });
+        self.state.requests.reset_scroll();
+    }
+
+    fn push(&mut self, overlay: Overlay) {
+        self.send(Msg::PushOverlay { overlay });
+    }
+
+    fn refresh_popup(&mut self) {
+        // Ask for files once per `@` query; the answer refreshes the popup.
+        let query = composer::mention_query(&self.state);
+        if query != self.view.file_query {
+            if let Some(query) = &query {
+                self.effects.push(Effect::FindFiles {
+                    query: query.clone(),
+                });
+                self.state.catalog.files.requested = Some(query.clone());
+            }
+            self.view.file_query = query;
+        }
+        if self.view.popup.is_none() && self.view.popup_dismissed {
+            return;
+        }
+        let selected = self
+            .view
+            .popup
+            .as_ref()
+            .filter(|popup| popup.items.len() > 1)
+            .map_or(0, |popup| popup.selected);
+        let previous = self
+            .view
+            .popup
+            .as_ref()
+            .map(|popup| (popup.kind, popup.start, popup.query.clone()));
+        let popup = composer::popup(&self.state, selected);
+        self.view.popup = popup.map(|mut popup| {
+            let same = previous.as_ref().is_some_and(|(kind, start, query)| {
+                *kind == popup.kind && *start == popup.start && *query == popup.query
+            });
+            if !same {
+                popup.selected = 0;
+            }
+            popup
+        });
+    }
+
+    fn open_session(&mut self, session_id: String) {
+        self.view
+            .trail
+            .enter(self.state.active_session(), &session_id);
+        self.switch_session(session_id);
+    }
+
+    fn switch_session(&mut self, session_id: String) {
+        self.view.popup_dismissed = false;
+        self.send(Msg::SelectSession { session_id });
+    }
+
+    /// Apply one reducer message and react to the transitions it implies.
+    /// Sessions, request queues and the title marker all move through here, so
+    /// an overlay selection behaves exactly like a direct switch.
+    fn reduce(&mut self, msg: Msg) -> Vec<Effect> {
+        let pending_before = pending(&self.state);
+        let active_before = self.state.active_session().map(str::to_string);
+        let effects = update(&mut self.state, msg);
+        let pending_after = pending(&self.state);
+        if pending_after > pending_before {
+            self.ring_bell();
+            self.write_title(true);
+            self.attention = true;
+        } else if pending_after == 0 && pending_before > 0 {
+            self.write_title(false);
+            self.attention = false;
+        }
+        let active_after = self.state.active_session().map(str::to_string);
+        if active_after != active_before {
+            self.renderer.reset();
+            self.emitted = None;
+            self.view.popup = None;
+            self.view.run_detail = None;
+            self.record_reload_state();
+            // `session.thinking` from `cli.json` is the default for a session
+            // this process has not toggled yet. An explicit toggle wins and is
+            // never overwritten by a later switch.
+            if let Some(session_id) = &active_after
+                && !self.reasoning_touched.contains(session_id)
+            {
+                self.state
+                    .overlays
+                    .set_reasoning_visible(session_id, self.reasoning_default);
+            }
+            // A deliberate switch clears the old transcript. The first session
+            // of a launch never does: the operator's shell history stays.
+            if active_before.is_some() && self.mode == ScreenMode::Inline {
+                let _ = self.terminal.clear_scrollback();
+            }
+        }
+        effects
+    }
+
+    fn send(&mut self, msg: Msg) {
+        let effects = self.reduce(msg);
+        self.effects.extend(effects);
+        self.refresh_popup();
+        self.dirty = true;
+    }
+
+    fn on_message(&mut self, msg: Msg) {
+        if let Msg::MermaidRendered {
+            source,
+            width,
+            diagram,
+        } = msg
+        {
+            self.renderer.insert_diagram(source, width, diagram);
+            self.dirty = true;
+            return;
+        }
+        let location_loaded = matches!(&msg, Msg::LocationLoaded(_));
+        if let Msg::Connection { status, .. } = &msg {
+            self.log.event(&format!("connection {status:?}"));
+        }
+        // The PTY smoke (script/smoke/tui-rust.ts) waits on these lines to see a
+        // turn settle. They carry the event type and session id only, never a
+        // transcript body.
+        if let Msg::Event(event) = &msg
+            && (event.event_type.starts_with("session.execution")
+                || event.event_type == "session.status")
+        {
+            self.log.event(&format!(
+                "event {} {}",
+                event.event_type,
+                event
+                    .data
+                    .get("sessionID")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("-")
+            ));
+        }
+        if matches!(
+            &msg,
+            Msg::Connection {
+                status: ConnectionStatus::Connected,
+                ..
+            }
+        ) {
+            if self.location.is_none() {
+                self.effects.push(Effect::FetchLocation);
+                self.effects.push(Effect::FetchConfig);
+            } else {
+                self.start_catalog();
+            }
+            if self.state.active_session().is_none() && self.launch.continue_session {
+                let client = Arc::clone(&self.client);
+                let tx = self.effect_tx.clone();
+                let args = self.launch.clone();
+                tokio::spawn(async move {
+                    if let Ok(Some(session_id)) =
+                        wiring::initial_session(&client, &args, None).await
+                    {
+                        let _ = tx.send(Msg::SelectSession { session_id });
+                    }
+                });
+            }
+        }
+        if let Msg::LocationLoaded(info) = &msg {
+            self.location = Some(LocationQuery::directory(info.directory.clone()));
+        }
+        let effects = self.reduce(msg);
+        self.effects.extend(effects);
+        if location_loaded {
+            // Catalogue reads use the resolved directory, so they start after
+            // the first location read rather than racing it.
+            self.start_catalog();
+            self.record_reload_state();
+        }
+        self.refresh_popup();
+        self.dirty = true;
+    }
+
+    /// Start every catalogue read that has not completed. A reconnect retries
+    /// the ones that failed while the stream was down.
+    fn start_catalog(&mut self) {
+        if !self.state.catalog.models.loaded {
+            self.state.catalog.models.begin();
+            self.effects.push(Effect::FetchModels);
+        }
+        if !self.state.catalog.agents.loaded {
+            self.state.catalog.agents.begin();
+            self.effects.push(Effect::FetchAgents);
+        }
+        if !self.state.catalog.commands.loaded {
+            self.state.catalog.commands.begin();
+            self.effects.push(Effect::FetchCommands);
+        }
+        if !self.state.catalog.references.loaded {
+            self.state.catalog.references.begin();
+            self.effects.push(Effect::FetchReferences);
+        }
+        if !self.state.sessions.loaded() {
+            self.state.sessions.begin();
+            self.effects.push(Effect::FetchSessions { limit: 50 });
+        }
+    }
+
+    /// Advance the clock. Returns whether a clock moves on screen.
+    fn on_tick(&mut self) -> bool {
+        if terminal::stop_requested() {
+            self.quit = true;
+            return false;
+        }
+        let now = now_ms();
+        let effects = self.reduce(Msg::Tick { now });
+        self.effects.extend(effects);
+        let redraws = tick_redraws(&self.state);
+        if redraws {
+            self.dirty = true;
+        }
+        redraws
+    }
+
+    fn spawn_effects(&mut self) {
+        for effect in std::mem::take(&mut self.effects) {
+            match effect {
+                Effect::SetScreen { mode } => {
+                    self.set_screen(mode);
+                    continue;
+                }
+                Effect::Quit => {
+                    self.quit = true;
+                    continue;
+                }
+                Effect::ClearScreen => {
+                    self.clear_screen();
+                    continue;
+                }
+                Effect::PersistSettings(settings) => {
+                    self.apply_settings(&settings);
+                    if let Err(error) = crate::state::save_settings(&settings) {
+                        self.log.event(&format!("settings not saved: {error}"));
+                        self.send(Msg::Notice {
+                            text: format!("settings not saved: {error}"),
+                            error: true,
+                        });
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+            if wiring::is_ordered(&effect) {
+                let _ = self.ordered_tx.send((effect, self.location.clone()));
+                continue;
+            }
+            let client = Arc::clone(&self.client);
+            let location = self.location.clone();
+            let tx = self.effect_tx.clone();
+            tokio::spawn(async move {
+                let msg = wiring::execute(&client, location.as_ref(), effect).await;
+                let _ = tx.send(msg);
+            });
+        }
+    }
+
+    /// Leave the current screen and enter `mode`; `None` toggles. Leaving
+    /// fullscreen prints nothing: the inline view writes the recent page to
+    /// scrollback itself.
+    fn set_screen(&mut self, mode: Option<ScreenMode>) {
+        let next = mode.unwrap_or(match self.mode {
+            ScreenMode::Fullscreen => ScreenMode::Inline,
+            ScreenMode::Inline => ScreenMode::Fullscreen,
+        });
+        if next == self.mode {
+            return;
+        }
+        let setup = self.terminal.setup();
+        // Entering a screen probes the keyboard and, inline, reads the cursor
+        // position; the input thread must not consume those replies.
+        let guard = terminal::lock_io();
+        self.terminal.restore();
+        let started = TerminalSession::start_with(setup.keyboard_enhancement, setup.title, next)
+            .or_else(|error| {
+                self.log
+                    .event(&format!("could not enter {next:?}: {error}"));
+                TerminalSession::start_with(setup.keyboard_enhancement, setup.title, self.mode)
+            });
+        match started {
+            Ok(session) => {
+                if session.mode() == next {
+                    self.mode = next;
+                }
+                self.terminal = session;
+            }
+            Err(error) => {
+                self.log
+                    .event(&format!("could not restore the screen: {error}"));
+                self.quit = true;
+                return;
+            }
+        }
+        drop(guard);
+        // The main screen still holds the page the first inline phase
+        // committed; clear it so the re-emitted page is not a second copy.
+        if next == ScreenMode::Inline && self.mode == next {
+            let _ = self.terminal.clear_scrollback();
+        }
+        self.renderer.reset();
+        self.emitted = None;
+        self.last_area = Rect::default();
+        self.state.scroll.follow();
+        self.state.screen = self.mode;
+        self.dirty = true;
+    }
+
+    /// Clear the terminal and its scrollback for `/clear`.
+    fn clear_screen(&mut self) {
+        let _ = self.terminal.clear_scrollback();
+        self.renderer.reset();
+        self.emitted = None;
+        self.dirty = true;
+    }
+
+    /// Apply stored settings that take effect without a restart: the theme
+    /// and the reasoning default for sessions opened from now on.
+    fn apply_settings(&mut self, settings: &plasma_tui_core::Settings) {
+        let theme = themed(self.theme, settings);
+        if theme != self.theme {
+            self.theme = theme;
+            self.renderer.set_theme(theme);
+        }
+        if let Some(thinking) = settings.thinking {
+            self.reasoning_default = thinking;
+        }
+        self.dirty = true;
+    }
+
+    fn draw(&mut self) -> io::Result<()> {
+        // A cursor-position query (resize, inline insert) and the input thread's
+        // key read share crossterm's parser; only one may run at a time.
+        let _guard = terminal::lock_io();
+        self.terminal.begin_frame();
+        let drawn = match self.mode {
+            ScreenMode::Fullscreen => self.draw_fullscreen(),
+            ScreenMode::Inline => self.draw_inline(),
+        };
+        self.terminal.end_frame()?;
+        drawn
+    }
+
+    fn draw_fullscreen(&mut self) -> io::Result<()> {
+        let size = self.terminal.terminal_mut().size()?;
+        let width = size.width;
+        self.last_width = width;
+        self.dialog_rows = dialog_body(size.height);
+        let now = self.state.connection.now();
+        let mut screen = self.screen(Vec::new(), width, size.height);
+
+        let view = layout::viewport_layout(
+            Rect::new(0, 0, width, size.height),
+            u16::try_from(screen.prompt.len()).unwrap_or(1),
+            u16::try_from(screen.request.len()).unwrap_or(0),
+            screen.live.is_some(),
+            u16::try_from(screen.agents.len()).unwrap_or(0),
+        );
+        let height = usize::from(
+            view.tail
+                .height
+                .saturating_sub(u16::from(screen.breadcrumb.is_some())),
+        );
+        let theme = self.theme;
+        let tail = fullscreen_tail(
+            &mut self.renderer,
+            &mut self.state,
+            now,
+            width,
+            height,
+            theme,
+        );
+        self.page_rows = height;
+        screen.tail = tail;
+        if !self.state.scroll.following() {
+            screen.rule = Some(layout::latest_rule(
+                self.state.scroll.offset(),
+                width,
+                theme,
+            ));
+        }
+        let selection = self.selection;
+        let copy = std::mem::take(&mut self.copy_selection);
+        let mut copied = None;
+        self.terminal.terminal_mut().draw(|frame| {
+            render_screen(frame, &screen, theme);
+            if let Some(selection) = selection {
+                if copy {
+                    copied = Some(selection.text(frame.buffer_mut()));
+                }
+                selection.paint(frame.buffer_mut());
+            }
+        })?;
+        if let Some(text) = copied.filter(|text| !text.trim().is_empty()) {
+            terminal::copy_to_clipboard(&text)?;
+        }
+        Ok(())
+    }
+
+    fn draw_inline(&mut self) -> io::Result<()> {
+        let size = self.terminal.terminal_mut().size()?;
+        if Rect::new(0, 0, size.width, size.height) != self.last_area {
+            self.terminal.anchor_bottom()?;
+            self.last_area = Rect::new(0, 0, size.width, size.height);
+        }
+        let width = size.width;
+        self.last_width = width;
+        let active = self.state.active_session().map(str::to_string);
+        let now = self.state.connection.now();
+
+        let reemit_all = std::mem::take(&mut self.reemit_all);
+        let page = if reemit_all {
+            reemit(&mut self.renderer, &self.state, now, width)
+        } else if self.emitted != active
+            && active.is_some()
+            && active
+                .as_deref()
+                .is_some_and(|session_id| self.state.transcript.is_loaded(session_id))
+        {
+            emission(&mut self.renderer, &self.state, now, width)
+        } else {
+            None
+        };
+        if let Some(page) = page {
+            let mut rows = Vec::new();
+            if let Some(omitted) = page.omitted {
+                rows.push(omitted);
+                rows.push(Line::default());
+            }
+            rows.extend(page.rows);
+            if !rows.is_empty() {
+                self.terminal.insert(&rows)?;
+            }
+            self.renderer.mark_committed(&page.ids);
+            // Every older complete block is deliberately outside the page and
+            // must never be painted: the omission line stands in for it.
+            let blocks = self.state.blocks();
+            let subagents = transcript::subagents(&self.state);
+            let suppressed: Vec<BlockId> = transcript::sequence(&blocks, &subagents)
+                .into_iter()
+                .filter(|item| item.complete())
+                .map(|item| item.id().clone())
+                .collect();
+            self.renderer.mark_committed(&suppressed);
+            self.emitted = active.clone();
+        }
+
+        let plan = self.renderer.plan(
+            &self.state.blocks(),
+            &transcript::subagents(&self.state),
+            holds_commits(&self.state, self.emitted.as_deref()),
+            now,
+            width,
+        );
+        if !plan.commit.is_empty() {
+            let rows = transcript::commit_lines(&plan);
+            self.terminal.insert(&rows)?;
+            self.renderer.mark_committed(&plan.commit_ids());
+        }
+
+        self.dialog_rows = dialog_body(layout::inline_height(size.height));
+        let screen = self.screen(
+            transcript::tail_lines(&plan),
+            width,
+            layout::inline_height(size.height),
+        );
+        let theme = self.theme;
+        self.terminal
+            .terminal_mut()
+            .draw(|frame| render_screen(frame, &screen, theme))?;
+        terminal::record_viewport(self.terminal.viewport_top());
+        Ok(())
+    }
+
+    /// The screen for a view `height` rows tall: a request in the composer
+    /// may use all of it but the box's frame, the status and two transcript
+    /// rows.
+    fn screen(&self, tail: Vec<Line<'static>>, width: u16, height: u16) -> Screen {
+        let now = self.state.connection.now();
+        let pending_requests = pending(&self.state);
+        let live = self
+            .state
+            .workflow
+            .live()
+            .map(|line| crate::workflow::line::line(line, now, self.theme))
+            .or_else(|| {
+                agents::working(
+                    &self.state,
+                    now,
+                    &self.keymap.interrupt.label(),
+                    width,
+                    self.theme,
+                )
+            });
+        let rows = dialog_rows(height);
+        let overlay = self.overlay(width, rows.saturating_sub(DIALOG_FOOTER_ROWS));
+        let scope = self.state.request_scope();
+        let requested = self.state.requests.permission_in(&scope).is_some()
+            || self.state.requests.form_in(&scope).is_some();
+        let popup = self
+            .view
+            .popup
+            .as_ref()
+            .filter(|_| !requested)
+            .map(|popup| composer::popup_lines(popup, width, self.theme))
+            .unwrap_or_default();
+        // Every dialog opens in the composer box, titled on its top edge.
+        let (prompt, rule) = match &overlay {
+            Some(view) => (
+                dialog_contents(view, self.dialog_filter(), rows, self.theme),
+                layout::titled_rule(&view.title, width, self.theme),
+            ),
+            None => (
+                composer_contents(&self.state, width, rows, self.theme),
+                layout::rule_line(width, self.theme),
+            ),
+        };
+        Screen {
+            breadcrumb: self.breadcrumb(width),
+            tail,
+            request: Vec::new(),
+            popup,
+            live,
+            agents: agents::panel_lines(
+                &agents::panel(&self.state),
+                self.view.agent_focus,
+                now,
+                width,
+                self.theme,
+            ),
+            rule: Some(rule),
+            prompt,
+            status: self.status_line(pending_requests, width),
+        }
+    }
+
+    /// The filter typed into the top list dialog; `None` for a dialog that
+    /// takes no filter, such as a tool run or a `/btw` answer.
+    fn dialog_filter(&self) -> Option<&str> {
+        if self.view.run_detail.is_some()
+            || self.state.workflow.view().is_some()
+            || self.state.workflow.dialog().is_some()
+        {
+            return None;
+        }
+        let surface = self.state.overlays.top_surface()?;
+        (surface.kind() != Overlay::Answer).then(|| surface.filter())
+    }
+
+    fn overlay(&self, width: u16, rows: usize) -> Option<OverlayView> {
+        if let Some(id) = &self.view.run_detail {
+            return transcript::run_detail(
+                &self.state,
+                id,
+                width.saturating_sub(layout::COMPOSER_INSET),
+                self.theme,
+            )
+            .map(|lines| OverlayView {
+                title: transcript::run_position(&self.state, id).map_or_else(
+                    || "tool run".to_string(),
+                    |(index, total)| format!("tool run {index} of {total}"),
+                ),
+                lines,
+                footer: Some(Line::from(Span::styled(
+                    format!(
+                        "{up} ctrl+o older {separator} {down} newer {separator} esc close",
+                        up = self.theme.up(),
+                        down = self.theme.down(),
+                        separator = self.theme.separator(),
+                    ),
+                    self.theme.style(TextRole::Faint),
+                ))),
+            });
+        }
+        overlays::view_in(
+            &self.state,
+            self.state.connection.now(),
+            width.saturating_sub(layout::COMPOSER_INSET),
+            rows,
+            self.theme,
+        )
+    }
+
+    fn breadcrumb(&self, width: u16) -> Option<Line<'static>> {
+        if self.view.trail.is_empty() {
+            return None;
+        }
+        let active = self.state.active_session()?;
+        let mut parts: Vec<String> = self
+            .view
+            .trail
+            .parents()
+            .iter()
+            .map(|session_id| self.session_label(session_id))
+            .collect();
+        parts.push(self.session_label(active));
+        let text = parts.join(&format!(" {} ", self.theme.arrow()));
+        Some(transcript::omitted_line(&text, width, self.theme))
+    }
+
+    fn session_label(&self, session_id: &str) -> String {
+        self.state
+            .sessions
+            .get(session_id)
+            .and_then(|summary| summary.title.clone())
+            .unwrap_or_else(|| session_id.to_string())
+    }
+
+    fn status_line(&self, pending_requests: u32, width: u16) -> Line<'static> {
+        let active = self.state.active_session();
+        let footer = self.state.footer();
+        let connection = Some(self.state.connection.status());
+        let input = StatusInput {
+            model: footer.model.as_deref(),
+            context: active.map(|_| footer.context),
+            cost: footer.cost,
+            directory: footer.directory.as_deref(),
+            branch: footer.branch.as_deref(),
+            waiting: pending_requests,
+            connection,
+            notice: self.state.notice.as_ref(),
+            attention: self.attention,
+            focused: self.focused,
+        };
+        layout::status_line(&input, width, self.theme)
+    }
+
+    fn ring_bell(&self) {
+        let mut stdout = io::stdout();
+        let _ = stdout.write_all(b"\x07");
+        let _ = stdout.flush();
+    }
+
+    fn write_title(&self, needs_input: bool) {
+        if !self.terminal_title {
+            return;
+        }
+        let title = if needs_input {
+            "\x1b]0;plasma · input needed\x07"
+        } else {
+            "\x1b]0;plasma\x07"
+        };
+        let mut stdout = io::stdout();
+        let _ = stdout.write_all(title.as_bytes());
+        let _ = stdout.flush();
+    }
+}
+
+/// The rows a dialog in the composer box may take in a view `height` rows
+/// tall: all of it but the box's frame, the status and two transcript rows.
+pub fn dialog_rows(height: u16) -> usize {
+    usize::from(height.saturating_sub(5)).max(4)
+}
+
+/// The blank row and the key hint under a dialog's body.
+const DIALOG_FOOTER_ROWS: usize = 2;
+
+/// The body rows before the first draw has measured the terminal.
+const OVERLAY_BODY_ROWS: usize = 12;
+
+fn dialog_body(height: u16) -> usize {
+    dialog_rows(height).saturating_sub(DIALOG_FOOTER_ROWS)
+}
+
+/// How long the loop sleeps before the next tick.
+pub fn tick_period(redraws: bool) -> Duration {
+    if redraws { TICK } else { IDLE_TICK }
+}
+
+/// Whether a timer tick must repaint: only a moving clock (a running turn, a
+/// live workflow, an open progress view or a pending request) is worth a frame.
+/// An idle, connected client renders nothing between inputs.
+pub fn tick_redraws(state: &AppState) -> bool {
+    let live = state.workflow.live().is_some();
+    let running = state
+        .active_session()
+        .is_some_and(|session_id| state.sessions.is_running(session_id));
+    let workflow_open = state.workflow.view().is_some() || state.workflow.dialog().is_some();
+    let waiting = state
+        .active_session()
+        .is_some_and(|session_id| state.requests.pending_for(session_id) > 0);
+    let agents = agents::panel(state).running() > 0;
+    state.connection.is_connected() && (live || running || workflow_open || waiting || agents)
+}
+
+/// The fullscreen transcript rows a view of `height` rows shows: the omission
+/// line of a truncated session, then every retained item joined by a blank
+/// row, scrolled by `state.scroll`. Measuring here also pins a scrolled view
+/// while new rows arrive below it.
+pub fn fullscreen_tail(
+    renderer: &mut Renderer,
+    state: &mut AppState,
+    now: f64,
+    width: u16,
+    height: usize,
+    theme: Theme,
+) -> Vec<Line<'static>> {
+    let head = transcript_head(state, width, theme);
+    let blocks = state.blocks();
+    let subagents = transcript::subagents(state);
+    let items = transcript::sequence(&blocks, &subagents);
+    let total = head.len() + renderer.measure(&items, now, width);
+    state.scroll.measure(total, height);
+    let end = total - state.scroll.offset();
+    let start = end.saturating_sub(height);
+    let mut tail: Vec<Line<'static>> = head
+        .get(start.min(head.len())..end.min(head.len()))
+        .map(<[Line<'static>]>::to_vec)
+        .unwrap_or_default();
+    tail.extend(renderer.rows(
+        &items,
+        start.saturating_sub(head.len())..end.saturating_sub(head.len()),
+    ));
+    tail
+}
+
+/// The omission line above a truncated fullscreen transcript.
+fn transcript_head(state: &AppState, width: u16, theme: Theme) -> Vec<Line<'static>> {
+    let truncated = state
+        .active_session()
+        .is_some_and(|session_id| state.transcript.truncated(session_id));
+    if !truncated {
+        return Vec::new();
+    }
+    vec![
+        transcript::omitted_line(plasma_tui_core::OMITTED_LINE, width, theme),
+        Line::default(),
+    ]
+}
+
+/// Rows one page key scrolls: the view less two rows of overlap.
+fn page(rows: usize) -> isize {
+    isize::try_from(rows.saturating_sub(2).max(1)).unwrap_or(isize::MAX)
+}
+
+/// Whether this draw may commit nothing to scrollback.
+///
+/// Only a request the view shows and can answer, one owned by the active
+/// session, holds the transcript. Until the active session's page is written
+/// (`emitted`), nothing of it commits either: the page write would otherwise
+/// repeat a block committed before the first load.
+pub fn holds_commits(state: &AppState, emitted: Option<&str>) -> bool {
+    let Some(active) = state.active_session() else {
+        return false;
+    };
+    emitted != Some(active) || state.requests.pending_for(active) > 0
+}
+
+fn pending(state: &AppState) -> u32 {
+    u32::try_from(state.requests.permissions().len() + state.requests.forms().len())
+        .unwrap_or(u32::MAX)
+}
+
+/// The single worker for ordered effects.
+fn spawn_ordered(
+    client: Arc<Client>,
+    tx: UnboundedSender<Msg>,
+) -> UnboundedSender<(Effect, Option<LocationQuery>)> {
+    let (ordered_tx, mut ordered) =
+        tokio::sync::mpsc::unbounded_channel::<(Effect, Option<LocationQuery>)>();
+    tokio::spawn(async move {
+        while let Some((effect, location)) = ordered.recv().await {
+            let msg = wiring::execute(&client, location.as_ref(), effect).await;
+            let _ = tx.send(msg);
+        }
+    });
+    ordered_tx
+}
+
+fn spawn_input(tx: UnboundedSender<Input>) {
+    std::thread::spawn(move || {
+        loop {
+            let mut idle = false;
+            let ready = {
+                // The poll and read must both hold the lock: a cursor-position
+                // reply the renderer is waiting for must never be consumed here.
+                let _guard = terminal::lock_io();
+                match event::poll(Duration::ZERO) {
+                    Ok(true) => Some(event::read()),
+                    Ok(false) => {
+                        idle = true;
+                        None
+                    }
+                    Err(_) => break,
+                }
+            };
+            if idle {
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            }
+            match ready {
+                Some(Ok(event::Event::Key(key))) => {
+                    if tx.send(Input::Key(key)).is_err() {
+                        break;
+                    }
+                }
+                Some(Ok(event::Event::Paste(text))) => {
+                    if tx.send(Input::Paste(text)).is_err() {
+                        break;
+                    }
+                }
+                Some(Ok(event::Event::Resize(_, _))) => {
+                    if tx.send(Input::Resize).is_err() {
+                        break;
+                    }
+                }
+                Some(Ok(event::Event::FocusGained)) => {
+                    if tx.send(Input::Focus(true)).is_err() {
+                        break;
+                    }
+                }
+                Some(Ok(event::Event::FocusLost)) => {
+                    if tx.send(Input::Focus(false)).is_err() {
+                        break;
+                    }
+                }
+                Some(Ok(event::Event::Mouse(mouse))) => {
+                    let input = match mouse.kind {
+                        MouseEventKind::ScrollUp => Input::Wheel(-WHEEL_ROWS),
+                        MouseEventKind::ScrollDown => Input::Wheel(WHEEL_ROWS),
+                        MouseEventKind::Down(MouseButton::Left) => {
+                            Input::Mouse(Press::Down, mouse.column, mouse.row)
+                        }
+                        MouseEventKind::Drag(MouseButton::Left) => {
+                            Input::Mouse(Press::Drag, mouse.column, mouse.row)
+                        }
+                        MouseEventKind::Up(MouseButton::Left) => {
+                            Input::Mouse(Press::Up, mouse.column, mouse.row)
+                        }
+                        _ => continue,
+                    };
+                    if tx.send(input).is_err() {
+                        break;
+                    }
+                }
+                Some(Err(_)) | None => break,
+            }
+        }
+    });
+}
+
+fn spawn_events(mut events: plasma_protocol::sse::EventClient, tx: UnboundedSender<Msg>) {
+    tokio::spawn(async move {
+        let mut attempt = 0u32;
+        loop {
+            match events.subscribe().await {
+                Ok(()) => {
+                    attempt = 0;
+                    if tx
+                        .send(Msg::Connection {
+                            status: ConnectionStatus::Connected,
+                            attempt,
+                            error: None,
+                        })
+                        .is_err()
+                    {
+                        return;
+                    }
+                    loop {
+                        match events.next().await {
+                            Ok(event) => {
+                                if tx.send(Msg::Event(Box::new(event))).is_err() {
+                                    return;
+                                }
+                            }
+                            Err(error) => {
+                                let _ = tx.send(Msg::Connection {
+                                    status: ConnectionStatus::Reconnecting,
+                                    attempt: attempt.saturating_add(1),
+                                    error: Some(error.to_string()),
+                                });
+                                break;
+                            }
+                        }
+                    }
+                }
+                Err(error) => {
+                    let _ = tx.send(Msg::Connection {
+                        status: ConnectionStatus::Reconnecting,
+                        attempt: attempt.saturating_add(1),
+                        error: Some(error.to_string()),
+                    });
+                }
+            }
+            attempt = attempt.saturating_add(1);
+            let delay = Duration::from_millis(250u64.saturating_mul(1u64 << attempt.min(5)));
+            tokio::time::sleep(delay).await;
+        }
+    });
+}
+
+fn now_ms() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as f64)
+        .unwrap_or(0.0)
+}
+
+/// Detect tiers from the real environment.
+fn environment(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
+/// The theme with the colour tier `/theme` stored; `auto` keeps detection.
+fn themed(theme: Theme, settings: &plasma_tui_core::Settings) -> Theme {
+    let detected = Theme::detect(|name| std::env::var(name).ok());
+    let color = match settings.theme_name() {
+        "auto" => detected.color_tier(),
+        name => crate::theme::ColorTier::parse(name).unwrap_or(detected.color_tier()),
+    };
+    Theme::new(color, theme.glyph_tier(), theme.emoji_enabled())
+}

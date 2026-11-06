@@ -1,0 +1,19 @@
+{
+  "data": [
+    {
+      "name": "review",
+      "description": "Review the working tree",
+      "phases": [
+        { "title": "Plan", "detail": "Split the change into areas" },
+        { "title": "Review" },
+        { "title": "Verify" }
+      ],
+      "source": "project",
+      "path": ".plasma/workflows/review.ts"
+    },
+    {
+      "name": "ultra",
+      "source": "builtin"
+    }
+  ]
+}

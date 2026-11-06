@@ -1,0 +1,1733 @@
+//! Transcript messages, the retained window and stable render blocks.
+//!
+//! A message is kept in the order the server and the live stream produced it.
+//! Blocks are derived on demand: a text part is one block, a reasoning part is
+//! one block of its own, and adjacent tool parts collapse into one tool run.
+//! Every block ID is `(messageID, partIndex)`, so a redraw at the same width
+//! addresses the same block and nothing shifts when earlier messages trim.
+
+use plasma_protocol::{
+    AssistantMessage, CompactionMessage, CompactionReason, CompactionState, FinishReason, ModelRef,
+    RetryInfo, SessionMessage, SessionOutcome, StructuredError, TokenUsage, ToolContent, ToolState,
+};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt;
+use std::sync::Arc;
+
+/// Messages retained per session before trimming, when nothing holds them.
+pub const MESSAGE_WINDOW: usize = 200;
+/// Messages requested per older-page read.
+pub const PAGE_SIZE: usize = 20;
+/// Messages emitted to scrollback on startup or a session switch.
+pub const RECENT_MESSAGES: usize = 50;
+/// The explicit line a reader sees when older messages were omitted.
+pub const OMITTED_LINE: &str = "earlier messages omitted";
+
+/// One ordered part of an assistant message.
+#[derive(Debug, Clone)]
+pub enum AssistantPart {
+    Text(TextPart),
+    Reasoning(ReasoningPart),
+    Tool(ToolPart),
+}
+
+/// A streamed assistant text fragment.
+#[derive(Debug, Clone)]
+pub struct TextPart {
+    pub ordinal: u64,
+    pub text: String,
+}
+
+/// A streamed reasoning fragment. Reasoning is a block of its own.
+#[derive(Debug, Clone)]
+pub struct ReasoningPart {
+    pub ordinal: u64,
+    pub text: String,
+    pub created: f64,
+    pub completed: Option<f64>,
+}
+
+/// A tool call's lifecycle state in the transcript.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolStatus {
+    Streaming,
+    Running,
+    Completed,
+    Error,
+}
+
+/// A tool's input, either still arriving as JSON text or parsed.
+#[derive(Debug, Clone)]
+pub enum ToolInput {
+    Streaming(String),
+    Ready(serde_json::Value),
+}
+
+/// One assistant tool call.
+#[derive(Debug, Clone)]
+pub struct ToolPart {
+    pub id: String,
+    pub name: String,
+    pub input: ToolInput,
+    pub status: ToolStatus,
+    pub executed: bool,
+    pub metadata: Option<serde_json::Value>,
+    pub content: Vec<ToolContent>,
+    pub error: Option<StructuredError>,
+    pub created: f64,
+    pub started: Option<f64>,
+    pub completed: Option<f64>,
+}
+
+/// One assistant turn or step, split into ordered parts.
+#[derive(Debug, Clone)]
+pub struct Assistant {
+    pub agent: Option<String>,
+    pub model: Option<ModelRef>,
+    pub created: f64,
+    pub streamed: Option<f64>,
+    pub completed: Option<f64>,
+    pub content: Vec<AssistantPart>,
+    pub finish: Option<FinishReason>,
+    pub cost: Option<f64>,
+    pub tokens: Option<TokenUsage>,
+    pub error: Option<StructuredError>,
+    pub retry: Option<RetryInfo>,
+}
+
+impl Assistant {
+    fn new(created: f64) -> Self {
+        Self {
+            agent: None,
+            model: None,
+            created,
+            streamed: None,
+            completed: None,
+            content: Vec::new(),
+            finish: None,
+            cost: None,
+            tokens: None,
+            error: None,
+            retry: None,
+        }
+    }
+
+    fn close(&mut self, created: f64) {
+        if self.completed.is_none() {
+            self.completed = Some(created);
+        }
+    }
+
+    pub(crate) fn ensure_text(&mut self, ordinal: u64) -> Option<&mut TextPart> {
+        let index = self
+            .content
+            .iter()
+            .position(|part| matches!(part, AssistantPart::Text(text) if text.ordinal == ordinal));
+        let index = match index {
+            Some(index) => index,
+            None => {
+                self.content.push(AssistantPart::Text(TextPart {
+                    ordinal,
+                    text: String::new(),
+                }));
+                self.content.len().saturating_sub(1)
+            }
+        };
+        match self.content.get_mut(index) {
+            Some(AssistantPart::Text(text)) => Some(text),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn text_mut(&mut self, ordinal: Option<u64>) -> Option<&mut TextPart> {
+        match ordinal {
+            Some(ordinal) => self.content.iter_mut().find_map(|part| match part {
+                AssistantPart::Text(text) if text.ordinal == ordinal => Some(text),
+                _ => None,
+            }),
+            None => self.content.iter_mut().rev().find_map(|part| match part {
+                AssistantPart::Text(text) => Some(text),
+                _ => None,
+            }),
+        }
+    }
+
+    pub(crate) fn ensure_reasoning(
+        &mut self,
+        ordinal: u64,
+        created: f64,
+    ) -> Option<&mut ReasoningPart> {
+        let index = self.content.iter().position(
+            |part| matches!(part, AssistantPart::Reasoning(reasoning) if reasoning.ordinal == ordinal),
+        );
+        let index = match index {
+            Some(index) => index,
+            None => {
+                self.content.push(AssistantPart::Reasoning(ReasoningPart {
+                    ordinal,
+                    text: String::new(),
+                    created,
+                    completed: None,
+                }));
+                self.content.len().saturating_sub(1)
+            }
+        };
+        match self.content.get_mut(index) {
+            Some(AssistantPart::Reasoning(reasoning)) => Some(reasoning),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn reasoning_mut(&mut self, ordinal: Option<u64>) -> Option<&mut ReasoningPart> {
+        match ordinal {
+            Some(ordinal) => self.content.iter_mut().find_map(|part| match part {
+                AssistantPart::Reasoning(reasoning) if reasoning.ordinal == ordinal => {
+                    Some(reasoning)
+                }
+                _ => None,
+            }),
+            None => self.content.iter_mut().rev().find_map(|part| match part {
+                AssistantPart::Reasoning(reasoning) => Some(reasoning),
+                _ => None,
+            }),
+        }
+    }
+
+    pub(crate) fn ensure_tool(
+        &mut self,
+        id: &str,
+        name: &str,
+        created: f64,
+    ) -> Option<&mut ToolPart> {
+        let existing = self
+            .content
+            .iter()
+            .position(|part| matches!(part, AssistantPart::Tool(tool) if tool.id == id));
+        let index = match existing {
+            Some(index) => index,
+            None => {
+                self.content.push(AssistantPart::Tool(ToolPart {
+                    id: id.to_string(),
+                    name: name.to_string(),
+                    input: ToolInput::Streaming(String::new()),
+                    status: ToolStatus::Streaming,
+                    executed: false,
+                    metadata: None,
+                    content: Vec::new(),
+                    error: None,
+                    created,
+                    started: None,
+                    completed: None,
+                }));
+                self.content.len().saturating_sub(1)
+            }
+        };
+        match self.content.get_mut(index) {
+            Some(AssistantPart::Tool(tool)) => Some(tool),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn tool_mut(&mut self, id: &str) -> Option<&mut ToolPart> {
+        self.content.iter_mut().find_map(|part| match part {
+            AssistantPart::Tool(tool) if tool.id == id => Some(tool),
+            _ => None,
+        })
+    }
+}
+
+/// The kind of one transcript message.
+#[derive(Debug, Clone)]
+pub enum MessageKind {
+    User {
+        text: String,
+    },
+    Assistant(Box<Assistant>),
+    System {
+        text: String,
+        description: Option<String>,
+    },
+    Synthetic {
+        text: String,
+        description: Option<String>,
+        /// `metadata.source` of the message, such as `subagent` for the
+        /// completion notice core sends a parent when a background child ends.
+        source: Option<String>,
+    },
+    Notice {
+        text: String,
+    },
+    Rejected {
+        text: String,
+        reason: String,
+        retry_id: String,
+    },
+    Idle {
+        outcome: SessionOutcome,
+    },
+    Compaction {
+        status: CompactionState,
+        reason: CompactionReason,
+        summary: Option<String>,
+    },
+    Other {
+        kind: String,
+    },
+}
+
+/// One retained message.
+#[derive(Debug, Clone)]
+pub struct TranscriptMessage {
+    pub id: String,
+    pub created: f64,
+    pub kind: MessageKind,
+    /// A client-only row: an optimistic prompt, a connection notice or a
+    /// rejection line. Refetches keep these rows.
+    pub local: bool,
+    /// Bumped by the transcript on every change, so a renderer can keep the
+    /// wrapped rows of an unchanged message.
+    pub revision: u64,
+}
+
+impl TranscriptMessage {
+    /// Convert one projected wire message into the client's transcript form.
+    pub fn from_wire(message: &SessionMessage) -> Self {
+        match message {
+            SessionMessage::User(user) => Self {
+                id: user.id.clone(),
+                created: user.time.created,
+                kind: MessageKind::User {
+                    text: user.text.clone(),
+                },
+                local: false,
+                revision: 0,
+            },
+            SessionMessage::Assistant(assistant) => Self::from_assistant(assistant),
+            SessionMessage::System(system) => Self {
+                id: system.id.clone(),
+                created: system.time.created,
+                kind: MessageKind::System {
+                    text: system.text.clone(),
+                    description: system.description.clone(),
+                },
+                local: false,
+                revision: 0,
+            },
+            SessionMessage::Synthetic(synthetic) => Self {
+                id: synthetic.id.clone(),
+                created: synthetic.time.created,
+                kind: MessageKind::Synthetic {
+                    text: synthetic.text.clone(),
+                    description: synthetic.description.clone(),
+                    source: synthetic
+                        .metadata
+                        .as_ref()
+                        .and_then(|metadata| metadata.get("source"))
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_string),
+                },
+                local: false,
+                revision: 0,
+            },
+            SessionMessage::Skill(skill) => Self {
+                id: skill.id.clone(),
+                created: skill.time.created,
+                kind: MessageKind::Notice {
+                    text: format!("skill {}: {}", skill.name, skill.text),
+                },
+                local: false,
+                revision: 0,
+            },
+            SessionMessage::Shell(shell) => Self {
+                id: shell.id.clone(),
+                created: shell.time.created,
+                kind: MessageKind::Notice {
+                    text: format!("$ {}", shell.command),
+                },
+                local: false,
+                revision: 0,
+            },
+            SessionMessage::AgentSwitched(message) => Self {
+                id: message.id.clone(),
+                created: message.time.created,
+                kind: MessageKind::Other {
+                    kind: "agent-switched".to_string(),
+                },
+                local: false,
+                revision: 0,
+            },
+            SessionMessage::ModelSwitched(message) => Self {
+                id: message.id.clone(),
+                created: message.time.created,
+                kind: MessageKind::Other {
+                    kind: "model-switched".to_string(),
+                },
+                local: false,
+                revision: 0,
+            },
+            SessionMessage::LocationSwitched(message) => Self {
+                id: message.id.clone(),
+                created: message.time.created,
+                kind: MessageKind::Other {
+                    kind: "location-switched".to_string(),
+                },
+                local: false,
+                revision: 0,
+            },
+            SessionMessage::Compaction(message) => Self::from_compaction(message),
+            SessionMessage::Idle(idle) => Self {
+                id: idle.id.clone(),
+                created: idle.time.created,
+                kind: MessageKind::Idle {
+                    outcome: idle.outcome,
+                },
+                local: false,
+                revision: 0,
+            },
+        }
+    }
+
+    fn from_assistant(message: &AssistantMessage) -> Self {
+        let mut text_ordinal = 0u64;
+        let mut reasoning_ordinal = 0u64;
+        let mut content = Vec::with_capacity(message.content.len());
+        for part in &message.content {
+            match part {
+                plasma_protocol::AssistantPart::Text { text } => {
+                    content.push(AssistantPart::Text(TextPart {
+                        ordinal: text_ordinal,
+                        text: text.clone(),
+                    }));
+                    text_ordinal = text_ordinal.saturating_add(1);
+                }
+                plasma_protocol::AssistantPart::Reasoning { text, time } => {
+                    content.push(AssistantPart::Reasoning(ReasoningPart {
+                        ordinal: reasoning_ordinal,
+                        text: text.clone(),
+                        created: time
+                            .as_ref()
+                            .map_or(message.time.created, |time| time.created),
+                        completed: time.as_ref().and_then(|time| time.completed),
+                    }));
+                    reasoning_ordinal = reasoning_ordinal.saturating_add(1);
+                }
+                plasma_protocol::AssistantPart::Tool {
+                    id,
+                    name,
+                    executed,
+                    state,
+                    time,
+                } => content.push(AssistantPart::Tool(tool_from_wire(
+                    id, name, *executed, state, time,
+                ))),
+            }
+        }
+        Self {
+            id: message.id.clone(),
+            created: message.time.created,
+            kind: MessageKind::Assistant(Box::new(Assistant {
+                agent: Some(message.agent.clone()),
+                model: Some(message.model.clone()),
+                created: message.time.created,
+                streamed: message.time.streamed,
+                completed: message.time.completed,
+                content,
+                finish: message.finish,
+                cost: message.cost,
+                tokens: message.tokens.clone(),
+                error: message.error.clone(),
+                retry: message.retry.clone(),
+            })),
+            local: false,
+            revision: 0,
+        }
+    }
+
+    fn from_compaction(message: &CompactionMessage) -> Self {
+        Self {
+            id: message.id.clone(),
+            created: message.time.created,
+            kind: MessageKind::Compaction {
+                status: message.status,
+                reason: message.reason,
+                summary: message.summary.clone(),
+            },
+            local: false,
+            revision: 0,
+        }
+    }
+}
+
+fn tool_from_wire(
+    id: &str,
+    name: &str,
+    executed: Option<bool>,
+    state: &ToolState,
+    time: &plasma_protocol::MessageTime,
+) -> ToolPart {
+    let (input, status, metadata, content, error, completed) = match state {
+        ToolState::Streaming { input } => (
+            ToolInput::Streaming(input.clone()),
+            ToolStatus::Streaming,
+            None,
+            Vec::new(),
+            None,
+            None,
+        ),
+        ToolState::Running { input, metadata } => (
+            ToolInput::Ready(input.clone()),
+            ToolStatus::Running,
+            metadata.clone(),
+            Vec::new(),
+            None,
+            None,
+        ),
+        ToolState::Completed {
+            input,
+            content,
+            metadata,
+        } => (
+            ToolInput::Ready(input.clone()),
+            ToolStatus::Completed,
+            metadata.clone(),
+            content.clone(),
+            None,
+            time.completed,
+        ),
+        ToolState::Error {
+            input,
+            error,
+            content,
+            metadata,
+        } => (
+            ToolInput::Ready(input.clone()),
+            ToolStatus::Error,
+            metadata.clone(),
+            content.clone(),
+            Some(error.clone()),
+            time.completed,
+        ),
+    };
+    ToolPart {
+        id: id.to_string(),
+        name: name.to_string(),
+        input,
+        status,
+        executed: executed.unwrap_or(false),
+        metadata,
+        content,
+        error,
+        created: time.created,
+        started: None,
+        completed,
+    }
+}
+
+/// A stable block identity: the assistant or user message plus the index of
+/// the part inside it. A tool run uses the index of its first call.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct BlockId {
+    pub message_id: String,
+    pub part_index: usize,
+}
+
+impl BlockId {
+    pub fn new(message_id: impl Into<String>, part_index: usize) -> Self {
+        Self {
+            message_id: message_id.into(),
+            part_index,
+        }
+    }
+}
+
+impl fmt::Display for BlockId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}:{}", self.message_id, self.part_index)
+    }
+}
+
+/// One tool call inside a collapsed run.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub part_index: usize,
+    pub status: ToolStatus,
+    pub executed: bool,
+    pub started: Option<f64>,
+    pub completed: Option<f64>,
+    /// The key argument the call row shows, such as a path or a command.
+    pub detail: Option<String>,
+    /// The files a write, edit or patch changed.
+    pub files: Vec<FileChange>,
+    /// The call's text output, collapsed to its first lines by the renderer.
+    pub output: Option<String>,
+    /// The failure message of a call that errored.
+    pub error: Option<String>,
+}
+
+/// Adjacent tool calls, rendered as one line.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolRunBlock {
+    pub calls: Vec<ToolCall>,
+    pub live: bool,
+    pub complete: bool,
+    pub started: Option<f64>,
+    pub completed: Option<f64>,
+}
+
+impl ToolRunBlock {
+    pub fn count(&self) -> usize {
+        self.calls.len()
+    }
+
+    /// Unique call names in first-seen order.
+    pub fn kinds(&self) -> Vec<&str> {
+        let mut kinds: Vec<&str> = Vec::new();
+        for call in &self.calls {
+            if kinds.contains(&call.name.as_str()) {
+                continue;
+            }
+            kinds.push(&call.name);
+        }
+        kinds
+    }
+
+    pub fn duration(&self) -> Option<f64> {
+        match (self.started, self.completed) {
+            (Some(started), Some(completed)) => Some(completed - started),
+            _ => None,
+        }
+    }
+}
+
+/// The render kind of one block.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BlockKind {
+    User {
+        text: String,
+    },
+    Text {
+        text: String,
+        streaming: bool,
+    },
+    Reasoning {
+        text: String,
+        streaming: bool,
+    },
+    ToolRun(ToolRunBlock),
+    Notice {
+        text: String,
+    },
+    /// A turn that ended in a provider or runtime error: the message the user has to read to
+    /// know why no answer arrived. Rendered in the failed tone, never as a quiet notice.
+    Failed {
+        text: String,
+    },
+    /// A system or synthetic message the model also reads: markdown.
+    System {
+        text: String,
+    },
+    Rejected {
+        text: String,
+        reason: String,
+        retry_id: String,
+    },
+    Compaction {
+        status: CompactionState,
+        summary: Option<String>,
+    },
+    Other {
+        kind: String,
+    },
+}
+
+/// One stable unit of transcript output.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Block {
+    pub id: BlockId,
+    pub kind: BlockKind,
+    pub complete: bool,
+    /// The revision of the message the block came from.
+    pub version: u64,
+}
+
+/// The recent history a startup or session switch writes to scrollback.
+#[derive(Debug, Clone)]
+pub struct Emission {
+    pub session_id: String,
+    pub blocks: Vec<Block>,
+    /// Messages before the emitted range, or `1` when only a trimmed server
+    /// range is known.
+    pub omitted: usize,
+}
+
+impl Emission {
+    /// The line to draw before the emitted blocks, if older history exists.
+    pub fn omitted_line(&self) -> Option<&'static str> {
+        (self.omitted > 0).then_some(OMITTED_LINE)
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+struct SessionTranscript {
+    messages: Vec<TranscriptMessage>,
+    holds: u32,
+    trimmed: bool,
+    /// Whether a full message page has arrived for this session.
+    loaded: bool,
+    /// The server cursor for the next older page, when one is known.
+    cursor: Option<String>,
+    /// Prompts this client admitted that no message page has shown yet. A page
+    /// read before the delivery must not drop them.
+    admitted: BTreeSet<String>,
+}
+
+/// Every retained session transcript.
+#[derive(Debug, Clone)]
+pub struct Transcript {
+    sessions: BTreeMap<String, SessionTranscript>,
+    window: usize,
+    page_size: usize,
+    next_local: u64,
+    next_revision: u64,
+    blocks: BlockCache,
+}
+
+/// The blocks each message projected to, by session, then by whether
+/// reasoning shows, then by message ID, with the revision they were built
+/// at. Every frame reads the blocks; only changed messages are projected
+/// again, so tool output is not joined and parsed per frame.
+#[derive(Default)]
+struct BlockCache(std::sync::Mutex<BlockMap>);
+
+type BlockMap = HashMap<String, [HashMap<String, (u64, Vec<Arc<Block>>)>; 2]>;
+
+impl Clone for BlockCache {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl fmt::Debug for BlockCache {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("BlockCache")
+    }
+}
+
+impl Default for Transcript {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Transcript {
+    pub fn new() -> Self {
+        Self {
+            sessions: BTreeMap::new(),
+            window: MESSAGE_WINDOW,
+            page_size: PAGE_SIZE,
+            next_local: 0,
+            next_revision: 0,
+            blocks: BlockCache::default(),
+        }
+    }
+
+    /// Start keeping this session's transcript.
+    pub fn ensure(&mut self, session_id: &str) {
+        self.sessions.entry(session_id.to_string()).or_default();
+    }
+
+    /// Whether live events for this session have a transcript to target.
+    pub fn has_session(&self, session_id: &str) -> bool {
+        self.sessions.contains_key(session_id)
+    }
+
+    /// Whether a full message page has arrived for this session. The initial
+    /// scrollback emission waits for this so it never prints a partial list.
+    pub fn is_loaded(&self, session_id: &str) -> bool {
+        self.sessions
+            .get(session_id)
+            .is_some_and(|session| session.loaded)
+    }
+
+    pub fn messages(&self, session_id: &str) -> &[TranscriptMessage] {
+        self.sessions
+            .get(session_id)
+            .map_or(&[], |session| session.messages.as_slice())
+    }
+
+    pub fn message(&self, session_id: &str, message_id: &str) -> Option<&TranscriptMessage> {
+        self.messages(session_id)
+            .iter()
+            .find(|message| message.id == message_id)
+    }
+
+    pub fn len(&self, session_id: &str) -> usize {
+        self.messages(session_id).len()
+    }
+
+    pub fn is_empty(&self, session_id: &str) -> bool {
+        self.len(session_id) == 0
+    }
+
+    /// Whether the retained range is known to omit older server messages.
+    pub fn truncated(&self, session_id: &str) -> bool {
+        self.sessions
+            .get(session_id)
+            .is_some_and(|session| session.trimmed)
+    }
+
+    pub fn holds(&self, session_id: &str) -> u32 {
+        self.sessions
+            .get(session_id)
+            .map_or(0, |session| session.holds)
+    }
+
+    /// Hold the retained range, for example while the operator reads an older
+    /// page. Trimming is suspended until every hold is released.
+    pub(crate) fn hold(&mut self, session_id: &str) {
+        let session = self.sessions.entry(session_id.to_string()).or_default();
+        session.holds = session.holds.saturating_add(1);
+    }
+
+    /// Release one hold and trim if the range grew while it was held.
+    pub(crate) fn release(&mut self, session_id: &str) {
+        if let Some(session) = self.sessions.get_mut(session_id) {
+            session.holds = session.holds.saturating_sub(1);
+        }
+        self.trim(session_id);
+    }
+
+    /// Insert a message, replacing one with the same ID.
+    pub fn upsert(&mut self, session_id: &str, mut message: TranscriptMessage) {
+        message.revision = self.bump();
+        {
+            let session = self.sessions.entry(session_id.to_string()).or_default();
+            match session
+                .messages
+                .iter()
+                .position(|existing| existing.id == message.id)
+            {
+                Some(index) => session.messages[index] = message,
+                None => session.messages.push(message),
+            }
+        }
+        self.trim(session_id);
+    }
+
+    /// Insert a prompt this client admitted. It is kept across page reloads
+    /// until a page contains it.
+    pub fn admit(&mut self, session_id: &str, message: TranscriptMessage) {
+        self.sessions
+            .entry(session_id.to_string())
+            .or_default()
+            .admitted
+            .insert(message.id.clone());
+        self.upsert(session_id, message);
+    }
+
+    /// Stop keeping an admitted prompt that will never be delivered.
+    pub fn forget_admitted(&mut self, session_id: &str, message_id: &str) {
+        if let Some(session) = self.sessions.get_mut(session_id) {
+            session.admitted.remove(message_id);
+        }
+    }
+
+    /// Replace the projected server range, keeping client-only rows and
+    /// admitted prompts the page does not contain yet.
+    pub fn replace_messages(
+        &mut self,
+        session_id: &str,
+        mut messages: Vec<TranscriptMessage>,
+        cursor: Option<&str>,
+    ) {
+        for message in &mut messages {
+            message.revision = self.bump();
+        }
+        {
+            let session = self.sessions.entry(session_id.to_string()).or_default();
+            let admitted = &mut session.admitted;
+            admitted.retain(|id| !messages.iter().any(|message| &message.id == id));
+            let local: Vec<TranscriptMessage> = session
+                .messages
+                .iter()
+                .filter(|message| message.local || admitted.contains(&message.id))
+                .cloned()
+                .collect();
+            session.messages = messages;
+            for message in local {
+                if session
+                    .messages
+                    .iter()
+                    .any(|existing| existing.id == message.id)
+                {
+                    continue;
+                }
+                session.messages.push(message);
+            }
+            session.cursor = cursor.map(ToString::to_string);
+            session.trimmed = session.cursor.is_some();
+            session.loaded = true;
+        }
+        self.trim(session_id);
+    }
+
+    /// Prepend one older page, keeping message order and client-only rows.
+    pub fn prepend_messages(
+        &mut self,
+        session_id: &str,
+        mut messages: Vec<TranscriptMessage>,
+        cursor: Option<&str>,
+    ) {
+        for message in &mut messages {
+            message.revision = self.bump();
+        }
+        {
+            let session = self.sessions.entry(session_id.to_string()).or_default();
+            let mut merged: Vec<TranscriptMessage> = messages
+                .into_iter()
+                .filter(|message| {
+                    !session
+                        .messages
+                        .iter()
+                        .any(|existing| existing.id == message.id)
+                })
+                .collect();
+            merged.append(&mut session.messages);
+            session.messages = merged;
+            session.cursor = cursor.map(ToString::to_string);
+            session.trimmed = session.trimmed || session.cursor.is_some();
+        }
+        self.trim(session_id);
+    }
+
+    /// The cursor for the next older page, if the server supplied one.
+    pub fn cursor(&self, session_id: &str) -> Option<&str> {
+        self.sessions
+            .get(session_id)
+            .and_then(|session| session.cursor.as_deref())
+    }
+
+    /// Drop one message and every server message after it, keeping client
+    /// notices. `/undo` uses it so a staged revert disappears from the view.
+    pub fn truncate_from(&mut self, session_id: &str, message_id: &str) {
+        let Some(session) = self.sessions.get_mut(session_id) else {
+            return;
+        };
+        let Some(index) = session
+            .messages
+            .iter()
+            .position(|message| message.id == message_id)
+        else {
+            return;
+        };
+        let tail = session.messages.split_off(index);
+        for message in &tail {
+            session.admitted.remove(&message.id);
+        }
+        session.messages.extend(
+            tail.into_iter()
+                .filter(|message| matches!(message.kind, MessageKind::Notice { .. })),
+        );
+    }
+
+    pub fn remove(&mut self, session_id: &str, message_id: &str) -> Option<TranscriptMessage> {
+        let session = self.sessions.get_mut(session_id)?;
+        let index = session
+            .messages
+            .iter()
+            .position(|message| message.id == message_id)?;
+        Some(session.messages.remove(index))
+    }
+
+    /// Append a client notice and return its stable local ID.
+    pub fn append_notice(&mut self, session_id: &str, created: f64, text: &str) -> String {
+        let id = self.local_id("notice");
+        self.upsert(
+            session_id,
+            TranscriptMessage {
+                id: id.clone(),
+                created,
+                kind: MessageKind::Notice {
+                    text: text.to_string(),
+                },
+                local: true,
+                revision: 0,
+            },
+        );
+        id
+    }
+
+    /// Append a rejection line and return its stable local ID.
+    pub fn append_rejection(
+        &mut self,
+        session_id: &str,
+        created: f64,
+        text: &str,
+        reason: &str,
+    ) -> String {
+        let id = self.local_id("rejected");
+        self.upsert(
+            session_id,
+            TranscriptMessage {
+                id: id.clone(),
+                created,
+                kind: MessageKind::Rejected {
+                    text: text.to_string(),
+                    reason: reason.to_string(),
+                    retry_id: id.clone(),
+                },
+                local: true,
+                revision: 0,
+            },
+        );
+        id
+    }
+
+    fn bump(&mut self) -> u64 {
+        self.next_revision = self.next_revision.saturating_add(1);
+        self.next_revision
+    }
+
+    fn local_id(&mut self, prefix: &str) -> String {
+        self.next_local = self.next_local.saturating_add(1);
+        format!("{prefix}-{}", self.next_local)
+    }
+
+    /// Apply an update to an assistant message, creating it on first sight.
+    pub fn with_assistant<F>(&mut self, session_id: &str, message_id: &str, created: f64, apply: F)
+    where
+        F: FnOnce(&mut Assistant),
+    {
+        let revision = self.bump();
+        {
+            let session = self.sessions.entry(session_id.to_string()).or_default();
+            match session
+                .messages
+                .iter()
+                .position(|message| message.id == message_id)
+            {
+                Some(index) => {
+                    let message = &mut session.messages[index];
+                    if !matches!(message.kind, MessageKind::Assistant(_)) {
+                        message.created = created;
+                        message.kind = MessageKind::Assistant(Box::new(Assistant::new(created)));
+                    }
+                    if let MessageKind::Assistant(assistant) = &mut message.kind {
+                        apply(assistant);
+                    }
+                    message.revision = revision;
+                }
+                None => {
+                    let mut assistant = Assistant::new(created);
+                    apply(&mut assistant);
+                    session.messages.push(TranscriptMessage {
+                        id: message_id.to_string(),
+                        created,
+                        kind: MessageKind::Assistant(Box::new(assistant)),
+                        local: false,
+                        revision,
+                    });
+                }
+            }
+        }
+        self.trim(session_id);
+    }
+
+    /// Apply an update only when the assistant message is already retained.
+    /// Late or stale streaming events that target a trimmed or unknown message
+    /// are dropped instead of creating a phantom turn.
+    pub fn edit_assistant<F>(&mut self, session_id: &str, message_id: &str, apply: F)
+    where
+        F: FnOnce(&mut Assistant),
+    {
+        let revision = self.bump();
+        let Some(session) = self.sessions.get_mut(session_id) else {
+            return;
+        };
+        let Some(message) = session
+            .messages
+            .iter_mut()
+            .find(|message| message.id == message_id)
+        else {
+            return;
+        };
+        if let MessageKind::Assistant(assistant) = &mut message.kind {
+            apply(assistant);
+            message.revision = revision;
+        }
+    }
+
+    /// Close the previous open assistant when a new step starts.
+    pub fn close_active_assistant(&mut self, session_id: &str, except_id: &str, created: f64) {
+        let revision = self.bump();
+        let Some(session) = self.sessions.get_mut(session_id) else {
+            return;
+        };
+        let target = session.messages.iter_mut().rev().find(|message| {
+            message.id != except_id
+                && matches!(&message.kind, MessageKind::Assistant(assistant) if assistant.completed.is_none())
+        });
+        let Some(message) = target else {
+            return;
+        };
+        if let MessageKind::Assistant(assistant) = &mut message.kind {
+            assistant.close(created);
+            message.revision = revision;
+        }
+    }
+
+    /// Drop a scheduled retry once the execution settles.
+    pub fn clear_active_retry(&mut self, session_id: &str) {
+        let revision = self.bump();
+        let Some(session) = self.sessions.get_mut(session_id) else {
+            return;
+        };
+        let target = session
+            .messages
+            .iter_mut()
+            .rev()
+            .find(|message| matches!(&message.kind, MessageKind::Assistant(_)));
+        let Some(message) = target else {
+            return;
+        };
+        if let MessageKind::Assistant(assistant) = &mut message.kind {
+            assistant.retry = None;
+            message.revision = revision;
+        }
+    }
+
+    /// A 20-message page counted from the newest retained message: index `0`
+    /// is the newest page, index `1` the page before it.
+    pub fn page(&self, session_id: &str, index: usize) -> Vec<&TranscriptMessage> {
+        let Some(session) = self.sessions.get(session_id) else {
+            return Vec::new();
+        };
+        let end = session
+            .messages
+            .len()
+            .saturating_sub(index.saturating_mul(self.page_size));
+        let start = end.saturating_sub(self.page_size);
+        session
+            .messages
+            .get(start..end)
+            .map_or_else(Vec::new, |page| page.iter().collect())
+    }
+
+    pub fn page_size(&self) -> usize {
+        self.page_size
+    }
+
+    pub fn window(&self) -> usize {
+        self.window
+    }
+
+    /// Render blocks for a retained range. Each block is shared with the
+    /// cache, so a frame copies one pointer per block instead of every text
+    /// and tool output of the session.
+    pub fn blocks(&self, session_id: &str, reasoning_visible: bool) -> Vec<Arc<Block>> {
+        let messages = self.messages(session_id);
+        let mut cache = match self.blocks.0.lock() {
+            Ok(cache) => cache,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let cached =
+            &mut cache.entry(session_id.to_string()).or_default()[usize::from(reasoning_visible)];
+        let mut blocks = Vec::with_capacity(messages.len());
+        for message in messages {
+            match cached.get(&message.id) {
+                Some((revision, projected)) if *revision == message.revision => {
+                    blocks.extend(projected.iter().cloned());
+                }
+                _ => {
+                    let projected: Vec<Arc<Block>> = message_blocks(message, reasoning_visible)
+                        .into_iter()
+                        .map(Arc::new)
+                        .collect();
+                    blocks.extend(projected.iter().cloned());
+                    cached.insert(message.id.clone(), (message.revision, projected));
+                }
+            }
+        }
+        if cached.len() > messages.len().saturating_mul(2) {
+            let live: BTreeSet<&str> = messages.iter().map(|message| message.id.as_str()).collect();
+            cached.retain(|id, _| live.contains(id.as_str()));
+        }
+        blocks
+    }
+
+    /// The startup/session-switch page: the newest 50 messages plus the whole
+    /// current turn, with an omission count when older history exists.
+    pub fn emit_recent(&self, session_id: &str, reasoning_visible: bool) -> Emission {
+        let Some(session) = self.sessions.get(session_id) else {
+            return Emission {
+                session_id: session_id.to_string(),
+                blocks: Vec::new(),
+                omitted: 0,
+            };
+        };
+        let mut start = session.messages.len().saturating_sub(RECENT_MESSAGES);
+        if let Some(turn) = session
+            .messages
+            .iter()
+            .rposition(|message| matches!(message.kind, MessageKind::User { .. }))
+        {
+            start = start.min(turn);
+        }
+        let omitted = if start > 0 {
+            start
+        } else if session.trimmed {
+            1
+        } else {
+            0
+        };
+        Emission {
+            session_id: session_id.to_string(),
+            blocks: session.messages[start..]
+                .iter()
+                .flat_map(|message| message_blocks(message, reasoning_visible))
+                .collect(),
+            omitted,
+        }
+    }
+
+    fn trim(&mut self, session_id: &str) {
+        let window = self.window;
+        let Some(session) = self.sessions.get_mut(session_id) else {
+            return;
+        };
+        if session.holds > 0 || session.messages.len() <= window.saturating_mul(2) {
+            return;
+        }
+        let excess = session.messages.len().saturating_sub(window);
+        session.messages.drain(..excess);
+        session.trimmed = true;
+    }
+}
+
+fn message_blocks(message: &TranscriptMessage, reasoning_visible: bool) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    match &message.kind {
+        MessageKind::User { text } => blocks.push(Block {
+            id: BlockId::new(message.id.clone(), 0),
+            kind: BlockKind::User { text: text.clone() },
+            complete: !message.local,
+            version: message.revision,
+        }),
+        // The subagent block already owns a finished child's result.
+        MessageKind::Synthetic {
+            source: Some(source),
+            ..
+        } if source == "subagent" => {}
+        MessageKind::System { text, .. } | MessageKind::Synthetic { text, .. } => {
+            blocks.push(Block {
+                id: BlockId::new(message.id.clone(), 0),
+                kind: BlockKind::System { text: text.clone() },
+                complete: !message.local,
+                version: message.revision,
+            });
+        }
+        // A notice carries no interactive affordance: a permission record,
+        // a shell echo or a connection line is final as soon as it exists.
+        MessageKind::Notice { text } => blocks.push(Block {
+            id: BlockId::new(message.id.clone(), 0),
+            kind: BlockKind::Notice { text: text.clone() },
+            complete: true,
+            version: message.revision,
+        }),
+        MessageKind::Rejected {
+            text,
+            reason,
+            retry_id,
+        } => blocks.push(Block {
+            id: BlockId::new(message.id.clone(), 0),
+            kind: BlockKind::Rejected {
+                text: text.clone(),
+                reason: reason.clone(),
+                retry_id: retry_id.clone(),
+            },
+            complete: true,
+            version: message.revision,
+        }),
+        MessageKind::Compaction {
+            status, summary, ..
+        } => blocks.push(Block {
+            id: BlockId::new(message.id.clone(), 0),
+            kind: BlockKind::Compaction {
+                status: *status,
+                summary: summary.clone(),
+            },
+            complete: !matches!(status, CompactionState::Running),
+            version: message.revision,
+        }),
+        MessageKind::Other { kind } => blocks.push(Block {
+            id: BlockId::new(message.id.clone(), 0),
+            kind: BlockKind::Other { kind: kind.clone() },
+            complete: true,
+            version: message.revision,
+        }),
+        MessageKind::Idle { .. } => {}
+        MessageKind::Assistant(assistant) => {
+            blocks.extend(assistant_blocks(message, assistant, reasoning_visible));
+        }
+    }
+    blocks
+}
+
+/// The detail cell of a tool call: the key argument the header shows, such as
+/// the file path, the command or the pattern. Input still streaming as JSON
+/// text is scanned for the key so the row names its target before it parses.
+pub fn tool_detail(tool: &ToolPart) -> Option<String> {
+    if tool.name == "question" {
+        return question_detail(tool);
+    }
+    let key = detail_key(&tool.name);
+    let value = match &tool.input {
+        ToolInput::Ready(value) => value
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .or_else(|| value.get("description").and_then(serde_json::Value::as_str))
+            .map(ToString::to_string),
+        ToolInput::Streaming(text) => partial_string(text, key),
+    }?;
+    if tool.name == "patch" {
+        return patch_target(&value);
+    }
+    if tool.name == "execute" {
+        return Some(code_calls(&value));
+    }
+    Some(value)
+}
+
+/// A question call's answers by header, such as `Plan: Large; Scope: All`;
+/// the questions it asks while no answer has arrived.
+fn question_detail(tool: &ToolPart) -> Option<String> {
+    let ToolInput::Ready(input) = &tool.input else {
+        return None;
+    };
+    let questions = input.get("questions")?.as_array()?;
+    let answers = tool
+        .metadata
+        .as_ref()
+        .and_then(|metadata| metadata.get("answers"))
+        .and_then(serde_json::Value::as_array);
+    let text = |value: &serde_json::Value, key: &str| {
+        value
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .map(ToString::to_string)
+    };
+    let parts: Vec<String> = questions
+        .iter()
+        .enumerate()
+        .filter_map(|(index, question)| {
+            let Some(answers) = answers else {
+                return text(question, "header").or_else(|| text(question, "question"));
+            };
+            let picked = answers
+                .get(index)?
+                .as_array()?
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", ");
+            if picked.is_empty() {
+                return None;
+            }
+            Some(match text(question, "header") {
+                Some(header) => format!("{header}: {picked}"),
+                None => picked,
+            })
+        })
+        .collect();
+    (!parts.is_empty()).then(|| parts.join("; "))
+}
+
+/// What a code-mode script calls, such as `workflow.status, fs.read`; its
+/// first line when it calls no tool.
+fn code_calls(code: &str) -> String {
+    let ident = |text: &str| -> String {
+        text.chars()
+            .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+            .collect()
+    };
+    let calls = code
+        .split("tools.")
+        .skip(1)
+        .fold(Vec::new(), |mut calls: Vec<String>, rest| {
+            let namespace = ident(rest);
+            let after = &rest[namespace.len()..];
+            let tool = match (after.strip_prefix('.'), after.strip_prefix("[\"")) {
+                (Some(dotted), _) => ident(dotted),
+                (_, Some(quoted)) => quoted.chars().take_while(|ch| *ch != '"').collect(),
+                _ => String::new(),
+            };
+            let call = [namespace, tool]
+                .into_iter()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(".");
+            if !call.is_empty() && !calls.contains(&call) {
+                calls.push(call);
+            }
+            calls
+        });
+    if calls.is_empty() {
+        return code
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .unwrap_or_default()
+            .to_string();
+    }
+    calls.join(", ")
+}
+
+fn detail_key(name: &str) -> &'static str {
+    match name {
+        "patch" => "patchText",
+        "bash" | "shell" => "command",
+        "grep" | "glob" | "search" => "pattern",
+        "subagent" | "task" => "description",
+        "webfetch" | "fetch" => "url",
+        "websearch" => "query",
+        "skill" => "id",
+        "execute" => "code",
+        _ => "path",
+    }
+}
+
+/// The first file a patch touches, from its `*** Update File: path` lines.
+fn patch_target(patch: &str) -> Option<String> {
+    patch.lines().find_map(|line| {
+        ["*** Update File:", "*** Add File:", "*** Delete File:"]
+            .iter()
+            .find_map(|prefix| line.strip_prefix(prefix))
+            .map(|path| path.trim().to_string())
+            .filter(|path| !path.is_empty())
+    })
+}
+
+/// The string value of `key` in JSON text that may stop anywhere, decoded as
+/// far as it arrived. `None` until the value's opening quote is in.
+fn partial_string(text: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\"");
+    let at = text.find(&needle)? + needle.len();
+    let rest = text[at..].trim_start().strip_prefix(':')?.trim_start();
+    let mut chars = rest.strip_prefix('"')?.chars();
+    let mut out = String::new();
+    while let Some(value) = chars.next() {
+        match value {
+            '"' => break,
+            '\\' => match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('t') => out.push('\t'),
+                Some('r') => {}
+                Some('u') => {
+                    let code: String = chars.by_ref().take(4).collect();
+                    if let Some(decoded) =
+                        u32::from_str_radix(&code, 16).ok().and_then(char::from_u32)
+                    {
+                        out.push(decoded);
+                    }
+                }
+                Some(other) => out.push(other),
+                None => break,
+            },
+            other => out.push(other),
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// One file a write, edit or patch changed, from the call's `metadata.files`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+pub struct FileChange {
+    pub file: String,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub additions: u64,
+    #[serde(default)]
+    pub deletions: u64,
+    #[serde(default)]
+    pub patch: Option<String>,
+}
+
+/// The file changes a call's metadata reports. Metadata of any other shape
+/// carries none.
+pub fn file_changes(tool: &ToolPart) -> Vec<FileChange> {
+    #[derive(serde::Deserialize)]
+    struct Files {
+        files: Vec<FileChange>,
+    }
+    tool.metadata
+        .as_ref()
+        .and_then(|metadata| serde_json::from_value::<Files>(metadata.clone()).ok())
+        .map_or_else(Vec::new, |files| files.files)
+}
+
+/// The call's text output joined, or `None` when it returned no text.
+fn tool_output(tool: &ToolPart) -> Option<String> {
+    let text = tool
+        .content
+        .iter()
+        .filter_map(|content| match content {
+            ToolContent::Text { text } => Some(text.as_str()),
+            ToolContent::File { .. } => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    (!text.trim().is_empty()).then_some(text)
+}
+
+fn assistant_blocks(
+    message: &TranscriptMessage,
+    assistant: &Assistant,
+    reasoning_visible: bool,
+) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    let message_complete = assistant.completed.is_some();
+    let mut index = 0;
+    while index < assistant.content.len() {
+        match &assistant.content[index] {
+            AssistantPart::Text(text) => {
+                blocks.push(Block {
+                    id: BlockId::new(message.id.clone(), index),
+                    kind: BlockKind::Text {
+                        text: text.text.clone(),
+                        streaming: !message_complete,
+                    },
+                    complete: message_complete,
+                    version: message.revision,
+                });
+                index = index.saturating_add(1);
+            }
+            AssistantPart::Reasoning(reasoning) => {
+                if reasoning_visible {
+                    blocks.push(Block {
+                        id: BlockId::new(message.id.clone(), index),
+                        kind: BlockKind::Reasoning {
+                            text: reasoning.text.clone(),
+                            streaming: reasoning.completed.is_none(),
+                        },
+                        complete: reasoning.completed.is_some(),
+                        version: message.revision,
+                    });
+                }
+                index = index.saturating_add(1);
+            }
+            AssistantPart::Tool(_) => {
+                let start = index;
+                let mut calls = Vec::new();
+                while index < assistant.content.len() {
+                    let AssistantPart::Tool(tool) = &assistant.content[index] else {
+                        break;
+                    };
+                    calls.push(ToolCall {
+                        id: tool.id.clone(),
+                        name: tool.name.clone(),
+                        part_index: index,
+                        status: tool.status,
+                        executed: tool.executed,
+                        started: tool.started.or(Some(tool.created)),
+                        completed: tool.completed,
+                        detail: tool_detail(tool),
+                        files: file_changes(tool),
+                        output: tool_output(tool),
+                        error: tool.error.as_ref().map(|error| error.message.clone()),
+                    });
+                    index = index.saturating_add(1);
+                }
+                let live = calls
+                    .iter()
+                    .any(|call| matches!(call.status, ToolStatus::Streaming | ToolStatus::Running));
+                let settled = calls
+                    .iter()
+                    .all(|call| matches!(call.status, ToolStatus::Completed | ToolStatus::Error));
+                let started = calls
+                    .iter()
+                    .filter_map(|call| call.started)
+                    .min_by(f64::total_cmp);
+                let completed = if settled {
+                    calls
+                        .iter()
+                        .filter_map(|call| call.completed)
+                        .max_by(f64::total_cmp)
+                } else {
+                    None
+                };
+                blocks.push(Block {
+                    id: BlockId::new(message.id.clone(), start),
+                    kind: BlockKind::ToolRun(ToolRunBlock {
+                        calls,
+                        live,
+                        complete: settled && !live,
+                        started,
+                        completed,
+                    }),
+                    complete: settled && !live && message_complete,
+                    version: message.revision,
+                });
+            }
+        }
+    }
+    // A failed step carries the only explanation the user gets, so it becomes a block even when
+    // the turn produced no text or tool output. Without this the transcript shows an empty answer
+    // and the reason dies with the event.
+    if let Some(error) = &assistant.error {
+        blocks.push(Block {
+            id: BlockId::new(message.id.clone(), assistant.content.len()),
+            kind: BlockKind::Failed {
+                text: error.message.clone(),
+            },
+            complete: message_complete,
+            version: message.revision,
+        });
+    }
+    blocks
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ToolInput, ToolPart, ToolStatus, file_changes, tool_detail};
+    use serde_json::json;
+
+    fn tool(name: &str, input: ToolInput) -> ToolPart {
+        ToolPart {
+            id: "call".to_string(),
+            name: name.to_string(),
+            input,
+            status: ToolStatus::Running,
+            executed: true,
+            metadata: None,
+            content: Vec::new(),
+            error: None,
+            created: 0.0,
+            started: None,
+            completed: None,
+        }
+    }
+
+    #[test]
+    fn a_question_row_shows_its_answers_by_header() {
+        let input = ToolInput::Ready(json!({ "questions": [
+            { "header": "Plan", "question": "Which plan?" },
+            { "question": "Scope?" },
+        ]}));
+        let mut asked = tool("question", input);
+        assert_eq!(tool_detail(&asked).as_deref(), Some("Plan; Scope?"));
+        asked.metadata =
+            Some(json!({ "answers": [["Large"], ["All", "Docs"]], "status": "answered" }));
+        assert_eq!(
+            tool_detail(&asked).as_deref(),
+            Some("Plan: Large; All, Docs")
+        );
+    }
+
+    #[test]
+    fn the_detail_reads_each_tools_real_key() {
+        let cases = [
+            (
+                "skill",
+                json!({ "id": "frontend-design" }),
+                "frontend-design",
+            ),
+            (
+                "execute",
+                json!({ "code": "const a = await tools.fs.read({ path: \"x\" })\nawait tools.workflow[\"run-step\"](a)\nawait tools.fs.read({})" }),
+                "fs.read, workflow.run-step",
+            ),
+            (
+                "execute",
+                json!({ "code": "\n  return 1 + 1\n" }),
+                "return 1 + 1",
+            ),
+            (
+                "write",
+                json!({ "path": "src/a.rs", "content": "x" }),
+                "src/a.rs",
+            ),
+            (
+                "edit",
+                json!({ "path": "src/b.rs", "oldString": "a", "newString": "b" }),
+                "src/b.rs",
+            ),
+            (
+                "read",
+                json!({ "path": "src/c.rs", "offset": 1 }),
+                "src/c.rs",
+            ),
+            ("shell", json!({ "command": "cargo test" }), "cargo test"),
+            ("grep", json!({ "pattern": "retry" }), "retry"),
+            ("glob", json!({ "pattern": "**/*.rs" }), "**/*.rs"),
+            (
+                "webfetch",
+                json!({ "url": "https://example.com" }),
+                "https://example.com",
+            ),
+            ("websearch", json!({ "query": "ratatui" }), "ratatui"),
+            (
+                "subagent",
+                json!({ "agent": "explore", "description": "map auth", "prompt": "…" }),
+                "map auth",
+            ),
+            (
+                "patch",
+                json!({ "patchText": "*** Begin Patch\n*** Update File: src/d.rs\n@@\n-a\n+b\n*** End Patch" }),
+                "src/d.rs",
+            ),
+        ];
+        for (name, input, expected) in cases {
+            assert_eq!(
+                tool_detail(&tool(name, ToolInput::Ready(input))).as_deref(),
+                Some(expected),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn streaming_input_names_its_target_before_it_parses() {
+        let partial = r#"{"path": "src/x.ts", "content": "export const a = 1;\nexport"#;
+        assert_eq!(
+            tool_detail(&tool("write", ToolInput::Streaming(partial.to_string()))).as_deref(),
+            Some("src/x.ts")
+        );
+        let cut = r#"{"command":"echo \"hi\" && ls"#;
+        assert_eq!(
+            tool_detail(&tool("shell", ToolInput::Streaming(cut.to_string()))).as_deref(),
+            Some("echo \"hi\" && ls")
+        );
+        let patch = r#"{"patchText":"*** Begin Patch\n*** Add File: src/new.rs\n+fn"#;
+        assert_eq!(
+            tool_detail(&tool("patch", ToolInput::Streaming(patch.to_string()))).as_deref(),
+            Some("src/new.rs")
+        );
+        assert_eq!(
+            tool_detail(&tool("write", ToolInput::Streaming(r#"{"pa"#.to_string()))),
+            None
+        );
+    }
+
+    #[test]
+    fn file_changes_read_the_metadata_files() {
+        let mut part = tool("edit", ToolInput::Ready(json!({})));
+        part.metadata = Some(json!({
+            "files": [{ "file": "a.rs", "status": "modified", "additions": 2, "deletions": 1, "patch": "@@" }]
+        }));
+        let files = file_changes(&part);
+        assert_eq!(files.len(), 1);
+        assert_eq!(
+            (
+                files[0].file.as_str(),
+                files[0].additions,
+                files[0].deletions
+            ),
+            ("a.rs", 2, 1)
+        );
+        part.metadata = Some(json!({ "other": true }));
+        assert!(file_changes(&part).is_empty());
+    }
+}

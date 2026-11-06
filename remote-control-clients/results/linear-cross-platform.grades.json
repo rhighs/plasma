@@ -1,0 +1,78 @@
+{
+  "item": "linear-cross-platform",
+  "fields": {
+    "platforms": {
+      "confidence": "high",
+      "basis": "Official docs list all shipping platforms and the Linux exclusion; the native Swift/Kotlin claim is from Linear's own mobile page and the Electron-shell claim from the 2024 first-party redesign post; current and uncontested.",
+      "conflicts": []
+    },
+    "screen_inventory": {
+      "confidence": "high",
+      "basis": "Navigation model is documented across docs and 2025-2026 changelogs (mobile five-tab structure and pinning, Peek, Priority inbox, Reviews sidebar, Pulse); each named surface has a first-party page; no contradictions.",
+      "conflicts": []
+    },
+    "live_activity": {
+      "confidence": "medium",
+      "basis": "Session states, activity types and realtime sync are quoted from first-party docs/engineering posts, but two quoted capabilities (Codex reasoning view; auto-regenerating discussion summaries) come from changelog entries not listed in _sources, and the 'no console/stdout surface' claim is a negative inference.",
+      "conflicts": []
+    },
+    "approvals_and_control": {
+      "confidence": "medium",
+      "basis": "Contextual tool-call approval and elicitations are quoted from Linear's own deep-dives, and review/triage controls from docs and changelogs, but 'restart on a different model' rests on an uncited changelog entry and the 'no one-tap stop' statement is a negative claim.",
+      "conflicts": []
+    },
+    "diff_review": {
+      "confidence": "high",
+      "basis": "The Reviews (Diffs) docs page is effectively a spec for views, grouping, guides, stacks, line-count rules and explicit refusals, corroborated by two 2026 changelog entries (mobile diff steering; stacked PRs and realtime diffs).",
+      "conflicts": []
+    },
+    "notifications_and_routing": {
+      "confidence": "high",
+      "basis": "Channels, timing, presence-based rerouting and the no-browser-push limitation are quoted directly from the notifications and inbox docs; hedged wording ('may be routed') is preserved rather than over-claimed.",
+      "conflicts": []
+    },
+    "reconnect_and_suspension": {
+      "confidence": "medium",
+      "basis": "The Syncing indicator, local queue, last-writer-wins risk and Chromium bug are quoted from docs, and delta sync from an Aug 2026 engineering post, but the 'reversible transactions' mechanism wording matches an uncited third-party reverse-engineering write-up rather than the cited first-party sources.",
+      "conflicts": []
+    },
+    "multi_device_handoff": {
+      "confidence": "medium",
+      "basis": "Individual facts (inbox syncs across clients, open-in-desktop preference, linear:// URLs, mobile agent sessions) are each cited, but the field is an assembly of adjacent features — no first-party source describes a cross-device handoff model as such.",
+      "conflicts": []
+    },
+    "notable_details": {
+      "confidence": "high",
+      "basis": "Each craft detail is quoted from a first-party source: Peek docs, the 2020 contextual-menu post, touch/glass details in the Liquid Glass post, Pulse audio in Pulse docs, shortcut-hint and fuzzy-search changelog notes.",
+      "conflicts": []
+    },
+    "design_system": {
+      "confidence": "high",
+      "basis": "Internal-only status, StyleX migration, generated LCH themes and performance numbers are quoted from two 2026 first-party engineering posts; the 'no public package' framing follows from Linear's own statement that it lacks a formal design system.",
+      "conflicts": []
+    },
+    "shared_code_approach": {
+      "confidence": "medium",
+      "basis": "Electron/React sharing is quoted from a 2024 post and native mobile from current sources, but the underlying stack description comes from a 2022 interview that predates the mobile apps, and the sharing boundary is a synthesis rather than a published statement.",
+      "conflicts": []
+    },
+    "accessibility_and_input": {
+      "confidence": "medium",
+      "basis": "Keyboard-first behaviour is supported by docs/changelogs and the Increase Contrast work by the Liquid Glass post, but most evidence is changelog fix notes plus inference; no accessibility documentation or conformance statement exists, as the field itself admits.",
+      "conflicts": []
+    },
+    "sources": {
+      "confidence": "high",
+      "basis": "All listed sources are first-party Linear docs, changelogs and engineering posts, are current (2020-2026) and appropriate to the claims; only the Pragmatic Engineer interview is commentary and the field labels it as such.",
+      "conflicts": []
+    }
+  },
+  "unsupported_claims": [
+    "Codex sessions stream their reasoning ('follow Codex's reasoning as it works') — the quote is from the 4 Dec 2025 changelog entry, which is not among the listed sources.",
+    "Issue discussion summaries regenerate as new comments arrive — taken from the 2 Oct 2025 changelog entry, not listed in _sources.",
+    "A coding session can be restarted on a different model while keeping the original PR — taken from the 24 Sep 2026 changelog entry, not listed in _sources.",
+    "'Writes apply locally and queue as reversible transactions' — the reversible-transaction mechanism is not stated in the cited first-party docs (it matches an uncited community reverse-engineering write-up).",
+    "'There is no console or stdout surface anywhere' — a negative existence claim with no supporting source."
+  ],
+  "notes": "Evidence is unusually dense and first-party: Linear documents its own product and engineering across docs, dated changelogs and deep dives, and no source-to-source conflicts were found. The only weaknesses are provenance hygiene (a few specifics rest on changelog entries and one secondary write-up not listed in _sources) and the complete absence of independent, non-Linear verification."
+}

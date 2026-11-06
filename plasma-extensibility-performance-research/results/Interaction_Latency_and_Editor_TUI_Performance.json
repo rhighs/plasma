@@ -1,0 +1,128 @@
+{
+  "_contract": 2,
+  "Basic Information": {
+    "item_name": "Interaction latency and editor/TUI performance",
+    "category": "Local performance"
+  },
+  "Current State and Evidence": {
+    "question": "Which current paths most threaten perceived startup, typing, streaming, pane/navigation, and plugin responsiveness, and which limits are measured versus code-read risks? This does not prove end-user latency on all terminals or hardware.",
+    "current_evidence": "Documented compiled-TUI baselines are roughly 1.4 seconds to first render, 1.8–2.1% idle CPU, and 390–510 MiB combined TUI/server RSS on the documented machine. Idle rendering is measured at zero passes over two seconds; the client long-stream benchmark retains 377 messages/754 parts after 5,000 streamed steps with +0.0 MiB heap over the final 4,000. The session view tail-mounts 40 weighted rendered entries and backfills 60-entry chunks; the transcript topology avoids a full row reduction per stream chunk. The client batches SSE events in 10ms Solid batches, while persistent terminal rendering coalesces output and limits intermediate rendering to approximately one frame every 16ms. Autocomplete limits server results to 20 and displayed choices to 10. Highlighting falls back for requests larger than 64 KiB or slower than two seconds. TUI plugin reloads debounce changes at 100ms, serialize reconcile, preserve prior active versions where possible, and release startup after a three-second budget.",
+    "constraints_and_failure_modes": "Fast text/reasoning/tool-input streams still mutate state per delta; batching does not coalesce deltas by message/part, and visible streamed Markdown can retain active update cost. No benchmark captures chunk rate, scroll/input latency, or frame percentiles during a fast response. Persistent terminal queues are unbounded on both server and TUI sides despite per-frame rendering throttling. Autocomplete has no observed local debounce before file lookup, while editor change handling scans extmarks and rebuilds mappings. Plugin source-graph fingerprinting uses synchronous reads and slow setup blocks the serialized lifecycle chain; current reload tests establish correctness rather than latency/RSS."
+  },
+  "Strategic Assessment": {
+    "high_leverage_opportunities": "First measure the five reported pain paths, then make streaming and terminal work bounded: coalesce stream deltas per logical part/frame, use latest-state rendering rather than every token event, expose cancellation/backpressure, add byte-aware terminal queue limits, debounce/cancel autocomplete, and profile extmark rebuilds. Make manifests discoverable without executing plugins; activate plugins only on relevant command, route, visible pane, or event. Keep high-frequency extension events asynchronous and bounded, not synchronous plugin callbacks.",
+    "performance_and_memory_implications": "The largest user-visible leverage is preventing unbounded stream and terminal queues from growing CPU work and retained memory together. Tail mounting and Solid batching already reduce broad transcript work, so optimize active streaming, large parts, slow consumers, and plugin activation rather than replacing the whole UI. Plugin capabilities should include scheduling/backpressure rules: no synchronous work on keystrokes/paint, coalesced invalidations, bounded queues, and visible-only panel mounts.",
+    "measurement_and_acceptance_signals": "Benchmark p50/p95 keypress-to-paint, streamed-update-to-paint while scrolling, pane/dialog/session switching, command palette filtering, autocomplete request rate, plugin activation/reload duration, render passes/frame time, slow-consumer terminal queue depth, and RSS/heap through cold start, active stream, hidden panels, and reload. Run a standardized workload on the documented platform and a lower-spec terminal; treat regressions in p95 latency or queue bounds as release-blocking for new plugin APIs.",
+    "recommended_direction": "Create a performance governor before broadening plugin APIs. Extend existing benchmark and render-budget infrastructure with stress cases for fast streaming, slow terminal consumers, extmark-heavy typing, plugin reload, and pane switching. Define stable contribution APIs so plugins declare data/invalidation and the host schedules paint; reserve raw renderer, global input, and high-frequency hook access for trusted experiments until budgets and instrumentation prove they are safe."
+  },
+  "Sources": {
+    "sources_summary": "Primary local sources: `docs/benchmarks.md`, `docs/issues.md`, `packages/client/src/solid/connection.ts`, `packages/client/src/solid/data.ts`, `packages/tui/src/routes/session/index.tsx`, `packages/tui/src/routes/session/mount-budget.ts`, `packages/tui/src/component/prompt/*`, `packages/tui/src/component/terminal-pane.tsx`, `packages/server/src/handlers/persistent-pty.ts`, `packages/tui/src/plugin/context.tsx`, `packages/plugin/src/source.ts`, and `packages/tui/test/render-budget.test.tsx`."
+  },
+  "_claims": {
+    "basic_information.item_name": {
+      "sources": ["file:///Users/rhighs/repos/plasma/docs/benchmarks.md"],
+      "confidence": "low",
+      "reason": "`docs/benchmarks.md` records TUI metrics but never states the claimed research-item name.",
+      "verdict": "unsupported"
+    },
+    "basic_information.category": {
+      "sources": ["file:///Users/rhighs/repos/plasma/docs/issues.md"],
+      "confidence": "low",
+      "reason": "`docs/issues.md` tracks upstream issues but does not classify this item as “Local performance.”",
+      "verdict": "unsupported"
+    },
+    "current_state_and_evidence.question": {
+      "sources": [
+        "file:///Users/rhighs/repos/plasma/docs/benchmarks.md",
+        "file:///Users/rhighs/repos/plasma/docs/issues.md"
+      ],
+      "confidence": "low",
+      "reason": "`docs/benchmarks.md` limits its figures to one M-series Mac and `docs/issues.md` names TUI risks, but neither establishes the full pane, navigation, and plugin-responsiveness scope.",
+      "verdict": "partial"
+    },
+    "current_state_and_evidence.current_evidence": {
+      "sources": [
+        "file:///Users/rhighs/repos/plasma/docs/benchmarks.md",
+        "file:///Users/rhighs/repos/plasma/packages/client/src/solid/connection.ts",
+        "file:///Users/rhighs/repos/plasma/packages/client/src/solid/data.ts",
+        "file:///Users/rhighs/repos/plasma/packages/tui/src/routes/session/index.tsx",
+        "file:///Users/rhighs/repos/plasma/packages/tui/src/routes/session/mount-budget.ts",
+        "file:///Users/rhighs/repos/plasma/packages/tui/src/component/terminal-pane.tsx",
+        "file:///Users/rhighs/repos/plasma/packages/tui/src/component/prompt/autocomplete.tsx",
+        "file:///Users/rhighs/repos/plasma/packages/tui/src/util/highlight.ts",
+        "file:///Users/rhighs/repos/plasma/packages/tui/src/plugin/context.tsx"
+      ],
+      "confidence": "low",
+      "reason": "The documented measurements and most code limits are directly present in `docs/benchmarks.md` and cited files, but “avoids a full row reduction per stream chunk” lacks its implementation citation in this entry.",
+      "verdict": "partial"
+    },
+    "current_state_and_evidence.constraints_and_failure_modes": {
+      "sources": [
+        "file:///Users/rhighs/repos/plasma/docs/issues.md",
+        "file:///Users/rhighs/repos/plasma/packages/client/src/solid/data.ts",
+        "file:///Users/rhighs/repos/plasma/packages/tui/src/routes/session/rows.ts",
+        "file:///Users/rhighs/repos/plasma/packages/tui/src/routes/session/message-parts.tsx",
+        "file:///Users/rhighs/repos/plasma/packages/server/src/handlers/persistent-pty.ts",
+        "file:///Users/rhighs/repos/plasma/packages/tui/src/component/prompt/index.tsx",
+        "file:///Users/rhighs/repos/plasma/packages/plugin/src/source.ts"
+      ],
+      "confidence": "low",
+      "reason": "`data.ts`, `persistent-pty.ts`, `prompt/index.tsx`, and `plugin/source.ts` show several code-read mechanisms, but the cited material does not measure streamed-Markdown cost or establish the reload-test/RSS assertion.",
+      "verdict": "partial"
+    },
+    "strategic_assessment.high_leverage_opportunities": {
+      "sources": [
+        "file:///Users/rhighs/repos/plasma/docs/issues.md",
+        "file:///Users/rhighs/repos/plasma/packages/tui/src/component/terminal-pane.tsx",
+        "file:///Users/rhighs/repos/plasma/packages/tui/src/plugin/context.tsx"
+      ],
+      "confidence": "low",
+      "reason": "This is a recommendation informed by cited code-read risks; no cited measurement or comparison establishes its leverage, especially manifest-only discovery and high-frequency-hook policy.",
+      "verdict": "partial"
+    },
+    "strategic_assessment.performance_and_memory_implications": {
+      "sources": [
+        "file:///Users/rhighs/repos/plasma/packages/tui/src/routes/session/index.tsx",
+        "file:///Users/rhighs/repos/plasma/packages/client/src/solid/connection.ts",
+        "file:///Users/rhighs/repos/plasma/packages/tui/src/component/terminal-pane.tsx"
+      ],
+      "confidence": "low",
+      "reason": "`index.tsx`, `connection.ts`, and `terminal-pane.tsx` show tail mounting, batching, and terminal behavior, but do not measure the claimed “largest user-visible leverage” or resulting CPU/RSS impact.",
+      "verdict": "partial"
+    },
+    "strategic_assessment.measurement_and_acceptance_signals": {
+      "sources": [
+        "file:///Users/rhighs/repos/plasma/docs/benchmarks.md",
+        "file:///Users/rhighs/repos/plasma/packages/tui/test/render-budget.test.tsx"
+      ],
+      "confidence": "low",
+      "reason": "`docs/benchmarks.md` and `render-budget.test.tsx` document startup/RSS and render-pass tests, but not the proposed p95 workload, lower-spec target, or release-blocking thresholds.",
+      "verdict": "partial"
+    },
+    "strategic_assessment.recommended_direction": {
+      "sources": [
+        "file:///Users/rhighs/repos/plasma/docs/benchmarks.md",
+        "file:///Users/rhighs/repos/plasma/packages/tui/test/render-budget.test.tsx",
+        "file:///Users/rhighs/repos/plasma/packages/tui/src/plugin/context.tsx"
+      ],
+      "confidence": "low",
+      "reason": "`docs/benchmarks.md`, `render-budget.test.tsx`, and `plugin/context.tsx` establish existing infrastructure and a startup budget, but not the proposed governor or API restrictions as validated direction.",
+      "verdict": "partial"
+    },
+    "sources.sources_summary": {
+      "sources": [
+        "file:///Users/rhighs/repos/plasma/docs/benchmarks.md",
+        "file:///Users/rhighs/repos/plasma/docs/issues.md",
+        "file:///Users/rhighs/repos/plasma/packages/tui/src/component/terminal-pane.tsx"
+      ],
+      "confidence": "low",
+      "reason": "Only `docs/benchmarks.md`, `docs/issues.md`, and `terminal-pane.tsx` are cited for this entry; they do not substantiate the remainder of the listed primary local sources.",
+      "verdict": "partial"
+    }
+  },
+  "uncertain": [],
+  "_critique": {
+    "status": "graded",
+    "method": "agent"
+  }
+}

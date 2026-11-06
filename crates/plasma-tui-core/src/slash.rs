@@ -1,0 +1,723 @@
+//! Slash commands from the manifest, answered by the client.
+//!
+//! Only a draft that starts with `/` reaches this module: `clear` typed as a
+//! word is a prompt. A manifest name or alias runs here; a name only the
+//! server lists runs on the server; anything else is reported with the
+//! closest known name and nothing is sent.
+
+use crate::app::{AppState, Carry, Notice};
+use crate::commands::{self, CommandSpec, Scope};
+use crate::composer::{is_known_command, slash_command};
+use crate::config::ScreenMode;
+use crate::goal::{self, GoalCommand};
+use crate::msg::{Effect, ExportFormat};
+use crate::overlay::Overlay;
+use crate::settings::THEMES;
+use crate::transcript::MessageKind;
+use crate::update::{push_overlay, set_theme, switch_model};
+use serde_json::json;
+
+/// Run the slash command in the draft. `None` when the draft is not one.
+pub(crate) fn dispatch(state: &mut AppState) -> Option<Vec<Effect>> {
+    let (name, arguments) = slash_command(state.composer.draft())
+        .map(|(name, arguments)| (name.to_string(), arguments.trim().to_string()))?;
+    if let Some(spec) = commands::find(&name) {
+        if spec.name == "connect" && !arguments.is_empty() {
+            // An API key never enters the prompt history.
+            state.composer.editor_mut().take();
+        } else {
+            state.composer.take_for_command();
+        }
+        state.notice = None;
+        return Some(run(state, spec, &arguments));
+    }
+    if is_known_command(&state.catalog.commands.items, &name) {
+        let Some(session_id) = session(state, &name) else {
+            return Some(Vec::new());
+        };
+        state.composer.take_for_command();
+        return Some(vec![Effect::RunCommand {
+            session_id,
+            name,
+            text: arguments,
+        }]);
+    }
+    let catalog: Vec<String> = state
+        .catalog
+        .commands
+        .items
+        .iter()
+        .map(|command| command.name.clone())
+        .collect();
+    let mut known: Vec<&str> = commands::names().collect();
+    known.extend(catalog.iter().map(String::as_str));
+    let hint = commands::suggest(&name, known).map(str::to_string);
+    let text = match hint {
+        Some(hint) => format!("unknown command /{name}; did you mean /{hint}?"),
+        None => format!("unknown command /{name}; /help lists every command"),
+    };
+    warn(state, &text);
+    Some(Vec::new())
+}
+
+fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect> {
+    if spec.scope == Scope::Server {
+        let Some(session_id) = session(state, spec.name) else {
+            return Vec::new();
+        };
+        return vec![Effect::RunCommand {
+            session_id,
+            name: spec.name.to_string(),
+            text: arguments.to_string(),
+        }];
+    }
+    match spec.name {
+        "help" => push_overlay(state, Overlay::Help),
+        "exit" => vec![Effect::Quit],
+        "settings" => push_overlay(state, Overlay::Settings),
+        "theme" => theme(state, arguments),
+        "mode" | "fullscreen" | "inline" => screen(state, spec.name, arguments),
+        "reload" => vec![Effect::ReloadLocation],
+        "new" => new_session(state, false),
+        "clear" => new_session(state, true),
+        "sessions" => push_overlay(state, Overlay::Sessions),
+        "rename" => rename(state, arguments),
+        "fork" => session(state, "fork")
+            .map(|session_id| vec![Effect::ForkSession { session_id }])
+            .unwrap_or_default(),
+        "export" => export(state, arguments),
+        "tasks" => push_overlay(state, Overlay::Agents),
+        "goal" => goal(state, arguments),
+        "btw" => btw(state, arguments),
+        "undo" => undo(state),
+        "redo" => session(state, "redo")
+            .map(|session_id| vec![Effect::Redo { session_id }])
+            .unwrap_or_default(),
+        "compact" => {
+            let Some(session_id) = session(state, "compact") else {
+                return Vec::new();
+            };
+            tell(state, "compacting the session");
+            vec![Effect::Compact { session_id }]
+        }
+        "retry" => session(state, "retry")
+            .map(|session_id| vec![Effect::RetryNow { session_id }])
+            .unwrap_or_default(),
+        "models" => models(state, arguments),
+        "agents" => agents(state, arguments),
+        "skills" => push_overlay(state, Overlay::Skills),
+        "mcp" => push_overlay(state, Overlay::Mcp),
+        "connect" => connect(state, arguments),
+        "status" => vec![Effect::FetchStatus],
+        "context" => session(state, "context")
+            .map(|session_id| vec![Effect::FetchContext { session_id }])
+            .unwrap_or_default(),
+        "diff" => session(state, "diff")
+            .map(|session_id| vec![Effect::FetchDiff { session_id }])
+            .unwrap_or_default(),
+        "effort" => effort(state, arguments),
+        "workflows" => push_overlay(state, Overlay::Workflows),
+        "approvals" => push_overlay(state, Overlay::Approvals),
+        "ultracode" => ultracode(state, arguments),
+        "cd" => change_directory(state, arguments),
+        "save-agent" | "save-agent-global" => save_agent(state, spec.name, arguments),
+        _ => Vec::new(),
+    }
+}
+
+/// Append a notice beside the active transcript, or show it on the status
+/// line when no session is open.
+pub(crate) fn tell(state: &mut AppState, text: &str) {
+    notify(state, Notice::info(text));
+}
+
+/// [`tell`] for a failure or a rejected command.
+pub(crate) fn warn(state: &mut AppState, text: &str) {
+    notify(state, Notice::error(text));
+}
+
+fn notify(state: &mut AppState, notice: Notice) {
+    let Some(session_id) = state.active_session.clone() else {
+        state.notice = Some(notice);
+        return;
+    };
+    let now = state.connection.now();
+    state
+        .transcript
+        .append_notice(&session_id, now, &notice.text);
+}
+
+/// The active session, or a notice that the command needs one.
+fn session(state: &mut AppState, name: &str) -> Option<String> {
+    let session_id = state.active_session.clone();
+    if session_id.is_none() {
+        warn(
+            state,
+            &format!("/{name} needs a session; send a prompt to start one"),
+        );
+    }
+    session_id
+}
+
+fn screen(state: &mut AppState, name: &str, arguments: &str) -> Vec<Effect> {
+    let mode = match (name, arguments) {
+        ("mode", "") => None,
+        ("fullscreen", _) | ("mode", "fullscreen") => Some(ScreenMode::Fullscreen),
+        ("inline", _) | ("mode", "inline") => Some(ScreenMode::Inline),
+        (_, other) => {
+            state.notice = Some(Notice::error(format!(
+                "/mode takes fullscreen or inline, not {other}"
+            )));
+            return Vec::new();
+        }
+    };
+    vec![Effect::SetScreen { mode }]
+}
+
+fn theme(state: &mut AppState, arguments: &str) -> Vec<Effect> {
+    if arguments.is_empty() {
+        return push_overlay(state, Overlay::Themes);
+    }
+    if !THEMES.iter().any(|(name, _)| *name == arguments) {
+        warn(
+            state,
+            &format!("/theme takes auto, truecolor, 256, 16 or mono, not {arguments}"),
+        );
+        return Vec::new();
+    }
+    set_theme(state, arguments)
+}
+
+/// Leave the session for a fresh one created by the next prompt, carrying its
+/// agent and model. `/clear` also clears the screen.
+fn new_session(state: &mut AppState, clear: bool) -> Vec<Effect> {
+    if let Some(session_id) = state.active_session.take() {
+        if let Some(summary) = state.sessions.get(&session_id) {
+            state.carry = Carry {
+                agent: summary.agent.clone(),
+                model: summary.model_ref.clone(),
+            };
+        }
+        state.composer.deselect();
+        state.scroll.reset();
+        state.workflow.close_view();
+        state.overlays.close(Overlay::Agents);
+    }
+    state.notice = Some(Notice::info("new session: the next prompt starts it"));
+    if clear {
+        return vec![Effect::ClearScreen];
+    }
+    Vec::new()
+}
+
+fn rename(state: &mut AppState, title: &str) -> Vec<Effect> {
+    let Some(session_id) = session(state, "rename") else {
+        return Vec::new();
+    };
+    if !title.is_empty() {
+        state.sessions.set_title(&session_id, title.to_string());
+    }
+    tell(
+        state,
+        &if title.is_empty() {
+            "asking the server for a title".to_string()
+        } else {
+            format!("renamed to {title}")
+        },
+    );
+    vec![Effect::UpdateSession {
+        session_id,
+        title: Some(title.to_string()),
+        metadata: None,
+    }]
+}
+
+fn export(state: &mut AppState, arguments: &str) -> Vec<Effect> {
+    let format = match arguments {
+        "" | "md" | "markdown" => ExportFormat::Markdown,
+        "json" => ExportFormat::Json,
+        other => {
+            warn(state, &format!("/export takes md or json, not {other}"));
+            return Vec::new();
+        }
+    };
+    session(state, "export")
+        .map(|session_id| vec![Effect::ExportSession { session_id, format }])
+        .unwrap_or_default()
+}
+
+fn goal(state: &mut AppState, arguments: &str) -> Vec<Effect> {
+    let Some(session_id) = session(state, "goal") else {
+        return Vec::new();
+    };
+    let summary = state.sessions.get(&session_id);
+    if summary.is_some_and(|summary| summary.parent_id.is_some()) {
+        tell(
+            state,
+            "a goal belongs to the top-level session; open the parent to set it",
+        );
+        return Vec::new();
+    }
+    let metadata = summary.and_then(|summary| summary.metadata.clone());
+    let current = goal::status(metadata.as_ref()).map(str::to_string);
+    let (next, synthetic, notice) = match goal::parse(arguments) {
+        GoalCommand::Status => {
+            tell(state, &goal::summary(metadata.as_ref()));
+            return Vec::new();
+        }
+        GoalCommand::Clear if current.is_none() => {
+            tell(state, "No goal set");
+            return Vec::new();
+        }
+        GoalCommand::Clear => (
+            goal::with_goal(metadata.as_ref(), None),
+            None,
+            "Goal cleared".to_string(),
+        ),
+        GoalCommand::Pause if current.as_deref() != Some("active") => {
+            warn(state, "only an active goal can be paused");
+            return Vec::new();
+        }
+        GoalCommand::Pause => (
+            goal::with_goal(
+                metadata.as_ref(),
+                goal::with_status(metadata.as_ref(), "paused"),
+            ),
+            None,
+            "Goal paused".to_string(),
+        ),
+        GoalCommand::Resume if current.as_deref() != Some("paused") => {
+            warn(state, "only a paused goal can be resumed");
+            return Vec::new();
+        }
+        GoalCommand::Resume => (
+            goal::with_goal(
+                metadata.as_ref(),
+                goal::with_status(metadata.as_ref(), "active"),
+            ),
+            Some((
+                goal::continue_text(metadata.as_ref()),
+                "Goal: resumed".to_string(),
+                "continue",
+            )),
+            "Goal resumed".to_string(),
+        ),
+        GoalCommand::Set(text) => (
+            goal::with_goal(metadata.as_ref(), Some(goal::new_goal(&text))),
+            Some((
+                goal::START.to_string(),
+                goal::start_description(&text),
+                "start",
+            )),
+            format!("Goal active: {text}"),
+        ),
+    };
+    state.sessions.set_metadata(&session_id, next.clone());
+    tell(state, &notice);
+    let mut effects = vec![Effect::UpdateSession {
+        session_id: session_id.clone(),
+        title: None,
+        metadata: Some(next),
+    }];
+    if let Some((text, description, mark)) = synthetic {
+        effects.push(Effect::Synthetic {
+            session_id,
+            text,
+            description: Some(description),
+            metadata: json!({ goal::KEY: mark }),
+        });
+    }
+    effects
+}
+
+fn btw(state: &mut AppState, question: &str) -> Vec<Effect> {
+    if question.is_empty() {
+        warn(state, "/btw takes a question: /btw <question>");
+        return Vec::new();
+    }
+    let Some(session_id) = session(state, "btw") else {
+        return Vec::new();
+    };
+    state.btw = Some((question.to_string(), None));
+    let mut effects = push_overlay(state, Overlay::Answer);
+    if let Some(surface) = state.overlays.surface_mut(Overlay::Answer) {
+        surface.begin();
+    }
+    effects.push(Effect::Generate {
+        session_id,
+        question: question.to_string(),
+    });
+    effects
+}
+
+/// Take back the newest server-side prompt of the session.
+fn undo(state: &mut AppState) -> Vec<Effect> {
+    let Some(session_id) = session(state, "undo") else {
+        return Vec::new();
+    };
+    let last = state
+        .transcript
+        .messages(&session_id)
+        .iter()
+        .rev()
+        .find_map(|message| match &message.kind {
+            MessageKind::User { text } if !message.local => {
+                Some((message.id.clone(), text.clone()))
+            }
+            _ => None,
+        });
+    let Some((message_id, text)) = last else {
+        tell(state, "nothing to undo");
+        return Vec::new();
+    };
+    vec![Effect::Undo {
+        queued: state.queued.contains_key(&message_id),
+        running: state.sessions.is_running(&session_id),
+        session_id,
+        message_id,
+        text,
+    }]
+}
+
+fn models(state: &mut AppState, query: &str) -> Vec<Effect> {
+    if query.is_empty() || !state.catalog.models.loaded {
+        let effects = push_overlay(state, Overlay::Models);
+        if let Some(surface) = state.overlays.surface_mut(Overlay::Models) {
+            surface.set_filter(query.to_string());
+        }
+        return effects;
+    }
+    let slugs: Vec<String> = state
+        .catalog
+        .models
+        .items
+        .iter()
+        .filter(|model| model.enabled)
+        .map(|model| format!("{}/{}", model.provider_id, model.model_id))
+        .collect();
+    let exact = slugs
+        .iter()
+        .find(|slug| slug.as_str() == query || slug.rsplit('/').next() == Some(query));
+    let Some(slug) = exact.or_else(|| {
+        crate::fuzzy::filter(slugs.iter().collect(), query, |slug| slug.as_str())
+            .into_iter()
+            .next()
+    }) else {
+        warn(state, &format!("no model matches {query}"));
+        return Vec::new();
+    };
+    let Some((provider, model)) = slug.split_once('/') else {
+        return Vec::new();
+    };
+    let (provider, model) = (provider.to_string(), model.to_string());
+    if state.active_session.is_some() {
+        tell(state, &format!("model {provider}/{model}"));
+    }
+    switch_model(state, &provider, &model, None)
+}
+
+fn agents(state: &mut AppState, name: &str) -> Vec<Effect> {
+    if name.is_empty() || !state.catalog.agents.loaded {
+        let effects = push_overlay(state, Overlay::AgentPicker);
+        if let Some(surface) = state.overlays.surface_mut(Overlay::AgentPicker) {
+            surface.set_filter(name.to_string());
+        }
+        return effects;
+    }
+    let known = state
+        .catalog
+        .agents
+        .items
+        .iter()
+        .any(|agent| agent.id == name && !agent.hidden);
+    if !known {
+        let ids: Vec<&str> = state
+            .catalog
+            .agents
+            .items
+            .iter()
+            .filter(|agent| !agent.hidden)
+            .map(|agent| agent.id.as_str())
+            .collect();
+        let text = match commands::suggest(name, ids) {
+            Some(hint) => format!("no agent {name}; did you mean {hint}?"),
+            None => format!("no agent {name}"),
+        };
+        tell(state, &text);
+        return Vec::new();
+    }
+    select_agent(state, name)
+}
+
+/// Switch the active session's agent, or carry it to the next session.
+pub(crate) fn select_agent(state: &mut AppState, agent: &str) -> Vec<Effect> {
+    let Some(session_id) = state.active_session.clone() else {
+        state.carry.agent = Some(agent.to_string());
+        state.notice = Some(Notice::info(format!(
+            "the next session starts with {agent}"
+        )));
+        return Vec::new();
+    };
+    state.sessions.set_agent(&session_id, agent.to_string());
+    tell(state, &format!("agent {agent}"));
+    vec![Effect::SwitchAgent {
+        session_id,
+        agent: agent.to_string(),
+    }]
+}
+
+fn connect(state: &mut AppState, arguments: &str) -> Vec<Effect> {
+    if arguments.is_empty() {
+        return push_overlay(state, Overlay::Connect);
+    }
+    let (integration, key) = arguments
+        .split_once(char::is_whitespace)
+        .map_or((arguments, ""), |(integration, key)| {
+            (integration, key.trim())
+        });
+    // An expired attempt no longer takes a code, so the text is an API key.
+    if state
+        .oauth
+        .as_ref()
+        .is_some_and(|pending| pending.expires <= state.connection.now())
+    {
+        state.oauth = None;
+    }
+    if let Some(pending) = state.oauth.clone()
+        && pending.integration == integration
+        && !key.is_empty()
+    {
+        state.oauth = None;
+        tell(state, &format!("connecting {integration}"));
+        return vec![Effect::CompleteOAuth {
+            integration: integration.to_string(),
+            attempt: pending.attempt,
+            code: key.to_string(),
+        }];
+    }
+    if key.is_empty() {
+        return connect_interactive(state, integration);
+    }
+    tell(state, &format!("connecting {integration}"));
+    vec![Effect::ConnectKey {
+        integration: integration.to_string(),
+        key: key.to_string(),
+    }]
+}
+
+/// Connect an integration without a typed key: its OAuth method first, then
+/// its login command; a key or environment method says what to provide.
+pub(crate) fn connect_interactive(state: &mut AppState, integration: &str) -> Vec<Effect> {
+    let methods = state
+        .catalog
+        .integrations
+        .items
+        .iter()
+        .find(|item| item.id == integration)
+        .map(|item| item.methods.clone())
+        .unwrap_or_default();
+    let method = |kind: &str| {
+        methods
+            .iter()
+            .find(|method| method.kind == kind)
+            .and_then(|method| method.id.clone())
+    };
+    if let Some(method) = method("oauth") {
+        tell(state, &format!("connecting {integration}"));
+        return vec![Effect::ConnectOAuth {
+            integration: integration.to_string(),
+            method,
+        }];
+    }
+    if let Some(method) = method("command") {
+        tell(
+            state,
+            &format!("connecting {integration} with its login command"),
+        );
+        return vec![Effect::ConnectCommand {
+            integration: integration.to_string(),
+            method,
+        }];
+    }
+    if methods.iter().any(|method| method.kind == "key") || methods.is_empty() {
+        tell(
+            state,
+            &format!("/connect takes the key after the integration: /connect {integration} <key>"),
+        );
+        return Vec::new();
+    }
+    tell(
+        state,
+        &format!("{integration} reads its credentials from the environment"),
+    );
+    Vec::new()
+}
+
+/// The model the next prompt uses: the session's, or the carried pick.
+pub(crate) fn current_model(state: &AppState) -> Option<plasma_protocol::ModelRef> {
+    state
+        .active_session()
+        .and_then(|session_id| state.sessions.get(session_id))
+        .and_then(|summary| summary.model_ref.clone())
+        .or_else(|| state.carry.model.clone())
+}
+
+/// The effort levels a model offers, in catalogue order.
+pub(crate) fn efforts(state: &AppState, model: &plasma_protocol::ModelRef) -> Vec<String> {
+    state
+        .catalog
+        .models
+        .items
+        .iter()
+        .find(|item| item.provider_id == model.provider_id && item.model_id == model.id)
+        .map(|item| {
+            item.variants
+                .iter()
+                .map(|variant| variant.id.clone())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// `/effort` opens the effort picker for the session's model; `/effort <level>`
+/// sets one, and `/effort default` clears it.
+pub(crate) fn effort(state: &mut AppState, name: &str) -> Vec<Effect> {
+    let Some(current) = current_model(state) else {
+        warn(state, "/effort needs a model; pick one with /models");
+        return Vec::new();
+    };
+    if name.is_empty() {
+        return push_overlay(state, Overlay::Effort);
+    }
+    let offered = efforts(state, &current);
+    let variant = (name != "default").then(|| name.to_string());
+    if let Some(variant) = &variant
+        && state.catalog.models.loaded
+        && !offered.contains(variant)
+    {
+        warn(
+            state,
+            &format!(
+                "{}/{} has no effort {variant}",
+                current.provider_id, current.id
+            ),
+        );
+        return Vec::new();
+    }
+    if state.active_session().is_some() {
+        tell(
+            state,
+            &format!("effort {}", variant.as_deref().unwrap_or("default")),
+        );
+    }
+    switch_model(state, &current.provider_id, &current.id, variant)
+}
+
+/// `/ultracode` toggles the session's `ultracode` metadata; `on` and `off`
+/// set it.
+fn ultracode(state: &mut AppState, arguments: &str) -> Vec<Effect> {
+    let Some(session_id) = session(state, "ultracode") else {
+        return Vec::new();
+    };
+    let metadata = state
+        .sessions
+        .get(&session_id)
+        .and_then(|summary| summary.metadata.clone());
+    let current = metadata
+        .as_ref()
+        .and_then(|metadata| metadata.get("ultracode"))
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let on = match arguments.to_lowercase().as_str() {
+        "" => !current,
+        "on" => true,
+        "off" => false,
+        other => {
+            warn(state, &format!("/ultracode takes on or off, not {other}"));
+            return Vec::new();
+        }
+    };
+    let mut next = match metadata {
+        Some(serde_json::Value::Object(map)) => map,
+        _ => serde_json::Map::new(),
+    };
+    next.insert("ultracode".to_string(), serde_json::Value::Bool(on));
+    let next = serde_json::Value::Object(next);
+    state.sessions.set_metadata(&session_id, next.clone());
+    tell(
+        state,
+        if on {
+            "ultracode on: each substantive task is planned as a dynamic workflow"
+        } else {
+            "ultracode off"
+        },
+    );
+    vec![Effect::UpdateSession {
+        session_id,
+        title: None,
+        metadata: Some(next),
+    }]
+}
+
+/// `/cd <directory>` moves the session; the server resolves the directory
+/// against the session's. Before a session exists it switches the location,
+/// resolving a relative directory against the current one here.
+fn change_directory(state: &mut AppState, directory: &str) -> Vec<Effect> {
+    if directory.is_empty() {
+        warn(state, "/cd takes a directory: /cd <directory>");
+        return Vec::new();
+    }
+    if let Some(session_id) = state.active_session.clone() {
+        tell(state, &format!("moving the session to {directory}"));
+        return vec![Effect::MoveSession {
+            session_id,
+            directory: directory.to_string(),
+        }];
+    }
+    let directory = resolve_directory(state.location.directory(), directory);
+    state.notice = Some(Notice::info(format!("switching to {directory}")));
+    vec![Effect::ChangeLocation { directory }]
+}
+
+/// Join a relative directory onto `base` and drop its `.` and `..` parts. An
+/// absolute or `~` directory is kept: the server expands `~`.
+fn resolve_directory(base: Option<&str>, directory: &str) -> String {
+    use std::path::{Component, Path, PathBuf};
+    let path = Path::new(directory);
+    if path.is_absolute() || directory == "~" || directory.starts_with("~/") {
+        return directory.to_string();
+    }
+    let Some(base) = base else {
+        return directory.to_string();
+    };
+    let joined = Path::new(base).join(path);
+    let resolved = joined
+        .components()
+        .fold(PathBuf::new(), |mut resolved, part| {
+            match part {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    resolved.pop();
+                }
+                other => resolved.push(other),
+            }
+            resolved
+        });
+    resolved.to_string_lossy().into_owned()
+}
+
+/// `/save-agent <id>` and `/save-agent-global <id>` save the session's agent.
+fn save_agent(state: &mut AppState, name: &str, id: &str) -> Vec<Effect> {
+    if id.is_empty() {
+        warn(state, &format!("/{name} takes an agent id: /{name} <id>"));
+        return Vec::new();
+    }
+    let Some(session_id) = session(state, name) else {
+        return Vec::new();
+    };
+    vec![Effect::SaveAgent {
+        session_id,
+        id: id.to_string(),
+        global: name == "save-agent-global",
+    }]
+}

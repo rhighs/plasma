@@ -1,0 +1,1139 @@
+//! Summoned surfaces, their row models and per-session display preferences.
+//!
+//! Only the top surface receives input. Rows are derived here from state so the
+//! renderer chooses colours and widths but never decides what exists. Every
+//! surface distinguishes loading, error, zero rows and no filter match so the
+//! renderer can reserve one fixed height for all four.
+
+use crate::app::AppState;
+use crate::commands::{self, COMMANDS, Group};
+use crate::settings::{Setting, THEMES, screen_label};
+use crate::workflow::{RowState, duration_text, resume_in, token_count};
+use plasma_protocol::{AgentMode, TaskStatus, WorkflowStatus};
+use std::collections::BTreeSet;
+
+/// One summoned surface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Overlay {
+    Sessions,
+    Models,
+    Help,
+    Agents,
+    Workflows,
+    Approvals,
+    Palette,
+    /// The primary agents `/agents` switches between.
+    AgentPicker,
+    Skills,
+    Mcp,
+    /// Integrations `/connect` can add a key to.
+    Connect,
+    Themes,
+    Settings,
+    /// The `/btw` answer.
+    Answer,
+    /// The reasoning effort levels of the session's model.
+    Effort,
+}
+
+impl Overlay {
+    /// The title drawn over the surface.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Sessions => "sessions",
+            Self::Models => "models",
+            Self::Help => "help",
+            Self::Agents => "tasks",
+            Self::Workflows => "workflows",
+            Self::Approvals => "approvals",
+            Self::Palette => "commands",
+            Self::AgentPicker => "agents",
+            Self::Skills => "skills",
+            Self::Mcp => "mcp servers",
+            Self::Connect => "integrations",
+            Self::Themes => "theme",
+            Self::Settings => "settings",
+            Self::Answer => "btw",
+            Self::Effort => "effort",
+        }
+    }
+
+    /// Whether arrow keys move a row selection.
+    pub fn selectable(self) -> bool {
+        true
+    }
+
+    /// The line shown before the first read completes.
+    pub fn empty_message(self) -> &'static str {
+        match self {
+            Self::Sessions => "no sessions",
+            Self::Models => "no models",
+            Self::Help => "no help",
+            Self::Agents => "no child sessions",
+            Self::Workflows => "no workflows",
+            Self::Approvals => "no saved approvals",
+            Self::Palette => "no commands",
+            Self::AgentPicker => "no agents",
+            Self::Skills => "no skills installed",
+            Self::Mcp => "no mcp servers configured",
+            Self::Connect => "no integrations",
+            Self::Themes => "no themes",
+            Self::Settings => "no settings",
+            Self::Answer => "asking",
+            Self::Effort => "this model has no effort levels",
+        }
+    }
+
+    /// The message shown when a filter matches nothing.
+    pub fn no_match_message(self) -> &'static str {
+        match self {
+            Self::Sessions => "no matching sessions",
+            Self::Models => "no matching models",
+            Self::Help => "no matching help",
+            Self::Agents => "no matching agents",
+            Self::Workflows => "no matching workflows",
+            Self::Approvals => "no matching approvals",
+            Self::Palette => "no matching commands",
+            Self::AgentPicker => "no matching agents",
+            Self::Skills => "no matching skills",
+            Self::Mcp => "no matching mcp servers",
+            Self::Connect => "no matching integrations",
+            Self::Themes => "no matching themes",
+            Self::Settings => "no matching settings",
+            Self::Answer => "no matching lines",
+            Self::Effort => "no matching effort",
+        }
+    }
+}
+
+/// What activating a row means beyond selecting it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RowKind {
+    /// The surface's own entity: a session, model, command or run.
+    #[default]
+    Item,
+    /// A workflow definition the operator can launch.
+    WorkflowDefinition,
+    /// A section title of the help sheet; accepting it does nothing.
+    Header,
+    /// A help row for a slash command; accepting it puts it in the draft.
+    Command,
+}
+
+/// One row of a summoned surface.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    pub id: String,
+    pub title: String,
+    pub detail: Option<String>,
+    pub state: RowState,
+    pub cost: Option<f64>,
+    pub updated: Option<f64>,
+    pub kind: RowKind,
+}
+
+impl Row {
+    fn new(id: impl Into<String>, title: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            detail: None,
+            state: RowState::Pending,
+            cost: None,
+            updated: None,
+            kind: RowKind::Item,
+        }
+    }
+
+    fn kind(mut self, kind: RowKind) -> Self {
+        self.kind = kind;
+        self
+    }
+
+    fn definition(mut self) -> Self {
+        self.kind = RowKind::WorkflowDefinition;
+        self
+    }
+
+    fn detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+
+    fn state(mut self, state: RowState) -> Self {
+        self.state = state;
+        self
+    }
+
+    fn usage(mut self, cost: f64, updated: f64) -> Self {
+        self.cost = Some(cost);
+        self.updated = Some(updated);
+        self
+    }
+}
+
+/// The four non-list states plus the list itself.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Rows {
+    Loading,
+    Error(String),
+    Empty(&'static str),
+    NoMatch(&'static str),
+    Items(Vec<Row>),
+}
+
+impl Rows {
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Items(rows) => rows.len(),
+            _ => 0,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn items(&self) -> &[Row] {
+        match self {
+            Self::Items(rows) => rows,
+            _ => &[],
+        }
+    }
+}
+
+/// One entry on the stack and its transient interaction state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Surface {
+    kind: Overlay,
+    filter: String,
+    selected: usize,
+    loading: bool,
+    error: Option<String>,
+}
+
+impl Surface {
+    fn new(kind: Overlay) -> Self {
+        Self {
+            kind,
+            filter: String::new(),
+            selected: 0,
+            loading: false,
+            error: None,
+        }
+    }
+
+    pub fn kind(&self) -> Overlay {
+        self.kind
+    }
+
+    pub fn filter(&self) -> &str {
+        &self.filter
+    }
+
+    pub fn selected(&self) -> usize {
+        self.selected
+    }
+
+    pub fn loading(&self) -> bool {
+        self.loading
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    /// Mark the surface as waiting for its first read.
+    pub fn begin(&mut self) {
+        self.loading = true;
+        self.error = None;
+    }
+
+    /// Record a read failure. The message stays visible until a retry starts.
+    pub fn fail(&mut self, error: String) {
+        self.loading = false;
+        self.error = Some(error);
+    }
+
+    /// Clear a completed read.
+    pub fn complete(&mut self) {
+        self.loading = false;
+        self.error = None;
+    }
+
+    pub fn set_filter(&mut self, filter: String) {
+        if self.filter == filter {
+            return;
+        }
+        self.filter = filter;
+        self.selected = 0;
+    }
+
+    /// Move the selection inside `rows`, wrapping at both ends.
+    pub fn move_selection(&mut self, delta: isize, rows: usize) {
+        if rows == 0 || !self.kind.selectable() {
+            return;
+        }
+        let rows = rows as isize;
+        let current = self.selected.min(rows as usize - 1) as isize;
+        let next = (current + delta).rem_euclid(rows);
+        self.selected = next as usize;
+    }
+}
+
+/// The overlay stack plus per-session display preferences.
+#[derive(Debug, Clone, Default)]
+pub struct Overlays {
+    stack: Vec<Surface>,
+    reasoning_hidden: BTreeSet<String>,
+}
+
+impl Overlays {
+    /// Push an overlay, or move an existing one to the top without losing its
+    /// filter or selection.
+    pub fn push(&mut self, overlay: Overlay) {
+        if self.top() == Some(overlay) {
+            return;
+        }
+        if let Some(index) = self
+            .stack
+            .iter()
+            .position(|surface| surface.kind == overlay)
+        {
+            let surface = self.stack.remove(index);
+            self.stack.push(surface);
+            return;
+        }
+        self.stack.push(Surface::new(overlay));
+    }
+
+    /// Pop the top overlay. Escape on an empty stack is a no-op.
+    pub fn pop(&mut self) -> Option<Overlay> {
+        self.stack.pop().map(|surface| surface.kind)
+    }
+
+    /// Close one overlay wherever it sits on the stack.
+    pub fn close(&mut self, overlay: Overlay) -> bool {
+        let Some(index) = self
+            .stack
+            .iter()
+            .position(|surface| surface.kind == overlay)
+        else {
+            return false;
+        };
+        self.stack.remove(index);
+        true
+    }
+
+    /// The overlay that owns input, if any.
+    pub fn top(&self) -> Option<Overlay> {
+        self.stack.last().map(Surface::kind)
+    }
+
+    pub fn top_surface(&self) -> Option<&Surface> {
+        self.stack.last()
+    }
+
+    pub fn top_surface_mut(&mut self) -> Option<&mut Surface> {
+        self.stack.last_mut()
+    }
+
+    /// The top surface of one kind, even when another overlay is above it.
+    pub fn surface_mut(&mut self, overlay: Overlay) -> Option<&mut Surface> {
+        self.stack
+            .iter_mut()
+            .find(|surface| surface.kind == overlay)
+    }
+
+    pub fn surface(&self, overlay: Overlay) -> Option<&Surface> {
+        self.stack.iter().find(|surface| surface.kind == overlay)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.stack.is_empty()
+    }
+
+    pub fn stack(&self) -> &[Surface] {
+        &self.stack
+    }
+
+    /// Reasoning is visible by default; the toggle is per session.
+    pub fn reasoning_visible(&self, session_id: &str) -> bool {
+        !self.reasoning_hidden.contains(session_id)
+    }
+
+    /// Toggle reasoning for one session and return the new visibility.
+    pub fn toggle_reasoning(&mut self, session_id: &str) -> bool {
+        if self.reasoning_hidden.remove(session_id) {
+            return true;
+        }
+        self.reasoning_hidden.insert(session_id.to_string());
+        false
+    }
+
+    pub fn set_reasoning_visible(&mut self, session_id: &str, visible: bool) {
+        if visible {
+            self.reasoning_hidden.remove(session_id);
+            return;
+        }
+        self.reasoning_hidden.insert(session_id.to_string());
+    }
+}
+
+/// Derive the rows of one surface. `filter` usually comes from the surface.
+pub fn rows(state: &AppState, overlay: Overlay, filter: &str) -> Rows {
+    let needle = filter.trim().to_ascii_lowercase();
+    let items = match overlay {
+        Overlay::Sessions => session_rows(state),
+        Overlay::Models => model_rows(state),
+        Overlay::Agents => agent_rows(state),
+        Overlay::Workflows => workflow_rows(state),
+        Overlay::Approvals => approval_rows(state),
+        Overlay::Palette => command_rows(state),
+        Overlay::Help => help_rows(state),
+        Overlay::AgentPicker => agent_picker_rows(state),
+        Overlay::Skills => skill_rows(state),
+        Overlay::Mcp => mcp_rows(state),
+        Overlay::Connect => integration_rows(state),
+        Overlay::Themes => theme_rows(state),
+        Overlay::Settings => settings_rows(state),
+        Overlay::Answer => answer_rows(state),
+        Overlay::Effort => effort_rows(state),
+    };
+    // The palette ranks by the fuzzy scorer; lists keep their own order. A
+    // filtered help sheet drops its section titles.
+    let filtered: Vec<Row> = if overlay == Overlay::Palette {
+        crate::fuzzy::filter(items, &needle, |row| row.title.as_str())
+    } else if overlay == Overlay::Help && !needle.is_empty() {
+        items
+            .into_iter()
+            .filter(|row| row.kind != RowKind::Header && matches(row, &needle))
+            .collect()
+    } else {
+        items
+            .into_iter()
+            .filter(|row| matches(row, &needle))
+            .collect()
+    };
+    if filtered.is_empty() {
+        if !needle.is_empty() {
+            return Rows::NoMatch(overlay.no_match_message());
+        }
+        return Rows::Empty(overlay.empty_message());
+    }
+    Rows::Items(filtered)
+}
+
+/// Rows respecting a surface's loading and error states.
+pub fn surface_rows(state: &AppState, surface: &Surface) -> Rows {
+    if let Some(error) = surface.error() {
+        return Rows::Error(error.to_string());
+    }
+    if surface.loading() {
+        return Rows::Loading;
+    }
+    rows(state, surface.kind(), surface.filter())
+}
+
+/// Every session, newest first, with its state, cost and last activity.
+pub fn session_rows(state: &AppState) -> Vec<Row> {
+    state
+        .sessions
+        .summaries()
+        .into_iter()
+        .map(|summary| {
+            Row::new(
+                summary.id.clone(),
+                summary.title.clone().unwrap_or_else(|| summary.id.clone()),
+            )
+            .detail(
+                summary
+                    .agent
+                    .clone()
+                    .unwrap_or_else(|| "session".to_string()),
+            )
+            .state(match summary.status {
+                crate::session::SessionStatus::Running => RowState::Running,
+                crate::session::SessionStatus::Idle => RowState::Idle,
+            })
+            .usage(summary.cost, summary.updated)
+        })
+        .collect()
+}
+
+/// Every enabled model, provider ordered.
+pub fn model_rows(state: &AppState) -> Vec<Row> {
+    state
+        .catalog
+        .models
+        .items
+        .iter()
+        .map(|model| {
+            Row::new(
+                model.id.clone(),
+                format!("{}/{}", model.provider_id, model.model_id),
+            )
+            .detail(model.name.clone())
+            .state(if model.enabled {
+                RowState::Ready
+            } else {
+                RowState::Blocked
+            })
+        })
+        .collect()
+}
+
+/// Every child of the active session: loaded summaries plus parented tasks.
+pub fn agent_rows(state: &AppState) -> Vec<Row> {
+    let Some(active) = state.active_session() else {
+        return Vec::new();
+    };
+    let mut rows: Vec<Row> = state
+        .sessions
+        .summaries()
+        .into_iter()
+        .filter(|summary| summary.parent_id.as_deref() == Some(active))
+        .map(|summary| {
+            Row::new(
+                summary.id.clone(),
+                summary.title.clone().unwrap_or_else(|| summary.id.clone()),
+            )
+            .detail(summary.agent.clone().unwrap_or_else(|| "agent".to_string()))
+            .state(match summary.status {
+                crate::session::SessionStatus::Running => RowState::Running,
+                crate::session::SessionStatus::Idle => RowState::Idle,
+            })
+            .usage(summary.cost, summary.updated)
+        })
+        .collect();
+    for task in state
+        .workflow
+        .tasks()
+        .filter(|task| task.parent_id == active)
+    {
+        let Some(session_id) = &task.session_id else {
+            continue;
+        };
+        if rows.iter().any(|row| &row.id == session_id) {
+            continue;
+        }
+        let usage = state.workflow.usage(session_id);
+        rows.push(
+            Row::new(session_id.clone(), task.title.clone())
+                .detail(task.agent.clone().unwrap_or_else(|| "agent".to_string()))
+                .state(task_state(task.status))
+                .usage(usage.map_or(0.0, |usage| usage.cost), task.time.updated),
+        );
+    }
+    rows.sort_by(|left, right| {
+        right
+            .updated
+            .unwrap_or_default()
+            .total_cmp(&left.updated.unwrap_or_default())
+            .then_with(|| left.id.cmp(&right.id))
+    });
+    rows
+}
+
+/// Every workflow run the client has seen, newest write first, then the
+/// definitions the active session can launch.
+pub fn workflow_rows(state: &AppState) -> Vec<Row> {
+    let mut rows: Vec<Row> = state
+        .workflow
+        .runs()
+        .map(|run| {
+            let projection = state.workflow.projection_for(&run.id);
+            let (_, total) = projection.totals();
+            let mut parts = vec![duration_text(projection.elapsed(state.connection.now()))];
+            if total > 0 {
+                parts.push(format!(
+                    "{total} {}",
+                    if total == 1 { "agent" } else { "agents" }
+                ));
+            }
+            let tokens = projection.tokens();
+            if tokens > 0 {
+                parts.push(format!("{} tok", token_count(tokens)));
+            }
+            let resume = state.workflow.resume_at(run);
+            if let Some(resume) = resume {
+                parts.push(format!(
+                    "resumes in {}",
+                    resume_in(state.connection.now(), resume)
+                ));
+            }
+            let detail = parts.join(" · ");
+            Row::new(run.id.clone(), run.workflow.clone())
+                .detail(detail)
+                .state(if resume.is_some() {
+                    RowState::Waiting
+                } else {
+                    workflow_state(run.status)
+                })
+                .usage(projection.cost(), run.time.updated)
+        })
+        .collect();
+    if let Some(session_id) = state.active_session() {
+        let mut definitions: Vec<Row> = state
+            .workflow
+            .definitions(session_id)
+            .iter()
+            .map(|definition| {
+                let phases = definition.phases.len();
+                let detail = match definition.description.clone() {
+                    Some(description) => format!(
+                        "launch · {} phases · {} · {description}",
+                        phases,
+                        source_label(definition.source)
+                    ),
+                    None => format!(
+                        "launch · {} phases · {}",
+                        phases,
+                        source_label(definition.source)
+                    ),
+                };
+                Row::new(definition.name.clone(), definition.name.clone())
+                    .detail(detail)
+                    .state(RowState::Ready)
+                    .definition()
+            })
+            .collect();
+        definitions.sort_by(|left, right| left.title.cmp(&right.title));
+        rows.extend(definitions);
+    }
+    rows
+}
+
+/// Every saved `always` approval for the project this client is attached to.
+pub fn approval_rows(state: &AppState) -> Vec<Row> {
+    let Some(project) = state.location.directory() else {
+        return Vec::new();
+    };
+    state
+        .workflow
+        .approvals()
+        .for_project(project)
+        .into_iter()
+        .map(|entry| {
+            Row::new(entry.workflow.clone(), entry.workflow.clone())
+                .detail(format!(
+                    "always · script {} · {project}",
+                    &entry.digest[..8.min(entry.digest.len())]
+                ))
+                .state(RowState::Ready)
+        })
+        .collect()
+}
+
+fn source_label(source: plasma_protocol::WorkflowSource) -> &'static str {
+    match source {
+        plasma_protocol::WorkflowSource::Builtin => "built-in",
+        plasma_protocol::WorkflowSource::Project => "project",
+        plasma_protocol::WorkflowSource::Global => "personal",
+        plasma_protocol::WorkflowSource::Dynamic => "dynamic",
+    }
+}
+
+/// Every slash command: the server commands the client manifest does not
+/// name, then the manifest.
+pub fn command_rows(state: &AppState) -> Vec<Row> {
+    let mut rows: Vec<Row> = state
+        .catalog
+        .commands
+        .items
+        .iter()
+        .filter(|command| commands::find(&command.name).is_none())
+        .map(|command| {
+            let mut row = Row::new(command.name.clone(), format!("/{}", command.name));
+            if let Some(description) = &command.description {
+                row = row.detail(description.clone());
+            }
+            row
+        })
+        .collect();
+    rows.extend(
+        COMMANDS
+            .iter()
+            .map(|spec| Row::new(spec.name, format!("/{}", spec.name)).detail(spec.description)),
+    );
+    rows
+}
+
+/// The chord bound to a keybind id: the runtime's live label, else the
+/// manifest default. `None` when the id is unbound.
+pub fn chord_label(state: &AppState, keybind: &str, default: &str) -> Option<String> {
+    match state.keybinds.get(keybind) {
+        Some(label) if label.is_empty() => None,
+        Some(label) => Some(label.clone()),
+        None => Some(default.to_string()),
+    }
+}
+
+/// The help sheet: one section per command group, generated from the
+/// manifest with each command's live chord, then the server's own commands,
+/// then the fixed keys.
+pub fn help_rows(state: &AppState) -> Vec<Row> {
+    let mut rows = Vec::new();
+    for group in Group::ALL {
+        rows.push(header(group.label()));
+        for spec in COMMANDS.iter().filter(|spec| spec.group == group) {
+            let usage = if spec.args.is_empty() {
+                format!("/{}", spec.name)
+            } else {
+                format!("/{} {}", spec.name, spec.args)
+            };
+            let mut detail = spec.description.to_string();
+            if !spec.aliases.is_empty() {
+                let aliases: Vec<String> = spec
+                    .aliases
+                    .iter()
+                    .map(|alias| format!("/{alias}"))
+                    .collect();
+                detail.push_str(&format!(" (also {})", aliases.join(", ")));
+            }
+            if let (Some(keybind), Some(chord)) = (spec.keybind, spec.chord)
+                && let Some(label) = chord_label(state, keybind, chord)
+            {
+                detail = format!("{label} · {detail}");
+            }
+            rows.push(
+                Row::new(spec.name, usage)
+                    .detail(detail)
+                    .state(RowState::Ready)
+                    .kind(RowKind::Command),
+            );
+        }
+    }
+    let server: Vec<Row> = command_rows(state)
+        .into_iter()
+        .filter(|row| commands::find(&row.id).is_none())
+        .map(|row| row.state(RowState::Ready).kind(RowKind::Command))
+        .collect();
+    if !server.is_empty() {
+        rows.push(header("server commands"));
+        rows.extend(server);
+    }
+    rows.push(header("keys"));
+    rows.extend(KEYS.iter().filter_map(|(keybind, chord, description)| {
+        let label = match keybind {
+            Some(keybind) => chord_label(state, keybind, chord)?,
+            None => (*chord).to_string(),
+        };
+        // ctrl+c always interrupts through its fixed row; the rebindable
+        // interrupt only earns a row once it names another chord.
+        if *keybind == Some("session.interrupt") && label == "ctrl+c" {
+            return None;
+        }
+        Some(
+            Row::new(format!("key:{}", keybind.unwrap_or(chord)), label)
+                .detail(*description)
+                .state(RowState::Ready),
+        )
+    }));
+    rows
+}
+
+fn header(label: &str) -> Row {
+    Row::new(format!("group:{label}"), label)
+        .state(RowState::Ready)
+        .kind(RowKind::Header)
+}
+
+/// The fixed keys of the help sheet: the keybind id that rebinds a key, if
+/// any, its default chord and what it does.
+pub const KEYS: &[(Option<&str>, &str, &str)] = &[
+    (
+        None,
+        "enter",
+        "submit the prompt; on an empty draft open the focused child",
+    ),
+    (
+        None,
+        "alt+enter · ctrl+j",
+        "insert a newline; shift+enter too where the terminal reports it apart from enter",
+    ),
+    (
+        None,
+        "!",
+        "shell mode on an empty draft; esc or ctrl+c leaves it",
+    ),
+    (
+        None,
+        "f1 · ?",
+        "this sheet; ? only while the draft is empty",
+    ),
+    (Some("command.palette.show"), "ctrl+p", "command palette"),
+    (
+        None,
+        "up · down",
+        "move the cursor or the overlay selection",
+    ),
+    (
+        None,
+        "alt+up · alt+down",
+        "walk the submitted prompt history",
+    ),
+    (
+        None,
+        "left · right",
+        "move the cursor, or extend the selection with shift",
+    ),
+    (None, "home · end", "jump to the line start or end"),
+    (
+        None,
+        "ctrl+c",
+        "interrupt a turn, else clear the draft, else quit",
+    ),
+    (
+        Some("session.interrupt"),
+        "ctrl+c",
+        "also interrupts a running turn",
+    ),
+    (
+        None,
+        "ctrl+l",
+        "re-emit the transcript at the current width",
+    ),
+    (
+        Some("session.toggle.thinking"),
+        "ctrl+x t",
+        "show or hide reasoning for this session",
+    ),
+    (None, "ctrl+o", "expand a tool run; again for older"),
+    (
+        Some("session.retry"),
+        "ctrl+r",
+        "retry the newest rejected prompt",
+    ),
+    (
+        Some("session.background"),
+        "ctrl+b",
+        "move running foreground tools to the background",
+    ),
+    (None, "ctrl+u", "clear the draft"),
+    (
+        Some("session.page.up"),
+        "pageup",
+        "scroll the fullscreen transcript toward older output",
+    ),
+    (
+        Some("session.page.down"),
+        "pagedown",
+        "scroll the fullscreen transcript toward newer output",
+    ),
+    (
+        None,
+        "enter · esc · space",
+        "open a phase's agents then an agent · back one level · close",
+    ),
+    (Some("workflow.pause"), "p", "pause or resume the workflow"),
+    (
+        Some("workflow.stop"),
+        "x",
+        "stop the workflow, or the selected running agent",
+    ),
+    (Some("workflow.restart"), "r", "restart the selected agent"),
+    (Some("workflow.save"), "s", "save the workflow script"),
+    (
+        Some("workflow.filter"),
+        "f",
+        "cycle the agent status filter",
+    ),
+    (
+        Some("workflow.approvals"),
+        "a",
+        "open the saved launch approvals from the progress view",
+    ),
+    (None, "x · d", "revoke the selected saved approval"),
+    (
+        None,
+        "o · a · d",
+        "allow once · always · deny a workflow launch",
+    ),
+    (None, "tab", "next form field"),
+    (
+        None,
+        "space · left · right",
+        "pick or toggle a form option · move between options",
+    ),
+    (
+        None,
+        "1/a · 2/s · 3/d/esc",
+        "allow a permission once · always · reject it",
+    ),
+    (
+        None,
+        "esc",
+        "dismiss the popup, request, overlay or child session",
+    ),
+];
+
+/// The primary agents the session can switch to; the session's own agent is
+/// marked running.
+pub fn agent_picker_rows(state: &AppState) -> Vec<Row> {
+    let current = state
+        .active_session()
+        .and_then(|session_id| state.sessions.get(session_id))
+        .and_then(|summary| summary.agent.clone())
+        .or_else(|| state.carry.agent.clone());
+    state
+        .catalog
+        .agents
+        .items
+        .iter()
+        .filter(|agent| !agent.hidden && agent.mode != AgentMode::Subagent)
+        .map(|agent| {
+            Row::new(agent.id.clone(), agent.id.clone())
+                .detail(
+                    agent
+                        .description
+                        .clone()
+                        .unwrap_or_else(|| agent.name.clone()),
+                )
+                .state(if current.as_deref() == Some(agent.id.as_str()) {
+                    RowState::Running
+                } else {
+                    RowState::Ready
+                })
+        })
+        .collect()
+}
+
+/// Every installed skill with its scope.
+pub fn skill_rows(state: &AppState) -> Vec<Row> {
+    state
+        .catalog
+        .skills
+        .items
+        .iter()
+        .map(|skill| {
+            let scope = skill.scope.clone().unwrap_or_else(|| "skill".to_string());
+            let detail = match &skill.description {
+                Some(description) => format!("{scope} · {description}"),
+                None => format!("{scope} · {}", skill.path),
+            };
+            Row::new(skill.name.clone(), skill.name.clone())
+                .detail(detail)
+                .state(RowState::Ready)
+        })
+        .collect()
+}
+
+/// Every configured MCP server and its connection state.
+pub fn mcp_rows(state: &AppState) -> Vec<Row> {
+    state
+        .catalog
+        .mcp
+        .items
+        .iter()
+        .map(|server| {
+            let row_state = match server.status.status.as_str() {
+                "connected" => RowState::Completed,
+                "pending" => RowState::Running,
+                "failed" => RowState::Failed,
+                "needs_auth" => RowState::Waiting,
+                "disabled" => RowState::Idle,
+                _ => RowState::Unknown,
+            };
+            let mut detail = server.status.status.replace('_', " ");
+            if let Some(error) = &server.status.error {
+                detail.push_str(&format!(" · {error}"));
+            }
+            Row::new(server.name.clone(), server.name.clone())
+                .detail(detail)
+                .state(row_state)
+        })
+        .collect()
+}
+
+/// Integrations that accept a key, with how many connections each has.
+pub fn integration_rows(state: &AppState) -> Vec<Row> {
+    state
+        .catalog
+        .integrations
+        .items
+        .iter()
+        .map(|integration| {
+            let connections = integration.connections.len();
+            let methods: Vec<&str> = integration
+                .methods
+                .iter()
+                .map(|method| match method.kind.as_str() {
+                    "oauth" => "oauth",
+                    "command" => "login command",
+                    "key" => "api key",
+                    "env" => "environment",
+                    other => other,
+                })
+                .collect();
+            let detail = if connections == 0 {
+                format!(
+                    "{} · {} · not connected",
+                    integration.name,
+                    methods.join(", ")
+                )
+            } else {
+                format!(
+                    "{} · {} · {connections} connected",
+                    integration.name,
+                    methods.join(", ")
+                )
+            };
+            Row::new(integration.id.clone(), integration.id.clone())
+                .detail(detail)
+                .state(if connections == 0 {
+                    RowState::Ready
+                } else {
+                    RowState::Completed
+                })
+        })
+        .collect()
+}
+
+/// The colour tiers; the stored one is marked running.
+/// `default` and every effort level the session's model offers; the one in
+/// use is marked.
+pub fn effort_rows(state: &AppState) -> Vec<Row> {
+    let Some(model) = crate::slash::current_model(state) else {
+        return Vec::new();
+    };
+    let offered = crate::slash::efforts(state, &model);
+    if offered.is_empty() {
+        return Vec::new();
+    }
+    let current = model.variant.as_deref().unwrap_or("default");
+    let slug = format!("{}/{}", model.provider_id, model.id);
+    std::iter::once("default".to_string())
+        .chain(offered)
+        .map(|level| {
+            let row = Row::new(level.clone(), level.clone()).detail(slug.clone());
+            row.state(if level == current {
+                RowState::Running
+            } else {
+                RowState::Ready
+            })
+        })
+        .collect()
+}
+
+pub fn theme_rows(state: &AppState) -> Vec<Row> {
+    let current = state.settings.theme_name();
+    THEMES
+        .iter()
+        .map(|(name, description)| {
+            Row::new(*name, *name)
+                .detail(*description)
+                .state(if *name == current {
+                    RowState::Running
+                } else {
+                    RowState::Ready
+                })
+        })
+        .collect()
+}
+
+/// Every client setting with its value, then the command keys, read-only.
+pub fn settings_rows(state: &AppState) -> Vec<Row> {
+    let mut rows: Vec<Row> = Setting::ALL
+        .into_iter()
+        .map(|setting| {
+            let value = match setting {
+                Setting::Screen => screen_label(state.screen),
+                Setting::Thinking if state.settings.thinking.unwrap_or(true) => "shown",
+                Setting::Thinking => "hidden",
+                Setting::Theme => state.settings.theme_name(),
+            };
+            Row::new(setting.id(), format!("{} · {value}", setting.label()))
+                .detail("enter changes it")
+                .state(RowState::Ready)
+        })
+        .collect();
+    rows.push(header("keys, rebound in cli.json"));
+    rows.extend(COMMANDS.iter().filter_map(|spec| {
+        let (keybind, chord) = (spec.keybind?, spec.chord?);
+        let label = chord_label(state, keybind, chord).unwrap_or_else(|| "unbound".to_string());
+        Some(
+            Row::new(
+                format!("key:{keybind}"),
+                format!("{label} · /{}", spec.name),
+            )
+            .detail(keybind)
+            .state(RowState::Idle)
+            .kind(RowKind::Header),
+        )
+    }));
+    rows
+}
+
+/// The `/btw` question, then the answer one line per row. Empty while the
+/// answer is outstanding, so the overlay shows its loading line.
+pub fn answer_rows(state: &AppState) -> Vec<Row> {
+    let Some((question, Some(answer))) = &state.btw else {
+        return Vec::new();
+    };
+    let mut rows = vec![header(&format!("btw: {question}"))];
+    rows.extend(
+        answer
+            .lines()
+            .enumerate()
+            .map(|(index, line)| Row::new(format!("line:{index}"), line).state(RowState::Ready)),
+    );
+    rows
+}
+
+/// A short, human activity age. `0` means unknown and renders as empty.
+pub fn format_age(now: f64, updated: f64) -> String {
+    let seconds = ((now - updated) / 1000.0).max(0.0);
+    if updated <= 0.0 || !seconds.is_finite() {
+        return String::new();
+    }
+    if seconds < 45.0 {
+        return "now".to_string();
+    }
+    let minutes = (seconds / 60.0).round();
+    if minutes < 60.0 {
+        return format!("{}m ago", minutes as u64);
+    }
+    let hours = minutes / 60.0;
+    if hours < 24.0 {
+        return format!("{}h ago", hours as u64);
+    }
+    format!("{}d ago", (hours / 24.0) as u64)
+}
+
+fn matches(row: &Row, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    row.title.to_ascii_lowercase().contains(needle)
+        || row
+            .detail
+            .as_ref()
+            .is_some_and(|detail| detail.to_ascii_lowercase().contains(needle))
+        || row.id.to_ascii_lowercase().contains(needle)
+}
+
+fn task_state(status: TaskStatus) -> RowState {
+    match status {
+        TaskStatus::Pending => RowState::Pending,
+        TaskStatus::Blocked => RowState::Blocked,
+        TaskStatus::Ready => RowState::Ready,
+        TaskStatus::Running => RowState::Running,
+        TaskStatus::Waiting => RowState::Waiting,
+        TaskStatus::Completed => RowState::Completed,
+        TaskStatus::Failed => RowState::Failed,
+        TaskStatus::Cancelled => RowState::Cancelled,
+        TaskStatus::TimedOut => RowState::TimedOut,
+    }
+}
+
+fn workflow_state(status: WorkflowStatus) -> RowState {
+    match status {
+        WorkflowStatus::Queued => RowState::Pending,
+        WorkflowStatus::Running => RowState::Running,
+        WorkflowStatus::Waiting | WorkflowStatus::Paused => RowState::Waiting,
+        WorkflowStatus::Completed => RowState::Completed,
+        WorkflowStatus::Failed => RowState::Failed,
+        WorkflowStatus::Cancelled => RowState::Cancelled,
+    }
+}

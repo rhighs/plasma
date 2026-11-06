@@ -1,0 +1,95 @@
+//! Client-owned settings the `/settings` and `/theme` overlays change.
+//!
+//! The runtime stores them in the Rust-owned `state.json`; `cli.json` stays
+//! read-only. An unset field leaves the `cli.json` value or detection in force.
+
+use crate::config::ScreenMode;
+use serde::{Deserialize, Serialize};
+
+/// The colour tiers `/theme` offers, `auto` first.
+pub const THEMES: &[(&str, &str)] = &[
+    (
+        "auto",
+        "detect from PLASMA_COLOR, NO_COLOR, COLORTERM and TERM",
+    ),
+    ("truecolor", "24-bit colour"),
+    ("256", "xterm-256 colours"),
+    ("16", "the 16 ANSI colours"),
+    ("mono", "no colour; bold and italic stay"),
+];
+
+/// The persisted settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Settings {
+    /// `fullscreen` or `inline`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<String>,
+    /// Whether reasoning shows by default in a newly opened session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<bool>,
+    /// One of the [`THEMES`] names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<String>,
+}
+
+impl Settings {
+    pub fn screen_mode(&self) -> Option<ScreenMode> {
+        self.screen.as_deref().and_then(ScreenMode::parse)
+    }
+
+    /// The theme name, `auto` when unset or unknown.
+    pub fn theme_name(&self) -> &str {
+        self.theme
+            .as_deref()
+            .filter(|name| THEMES.iter().any(|(theme, _)| theme == name))
+            .unwrap_or("auto")
+    }
+}
+
+/// One row of the settings overlay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Setting {
+    Screen,
+    Thinking,
+    Theme,
+}
+
+impl Setting {
+    pub const ALL: [Setting; 3] = [Setting::Screen, Setting::Thinking, Setting::Theme];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Screen => "setting.screen",
+            Self::Thinking => "setting.thinking",
+            Self::Theme => "setting.theme",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|setting| setting.id() == id)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Screen => "screen",
+            Self::Thinking => "reasoning",
+            Self::Theme => "theme",
+        }
+    }
+}
+
+pub fn screen_label(mode: ScreenMode) -> &'static str {
+    match mode {
+        ScreenMode::Fullscreen => "fullscreen",
+        ScreenMode::Inline => "inline",
+    }
+}
+
+/// The theme after `current` in [`THEMES`], wrapping.
+pub fn next_theme(current: &str) -> &'static str {
+    let index = THEMES
+        .iter()
+        .position(|(name, _)| *name == current)
+        .map_or(0, |index| (index + 1) % THEMES.len());
+    THEMES[index].0
+}

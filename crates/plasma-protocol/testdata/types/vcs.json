@@ -1,0 +1,8 @@
+{
+  "location": { "directory": "/tmp/app" },
+  "data": [
+    { "file": "crates/plasma-protocol/src/client.rs", "additions": 120, "deletions": 4, "status": "modified" },
+    { "file": "crates/plasma-protocol/src/sse.rs", "additions": 90, "deletions": 0, "status": "added" },
+    { "file": "packages/tui/src/app.tsx", "additions": 0, "deletions": 300, "status": "deleted" }
+  ]
+}

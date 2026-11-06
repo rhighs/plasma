@@ -1,0 +1,176 @@
+{
+  "data": [
+    {
+      "id": "msg_user",
+      "time": { "created": 1760000000000 },
+      "type": "user",
+      "text": "Fix the failing test",
+      "files": [{ "data": "aGVsbG8=", "mime": "text/plain", "name": "note.txt" }],
+      "agents": [{ "name": "explore" }],
+      "skills": [{ "id": "sk_1", "name": "debug" }]
+    },
+    {
+      "id": "msg_assistant",
+      "time": { "created": 1760000001000, "streamed": 1760000002000, "completed": 1760000003000 },
+      "type": "assistant",
+      "agent": "build",
+      "model": { "id": "claude-sonnet-4-6", "providerID": "anthropic", "variant": "thinking" },
+      "content": [
+        { "type": "reasoning", "text": "The failure is in the parser.", "time": { "created": 1760000001100 } },
+        { "type": "text", "text": "I will inspect the parser." },
+        {
+          "type": "tool",
+          "id": "call_stream",
+          "name": "read",
+          "executed": false,
+          "state": { "status": "streaming", "input": "{\"file\":" },
+          "time": { "created": 1760000001200 }
+        },
+        {
+          "type": "tool",
+          "id": "call_run",
+          "name": "grep",
+          "executed": true,
+          "state": { "status": "running", "input": { "pattern": "todo" }, "metadata": { "queued": true } },
+          "time": { "created": 1760000001300, "ran": 1760000001400 }
+        },
+        {
+          "type": "tool",
+          "id": "call_done",
+          "name": "read",
+          "executed": true,
+          "state": {
+            "status": "completed",
+            "input": { "file": "src/lib.rs" },
+            "content": [{ "type": "text", "text": "fn main() {}" }],
+            "metadata": { "lines": 1 }
+          },
+          "time": { "created": 1760000001500, "ran": 1760000001600, "completed": 1760000001700 }
+        },
+        {
+          "type": "tool",
+          "id": "call_error",
+          "name": "bash",
+          "executed": true,
+          "state": {
+            "status": "error",
+            "input": { "command": "false" },
+            "error": { "type": "ToolError", "message": "exit 1" },
+            "content": [{ "type": "file", "uri": "file:///tmp/out.txt", "mime": "text/plain", "name": "out.txt" }]
+          },
+          "time": { "created": 1760000001800, "ran": 1760000001900, "completed": 1760000002000 }
+        }
+      ],
+      "finish": "tool-calls",
+      "cost": 0.0042,
+      "tokens": {
+        "input": 200,
+        "output": 80,
+        "reasoning": 30,
+        "cache": { "read": 0, "write": 0 }
+      },
+      "error": { "type": "ProviderError", "message": "rate limited", "status": 429 },
+      "retry": {
+        "attempt": 1,
+        "at": 1760000002500,
+        "error": { "type": "ProviderError", "message": "rate limited" }
+      }
+    },
+    {
+      "id": "msg_system",
+      "time": { "created": 1760000003000 },
+      "type": "system",
+      "text": "Instructions updated.",
+      "description": "instructions"
+    },
+    {
+      "id": "msg_synthetic",
+      "time": { "created": 1760000003100 },
+      "type": "synthetic",
+      "text": "Earlier messages omitted.",
+      "description": "window"
+    },
+    {
+      "id": "msg_skill",
+      "time": { "created": 1760000003200 },
+      "type": "skill",
+      "skill": "sk_1",
+      "name": "debug",
+      "text": "Loaded the debug skill."
+    },
+    {
+      "id": "msg_shell",
+      "time": { "created": 1760000003300, "completed": 1760000003400 },
+      "type": "shell",
+      "shellID": "sh_1",
+      "command": "cargo test",
+      "status": "exited",
+      "exit": 0,
+      "output": { "output": "ok", "cursor": 2, "size": 2, "truncated": false }
+    },
+    {
+      "id": "msg_agent",
+      "time": { "created": 1760000003500 },
+      "type": "agent-switched",
+      "agent": "plan",
+      "previous": "build"
+    },
+    {
+      "id": "msg_model",
+      "time": { "created": 1760000003600 },
+      "type": "model-switched",
+      "model": { "id": "claude-opus-4-6", "providerID": "anthropic" },
+      "previous": { "id": "claude-sonnet-4-6", "providerID": "anthropic" }
+    },
+    {
+      "id": "msg_location",
+      "time": { "created": 1760000003700 },
+      "type": "location-switched",
+      "projectID": "prj_1",
+      "subpath": "crates",
+      "location": { "directory": "/tmp/app" },
+      "previous": { "location": { "directory": "/tmp/other" }, "projectID": "prj_2" }
+    },
+    {
+      "id": "msg_compaction_running",
+      "time": { "created": 1760000003800 },
+      "type": "compaction",
+      "status": "running",
+      "reason": "auto",
+      "summary": "Compacting...",
+      "recent": "recent turns"
+    },
+    {
+      "id": "msg_compaction_completed",
+      "time": { "created": 1760000003900 },
+      "type": "compaction",
+      "status": "completed",
+      "reason": "manual",
+      "model": { "id": "claude-sonnet-4-6", "providerID": "anthropic" },
+      "summary": "Summary of the session.",
+      "recent": "recent turns",
+      "cost": 0.001,
+      "tokens": {
+        "input": 10,
+        "output": 5,
+        "reasoning": 0,
+        "cache": { "read": 0, "write": 0 }
+      }
+    },
+    {
+      "id": "msg_compaction_failed",
+      "time": { "created": 1760000004000 },
+      "type": "compaction",
+      "status": "failed",
+      "reason": "auto",
+      "error": { "type": "CompactionError", "message": "context too large" }
+    },
+    {
+      "id": "msg_idle",
+      "time": { "created": 1760000004100 },
+      "type": "idle",
+      "outcome": "interrupted"
+    }
+  ],
+  "cursor": { "previous": null, "next": "cursor_2" }
+}

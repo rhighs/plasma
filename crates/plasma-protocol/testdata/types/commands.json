@@ -1,0 +1,4 @@
+{
+  "location": { "directory": "/tmp/app" },
+  "data": [{ "name": "init", "description": "Create the project configuration" }, { "name": "review" }]
+}

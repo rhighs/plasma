@@ -1,0 +1,7 @@
+{
+  "name": "smoke-ask-plugin",
+  "private": true,
+  "type": "module",
+  "main": "index.ts",
+  "exports": "./index.ts"
+}

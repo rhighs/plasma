@@ -1,0 +1,462 @@
+//! The prompt editor's rendering, cursor and slash/`@` completion popups.
+//!
+//! Editing lives in the core; this module only turns the editor state into
+//! cells and derives the completion list from the catalogues the server sent.
+//! A popup never submits: accepting it inserts text and leaves the cursor after
+//! the inserted token.
+
+use crate::layout::{clip_line, wrap_spans};
+use crate::theme::{TextRole, Theme};
+use plasma_tui_core::{AppState, COMMANDS, Mode, commands, fuzzy};
+use ratatui::style::Modifier;
+use ratatui::text::{Line, Span};
+use std::collections::BTreeSet;
+use unicode_segmentation::UnicodeSegmentation;
+
+/// The most rows a completion popup occupies.
+pub const POPUP_ROWS: usize = 6;
+
+/// Which trigger opened the popup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PopupKind {
+    Slash,
+    Mention,
+}
+
+impl PopupKind {
+    pub fn trigger(self) -> char {
+        match self {
+            Self::Slash => '/',
+            Self::Mention => '@',
+        }
+    }
+}
+
+/// One completable item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PopupItem {
+    /// Text inserted after the trigger.
+    pub value: String,
+    pub label: String,
+    pub detail: Option<String>,
+    /// False for a slash command the server did not advertise.
+    pub known: bool,
+    /// The absolute path of a file match; accepting it attaches the file.
+    pub file: Option<String>,
+}
+
+/// An open completion popup.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Popup {
+    pub kind: PopupKind,
+    /// Char index of the trigger.
+    pub start: usize,
+    /// Char index of the cursor when the popup was derived.
+    pub end: usize,
+    pub query: String,
+    pub items: Vec<PopupItem>,
+    pub selected: usize,
+}
+
+impl Popup {
+    /// The item accept would insert.
+    pub fn selected_item(&self) -> Option<&PopupItem> {
+        self.items.get(self.selected)
+    }
+
+    /// Move the selection, wrapping at both ends.
+    pub fn move_selection(&mut self, delta: isize) {
+        if self.items.is_empty() {
+            return;
+        }
+        let count = self.items.len() as isize;
+        self.selected = (self.selected as isize + delta).rem_euclid(count) as usize;
+    }
+}
+
+/// Derive the popup for the current editor position.
+///
+/// A slash trigger only opens at the start of the prompt. An `@` trigger opens
+/// at a token boundary and closes once whitespace separates it from the cursor.
+pub fn popup(state: &AppState, selected: usize) -> Option<Popup> {
+    let (kind, start, cursor, query) = trigger(state)?;
+    let items = match kind {
+        PopupKind::Slash => slash_items(state, &query),
+        PopupKind::Mention => mention_items(state, &query),
+    };
+    if items.is_empty() {
+        return None;
+    }
+    Some(Popup {
+        kind,
+        start,
+        end: cursor,
+        query,
+        selected: selected.min(items.len().saturating_sub(1)),
+        items,
+    })
+}
+
+/// The `@` query being typed, which the file lookup answers. `None` outside
+/// a mention or before its first character.
+pub fn mention_query(state: &AppState) -> Option<String> {
+    let (kind, _, _, query) = trigger(state)?;
+    (kind == PopupKind::Mention && !query.is_empty()).then_some(query)
+}
+
+/// The trigger the cursor is in: its kind, char index, the cursor and the
+/// text typed after it.
+fn trigger(state: &AppState) -> Option<(PopupKind, usize, usize, String)> {
+    let editor = state.composer.editor();
+    let chars: Vec<char> = editor.text().chars().collect();
+    let cursor = editor.cursor().min(chars.len());
+    // The trigger is the first character of the token under the cursor, so a
+    // `/` inside an `@src/main.rs` path stays part of the mention.
+    let start = chars[..cursor]
+        .iter()
+        .rposition(|value| value.is_whitespace())
+        .map_or(0, |index| index + 1);
+    let kind = match chars.get(start).filter(|_| start < cursor)? {
+        '/' => PopupKind::Slash,
+        '@' => PopupKind::Mention,
+        _ => return None,
+    };
+    if kind == PopupKind::Slash && chars[..start].iter().any(|value| !value.is_whitespace()) {
+        return None;
+    }
+    if kind == PopupKind::Slash && chars.get(start + 1) == Some(&'/') {
+        return None;
+    }
+    Some((
+        kind,
+        start,
+        cursor,
+        chars[start + 1..cursor].iter().collect(),
+    ))
+}
+
+fn slash_items(state: &AppState, query: &str) -> Vec<PopupItem> {
+    let listed = state
+        .catalog
+        .commands
+        .items
+        .iter()
+        .map(|command| PopupItem {
+            value: command.name.clone(),
+            label: format!("/{}", command.name),
+            detail: command.description.clone(),
+            known: true,
+            file: None,
+        })
+        .filter(|item| commands::find(&item.value).is_none())
+        .chain(COMMANDS.iter().flat_map(|spec| {
+            let usage = if spec.args.is_empty() {
+                spec.description.to_string()
+            } else {
+                format!("{} · {}", spec.args, spec.description)
+            };
+            std::iter::once(PopupItem {
+                value: spec.name.to_string(),
+                label: format!("/{}", spec.name),
+                detail: Some(usage),
+                known: true,
+                file: None,
+            })
+            .chain(spec.aliases.iter().map(move |alias| PopupItem {
+                value: (*alias).to_string(),
+                label: format!("/{alias}"),
+                detail: Some(format!("alias of /{}", spec.name)),
+                known: true,
+                file: None,
+            }))
+        }))
+        .collect();
+    let mut items = fuzzy::filter(listed, query, |item| item.value.as_str());
+    let exact = items.iter().any(|item| item.value == query);
+    if items.is_empty() && !query.is_empty() && !exact {
+        items.push(PopupItem {
+            value: query.to_string(),
+            label: format!("/{query}"),
+            detail: Some("unknown command".to_string()),
+            known: false,
+            file: None,
+        });
+    }
+    items
+}
+
+fn mention_items(state: &AppState, query: &str) -> Vec<PopupItem> {
+    let mut seen = BTreeSet::new();
+    let mut named: Vec<PopupItem> = Vec::new();
+    for agent in &state.catalog.agents.items {
+        if agent.hidden || !seen.insert(agent.id.clone()) {
+            continue;
+        }
+        named.push(PopupItem {
+            value: agent.id.clone(),
+            label: format!("@{}", agent.id),
+            detail: Some(agent.name.clone()),
+            known: true,
+            file: None,
+        });
+    }
+    for reference in &state.catalog.references.items {
+        if reference.hidden.unwrap_or(false) || !seen.insert(reference.name.clone()) {
+            continue;
+        }
+        named.push(PopupItem {
+            value: reference.name.clone(),
+            label: format!("@{}", reference.name),
+            detail: Some(reference.path.clone()),
+            known: true,
+            file: None,
+        });
+    }
+    let mut items = fuzzy::filter(named, query, |item| item.value.as_str());
+    // Files answer the exact query typed; an older answer waits for the next.
+    let files = &state.catalog.files;
+    if files.query == query
+        && let Some(directory) = &files.directory
+    {
+        let entries = files
+            .entries
+            .iter()
+            .filter(|entry| seen.insert(entry.path.clone()))
+            .map(|entry| {
+                let directory_entry = entry.kind == plasma_protocol::FileEntryKind::Directory;
+                PopupItem {
+                    value: entry.path.clone(),
+                    label: format!("@{}", entry.path),
+                    detail: Some(if directory_entry { "directory" } else { "file" }.to_string()),
+                    known: true,
+                    file: Some(
+                        std::path::Path::new(directory)
+                            .join(&entry.path)
+                            .to_string_lossy()
+                            .into_owned(),
+                    ),
+                }
+            })
+            .collect();
+        items.extend(fuzzy::filter(entries, query, |item| item.value.as_str()));
+    }
+    items
+}
+
+/// Insert the selected item. Returns false when the popup has no usable item,
+/// including an unknown command, which stays marked in the draft so submitting
+/// it explains what is wrong.
+pub fn accept(state: &mut AppState, popup: &Popup) -> bool {
+    let Some(item) = popup.selected_item() else {
+        return false;
+    };
+    if !item.known {
+        return false;
+    }
+    let editor = state.composer.editor_mut();
+    let chars: Vec<char> = editor.text().chars().collect();
+    let start = popup.start.min(chars.len());
+    let end = popup.end.min(chars.len()).max(start);
+    let before: String = chars[..start].iter().collect();
+    let after: String = chars[end..].iter().collect();
+    let insertion = format!("{}{} ", popup.kind.trigger(), item.value);
+    let next = format!("{before}{insertion}{after}");
+    editor.set_text(next);
+    editor.set_cursor(start + insertion.chars().count());
+    if let Some(absolute) = &item.file {
+        state
+            .composer
+            .attach_file(item.value.clone(), absolute.clone());
+    }
+    true
+}
+
+/// The prompt rows, with the cursor and any selection drawn in place.
+pub fn prompt_lines(state: &AppState, width: u16, theme: Theme) -> Vec<Line<'static>> {
+    let editor = state.composer.editor();
+    let marker = match editor.mode() {
+        Mode::Prompt => format!("{} ", theme.arrow()),
+        Mode::Shell => "! ".to_string(),
+    };
+    let marker_width = u16::try_from(crate::layout::measure(&marker)).unwrap_or(2);
+    let available = width.saturating_sub(marker_width).max(1);
+    let chars: Vec<char> = editor.text().chars().collect();
+    let cursor = editor.cursor().min(chars.len());
+    let selection = editor.selection();
+
+    if chars.is_empty() {
+        return vec![Line::from(vec![
+            Span::styled(
+                marker,
+                theme
+                    .style(TextRole::ComposerMarker)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                theme.cursor().to_string(),
+                theme
+                    .style(TextRole::ComposerText)
+                    .add_modifier(Modifier::BOLD),
+            ),
+        ])];
+    }
+
+    let mut rows: Vec<Line<'static>> = Vec::new();
+    let mut line_start = 0usize;
+    while line_start <= chars.len() {
+        let line_end = chars[line_start..]
+            .iter()
+            .position(|value| *value == '\n')
+            .map_or(chars.len(), |index| line_start + index);
+        let spans = line_spans(
+            &chars[line_start..line_end],
+            line_start,
+            cursor,
+            selection,
+            theme,
+        );
+        let mut wrapped = wrap_spans(&spans, available);
+        if wrapped.is_empty() {
+            wrapped.push(Line::default());
+        }
+        rows.extend(wrapped);
+        if line_end >= chars.len() {
+            break;
+        }
+        line_start = line_end + 1;
+    }
+
+    for (index, row) in rows.iter_mut().enumerate() {
+        let prefix = if index == 0 {
+            marker.clone()
+        } else {
+            "  ".to_string()
+        };
+        let mut spans = vec![Span::styled(
+            prefix,
+            theme
+                .style(TextRole::ComposerMarker)
+                .add_modifier(Modifier::BOLD),
+        )];
+        spans.append(&mut row.spans);
+        *row = Line::from(spans);
+    }
+    rows
+}
+
+fn line_spans(
+    line: &[char],
+    offset: usize,
+    cursor: usize,
+    selection: Option<(usize, usize)>,
+    theme: Theme,
+) -> Vec<Span<'static>> {
+    let text: String = line.iter().collect();
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut index = 0usize;
+    for grapheme in text.graphemes(true) {
+        let start = offset + index;
+        let end = start + grapheme.chars().count();
+        let under_cursor = cursor >= start && cursor < end;
+        let selected = selection.is_some_and(|(from, to)| start < to && end > from);
+        let mut style = theme.style(TextRole::ComposerText);
+        if selected {
+            style = style.add_modifier(Modifier::REVERSED);
+        }
+        if under_cursor {
+            style = style
+                .add_modifier(Modifier::REVERSED)
+                .add_modifier(Modifier::BOLD);
+        }
+        spans.push(Span::styled(grapheme.to_string(), style));
+        index = end - offset;
+    }
+    let line_end = offset + line.len();
+    if cursor == line_end {
+        spans.push(Span::styled(
+            theme.cursor().to_string(),
+            theme
+                .style(TextRole::ComposerText)
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
+    spans
+}
+
+/// The popup rows. The window follows the selection and never exceeds
+/// [`POPUP_ROWS`].
+pub fn popup_lines(popup: &Popup, width: u16, theme: Theme) -> Vec<Line<'static>> {
+    if popup.items.is_empty() {
+        return vec![clip_line(
+            Line::from(Span::styled("no matches", theme.style(TextRole::Faint))),
+            width,
+            theme,
+        )];
+    }
+    let window = popup_window(popup.items.len(), popup.selected, POPUP_ROWS);
+    popup.items[window.clone()]
+        .iter()
+        .enumerate()
+        .map(|(offset, item)| {
+            let index = window.start + offset;
+            let selected = index == popup.selected;
+            let mark = if selected {
+                format!("{} ", theme.arrow())
+            } else {
+                "  ".to_string()
+            };
+            let mut spans = vec![Span::styled(
+                mark,
+                theme.style(if selected {
+                    TextRole::FormSelected
+                } else {
+                    TextRole::Faint
+                }),
+            )];
+            if !item.known {
+                spans.push(Span::styled(
+                    format!("{} ", theme.cross()),
+                    theme.style(TextRole::Failed),
+                ));
+            }
+            // Labels and details come from the server (file paths, command
+            // names and descriptions) and may carry bidi or line controls.
+            spans.push(Span::styled(
+                crate::sanitise::one_line(&item.label),
+                theme
+                    .style(match (item.known, selected) {
+                        (true, true) => TextRole::FormSelected,
+                        (true, false) => TextRole::Primary,
+                        (false, _) => TextRole::Failed,
+                    })
+                    .add_modifier(if selected {
+                        Modifier::BOLD
+                    } else {
+                        Modifier::empty()
+                    }),
+            ));
+            if let Some(detail) = &item.detail {
+                spans.push(Span::styled(
+                    format!(
+                        " {} {}",
+                        theme.separator(),
+                        crate::sanitise::one_line(detail)
+                    ),
+                    theme.style(if item.known {
+                        TextRole::Faint
+                    } else {
+                        TextRole::Failed
+                    }),
+                ));
+            }
+            clip_line(Line::from(spans), width, theme)
+        })
+        .collect()
+}
+
+fn popup_window(total: usize, selected: usize, height: usize) -> std::ops::Range<usize> {
+    let height = height.max(1).min(total);
+    let end = (selected + 1).max(height).min(total);
+    let start = end.saturating_sub(height);
+    start..end
+}

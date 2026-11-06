@@ -1,0 +1,13 @@
+: connected and ready
+
+data: {"id":"evt_1","type":"server.connected","created":1.0,"data":{}}
+
+: heartbeat
+
+data: {"id":"evt_2","type":"session.text.delta","created":2.0,
+data:  "data":{"sessionID":"ses_1","text":"hello"}}
+
+retry: 2500
+
+data: {"id":"evt_3","type":"task.updated","created":3.0,"data":{}}
+

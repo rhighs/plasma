@@ -1,0 +1,23 @@
+{
+  "input": {
+    "path": "src/new.rs",
+    "content": "fn a() {}\nfn b() {}\n"
+  },
+  "content": [
+    {
+      "type": "text",
+      "text": "Created file successfully: src/new.rs"
+    }
+  ],
+  "metadata": {
+    "files": [
+      {
+        "file": "src/new.rs",
+        "patch": "Index: src/new.rs\n===================================================================\n--- src/new.rs\n+++ src/new.rs\n@@ -0,0 +1,2 @@\n+fn a() {}\n+fn b() {}\n",
+        "status": "added",
+        "additions": 2,
+        "deletions": 0
+      }
+    ]
+  }
+}

@@ -1,0 +1,193 @@
+This repository is a lean, TUI-first fork of OpenCode v2 (see `docs/upstream.md`). The Rust TUI in `crates/` is the only local client in this repository, backed by a local server and the core runtime. The desktop GUI lives in its own repository, `superaligned-to/plasma-gui`. Upstream's desktop and web apps, hosted-service, npm/Homebrew/Nix distribution and localization were removed on purpose; do not reintroduce those surfaces.
+
+- After changing the public Protocol or Server `HttpApi`, run `bun run generate` from `packages/client` and `bun run generate` from `packages/protocol` (it writes `packages/protocol/openapi.json`). Do not edit generated client files directly. Then update `crates/plasma-protocol` if the Rust client calls the changed operation, and run `cargo test -p plasma-protocol --test contract` from the repository root.
+- Keep runtime dependencies directed from Schema to Core and Protocol, then from Core and Protocol to Server. Client runtime code may depend on Schema and Protocol but never Core or Server.
+- The Rust TUI is three crates with one dependency direction: `plasma-protocol` → `plasma-tui-core` → `plasma-tui`. The crates depend on no workspace package. The TUI talks to the server only through `crates/plasma-protocol`, a hand-written HTTP/SSE client that follows `packages/protocol/openapi.json`; its contract test (`crates/plasma-protocol/tests/contract.rs`) fails when an operation it calls drifts. `crates/plasma-tui-core` is a pure reducer (`AppState`, `Msg`, `Effect`) with no I/O; terminal, rendering, keys, files and logs live in `crates/plasma-tui`.
+- Current implementation changes belong in `packages/core`, `packages/cli`, `packages/server`, `packages/protocol`, `packages/schema`, `crates/plasma-tui`, `crates/plasma-tui-core`, `crates/plasma-protocol` and related generated client surfaces when required.
+- User-facing plugins live in `plugins/*` as workspace packages (for example `plugins/browser`).
+- The default branch is `main`. The `upstream` remote tracks anomalyco/opencode `v2`; see `docs/upstream.md` before pulling upstream changes.
+- Never add runtime calls to Anomaly/OpenCode-operated services (opencode.ai, models.opencode.ai, console, update endpoints). Provider integrations run only when the user configures them.
+- Upstream still uses `opencode` names. Run upstream changes through `script/rename.ts` before merging (see `docs/upstream.md`); when a name belongs to an outside service (models.dev IDs, gateway headers, OAuth identifiers, the `@opencode-ai/pty` binary), keep it and add it to the script's `keep` list.
+
+## Running the TUI
+
+- `./install.sh` builds two binaries, `packages/cli/dist/plasma` and the Rust client `packages/cli/dist/plasma-tui` next to it, and links `plasma` into `~/.local/bin`. It needs `bun` and `cargo` (toolchain pinned in `rust-toolchain.toml`). `bun run build` rebuilds both (`cargo build --release --locked -p plasma-tui` inside `packages/cli/script/build.ts`); `bun run link` / `bun run unlink` manage the symlink.
+- To run the Rust client from source, run `cargo build -p plasma-tui` from the repository root, then start the CLI from source with `PLASMA_TUI_BIN=$PWD/target/debug/plasma-tui bun run dev`, or `PLASMA_TUI_DEV=1 bun run dev` (uses `target/release`, then `target/debug`). There is no hot reload: rebuild and relaunch. The CLI refuses a binary whose `--version` differs from `TUI_CLIENT_VERSION` in `packages/cli/src/tui-process.ts`.
+- `script/smoke/tui-rust-smoke.sh` is the PTY smoke: a real pty, a mock provider and isolated XDG directories; it covers launch, streaming, approval, interrupt, quit and terminal restore. `script/screenshots/take.sh` regenerates `docs/screenshots/` with the same harness (`script/tui-pty.ts`). Run the smoke after user-visible TUI changes.
+- The Rust client reads `cli.json` but never writes it; the CLI (`packages/cli/src/config`) is its only writer. Client-owned state goes in `state.json` under the XDG state directory, and the client log is `~/.local/share/plasma/log/tui.log`. See `docs/settings.md`.
+- Global data lives under `~/.local/share/plasma` (config `~/.config/plasma`), separate from an installed upstream `opencode`. Projects are configured with `plasma.json` / `.plasma/`; OpenCode's `opencode.json` is not read; only skills and commands under `.opencode/` and `~/.config/opencode/` load (see `docs/skills.md`).
+
+## TUI Theme Tokens
+
+- The Rust TUI has one palette, Console, in `crates/plasma-tui/src/theme.rs`. Style text through a semantic `TextRole` (`Theme::style`, `Theme::fg`), never with a literal `Color`, RGB value or ANSI index in a component.
+- Colour carries state only: `Running`, `Waiting`, `Done`, `Failed`, `Queued`. Use `Primary`, `Dim`, `Faint`, `User` and `Code` for text weight, `Rule`, `BarFill` and `BarTrack` for structure, and `Phase(n)` only for workflow phases. Role identity (planner, reviewer, …) is a `Role` mark, never a colour. Do not borrow a state role because its colour looks right.
+- If no role fits, add one to `TextRole` with its Console RGB value and its role-based 16-colour fallback (`TextRole::ansi16`), then use it. Do not repurpose the nearest-looking role.
+- Glyphs come from `Theme` helpers (`check`, `cross`, `bullet`, `arrow`, `rule`, `hbar`, …), so the ASCII tier has a fallback for every glyph. A tier must never change layout: emoji marks keep their two cells.
+- When changing the palette, roles or glyphs, verify every colour tier (`truecolor`, `256`, `16`, `mono`, including `NO_COLOR`, which keeps bold and italic) and both glyph tiers (`PLASMA_GLYPHS=blocks|ascii`), and run `cargo test -p plasma-tui`, which includes `tests/theme.rs` and `tests/tiers.rs`. See `docs/themes.md`.
+
+## Branch Names
+
+Use a short branch name of at most three words, separated by hyphens. Do not use slashes or type prefixes such as `feat/` or `fix/`.
+
+Examples: `session-recovery`, `fix-scroll-state`, `regenerate-sdk`.
+
+## Commits and PR Titles
+
+Use conventional commit-style messages and PR titles: `type(scope): summary`.
+
+Valid types are `feat`, `fix`, `docs`, `chore`, `refactor`, and `test`. Scopes are optional; use the affected package or area when helpful, e.g. `core`, `server`, `tui`, `cli`, or `plugin`.
+
+Examples: `fix(tui): simplify thinking toggle styling`, `docs: update contributing guide`, `chore(sdk): regenerate types`.
+
+## Style Guide
+
+### General Principles
+
+- Keep things in one function unless composable or reusable
+- Validate unknown values once at the boundary that owns them. Pass typed values inward instead of repeating `typeof value === "object"` and property-existence checks. Do not defensively revalidate values already guaranteed by a schema, constructor, or internal type.
+- Do not extract single-use helpers preemptively. Inline the logic at the call site unless the helper is reused, hides a genuinely complex boundary, or has a clear independent name that improves the caller.
+- Before adding complexity for a speculative or vanishingly unlikely race or security edge case, explain the concrete failure mode, likelihood, and complexity cost to the user and get their buy-in. Do not silently expand scope for theoretical robustness.
+- Avoid `try`/`catch` where possible
+- Avoid using the `any` type
+- Use Bun APIs when possible, like `Bun.file()`
+- Rely on type inference when possible; avoid explicit type annotations or interfaces unless necessary for exports or clarity
+- Prefer functional array methods (flatMap, filter, map) over for loops; use type guards on filter to maintain type inference downstream
+- In `src/config`, follow the existing self-export pattern at the top of the file (for example `export * as ConfigAgent from "./agent"`) when adding a new config module.
+- In Effect generators, bind services to named variables before calling methods. Do not use nested service yields such as `yield* (yield* Foo.Service).bar()`.
+
+Reduce total variable count by inlining when a value is only used once.
+
+```ts
+// Good
+const journal = await Bun.file(path.join(dir, "journal.json")).json()
+
+// Bad
+const journalPath = path.join(dir, "journal.json")
+const journal = await Bun.file(journalPath).json()
+```
+
+### Destructuring
+
+Avoid unnecessary destructuring. Use dot notation to preserve context.
+
+```ts
+// Good
+obj.a
+obj.b
+
+// Bad
+const { a, b } = obj
+```
+
+### Imports
+
+- Never alias imports. Do not use `import { foo as bar } from "..."` or renamed imports like `resolve as pathResolve`.
+- Never use type-position `import("...")` references such as `Schema.declare<import("@plasma/plugin/effect/plugin").Plugin["effect"]>`. Only when two imports genuinely collide on a name and no other option exists, an aliased type import (`import type { Plugin as PluginDefinition } from "..."`) is permitted as a last resort — still strongly preferred not to.
+- Never use star imports. Do not use `import * as Foo from "..."` or `import type * as Foo from "..."`.
+- If a namespace-style value is needed, import the module's own exported namespace by name, for example `import { Project } from "@plasma/core/project"`, then reference `Project.ID`.
+- Prefer dynamic imports for heavy modules that are only needed in selected code paths, especially in startup-sensitive entrypoints. Destructure dynamic import bindings near the top of the narrowest scope that needs them so they read like normal imports. Avoid inline chains such as `await import("./module").then((mod) => mod.value())` or `(await import("./module")).value()`. Keep branch-specific imports inside the branch that needs them to preserve lazy loading.
+
+### Variables
+
+Prefer `const` over `let`. Use ternaries or early returns instead of reassignment.
+
+```ts
+// Good
+const foo = condition ? 1 : 2
+
+// Bad
+let foo
+if (condition) foo = 1
+else foo = 2
+```
+
+### Control Flow
+
+Avoid `else` statements. Prefer early returns.
+
+```ts
+// Good
+function foo() {
+  if (condition) return 1
+  return 2
+}
+
+// Bad
+function foo() {
+  if (condition) return 1
+  else return 2
+}
+```
+
+### Complex Logic
+
+When a function has several validation branches or supporting details, make the main function read as the happy path and move supporting details into small helpers below it.
+
+```ts
+// Good
+export function loadThing(input: unknown) {
+  const config = requireConfig(input)
+  const metadata = readMetadata(input)
+  return createThing({ config, metadata })
+}
+
+function requireConfig(input: unknown) {
+  ...
+}
+```
+
+- Keep helpers close to the code they support, below the main export when that improves readability.
+- Do not over-abstract simple expressions into many single-use helpers; extract only when it names a real concept like `requireConfig` or `readMetadata`.
+- Do not return `Effect` from helpers unless they actually perform effectful work. Synchronous parsing, validation, and option building should stay synchronous.
+- Prefer Effect schema helpers such as `Schema.UnknownFromJsonString` and `Schema.decodeUnknownOption` over manual `JSON.parse` wrapped in `Effect.try` when parsing untrusted JSON strings.
+- Add comments for non-obvious constraints and surprising behavior, not for obvious assignments or control flow.
+
+### Schema Definitions (Drizzle)
+
+Use snake_case for field names so column names don't need to be redefined as strings.
+
+```ts
+// Good
+const table = sqliteTable("session", {
+  id: text().primaryKey(),
+  project_id: text().notNull(),
+  created_at: integer().notNull(),
+})
+
+// Bad
+const table = sqliteTable("session", {
+  id: text("id").primaryKey(),
+  projectID: text("project_id").notNull(),
+  createdAt: integer("created_at").notNull(),
+})
+```
+
+## Testing
+
+- Avoid mocks as much as possible, you shouldn't be using globalThis.\* at all unless it's the only option.
+- Test actual implementation, do not duplicate logic into tests
+- Tests cannot run from repo root (guard: `do-not-run-tests-from-root`); run from package directories such as `packages/core`. Cargo is the exception: run `cargo test` from the repository root (the workspace root).
+- Rust tests follow the same rules: test the real reducer and renderer (`crates/plasma-tui-core/tests`, `crates/plasma-tui/tests` with a ratatui `TestBackend`), not copies of their logic.
+
+## Checks
+
+- Run `bun run check` from the repository root as the canonical full repository gate. It runs shared Biome formatting/lint, Oxlint and ast-grep rules, typechecks, the CLI build, generated-client and guard checks, and the workspace test lane. `bun run check:biome` is the non-writing formatter/linter check; `bun run fix:biome` writes fixes.
+- During focused iteration, run `bun typecheck` from the affected package directory (for example, `packages/core`). Never run `tsc` directly.
+- `bun run check` does not cover the Rust crates. After a Rust change, run from the repository root: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`. CI (`.github/workflows/rust-tui.yml`) runs the same commands, plus the OpenAPI drift check (`bun run --cwd packages/protocol check:generated`) and the keybind manifest check (`bun run --cwd packages/cli generate:keybind-manifest --check`).
+- After a protocol change, run `cargo test -p plasma-protocol --test contract`. After a keybind definition change in `packages/cli/src/config/keybind.ts`, regenerate `keybind-manifest.json` and update `docs/cheatsheet.md`.
+
+## V2 Session Core
+
+- Keep durable events minimal: record irreducible new facts and do not repeat state derivable by folding the ordered aggregate history. Enrich projections and read models with previous or derived state when consumers need self-contained views.
+- Keep durable prompt admission separate from model execution. `Session.prompt(...)` publishes `session.inbox.enqueued`, whose projection inserts one durable `session_inbox` row, before scheduling advisory `SessionExecution.wake(sessionID)` unless `resume: false` requests admit-only behavior. Delivery publishes `session.inbox.delivered`; its projection consumes the inbox row and inserts the visible message in the same transaction. `session_inbox` stores only unconsumed work.
+- Reusing a Session ID adopts the existing Session. Reusing a user or synthetic inbox item ID is idempotent when Session and type match: the first admission wins and the retried payload, metadata, and delivery mode are ignored, whether the item is still pending or already delivered (reconciled from the projected message without retained enqueue history). Cross-Session or cross-type reuse fails. Control items keep their operation-specific conflict behavior.
+- Keep `SessionExecution` process-global and Session-ID based. Its local implementation owns the process-local Session coordinator and discovers placement through `SessionStore` plus `LocationServiceMap.get(session.location)` only when a drain starts; no layer should take a Session ID. V2 interruption targets the active process-local ownership chain for that Session; interruption of a known but idle or locally unowned Session is a no-op, while the public API rejects an unknown Session.
+- Keep `SessionRunner`, model resolution, tool registry, permissions, and filesystem Location-scoped. Omitted `Location.workspaceID` means implicit-local placement; explicit workspace identity remains reserved for future placement semantics.
+- Preserve one explicit `llm.stream(request)` call per Physical Attempt and reload projected history before durable continuation. A logical Step may use generic pre-output retries, one full-context retry after continuation rejection, incomplete-stream continuation, or one overflow-compaction rebuild. Generic retries retain the logical step number and do not consume another agent-step allowance. Do not delegate orchestration to an in-memory tool loop.
+- Keep local Session drains process-local until clustering is implemented. `SessionRunCoordinator` joins explicit same-Session resumes, coalesces prompt wakeups, and allows different Sessions to run concurrently. A write-ahead execution claim marks a process-local busy period for restart recovery: terminal completion, failure, or user interruption releases it, while shutdown interruption and process death preserve it. Startup recovery resumes claimed top-level Sessions with durable per-execution attempt accounting. The claim is a recovery marker, not clustered ownership, fencing, or an exactly-once guarantee.
+- Keep provider-specific native compaction mechanisms in `@plasma/ai` behind `LLMClient.compact`. `SessionCompaction` chooses a summary or native compaction from the model's `compaction` setting and owns route provenance, request shrinking, the retry policy, interruption, usage accounting, and checkpoint persistence.
+- Keep delivery vocabulary explicit. Prompts steer by default. At safe step boundaries, steered compaction takes priority up to the first steered move control; other steers retain enqueue order. At an idle boundary, steers take priority; otherwise exactly one queued item delivers before the runner reevaluates continuation. Inbox items may be cancelled or changed between queue and steer before delivery. Promoting new user input resets the selected agent's step allowance; a batch of steers resets it once.
+- One step is one logical LLM call; its durable record covers only the model-visible span. Do not write "provider turn", and do not use bare "turn" for a single call: "turn" is reserved for the future assistant-turn unit containing all steps from prompt promotion until the session would go idle.
+- Keep event replay ownership separate from clustered Session execution ownership.
+- Keep the Instructions algebra and built-ins in `src/instructions`; keep instruction producers with their observed domains, and keep Session History selection plus `InstructionState` and `InstructionEntry` persistence Session-owned. `InstructionDiscovery` observes ambient global and upward-project instructions. The runner composes built-ins, discovery, guidance, and entries explicitly in `loadInstructions`; there is no instruction registry.
+- `session.instructions.updated` stores changed source keys and content hashes and may freeze rendered chronological update text. Blob values live once in `instruction_blob`; the projected `instruction_state` row is the normal boundary-processing source of current and initial values. Request assembly renders the epoch baseline from stored values, while later frozen updates enter history as durable System messages. Completed compaction moves the instruction epoch; Session movement retains it so destination instruction changes are chronological, while committed revert clears it. Forks adopt the parent's newest instruction values even when copied message history ends at an earlier boundary. Unavailable sources retain the last value and block only the initial complete delta.

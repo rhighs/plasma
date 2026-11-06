@@ -1,0 +1,159 @@
+//! Diagnostics: owner-only files, redaction, rotation, and transcript bodies
+//! staying off unless the operator opts in.
+
+use plasma_tui::logging::{self, Logger, MAX_LOG_BYTES};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+
+fn directory(label: &str) -> Result<PathBuf, std::io::Error> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let path = std::env::temp_dir().join(format!(
+        "plasma-tui-log-{label}-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&path)?;
+    Ok(path)
+}
+
+// Windows has no mode bits to assert; the profile ACL is the boundary there.
+#[cfg(unix)]
+fn mode(path: &std::path::Path) -> u32 {
+    std::fs::metadata(path)
+        .map(|metadata| metadata.permissions().mode() & 0o777)
+        .unwrap_or(0)
+}
+
+#[test]
+fn authorization_values_never_survive_redaction() {
+    let fixture = concat!(
+        "Authorization: Basic cGxhc21hOnN1cGVyc2VjcmV0\n",
+        "{\"authorization\":\"Bearer eyJhbGciOiJIUzI1NiJ9.secret\"}\n",
+        "password=hunter2 token=abc123\n",
+        "api_key: sk-abcdefgh12345678\n",
+    );
+    let redacted = logging::redact(fixture);
+    for secret in [
+        "cGxhc21hOnN1cGVyc2VjcmV0",
+        "eyJhbGciOiJIUzI1NiJ9.secret",
+        "hunter2",
+        "abc123",
+        "sk-abcdefgh12345678",
+    ] {
+        assert!(!redacted.contains(secret), "{secret} survived: {redacted}");
+    }
+    assert!(redacted.contains("[redacted]"));
+    assert!(redacted.contains("Authorization"));
+    assert!(redacted.contains("password"));
+    // Non-secret prose and the shape of a JSON line stay readable.
+    assert!(redacted.contains("\"authorization\":"));
+}
+
+#[test]
+fn a_bearer_token_without_a_key_is_still_redacted() {
+    let redacted = logging::redact("sent Bearer abc.def.ghi and Basic dXNlcjpwYXNz");
+    assert!(!redacted.contains("abc.def.ghi"));
+    assert!(!redacted.contains("dXNlcjpwYXNz"));
+    assert!(redacted.contains("Bearer [redacted]"));
+    assert!(redacted.contains("Basic [redacted]"));
+}
+
+#[test]
+fn the_log_is_owner_only_and_redacted() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = directory("mode")?;
+    let path = directory.join("tui.log");
+    let logger = Logger::new(path.clone(), false, MAX_LOG_BYTES);
+    logger.event("start session=sess_1");
+    logger.event("Authorization: Basic cGxhc21hOnN1cGVyc2VjcmV0");
+    #[cfg(unix)]
+    assert_eq!(mode(&path), 0o600, "the log is owner-only");
+    #[cfg(unix)]
+    assert_eq!(mode(&directory), 0o700, "its directory is owner-only");
+    let text = std::fs::read_to_string(&path)?;
+    assert!(text.contains("start session=sess_1"));
+    assert!(!text.contains("cGxhc21hOnN1cGVyc2VjcmV0"));
+    assert!(text.contains("[redacted]"));
+    let _ = std::fs::remove_dir_all(directory);
+    Ok(())
+}
+
+#[test]
+fn transcript_bodies_stay_off_by_default() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = directory("transcript")?;
+    let path = directory.join("tui.log");
+    let logger = Logger::new(path.clone(), false, MAX_LOG_BYTES);
+    assert!(!logger.transcript_enabled());
+    logger.transcript("assistant prose that must not be recorded");
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    assert!(!text.contains("assistant prose"));
+
+    let enabled = Logger::new(path.clone(), true, MAX_LOG_BYTES);
+    assert!(enabled.transcript_enabled());
+    enabled.transcript("assistant prose token=topsecret");
+    let text = std::fs::read_to_string(&path)?;
+    assert!(text.contains("assistant prose"));
+    assert!(
+        !text.contains("topsecret"),
+        "even opt-in bodies are redacted"
+    );
+    let _ = std::fs::remove_dir_all(directory);
+    Ok(())
+}
+
+#[test]
+fn the_log_rotates_once_at_its_cap() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = directory("rotation")?;
+    let path = directory.join("tui.log");
+    let logger = Logger::new(path.clone(), false, 64);
+    for index in 0..8 {
+        logger.event(&format!("line {index}"));
+    }
+    let rotated = directory.join("tui.log.1");
+    assert!(rotated.exists(), "the previous file is kept once");
+    let current = std::fs::read_to_string(&path)?;
+    assert!(!current.is_empty());
+    assert!(current.len() <= 128, "the live file stays near the cap");
+    #[cfg(unix)]
+    assert_eq!(mode(&path), 0o600);
+    #[cfg(unix)]
+    assert_eq!(mode(&rotated), 0o600);
+    let _ = std::fs::remove_dir_all(directory);
+    Ok(())
+}
+
+#[test]
+fn a_crash_message_names_the_log_file() {
+    let path = PathBuf::from("/home/operator/.local/share/plasma/log/tui.log");
+    let message = logging::crash_message(Some(&path));
+    assert!(message.contains("crashed"));
+    assert!(message.contains(&path.display().to_string()));
+    assert!(!message.contains('\u{1b}'));
+    assert_eq!(logging::crash_message(None), "plasma-tui crashed.");
+}
+
+#[test]
+fn a_missing_home_disables_logging_instead_of_failing() {
+    let logger = Logger::disabled();
+    assert_eq!(logger.path(), None);
+    logger.event("nothing to write");
+    logger.transcript("nothing to write");
+    assert!(!logger.transcript_enabled());
+}
+
+#[test]
+fn a_secret_key_at_the_end_of_an_identifier_is_redacted() {
+    for (line, secret) in [
+        ("env PLASMA_PASSWORD=hunter2 set", "hunter2"),
+        ("header X-Api-Key: abc123 sent", "abc123"),
+        ("OPENAI_API_KEY=plainvalue", "plainvalue"),
+        ("GITHUB_TOKEN=notaprefix", "notaprefix"),
+        ("x-api-key: y", ": y"),
+    ] {
+        let redacted = logging::redact(line);
+        assert!(!redacted.contains(secret), "{secret} survived: {redacted}");
+        assert!(redacted.contains("[redacted]"), "{redacted}");
+    }
+    assert_eq!(logging::redact("keypassword"), "keypassword");
+}

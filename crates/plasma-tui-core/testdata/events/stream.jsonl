@@ -1,0 +1,18 @@
+{"id":"evt_connected","type":"server.connected","created":900.0,"data":{}}
+{"id":"evt_exec_started","type":"session.execution.started","created":950.0,"data":{"sessionID":"ses_1"}}
+{"id":"evt_step_started","type":"session.step.started","created":1000.0,"data":{"sessionID":"ses_1","assistantMessageID":"msg_a","agent":"build","model":{"id":"claude-sonnet-4-6","providerID":"anthropic"},"started":1000.0}}
+{"id":"evt_reasoning_started","type":"session.reasoning.started","created":1001.0,"data":{"sessionID":"ses_1","assistantMessageID":"msg_a","ordinal":0}}
+{"id":"evt_reasoning_delta","type":"session.reasoning.delta","created":1002.0,"data":{"sessionID":"ses_1","assistantMessageID":"msg_a","ordinal":0,"delta":"Read the failing test first."}}
+{"id":"evt_reasoning_ended","type":"session.reasoning.ended","created":1003.0,"data":{"sessionID":"ses_1","assistantMessageID":"msg_a","ordinal":0,"text":"Read the failing test first."}}
+{"id":"evt_tool_input_started","type":"session.tool.input.started","created":1004.0,"data":{"sessionID":"ses_1","assistantMessageID":"msg_a","id":"call_1","name":"read"}}
+{"id":"evt_tool_input_delta","type":"session.tool.input.delta","created":1004.5,"data":{"sessionID":"ses_1","assistantMessageID":"msg_a","id":"call_1","delta":"{\"file\":\"src/lib.rs\"}"}}
+{"id":"evt_tool_input_ended","type":"session.tool.input.ended","created":1005.0,"data":{"sessionID":"ses_1","assistantMessageID":"msg_a","id":"call_1","text":"{\"file\":\"src/lib.rs\"}"}}
+{"id":"evt_tool_called","type":"session.tool.called","created":1006.0,"data":{"sessionID":"ses_1","assistantMessageID":"msg_a","id":"call_1","input":{"file":"src/lib.rs"},"executed":true}}
+{"id":"evt_tool_success","type":"session.tool.success","created":1008.0,"data":{"sessionID":"ses_1","assistantMessageID":"msg_a","id":"call_1","content":[{"type":"text","text":"fn main() {}"}],"executed":true}}
+{"id":"evt_text_started","type":"session.text.started","created":1009.0,"data":{"sessionID":"ses_1","assistantMessageID":"msg_a","ordinal":0}}
+{"id":"evt_text_delta","type":"session.text.delta","created":1010.0,"data":{"sessionID":"ses_1","assistantMessageID":"msg_a","ordinal":0,"delta":"The test passes now."}}
+{"id":"evt_text_ended","type":"session.text.ended","created":1011.0,"data":{"sessionID":"ses_1","assistantMessageID":"msg_a","ordinal":0,"text":"The test passes now."}}
+{"id":"evt_step_streamed","type":"session.step.streamed","created":1012.0,"data":{"sessionID":"ses_1","assistantMessageID":"msg_a"}}
+{"id":"evt_step_ended","type":"session.step.ended","created":1013.0,"data":{"sessionID":"ses_1","assistantMessageID":"msg_a","finish":"stop","cost":0.01,"tokens":{"input":10,"output":5,"reasoning":2,"cache":{"read":0,"write":0}}}}
+{"id":"evt_usage","type":"session.usage.updated","created":1014.0,"data":{"sessionID":"ses_1","cost":0.02,"tokens":{"input":10,"output":5,"reasoning":2,"cache":{"read":0,"write":0}}}}
+{"id":"evt_exec_succeeded","type":"session.execution.succeeded","created":1015.0,"data":{"sessionID":"ses_1"}}

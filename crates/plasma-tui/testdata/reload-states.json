@@ -1,0 +1,14 @@
+{
+  "session": {
+    "intent": { "type": "session", "sessionID": "ses_active" },
+    "startup": { "routeConsumed": true, "promptConsumed": true }
+  },
+  "home": {
+    "intent": { "type": "home", "location": { "directory": "/work/proj" } },
+    "startup": { "routeConsumed": true, "promptConsumed": true }
+  },
+  "launch": {
+    "intent": { "type": "home", "location": { "directory": "/work/proj", "workspaceID": "wrk_1" } },
+    "startup": { "routeConsumed": false, "promptConsumed": false, "promptID": "msg_1" }
+  }
+}

@@ -1,0 +1,45 @@
+#!/bin/sh
+set -e
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in
+    /*) self=$link ;;
+    *) self=$(dirname "$self")/$link ;;
+  esac
+done
+root=$(cd "$(dirname "$self")/.." && pwd)
+if [ ! -x "$root/packages/cli/dist/plasma" ]; then
+  echo "plasma is not built yet; run $root/install.sh" >&2
+  exit 1
+fi
+
+state=$(mktemp "${TMPDIR:-/tmp}/plasma-reload.XXXXXX") || exit 1
+child=
+cleanup() {
+  rm -f "$state"
+}
+stop() {
+  signal=$1
+  status=$2
+  trap - HUP INT TERM
+  [ -z "$child" ] || kill "-$signal" "$child" 2>/dev/null || true
+  [ -z "$child" ] || wait "$child" 2>/dev/null || true
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'stop HUP 129' HUP
+trap 'stop INT 130' INT
+trap 'stop TERM 143' TERM
+
+while :; do
+  PLASMA_SELF_RELOAD_STATE=$state "$root/packages/cli/dist/plasma" "$@" <&0 &
+  child=$!
+  if wait "$child"; then
+    status=0
+  else
+    status=$?
+  fi
+  child=
+  [ "$status" -eq 75 ] || exit "$status"
+done

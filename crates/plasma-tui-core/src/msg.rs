@@ -1,0 +1,644 @@
+//! Messages into the reducer and effects out of it.
+//!
+//! `Msg` is the only input to [`crate::update`]; `Effect` names work the I/O
+//! edge must perform. Effects are values: tests compare them and the runtime
+//! executes them in order.
+
+use crate::app::{CatalogPart, ConnectionStatus};
+use crate::composer::{AttachedFile, AttachedSkill};
+use crate::config::ScreenMode;
+use crate::overlay::Overlay;
+use crate::settings::Settings;
+use crate::workflow::{ApprovalDecision, Approvals, SaveScope};
+use plasma_protocol::{
+    AgentInfo, CommandInfo, ConfigEntry, Event, FileEntry, FormAnswer, FormInfo, InboxUser,
+    IntegrationInfo, LocationInfo, McpServer, MermaidDiagram, ModelInfo, ModelRef, PermissionReply,
+    PermissionRequest, ReferenceInfo, SessionInfo, SessionMessage, SkillInfo, TaskInfo,
+    WorkflowDefinition, WorkflowDetail, WorkflowRun,
+};
+use serde_json::Value;
+
+/// The file format `/export` writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportFormat {
+    Markdown,
+    Json,
+}
+
+/// One input to the reducer.
+#[derive(Debug, Clone)]
+pub enum Msg {
+    /// One volatile SSE event.
+    Event(Box<Event>),
+    /// A change in the event stream's state, including the first connection.
+    Connection {
+        status: ConnectionStatus,
+        attempt: u32,
+        error: Option<String>,
+    },
+    /// A client tick carrying epoch milliseconds. Ignored while disconnected.
+    Tick {
+        now: f64,
+    },
+    /// The operator is quitting; freeze timers without reporting a lost stream.
+    Shutdown,
+
+    /// Submit the current draft.
+    SubmitPrompt,
+    /// The server admitted one optimistic prompt.
+    PromptAdmitted {
+        client_id: String,
+        item: Box<InboxUser>,
+    },
+    /// `session.create` succeeded for a first prompt; admit it into the new
+    /// session.
+    SessionCreated {
+        info: Box<SessionInfo>,
+        text: String,
+    },
+    /// Creating a session for a first prompt failed. The draft is restored.
+    SessionCreateFailed {
+        text: String,
+        message: String,
+    },
+    /// The server rejected one optimistic prompt.
+    PromptRejected {
+        client_id: String,
+        reason: String,
+    },
+    /// Resubmit the text on one rejection line.
+    RetryPrompt {
+        rejection_id: String,
+    },
+
+    /// A `session.get` response.
+    SessionLoaded(Box<SessionInfo>),
+    /// A message page response that replaces the retained range.
+    /// `generation` echoes the request; an older response than the newest
+    /// request for the session is dropped.
+    MessagesLoaded {
+        session_id: String,
+        messages: Vec<SessionMessage>,
+        cursor: Option<String>,
+        generation: u64,
+    },
+    /// The sessions the server is executing right now (`session.active`).
+    ActiveLoaded {
+        sessions: Vec<String>,
+        generation: u64,
+    },
+    /// An older message page, prepended to the retained range.
+    OlderMessagesLoaded {
+        session_id: String,
+        messages: Vec<SessionMessage>,
+        cursor: Option<String>,
+    },
+    /// Request the next 20-message page before the retained range.
+    LoadOlder,
+    /// Hold the retained range while it is being read.
+    HoldTranscript {
+        session_id: String,
+    },
+    /// Release one hold; trimming resumes when none remain.
+    ReleaseTranscript {
+        session_id: String,
+    },
+    /// A permission list response.
+    PermissionsLoaded {
+        session_id: String,
+        requests: Vec<PermissionRequest>,
+    },
+    /// A form list response.
+    FormsLoaded {
+        session_id: String,
+        forms: Vec<FormInfo>,
+    },
+    /// A task list response.
+    TasksLoaded {
+        session_id: String,
+        tasks: Vec<TaskInfo>,
+    },
+    /// A workflow list response.
+    WorkflowsLoaded {
+        session_id: String,
+        runs: Vec<WorkflowRun>,
+    },
+    /// A `workflow.recent` response across sessions.
+    WorkflowRecentLoaded(Vec<WorkflowRun>),
+    /// A `workflow.definition.list` response.
+    WorkflowDefinitionsLoaded {
+        session_id: String,
+        definitions: Vec<WorkflowDefinition>,
+    },
+    /// A workflow definition was picked and its script read from disk.
+    WorkflowScriptLoaded {
+        session_id: String,
+        workflow: String,
+        script: String,
+    },
+    /// Reading a definition's script failed; the approval still shows the
+    /// phases with the reason the script is missing.
+    WorkflowScriptFailed {
+        session_id: String,
+        workflow: String,
+        message: String,
+    },
+    /// The server accepted a launch.
+    WorkflowStarted(Box<WorkflowRun>),
+    /// The server saved a run's script.
+    WorkflowSaved(Box<WorkflowDefinition>),
+    /// A workflow action failed at the I/O edge.
+    WorkflowActionFailed {
+        message: String,
+    },
+    /// A `workflow.get` response.
+    WorkflowLoaded(Box<WorkflowDetail>),
+    /// Open one run in the progress view.
+    WorkflowOpen {
+        run_id: String,
+    },
+    /// Move the progress view selection.
+    WorkflowMove {
+        delta: isize,
+    },
+    /// Scroll the launch dialog or the agent detail by rows, up to `max`, the
+    /// offset of the body's last full page.
+    WorkflowScroll {
+        delta: isize,
+        max: usize,
+    },
+    /// Drill one level into the progress view, or activate the list row.
+    WorkflowDrill,
+    /// Return one level in the progress view, then close it.
+    WorkflowBack,
+    /// Cycle the progress view's status filter.
+    WorkflowCycleFilter,
+    /// Pause a running run, or resume a paused one.
+    WorkflowPause,
+    /// Close the workflow view and its list.
+    WorkflowClose,
+    /// Stop the selected list run, the run in view at the phase list, or the
+    /// selected running agent.
+    WorkflowStop {
+        run_id: Option<String>,
+    },
+    /// Restart the selected agent's task, leaving siblings running.
+    WorkflowRestart,
+    /// Open the save dialog for the run in view.
+    WorkflowSaveOpen,
+    /// Append one character to the save dialog's name.
+    WorkflowSaveName {
+        value: char,
+    },
+    /// Delete the last character of the save dialog's name.
+    WorkflowSaveBackspace,
+    /// Toggle the save scope between project and personal.
+    WorkflowSaveScope,
+    /// Submit the save dialog.
+    WorkflowSaveSubmit,
+    /// Answer the launch consent dialog.
+    WorkflowApproval {
+        decision: ApprovalDecision,
+    },
+    /// Open the approvals list.
+    WorkflowApprovals,
+    /// Revoke the approval selected in the approvals list.
+    WorkflowRevoke {
+        workflow: String,
+    },
+    /// The persisted consent map arrived from the state file.
+    StateLoaded(Approvals),
+    /// A `location.get` response.
+    LocationLoaded(Box<LocationInfo>),
+    /// A `config.get` response.
+    ConfigLoaded(Vec<ConfigEntry>),
+    /// A `session.list` response.
+    SessionsLoaded(Vec<SessionInfo>),
+    /// A `model.list` response.
+    ModelsLoaded(Vec<ModelInfo>),
+    /// An `agent.list` response.
+    AgentsLoaded(Vec<AgentInfo>),
+    /// A `command.list` response.
+    CommandsLoaded(Vec<CommandInfo>),
+    /// A `reference.list` response.
+    ReferencesLoaded(Vec<ReferenceInfo>),
+    /// An `fs.find` answer for the `@` popup.
+    FilesFound {
+        query: String,
+        directory: String,
+        entries: Vec<FileEntry>,
+    },
+    /// A catalogue read failed.
+    CatalogFailed {
+        part: CatalogPart,
+        error: String,
+    },
+
+    /// Answer one permission with an explicit decision.
+    ReplyPermission {
+        request_id: String,
+        decision: PermissionReply,
+    },
+    /// Validate and answer the first pending form of this session.
+    ReplyForm {
+        form_id: String,
+    },
+    /// Cancel one pending form.
+    CancelForm {
+        form_id: String,
+    },
+    /// Interrupt the active session's turn.
+    Interrupt,
+    /// Move the active session's running foreground tools to the background.
+    Background,
+    /// Switch the active session's model.
+    ModelSelected {
+        provider_id: String,
+        model_id: String,
+        variant: Option<String>,
+    },
+    /// A slash command reached the server.
+    CommandSubmitted {
+        session_id: String,
+        name: String,
+        text: String,
+    },
+    /// A shell command reached the server.
+    ShellSubmitted {
+        session_id: String,
+        command: String,
+    },
+    /// An effect completed without changing state.
+    ActionCompleted,
+    /// An effect failed; the reason is appended beside the transcript.
+    ActionFailed {
+        message: String,
+    },
+
+    /// Switch the transcript and the workflow surface to another session.
+    SelectSession {
+        session_id: String,
+    },
+    /// Remove one answered permission from the request queue.
+    ResolvePermission {
+        request_id: String,
+    },
+    /// Remove one answered or cancelled form from the request queue.
+    ResolveForm {
+        form_id: String,
+    },
+    ToggleReasoning,
+    PushOverlay {
+        overlay: Overlay,
+    },
+    PopOverlay,
+    /// Replace the top overlay's filter text.
+    OverlayFilter {
+        filter: String,
+    },
+    /// Move the top overlay's selection.
+    OverlayMove {
+        delta: isize,
+    },
+    /// Activate the selected row of the top overlay.
+    OverlayAccept,
+    /// Scroll the request zone without changing the answer target.
+    ScrollRequests {
+        delta: isize,
+        total_rows: usize,
+    },
+    /// Scroll the fullscreen transcript; negative moves toward older rows.
+    ScrollTranscript {
+        delta: isize,
+    },
+    /// Jump back to the newest transcript row and follow it.
+    FollowTranscript,
+    /// A `mermaid.render` response; `None` when the server cannot lay the
+    /// source out or could not be reached, so the fence stays code.
+    MermaidRendered {
+        source: String,
+        width: u16,
+        diagram: Option<MermaidDiagram>,
+    },
+    /// A `vcs.get` response; `None` when the location has no branch.
+    VcsLoaded {
+        branch: Option<String>,
+    },
+    /// The settings stored in `state.json`.
+    SettingsLoaded(Settings),
+    /// A `skill.list` response.
+    SkillsLoaded(Vec<SkillInfo>),
+    /// An `mcp.list` response.
+    McpLoaded(Vec<McpServer>),
+    /// An `integration.list` response.
+    IntegrationsLoaded(Vec<IntegrationInfo>),
+    /// A `session.generate` answer for `/btw`, or why it failed.
+    BtwAnswered {
+        question: String,
+        answer: Result<String, String>,
+    },
+    /// `session.fork` created a copy; switch to it.
+    SessionForked(Box<SessionInfo>),
+    /// `session.update` succeeded; reread the session.
+    SessionPatched {
+        session_id: String,
+    },
+    /// The last prompt was taken back; its text returns to the draft.
+    Undone {
+        session_id: String,
+        message_id: String,
+        text: String,
+    },
+    /// A staged undo was dropped.
+    Redone {
+        session_id: String,
+    },
+    /// An MCP server connected or disconnected; reread the list.
+    McpChanged,
+    /// An integration accepted a key; reread integrations and models.
+    IntegrationConnected {
+        integration: String,
+    },
+    /// `agent.save` stored the session's agent; reread the agent list.
+    AgentSaved {
+        id: String,
+    },
+    /// An OAuth connect started: the operator opens its URL.
+    OAuthStarted {
+        integration: String,
+        attempt: plasma_protocol::OAuthAttempt,
+    },
+    /// A one-line outcome shown beside the transcript, or on the status line
+    /// without a session.
+    Notice {
+        text: String,
+        error: bool,
+    },
+}
+
+/// Work the reducer asks the I/O edge to perform.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Effect {
+    /// Create a session for the first prompt in a fresh workspace, with the
+    /// agent and model carried over from the session `/new` left.
+    CreateSession {
+        text: String,
+        agent: Option<String>,
+        model: Option<ModelRef>,
+    },
+    FetchSessions {
+        limit: u32,
+    },
+    FetchSession {
+        session_id: String,
+    },
+    /// `generation` tags a newest-page read so a stale response is dropped;
+    /// it is `0` for an older page.
+    FetchMessages {
+        session_id: String,
+        limit: u32,
+        cursor: Option<String>,
+        generation: u64,
+    },
+    /// Read which sessions are executing, to learn the running state on
+    /// attach and after a reconnect. The generation orders the snapshot
+    /// against live execution events.
+    FetchActive {
+        generation: u64,
+    },
+    FetchPermissions {
+        session_id: String,
+    },
+    FetchForms {
+        session_id: String,
+    },
+    FetchTasks {
+        session_id: String,
+    },
+    FetchWorkflows {
+        session_id: String,
+    },
+    FetchWorkflowRecent,
+    FetchWorkflowDefinitions {
+        session_id: String,
+    },
+    /// Read a named workflow's script through the server, which reads it
+    /// where the run would.
+    ReadWorkflowScript {
+        session_id: String,
+        workflow: String,
+    },
+    /// `digest` is the SHA-256 of the approved script; the server refuses the
+    /// start when the file no longer has it. A built-in has none.
+    StartWorkflow {
+        session_id: String,
+        workflow: String,
+        input: Option<String>,
+        digest: Option<String>,
+    },
+    PauseWorkflow {
+        run_id: String,
+    },
+    ResumeWorkflow {
+        run_id: String,
+    },
+    CancelWorkflow {
+        run_id: String,
+    },
+    /// Stop one running agent; its `agent()` call resolves to null.
+    SkipWorkflowStep {
+        run_id: String,
+        step_id: String,
+    },
+    RestartTask {
+        task_id: String,
+    },
+    /// Copy a run's script into a scope. The server owns the destination
+    /// and refuses a symlinked target.
+    SaveWorkflow {
+        run_id: String,
+        name: String,
+        scope: SaveScope,
+        overwrite: bool,
+    },
+    PersistApprovals(Approvals),
+    FetchWorkflow {
+        run_id: String,
+    },
+    FetchLocation,
+    FetchConfig,
+    /// Read the location's checked-out branch.
+    FetchVcs,
+    /// Lay out a mermaid fence as a diagram no wider than `width`.
+    RenderMermaid {
+        source: String,
+        width: u16,
+    },
+    FetchModels,
+    FetchAgents,
+    FetchCommands,
+    FetchReferences,
+    AdmitPrompt {
+        client_id: String,
+        prompt_id: String,
+        session_id: String,
+        text: String,
+        files: Vec<AttachedFile>,
+        skills: Vec<AttachedSkill>,
+    },
+    /// Find files for the `@` popup.
+    FindFiles {
+        query: String,
+    },
+    RunCommand {
+        session_id: String,
+        name: String,
+        text: String,
+    },
+    RunShell {
+        session_id: String,
+        command: String,
+    },
+    Interrupt {
+        session_id: String,
+    },
+    Background {
+        session_id: String,
+    },
+    SwitchModel {
+        session_id: String,
+        model: ModelRef,
+    },
+    ReplyPermission {
+        session_id: String,
+        request_id: String,
+        decision: PermissionReply,
+    },
+    ReplyForm {
+        session_id: String,
+        form_id: String,
+        answer: FormAnswer,
+    },
+    CancelForm {
+        session_id: String,
+        form_id: String,
+    },
+    /// Switch between the fullscreen and the inline screen. `None` toggles.
+    /// The runtime performs it; it never reaches the server.
+    SetScreen {
+        mode: Option<ScreenMode>,
+    },
+    /// Leave the client. The runtime performs it.
+    Quit,
+    /// Clear the terminal and its scrollback. The runtime performs it.
+    ClearScreen,
+    /// Store the settings in `state.json` and apply the theme. The runtime
+    /// performs it.
+    PersistSettings(Settings),
+    SwitchAgent {
+        session_id: String,
+        agent: String,
+    },
+    /// `session.update`; a field left `None` is not changed.
+    UpdateSession {
+        session_id: String,
+        title: Option<String>,
+        metadata: Option<Value>,
+    },
+    Synthetic {
+        session_id: String,
+        text: String,
+        description: Option<String>,
+        metadata: Value,
+    },
+    ForkSession {
+        session_id: String,
+    },
+    Compact {
+        session_id: String,
+    },
+    /// Answer a side question from the session's context.
+    Generate {
+        session_id: String,
+        question: String,
+    },
+    /// Release a step waiting out retry backoff.
+    RetryNow {
+        session_id: String,
+    },
+    /// Take back one prompt: cancel it while it is still queued, otherwise
+    /// interrupt a running turn, wait for idle, and stage a revert at it.
+    Undo {
+        session_id: String,
+        message_id: String,
+        text: String,
+        queued: bool,
+        running: bool,
+    },
+    Redo {
+        session_id: String,
+    },
+    ReloadLocation,
+    ExportSession {
+        session_id: String,
+        format: ExportFormat,
+    },
+    FetchSkills,
+    FetchMcp,
+    FetchIntegrations,
+    ToggleMcp {
+        name: String,
+        connect: bool,
+    },
+    ConnectKey {
+        integration: String,
+        key: String,
+    },
+    /// Start an OAuth connect with one of the integration's methods.
+    ConnectOAuth {
+        integration: String,
+        method: String,
+    },
+    /// Wait for an OAuth attempt that completes by itself.
+    AwaitOAuth {
+        integration: String,
+        attempt: String,
+    },
+    /// Finish an OAuth attempt with the code the provider showed.
+    CompleteOAuth {
+        integration: String,
+        attempt: String,
+        code: String,
+    },
+    /// Run a command connect and wait for it to finish.
+    ConnectCommand {
+        integration: String,
+        method: String,
+    },
+    /// Read what the session's next request carries, for `/context`.
+    FetchContext {
+        session_id: String,
+    },
+    /// Read the files the session changed, for `/diff`.
+    FetchDiff {
+        session_id: String,
+    },
+    /// Read the server and MCP state, for `/status`.
+    FetchStatus,
+    /// `session.move`: move the session to `directory`, which the server
+    /// resolves against the session's directory.
+    MoveSession {
+        session_id: String,
+        directory: String,
+    },
+    /// Switch to the location at `directory` before a session exists.
+    ChangeLocation {
+        directory: String,
+    },
+    /// Save the session's agent as `id`, in the project or globally.
+    SaveAgent {
+        session_id: String,
+        id: String,
+        global: bool,
+    },
+}
