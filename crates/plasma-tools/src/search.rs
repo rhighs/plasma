@@ -1,0 +1,166 @@
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use globset::{GlobBuilder, GlobMatcher};
+use regex::RegexBuilder;
+use serde::Deserialize;
+
+use crate::fs::resolve;
+use crate::permission::check;
+use crate::{Ctx, Error, Output};
+
+const MAX_HITS: usize = 100;
+const MAX_FILE: u64 = 5 * 1024 * 1024;
+const LINE_CHARS: usize = 200;
+
+#[derive(Deserialize)]
+pub(crate) struct GlobArgs {
+    pattern: String,
+    path: Option<String>,
+}
+
+pub(crate) async fn glob(args: GlobArgs, ctx: &Ctx) -> Result<Output, Error> {
+    let t = resolve(ctx, args.path.as_deref().unwrap_or("."));
+    check(ctx, "glob", &t.subject, t.outside).await?;
+    let matcher = matcher(&args.pattern, true)?;
+    let cancel = ctx.cancel.clone();
+    let (dir, subject) = (t.path, t.subject);
+    let mut hits = blocking(move || {
+        let mut hits: Vec<(Option<SystemTime>, String)> = Vec::new();
+        for entry in walk(&dir) {
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            let Ok(entry) = entry else { continue };
+            if !entry.file_type().is_some_and(|f| f.is_file()) {
+                continue;
+            }
+            let rel = entry.path().strip_prefix(&dir).unwrap_or(entry.path());
+            if matcher.is_match(rel) {
+                let mtime = entry.metadata().ok().and_then(|m| m.modified().ok());
+                hits.push((mtime, show(&subject, rel)));
+            }
+        }
+        Ok(hits)
+    })
+    .await?;
+    hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let lines: Vec<String> = hits.iter().map(|h| h.1.clone()).collect();
+    Ok(listing(lines, hits.len() > MAX_HITS, "no files match"))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct GrepArgs {
+    pattern: String,
+    path: Option<String>,
+    glob: Option<String>,
+    #[serde(default)]
+    i: bool,
+}
+
+pub(crate) async fn grep(args: GrepArgs, ctx: &Ctx) -> Result<Output, Error> {
+    let t = resolve(ctx, args.path.as_deref().unwrap_or("."));
+    check(ctx, "grep", &t.subject, t.outside).await?;
+    let re = RegexBuilder::new(&args.pattern)
+        .case_insensitive(args.i)
+        .build()
+        .map_err(|err| Error::Args(err.to_string()))?;
+    let filter = args
+        .glob
+        .as_deref()
+        .map(|g| matcher(g, false))
+        .transpose()?;
+    let cancel = ctx.cancel.clone();
+    let (dir, subject) = (t.path, t.subject);
+    let (lines, more) = blocking(move || {
+        let mut lines = Vec::new();
+        for entry in walk(&dir) {
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            let Ok(entry) = entry else { continue };
+            if !entry.file_type().is_some_and(|f| f.is_file()) {
+                continue;
+            }
+            let rel = entry.path().strip_prefix(&dir).unwrap_or(entry.path());
+            let name = Path::new(entry.file_name());
+            if filter
+                .as_ref()
+                .is_some_and(|f| !f.is_match(rel) && !f.is_match(name))
+            {
+                continue;
+            }
+            if entry.metadata().is_ok_and(|m| m.len() > MAX_FILE) {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(entry.path()) else {
+                continue;
+            };
+            if bytes[..bytes.len().min(8192)].contains(&0) {
+                continue;
+            }
+            let shown = show(&subject, rel);
+            for (idx, line) in String::from_utf8_lossy(&bytes).lines().enumerate() {
+                if !re.is_match(line) {
+                    continue;
+                }
+                if lines.len() == MAX_HITS {
+                    return Ok((lines, true));
+                }
+                let line = match line.char_indices().nth(LINE_CHARS) {
+                    Some((cut, _)) => format!("{}…", &line[..cut]),
+                    None => line.to_string(),
+                };
+                lines.push(format!("{shown}:{}:{line}", idx + 1));
+            }
+        }
+        Ok((lines, false))
+    })
+    .await?;
+    Ok(listing(lines, more, "no matches"))
+}
+
+fn matcher(pattern: &str, literal_separator: bool) -> Result<GlobMatcher, Error> {
+    Ok(GlobBuilder::new(pattern)
+        .literal_separator(literal_separator)
+        .build()
+        .map_err(|err| Error::Args(err.to_string()))?
+        .compile_matcher())
+}
+
+fn walk(dir: &Path) -> ignore::Walk {
+    ignore::WalkBuilder::new(dir).require_git(false).build()
+}
+
+fn show(subject: &str, rel: &Path) -> String {
+    match (subject, rel.as_os_str().is_empty()) {
+        (_, true) => subject.to_string(),
+        (".", false) => rel.display().to_string(),
+        _ => PathBuf::from(subject).join(rel).display().to_string(),
+    }
+}
+
+fn listing(mut lines: Vec<String>, more: bool, empty: &str) -> Output {
+    if lines.is_empty() {
+        return Output {
+            text: empty.to_string(),
+            ..Output::default()
+        };
+    }
+    lines.truncate(MAX_HITS);
+    if more {
+        lines.push(format!("(stopped at {MAX_HITS}; narrow the search)"));
+    }
+    Output {
+        text: lines.join("\n"),
+        ..Output::default()
+    }
+}
+
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, Error> + Send + 'static,
+) -> Result<T, Error> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|err| Error::Failed(err.to_string()))?
+}
