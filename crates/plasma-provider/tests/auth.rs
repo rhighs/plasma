@@ -5,7 +5,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use futures_util::StreamExt;
 use plasma_provider::{
-    Error, Key, Message, ModelRequest, OAuth, Part, Role, Subscription, access, builtins, callback,
+    Error, Key, Message, ModelRequest, OAuth, Part, Role, access, builtins, callback,
     complete_login, http_client, key, login_url, logout, stream,
 };
 use serde_json::{Value, json};
@@ -82,11 +82,17 @@ fn jwt(claims: Value) -> String {
     format!("h.{}.s", URL_SAFE_NO_PAD.encode(claims.to_string()))
 }
 
-fn oauth(sub: Subscription, token_url: &str) -> OAuth {
+fn oauth(token_url: &str) -> OAuth {
     OAuth {
         token_url: format!("{token_url}/oauth/token"),
-        ..OAuth::new(sub)
+        ..OAuth::default()
     }
+}
+
+fn form(req: &str) -> Vec<(String, String)> {
+    url::form_urlencoded::parse(body_of(req).as_bytes())
+        .into_owned()
+        .collect()
 }
 
 fn params(url: &str) -> Result<Vec<(String, String)>, url::ParseError> {
@@ -110,33 +116,8 @@ fn header<'a>(req: &'a str, name: &str) -> Option<&'a str> {
 }
 
 #[test]
-fn login_urls_match_each_subscription() -> Test {
-    let claude = login_url(&OAuth::new(Subscription::Claude))?;
-    let ps = params(&claude.url)?;
-    assert!(claude.url.starts_with("https://claude.ai/oauth/authorize?"));
-    assert_eq!(
-        param(&ps, "client_id").as_deref(),
-        Some("9d1c250a-e61b-44d9-88ed-5944d1962f5e")
-    );
-    assert_eq!(param(&ps, "code").as_deref(), Some("true"));
-    assert_eq!(
-        param(&ps, "redirect_uri").as_deref(),
-        Some("https://console.anthropic.com/oauth/code/callback")
-    );
-    assert_eq!(
-        param(&ps, "scope").as_deref(),
-        Some("org:create_api_key user:profile user:inference")
-    );
-    assert_eq!(param(&ps, "code_challenge_method").as_deref(), Some("S256"));
-    assert_eq!(
-        param(&ps, "code_challenge"),
-        Some(URL_SAFE_NO_PAD.encode(Sha256::digest(claude.verifier.as_bytes())))
-    );
-    assert_eq!(param(&ps, "state"), Some(claude.verifier.clone()));
-    assert_eq!(claude.verifier.len(), 43);
-    assert!(!format!("{claude:?}").contains(&claude.verifier));
-
-    let gpt = login_url(&OAuth::new(Subscription::ChatGpt))?;
+fn the_login_url_matches_the_codex_flow() -> Test {
+    let gpt = login_url(&OAuth::default())?;
     let ps = params(&gpt.url)?;
     assert!(
         gpt.url
@@ -163,8 +144,15 @@ fn login_urls_match_each_subscription() -> Test {
         Some("true")
     );
     assert_eq!(param(&ps, "originator").as_deref(), Some("opencode"));
+    assert_eq!(param(&ps, "code_challenge_method").as_deref(), Some("S256"));
+    assert_eq!(
+        param(&ps, "code_challenge"),
+        Some(URL_SAFE_NO_PAD.encode(Sha256::digest(gpt.verifier.as_bytes())))
+    );
     assert_eq!(param(&ps, "state"), Some(gpt.state.clone()));
     assert_ne!(gpt.state, gpt.verifier);
+    assert_eq!(gpt.verifier.len(), 43);
+    assert!(!format!("{gpt:?}").contains(&gpt.verifier));
     Ok(())
 }
 
@@ -178,7 +166,7 @@ async fn chatgpt_login_exchanges_and_stores_a_private_credential() -> Test {
         "expires_in": 3600,
     }))
     .await?;
-    let o = oauth(Subscription::ChatGpt, &url);
+    let o = oauth(&url);
     let login = login_url(&o)?;
     let redirect = format!(
         "http://localhost:1455/auth/callback?code=c1&state={}",
@@ -192,9 +180,7 @@ async fn chatgpt_login_exchanges_and_stores_a_private_credential() -> Test {
         Some("application/x-www-form-urlencoded")
     );
     assert!(header(&req, "user-agent").is_some_and(|ua| ua.starts_with("plasma/")));
-    let form: Vec<(String, String)> = url::form_urlencoded::parse(body_of(&req).as_bytes())
-        .into_owned()
-        .collect();
+    let form = form(&req);
     assert_eq!(
         param(&form, "grant_type").as_deref(),
         Some("authorization_code")
@@ -226,54 +212,26 @@ async fn chatgpt_login_exchanges_and_stores_a_private_credential() -> Test {
             0o600
         );
     }
-    logout(Subscription::ChatGpt, &dir)?;
+    logout(&dir)?;
     assert!(!file.exists());
-    logout(Subscription::ChatGpt, &dir)?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn claude_login_takes_the_pasted_code_and_state() -> Test {
-    let dir = tmp("claude")?;
-    let (url, server) = token_server(json!({
-        "access_token": "at", "refresh_token": "rt", "expires_in": 28800,
-    }))
-    .await?;
-    let o = oauth(Subscription::Claude, &url);
-    let login = login_url(&o)?;
-    complete_login(
-        &http_client()?,
-        &o,
-        &login,
-        &format!("abc#{}", login.state),
-        &dir,
-    )
-    .await?;
-    let req = server.await??;
-    assert_eq!(header(&req, "content-type"), Some("application/json"));
-    let body: Value = serde_json::from_str(body_of(&req))?;
-    assert_eq!(
-        body,
-        json!({
-            "code": "abc",
-            "state": login.state,
-            "grant_type": "authorization_code",
-            "client_id": "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
-            "redirect_uri": "https://console.anthropic.com/oauth/code/callback",
-            "code_verifier": login.verifier,
-        })
-    );
-    assert!(dir.join("claude.json").exists());
+    logout(&dir)?;
     Ok(())
 }
 
 #[tokio::test]
 async fn a_wrong_state_or_provider_error_never_reaches_the_token_endpoint() -> Test {
     let dir = tmp("state")?;
-    let o = oauth(Subscription::Claude, "http://127.0.0.1:9");
+    let o = oauth("http://127.0.0.1:9");
     let login = login_url(&o)?;
     let http = http_client()?;
-    let bad = complete_login(&http, &o, &login, "abc#wrong", &dir).await;
+    let bad = complete_login(
+        &http,
+        &o,
+        &login,
+        "http://localhost:1455/auth/callback?code=c1&state=wrong",
+        &dir,
+    )
+    .await;
     assert!(matches!(bad, Err(Error::Auth(m)) if m.contains("state")));
     let denied = complete_login(
         &http,
@@ -284,7 +242,7 @@ async fn a_wrong_state_or_provider_error_never_reaches_the_token_endpoint() -> T
     )
     .await;
     assert!(matches!(denied, Err(Error::Auth(m)) if m == "access_denied"));
-    assert!(!dir.join("claude.json").exists());
+    assert!(!dir.join("chatgpt.json").exists());
     Ok(())
 }
 
@@ -295,22 +253,28 @@ async fn an_expired_token_refreshes_exactly_once() -> Test {
     let (url, server) =
         token_server(json!({ "access_token": "old", "refresh_token": "rt-1", "expires_in": 0 }))
             .await?;
-    let o = oauth(Subscription::Claude, &url);
+    let o = oauth(&url);
     let login = login_url(&o)?;
     complete_login(&http, &o, &login, "abc", &dir).await?;
     server.await??;
 
     let (url, server) = token_server(json!({ "access_token": "new", "expires_in": 3600 })).await?;
-    let o = oauth(Subscription::Claude, &url);
+    let o = oauth(&url);
     assert_eq!(access(&http, &o, &dir).await?, Key::new("new"));
     let req = server.await??;
-    let body: Value = serde_json::from_str(body_of(&req))?;
     assert_eq!(
-        body,
-        json!({ "grant_type": "refresh_token", "refresh_token": "rt-1", "client_id": "9d1c250a-e61b-44d9-88ed-5944d1962f5e" })
+        form(&req),
+        [
+            ("grant_type".to_owned(), "refresh_token".to_owned()),
+            ("refresh_token".to_owned(), "rt-1".to_owned()),
+            (
+                "client_id".to_owned(),
+                "app_EMoamEEZ73f0CkXaXp7hrann".to_owned()
+            ),
+        ]
     );
     assert_eq!(access(&http, &o, &dir).await?, Key::new("new"));
-    assert!(std::fs::read_to_string(dir.join("claude.json"))?.contains("rt-1"));
+    assert!(std::fs::read_to_string(dir.join("chatgpt.json"))?.contains("rt-1"));
     Ok(())
 }
 
@@ -319,7 +283,7 @@ async fn the_loopback_callback_returns_the_redirect() -> Test {
     let port = TcpListener::bind("127.0.0.1:0").await?.local_addr()?.port();
     let o = OAuth {
         redirect: format!("http://localhost:{port}/auth/callback"),
-        ..OAuth::new(Subscription::ChatGpt)
+        ..OAuth::default()
     };
     let login = login_url(&o)?;
     let state = login.state.clone();
@@ -401,28 +365,6 @@ async fn send(
 }
 
 #[tokio::test]
-async fn claude_requests_carry_the_subscription_shape() -> Test {
-    let req = send("claude", &Key::new("at-claude"), "anthropic.sse").await?;
-    assert_eq!(header(&req, "authorization"), Some("Bearer at-claude"));
-    assert_eq!(
-        header(&req, "anthropic-beta"),
-        Some(
-            "oauth-2025-04-20,claude-code-20250219,interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14"
-        )
-    );
-    assert_eq!(header(&req, "x-api-key"), None);
-    let body: Value = serde_json::from_str(body_of(&req))?;
-    assert_eq!(
-        body["system"],
-        json!([
-            { "type": "text", "text": "You are Claude Code, Anthropic's official CLI for Claude." },
-            { "type": "text", "text": "be brief" },
-        ])
-    );
-    Ok(())
-}
-
-#[tokio::test]
 async fn chatgpt_requests_carry_the_codex_headers_and_no_output_limit() -> Test {
     let dir = tmp("chatgpt-req")?;
     let http = http_client()?;
@@ -432,7 +374,7 @@ async fn chatgpt_requests_carry_the_codex_headers_and_no_output_limit() -> Test 
         "expires_in": 3600,
     }))
     .await?;
-    let o = oauth(Subscription::ChatGpt, &url);
+    let o = oauth(&url);
     let login = login_url(&o)?;
     complete_login(&http, &o, &login, "c1", &dir).await?;
     server.await??;

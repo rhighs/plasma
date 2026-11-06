@@ -1,8 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use plasma_provider::{
-    Auth, Error, Key, Price, Subscription, Usage, Wire, builtins, catalog, http_client, key,
-    parse_cell,
+    Auth, Error, Key, Price, Usage, Wire, builtins, catalog, http_client, key, parse_cell,
 };
 
 type Test = Result<(), Box<dyn std::error::Error>>;
@@ -27,7 +26,6 @@ fn builtin_cells() {
     assert_eq!(
         names,
         [
-            "claude",
             "chatgpt",
             "anthropic",
             "openai",
@@ -48,14 +46,8 @@ fn builtin_cells() {
     assert_eq!(wire("openai"), Some(Wire::OpenaiResponses));
     assert_eq!(wire("gemini"), Some(Wire::OpenaiChat));
     let auth = |n: &str| all.iter().find(|c| c.name == n).map(|c| c.auth.clone());
-    assert_eq!(
-        auth("claude"),
-        Some(Auth::Subscription(Subscription::Claude))
-    );
-    assert_eq!(
-        auth("chatgpt"),
-        Some(Auth::Subscription(Subscription::ChatGpt))
-    );
+    assert_eq!(auth("chatgpt"), Some(Auth::ChatGpt));
+    assert!(matches!(auth("anthropic"), Some(Auth::Key { .. })));
     assert_eq!(wire("chatgpt"), Some(Wire::OpenaiResponses));
 }
 
@@ -168,7 +160,7 @@ async fn key_resolution() -> Test {
     std::fs::write(dir.join("groq"), "gsk-secret\n")?;
     assert_eq!(key(&http, &cell, &dir).await?, Some(Key::new("gsk-secret")));
     assert_eq!(format!("{:?}", Key::new("gsk-secret")), "Key(<redacted>)");
-    cell.auth = Auth::Subscription(Subscription::Claude);
+    cell.auth = Auth::ChatGpt;
     assert!(
         matches!(key(&http, &cell, &dir).await, Err(Error::Auth(m)) if m.contains("not logged in"))
     );

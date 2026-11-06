@@ -13,7 +13,7 @@ mod wire;
 pub use auth::{
     Credential, Login, OAuth, access, callback, complete_login, key, login_url, logout,
 };
-pub use cell::{Auth, Cell, Key, Model, Price, Subscription, Wire, builtins, catalog, parse_cell};
+pub use cell::{Auth, Cell, Key, Model, Price, Wire, builtins, catalog, parse_cell};
 pub use error::Error;
 pub use stream::{DeltaStream, http_client, stream};
 pub use types::{Delta, Effort, Finish, Message, ModelRequest, Part, Role, Tool, Usage};

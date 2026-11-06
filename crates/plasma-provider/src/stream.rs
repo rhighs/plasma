@@ -4,9 +4,8 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::{Stream, StreamExt};
-use serde_json::{Value, json};
 
-use crate::cell::{Auth, Cell, Key, Subscription, Wire};
+use crate::cell::{Auth, Cell, Key, Wire};
 use crate::error::Error;
 use crate::sse::Decoder;
 use crate::types::{Delta, ModelRequest};
@@ -33,8 +32,10 @@ pub async fn stream(
     idle: Duration,
 ) -> Result<DeltaStream, Error> {
     let (path, mut body) = wire::body(cell.wire, req);
-    if let Auth::Subscription(s) = cell.auth {
-        subscription_body(s, &mut body);
+    if cell.auth == Auth::ChatGpt
+        && let Some(b) = body.as_object_mut()
+    {
+        b.remove("max_output_tokens");
     }
     let mut rb = http
         .post(format!("{}{path}", cell.base_url))
@@ -45,10 +46,7 @@ pub async fn stream(
     }
     if let Some(k) = key {
         rb = match &cell.auth {
-            Auth::Subscription(Subscription::Claude) => rb
-                .bearer_auth(&k.secret)
-                .header("anthropic-beta", CLAUDE_BETA),
-            Auth::Subscription(Subscription::ChatGpt) => {
+            Auth::ChatGpt => {
                 let rb = rb
                     .bearer_auth(&k.secret)
                     .header("originator", "opencode")
@@ -91,29 +89,6 @@ pub async fn stream(
         done: false,
     };
     Ok(Box::pin(futures_util::stream::unfold(run, next)))
-}
-
-const CLAUDE_BETA: &str = "oauth-2025-04-20,claude-code-20250219,interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14";
-const CLAUDE_SYSTEM: &str = "You are Claude Code, Anthropic's official CLI for Claude.";
-
-/// Claude subscription tokens are accepted only behind the Claude Code system
-/// block; the ChatGPT backend rejects a requested output limit.
-fn subscription_body(s: Subscription, body: &mut Value) {
-    let Some(b) = body.as_object_mut() else {
-        return;
-    };
-    match s {
-        Subscription::Claude => {
-            let mut blocks = vec![json!({ "type": "text", "text": CLAUDE_SYSTEM })];
-            if let Some(Value::String(sys)) = b.remove("system") {
-                blocks.push(json!({ "type": "text", "text": sys }));
-            }
-            b.insert("system".into(), Value::Array(blocks));
-        }
-        Subscription::ChatGpt => {
-            b.remove("max_output_tokens");
-        }
-    }
 }
 
 struct Run {

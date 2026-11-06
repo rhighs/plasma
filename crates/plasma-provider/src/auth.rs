@@ -5,51 +5,40 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use url::Url;
 
-use crate::cell::{Auth, Cell, Key, Subscription};
+use crate::cell::{Auth, Cell, Key};
 use crate::error::Error;
 
-const CLAUDE_CLIENT: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
-const CHATGPT_CLIENT: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
+const CLIENT: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 const REFRESH_MARGIN_MS: u64 = 60_000;
 const TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Where a subscription logs in. `new` holds the real endpoints; tests point
-/// the URLs at a local server.
+/// Where the ChatGPT subscription logs in. `Default` holds the real
+/// endpoints; tests point the URLs at a local server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OAuth {
-    pub sub: Subscription,
     pub authorize_url: String,
     pub token_url: String,
     pub redirect: String,
 }
 
-impl OAuth {
-    pub fn new(sub: Subscription) -> Self {
-        match sub {
-            Subscription::Claude => Self {
-                sub,
-                authorize_url: "https://claude.ai/oauth/authorize".into(),
-                token_url: "https://console.anthropic.com/v1/oauth/token".into(),
-                redirect: "https://console.anthropic.com/oauth/code/callback".into(),
-            },
-            Subscription::ChatGpt => Self {
-                sub,
-                authorize_url: "https://auth.openai.com/oauth/authorize".into(),
-                token_url: "https://auth.openai.com/oauth/token".into(),
-                redirect: "http://localhost:1455/auth/callback".into(),
-            },
+impl Default for OAuth {
+    fn default() -> Self {
+        Self {
+            authorize_url: "https://auth.openai.com/oauth/authorize".into(),
+            token_url: "https://auth.openai.com/oauth/token".into(),
+            redirect: "http://localhost:1455/auth/callback".into(),
         }
     }
 }
 
-/// One pending login. Claude shows a code to paste (`code#state`); ChatGPT
-/// redirects to a loopback `callback`, or the operator pastes the redirect URL.
+/// One pending login. The browser redirects to a loopback `callback`, or the
+/// operator pastes the redirect URL.
 #[derive(Clone)]
 pub struct Login {
     pub url: String,
@@ -104,40 +93,20 @@ impl fmt::Debug for Credential {
 pub fn login_url(oauth: &OAuth) -> Result<Login, Error> {
     let verifier = verifier()?;
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-    let (state, params) = match oauth.sub {
-        Subscription::Claude => (
-            verifier.clone(),
-            vec![
-                ("code", "true"),
-                ("client_id", CLAUDE_CLIENT),
-                ("response_type", "code"),
-                ("redirect_uri", oauth.redirect.as_str()),
-                ("scope", "org:create_api_key user:profile user:inference"),
-                ("code_challenge", challenge.as_str()),
-                ("code_challenge_method", "S256"),
-            ],
-        ),
-        Subscription::ChatGpt => (
-            URL_SAFE_NO_PAD.encode(random::<32>()?),
-            vec![
-                ("response_type", "code"),
-                ("client_id", CHATGPT_CLIENT),
-                ("redirect_uri", oauth.redirect.as_str()),
-                ("scope", "openid profile email offline_access"),
-                ("code_challenge", challenge.as_str()),
-                ("code_challenge_method", "S256"),
-                ("id_token_add_organizations", "true"),
-                ("codex_cli_simplified_flow", "true"),
-            ],
-        ),
-    };
+    let state = URL_SAFE_NO_PAD.encode(random::<32>()?);
     let mut url = Url::parse(&oauth.authorize_url).map_err(|e| Error::Auth(e.to_string()))?;
-    url.query_pairs_mut()
-        .extend_pairs(params)
-        .append_pair("state", &state);
-    if oauth.sub == Subscription::ChatGpt {
-        url.query_pairs_mut().append_pair("originator", "opencode");
-    }
+    url.query_pairs_mut().extend_pairs([
+        ("response_type", "code"),
+        ("client_id", CLIENT),
+        ("redirect_uri", oauth.redirect.as_str()),
+        ("scope", "openid profile email offline_access"),
+        ("code_challenge", challenge.as_str()),
+        ("code_challenge_method", "S256"),
+        ("id_token_add_organizations", "true"),
+        ("codex_cli_simplified_flow", "true"),
+        ("state", state.as_str()),
+        ("originator", "opencode"),
+    ]);
     Ok(Login {
         url: url.into(),
         verifier,
@@ -204,7 +173,7 @@ pub async fn callback(oauth: &OAuth, login: &Login) -> Result<String, Error> {
     }
 }
 
-/// `input` is a raw code, Claude's `code#state`, or the full redirect URL.
+/// `input` is a raw code or the full redirect URL.
 pub async fn complete_login(
     http: &reqwest::Client,
     oauth: &OAuth,
@@ -213,30 +182,20 @@ pub async fn complete_login(
     cred_dir: &Path,
 ) -> Result<Credential, Error> {
     let code = parse_code(input.trim(), &login.state)?;
-    let fields = match oauth.sub {
-        Subscription::Claude => vec![
-            ("code", code.as_str()),
-            ("state", login.state.as_str()),
-            ("grant_type", "authorization_code"),
-            ("client_id", CLAUDE_CLIENT),
-            ("redirect_uri", oauth.redirect.as_str()),
-            ("code_verifier", login.verifier.as_str()),
-        ],
-        Subscription::ChatGpt => vec![
-            ("grant_type", "authorization_code"),
-            ("code", code.as_str()),
-            ("redirect_uri", oauth.redirect.as_str()),
-            ("client_id", CHATGPT_CLIENT),
-            ("code_verifier", login.verifier.as_str()),
-        ],
-    };
+    let fields = [
+        ("grant_type", "authorization_code"),
+        ("code", code.as_str()),
+        ("redirect_uri", oauth.redirect.as_str()),
+        ("client_id", CLIENT),
+        ("code_verifier", login.verifier.as_str()),
+    ];
     let cred = token(http, oauth, &fields, None).await?;
-    save(&path(cred_dir, oauth.sub), &cred)?;
+    save(&path(cred_dir), &cred)?;
     Ok(cred)
 }
 
-pub fn logout(sub: Subscription, cred_dir: &Path) -> Result<(), Error> {
-    let p = path(cred_dir, sub);
+pub fn logout(cred_dir: &Path) -> Result<(), Error> {
+    let p = path(cred_dir);
     match std::fs::remove_file(&p) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(io(&p, e)),
         _ => Ok(()),
@@ -246,40 +205,34 @@ pub fn logout(sub: Subscription, cred_dir: &Path) -> Result<(), Error> {
 /// The stored access token, refreshed and saved first when it expires within
 /// a minute.
 pub async fn access(http: &reqwest::Client, oauth: &OAuth, cred_dir: &Path) -> Result<Key, Error> {
-    let p = path(cred_dir, oauth.sub);
+    let p = path(cred_dir);
     let text = std::fs::read_to_string(&p).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => {
-            Error::Auth(format!("{} is not logged in", name(oauth.sub)))
-        }
+        std::io::ErrorKind::NotFound => Error::Auth("chatgpt is not logged in".into()),
         _ => io(&p, e),
     })?;
     let cur: Credential = serde_json::from_str(&text).map_err(|e| io(&p, e))?;
     if cur.expires > now_ms() + REFRESH_MARGIN_MS {
         return Ok(cur.key());
     }
-    let client = match oauth.sub {
-        Subscription::Claude => CLAUDE_CLIENT,
-        Subscription::ChatGpt => CHATGPT_CLIENT,
-    };
     let fields = [
         ("grant_type", "refresh_token"),
         ("refresh_token", cur.refresh.as_str()),
-        ("client_id", client),
+        ("client_id", CLIENT),
     ];
     let next = token(http, oauth, &fields, Some(&cur)).await?;
     save(&p, &next)?;
     Ok(next.key())
 }
 
-/// Resolves the credential a cell sends: none, an API key, or a subscription
-/// token refreshed on demand.
+/// Resolves the credential a cell sends: none, an API key, or the ChatGPT
+/// subscription token refreshed on demand.
 pub async fn key(
     http: &reqwest::Client,
     cell: &Cell,
     cred_dir: &Path,
 ) -> Result<Option<Key>, Error> {
     match &cell.auth {
-        Auth::Subscription(s) => access(http, &OAuth::new(*s), cred_dir).await.map(Some),
+        Auth::ChatGpt => access(http, &OAuth::default(), cred_dir).await.map(Some),
         _ => cell.api_key(cred_dir),
     }
 }
@@ -298,42 +251,31 @@ async fn token(
     fields: &[(&str, &str)],
     prev: Option<&Credential>,
 ) -> Result<Credential, Error> {
-    let rb = http.post(&oauth.token_url).timeout(TIMEOUT);
-    let rb = match oauth.sub {
-        Subscription::Claude => {
-            let body: serde_json::Map<String, Value> = fields
-                .iter()
-                .map(|(k, v)| ((*k).to_owned(), json!(v)))
-                .collect();
-            rb.json(&body)
-        }
-        Subscription::ChatGpt => rb
-            .header("content-type", "application/x-www-form-urlencoded")
-            .header("user-agent", concat!("plasma/", env!("CARGO_PKG_VERSION")))
-            .body(
-                url::form_urlencoded::Serializer::new(String::new())
-                    .extend_pairs(fields)
-                    .finish(),
-            ),
-    };
-    let res = rb.send().await?;
+    let res = http
+        .post(&oauth.token_url)
+        .timeout(TIMEOUT)
+        .header("content-type", "application/x-www-form-urlencoded")
+        .header("user-agent", concat!("plasma/", env!("CARGO_PKG_VERSION")))
+        .body(
+            url::form_urlencoded::Serializer::new(String::new())
+                .extend_pairs(fields)
+                .finish(),
+        )
+        .send()
+        .await?;
     if !res.status().is_success() {
         return Err(Error::Auth(format!(
-            "{} token request failed: HTTP {}",
-            name(oauth.sub),
+            "chatgpt token request failed: HTTP {}",
             res.status().as_u16()
         )));
     }
     let t: Tokens = res.json().await?;
-    let account = match oauth.sub {
-        Subscription::ChatGpt => t
-            .id_token
-            .as_deref()
-            .and_then(account_id)
-            .or_else(|| account_id(&t.access_token))
-            .or_else(|| prev.and_then(|p| p.account.clone())),
-        Subscription::Claude => None,
-    };
+    let account = t
+        .id_token
+        .as_deref()
+        .and_then(account_id)
+        .or_else(|| account_id(&t.access_token))
+        .or_else(|| prev.and_then(|p| p.account.clone()));
     Ok(Credential {
         refresh: t
             .refresh_token
@@ -346,33 +288,27 @@ async fn token(
 }
 
 fn parse_code(input: &str, state: &str) -> Result<String, Error> {
-    let (code, got) = match Url::parse(input) {
-        Ok(url) => {
-            let get = |k: &str| {
-                url.query_pairs()
-                    .find(|(n, _)| n == k)
-                    .map(|(_, v)| v.into_owned())
-            };
-            if let Some(err) = get("error_description").or_else(|| get("error")) {
-                return Err(Error::Auth(err));
-            }
-            (
-                get("code").ok_or_else(|| Error::Auth("missing authorization code".into()))?,
-                get("state"),
-            )
-        }
-        Err(_) => match input.split_once('#') {
-            Some((c, s)) => (c.to_owned(), Some(s.to_owned())),
-            None => (input.to_owned(), None),
-        },
+    let Ok(url) = Url::parse(input) else {
+        return if input.is_empty() {
+            Err(Error::Auth("missing authorization code".into()))
+        } else {
+            Ok(input.to_owned())
+        };
     };
-    if code.is_empty() {
-        return Err(Error::Auth("missing authorization code".into()));
+    let get = |k: &str| {
+        url.query_pairs()
+            .find(|(n, _)| n == k)
+            .map(|(_, v)| v.into_owned())
+    };
+    if let Some(err) = get("error_description").or_else(|| get("error")) {
+        return Err(Error::Auth(err));
     }
-    if got.is_some_and(|s| s != state) {
+    if get("state").is_some_and(|s| s != state) {
         return Err(Error::Auth("invalid OAuth state".into()));
     }
-    Ok(code)
+    get("code")
+        .filter(|c| !c.is_empty())
+        .ok_or_else(|| Error::Auth("missing authorization code".into()))
 }
 
 fn account_id(jwt: &str) -> Option<String> {
@@ -401,15 +337,8 @@ fn random<const N: usize>() -> Result<[u8; N], Error> {
     Ok(buf)
 }
 
-fn name(sub: Subscription) -> &'static str {
-    match sub {
-        Subscription::Claude => "claude",
-        Subscription::ChatGpt => "chatgpt",
-    }
-}
-
-fn path(dir: &Path, sub: Subscription) -> PathBuf {
-    dir.join(format!("{}.json", name(sub)))
+fn path(dir: &Path) -> PathBuf {
+    dir.join("chatgpt.json")
 }
 
 fn save(p: &Path, cred: &Credential) -> Result<(), Error> {

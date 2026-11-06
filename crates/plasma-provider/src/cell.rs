@@ -22,12 +22,6 @@ pub enum Auth {
         env: String,
         header: Option<String>,
     },
-    Subscription(Subscription),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Subscription {
-    Claude,
     ChatGpt,
 }
 
@@ -86,10 +80,10 @@ impl fmt::Debug for Key {
 
 impl Cell {
     /// The env var wins; otherwise `<cred_dir>/<cell name>` holds the key.
-    /// Subscriptions resolve through `crate::key`.
+    /// The ChatGPT subscription resolves through `crate::key`.
     pub(crate) fn api_key(&self, cred_dir: &Path) -> Result<Option<Key>, Error> {
         match &self.auth {
-            Auth::None | Auth::Subscription(_) => Ok(None),
+            Auth::None | Auth::ChatGpt => Ok(None),
             Auth::Key { env, .. } => std::env::var(env)
                 .ok()
                 .or_else(|| std::fs::read_to_string(cred_dir.join(&self.name)).ok())
@@ -114,23 +108,17 @@ impl Cell {
 enum By {
     None,
     Env(&'static str),
-    Sub(Subscription),
+    ChatGpt,
 }
 
 struct Preset(&'static str, Wire, &'static str, By);
 
 const PRESETS: &[Preset] = &[
     Preset(
-        "claude",
-        Wire::Anthropic,
-        "https://api.anthropic.com/v1",
-        By::Sub(Subscription::Claude),
-    ),
-    Preset(
         "chatgpt",
         Wire::OpenaiResponses,
         "https://chatgpt.com/backend-api/codex",
-        By::Sub(Subscription::ChatGpt),
+        By::ChatGpt,
     ),
     Preset(
         "anthropic",
@@ -213,7 +201,7 @@ pub fn builtins() -> Vec<Cell> {
                     env: env.to_owned(),
                     header: None,
                 },
-                By::Sub(s) => Auth::Subscription(s),
+                By::ChatGpt => Auth::ChatGpt,
             },
             headers: Vec::new(),
             models: Vec::new(),
