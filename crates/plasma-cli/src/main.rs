@@ -1,0 +1,462 @@
+//! `plasma`: runs the kernel and the local server in one process and hands the
+//! terminal to the `plasma-tui` client next to this binary.
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use plasma_kernel::{Action, Kernel, Rule, Rules};
+use plasma_provider::Cell;
+use plasma_server::Opts;
+use serde::Deserialize;
+use serde_json::json;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::TcpListener;
+use tokio_util::sync::CancellationToken;
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const HELP: &str = "plasma {v}
+
+Usage:
+  plasma [-c|--continue] [-s|--session <id>] [--inline]
+  plasma serve [--port <n>]        run the server without the TUI
+  plasma login chatgpt             log in with a ChatGPT subscription
+  plasma logout chatgpt
+  plasma doctor                    print paths, cells and the default model
+  plasma --version";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let rt = match tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(e) => return fail(&format!("cannot start the runtime: {e}")),
+    };
+    let res = rt.block_on(async {
+        match args.first().map(String::as_str) {
+            Some("--version" | "-V") => {
+                println!("plasma {VERSION}");
+                Ok(0)
+            }
+            Some("--help" | "-h") => {
+                println!("{}", HELP.replace("{v}", VERSION));
+                Ok(0)
+            }
+            Some("serve") => serve(&args[1..]).await,
+            Some("login") => login(args.get(1).map(String::as_str)).await,
+            Some("logout") => logout(args.get(1).map(String::as_str)),
+            Some("doctor") => doctor().await,
+            _ => run(&args).await,
+        }
+    });
+    match res {
+        Ok(code) => ExitCode::from(code),
+        Err(e) => fail(&e),
+    }
+}
+
+fn fail(msg: &str) -> ExitCode {
+    eprintln!("plasma: {msg}");
+    ExitCode::FAILURE
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileCfg {
+    model: Option<String>,
+    system: Option<String>,
+    #[serde(default)]
+    rule: Vec<RuleCfg>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RuleCfg {
+    tool: String,
+    pattern: String,
+    action: String,
+}
+
+struct Paths {
+    data: PathBuf,
+    config: PathBuf,
+}
+
+impl Paths {
+    fn get() -> Result<Self, String> {
+        let data = plasma_store::default_dir().ok_or("set HOME or XDG_DATA_HOME")?;
+        let config = std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+            .ok_or("set HOME or XDG_CONFIG_HOME")?
+            .join("plasma");
+        Ok(Self { data, config })
+    }
+
+    fn file(&self) -> PathBuf {
+        self.config.join("config.toml")
+    }
+
+    fn cells(&self) -> PathBuf {
+        self.config.join("cells")
+    }
+
+    fn creds(&self) -> PathBuf {
+        self.data.join("credentials")
+    }
+
+    fn registration(&self) -> PathBuf {
+        self.data.join("server.json")
+    }
+}
+
+struct Loaded {
+    paths: Paths,
+    cells: Vec<Cell>,
+    model: Option<String>,
+    system: String,
+    rules: Rules,
+    rule_count: usize,
+    dir: String,
+}
+
+fn load() -> Result<Loaded, String> {
+    let paths = Paths::get()?;
+    let file = paths.file();
+    let cfg: FileCfg = match std::fs::read_to_string(&file) {
+        Ok(s) => toml::from_str(&s).map_err(|e| format!("{}: {e}", file.display()))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => FileCfg::default(),
+        Err(e) => return Err(format!("{}: {e}", file.display())),
+    };
+    let cells = plasma_provider::catalog(&paths.cells()).map_err(|e| e.to_string())?;
+    let mut rules = Rules::default();
+    for r in &cfg.rule {
+        let action = match r.action.as_str() {
+            "allow" => Action::Allow,
+            "ask" => Action::Ask,
+            "deny" => Action::Deny,
+            a => return Err(format!("{}: unknown rule action `{a}`", file.display())),
+        };
+        rules.push(Rule::new(&r.tool, &r.pattern, action).map_err(|e| e.to_string())?);
+    }
+    let dir = std::env::current_dir()
+        .map_err(|e| format!("cannot read the working directory: {e}"))?
+        .to_string_lossy()
+        .into_owned();
+    let model = std::env::var("PLASMA_MODEL")
+        .ok()
+        .filter(|m| !m.is_empty())
+        .or(cfg.model);
+    let system = cfg.system.unwrap_or_else(|| system_prompt(&dir));
+    Ok(Loaded {
+        paths,
+        cells,
+        model,
+        system,
+        rules,
+        rule_count: cfg.rule.len(),
+        dir,
+    })
+}
+
+fn system_prompt(dir: &str) -> String {
+    format!(
+        "You are Plasma, a coding agent in a terminal. Work in {dir} on {}. Use the tools to read, search, edit and run code; prefer small, verified changes. Answer briefly.",
+        std::env::consts::OS
+    )
+}
+
+struct Running {
+    kernel: Kernel,
+    stop: CancellationToken,
+    server: tokio::task::JoinHandle<Result<(), plasma_kernel::Error>>,
+    url: String,
+    password: String,
+    registration: PathBuf,
+}
+
+impl Running {
+    async fn stop(self) {
+        self.stop.cancel();
+        let _ = self.server.await;
+        self.kernel.shutdown().await;
+        let _ = std::fs::remove_file(&self.registration);
+    }
+}
+
+/// Opens the store and serves it. `None` when another process holds the
+/// store; its registration names the server to use instead.
+async fn start(l: &Loaded, port: u16) -> Result<Option<Running>, String> {
+    std::fs::create_dir_all(&l.paths.data).map_err(|e| e.to_string())?;
+    let mut cfg = plasma_kernel::Config::new(l.cells.clone(), l.paths.creds());
+    cfg.model = l.model.clone();
+    cfg.system = Some(l.system.clone());
+    cfg.rules = l.rules.clone();
+    let kernel = match Kernel::open(&l.paths.data, cfg) {
+        Ok(k) => k,
+        Err(plasma_kernel::Error::Store(plasma_store::Error::Locked(_))) => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let listener = TcpListener::bind(("127.0.0.1", port))
+        .await
+        .map_err(|e| format!("cannot listen on 127.0.0.1:{port}: {e}"))?;
+    let url = format!(
+        "http://{}/",
+        listener.local_addr().map_err(|e| e.to_string())?
+    );
+    let password = password()?;
+    let registration = l.paths.registration();
+    write_private(
+        &registration,
+        &json!({ "version": VERSION, "url": url, "pid": std::process::id(), "password": password })
+            .to_string(),
+    )?;
+    let stop = CancellationToken::new();
+    let opts = Opts {
+        dir: l.dir.clone(),
+        password: password.clone(),
+        version: VERSION.to_owned(),
+        cells: l.cells.clone(),
+        model: l.model.clone(),
+        config: Some(l.paths.file()),
+    };
+    let server = tokio::spawn(plasma_server::serve(
+        kernel.clone(),
+        listener,
+        opts,
+        stop.clone(),
+    ));
+    Ok(Some(Running {
+        kernel,
+        stop,
+        server,
+        url,
+        password,
+        registration,
+    }))
+}
+
+async fn run(args: &[String]) -> Result<u8, String> {
+    let mut launch = json!({});
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "-c" | "--continue" => launch["continue"] = json!(true),
+            "-s" | "--session" => {
+                launch["sessionID"] = json!(it.next().ok_or("--session needs an id")?);
+            }
+            "--inline" => launch["screen"] = json!("inline"),
+            other => return Err(format!("unknown argument `{other}`; see plasma --help")),
+        }
+    }
+    let l = load()?;
+    let tui = tui_bin()?;
+    let running = start(&l, 0).await?;
+    let (url, password) = match &running {
+        Some(r) => (r.url.clone(), r.password.clone()),
+        None => discover(&l.paths.registration())?,
+    };
+    tokio::spawn(async { while tokio::signal::ctrl_c().await.is_ok() {} });
+    let handshake = json!({
+        "version": 1,
+        "endpoint": { "url": url, "auth": { "username": "plasma", "password": password } },
+        "clientVersion": VERSION,
+        "args": launch,
+    });
+    let code = launch_tui(&tui, &handshake.to_string()).await;
+    if let Some(r) = running {
+        r.stop().await;
+    }
+    code
+}
+
+async fn launch_tui(bin: &Path, handshake: &str) -> Result<u8, String> {
+    let mut child = tokio::process::Command::new(bin)
+        .stdin(std::process::Stdio::piped())
+        .env_remove("PLASMA_PASSWORD")
+        .spawn()
+        .map_err(|e| format!("cannot start {}: {e}", bin.display()))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(format!("{handshake}\n").as_bytes())
+            .await
+            .map_err(|e| format!("cannot write the handshake: {e}"))?;
+    }
+    let status = child.wait().await.map_err(|e| e.to_string())?;
+    Ok(status
+        .code()
+        .and_then(|c| u8::try_from(c).ok())
+        .unwrap_or(1))
+}
+
+fn tui_bin() -> Result<PathBuf, String> {
+    if let Some(p) = std::env::var_os("PLASMA_TUI_BIN").filter(|v| !v.is_empty()) {
+        return Ok(PathBuf::from(p));
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let p = exe.with_file_name("plasma-tui");
+    if p.is_file() {
+        return Ok(p);
+    }
+    Err(format!(
+        "plasma-tui not found next to {}; build it with `cargo build -p plasma-tui` or set PLASMA_TUI_BIN",
+        exe.display()
+    ))
+}
+
+fn discover(path: &Path) -> Result<(String, String), String> {
+    let text = std::fs::read_to_string(path).map_err(|e| {
+        format!(
+            "another plasma holds the store but {} is unreadable: {e}",
+            path.display()
+        )
+    })?;
+    let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    match (v["url"].as_str(), v["password"].as_str()) {
+        (Some(u), Some(p)) => Ok((u.to_owned(), p.to_owned())),
+        _ => Err(format!("{} has no url or password", path.display())),
+    }
+}
+
+async fn serve(args: &[String]) -> Result<u8, String> {
+    let port = match args {
+        [] => 0,
+        [flag, n] if flag == "--port" => n.parse().map_err(|_| format!("bad port `{n}`"))?,
+        _ => return Err("usage: plasma serve [--port <n>]".into()),
+    };
+    let l = load()?;
+    let r = start(&l, port)
+        .await?
+        .ok_or("another plasma already serves this store")?;
+    println!(
+        "{}",
+        json!({ "url": r.url, "registration": r.registration })
+    );
+    let _ = tokio::signal::ctrl_c().await;
+    r.stop().await;
+    Ok(0)
+}
+
+async fn login(sub: Option<&str>) -> Result<u8, String> {
+    if sub != Some("chatgpt") {
+        return Err("usage: plasma login chatgpt (Anthropic uses ANTHROPIC_API_KEY)".into());
+    }
+    let paths = Paths::get()?;
+    let oauth = plasma_provider::OAuth::default();
+    let login = plasma_provider::login_url(&oauth).map_err(|e| e.to_string())?;
+    println!(
+        "Open this URL to log in, or paste the redirect URL here:\n\n  {}\n",
+        login.url
+    );
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let _ = tokio::process::Command::new(opener)
+        .arg(&login.url)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .await;
+    let mut line = String::new();
+    let mut stdin = BufReader::new(tokio::io::stdin());
+    let input = tokio::select! {
+        r = plasma_provider::callback(&oauth, &login) => r.map_err(|e| e.to_string())?,
+        r = stdin.read_line(&mut line) => {
+            r.map_err(|e| e.to_string())?;
+            line.trim().to_owned()
+        }
+    };
+    let http = plasma_provider::http_client().map_err(|e| e.to_string())?;
+    let cred = plasma_provider::complete_login(&http, &oauth, &login, &input, &paths.creds())
+        .await
+        .map_err(|e| e.to_string())?;
+    println!(
+        "Logged in{}. Use model chatgpt/<model>.",
+        cred.account()
+            .map(|a| format!(" as {a}"))
+            .unwrap_or_default()
+    );
+    Ok(0)
+}
+
+fn logout(sub: Option<&str>) -> Result<u8, String> {
+    if sub != Some("chatgpt") {
+        return Err("usage: plasma logout chatgpt".into());
+    }
+    plasma_provider::logout(&Paths::get()?.creds()).map_err(|e| e.to_string())?;
+    println!("Logged out of chatgpt.");
+    Ok(0)
+}
+
+async fn doctor() -> Result<u8, String> {
+    let l = load()?;
+    let tui = tui_bin();
+    let tui_version = match &tui {
+        Ok(p) => tokio::process::Command::new(p)
+            .arg("--version")
+            .output()
+            .await
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+            .unwrap_or_else(|e| format!("cannot run: {e}")),
+        Err(e) => e.clone(),
+    };
+    println!("plasma     {VERSION}");
+    println!("tui        {tui_version}");
+    println!("data       {}", l.paths.data.display());
+    println!("config     {}", l.paths.file().display());
+    println!("cells dir  {}", l.paths.cells().display());
+    println!(
+        "model      {}",
+        l.model
+            .as_deref()
+            .unwrap_or("none (set `model` in config.toml or PLASMA_MODEL)")
+    );
+    println!("rules      {} from config.toml", l.rule_count);
+    println!("system     {} bytes", l.system.len());
+    println!("cells:");
+    let http = plasma_provider::http_client().map_err(|e| e.to_string())?;
+    for c in &l.cells {
+        let auth = match plasma_provider::key(&http, c, &l.paths.creds()).await {
+            Ok(Some(_)) => "ready",
+            Ok(None) => "no credential needed",
+            Err(_) => "no credential",
+        };
+        println!("  {:<18} {:<40} {auth}", c.name, c.base_url);
+    }
+    Ok(0)
+}
+
+fn password() -> Result<String, String> {
+    let mut b = [0u8; 24];
+    getrandom::fill(&mut b).map_err(|e| e.to_string())?;
+    Ok(URL_SAFE_NO_PAD.encode(b))
+}
+
+#[cfg(unix)]
+fn write_private(p: &Path, text: &str) -> Result<(), String> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let tmp = p.with_extension("tmp");
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&tmp)
+        .map_err(|e| format!("{}: {e}", tmp.display()))?;
+    f.write_all(text.as_bytes())
+        .map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, p).map_err(|e| format!("{}: {e}", p.display()))
+}
+
+#[cfg(not(unix))]
+fn write_private(p: &Path, text: &str) -> Result<(), String> {
+    std::fs::write(p, text).map_err(|e| format!("{}: {e}", p.display()))
+}

@@ -88,3 +88,25 @@ restart behavior, because an external CLI may have received work just before a s
   ```
 
 - A key comes from the cell's env var, else from `<cred_dir>/<cell name>`; it is never logged. `Auth::ChatGpt` cells use the ChatGPT subscription login (`login_url`, `callback`, `complete_login`); its token lives in `<cred_dir>/chatgpt.json` (0600) and refreshes on demand. Anthropic is API-key only.
+
+## Rust server and `plasma` (Rust)
+
+`crates/plasma-cli` builds `plasma`, which runs the kernel and `crates/plasma-server` in one process and spawns `plasma-tui` (next to the binary, or `PLASMA_TUI_BIN`) with the stdin handshake. No Bun is involved.
+
+- The server answers the operations in `plasma_protocol::OPERATIONS` with the status codes the client expects; routing reads that table, so a path cannot drift from the client. Deferred operations, and kept ones the kernel cannot serve yet (task and workflow control, shell, move, inbox cancel, diff), answer 404 with a reason. Lists for tasks and workflows are empty until the orchestration unit lands.
+- One SSE stream per connection. `server.connected` comes first. `GET /api/event?after=<stream_seq>` (or `Last-Event-ID`) replays durable events after the cursor, each frame carrying `id: <stream_seq>`, then continues live without a gap or duplicate; a cursor the store no longer holds, or a lagging subscriber, gets `stream.reset` and the client refetches. Live deltas are never replayed.
+- Kernel events are translated to the protocol's `session.*`, `permission.*` and `form.*` events; a question tool call is a form with one field per question.
+- `plasma` reads `~/.config/plasma/config.toml` (the TypeScript `plasma.jsonc` is not read), cells from `~/.config/plasma/cells`, and stores `kernel.db`, `credentials/` and `server.json` under `~/.local/share/plasma`:
+
+  ```toml
+  model = "anthropic/claude-sonnet-4-5"   # or PLASMA_MODEL
+  # system = "..."                       # replaces the short built-in prompt
+
+  [[rule]]
+  tool = "shell"                         # a tool name or "*"
+  pattern = "git status*"
+  action = "allow"                       # allow, ask or deny; deny wins
+  ```
+
+- A second `plasma` on the same data directory finds the store locked and attaches its TUI to the first process's server through `server.json` (0600, removed on exit).
+- `plasma serve [--port n]`, `plasma login chatgpt`, `plasma logout chatgpt` and `plasma doctor` cover the headless server, the subscription login and diagnostics. `script/smoke/plasma-rust-smoke.py` is the PTY smoke for this path.

@@ -1,0 +1,207 @@
+#!/usr/bin/env python3
+"""PTY smoke for the all-Rust `plasma`: a mock OpenAI-compatible cell, isolated
+XDG directories and a real pty. Covers launch, streaming, a permission
+approval, interrupt, quit, terminal restore and registration cleanup.
+
+    cargo build -p plasma-cli -p plasma-tui
+    script/smoke/plasma-rust-smoke.py            # target/debug
+    PLASMA_BIN=target/release/plasma script/smoke/plasma-rust-smoke.py
+"""
+
+import fcntl
+import http.server
+import json
+import os
+import pty
+import re
+import select
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import termios
+import threading
+import time
+
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+COLS, ROWS = 100, 30
+
+
+def sse(obj):
+    return f"data: {json.dumps(obj)}\n\n".encode()
+
+
+def text_chunks(*parts):
+    out = [sse({"choices": [{"index": 0, "delta": {"content": p}}]}) for p in parts]
+    out.append(sse({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}))
+    out.append(sse({"choices": [], "usage": {"prompt_tokens": 12, "completion_tokens": 4}}))
+    out.append(b"data: [DONE]\n\n")
+    return out
+
+
+def tool_chunks(name, args):
+    call = {"index": 0, "id": "call_1", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
+    return [
+        sse({"choices": [{"index": 0, "delta": {"tool_calls": [call]}}]}),
+        sse({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]}),
+        b"data: [DONE]\n\n",
+    ]
+
+
+class Mock(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers.get("content-length", 0))) or b"{}")
+        msgs = body.get("messages", [])
+        last_user = next((m for m in reversed(msgs) if m.get("role") == "user"), {})
+        user = json.dumps(last_user.get("content", ""))
+        tool_done = msgs and msgs[-1].get("role") == "tool"
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream")
+        self.end_headers()
+        if "hang" in user and not tool_done:
+            self.wfile.write(sse({"choices": [{"index": 0, "delta": {"content": "partial answer"}}]}))
+            self.wfile.flush()
+            time.sleep(30)
+            return
+        if "file" in user and not tool_done:
+            chunks = tool_chunks("write", {"path": "smoke.txt", "content": "ok"})
+        elif tool_done:
+            chunks = text_chunks("File ", "written.")
+        else:
+            chunks = text_chunks("Hello ", "from ", "mock.")
+        for c in chunks:
+            self.wfile.write(c)
+            self.wfile.flush()
+
+
+class Pty:
+    def __init__(self, argv, cwd, env):
+        self.master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
+        self.child = subprocess.Popen(argv, cwd=cwd, env=env, stdin=slave, stdout=slave, stderr=slave,
+                                      close_fds=True, preexec_fn=os.setsid)
+        os.close(slave)
+        self.raw = b""
+
+    def pump(self, timeout):
+        r, _, _ = select.select([self.master], [], [], timeout)
+        if not r:
+            return
+        try:
+            data = os.read(self.master, 65536)
+        except OSError:
+            return
+        if b"\x1b[6n" in data:
+            os.write(self.master, f"\x1b[{ROWS};1R".encode())
+        if b"\x1b[?u" in data or b"\x1b[c" in data:
+            os.write(self.master, b"\x1b[?0u\x1b[?1;2c")
+        self.raw += data
+
+    def text(self):
+        return re.sub(rb"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[()][0-9A-B]|\x1b[=>78]", b"", self.raw).decode(errors="replace")
+
+    def wait_for(self, needle, timeout=15):
+        """Repaints move the cursor between words, so whitespace is ignored."""
+        want = "".join(needle.split())
+        end = time.time() + timeout
+        while time.time() < end:
+            if want in "".join(self.text().split()):
+                return True
+            if self.child.poll() is not None:
+                break
+            self.pump(0.1)
+        return False
+
+    def send(self, s):
+        os.write(self.master, s.encode() if isinstance(s, str) else s)
+        end = time.time() + 0.6
+        while time.time() < end:
+            self.pump(0.05)
+
+    def submit(self, s):
+        """Typed text and Enter apart, so the client does not read a paste."""
+        self.send(s)
+        self.send("\r")
+
+
+def main():
+    plasma = os.environ.get("PLASMA_BIN") or os.path.join(REPO, "target/debug/plasma")
+    if not os.access(plasma, os.X_OK):
+        print(f"build first: cargo build -p plasma-cli -p plasma-tui ({plasma} missing)", file=sys.stderr)
+        return 1
+    root = tempfile.mkdtemp(prefix="plasma-rust-smoke.")
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Mock)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PLASMA_")}
+    env.update(XDG_CONFIG_HOME=f"{root}/config", XDG_DATA_HOME=f"{root}/data", XDG_STATE_HOME=f"{root}/state",
+               XDG_CACHE_HOME=f"{root}/cache", TERM="xterm-256color", HOME=root)
+    os.makedirs(f"{root}/config/plasma/cells/mock")
+    os.makedirs(f"{root}/project")
+    with open(f"{root}/config/plasma/config.toml", "w") as f:
+        f.write('model = "mock/mock-model"\n')
+    with open(f"{root}/config/plasma/cells/mock/cell.toml", "w") as f:
+        f.write(f'kind = "provider"\nwire = "openai-chat"\nbase_url = "http://127.0.0.1:{port}/v1"\n'
+                '[[models]]\nid = "mock-model"\n')
+
+    failures = []
+
+    def check(name, ok):
+        print(f"{'ok  ' if ok else 'FAIL'} {name}")
+        if not ok:
+            failures.append(name)
+
+    started = time.time()
+    p = Pty([plasma], f"{root}/project", env)
+    p.pump(2)
+    check("the client starts", p.child.poll() is None)
+    reg = f"{root}/data/plasma/server.json"
+    check("the registration is private", os.path.exists(reg) and (os.stat(reg).st_mode & 0o077) == 0)
+    password = json.load(open(reg))["password"] if os.path.exists(reg) else "?"
+    ps = subprocess.run(["ps", "-A", "-ww", "-o", "args="], capture_output=True, text=True).stdout
+    check("no argv carries the password", password not in ps)
+
+    p.submit("say hi")
+    check("a prompt streams an answer", p.wait_for("Hello from mock."))
+    first = time.time() - started
+
+    p.submit("make a file")
+    check("a write asks for permission", p.wait_for("smoke.txt"))
+    p.send("a")
+    check("the approved write ran", p.wait_for("File written.") and os.path.exists(f"{root}/project/smoke.txt"))
+
+    p.submit("hang now")
+    check("a hanging stream shows its partial text", p.wait_for("partial answer"))
+    p.send("\x03")
+    check("ctrl+c interrupts without quitting", p.wait_for("Step interrupted", 5) and p.child.poll() is None)
+
+    p.submit("/exit")
+    if p.child.poll() is None:
+        p.send("\r")
+    end = time.time() + 10
+    while time.time() < end and p.child.poll() is None:
+        p.pump(0.1)
+    check("/exit quits cleanly", p.child.poll() == 0)
+    check("the terminal is restored", b"\x1b[?25h" in p.raw[-4096:] or b"\x1b[?1049l" in p.raw[-4096:])
+    check("the registration is removed", not os.path.exists(reg))
+    if p.child.poll() is None:
+        os.killpg(p.child.pid, signal.SIGTERM)
+    server.shutdown()
+    print(f"first answer after {first:.2f}s; {len(failures)} failure(s)")
+    if failures:
+        print(p.text()[-3000:])
+    if os.environ.get("KEEP") == "1":
+        print(f"kept {root}")
+    else:
+        shutil.rmtree(root, ignore_errors=True)
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
