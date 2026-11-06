@@ -8,6 +8,7 @@ mod hooks;
 pub mod prompt;
 mod task;
 mod turn;
+mod workflow;
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
@@ -54,6 +55,7 @@ pub mod kind {
     pub const HOOK_DECISION: &str = "hook.decision";
     pub const HOOK_SKIPPED: &str = "hook.skipped";
     pub const TASK_UPDATED: &str = "task.updated";
+    pub const WORKFLOW_LINKED: &str = "session.workflow.linked";
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -196,6 +198,7 @@ struct Inner {
     notify: Mutex<Vec<Notifier>>,
     drops: Arc<AtomicU64>,
     tasks: Mutex<HashMap<String, task::Live>>,
+    workflows: Mutex<HashMap<String, plasma_workflow::Control>>,
 }
 
 enum Cmd {
@@ -251,6 +254,7 @@ impl Kernel {
         let mut store = Store::open(dir)?;
         recover(&mut store)?;
         task::recover(&mut store)?;
+        workflow::recover(&mut store)?;
         let read = store.reader()?;
         let head = Arc::new(AtomicI64::new(read.head()?));
         let (bus, _) = broadcast::channel(cfg.bus.max(1));
@@ -279,6 +283,7 @@ impl Kernel {
                 notify: Mutex::new(notify),
                 drops,
                 tasks: Mutex::new(HashMap::new()),
+                workflows: Mutex::new(HashMap::new()),
             }),
         })
     }

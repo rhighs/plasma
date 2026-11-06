@@ -1,0 +1,214 @@
+//! Workflow runs: `plasma-workflow` scripts whose `agent()` calls are subagent
+//! tasks of the session that started them. A run's events live under the run
+//! ID; the session's log only links to it.
+
+use std::path::Path;
+use std::sync::PoisonError;
+
+use futures_util::FutureExt;
+use futures_util::future::BoxFuture;
+use plasma_store::{Event, NewEvent};
+use plasma_workflow::{self as wf, AgentCall, AgentOut, Detail};
+use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
+
+use crate::{AgentSpec, Kernel, Result, ev, id, kind};
+
+const PARALLEL: usize = 4;
+const AGENT: &str = "general-purpose";
+
+struct Flow {
+    k: Kernel,
+    sid: String,
+}
+
+impl wf::Runner for Flow {
+    fn agent(
+        &self,
+        call: AgentCall,
+        cancel: CancellationToken,
+    ) -> BoxFuture<'_, std::result::Result<AgentOut, String>> {
+        async move {
+            let prompt = match &call.schema {
+                Some(s) => format!(
+                    "{}\n\nReply with only a JSON object matching this JSON Schema:\n{s}",
+                    call.prompt
+                ),
+                None => call.prompt,
+            };
+            let spec = AgentSpec {
+                subagent_type: call.subagent_type.unwrap_or_else(|| AGENT.into()),
+                description: call.label,
+                prompt,
+                model: call.model,
+            };
+            let r = self
+                .k
+                .run_agent(&self.sid, spec, &cancel)
+                .await
+                .map_err(|e| e.to_string())?;
+            if r.status != "completed" {
+                return Err(r.error.unwrap_or(r.status));
+            }
+            Ok(AgentOut {
+                text: r.text,
+                json: None,
+                task_id: Some(r.task_id),
+                session_id: Some(r.session_id),
+                usage: wf::Usage {
+                    input: r.usage.input,
+                    output: r.usage.output,
+                    cost: r.cost,
+                },
+            })
+        }
+        .boxed()
+    }
+
+    fn record(&self, evs: Vec<NewEvent>) -> BoxFuture<'_, std::result::Result<(), String>> {
+        async move {
+            self.k
+                .append(evs)
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        }
+        .boxed()
+    }
+}
+
+impl Kernel {
+    /// Built-ins, `~/.config/plasma/workflows` and `<dir>/.plasma/workflows`,
+    /// plus one error per file that does not parse.
+    pub fn workflow_defs(dir: &Path) -> (Vec<wf::Def>, Vec<String>) {
+        let global = crate::prompt::config_dir().map(|d| d.join("workflows"));
+        wf::discover(dir, global.as_deref())
+    }
+
+    pub async fn start_workflow(
+        &self,
+        sid: &str,
+        def: wf::Def,
+        input: Option<String>,
+    ) -> Result<Detail> {
+        self.session(sid)?;
+        let start = wf::Start {
+            run_id: id("wfr"),
+            session_id: sid.to_owned(),
+            def,
+            args: input.clone().map_or(Value::Null, Value::String),
+            input,
+            parallel: PARALLEL,
+        };
+        let link = ev(
+            sid,
+            kind::WORKFLOW_LINKED,
+            json!({ "run_id": start.run_id }),
+        );
+        let evs = self.append(vec![link, wf::started(&start)]).await?;
+        let history: Vec<Event> = evs
+            .into_iter()
+            .filter(|e| e.aggregate_id == start.run_id)
+            .collect();
+        let detail = wf::fold(&history)
+            .ok_or_else(|| crate::Error::Config("the run did not start".into()))?;
+        self.spawn_workflow(start, history);
+        Ok(detail)
+    }
+
+    pub fn workflows(&self, sid: &str) -> Result<Vec<Detail>> {
+        let r = self.read();
+        let mut out = Vec::new();
+        for e in r
+            .aggregate(sid)?
+            .iter()
+            .filter(|e| e.kind == kind::WORKFLOW_LINKED)
+        {
+            if let Some(d) = e.data.get("run_id").and_then(Value::as_str) {
+                out.extend(wf::fold(&r.aggregate(d)?));
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn workflow(&self, run_id: &str) -> Result<Option<Detail>> {
+        Ok(wf::fold(&self.read().aggregate(run_id)?))
+    }
+
+    /// Stops the run at its next `agent()` boundary; false when it is not live.
+    pub fn pause_workflow(&self, run_id: &str) -> bool {
+        self.live_workflows()
+            .get(run_id)
+            .map(|c| c.pause.cancel())
+            .is_some()
+    }
+
+    /// Cancels a live run and its agents, or ends a stopped one.
+    pub async fn cancel_workflow(&self, run_id: &str) -> Result<()> {
+        if let Some(c) = self.live_workflows().get(run_id) {
+            c.cancel.cancel();
+            return Ok(());
+        }
+        self.append(vec![ev(run_id, wf::kind::CANCELLED, json!({}))])
+            .await?;
+        Ok(())
+    }
+
+    /// Resumes a paused run, or retries a failed or cancelled one: finished
+    /// `agent()` calls replay from the journal. False when the run is live.
+    pub async fn continue_workflow(&self, run_id: &str) -> Result<bool> {
+        if self.live_workflows().contains_key(run_id) {
+            return Ok(false);
+        }
+        let history = self.read().aggregate(run_id)?;
+        let start = wf::Start::from_history(&history, PARALLEL).map_err(crate::Error::Config)?;
+        self.spawn_workflow(start, history);
+        Ok(true)
+    }
+
+    fn spawn_workflow(&self, start: wf::Start, history: Vec<Event>) {
+        let ctl = wf::Control::default();
+        self.live_workflows()
+            .insert(start.run_id.clone(), ctl.clone());
+        let flow = Flow {
+            k: self.clone(),
+            sid: start.session_id.clone(),
+        };
+        tokio::spawn(async move {
+            let run_id = start.run_id.clone();
+            wf::run(&flow, start, &history, ctl).await;
+            flow.k.live_workflows().remove(&run_id);
+        });
+    }
+
+    fn live_workflows(
+        &self,
+    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, wf::Control>> {
+        self.inner
+            .workflows
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Pauses every run a previous process left running.
+pub(crate) fn recover(store: &mut plasma_store::Store) -> Result<()> {
+    let read = store.reader()?;
+    let mut evs = Vec::new();
+    for s in read.sessions()?.val {
+        for e in read
+            .aggregate(&s.id)?
+            .iter()
+            .filter(|e| e.kind == kind::WORKFLOW_LINKED)
+        {
+            let Some(run_id) = e.data.get("run_id").and_then(Value::as_str) else {
+                continue;
+            };
+            evs.extend(wf::recover(&read.aggregate(run_id)?));
+        }
+    }
+    if !evs.is_empty() {
+        store.append(evs)?;
+    }
+    Ok(())
+}

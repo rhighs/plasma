@@ -118,7 +118,7 @@ restart behavior, because an external CLI may have received work just before a s
 
 `crates/plasma-cli` builds `plasma`, which runs the kernel and `crates/plasma-server` in one process and spawns `plasma-tui` (next to the binary, or `PLASMA_TUI_BIN`) with the stdin handshake. No Bun is involved.
 
-- The server answers the operations in `plasma_protocol::OPERATIONS` with the status codes the client expects; routing reads that table, so a path cannot drift from the client. Deferred operations, and kept ones the kernel cannot serve yet (workflow control, shell, move, inbox cancel, diff), answer 404 with a reason. Workflow lists are empty until the workflow crate lands.
+- The server answers the operations in `plasma_protocol::OPERATIONS` with the status codes the client expects; routing reads that table, so a path cannot drift from the client. Deferred operations, and kept ones the kernel cannot serve yet (workflow save and step skip, shell, move, inbox cancel, diff), answer 404 with a reason.
 - One SSE stream per connection. `server.connected` comes first. `GET /api/event?after=<stream_seq>` (or `Last-Event-ID`) replays durable events after the cursor, each frame carrying `id: <stream_seq>`, then continues live without a gap or duplicate; a cursor the store no longer holds, or a lagging subscriber, gets `stream.reset` and the client refetches. Live deltas are never replayed.
 - Kernel events are translated to the protocol's `session.*`, `permission.*` and `form.*` events; a question tool call is a form with one field per question.
 - `plasma` reads `~/.config/plasma/config.toml` (the TypeScript `plasma.jsonc` is not read), cells from `~/.config/plasma/cells`, and stores `kernel.db`, `credentials/` and `server.json` under `~/.local/share/plasma`:
@@ -144,3 +144,11 @@ A top-level session's model gets an `agent` tool (`subagent_type`, `description`
 - Foreground calls wait and return the child's final answer as the tool result; interrupting the parent cancels the child. Background calls return the task id at once; on completion a `<task-notification>` prompt is queued on the parent. Deleting the parent cancels every running child.
 - Every task change is a full `task.updated` snapshot on the parent's log (`plasma_kernel::fold_tasks`), served as `TaskInfo` by the task operations and the `task.updated` SSE event. A child's permission or question request opens in the child; its task shows `waiting` until it is answered. Tasks a previous process left running end `cancelled`; `task.restart` runs one again in its child session, in the background.
 - `Kernel::run_agent` is the same path as a foreground call, for the workflow runtime.
+
+## Workflow scripts (Rust)
+
+`crates/plasma-workflow` runs Claude Code-style scripts (`export const meta = {...}` first, then plain JS with `agent`, `parallel`, `pipeline`, `phase`, `log`, `args`) on QuickJS (`rquickjs`), one thread per run. The kernel implements its `Runner`: each `agent()` call is a `run_agent` subagent of the session that started the run, and a `schema` call returns validated JSON (up to two correction retries).
+
+- Definitions are the built-in `ultra`, then `~/.config/plasma/workflows/*.js|ts`, then `.plasma/workflows/*.js|ts`; a later name replaces an earlier one. A file that is not plain JavaScript is rejected with the parse error.
+- A run's events live under the run ID; the session log only holds a `session.workflow.linked` event. `workflow.started` stores the script, so resume and retry work after a restart. Every finished `agent()` call is journaled by a hash of its prompt and cache-relevant options; resume (paused) and retry (failed or cancelled) replay finished calls and run the rest again. Pause takes effect at the next `agent()` boundary; cancel stops in-flight agents. Runs a previous process left running open as paused with the reason "The server restarted while the workflow ran".
+- `plasma_workflow::fold` projects the events into the protocol's `Workflow.Run` / `Workflow.Step`; the SSE stream folds the run on each workflow event and sends `workflow.run.updated` plus `workflow.step.updated` for the steps that event touched.
