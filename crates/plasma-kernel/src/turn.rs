@@ -120,7 +120,7 @@ impl Kernel {
             .collect();
         for step in 1..=self.inner.cfg.max_steps {
             let s = self.session(sid)?;
-            let m = match self.model_for(&s) {
+            let m = match self.model_for(&s).await {
                 Ok(m) => m,
                 Err(e) => {
                     self.fail(sid, turn_id, step, &e.to_string()).await?;

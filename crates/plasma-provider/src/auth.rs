@@ -251,16 +251,15 @@ async fn token(
     fields: &[(&str, &str)],
     prev: Option<&Credential>,
 ) -> Result<Credential, Error> {
+    let body = url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(fields)
+        .finish();
     let res = http
         .post(&oauth.token_url)
         .timeout(TIMEOUT)
         .header("content-type", "application/x-www-form-urlencoded")
         .header("user-agent", concat!("plasma/", env!("CARGO_PKG_VERSION")))
-        .body(
-            url::form_urlencoded::Serializer::new(String::new())
-                .extend_pairs(fields)
-                .finish(),
-        )
+        .body(body)
         .send()
         .await?;
     if !res.status().is_success() {

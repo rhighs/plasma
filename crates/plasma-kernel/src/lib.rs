@@ -238,7 +238,7 @@ impl Kernel {
 
     pub async fn create(&self, s: NewSession) -> Result<String> {
         if let Some(m) = &s.model {
-            self.resolve(m)?;
+            self.resolve(m).await?;
         }
         let sid = id("ses");
         self.append(vec![ev(
@@ -279,7 +279,7 @@ impl Kernel {
     /// no-op; a prompt while a turn runs joins the bounded queue.
     pub async fn prompt(&self, sid: &str, request_id: &str, text: &str) -> Result<Admission> {
         let s = self.session(sid)?;
-        self.model_for(&s)?;
+        self.model_for(&s).await?;
         if self
             .runs()
             .get(sid)
@@ -314,7 +314,7 @@ impl Kernel {
     /// turn.
     pub async fn retry(&self, sid: &str) -> Result<Admission> {
         let s = self.session(sid)?;
-        self.model_for(&s)?;
+        self.model_for(&s).await?;
         if self.runs().get(sid).is_some_and(|r| r.task.is_some()) {
             return Err(Error::Busy(sid.to_owned()));
         }
@@ -349,7 +349,7 @@ impl Kernel {
     /// Applies from the next step on.
     pub async fn set_model(&self, sid: &str, model: &str) -> Result<()> {
         self.session(sid)?;
-        self.resolve(model)?;
+        self.resolve(model).await?;
         self.append(vec![ev(
             sid,
             kind::SESSION_UPDATED,
@@ -449,7 +449,7 @@ impl Kernel {
             .ok_or_else(|| Error::UnknownSession(sid.to_owned()))
     }
 
-    fn model_for(&self, s: &Session) -> Result<Resolved> {
+    async fn model_for(&self, s: &Session) -> Result<Resolved> {
         let model = s
             .model
             .as_deref()
@@ -460,10 +460,10 @@ impl Kernel {
                         .into(),
                 )
             })?;
-        self.resolve(model)
+        self.resolve(model).await
     }
 
-    fn resolve(&self, model: &str) -> Result<Resolved> {
+    async fn resolve(&self, model: &str) -> Result<Resolved> {
         let (name, id) = model.split_once('/').ok_or_else(|| {
             Error::NoModel(format!("model `{model}` must be written `<cell>/<model>`"))
         })?;
@@ -478,8 +478,8 @@ impl Kernel {
                     "unknown provider `{name}`: install its cell or pick another model"
                 ))
             })?;
-        let key = cell
-            .key(&self.inner.cfg.cred_dir)
+        let key = plasma_provider::key(&self.inner.http, cell, &self.inner.cfg.cred_dir)
+            .await
             .map_err(|e| Error::NoModel(e.to_string()))?;
         Ok(Resolved {
             full: model.to_owned(),
