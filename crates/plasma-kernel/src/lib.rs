@@ -360,6 +360,17 @@ impl Kernel {
         Ok(())
     }
 
+    pub async fn set_title(&self, sid: &str, title: &str) -> Result<()> {
+        self.session(sid)?;
+        self.append(vec![ev(
+            sid,
+            kind::SESSION_UPDATED,
+            json!({ "title": title }),
+        )])
+        .await?;
+        Ok(())
+    }
+
     /// Aborts every turn without writing an outcome, so the next start marks
     /// them interrupted, then stops the writer.
     pub async fn shutdown(&self) {
