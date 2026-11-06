@@ -2886,6 +2886,13 @@ export type ConfigGetOutput = ReadonlyArray<
         readonly tool_output?:
           | { readonly max_lines?: number | undefined; readonly max_bytes?: number | undefined }
           | undefined
+        readonly database?:
+          | {
+              readonly retention_days?: number | undefined
+              readonly keep_recent_runs?: number | undefined
+              readonly size_warning_mb?: number | undefined
+            }
+          | undefined
         readonly mcp?:
           | {
               readonly timeout?: Mcp.TimeoutConfig | undefined

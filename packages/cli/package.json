@@ -37,8 +37,7 @@
     "tree-sitter-bash": "0.25.0",
     "tree-sitter-powershell": "0.25.10",
     "web-tree-sitter": "0.25.10",
-    "ws": "8.21.0",
-    "@plasma/remote": "workspace:*"
+    "ws": "8.21.0"
   },
   "devDependencies": {
     "@plasma/script": "workspace:*",

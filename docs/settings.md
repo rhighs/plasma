@@ -1,6 +1,6 @@
 # Settings
 
-The Rust TUI has no settings page in v1. Settings are files. Runtime behaviour (models, providers, permissions, agents, MCP, hooks, workflows) lives in `plasma.json` and is read by the server; see the [configuration section of the README](../README.md#configuration). This page covers the three files that belong to the terminal client.
+The Rust TUI has no settings page in v1. Settings are files. Runtime behaviour (models, providers, permissions, agents, MCP, hooks, workflows) lives in `plasma.json` and is read by the server; see [configuration](configuration.md). This page covers the three files that belong to the terminal client.
 
 | File | Owner | Written by | Read by |
 |---|---|---|---|

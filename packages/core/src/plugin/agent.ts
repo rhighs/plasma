@@ -3,7 +3,6 @@ export * as AgentPlugin from "./agent.js"
 import { define } from "@plasma/plugin/effect/plugin"
 import { Effect } from "effect"
 import { Agent } from "../agent.js"
-import { Permission } from "../permission.js"
 
 const PROMPT_TITLE = `You are a title generator. You output ONLY a thread title. Nothing else.
 

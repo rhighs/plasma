@@ -717,6 +717,8 @@ export type WebSearchProvider = { id: string; name: string }
 
 export type WebSearchResult = { url: string; title?: string; content?: string; time: { published?: number } }
 
+export type ConfigDatabase = { retention_days?: number; keep_recent_runs?: number; size_warning_mb?: number }
+
 export type McpProtocol = "legacy" | "auto" | "2026-07-28"
 
 export type ConfigWorktree = { directory: string }
@@ -3079,6 +3081,7 @@ export type ConfigPublicInfo = {
       }
   media?: { image?: { auto_resize?: boolean; max_width?: number; max_height?: number; max_base64_bytes?: number } }
   tool_output?: { max_lines?: number; max_bytes?: number }
+  database?: ConfigDatabase
   mcp?: {
     timeout?: { startup?: number; catalog?: number; execution?: number }
     servers?: {
