@@ -1,0 +1,295 @@
+//! Kernel signals rendered as the protocol events the TUI reducer handles.
+//! Durable events translate without state; live deltas need to know whether
+//! their part already started, which is per connection.
+
+use std::collections::{HashMap, HashSet};
+
+use plasma_kernel::{Signal, kind};
+use plasma_store::Event;
+use serde_json::{Value, json};
+
+use crate::view;
+
+const OUTPUT_CAP: usize = 64 * 1024;
+
+#[derive(Default)]
+pub struct Translator {
+    users: HashSet<String>,
+    started: HashSet<(String, &'static str)>,
+    output: HashMap<String, String>,
+    n: u64,
+}
+
+/// One SSE frame: the payload and, for durable events, the stream cursor.
+pub struct Out {
+    pub seq: Option<i64>,
+    pub json: Value,
+}
+
+impl Translator {
+    pub fn signal(&mut self, s: &Signal) -> Vec<Out> {
+        match s {
+            Signal::Durable(e) => self.durable(e),
+            Signal::Live {
+                session_id,
+                kind,
+                data,
+                ..
+            } => self.live(session_id, kind, data),
+        }
+    }
+
+    pub fn durable(&mut self, e: &Event) -> Vec<Out> {
+        let sid = e.aggregate_id.as_str();
+        let d = &e.data;
+        let mid = d.get("message_id").and_then(Value::as_str).unwrap_or("");
+        let out: Vec<(&str, Value)> = match e.kind.as_str() {
+            kind::PROMPT_QUEUED => vec![(
+                "session.inbox.enqueued",
+                json!({
+                    "sessionID": sid,
+                    "inboxID": d.get("request_id"),
+                    "item": { "type": "user", "payload": { "text": d.get("text") } },
+                }),
+            )],
+            kind::MESSAGE_CREATED if d.get("role").and_then(Value::as_str) == Some("user") => {
+                let id = d.get("id").and_then(Value::as_str).unwrap_or("");
+                self.users.insert(id.to_owned());
+                vec![(
+                    "session.inbox.delivered",
+                    json!({ "sessionID": sid, "inboxID": d.get("request_id").filter(|v| !v.is_null()).unwrap_or(&json!(id)) }),
+                )]
+            }
+            kind::TURN_STARTED => vec![
+                ("session.execution.started", json!({ "sessionID": sid })),
+                (
+                    "session.status",
+                    json!({ "sessionID": sid, "status": { "type": "busy" } }),
+                ),
+            ],
+            kind::STEP_STARTED => vec![(
+                "session.step.started",
+                json!({
+                    "sessionID": sid,
+                    "assistantMessageID": mid,
+                    "agent": view::AGENT,
+                    "model": view::model_ref(d.get("model").and_then(Value::as_str).unwrap_or("")),
+                    "started": e.created,
+                }),
+            )],
+            kind::MESSAGE_PART_UPDATED => self.part(sid, d),
+            kind::STEP_FINISHED => vec![(
+                "session.step.ended",
+                json!({
+                    "sessionID": sid,
+                    "assistantMessageID": mid,
+                    "finish": view::finish(d.get("finish").and_then(Value::as_str)),
+                    "cost": d.get("cost").and_then(Value::as_f64).unwrap_or(0.0),
+                    "tokens": view::Tokens::from_usage(d.get("usage").unwrap_or(&Value::Null)).json(),
+                }),
+            )],
+            kind::STEP_FAILED if !mid.is_empty() => vec![(
+                "session.step.failed",
+                json!({
+                    "sessionID": sid,
+                    "assistantMessageID": mid,
+                    "error": view::error(if d.get("aborted") == Some(&json!(true)) { "aborted" } else { "provider" }, d.get("error")),
+                }),
+            )],
+            kind::TURN_FINISHED => {
+                let ended = match view::outcome(d.get("reason").and_then(Value::as_str)) {
+                    "failed" => "session.execution.failed",
+                    "interrupted" => "session.execution.interrupted",
+                    _ => "session.execution.succeeded",
+                };
+                vec![
+                    (ended, json!({ "sessionID": sid })),
+                    (
+                        "session.status",
+                        json!({ "sessionID": sid, "status": { "type": "idle" } }),
+                    ),
+                    ("session.idle", json!({ "sessionID": sid })),
+                ]
+            }
+            kind::REQUEST_OPENED => match d.get("type").and_then(Value::as_str) {
+                Some("question") => vec![("form.created", json!({ "form": view::form(sid, d) }))],
+                _ => vec![("permission.asked", view::permission(sid, d))],
+            },
+            kind::REQUEST_RESOLVED => {
+                let rid = d.get("request_id");
+                let cancelled = d.pointer("/reply/type").and_then(Value::as_str) == Some("cancel");
+                vec![
+                    ("permission.replied", json!({ "requestID": rid })),
+                    (
+                        if cancelled {
+                            "form.cancelled"
+                        } else {
+                            "form.replied"
+                        },
+                        json!({ "id": rid }),
+                    ),
+                ]
+            }
+            _ => Vec::new(),
+        };
+        out.into_iter()
+            .enumerate()
+            .map(|(i, (t, data))| Out {
+                seq: Some(e.stream_seq),
+                json: envelope(&format!("{}:{i}", e.id), t, e.created, data, Some(e)),
+            })
+            .collect()
+    }
+
+    fn part(&mut self, sid: &str, d: &Value) -> Vec<(&'static str, Value)> {
+        let mid = d.get("message_id").and_then(Value::as_str).unwrap_or("");
+        if self.users.contains(mid) {
+            return Vec::new();
+        }
+        let p = d.get("data").unwrap_or(&Value::Null);
+        let base = |extra: Value| {
+            let mut v = json!({ "sessionID": sid, "assistantMessageID": mid });
+            if let (Some(o), Some(x)) = (v.as_object_mut(), extra.as_object()) {
+                o.extend(x.clone());
+            }
+            v
+        };
+        match d.get("kind").and_then(Value::as_str) {
+            Some("text") => vec![(
+                "session.text.ended",
+                base(json!({ "ordinal": 0, "text": p.get("text") })),
+            )],
+            Some("reasoning") => vec![(
+                "session.reasoning.ended",
+                base(json!({ "ordinal": 0, "text": p.get("text") })),
+            )],
+            Some("tool") => {
+                let id = p.get("call_id").cloned().unwrap_or(Value::Null);
+                let input = p.get("input").cloned().unwrap_or_else(|| json!({}));
+                match p.get("status").and_then(Value::as_str) {
+                    Some("completed") => {
+                        self.output.remove(id.as_str().unwrap_or(""));
+                        vec![(
+                            "session.tool.success",
+                            base(json!({
+                                "id": id,
+                                "content": [{ "type": "text", "text": p.get("output") }],
+                                "metadata": view::tool_metadata(p),
+                                "executed": true,
+                            })),
+                        )]
+                    }
+                    Some("error") => {
+                        self.output.remove(id.as_str().unwrap_or(""));
+                        vec![(
+                            "session.tool.failed",
+                            base(json!({
+                                "id": id,
+                                "error": view::error("tool", p.get("output")),
+                                "executed": true,
+                            })),
+                        )]
+                    }
+                    _ => vec![
+                        (
+                            "session.tool.input.started",
+                            base(json!({ "id": id, "name": p.get("name") })),
+                        ),
+                        (
+                            "session.tool.input.ended",
+                            base(json!({ "id": id, "text": input.to_string() })),
+                        ),
+                        (
+                            "session.tool.called",
+                            base(json!({ "id": id, "input": input, "executed": true })),
+                        ),
+                    ],
+                }
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn live(&mut self, sid: &str, k: &str, d: &Value) -> Vec<Out> {
+        if k != kind::PART_DELTA {
+            return Vec::new();
+        }
+        let mid = d.get("message_id").and_then(Value::as_str).unwrap_or("");
+        let delta = d.get("delta").and_then(Value::as_str).unwrap_or("");
+        let pid = d.get("part_id").and_then(Value::as_str).unwrap_or("");
+        let base = json!({ "sessionID": sid, "assistantMessageID": mid });
+        let with = |extra: Value| {
+            let mut v = base.clone();
+            if let (Some(o), Some(x)) = (v.as_object_mut(), extra.as_object()) {
+                o.extend(x.clone());
+            }
+            v
+        };
+        let mut out: Vec<(&str, Value)> = Vec::new();
+        match pid {
+            "text" | "reasoning" => {
+                let (started, delta_kind) = if pid == "text" {
+                    ("session.text.started", "session.text.delta")
+                } else {
+                    ("session.reasoning.started", "session.reasoning.delta")
+                };
+                if self.started.insert((mid.to_owned(), "any")) {
+                    out.push(("session.step.streamed", base.clone()));
+                }
+                let key = (
+                    mid.to_owned(),
+                    if pid == "text" { "text" } else { "reasoning" },
+                );
+                if self.started.insert(key) {
+                    out.push((started, with(json!({ "ordinal": 0 }))));
+                }
+                out.push((delta_kind, with(json!({ "ordinal": 0, "delta": delta }))));
+            }
+            _ => {
+                let Some(call) = pid.strip_prefix("tool:") else {
+                    return Vec::new();
+                };
+                let acc = self.output.entry(call.to_owned()).or_default();
+                acc.push_str(delta);
+                if acc.len() > OUTPUT_CAP {
+                    let mut cut = acc.len() - OUTPUT_CAP;
+                    while !acc.is_char_boundary(cut) {
+                        cut += 1;
+                    }
+                    acc.drain(..cut);
+                }
+                out.push((
+                    "session.tool.progress",
+                    with(json!({ "id": call, "metadata": { "output": acc } })),
+                ));
+            }
+        }
+        out.into_iter()
+            .map(|(t, data)| {
+                self.n += 1;
+                Out {
+                    seq: None,
+                    json: envelope(&format!("live:{}", self.n), t, now(), data, None),
+                }
+            })
+            .collect()
+    }
+}
+
+pub fn envelope(id: &str, t: &str, created: i64, data: Value, e: Option<&Event>) -> Value {
+    let mut v = json!({ "id": id, "type": t, "created": created, "data": data });
+    if let Some(e) = e {
+        v["durable"] = json!({
+            "aggregateID": e.aggregate_id,
+            "seq": e.aggregate_seq,
+            "version": e.version,
+        });
+    }
+    v
+}
+
+pub fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}

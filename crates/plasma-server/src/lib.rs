@@ -1,0 +1,787 @@
+//! The local HTTP + SSE server over the kernel. Requests are routed through
+//! `plasma_protocol::OPERATIONS`, so the paths and status codes the server
+//! answers are the ones the client was built against.
+
+mod events;
+mod view;
+
+use std::convert::Infallible;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use bytes::Bytes;
+use http_body_util::combinators::BoxBody;
+use http_body_util::{BodyExt, Full, StreamBody};
+use hyper::body::{Frame, Incoming};
+use hyper::{Request, Response, StatusCode};
+use hyper_util::rt::TokioIo;
+use plasma_kernel::{Admission, Kernel, NewSession, Reply, Signal, Tail};
+use plasma_protocol::{Method, OPERATIONS, OperationSpec, ResponseKind, USERNAME};
+use plasma_provider::Cell;
+use plasma_store::Reader;
+use serde_json::{Value, json};
+use tokio::net::TcpListener;
+use tokio::sync::{broadcast, mpsc};
+use tokio_util::sync::CancellationToken;
+
+pub use events::Translator;
+
+const HEARTBEAT: Duration = Duration::from_secs(15);
+const MAX_BODY: usize = 16 * 1024 * 1024;
+const BACKLOG_PAGE: usize = 512;
+
+#[derive(Debug, Clone)]
+pub struct Opts {
+    /// The location used when a request names none.
+    pub dir: String,
+    pub password: String,
+    pub version: String,
+    pub cells: Vec<Cell>,
+    pub model: Option<String>,
+    pub config: Option<PathBuf>,
+}
+
+type Body = BoxBody<Bytes, Infallible>;
+
+struct App {
+    k: Kernel,
+    opts: Opts,
+    read: Mutex<Reader>,
+    url: String,
+    auth: String,
+}
+
+/// Serves until `stop` fires. The kernel stays owned by the caller.
+pub async fn serve(
+    k: Kernel,
+    listener: TcpListener,
+    opts: Opts,
+    stop: CancellationToken,
+) -> Result<(), plasma_kernel::Error> {
+    let read = k.reader().await?;
+    let url = listener
+        .local_addr()
+        .map(|a| format!("http://{a}/"))
+        .map_err(|e| plasma_kernel::Error::Store(e.into()))?;
+    let app = Arc::new(App {
+        auth: plasma_protocol::basic_authorization(USERNAME, &opts.password),
+        k,
+        opts,
+        read: Mutex::new(read),
+        url,
+    });
+    loop {
+        let sock = tokio::select! {
+            () = stop.cancelled() => return Ok(()),
+            r = listener.accept() => match r {
+                Ok((sock, _)) => sock,
+                Err(_) => continue,
+            },
+        };
+        let app = Arc::clone(&app);
+        let stop = stop.clone();
+        tokio::spawn(async move {
+            let svc = hyper::service::service_fn(move |req| {
+                let app = Arc::clone(&app);
+                async move { Ok::<_, Infallible>(dispatch(app, req).await) }
+            });
+            let conn = hyper::server::conn::http1::Builder::new()
+                .serve_connection(TokioIo::new(sock), svc);
+            tokio::select! {
+                _ = conn => {}
+                () = stop.cancelled() => {}
+            }
+        });
+    }
+}
+
+async fn dispatch(app: Arc<App>, req: Request<Incoming>) -> Response<Body> {
+    let authorized = req
+        .headers()
+        .get(hyper::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        == Some(app.auth.as_str());
+    if !authorized {
+        return error(401, "missing or wrong credentials");
+    }
+    let path = req.uri().path().to_owned();
+    let q = Query::parse(req.uri().query().unwrap_or(""));
+    let Some((op, params)) = route(req.method(), &path) else {
+        return error(404, &format!("no route for {} {path}", req.method()));
+    };
+    if op.response == ResponseKind::Sse {
+        let after = q
+            .get("after")
+            .or_else(|| {
+                req.headers()
+                    .get("last-event-id")
+                    .and_then(|v| v.to_str().ok())
+            })
+            .and_then(|v| v.parse().ok());
+        return events(app, after).await;
+    }
+    let body = match req.into_body().collect().await {
+        Ok(b) => b.to_bytes(),
+        Err(_) => return error(400, "could not read the request body"),
+    };
+    if body.len() > MAX_BODY {
+        return error(413, "request body too large");
+    }
+    let body: Value = if body.is_empty() {
+        Value::Null
+    } else {
+        match serde_json::from_slice(&body) {
+            Ok(v) => v,
+            Err(e) => return error(400, &format!("invalid JSON body: {e}")),
+        }
+    };
+    match handle(&app, op.id, &params, &q, &body).await {
+        Ok(_) if op.response == ResponseKind::Empty => respond(204, None),
+        Ok(v) => respond(op.success, Some(&v)),
+        Err(e) => error(e.0, &e.1),
+    }
+}
+
+fn route(m: &hyper::Method, path: &str) -> Option<(&'static OperationSpec, Vec<String>)> {
+    let segs: Vec<&str> = path.trim_matches('/').split('/').collect();
+    OPERATIONS
+        .iter()
+        .copied()
+        .filter(|op| method(op.method) == *m)
+        .filter_map(|op| {
+            let tpl: Vec<&str> = op.path.trim_matches('/').split('/').collect();
+            if tpl.len() != segs.len() {
+                return None;
+            }
+            let mut params = Vec::new();
+            for (t, s) in tpl.iter().zip(&segs) {
+                if t.starts_with('{') {
+                    params.push(decode(s));
+                } else if t != s {
+                    return None;
+                }
+            }
+            Some((op, params))
+        })
+        .min_by_key(|(_, p)| p.len())
+}
+
+fn method(m: Method) -> hyper::Method {
+    match m {
+        Method::Get => hyper::Method::GET,
+        Method::Post => hyper::Method::POST,
+        Method::Patch => hyper::Method::PATCH,
+        Method::Delete => hyper::Method::DELETE,
+    }
+}
+
+struct ApiErr(u16, String);
+
+impl From<plasma_kernel::Error> for ApiErr {
+    fn from(e: plasma_kernel::Error) -> Self {
+        use plasma_kernel::Error as E;
+        let status = match &e {
+            E::UnknownSession(_) => 404,
+            E::NoModel(_) => 400,
+            E::QueueFull(_) | E::Busy(_) => 409,
+            E::Stopped => 503,
+            E::Store(_) | E::Provider(_) | E::Config(_) => 500,
+        };
+        Self(status, e.to_string())
+    }
+}
+
+impl From<plasma_store::Error> for ApiErr {
+    fn from(e: plasma_store::Error) -> Self {
+        Self(500, e.to_string())
+    }
+}
+
+fn bad(msg: &str) -> ApiErr {
+    ApiErr(400, msg.to_owned())
+}
+
+fn missing(msg: &str) -> ApiErr {
+    ApiErr(404, msg.to_owned())
+}
+
+type Res = Result<Value, ApiErr>;
+
+async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> Res {
+    let dir = || {
+        q.get("location[directory]")
+            .unwrap_or(&app.opts.dir)
+            .to_owned()
+    };
+    let sid = || p.first().map_or("", String::as_str);
+    match op {
+        "server.info" => Ok(json!({
+            "version": app.opts.version,
+            "pid": std::process::id(),
+            "urls": [app.url],
+            "paths": { "tmp": std::env::temp_dir() },
+        })),
+        "config.get" => Ok(json!([{
+            "type": "document",
+            "path": app.opts.config,
+            "info": { "model": app.opts.model },
+        }])),
+        "location.get" => Ok(view::location(&dir())),
+        "location.reload" | "session.background" => Ok(Value::Null),
+        "vcs.get" => Ok(json!({ "data": {
+            "provider": "git",
+            "branch": { "current": git(&dir(), &["rev-parse", "--abbrev-ref", "HEAD"]).await.map(|s| s.trim().to_owned()) },
+        }})),
+        "vcs.status" => {
+            Ok(json!({ "location": { "directory": dir() }, "data": vcs_status(&dir()).await }))
+        }
+        "fs.find" => {
+            let d = dir();
+            let query = q.get("query").unwrap_or("").to_owned();
+            let limit = q.get("limit").and_then(|l| l.parse().ok()).unwrap_or(50);
+            let root = d.clone();
+            let data = tokio::task::spawn_blocking(move || find(Path::new(&root), &query, limit))
+                .await
+                .unwrap_or_default();
+            Ok(json!({ "location": { "directory": d }, "data": data }))
+        }
+        "reference.list" => Ok(json!({ "location": { "directory": dir() }, "data": [] })),
+        "model.list" => {
+            Ok(json!({ "location": { "directory": dir() }, "data": models(&app.opts) }))
+        }
+        "agent.list" => Ok(json!({ "location": { "directory": dir() }, "data": [{
+            "id": view::AGENT,
+            "name": view::AGENT,
+            "description": "The default agent",
+            "mode": "primary",
+            "hidden": false,
+            "permissions": [],
+        }]})),
+        "task.list" | "workflow.list" | "workflow.recent" | "workflow.definition.list" => {
+            Ok(json!({ "data": [] }))
+        }
+        "session.list" => {
+            let r = app.read();
+            let mut all = r.sessions()?.val;
+            all.retain(|s| s.parent_id.is_none());
+            all.sort_by_key(|s| std::cmp::Reverse(s.updated));
+            if q.get("order") == Some("asc") {
+                all.reverse();
+            }
+            let limit = q
+                .get("limit")
+                .and_then(|l| l.parse().ok())
+                .unwrap_or(all.len());
+            let data: Vec<Value> = all
+                .iter()
+                .take(limit)
+                .map(|s| Ok(view::session(s, &view::totals(&r.aggregate(&s.id)?))))
+                .collect::<Result<_, ApiErr>>()?;
+            Ok(json!({ "data": data, "cursor": {} }))
+        }
+        "session.active" => {
+            let running: serde_json::Map<String, Value> = app
+                .read()
+                .sessions()?
+                .val
+                .into_iter()
+                .filter(|s| s.status == "running")
+                .map(|s| (s.id, json!({})))
+                .collect();
+            Ok(json!({ "data": running }))
+        }
+        "session.create" => {
+            let directory = body
+                .pointer("/location/directory")
+                .and_then(Value::as_str)
+                .map_or_else(dir, str::to_owned);
+            let id = app
+                .k
+                .create(NewSession {
+                    directory,
+                    model: body.get("model").and_then(view::model_slug),
+                    agent: body.get("agent").and_then(Value::as_str).map(str::to_owned),
+                    ..NewSession::default()
+                })
+                .await?;
+            Ok(json!({ "data": app.info(&id)? }))
+        }
+        "session.get" => Ok(json!({ "data": app.info(sid())? })),
+        "session.message.list" => {
+            let r = app.read();
+            r.session(sid())?
+                .val
+                .ok_or_else(|| missing(&format!("unknown session {}", sid())))?;
+            let all = view::messages(&r.messages(sid())?.val, &r.aggregate(sid())?);
+            let start = q
+                .get("cursor")
+                .and_then(|c| all.iter().position(|m| m["id"] == c))
+                .map_or(0, |i| i + 1);
+            let limit = q.get("limit").and_then(|l| l.parse().ok()).unwrap_or(100);
+            let page: Vec<Value> = all.iter().skip(start).take(limit).cloned().collect();
+            let next = (start + page.len() < all.len())
+                .then(|| page.last().map(|m| m["id"].clone()))
+                .flatten();
+            Ok(json!({ "data": page, "cursor": { "next": next } }))
+        }
+        "session.prompt" => {
+            let text = body
+                .get("text")
+                .and_then(Value::as_str)
+                .ok_or_else(|| bad("text is required"))?;
+            let rid = body
+                .get("id")
+                .and_then(Value::as_str)
+                .map_or_else(|| id("inbox"), str::to_owned);
+            let adm = app.k.prompt(sid(), &rid, text).await?;
+            Ok(json!({ "data": {
+                "id": rid,
+                "sessionID": sid(),
+                "time": { "created": events::now() },
+                "type": "user",
+                "payload": { "text": text },
+                "delivery": if adm == Admission::Started { "steer" } else { "queue" },
+            }}))
+        }
+        "session.switchModel" => {
+            let m = body
+                .get("model")
+                .and_then(view::model_slug)
+                .ok_or_else(|| bad("model needs id and providerID"))?;
+            app.k.set_model(sid(), &m).await?;
+            Ok(Value::Null)
+        }
+        "session.switchAgent" => match body.get("agent").and_then(Value::as_str) {
+            Some(view::AGENT) => Ok(Value::Null),
+            _ => Err(bad("this build has one agent: build")),
+        },
+        "session.update" => {
+            if let Some(t) = body.get("title").and_then(Value::as_str) {
+                app.k.set_title(sid(), t).await?;
+            }
+            Ok(Value::Null)
+        }
+        "session.interrupt" => Ok(json!({ "interrupted": app.k.interrupt(sid()) })),
+        "session.retry" => {
+            app.k.retry(sid()).await?;
+            Ok(json!({ "retried": true }))
+        }
+        "experimental.session.wait" => {
+            while app.status(sid())? == "running" {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            Ok(Value::Null)
+        }
+        "session.permission.list" => Ok(json!({ "data": app.requests(sid(), "permission")? })),
+        "session.form.list" => Ok(json!({ "data": app.requests(sid(), "question")? })),
+        "permission.request.list" => {
+            let ids: Vec<String> = app
+                .read()
+                .sessions()?
+                .val
+                .into_iter()
+                .map(|s| s.id)
+                .collect();
+            let mut data = Vec::new();
+            for s in &ids {
+                data.extend(app.requests(s, "permission")?);
+            }
+            Ok(json!({ "location": { "directory": dir() }, "data": data }))
+        }
+        "session.permission.reply" => {
+            let rid = p.get(1).map_or("", String::as_str);
+            let reply = match body.get("decision").and_then(Value::as_str) {
+                Some("once" | "always") => Reply::Allow,
+                Some("reject") => Reply::Deny(
+                    body.get("message")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                ),
+                _ => return Err(bad("decision must be once, always or reject")),
+            };
+            reply_or_missing(app.k.reply(rid, reply), rid)
+        }
+        "session.form.reply" => {
+            let rid = p.get(1).map_or("", String::as_str);
+            let d = app
+                .request(sid(), rid)?
+                .ok_or_else(|| missing(&format!("no open form {rid}")))?;
+            let answer = view::answer(&d, body.get("answer").unwrap_or(&Value::Null));
+            reply_or_missing(app.k.reply(rid, Reply::Answer(answer)), rid)
+        }
+        "session.form.cancel" => {
+            let rid = p.get(1).map_or("", String::as_str);
+            reply_or_missing(app.k.reply(rid, Reply::Cancel), rid)
+        }
+        other => Err(missing(&format!("{other} is not available in this build"))),
+    }
+}
+
+fn reply_or_missing(ok: bool, rid: &str) -> Res {
+    if ok {
+        return Ok(Value::Null);
+    }
+    Err(missing(&format!("request {rid} is not open")))
+}
+
+impl App {
+    fn read(&self) -> MutexGuard<'_, Reader> {
+        self.read.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn info(&self, sid: &str) -> Res {
+        let r = self.read();
+        let s = r
+            .session(sid)?
+            .val
+            .ok_or_else(|| missing(&format!("unknown session {sid}")))?;
+        Ok(view::session(&s, &view::totals(&r.aggregate(sid)?)))
+    }
+
+    fn status(&self, sid: &str) -> Result<String, ApiErr> {
+        self.read()
+            .session(sid)?
+            .val
+            .map(|s| s.status)
+            .ok_or_else(|| missing(&format!("unknown session {sid}")))
+    }
+
+    fn requests(&self, sid: &str, kind: &str) -> Result<Vec<Value>, ApiErr> {
+        let evs = self.read().aggregate(sid)?;
+        Ok(view::open_requests(&evs)
+            .into_iter()
+            .filter(|e| e.data.get("type").and_then(Value::as_str) == Some(kind))
+            .map(|e| match kind {
+                "question" => view::form(sid, &e.data),
+                _ => view::permission(sid, &e.data),
+            })
+            .collect())
+    }
+
+    fn request(&self, sid: &str, rid: &str) -> Result<Option<Value>, ApiErr> {
+        let evs = self.read().aggregate(sid)?;
+        Ok(view::open_requests(&evs)
+            .into_iter()
+            .find(|e| e.data.get("request_id").and_then(Value::as_str) == Some(rid))
+            .map(|e| e.data.clone()))
+    }
+}
+
+/// One stream per connection. It subscribes before reading the backlog, so
+/// nothing commits unseen between the two, and skips durable events at or
+/// below the newest cursor it already sent.
+async fn events(app: Arc<App>, after: Option<i64>) -> Response<Body> {
+    let mut rx = app.k.subscribe();
+    let mut reader = match app.k.reader().await {
+        Ok(r) => r,
+        Err(e) => return error(503, &e.to_string()),
+    };
+    let (tx, out) = mpsc::channel::<Bytes>(256);
+    tokio::spawn(async move {
+        let mut tr = Translator::default();
+        let connected = events::envelope("connected", "server.connected", 0, json!({}), None);
+        if tx.send(line(None, &connected)).await.is_err() {
+            return;
+        }
+        let mut last = match after {
+            Some(a) => a,
+            None => reader.head().unwrap_or(0),
+        };
+        if after.is_some() && !backlog(&mut reader, &mut tr, &tx, &mut last).await {
+            return;
+        }
+        loop {
+            let sig = tokio::select! {
+                r = rx.recv() => r,
+                () = tokio::time::sleep(HEARTBEAT) => {
+                    if tx.send(Bytes::from_static(b": ping\n\n")).await.is_err() {
+                        return;
+                    }
+                    continue;
+                }
+            };
+            let sig = match sig {
+                Ok(s) => s,
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    if !backlog(&mut reader, &mut tr, &tx, &mut last).await {
+                        return;
+                    }
+                    continue;
+                }
+                Err(broadcast::error::RecvError::Closed) => return,
+            };
+            if let Signal::Durable(e) = &sig {
+                if e.stream_seq <= last {
+                    continue;
+                }
+                last = e.stream_seq;
+            }
+            for o in tr.signal(&sig) {
+                if tx.send(line(o.seq, &o.json)).await.is_err() {
+                    return;
+                }
+            }
+        }
+    });
+    let stream = futures_util::stream::unfold(out, |mut rx| async move {
+        rx.recv()
+            .await
+            .map(|b| (Ok::<_, Infallible>(Frame::data(b)), rx))
+    });
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(hyper::header::CONTENT_TYPE, "text/event-stream")
+        .header(hyper::header::CACHE_CONTROL, "no-store")
+        .body(BodyExt::boxed(StreamBody::new(stream)))
+        .unwrap_or_else(|_| error(500, "could not build the event stream"))
+}
+
+/// Sends every durable event after `last`; a cursor the store no longer
+/// holds becomes an explicit `stream.reset` and the client refetches.
+async fn backlog(
+    r: &mut Reader,
+    tr: &mut Translator,
+    tx: &mpsc::Sender<Bytes>,
+    last: &mut i64,
+) -> bool {
+    loop {
+        let evs = match r.events_after(*last, BACKLOG_PAGE) {
+            Ok(Tail::Events(evs)) => evs,
+            Ok(Tail::Reset { floor, head }) => {
+                *last = head;
+                let reset = events::envelope(
+                    &format!("reset:{head}"),
+                    "stream.reset",
+                    events::now(),
+                    json!({ "floor": floor, "head": head }),
+                    None,
+                );
+                return tx.send(line(None, &reset)).await.is_ok();
+            }
+            Err(_) => return true,
+        };
+        if evs.is_empty() {
+            return true;
+        }
+        for e in &evs {
+            *last = e.stream_seq;
+            for o in tr.durable(e) {
+                if tx.send(line(o.seq, &o.json)).await.is_err() {
+                    return false;
+                }
+            }
+        }
+    }
+}
+
+fn line(seq: Option<i64>, v: &Value) -> Bytes {
+    let mut s = String::new();
+    if let Some(seq) = seq {
+        s.push_str(&format!("id: {seq}\n"));
+    }
+    s.push_str("data: ");
+    s.push_str(&v.to_string());
+    s.push_str("\n\n");
+    Bytes::from(s)
+}
+
+fn respond(status: u16, v: Option<&Value>) -> Response<Body> {
+    let mut b = Response::builder().status(status);
+    let body = match v {
+        Some(v) => {
+            b = b.header(hyper::header::CONTENT_TYPE, "application/json");
+            Bytes::from(v.to_string())
+        }
+        None => Bytes::new(),
+    };
+    b.body(BodyExt::boxed(Full::new(body)))
+        .unwrap_or_else(|_| Response::new(BodyExt::boxed(Full::new(Bytes::new()))))
+}
+
+fn error(status: u16, msg: &str) -> Response<Body> {
+    respond(status, Some(&json!({ "message": msg })))
+}
+
+fn models(o: &Opts) -> Vec<Value> {
+    let mut slugs: Vec<String> = o
+        .cells
+        .iter()
+        .flat_map(|c| c.models.iter().map(move |m| format!("{}/{}", c.name, m.id)))
+        .collect();
+    if let Some(m) = &o.model
+        && !slugs.contains(m)
+    {
+        slugs.insert(0, m.clone());
+    }
+    slugs
+        .iter()
+        .map(|s| {
+            let (provider, id) = s.split_once('/').unwrap_or(("", s));
+            json!({
+                "id": id,
+                "modelID": id,
+                "providerID": provider,
+                "name": id,
+                "capabilities": { "tools": true, "input": ["text"], "output": ["text"] },
+                "time": { "released": 0 },
+                "cost": [],
+                "status": "active",
+                "enabled": true,
+                "limit": { "context": 0, "output": 0 },
+            })
+        })
+        .collect()
+}
+
+async fn git(dir: &str, args: &[&str]) -> Option<String> {
+    let out = tokio::process::Command::new("git")
+        .arg("--no-optional-locks")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .kill_on_drop(true)
+        .output()
+        .await
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+async fn vcs_status(dir: &str) -> Vec<Value> {
+    let mut files: Vec<Value> = git(dir, &["diff", "--numstat", "HEAD"])
+        .await
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| {
+            let mut it = l.splitn(3, '\t');
+            let add = it.next()?.parse::<u64>().unwrap_or(0);
+            let del = it.next()?.parse::<u64>().unwrap_or(0);
+            Some(json!({ "file": it.next()?, "additions": add, "deletions": del, "status": "modified" }))
+        })
+        .collect();
+    for l in git(dir, &["status", "--porcelain=v1"])
+        .await
+        .unwrap_or_default()
+        .lines()
+    {
+        let (code, file) = l.split_at(l.len().min(3));
+        let state = match code.trim() {
+            "??" | "A" => "added",
+            "D" => "deleted",
+            _ => continue,
+        };
+        match files.iter_mut().find(|f| f["file"] == file) {
+            Some(f) => f["status"] = json!(state),
+            None => {
+                files.push(json!({ "file": file, "additions": 0, "deletions": 0, "status": state }))
+            }
+        }
+    }
+    files
+}
+
+/// Paths under `root` whose characters contain `query` in order, shortest
+/// first. Ignore files are respected.
+fn find(root: &Path, query: &str, limit: usize) -> Vec<Value> {
+    let q: Vec<char> = query
+        .to_lowercase()
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    let mut hits: Vec<(String, bool)> = ignore::WalkBuilder::new(root)
+        .build()
+        .flatten()
+        .take(50_000)
+        .filter_map(|e| {
+            let rel = e.path().strip_prefix(root).ok()?.to_str()?.to_owned();
+            if rel.is_empty() {
+                return None;
+            }
+            let lower = rel.to_lowercase();
+            let mut it = lower.chars();
+            q.iter()
+                .all(|c| it.any(|x| x == *c))
+                .then(|| (rel, e.file_type().is_some_and(|t| t.is_dir())))
+        })
+        .collect();
+    hits.sort_by_key(|(p, _)| p.len());
+    hits.into_iter()
+        .take(limit)
+        .map(|(p, d)| json!({ "path": p, "type": if d { "directory" } else { "file" } }))
+        .collect()
+}
+
+struct Query(Vec<(String, String)>);
+
+impl Query {
+    fn parse(s: &str) -> Self {
+        Self(
+            s.split('&')
+                .filter(|kv| !kv.is_empty())
+                .map(|kv| {
+                    let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
+                    (decode(k), decode(v))
+                })
+                .collect(),
+        )
+    }
+
+    fn get(&self, k: &str) -> Option<&str> {
+        self.0.iter().find(|(x, _)| x == k).map(|(_, v)| v.as_str())
+    }
+}
+
+fn decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |x: u8| char::from(x).to_digit(16);
+        match b[i] {
+            b'%' if i + 2 < b.len() => match (hex(b[i + 1]), hex(b[i + 2])) {
+                (Some(h), Some(l)) => {
+                    out.extend(u8::try_from(h * 16 + l).ok());
+                    i += 3;
+                    continue;
+                }
+                _ => out.push(b'%'),
+            },
+            b'+' => out.push(b' '),
+            x => out.push(x),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Unique within the process and ordered by creation.
+fn id(prefix: &str) -> String {
+    static N: AtomicU64 = AtomicU64::new(0);
+    format!(
+        "{prefix}_{:011x}{:06x}",
+        events::now(),
+        N.fetch_add(1, Ordering::Relaxed) & 0xff_ffff
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{OPERATIONS, method, route};
+
+    #[test]
+    fn every_operation_path_routes_to_itself() {
+        for op in OPERATIONS {
+            let path = op
+                .path
+                .split('/')
+                .map(|s| if s.starts_with('{') { "x" } else { s })
+                .collect::<Vec<_>>()
+                .join("/");
+            let hit = route(&method(op.method), &path).map(|(o, _)| o.id);
+            assert_eq!(hit, Some(op.id), "{path}");
+        }
+    }
+}

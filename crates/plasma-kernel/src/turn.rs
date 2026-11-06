@@ -211,7 +211,7 @@ impl Kernel {
             let m = match self.model_for(&s).await {
                 Ok(m) => m,
                 Err(e) => {
-                    self.fail(sid, turn_id, step, &e.to_string()).await?;
+                    self.fail(sid, turn_id, step, None, &e.to_string()).await?;
                     return Ok("failed");
                 }
             };
@@ -253,8 +253,14 @@ impl Kernel {
                 )
                 .await?;
             if let Some(r) = d.deny {
-                self.fail(sid, turn_id, step, &format!("model request denied: {r}"))
-                    .await?;
+                self.fail(
+                    sid,
+                    turn_id,
+                    step,
+                    None,
+                    &format!("model request denied: {r}"),
+                )
+                .await?;
                 return Ok("failed");
             }
             if !d.context.is_empty() {
@@ -293,9 +299,13 @@ impl Kernel {
                 self.append(parts).await?;
             }
             let finish = match end {
-                End::Cancelled => return Ok("interrupted"),
+                End::Cancelled => {
+                    self.aborted(sid, turn_id, step, &mid).await?;
+                    return Ok("interrupted");
+                }
                 End::Failed(e) => {
-                    self.fail(sid, turn_id, step, &e.to_string()).await?;
+                    self.fail(sid, turn_id, step, Some(&mid), &e.to_string())
+                        .await?;
                     return Ok("failed");
                 }
                 End::Done(f) => f,
@@ -374,6 +384,7 @@ impl Kernel {
                             &Err(plasma_tools::Error::Cancelled),
                         ),
                     );
+                    self.aborted(sid, turn_id, step, &mid).await?;
                     return Ok("interrupted");
                 }
                 let mut done = match &res {
@@ -630,14 +641,32 @@ impl Kernel {
         Ok(())
     }
 
-    async fn fail(&self, sid: &str, turn_id: &str, step: u32, err: &str) -> Result<()> {
+    async fn fail(
+        &self,
+        sid: &str,
+        turn_id: &str,
+        step: u32,
+        mid: Option<&str>,
+        err: &str,
+    ) -> Result<()> {
         self.append(vec![ev(
             sid,
             kind::STEP_FAILED,
-            json!({ "turn_id": turn_id, "step": step, "error": err, "retryable": true }),
+            json!({ "turn_id": turn_id, "step": step, "message_id": mid, "error": err, "retryable": true }),
         )])
         .await?;
         self.error(sid, err);
+        Ok(())
+    }
+
+    /// The step an interrupt cut short ends as failed, so it never stays open.
+    async fn aborted(&self, sid: &str, turn_id: &str, step: u32, mid: &str) -> Result<()> {
+        self.append(vec![ev(
+            sid,
+            kind::STEP_FAILED,
+            json!({ "turn_id": turn_id, "step": step, "message_id": mid, "error": "Step interrupted", "aborted": true, "retryable": true }),
+        )])
+        .await?;
         Ok(())
     }
 

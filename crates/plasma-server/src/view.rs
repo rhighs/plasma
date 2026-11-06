@@ -1,0 +1,332 @@
+//! Store projections rendered in the shapes `plasma-protocol` decodes.
+
+use std::collections::HashMap;
+
+use plasma_kernel::{Message, Part, Session, kind};
+use plasma_store::Event;
+use serde_json::{Value, json};
+
+pub const AGENT: &str = "build";
+
+pub fn model_ref(model: &str) -> Value {
+    let (provider, id) = model.split_once('/').unwrap_or(("", model));
+    json!({ "id": id, "providerID": provider })
+}
+
+pub fn model_slug(v: &Value) -> Option<String> {
+    let provider = v.get("providerID")?.as_str()?;
+    let id = v.get("id")?.as_str()?;
+    Some(format!("{provider}/{id}"))
+}
+
+/// A stable id for a directory, so sessions in one checkout share a project.
+pub fn project_id(dir: &str) -> String {
+    let h = dir.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("prj_{h:016x}")
+}
+
+pub fn location(dir: &str) -> Value {
+    json!({
+        "directory": dir,
+        "project": { "id": project_id(dir), "directory": dir, "canonical": dir },
+    })
+}
+
+#[derive(Default)]
+pub struct Totals {
+    cost: f64,
+    tokens: Tokens,
+    outcome: Option<&'static str>,
+    idle: Option<i64>,
+}
+
+#[derive(Default, Clone, Copy)]
+pub struct Tokens {
+    input: f64,
+    output: f64,
+    reasoning: f64,
+    read: f64,
+    write: f64,
+}
+
+impl Tokens {
+    pub fn from_usage(u: &Value) -> Self {
+        let f = |k: &str| u.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+        Self {
+            input: f("input"),
+            output: f("output"),
+            reasoning: f("reasoning"),
+            read: f("cache_read"),
+            write: f("cache_write"),
+        }
+    }
+
+    pub fn json(self) -> Value {
+        json!({
+            "input": self.input,
+            "output": self.output,
+            "reasoning": self.reasoning,
+            "cache": { "read": self.read, "write": self.write },
+        })
+    }
+
+    fn add(&mut self, o: Self) {
+        self.input += o.input;
+        self.output += o.output;
+        self.reasoning += o.reasoning;
+        self.read += o.read;
+        self.write += o.write;
+    }
+}
+
+/// Usage and the last outcome, folded from the session's events.
+pub fn totals(evs: &[Event]) -> Totals {
+    let mut t = Totals::default();
+    for e in evs {
+        match e.kind.as_str() {
+            kind::STEP_FINISHED => {
+                t.cost += e.data.get("cost").and_then(Value::as_f64).unwrap_or(0.0);
+                t.tokens.add(Tokens::from_usage(
+                    e.data.get("usage").unwrap_or(&Value::Null),
+                ));
+            }
+            kind::TURN_FINISHED => {
+                t.outcome = Some(outcome(e.data.get("reason").and_then(Value::as_str)));
+                t.idle = Some(e.created);
+            }
+            _ => {}
+        }
+    }
+    t
+}
+
+pub fn outcome(reason: Option<&str>) -> &'static str {
+    match reason {
+        Some("failed") => "failed",
+        Some("interrupted") => "interrupted",
+        _ => "succeeded",
+    }
+}
+
+pub fn session(s: &Session, t: &Totals) -> Value {
+    json!({
+        "id": s.id,
+        "parentID": s.parent_id,
+        "projectID": project_id(&s.directory),
+        "agent": s.agent.as_deref().unwrap_or(AGENT),
+        "model": s.model.as_deref().map(model_ref),
+        "cost": t.cost,
+        "tokens": t.tokens.json(),
+        "outcome": t.outcome,
+        "time": { "created": s.created, "updated": s.updated, "idle": t.idle },
+        "title": (!s.title.is_empty()).then_some(&s.title),
+        "location": { "directory": s.directory },
+    })
+}
+
+/// Messages newest first, with step results joined from the event log.
+pub fn messages(msgs: &[Message], evs: &[Event]) -> Vec<Value> {
+    let steps: HashMap<&str, &Event> = evs
+        .iter()
+        .filter(|e| e.kind == kind::STEP_FINISHED || e.kind == kind::STEP_FAILED)
+        .filter_map(|e| Some((e.data.get("message_id")?.as_str()?, e)))
+        .collect();
+    msgs.iter()
+        .rev()
+        .map(|m| match m.role.as_str() {
+            "user" => user(m),
+            _ => assistant(m, steps.get(m.id.as_str()).copied()),
+        })
+        .collect()
+}
+
+pub fn message_id(m: &Message) -> &str {
+    m.data
+        .get("request_id")
+        .and_then(Value::as_str)
+        .unwrap_or(&m.id)
+}
+
+fn user(m: &Message) -> Value {
+    let text: String = m
+        .parts
+        .iter()
+        .filter_map(|p| p.data.get("text").and_then(Value::as_str))
+        .collect();
+    json!({
+        "type": "user",
+        "id": message_id(m),
+        "time": { "created": m.created },
+        "text": text,
+    })
+}
+
+fn assistant(m: &Message, step: Option<&Event>) -> Value {
+    let model = m.data.get("model").and_then(Value::as_str).unwrap_or("");
+    let mut v = json!({
+        "type": "assistant",
+        "id": m.id,
+        "time": { "created": m.created, "completed": step.map(|e| e.created) },
+        "agent": AGENT,
+        "model": model_ref(model),
+        "content": m.parts.iter().filter_map(|p| part(p, m.created)).collect::<Vec<_>>(),
+    });
+    let Some(e) = step else {
+        return v;
+    };
+    if e.kind == kind::STEP_FAILED {
+        v["finish"] = json!("error");
+        let kind = if e.data.get("aborted") == Some(&json!(true)) {
+            "aborted"
+        } else {
+            "provider"
+        };
+        v["error"] = error(kind, e.data.get("error"));
+        return v;
+    }
+    v["finish"] = json!(finish(e.data.get("finish").and_then(Value::as_str)));
+    v["cost"] = json!(e.data.get("cost").and_then(Value::as_f64).unwrap_or(0.0));
+    v["tokens"] = Tokens::from_usage(e.data.get("usage").unwrap_or(&Value::Null)).json();
+    v
+}
+
+fn part(p: &Part, created: i64) -> Option<Value> {
+    let d = &p.data;
+    match p.kind.as_str() {
+        "text" => Some(json!({ "type": "text", "text": d.get("text")? })),
+        "reasoning" => Some(json!({ "type": "reasoning", "text": d.get("text")? })),
+        "tool" => Some(json!({
+            "type": "tool",
+            "id": d.get("call_id")?,
+            "name": d.get("name")?,
+            "executed": true,
+            "state": tool_state(d),
+            "time": { "created": created },
+        })),
+        _ => None,
+    }
+}
+
+pub fn tool_state(d: &Value) -> Value {
+    let input = d.get("input").cloned().unwrap_or_else(|| json!({}));
+    let output = d.get("output").and_then(Value::as_str).unwrap_or("");
+    match d.get("status").and_then(Value::as_str) {
+        Some("completed") => json!({
+            "status": "completed",
+            "input": input,
+            "content": [{ "type": "text", "text": output }],
+            "metadata": tool_metadata(d),
+        }),
+        Some("error") => json!({
+            "status": "error",
+            "input": input,
+            "error": { "type": "tool", "message": output },
+        }),
+        _ => json!({ "status": "running", "input": input }),
+    }
+}
+
+pub fn tool_metadata(d: &Value) -> Value {
+    json!({ "exit": d.get("exit"), "patch": d.get("patch") })
+}
+
+pub fn finish(f: Option<&str>) -> &'static str {
+    match f {
+        Some("stop") => "stop",
+        Some("length") => "length",
+        Some("tool_use") => "tool-calls",
+        _ => "unknown",
+    }
+}
+
+pub fn error(kind: &str, msg: Option<&Value>) -> Value {
+    json!({
+        "type": kind,
+        "message": msg.and_then(Value::as_str).unwrap_or("unknown error"),
+    })
+}
+
+/// Requests opened and not yet resolved, oldest first.
+pub fn open_requests(evs: &[Event]) -> Vec<&Event> {
+    let mut open: Vec<&Event> = Vec::new();
+    for e in evs {
+        match e.kind.as_str() {
+            kind::REQUEST_OPENED => open.push(e),
+            kind::REQUEST_RESOLVED => {
+                let rid = e.data.get("request_id");
+                open.retain(|o| o.data.get("request_id") != rid);
+            }
+            kind::TURN_FINISHED => open.clear(),
+            _ => {}
+        }
+    }
+    open
+}
+
+pub fn permission(sid: &str, d: &Value) -> Value {
+    json!({
+        "id": d.get("request_id"),
+        "sessionID": sid,
+        "action": d.get("tool"),
+        "resources": [d.get("subject")],
+        "metadata": { "outside": d.get("outside"), "callID": d.get("call_id") },
+    })
+}
+
+/// A question tool call as a form: one field per question.
+pub fn form(sid: &str, d: &Value) -> Value {
+    let fields: Vec<Value> = d
+        .get("questions")
+        .and_then(Value::as_array)
+        .map(|qs| {
+            qs.iter()
+                .enumerate()
+                .map(|(i, q)| {
+                    let options: Vec<Value> = q
+                        .get("options")
+                        .and_then(Value::as_array)
+                        .map(|o| {
+                            o.iter()
+                                .filter_map(Value::as_str)
+                                .map(|s| json!({ "value": s, "label": s }))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let multiple = q.get("multiple").and_then(Value::as_bool) == Some(true);
+                    json!({
+                        "type": if multiple { "multiselect" } else { "string" },
+                        "key": format!("q{i}"),
+                        "title": q.get("question"),
+                        "required": true,
+                        "options": options,
+                        "custom": !multiple,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    json!({
+        "id": d.get("request_id"),
+        "sessionID": sid,
+        "title": "Question",
+        "fields": fields,
+    })
+}
+
+/// The form answer keyed by question text, which is what the model asked.
+pub fn answer(d: &Value, answer: &Value) -> Value {
+    let qs = d.get("questions").and_then(Value::as_array);
+    let mut out = serde_json::Map::new();
+    for (i, q) in qs.into_iter().flatten().enumerate() {
+        let k = q
+            .get("question")
+            .and_then(Value::as_str)
+            .map_or_else(|| format!("q{i}"), str::to_owned);
+        if let Some(v) = answer.get(format!("q{i}")) {
+            out.insert(k, v.clone());
+        }
+    }
+    Value::Object(out)
+}
