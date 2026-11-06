@@ -1,7 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use plasma_provider::{
-    Auth, Error, Key, Price, Subscription, Usage, Wire, builtins, catalog, parse_cell,
+    Auth, Error, Key, Price, Subscription, Usage, Wire, builtins, catalog, http_client, key,
+    parse_cell,
 };
 
 type Test = Result<(), Box<dyn std::error::Error>>;
@@ -26,6 +27,8 @@ fn builtin_cells() {
     assert_eq!(
         names,
         [
+            "claude",
+            "chatgpt",
             "anthropic",
             "openai",
             "openai-compatible",
@@ -44,6 +47,16 @@ fn builtin_cells() {
     assert_eq!(wire("anthropic"), Some(Wire::Anthropic));
     assert_eq!(wire("openai"), Some(Wire::OpenaiResponses));
     assert_eq!(wire("gemini"), Some(Wire::OpenaiChat));
+    let auth = |n: &str| all.iter().find(|c| c.name == n).map(|c| c.auth.clone());
+    assert_eq!(
+        auth("claude"),
+        Some(Auth::Subscription(Subscription::Claude))
+    );
+    assert_eq!(
+        auth("chatgpt"),
+        Some(Auth::Subscription(Subscription::ChatGpt))
+    );
+    assert_eq!(wire("chatgpt"), Some(Wire::OpenaiResponses));
 }
 
 #[test]
@@ -137,8 +150,9 @@ fn unknown_kind_is_rejected() -> Test {
     Ok(())
 }
 
-#[test]
-fn key_resolution() -> Test {
+#[tokio::test]
+async fn key_resolution() -> Test {
+    let http = http_client()?;
     let dir = tmp("keys")?;
     let mut cell = builtins()
         .into_iter()
@@ -149,15 +163,17 @@ fn key_resolution() -> Test {
         header: None,
     };
     assert!(
-        matches!(cell.key(&dir), Err(Error::MissingKey { env, .. }) if env == "PLASMA_TEST_UNSET_GROQ")
+        matches!(key(&http, &cell, &dir).await, Err(Error::MissingKey { env, .. }) if env == "PLASMA_TEST_UNSET_GROQ")
     );
     std::fs::write(dir.join("groq"), "gsk-secret\n")?;
-    assert_eq!(cell.key(&dir)?, Some(Key::new("gsk-secret")));
+    assert_eq!(key(&http, &cell, &dir).await?, Some(Key::new("gsk-secret")));
     assert_eq!(format!("{:?}", Key::new("gsk-secret")), "Key(<redacted>)");
     cell.auth = Auth::Subscription(Subscription::Claude);
-    assert!(matches!(cell.key(&dir), Err(Error::Unsupported(_))));
+    assert!(
+        matches!(key(&http, &cell, &dir).await, Err(Error::Auth(m)) if m.contains("not logged in"))
+    );
     cell.auth = Auth::None;
-    assert_eq!(cell.key(&dir)?, None);
+    assert_eq!(key(&http, &cell, &dir).await?, None);
     Ok(())
 }
 

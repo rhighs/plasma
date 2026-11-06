@@ -64,11 +64,17 @@ pub struct Cell {
 
 /// A credential. `Debug` never prints it.
 #[derive(Clone, PartialEq, Eq)]
-pub struct Key(pub(crate) String);
+pub struct Key {
+    pub(crate) secret: String,
+    pub(crate) account: Option<String>,
+}
 
 impl Key {
     pub fn new(s: impl Into<String>) -> Self {
-        Self(s.into())
+        Self {
+            secret: s.into(),
+            account: None,
+        }
     }
 }
 
@@ -80,16 +86,16 @@ impl fmt::Debug for Key {
 
 impl Cell {
     /// The env var wins; otherwise `<cred_dir>/<cell name>` holds the key.
-    pub fn key(&self, cred_dir: &Path) -> Result<Option<Key>, Error> {
+    /// Subscriptions resolve through `crate::key`.
+    pub(crate) fn api_key(&self, cred_dir: &Path) -> Result<Option<Key>, Error> {
         match &self.auth {
-            Auth::None => Ok(None),
-            Auth::Subscription(s) => Err(Error::Unsupported(format!("{s:?} subscription login"))),
+            Auth::None | Auth::Subscription(_) => Ok(None),
             Auth::Key { env, .. } => std::env::var(env)
                 .ok()
                 .or_else(|| std::fs::read_to_string(cred_dir.join(&self.name)).ok())
                 .map(|s| s.trim().to_owned())
                 .filter(|s| !s.is_empty())
-                .map(|s| Some(Key(s)))
+                .map(|s| Some(Key::new(s)))
                 .ok_or_else(|| Error::MissingKey {
                     cell: self.name.clone(),
                     env: env.clone(),
@@ -105,74 +111,92 @@ impl Cell {
     }
 }
 
-struct Preset(&'static str, Wire, &'static str, Option<&'static str>);
+enum By {
+    None,
+    Env(&'static str),
+    Sub(Subscription),
+}
+
+struct Preset(&'static str, Wire, &'static str, By);
 
 const PRESETS: &[Preset] = &[
+    Preset(
+        "claude",
+        Wire::Anthropic,
+        "https://api.anthropic.com/v1",
+        By::Sub(Subscription::Claude),
+    ),
+    Preset(
+        "chatgpt",
+        Wire::OpenaiResponses,
+        "https://chatgpt.com/backend-api/codex",
+        By::Sub(Subscription::ChatGpt),
+    ),
     Preset(
         "anthropic",
         Wire::Anthropic,
         "https://api.anthropic.com/v1",
-        Some("ANTHROPIC_API_KEY"),
+        By::Env("ANTHROPIC_API_KEY"),
     ),
     Preset(
         "openai",
         Wire::OpenaiResponses,
         "https://api.openai.com/v1",
-        Some("OPENAI_API_KEY"),
+        By::Env("OPENAI_API_KEY"),
     ),
     Preset(
         "openai-compatible",
         Wire::OpenaiChat,
         "http://localhost:8000/v1",
-        None,
+        By::None,
     ),
     Preset(
         "gemini",
         Wire::OpenaiChat,
         "https://generativelanguage.googleapis.com/v1beta/openai",
-        Some("GEMINI_API_KEY"),
+        By::Env("GEMINI_API_KEY"),
     ),
     Preset(
         "openrouter",
         Wire::OpenaiChat,
         "https://openrouter.ai/api/v1",
-        Some("OPENROUTER_API_KEY"),
+        By::Env("OPENROUTER_API_KEY"),
     ),
     Preset(
         "groq",
         Wire::OpenaiChat,
         "https://api.groq.com/openai/v1",
-        Some("GROQ_API_KEY"),
+        By::Env("GROQ_API_KEY"),
     ),
     Preset(
         "deepseek",
         Wire::OpenaiChat,
         "https://api.deepseek.com/v1",
-        Some("DEEPSEEK_API_KEY"),
+        By::Env("DEEPSEEK_API_KEY"),
     ),
     Preset(
         "mistral",
         Wire::OpenaiChat,
         "https://api.mistral.ai/v1",
-        Some("MISTRAL_API_KEY"),
+        By::Env("MISTRAL_API_KEY"),
     ),
     Preset(
         "xai",
         Wire::OpenaiChat,
         "https://api.x.ai/v1",
-        Some("XAI_API_KEY"),
+        By::Env("XAI_API_KEY"),
     ),
     Preset(
         "ollama",
         Wire::OpenaiChat,
         "http://localhost:11434/v1",
-        None,
+        By::None,
     ),
     Preset(
         "lmstudio",
         Wire::OpenaiChat,
         "http://localhost:1234/v1",
-        None,
+        By::None,
     ),
 ];
 
@@ -183,10 +207,14 @@ pub fn builtins() -> Vec<Cell> {
             name: p.0.to_owned(),
             wire: p.1,
             base_url: p.2.to_owned(),
-            auth: p.3.map_or(Auth::None, |env| Auth::Key {
-                env: env.to_owned(),
-                header: None,
-            }),
+            auth: match p.3 {
+                By::None => Auth::None,
+                By::Env(env) => Auth::Key {
+                    env: env.to_owned(),
+                    header: None,
+                },
+                By::Sub(s) => Auth::Subscription(s),
+            },
             headers: Vec::new(),
             models: Vec::new(),
         })

@@ -1,0 +1,457 @@
+use std::path::PathBuf;
+use std::time::Duration;
+
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use futures_util::StreamExt;
+use plasma_provider::{
+    Error, Key, Message, ModelRequest, OAuth, Part, Role, Subscription, access, builtins, callback,
+    complete_login, http_client, key, login_url, logout, stream,
+};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::task::JoinHandle;
+use url::Url;
+
+type Test = Result<(), Box<dyn std::error::Error>>;
+
+fn tmp(name: &str) -> std::io::Result<PathBuf> {
+    let dir = std::env::temp_dir().join(format!("plasma-auth-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+/// One-shot HTTP/1.1 server: captures one request, answers with `head` and
+/// `body`, then closes. A second request to it is refused.
+async fn serve(
+    head: &str,
+    body: Vec<u8>,
+) -> std::io::Result<(String, JoinHandle<std::io::Result<String>>)> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let head = head.to_owned();
+    let task = tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await?;
+        let mut buf = Vec::new();
+        let mut tmp = [0u8; 4096];
+        loop {
+            let n = sock.read(&mut tmp).await?;
+            buf.extend_from_slice(&tmp[..n]);
+            let text = String::from_utf8_lossy(&buf).to_string();
+            if let Some(end) = text.find("\r\n\r\n") {
+                let len = text[..end]
+                    .lines()
+                    .find_map(|l| {
+                        l.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .map(|v| v.trim().to_owned())
+                    })
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .unwrap_or(0);
+                if buf.len() >= end + 4 + len {
+                    break;
+                }
+            }
+            if n == 0 {
+                break;
+            }
+        }
+        sock.write_all(head.as_bytes()).await?;
+        sock.write_all(&body).await?;
+        sock.shutdown().await?;
+        Ok(String::from_utf8_lossy(&buf).to_string())
+    });
+    Ok((url, task))
+}
+
+async fn token_server(
+    body: Value,
+) -> std::io::Result<(String, JoinHandle<std::io::Result<String>>)> {
+    let body = body.to_string().into_bytes();
+    let head = format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+        body.len()
+    );
+    serve(&head, body).await
+}
+
+fn jwt(claims: Value) -> String {
+    format!("h.{}.s", URL_SAFE_NO_PAD.encode(claims.to_string()))
+}
+
+fn oauth(sub: Subscription, token_url: &str) -> OAuth {
+    OAuth {
+        token_url: format!("{token_url}/oauth/token"),
+        ..OAuth::new(sub)
+    }
+}
+
+fn params(url: &str) -> Result<Vec<(String, String)>, url::ParseError> {
+    Ok(Url::parse(url)?.query_pairs().into_owned().collect())
+}
+
+fn param(ps: &[(String, String)], k: &str) -> Option<String> {
+    ps.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone())
+}
+
+fn body_of(req: &str) -> &str {
+    req.split_once("\r\n\r\n").map_or("", |(_, b)| b)
+}
+
+fn header<'a>(req: &'a str, name: &str) -> Option<&'a str> {
+    req.lines().find_map(|l| {
+        l.split_once(':')
+            .filter(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.trim())
+    })
+}
+
+#[test]
+fn login_urls_match_each_subscription() -> Test {
+    let claude = login_url(&OAuth::new(Subscription::Claude))?;
+    let ps = params(&claude.url)?;
+    assert!(claude.url.starts_with("https://claude.ai/oauth/authorize?"));
+    assert_eq!(
+        param(&ps, "client_id").as_deref(),
+        Some("9d1c250a-e61b-44d9-88ed-5944d1962f5e")
+    );
+    assert_eq!(param(&ps, "code").as_deref(), Some("true"));
+    assert_eq!(
+        param(&ps, "redirect_uri").as_deref(),
+        Some("https://console.anthropic.com/oauth/code/callback")
+    );
+    assert_eq!(
+        param(&ps, "scope").as_deref(),
+        Some("org:create_api_key user:profile user:inference")
+    );
+    assert_eq!(param(&ps, "code_challenge_method").as_deref(), Some("S256"));
+    assert_eq!(
+        param(&ps, "code_challenge"),
+        Some(URL_SAFE_NO_PAD.encode(Sha256::digest(claude.verifier.as_bytes())))
+    );
+    assert_eq!(param(&ps, "state"), Some(claude.verifier.clone()));
+    assert_eq!(claude.verifier.len(), 43);
+    assert!(!format!("{claude:?}").contains(&claude.verifier));
+
+    let gpt = login_url(&OAuth::new(Subscription::ChatGpt))?;
+    let ps = params(&gpt.url)?;
+    assert!(
+        gpt.url
+            .starts_with("https://auth.openai.com/oauth/authorize?")
+    );
+    assert_eq!(
+        param(&ps, "client_id").as_deref(),
+        Some("app_EMoamEEZ73f0CkXaXp7hrann")
+    );
+    assert_eq!(
+        param(&ps, "redirect_uri").as_deref(),
+        Some("http://localhost:1455/auth/callback")
+    );
+    assert_eq!(
+        param(&ps, "scope").as_deref(),
+        Some("openid profile email offline_access")
+    );
+    assert_eq!(
+        param(&ps, "id_token_add_organizations").as_deref(),
+        Some("true")
+    );
+    assert_eq!(
+        param(&ps, "codex_cli_simplified_flow").as_deref(),
+        Some("true")
+    );
+    assert_eq!(param(&ps, "originator").as_deref(), Some("opencode"));
+    assert_eq!(param(&ps, "state"), Some(gpt.state.clone()));
+    assert_ne!(gpt.state, gpt.verifier);
+    Ok(())
+}
+
+#[tokio::test]
+async fn chatgpt_login_exchanges_and_stores_a_private_credential() -> Test {
+    let dir = tmp("chatgpt")?;
+    let (url, server) = token_server(json!({
+        "access_token": "at-secret",
+        "refresh_token": "rt-secret",
+        "id_token": jwt(json!({ "https://api.openai.com/auth": { "chatgpt_account_id": "acct_1" } })),
+        "expires_in": 3600,
+    }))
+    .await?;
+    let o = oauth(Subscription::ChatGpt, &url);
+    let login = login_url(&o)?;
+    let redirect = format!(
+        "http://localhost:1455/auth/callback?code=c1&state={}",
+        login.state
+    );
+    let cred = complete_login(&http_client()?, &o, &login, &redirect, &dir).await?;
+    let req = server.await??;
+    assert!(req.starts_with("POST /oauth/token "));
+    assert_eq!(
+        header(&req, "content-type"),
+        Some("application/x-www-form-urlencoded")
+    );
+    assert!(header(&req, "user-agent").is_some_and(|ua| ua.starts_with("plasma/")));
+    let form: Vec<(String, String)> = url::form_urlencoded::parse(body_of(&req).as_bytes())
+        .into_owned()
+        .collect();
+    assert_eq!(
+        param(&form, "grant_type").as_deref(),
+        Some("authorization_code")
+    );
+    assert_eq!(param(&form, "code").as_deref(), Some("c1"));
+    assert_eq!(param(&form, "code_verifier"), Some(login.verifier.clone()));
+    assert_eq!(
+        param(&form, "client_id").as_deref(),
+        Some("app_EMoamEEZ73f0CkXaXp7hrann")
+    );
+    assert_eq!(
+        param(&form, "redirect_uri").as_deref(),
+        Some("http://localhost:1455/auth/callback")
+    );
+
+    assert_eq!(cred.account(), Some("acct_1"));
+    let shown = format!("{cred:?}");
+    assert!(
+        !shown.contains("at-secret") && !shown.contains("rt-secret"),
+        "{shown}"
+    );
+    let file = dir.join("chatgpt.json");
+    assert!(std::fs::read_to_string(&file)?.contains("rt-secret"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&file)?.permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    logout(Subscription::ChatGpt, &dir)?;
+    assert!(!file.exists());
+    logout(Subscription::ChatGpt, &dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn claude_login_takes_the_pasted_code_and_state() -> Test {
+    let dir = tmp("claude")?;
+    let (url, server) = token_server(json!({
+        "access_token": "at", "refresh_token": "rt", "expires_in": 28800,
+    }))
+    .await?;
+    let o = oauth(Subscription::Claude, &url);
+    let login = login_url(&o)?;
+    complete_login(
+        &http_client()?,
+        &o,
+        &login,
+        &format!("abc#{}", login.state),
+        &dir,
+    )
+    .await?;
+    let req = server.await??;
+    assert_eq!(header(&req, "content-type"), Some("application/json"));
+    let body: Value = serde_json::from_str(body_of(&req))?;
+    assert_eq!(
+        body,
+        json!({
+            "code": "abc",
+            "state": login.state,
+            "grant_type": "authorization_code",
+            "client_id": "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
+            "redirect_uri": "https://console.anthropic.com/oauth/code/callback",
+            "code_verifier": login.verifier,
+        })
+    );
+    assert!(dir.join("claude.json").exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_wrong_state_or_provider_error_never_reaches_the_token_endpoint() -> Test {
+    let dir = tmp("state")?;
+    let o = oauth(Subscription::Claude, "http://127.0.0.1:9");
+    let login = login_url(&o)?;
+    let http = http_client()?;
+    let bad = complete_login(&http, &o, &login, "abc#wrong", &dir).await;
+    assert!(matches!(bad, Err(Error::Auth(m)) if m.contains("state")));
+    let denied = complete_login(
+        &http,
+        &o,
+        &login,
+        "http://localhost/cb?error=access_denied",
+        &dir,
+    )
+    .await;
+    assert!(matches!(denied, Err(Error::Auth(m)) if m == "access_denied"));
+    assert!(!dir.join("claude.json").exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_expired_token_refreshes_exactly_once() -> Test {
+    let dir = tmp("refresh")?;
+    let http = http_client()?;
+    let (url, server) =
+        token_server(json!({ "access_token": "old", "refresh_token": "rt-1", "expires_in": 0 }))
+            .await?;
+    let o = oauth(Subscription::Claude, &url);
+    let login = login_url(&o)?;
+    complete_login(&http, &o, &login, "abc", &dir).await?;
+    server.await??;
+
+    let (url, server) = token_server(json!({ "access_token": "new", "expires_in": 3600 })).await?;
+    let o = oauth(Subscription::Claude, &url);
+    assert_eq!(access(&http, &o, &dir).await?, Key::new("new"));
+    let req = server.await??;
+    let body: Value = serde_json::from_str(body_of(&req))?;
+    assert_eq!(
+        body,
+        json!({ "grant_type": "refresh_token", "refresh_token": "rt-1", "client_id": "9d1c250a-e61b-44d9-88ed-5944d1962f5e" })
+    );
+    assert_eq!(access(&http, &o, &dir).await?, Key::new("new"));
+    assert!(std::fs::read_to_string(dir.join("claude.json"))?.contains("rt-1"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_loopback_callback_returns_the_redirect() -> Test {
+    let port = TcpListener::bind("127.0.0.1:0").await?.local_addr()?.port();
+    let o = OAuth {
+        redirect: format!("http://localhost:{port}/auth/callback"),
+        ..OAuth::new(Subscription::ChatGpt)
+    };
+    let login = login_url(&o)?;
+    let state = login.state.clone();
+    let waiting = tokio::spawn(async move { callback(&o, &login).await });
+    let get = |path: String| async move {
+        let mut sock = loop {
+            match TcpStream::connect(("127.0.0.1", port)).await {
+                Ok(s) => break s,
+                Err(_) => tokio::time::sleep(Duration::from_millis(20)).await,
+            }
+        };
+        sock.write_all(format!("GET {path} HTTP/1.1\r\nhost: localhost\r\n\r\n").as_bytes())
+            .await?;
+        let mut res = String::new();
+        sock.read_to_string(&mut res).await?;
+        Ok::<String, std::io::Error>(res)
+    };
+    assert!(
+        get("/favicon.ico".into())
+            .await?
+            .starts_with("HTTP/1.1 404")
+    );
+    assert!(
+        get(format!("/auth/callback?code=c9&state={state}"))
+            .await?
+            .starts_with("HTTP/1.1 200")
+    );
+    let redirect = waiting.await??;
+    let ps = params(&redirect)?;
+    assert_eq!(param(&ps, "code").as_deref(), Some("c9"));
+    Ok(())
+}
+
+fn request() -> ModelRequest {
+    ModelRequest {
+        model: "m".into(),
+        system: Some("be brief".into()),
+        messages: vec![Message {
+            role: Role::User,
+            parts: vec![Part::Text("hi".into())],
+        }],
+        tools: Vec::new(),
+        max_tokens: Some(1000),
+        effort: None,
+    }
+}
+
+async fn send(
+    cell_name: &str,
+    key: &Key,
+    fixture: &str,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let sse = std::fs::read(format!(
+        "{}/tests/fixtures/{fixture}",
+        env!("CARGO_MANIFEST_DIR")
+    ))?;
+    let (url, server) = serve(
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
+        sse,
+    )
+    .await?;
+    let mut cell = builtins()
+        .into_iter()
+        .find(|c| c.name == cell_name)
+        .ok_or("cell")?;
+    cell.base_url = url;
+    let out: Vec<_> = stream(
+        &http_client()?,
+        &cell,
+        Some(key),
+        &request(),
+        Duration::from_secs(5),
+    )
+    .await?
+    .collect()
+    .await;
+    assert!(out.iter().all(Result::is_ok), "{out:?}");
+    Ok(server.await??)
+}
+
+#[tokio::test]
+async fn claude_requests_carry_the_subscription_shape() -> Test {
+    let req = send("claude", &Key::new("at-claude"), "anthropic.sse").await?;
+    assert_eq!(header(&req, "authorization"), Some("Bearer at-claude"));
+    assert_eq!(
+        header(&req, "anthropic-beta"),
+        Some(
+            "oauth-2025-04-20,claude-code-20250219,interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14"
+        )
+    );
+    assert_eq!(header(&req, "x-api-key"), None);
+    let body: Value = serde_json::from_str(body_of(&req))?;
+    assert_eq!(
+        body["system"],
+        json!([
+            { "type": "text", "text": "You are Claude Code, Anthropic's official CLI for Claude." },
+            { "type": "text", "text": "be brief" },
+        ])
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn chatgpt_requests_carry_the_codex_headers_and_no_output_limit() -> Test {
+    let dir = tmp("chatgpt-req")?;
+    let http = http_client()?;
+    let (url, server) = token_server(json!({
+        "access_token": jwt(json!({ "chatgpt_account_id": "acct_2" })),
+        "refresh_token": "rt",
+        "expires_in": 3600,
+    }))
+    .await?;
+    let o = oauth(Subscription::ChatGpt, &url);
+    let login = login_url(&o)?;
+    complete_login(&http, &o, &login, "c1", &dir).await?;
+    server.await??;
+    let cell = builtins()
+        .into_iter()
+        .find(|c| c.name == "chatgpt")
+        .ok_or("cell")?;
+    let k = key(&http, &cell, &dir).await?.ok_or("no key")?;
+
+    let req = send("chatgpt", &k, "openai_responses.sse").await?;
+    assert!(req.starts_with("POST /responses "));
+    assert!(header(&req, "authorization").is_some_and(|v| v.starts_with("Bearer h.")));
+    assert_eq!(header(&req, "originator"), Some("opencode"));
+    assert_eq!(
+        header(&req, "x-codex-beta-features"),
+        Some("remote_compaction_v2")
+    );
+    assert_eq!(header(&req, "chatgpt-account-id"), Some("acct_2"));
+    let body: Value = serde_json::from_str(body_of(&req))?;
+    assert!(body.get("max_output_tokens").is_none(), "{body}");
+    Ok(())
+}

@@ -1432,14 +1432,18 @@ dependencies = [
 name = "plasma-provider"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "bytes",
  "futures-util",
+ "getrandom 0.3.4",
  "reqwest",
  "rustls",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
  "toml",
+ "url",
 ]
 
 [[package]]

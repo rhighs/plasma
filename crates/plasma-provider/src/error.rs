@@ -6,7 +6,7 @@ use std::time::Duration;
 pub enum Error {
     Cell { path: PathBuf, msg: String },
     MissingKey { cell: String, env: String },
-    Unsupported(String),
+    Auth(String),
     Transport(String),
     Http { status: u16, body: String },
     Timeout(Duration),
@@ -25,7 +25,7 @@ impl fmt::Display for Error {
                     "no credential for {cell}: set {env} or connect the provider"
                 )
             }
-            Self::Unsupported(what) => write!(f, "not supported yet: {what}"),
+            Self::Auth(msg) => write!(f, "login failed: {msg}"),
             Self::Transport(msg) => write!(f, "transport error: {msg}"),
             Self::Http { status, body } => write!(f, "provider returned HTTP {status}: {body}"),
             Self::Timeout(d) => write!(f, "provider sent nothing for {}s", d.as_secs()),
