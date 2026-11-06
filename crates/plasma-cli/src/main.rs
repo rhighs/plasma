@@ -262,11 +262,32 @@ async fn run(args: &[String]) -> Result<u8, String> {
         "clientVersion": VERSION,
         "args": launch,
     });
+    tmux(&["rename-window", "plasma"]);
     let code = launch_tui(&tui, &handshake.to_string()).await;
+    tmux(&["set-window-option", "automatic-rename", "on"]);
     if let Some(r) = running {
         r.stop().await;
     }
     code
+}
+
+/// Targets `$TMUX_PANE` so the window running plasma is named, not whichever
+/// window has focus.
+fn tmux(args: &[&str]) {
+    let Some(pane) = std::env::var_os("TMUX_PANE").filter(|_| std::env::var_os("TMUX").is_some())
+    else {
+        return;
+    };
+    let (cmd, rest) = args.split_at(1);
+    let _ = std::process::Command::new("tmux")
+        .args(cmd)
+        .arg("-t")
+        .arg(pane)
+        .args(rest)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
 }
 
 async fn launch_tui(bin: &Path, handshake: &str) -> Result<u8, String> {
