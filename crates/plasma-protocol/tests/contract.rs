@@ -18,12 +18,7 @@ use std::path::PathBuf;
 type Test = Result<(), Box<dyn Error>>;
 
 fn document() -> Result<Value, Box<dyn Error>> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-        .join("packages")
-        .join("protocol")
-        .join("openapi.json");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("openapi.json");
     Ok(serde_json::from_str(&fs::read_to_string(path)?)?)
 }
 

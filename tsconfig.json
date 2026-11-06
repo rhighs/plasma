@@ -1,8 +1,0 @@
-{
-  "$schema": "https://json.schemastore.org/tsconfig",
-  "extends": "@tsconfig/bun/tsconfig.json",
-  "compilerOptions": {
-    // R5: enable after the package-by-package migration documented in the dated plan.
-    "exactOptionalPropertyTypes": false
-  }
-}

@@ -284,34 +284,17 @@ fn attach_terminal_moves_the_stdout_terminal_onto_a_piped_stdin()
     Ok(())
 }
 
-/// The CLI refuses a client whose `--version` differs from the version it was
-/// built to launch, so the two constants must move together.
+/// `plasma` and `plasma-tui` share the workspace version; the handshake
+/// version `plasma` sends must match the one this client accepts.
 #[test]
-fn the_cli_expects_this_client_version() -> Result<(), Box<dyn std::error::Error>> {
+fn the_cli_sends_this_handshake_version() -> Result<(), Box<dyn std::error::Error>> {
     let source = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../packages/cli/src/tui-process.ts"),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plasma-cli/src/main.rs"),
     )?;
-    let expected = source
-        .lines()
-        .find_map(|line| {
-            line.trim()
-                .strip_prefix("export const TUI_CLIENT_VERSION = \"")
-        })
-        .and_then(|rest| rest.split('"').next())
-        .ok_or("tui-process.ts no longer declares TUI_CLIENT_VERSION")?;
-    assert_eq!(
-        expected, CLIENT_VERSION,
-        "packages/cli/src/tui-process.ts expects plasma-tui {expected}, but the crate is {CLIENT_VERSION}"
+    assert!(
+        source.contains(&format!("\"version\": {HANDSHAKE_VERSION},")),
+        "crates/plasma-cli/src/main.rs no longer sends handshake {HANDSHAKE_VERSION}"
     );
-    let handshake = source
-        .lines()
-        .find_map(|line| {
-            line.trim()
-                .strip_prefix("export const TUI_HANDSHAKE_VERSION = ")
-        })
-        .ok_or("tui-process.ts no longer declares TUI_HANDSHAKE_VERSION")?;
-    assert_eq!(handshake.trim().parse::<u32>()?, HANDSHAKE_VERSION);
     Ok(())
 }
 
