@@ -1,0 +1,538 @@
+//! Subagent tasks: a child session run on behalf of a parent. Each change is
+//! a full `task.updated` snapshot on the parent's log, so replay and a
+//! reconnecting client never need earlier events to render a task.
+
+use std::path::Path;
+
+use plasma_provider::Usage;
+use plasma_store::Event;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tokio::sync::broadcast;
+use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
+
+use crate::{Error, Kernel, NewSession, Result, Signal, agent, ev, id, kind, now};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Task {
+    pub id: String,
+    pub parent_id: String,
+    pub session_id: String,
+    pub agent: String,
+    pub title: String,
+    pub prompt: String,
+    pub model: Option<String>,
+    pub background: bool,
+    /// `running`, `waiting`, `completed`, `failed` or `cancelled`.
+    pub status: String,
+    pub attempt: u32,
+    pub result: Option<String>,
+    pub error: Option<String>,
+    pub created: i64,
+    pub updated: i64,
+    pub started: Option<i64>,
+    pub completed: Option<i64>,
+}
+
+impl Task {
+    pub fn done(&self) -> bool {
+        matches!(self.status.as_str(), "completed" | "failed" | "cancelled")
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct AgentSpec {
+    pub subagent_type: String,
+    pub description: String,
+    pub prompt: String,
+    pub model: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct AgentResult {
+    pub task_id: String,
+    pub session_id: String,
+    /// `completed`, `failed` or `cancelled`.
+    pub status: String,
+    pub text: String,
+    pub error: Option<String>,
+    pub usage: Usage,
+    pub cost: f64,
+}
+
+pub(crate) struct Live {
+    task: Task,
+    cancel: CancellationToken,
+    bg: Option<JoinHandle<()>>,
+}
+
+/// The newest snapshot of each task in `evs`, oldest task first.
+pub fn fold(evs: &[Event]) -> Vec<Task> {
+    let mut out: Vec<Task> = Vec::new();
+    for t in evs
+        .iter()
+        .filter(|e| e.kind == kind::TASK_UPDATED)
+        .filter_map(|e| Task::deserialize(e.data.get("task")?).ok())
+    {
+        match out.iter_mut().find(|x| x.id == t.id) {
+            Some(x) => *x = t,
+            None => out.push(t),
+        }
+    }
+    out
+}
+
+pub(crate) fn snapshot(t: &Task) -> plasma_store::NewEvent {
+    ev(&t.parent_id, kind::TASK_UPDATED, json!({ "task": t }))
+}
+
+impl Kernel {
+    /// Runs one subagent to completion: the same path as a foreground
+    /// `agent` tool call. Cancelling `cancel` stops the child.
+    pub async fn run_agent(
+        &self,
+        parent: &str,
+        spec: AgentSpec,
+        cancel: &CancellationToken,
+    ) -> Result<AgentResult> {
+        let (t, token) = self.start_task(parent, spec, false, Some(cancel)).await?;
+        self.finish_task(t, token).await
+    }
+
+    pub fn tasks(&self, parent: &str) -> Result<Vec<Task>> {
+        Ok(fold(&self.read().aggregate(parent)?))
+    }
+
+    pub fn task(&self, task_id: &str) -> Result<Option<Task>> {
+        if let Some(l) = self.live_tasks().get(task_id) {
+            return Ok(Some(l.task.clone()));
+        }
+        let r = self.read();
+        let mut parents: Vec<String> = r
+            .sessions()?
+            .val
+            .into_iter()
+            .filter_map(|s| s.parent_id)
+            .collect();
+        parents.dedup();
+        for p in parents {
+            if let Some(t) = fold(&r.aggregate(&p)?)
+                .into_iter()
+                .find(|t| t.id == task_id)
+            {
+                return Ok(Some(t));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Returns false when the task is not running.
+    pub fn cancel_task(&self, task_id: &str) -> bool {
+        self.live_tasks()
+            .get(task_id)
+            .map(|l| l.cancel.cancel())
+            .is_some()
+    }
+
+    /// Runs a finished task again in its child session, in the background.
+    pub async fn restart_task(&self, task_id: &str) -> Result<Task> {
+        let mut t = self
+            .task(task_id)?
+            .ok_or_else(|| Error::Agent(format!("unknown task {task_id}")))?;
+        if !t.done() {
+            return Err(Error::Busy(t.session_id));
+        }
+        let now = now();
+        t.attempt += 1;
+        t.status = "running".into();
+        t.background = true;
+        t.result = None;
+        t.error = None;
+        t.started = Some(now);
+        t.completed = None;
+        t.updated = now;
+        let token = CancellationToken::new();
+        self.track(&t, &token);
+        self.save(&t).await?;
+        self.background(t.clone(), token);
+        Ok(t)
+    }
+
+    /// The `agent` tool. A failed or cancelled child is the call's error.
+    pub(crate) async fn agent_tool(
+        &self,
+        parent: &str,
+        input: &Value,
+        cancel: &CancellationToken,
+    ) -> std::result::Result<plasma_tools::Output, plasma_tools::Error> {
+        let str_of = |k: &str| input.get(k).and_then(Value::as_str).map(str::to_owned);
+        let spec = AgentSpec {
+            subagent_type: str_of("subagent_type")
+                .ok_or_else(|| plasma_tools::Error::Args("subagent_type is required".into()))?,
+            description: str_of("description").unwrap_or_default(),
+            prompt: str_of("prompt")
+                .ok_or_else(|| plasma_tools::Error::Args("prompt is required".into()))?,
+            model: str_of("model"),
+        };
+        let fail = |e: Error| plasma_tools::Error::Failed(e.to_string());
+        let output = |text| plasma_tools::Output {
+            text,
+            change: None,
+            exit: None,
+        };
+        if input.get("run_in_background").and_then(Value::as_bool) == Some(true) {
+            let (t, token) = self
+                .start_task(parent, spec, true, None)
+                .await
+                .map_err(fail)?;
+            let text = format!(
+                "Started background agent {} (session {}). You will be notified when it finishes.",
+                t.id, t.session_id
+            );
+            self.background(t, token);
+            return Ok(output(text));
+        }
+        let (t, token) = self
+            .start_task(parent, spec, false, Some(cancel))
+            .await
+            .map_err(fail)?;
+        let r = self.finish_task(t, token).await.map_err(fail)?;
+        match r.status.as_str() {
+            "completed" => Ok(output(r.text)),
+            "cancelled" => Err(plasma_tools::Error::Cancelled),
+            _ => Err(plasma_tools::Error::Failed(r.error.unwrap_or(r.text))),
+        }
+    }
+
+    /// Marks the task running in `child` as waiting on the operator, or back
+    /// to running.
+    pub(crate) async fn task_waiting(&self, child: &str, waiting: bool) {
+        let t = self
+            .live_tasks()
+            .values_mut()
+            .find(|l| l.task.session_id == child)
+            .map(|l| {
+                l.task.status = if waiting { "waiting" } else { "running" }.into();
+                l.task.updated = now();
+                l.task.clone()
+            });
+        if let Some(t) = t {
+            let _ = self.append(vec![snapshot(&t)]).await;
+        }
+    }
+
+    /// Cancels every running task of `parent`, foreground or background.
+    pub(crate) fn cancel_children(&self, parent: &str) {
+        for l in self
+            .live_tasks()
+            .values()
+            .filter(|l| l.task.parent_id == parent)
+        {
+            l.cancel.cancel();
+        }
+    }
+
+    /// Stops background waiters without recording an outcome, so the next
+    /// start marks their tasks interrupted.
+    pub(crate) fn abort_tasks(&self) {
+        for l in self.live_tasks().values_mut() {
+            if let Some(h) = l.bg.take() {
+                h.abort();
+            }
+        }
+    }
+
+    async fn start_task(
+        &self,
+        parent: &str,
+        spec: AgentSpec,
+        background: bool,
+        scope: Option<&CancellationToken>,
+    ) -> Result<(Task, CancellationToken)> {
+        let p = self.session(parent)?;
+        let defs = agent::defs(Path::new(&p.directory));
+        let def = agent::find(&defs, &spec.subagent_type).ok_or_else(|| {
+            let names: Vec<&str> = defs.iter().map(|d| d.name.as_str()).collect();
+            Error::Agent(format!(
+                "unknown agent type `{}`; available: {}",
+                spec.subagent_type,
+                names.join(", ")
+            ))
+        })?;
+        let model = [spec.model.as_deref(), def.model.as_deref()]
+            .into_iter()
+            .flatten()
+            .find(|m| m.contains('/'))
+            .map(str::to_owned)
+            .or(p.model);
+        let child = self
+            .create(NewSession {
+                title: spec.description.clone(),
+                directory: p.directory,
+                model: model.clone(),
+                agent: Some(def.name.clone()),
+                parent_id: Some(parent.to_owned()),
+            })
+            .await?;
+        let now = now();
+        let t = Task {
+            id: id("task"),
+            parent_id: parent.to_owned(),
+            session_id: child,
+            agent: def.name.clone(),
+            title: spec.description,
+            prompt: spec.prompt,
+            model,
+            background,
+            status: "running".into(),
+            attempt: 1,
+            result: None,
+            error: None,
+            created: now,
+            updated: now,
+            started: Some(now),
+            completed: None,
+        };
+        let token = scope.map_or_else(CancellationToken::new, CancellationToken::child_token);
+        self.track(&t, &token);
+        self.save(&t).await?;
+        Ok((t, token))
+    }
+
+    async fn finish_task(&self, t: Task, token: CancellationToken) -> Result<AgentResult> {
+        let mut rx = self.subscribe();
+        let rid = format!("task:{}:{}", t.id, t.attempt);
+        let res = match self.prompt(&t.session_id, &rid, &t.prompt).await {
+            Ok(_) => self.wait_turn(&t.session_id, &mut rx, &token).await,
+            Err(e) => Err(e),
+        };
+        let mut t = self.live_tasks().get(&t.id).map_or(t, |l| l.task.clone());
+        let text = self.final_text(&t.session_id)?;
+        let (status, error) = match res {
+            Ok(r) if r == "interrupted" => ("cancelled", None),
+            Ok(r) if r == "failed" || r == "denied" => {
+                ("failed", Some(self.last_error(&t.session_id)?))
+            }
+            Ok(_) => ("completed", None),
+            Err(e) => ("failed", Some(e.to_string())),
+        };
+        let now = now();
+        t.status = status.into();
+        t.error.clone_from(&error);
+        t.result = (status == "completed").then(|| text.clone());
+        t.completed = Some(now);
+        t.updated = now;
+        self.save(&t).await?;
+        let (usage, cost) = self.usage(&t.session_id)?;
+        Ok(AgentResult {
+            task_id: t.id,
+            session_id: t.session_id,
+            status: status.into(),
+            text,
+            error,
+            usage,
+            cost,
+        })
+    }
+
+    /// Waits for the child's turn to end and returns its reason. A cancel
+    /// stops the child and still waits for a running turn to record its end.
+    async fn wait_turn(
+        &self,
+        child: &str,
+        rx: &mut broadcast::Receiver<Signal>,
+        token: &CancellationToken,
+    ) -> Result<String> {
+        let mut stopping = false;
+        loop {
+            let sig = tokio::select! {
+                () = token.cancelled(), if !stopping => {
+                    stopping = true;
+                    if !self.stop(child) {
+                        return Ok("interrupted".into());
+                    }
+                    continue;
+                }
+                r = rx.recv() => r,
+            };
+            match sig {
+                Ok(Signal::Durable(e))
+                    if e.aggregate_id == child && e.kind == kind::TURN_FINISHED =>
+                {
+                    return Ok(reason(&e));
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    if self.runs().get(child).is_none_or(|r| r.task.is_none()) {
+                        let evs = self.read().aggregate(child)?;
+                        if let Some(e) = evs.iter().rev().find(|e| e.kind == kind::TURN_FINISHED) {
+                            return Ok(reason(e));
+                        }
+                    }
+                }
+                Err(broadcast::error::RecvError::Closed) => return Err(Error::Stopped),
+                _ => {}
+            }
+        }
+    }
+
+    /// Drops the child's queue and cancels its turn. True when a turn is
+    /// running and will still record its end.
+    fn stop(&self, child: &str) -> bool {
+        let mut runs = self.runs();
+        let Some(r) = runs.get_mut(child) else {
+            return false;
+        };
+        let pending = !r.queue.is_empty();
+        r.queue.clear();
+        if let Some(c) = r.cancel.take() {
+            c.cancel();
+            return true;
+        }
+        !pending && r.task.is_some()
+    }
+
+    fn background(&self, t: Task, token: CancellationToken) {
+        let k = self.clone();
+        let id = t.id.clone();
+        let h = tokio::spawn(async move {
+            let res = k.finish_task(t.clone(), token).await;
+            let (status, body) = match res {
+                Ok(r) => {
+                    let body = r.error.unwrap_or(r.text);
+                    (r.status, body)
+                }
+                Err(e) => ("failed".into(), e.to_string()),
+            };
+            let text = format!(
+                "<task-notification>\n<task-id>{}</task-id>\n<status>{status}</status>\n<summary>Agent \"{}\" {status}</summary>\n<result>{body}</result>\n</task-notification>",
+                t.id, t.title
+            );
+            let rid = format!("notify:{}:{}", t.id, t.attempt);
+            if let Err(e) = k.prompt(&t.parent_id, &rid, &text).await {
+                k.error(&t.parent_id, &e.to_string());
+            }
+        });
+        match self.live_tasks().get_mut(&id) {
+            Some(l) => l.bg = Some(h),
+            None => drop(h),
+        }
+    }
+
+    fn track(&self, t: &Task, token: &CancellationToken) {
+        self.live_tasks().insert(
+            t.id.clone(),
+            Live {
+                task: t.clone(),
+                cancel: token.clone(),
+                bg: None,
+            },
+        );
+    }
+
+    /// Appends the snapshot; a finished task leaves the running set.
+    async fn save(&self, t: &Task) -> Result<()> {
+        {
+            let mut live = self.live_tasks();
+            if t.done() {
+                live.remove(&t.id);
+            } else if let Some(l) = live.get_mut(&t.id) {
+                l.task = t.clone();
+            }
+        }
+        self.append(vec![snapshot(t)]).await?;
+        Ok(())
+    }
+
+    fn final_text(&self, sid: &str) -> Result<String> {
+        Ok(self
+            .read()
+            .messages(sid)?
+            .val
+            .iter()
+            .rev()
+            .filter(|m| m.role == "assistant")
+            .find_map(|m| {
+                m.parts
+                    .iter()
+                    .find(|p| p.kind == "text")
+                    .and_then(|p| p.data.get("text")?.as_str().map(str::to_owned))
+            })
+            .unwrap_or_default())
+    }
+
+    fn last_error(&self, sid: &str) -> Result<String> {
+        Ok(self
+            .read()
+            .aggregate(sid)?
+            .iter()
+            .rev()
+            .find_map(|e| {
+                (e.kind == kind::STEP_FAILED)
+                    .then(|| e.data.get("error")?.as_str().map(str::to_owned))
+                    .flatten()
+            })
+            .unwrap_or_else(|| "the agent failed".into()))
+    }
+
+    fn usage(&self, sid: &str) -> Result<(Usage, f64)> {
+        let mut u = Usage::default();
+        let mut cost = 0.0;
+        for e in self
+            .read()
+            .aggregate(sid)?
+            .iter()
+            .filter(|e| e.kind == kind::STEP_FINISHED)
+        {
+            let n = |k: &str| {
+                e.data
+                    .pointer(&format!("/usage/{k}"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+            };
+            u.input += n("input");
+            u.output += n("output");
+            u.cache_read += n("cache_read");
+            u.cache_write += n("cache_write");
+            u.reasoning += n("reasoning");
+            cost += e.data.get("cost").and_then(Value::as_f64).unwrap_or(0.0);
+        }
+        Ok((u, cost))
+    }
+}
+
+fn reason(e: &Event) -> String {
+    e.data
+        .get("reason")
+        .and_then(Value::as_str)
+        .unwrap_or("stop")
+        .to_owned()
+}
+
+/// Tasks a previous process left running end as cancelled; nothing resumes.
+pub(crate) fn recover(store: &mut plasma_store::Store) -> Result<()> {
+    let read = store.reader()?;
+    let mut parents: Vec<String> = read
+        .sessions()?
+        .val
+        .into_iter()
+        .filter_map(|s| s.parent_id)
+        .collect();
+    parents.sort();
+    parents.dedup();
+    let now = now();
+    let mut evs = Vec::new();
+    for p in parents {
+        for mut t in fold(&read.aggregate(&p)?).into_iter().filter(|t| !t.done()) {
+            t.status = "cancelled".into();
+            t.error = Some("The server restarted while the task ran".into());
+            t.completed = Some(now);
+            t.updated = now;
+            evs.push(snapshot(&t));
+        }
+    }
+    if !evs.is_empty() {
+        store.append(evs)?;
+    }
+    Ok(())
+}

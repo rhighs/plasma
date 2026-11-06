@@ -130,6 +130,11 @@ impl Translator {
                     ),
                 ]
             }
+            kind::TASK_UPDATED => d
+                .get("task")
+                .and_then(|t| serde_json::from_value::<plasma_kernel::Task>(t.clone()).ok())
+                .map(|t| vec![("task.updated", json!({ "task": view::task(&t, None) }))])
+                .unwrap_or_default(),
             _ => Vec::new(),
         };
         out.into_iter()

@@ -118,7 +118,7 @@ restart behavior, because an external CLI may have received work just before a s
 
 `crates/plasma-cli` builds `plasma`, which runs the kernel and `crates/plasma-server` in one process and spawns `plasma-tui` (next to the binary, or `PLASMA_TUI_BIN`) with the stdin handshake. No Bun is involved.
 
-- The server answers the operations in `plasma_protocol::OPERATIONS` with the status codes the client expects; routing reads that table, so a path cannot drift from the client. Deferred operations, and kept ones the kernel cannot serve yet (task and workflow control, shell, move, inbox cancel, diff), answer 404 with a reason. Lists for tasks and workflows are empty until the orchestration unit lands.
+- The server answers the operations in `plasma_protocol::OPERATIONS` with the status codes the client expects; routing reads that table, so a path cannot drift from the client. Deferred operations, and kept ones the kernel cannot serve yet (workflow control, shell, move, inbox cancel, diff), answer 404 with a reason. Workflow lists are empty until the workflow crate lands.
 - One SSE stream per connection. `server.connected` comes first. `GET /api/event?after=<stream_seq>` (or `Last-Event-ID`) replays durable events after the cursor, each frame carrying `id: <stream_seq>`, then continues live without a gap or duplicate; a cursor the store no longer holds, or a lagging subscriber, gets `stream.reset` and the client refetches. Live deltas are never replayed.
 - Kernel events are translated to the protocol's `session.*`, `permission.*` and `form.*` events; a question tool call is a form with one field per question.
 - `plasma` reads `~/.config/plasma/config.toml` (the TypeScript `plasma.jsonc` is not read), cells from `~/.config/plasma/cells`, and stores `kernel.db`, `credentials/` and `server.json` under `~/.local/share/plasma`:
@@ -135,3 +135,12 @@ restart behavior, because an external CLI may have received work just before a s
 
 - A second `plasma` on the same data directory finds the store locked and attaches its TUI to the first process's server through `server.json` (0600, removed on exit).
 - `plasma serve [--port n]`, `plasma login chatgpt`, `plasma logout chatgpt` and `plasma doctor` cover the headless server, the subscription login and diagnostics. `script/smoke/plasma-rust-smoke.py` is the PTY smoke for this path.
+
+## Subagents and tasks (Rust)
+
+A top-level session's model gets an `agent` tool (`subagent_type`, `description`, `prompt`, optional `run_in_background`, `model`). Each call starts a child session (`parent_id` set, `agent` = the type) and a task.
+
+- Agent types are the built-ins `general-purpose` and `explore` (read, glob, grep), then markdown files with frontmatter (`name`, `description`, `tools`, `model`) from `~/.config/plasma/agents`, `.claude/agents` and `.plasma/agents`; a later file replaces an earlier type with the same name. Claude Code tool names map onto Plasma's (`Bash` is `shell`). A `model` that is not `<cell>/<model>` inherits the parent's. The body is appended to the child's system prompt. Children get no `agent` tool, and a call to a tool outside the child's list fails as unknown.
+- Foreground calls wait and return the child's final answer as the tool result; interrupting the parent cancels the child. Background calls return the task id at once; on completion a `<task-notification>` prompt is queued on the parent. Deleting the parent cancels every running child.
+- Every task change is a full `task.updated` snapshot on the parent's log (`plasma_kernel::fold_tasks`), served as `TaskInfo` by the task operations and the `task.updated` SSE event. A child's permission or question request opens in the child; its task shows `waiting` until it is answered. Tasks a previous process left running end `cancelled`; `task.restart` runs one again in its child session, in the background.
+- `Kernel::run_agent` is the same path as a foreground call, for the workflow runtime.

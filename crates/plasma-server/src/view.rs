@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use plasma_kernel::{Message, Part, Session, kind};
+use plasma_kernel::{Message, Part, Session, Task, kind};
 use plasma_store::Event;
 use serde_json::{Value, json};
 
@@ -329,4 +329,30 @@ pub fn answer(d: &Value, answer: &Value) -> Value {
         }
     }
     Value::Object(out)
+}
+
+/// A task as `TaskInfo`; `usage` is the child session's spend when known.
+pub fn task(t: &Task, usage: Option<&Totals>) -> Value {
+    json!({
+        "id": t.id,
+        "title": t.title,
+        "description": t.prompt,
+        "parentID": t.parent_id,
+        "sessionID": t.session_id,
+        "status": t.status,
+        "dependencies": [],
+        "agent": t.agent,
+        "model": t.model,
+        "background": t.background,
+        "attempt": t.attempt,
+        "result": t.result,
+        "error": t.error,
+        "usage": usage.map(|u| json!({ "cost": u.cost, "tokens": u.tokens.json() })),
+        "time": {
+            "created": t.created,
+            "updated": t.updated,
+            "started": t.started,
+            "completed": t.completed,
+        },
+    })
 }
