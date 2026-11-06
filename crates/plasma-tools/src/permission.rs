@@ -35,6 +35,11 @@ impl Rule {
             action,
         })
     }
+
+    /// Matches `subject` literally, glob characters included.
+    pub fn exact(tool: &str, subject: &str, action: Action) -> Result<Self, Error> {
+        Self::new(tool, &globset::escape(subject), action)
+    }
 }
 
 #[derive(Debug, Clone, Default)]

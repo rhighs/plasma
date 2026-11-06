@@ -75,6 +75,15 @@ pub fn build(env: &Env) -> String {
     s
 }
 
+/// The first request's fixed prefix: the system prompt and every tool spec.
+pub fn prefix(system: &str) -> String {
+    let tools: Vec<serde_json::Value> = plasma_tools::all()
+        .into_iter()
+        .map(|t| serde_json::json!({ "name": t.name, "description": t.description, "input_schema": t.schema }))
+        .collect();
+    format!("{system}{}", serde_json::Value::Array(tools))
+}
+
 pub fn estimate(s: &str) -> usize {
     s.len().div_ceil(4)
 }

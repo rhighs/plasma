@@ -16,9 +16,16 @@ struct SessionCreated {
 #[derive(Deserialize)]
 struct SessionUpdated {
     title: Option<String>,
+    directory: Option<String>,
     model: Option<String>,
     agent: Option<String>,
     status: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Granted {
+    tool: String,
+    pattern: String,
 }
 
 #[derive(Deserialize)]
@@ -54,9 +61,18 @@ pub(crate) fn apply(tx: &Transaction<'_>, ev: &Event) -> Result<()> {
             let d = SessionUpdated::deserialize(&ev.data)?;
             tx.prepare_cached(
                 "UPDATE sessions SET title = coalesce(?2, title), model = coalesce(?3, model),
-                 agent = coalesce(?4, agent), status = coalesce(?5, status), updated = ?6 WHERE id = ?1",
+                 agent = coalesce(?4, agent), status = coalesce(?5, status),
+                 directory = coalesce(?7, directory), updated = ?6 WHERE id = ?1",
             )?
-            .execute(params![sid, d.title, d.model, d.agent, d.status, ev.created])?;
+            .execute(params![
+                sid,
+                d.title,
+                d.model,
+                d.agent,
+                d.status,
+                ev.created,
+                d.directory
+            ])?;
         }
         kind::SESSION_DELETED => {
             tx.prepare_cached(
@@ -66,6 +82,8 @@ pub(crate) fn apply(tx: &Transaction<'_>, ev: &Event) -> Result<()> {
             tx.prepare_cached("DELETE FROM messages WHERE session_id = ?1")?
                 .execute([sid])?;
             tx.prepare_cached("DELETE FROM sessions WHERE id = ?1")?
+                .execute([sid])?;
+            tx.prepare_cached("DELETE FROM grants WHERE scope = ?1")?
                 .execute([sid])?;
             tx.prepare_cached("UPDATE aggregates SET deleted = 1 WHERE id = ?1")?
                 .execute([sid])?;
@@ -92,6 +110,13 @@ pub(crate) fn apply(tx: &Transaction<'_>, ev: &Event) -> Result<()> {
                  ON CONFLICT (message_id, id) DO UPDATE SET kind = excluded.kind, data = excluded.data",
             )?
             .execute(params![d.message_id, d.id, ev.stream_seq, d.kind, serde_json::to_string(&d.data)?])?;
+        }
+        kind::PERMISSION_GRANTED => {
+            let d = Granted::deserialize(&ev.data)?;
+            tx.prepare_cached(
+                "INSERT INTO grants (scope, tool, pattern) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING",
+            )?
+            .execute(params![sid, d.tool, d.pattern])?;
         }
         _ => {}
     }

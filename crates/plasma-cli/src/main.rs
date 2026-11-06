@@ -119,7 +119,8 @@ struct Loaded {
     paths: Paths,
     cells: Vec<Cell>,
     model: Option<String>,
-    system: String,
+    /// `None` uses the kernel's built-in prompt.
+    system: Option<String>,
     rules: Rules,
     rule_count: usize,
     dir: String,
@@ -152,7 +153,7 @@ fn load() -> Result<Loaded, String> {
         .ok()
         .filter(|m| !m.is_empty())
         .or(cfg.model);
-    let system = cfg.system.unwrap_or_else(|| system_prompt(&dir));
+    let system = cfg.system;
     Ok(Loaded {
         paths,
         cells,
@@ -162,13 +163,6 @@ fn load() -> Result<Loaded, String> {
         rule_count: cfg.rule.len(),
         dir,
     })
-}
-
-fn system_prompt(dir: &str) -> String {
-    format!(
-        "You are Plasma, a coding agent in a terminal. Work in {dir} on {}. Use the tools to read, search, edit and run code; prefer small, verified changes. Answer briefly.",
-        std::env::consts::OS
-    )
 }
 
 struct Running {
@@ -195,7 +189,7 @@ async fn start(l: &Loaded, port: u16) -> Result<Option<Running>, String> {
     std::fs::create_dir_all(&l.paths.data).map_err(|e| e.to_string())?;
     let mut cfg = plasma_kernel::Config::new(l.cells.clone(), l.paths.creds());
     cfg.model = l.model.clone();
-    cfg.system = Some(l.system.clone());
+    cfg.system = l.system.clone();
     cfg.rules = l.rules.clone();
     let kernel = match Kernel::open(&l.paths.data, cfg) {
         Ok(k) => k,
@@ -419,7 +413,28 @@ async fn doctor() -> Result<u8, String> {
             .unwrap_or("none (set `model` in config.toml or PLASMA_MODEL)")
     );
     println!("rules      {} from config.toml", l.rule_count);
-    println!("system     {} bytes", l.system.len());
+    let system = l.system.clone().unwrap_or_else(|| {
+        plasma_kernel::prompt::build(&plasma_kernel::prompt::Env::detect(
+            Path::new(&l.dir),
+            "ses_doctor",
+        ))
+    });
+    println!(
+        "system     {} ({} bytes)",
+        if l.system.is_some() {
+            "config.toml"
+        } else {
+            "built-in"
+        },
+        system.len()
+    );
+    println!(
+        "prefix     ~{} tokens (system prompt and tool specs, first request)",
+        plasma_kernel::prompt::estimate(&plasma_kernel::prompt::prefix(&system))
+    );
+    if let Some(hint) = legacy_model_hint(&l) {
+        println!("hint       {hint}");
+    }
     println!("cells:");
     let http = plasma_provider::http_client().map_err(|e| e.to_string())?;
     for c in &l.cells {
@@ -431,6 +446,74 @@ async fn doctor() -> Result<u8, String> {
         println!("  {:<18} {:<40} {auth}", c.name, c.base_url);
     }
     Ok(0)
+}
+
+/// The TypeScript build's `plasma.jsonc` default model, when no cell serves
+/// its provider.
+fn legacy_model_hint(l: &Loaded) -> Option<String> {
+    let file = l.paths.config.join("plasma.jsonc");
+    let text = std::fs::read_to_string(&file).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&jsonc(&text)).ok()?;
+    let model = v.get("model")?.as_str()?;
+    let (cell, _) = model.split_once('/')?;
+    if l.cells.iter().any(|c| c.name == cell) {
+        return None;
+    }
+    Some(format!(
+        "{} sets model `{model}`, but no cell `{cell}` is installed: add {} or set `model` in {}",
+        file.display(),
+        l.paths.cells().join(cell).join("cell.toml").display(),
+        l.paths.file().display()
+    ))
+}
+
+/// JSON with comments and trailing commas removed.
+fn jsonc(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut it = s.chars().peekable();
+    let mut in_str = false;
+    while let Some(c) = it.next() {
+        if in_str {
+            out.push(c);
+            match c {
+                '\\' => out.extend(it.next()),
+                '"' => in_str = false,
+                _ => {}
+            }
+            continue;
+        }
+        match (c, it.peek()) {
+            ('"', _) => {
+                in_str = true;
+                out.push(c);
+            }
+            ('/', Some('/')) => {
+                for n in it.by_ref() {
+                    if n == '\n' {
+                        out.push('\n');
+                        break;
+                    }
+                }
+            }
+            ('/', Some('*')) => {
+                it.next();
+                let mut prev = ' ';
+                for n in it.by_ref() {
+                    if prev == '*' && n == '/' {
+                        break;
+                    }
+                    prev = n;
+                }
+            }
+            (',', _) => {
+                if !matches!(it.clone().find(|n| !n.is_whitespace()), Some('}' | ']')) {
+                    out.push(c);
+                }
+            }
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 fn password() -> Result<String, String> {

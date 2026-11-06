@@ -12,6 +12,11 @@ pub(crate) fn request(msgs: &[plasma_store::Message]) -> Vec<Message> {
             let s = |k: &str| p.data.get(k).and_then(Value::as_str).map(str::to_owned);
             match p.kind.as_str() {
                 "text" => parts.push(Part::Text(s("text").unwrap_or_default())),
+                "file" => parts.push(Part::Text(format!(
+                    "<file path=\"{}\">\n{}\n</file>",
+                    s("path").unwrap_or_default(),
+                    s("text").unwrap_or_default()
+                ))),
                 "reasoning" => parts.push(Part::Reasoning {
                     text: s("text").unwrap_or_default(),
                     signature: s("signature").filter(|x| !x.is_empty()),
@@ -39,6 +44,15 @@ pub(crate) fn request(msgs: &[plasma_store::Message]) -> Vec<Message> {
         };
         push(&mut out, role, parts);
         push(&mut out, Role::User, results);
+    }
+    if out.first().is_some_and(|m| m.role == Role::Assistant) {
+        out.insert(
+            0,
+            Message {
+                role: Role::User,
+                parts: vec![Part::Text("I ran a shell command.".to_owned())],
+            },
+        );
     }
     out
 }

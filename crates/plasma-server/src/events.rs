@@ -52,6 +52,10 @@ impl Translator {
                     "item": { "type": "user", "payload": { "text": d.get("text") } },
                 }),
             )],
+            kind::PROMPT_CANCELLED => vec![(
+                "session.inbox.cancelled",
+                json!({ "sessionID": sid, "inboxID": d.get("request_id") }),
+            )],
             kind::MESSAGE_CREATED if d.get("role").and_then(Value::as_str) == Some("user") => {
                 let id = d.get("id").and_then(Value::as_str).unwrap_or("");
                 self.users.insert(id.to_owned());

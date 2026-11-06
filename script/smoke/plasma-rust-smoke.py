@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """PTY smoke for the all-Rust `plasma`: a mock OpenAI-compatible cell, isolated
 XDG directories and a real pty. Covers launch, streaming, a permission
-approval, interrupt, quit, terminal restore and registration cleanup.
+approval, an allow-always grant, a `!` shell command, interrupt, quit,
+terminal restore and registration cleanup.
 
     cargo build -p plasma-cli -p plasma-tui
     script/smoke/plasma-rust-smoke.py            # target/debug
@@ -69,7 +70,8 @@ class Mock(http.server.BaseHTTPRequestHandler):
             time.sleep(30)
             return
         if "file" in user and not tool_done:
-            chunks = tool_chunks("write", {"path": "smoke.txt", "content": "ok"})
+            content = "always" if "always" in user else "again" if "again" in user else "ok"
+            chunks = tool_chunks("write", {"path": "smoke.txt", "content": content})
         elif tool_done:
             chunks = text_chunks("File ", "written.")
         else:
@@ -175,6 +177,29 @@ def main():
     check("a write asks for permission", p.wait_for("smoke.txt"))
     p.send("a")
     check("the approved write ran", p.wait_for("File written.") and os.path.exists(f"{root}/project/smoke.txt"))
+
+    def smoke_file():
+        try:
+            return open(f"{root}/project/smoke.txt").read()
+        except OSError:
+            return ""
+
+    def wait_file(want, timeout=10):
+        end = time.time() + timeout
+        while time.time() < end and smoke_file() != want:
+            p.pump(0.1)
+        return smoke_file() == want
+
+    p.submit("file always")
+    p.wait_for("smoke.txt")
+    p.send("s")
+    check("allow always runs the write", wait_file("always"))
+    p.submit("file again")
+    check("the grant skips the next question", wait_file("again"))
+
+    p.send("!")
+    p.submit("printf 'shell-%s' ok")
+    check("a ! command shows its output", p.wait_for("shell-ok"))
 
     p.submit("hang now")
     check("a hanging stream shows its partial text", p.wait_for("partial answer"))

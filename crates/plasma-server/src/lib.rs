@@ -17,7 +17,7 @@ use http_body_util::{BodyExt, Full, StreamBody};
 use hyper::body::{Frame, Incoming};
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
-use plasma_kernel::{Admission, Kernel, NewSession, Reply, Signal, Tail};
+use plasma_kernel::{Admission, Attachment, Kernel, NewSession, Reply, Signal, Tail};
 use plasma_protocol::{Method, OPERATIONS, OperationSpec, ResponseKind, USERNAME};
 use plasma_provider::Cell;
 use plasma_store::Reader;
@@ -31,6 +31,7 @@ pub use events::Translator;
 const HEARTBEAT: Duration = Duration::from_secs(15);
 const MAX_BODY: usize = 16 * 1024 * 1024;
 const BACKLOG_PAGE: usize = 512;
+const ATTACHMENT_CAP: u64 = 256 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct Opts {
@@ -184,7 +185,7 @@ impl From<plasma_kernel::Error> for ApiErr {
         use plasma_kernel::Error as E;
         let status = match &e {
             E::UnknownSession(_) => 404,
-            E::NoModel(_) => 400,
+            E::NoModel(_) | E::Invalid(_) => 400,
             E::QueueFull(_) | E::Busy(_) => 409,
             E::Stopped => 503,
             E::Store(_) | E::Provider(_) | E::Config(_) => 500,
@@ -335,7 +336,8 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
                 .get("id")
                 .and_then(Value::as_str)
                 .map_or_else(|| id("inbox"), str::to_owned);
-            let adm = app.k.prompt(sid(), &rid, text).await?;
+            let files = attachments(body.get("files")).await?;
+            let adm = app.k.prompt_files(sid(), &rid, text, files).await?;
             Ok(json!({ "data": {
                 "id": rid,
                 "sessionID": sid(),
@@ -393,7 +395,11 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
         "session.permission.reply" => {
             let rid = p.get(1).map_or("", String::as_str);
             let reply = match body.get("decision").and_then(Value::as_str) {
-                Some("once" | "always") => Reply::Allow,
+                Some("always") => {
+                    let project = body.get("scope").and_then(Value::as_str) == Some("project");
+                    return reply_or_missing(app.k.grant(rid, project).await?, rid);
+                }
+                Some("once") => Reply::Allow,
                 Some("reject") => Reply::Deny(
                     body.get("message")
                         .and_then(Value::as_str)
@@ -410,6 +416,34 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
                 .ok_or_else(|| missing(&format!("no open form {rid}")))?;
             let answer = view::answer(&d, body.get("answer").unwrap_or(&Value::Null));
             reply_or_missing(app.k.reply(rid, Reply::Answer(answer)), rid)
+        }
+        "session.shell" => {
+            let cmd = body
+                .get("command")
+                .and_then(Value::as_str)
+                .filter(|c| !c.trim().is_empty())
+                .ok_or_else(|| bad("command is required"))?;
+            app.k.shell(sid(), cmd).await?;
+            Ok(Value::Null)
+        }
+        "session.diff" => {
+            let d = app.session(sid())?.directory;
+            Ok(json!({ "data": vcs_status(&d).await }))
+        }
+        "session.move" => {
+            let d = body
+                .get("directory")
+                .and_then(Value::as_str)
+                .ok_or_else(|| bad("directory is required"))?;
+            app.k.move_to(sid(), d).await?;
+            Ok(Value::Null)
+        }
+        "session.inbox.cancel" => {
+            let rid = p.get(1).map_or("", String::as_str);
+            if app.k.cancel_queued(sid(), rid).await? {
+                return Ok(Value::Null);
+            }
+            Err(missing(&format!("prompt {rid} is not queued")))
         }
         "session.form.cancel" => {
             let rid = p.get(1).map_or("", String::as_str);
@@ -441,10 +475,13 @@ impl App {
     }
 
     fn status(&self, sid: &str) -> Result<String, ApiErr> {
+        Ok(self.session(sid)?.status)
+    }
+
+    fn session(&self, sid: &str) -> Result<plasma_kernel::Session, ApiErr> {
         self.read()
             .session(sid)?
             .val
-            .map(|s| s.status)
             .ok_or_else(|| missing(&format!("unknown session {sid}")))
     }
 
@@ -602,6 +639,39 @@ fn respond(status: u16, v: Option<&Value>) -> Response<Body> {
 
 fn error(status: u16, msg: &str) -> Response<Body> {
     respond(status, Some(&json!({ "message": msg })))
+}
+
+/// Prompt `files` (`file://` URIs) read as text, each capped. A file that
+/// cannot be read fails the prompt; binary content is replaced by a note.
+async fn attachments(files: Option<&Value>) -> Result<Vec<Attachment>, ApiErr> {
+    use tokio::io::AsyncReadExt;
+    let mut out = Vec::new();
+    for f in files.and_then(Value::as_array).into_iter().flatten() {
+        let uri = f.get("uri").and_then(Value::as_str).unwrap_or("");
+        let path = decode(
+            uri.strip_prefix("file://")
+                .ok_or_else(|| bad(&format!("unsupported attachment {uri}")))?,
+        );
+        let file = tokio::fs::File::open(&path)
+            .await
+            .map_err(|e| bad(&format!("cannot read {path}: {e}")))?;
+        let len = file.metadata().await.map_or(0, |m| m.len());
+        let mut buf = Vec::new();
+        file.take(ATTACHMENT_CAP)
+            .read_to_end(&mut buf)
+            .await
+            .map_err(|e| bad(&format!("cannot read {path}: {e}")))?;
+        let mut text = if buf.contains(&0) {
+            "(binary file not shown)".to_owned()
+        } else {
+            String::from_utf8_lossy(&buf).into_owned()
+        };
+        if len > ATTACHMENT_CAP {
+            text.push_str(&format!("\n(truncated at {ATTACHMENT_CAP} of {len} bytes)"));
+        }
+        out.push(Attachment { path, text });
+    }
+    Ok(out)
 }
 
 fn models(o: &Opts) -> Vec<Value> {
