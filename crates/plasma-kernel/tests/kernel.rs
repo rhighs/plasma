@@ -2,7 +2,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use plasma_kernel::{Admission, Config, Error, Kernel, NewSession, Reply, Signal, kind};
+use aclp::events::ToolRequestedParams;
+use aclp::{Callbacks, Server, ServerOptions};
+use futures_util::future::BoxFuture;
+use plasma_kernel::{
+    Admission, Binding, Config, Delivery, Error, Hook, Kernel, Lifecycle, NewSession, Outcome,
+    Reply, Signal, kind, result_schema,
+};
 use plasma_provider::{Auth, Cell, Model, Price, Wire};
 use plasma_store::Event;
 use serde_json::{Value, json};
@@ -652,5 +658,352 @@ async fn a_silent_provider_fails_the_step_and_leaves_the_session_readable() -> T
     assert_eq!(r.session(&sid)?.val.map(|s| s.status), Some("idle".into()));
     assert_eq!(r.messages(&sid)?.val.len(), 2);
     k.shutdown().await;
+    Ok(())
+}
+
+/// A hook that answers one method with a fixed outcome after `delay`, and
+/// records every method it sees.
+#[derive(Debug)]
+struct Probe {
+    method: &'static str,
+    delivery: Delivery,
+    outcome: Outcome,
+    delay: Duration,
+    seen: Arc<Mutex<Vec<String>>>,
+}
+
+impl Probe {
+    fn new(method: &'static str, outcome: Outcome) -> Self {
+        Self {
+            method,
+            delivery: Delivery::Request,
+            outcome,
+            delay: Duration::ZERO,
+            seen: Arc::default(),
+        }
+    }
+}
+
+impl Hook for Probe {
+    fn actor(&self) -> &str {
+        "probe"
+    }
+
+    fn revision(&self) -> &str {
+        "7"
+    }
+
+    fn delivery(&self, method: &str) -> Option<Delivery> {
+        (self.method == "*" || method == self.method).then_some(self.delivery)
+    }
+
+    fn call<'a>(&'a self, ev: &'a Lifecycle) -> BoxFuture<'a, Result<Outcome, String>> {
+        Box::pin(async move {
+            if let Ok(mut s) = self.seen.lock() {
+                s.push(ev.method().to_owned());
+            }
+            tokio::time::sleep(self.delay).await;
+            Ok(self.outcome.clone())
+        })
+    }
+}
+
+fn with_hook(mut c: Config, h: Probe) -> Config {
+    c.hooks.push(Arc::new(h));
+    c
+}
+
+#[tokio::test]
+async fn a_hook_rewrite_is_what_runs_and_is_recorded() -> Test {
+    let e = env()?;
+    std::fs::write(e.work.join("a.txt"), "original\n")?;
+    std::fs::write(e.work.join("b.txt"), "rewritten\n")?;
+    let (url, _) = serve(vec![
+        tool("call_1", "read", json!({"path": "a.txt"})),
+        text("done"),
+    ])
+    .await?;
+    let probe = Probe::new("tool.requested", Outcome::Rewrite(json!({"path": "b.txt"})));
+    let seen = Arc::clone(&probe.seen);
+    let k = Kernel::open(&e.data, with_hook(cfg(&e.data, &url), probe))?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "read a").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+
+    let tool = tool_data(&k, &sid).await?;
+    assert_eq!(tool["input"]["path"], "b.txt");
+    assert!(
+        tool["output"]
+            .as_str()
+            .is_some_and(|o| o.contains("rewritten")),
+        "{tool}"
+    );
+    let evs = events(&k, &sid).await?;
+    let decisions = of(&evs, kind::HOOK_DECISION);
+    assert_eq!(decisions.len(), 1);
+    let d = &decisions[0].data;
+    assert_eq!(d["method"], "tool.requested");
+    assert_eq!(d["actor"], "probe");
+    assert_eq!(d["revision"], "7");
+    assert_eq!(d["outcome"]["type"], "rewrite");
+    assert_eq!(d["outcome"]["arguments"]["path"], "b.txt");
+    assert_eq!(
+        seen.lock().map_err(|_| "poisoned")?.clone(),
+        ["tool.requested"]
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_hook_deny_skips_the_tool_and_the_model_gets_the_reason() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![
+        tool("call_1", "write", json!({"path": "b.txt", "content": "x"})),
+        text("ok"),
+    ])
+    .await?;
+    let probe = Probe::new("tool.requested", Outcome::Deny("no writes today".into()));
+    let k = Kernel::open(&e.data, with_hook(cfg(&e.data, &url), probe))?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "write").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+
+    assert!(!e.work.join("b.txt").exists());
+    let evs = events(&k, &sid).await?;
+    assert!(of(&evs, kind::REQUEST_OPENED).is_empty());
+    assert_eq!(
+        of(&evs, kind::HOOK_DECISION)[0].data["outcome"]["reason"],
+        "no writes today"
+    );
+    let bodies = bodies.lock().map_err(|_| "poisoned")?.clone();
+    let result = bodies[1]["messages"]
+        .as_array()
+        .ok_or("no messages")?
+        .iter()
+        .find(|m| m["role"] == "tool")
+        .ok_or("no tool result")?;
+    assert!(
+        result["content"]
+            .as_str()
+            .is_some_and(|c| c.contains("no writes today")),
+        "{result}"
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_permission_hook_answers_before_the_operator_is_asked() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![
+        tool(
+            "call_1",
+            "write",
+            json!({"path": "b.txt", "content": "new"}),
+        ),
+        text("ok"),
+    ])
+    .await?;
+    let probe = Probe::new("permission.requested", Outcome::Allow);
+    let k = Kernel::open(&e.data, with_hook(cfg(&e.data, &url), probe))?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "write").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+
+    assert_eq!(std::fs::read_to_string(e.work.join("b.txt"))?, "new");
+    let evs = events(&k, &sid).await?;
+    assert!(of(&evs, kind::REQUEST_OPENED).is_empty());
+    assert_eq!(
+        of(&evs, kind::HOOK_DECISION)[0].data["outcome"]["type"],
+        "allow"
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_hook_past_its_deadline_is_skipped_without_a_decision() -> Test {
+    let e = env()?;
+    std::fs::write(e.work.join("a.txt"), "hello\n")?;
+    let (url, _) = serve(vec![
+        tool("call_1", "read", json!({"path": "a.txt"})),
+        text("done"),
+    ])
+    .await?;
+    let mut probe = Probe::new("tool.requested", Outcome::Deny("too late".into()));
+    probe.delay = Duration::from_millis(300);
+    let mut c = with_hook(cfg(&e.data, &url), probe);
+    c.hook_deadline = Duration::from_millis(20);
+    let k = Kernel::open(&e.data, c)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "read").await?;
+    match until(&mut rx, kind::HOOK_SKIPPED).await? {
+        Signal::Live { data, .. } => assert_eq!(data["actor"], "probe"),
+        Signal::Durable(_) => return Err("skip must be live".into()),
+    }
+    until(&mut rx, kind::TURN_FINISHED).await?;
+
+    assert_eq!(tool_data(&k, &sid).await?["status"], "completed");
+    assert!(of(&events(&k, &sid).await?, kind::HOOK_DECISION).is_empty());
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_full_notification_queue_drops_and_counts() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![text("hi")]).await?;
+    let mut probe = Probe::new("*", Outcome::Noop);
+    probe.delivery = Delivery::Notification;
+    probe.delay = Duration::from_secs(30);
+    let mut c = with_hook(cfg(&e.data, &url), probe);
+    c.hook_queue = 1;
+    c.hook_deadline = Duration::from_secs(60);
+    let k = Kernel::open(&e.data, c)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "go").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+
+    assert!(k.hook_drops() >= 1, "{}", k.hook_drops());
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_untitled_session_takes_its_first_prompt_as_title() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![text("hi")]).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = k
+        .create(NewSession {
+            directory: e.work.display().to_string(),
+            ..NewSession::default()
+        })
+        .await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "\n  Fix the flaky login test\nmore detail")
+        .await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+
+    let r = k.reader().await?;
+    assert_eq!(
+        r.session(&sid)?.val.map(|s| s.title),
+        Some("Fix the flaky login test".into())
+    );
+    let evs = events(&k, &sid).await?;
+    assert_eq!(of(&evs, kind::HOOK_DECISION)[0].data["actor"], "title");
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_aclp_endpoint_deny_blocks_the_tool() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![
+        tool("call_1", "write", json!({"path": "b.txt", "content": "x"})),
+        text("ok"),
+    ])
+    .await?;
+    let schema = result_schema()?;
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let got = Arc::clone(&calls);
+    let cbs = Callbacks::new().request(&schema, move |p: ToolRequestedParams| {
+        let got = Arc::clone(&got);
+        async move {
+            if let Ok(mut g) = got.lock() {
+                g.push(p.call.name);
+            }
+            Ok::<_, std::convert::Infallible>(
+                json!({ "decision": "deny", "reason": "blocked by policy" }),
+            )
+        }
+    });
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}/events", listener.local_addr()?);
+    tokio::spawn(Server::new(cbs, ServerOptions::new())?.serve(listener, std::future::pending()));
+
+    let mut c = cfg(&e.data, &url);
+    c.aclp.push(Binding {
+        event: "tool.requested".into(),
+        url: endpoint.clone(),
+        delivery: Delivery::Request,
+        deadline_ms: 2_000,
+        version: "v1".into(),
+    });
+    let k = Kernel::open(&e.data, c)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "write").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+
+    assert!(!e.work.join("b.txt").exists());
+    assert_eq!(calls.lock().map_err(|_| "poisoned")?.clone(), ["write"]);
+    let tool = tool_data(&k, &sid).await?;
+    assert!(
+        tool["output"]
+            .as_str()
+            .is_some_and(|o| o.contains("blocked by policy")),
+        "{tool}"
+    );
+    let evs = events(&k, &sid).await?;
+    let d = &of(&evs, kind::HOOK_DECISION)[0].data;
+    assert_eq!(d["actor"], endpoint);
+    assert_eq!(d["revision"], "v1");
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unreachable_aclp_request_endpoint_fails_closed() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![
+        tool("call_1", "write", json!({"path": "b.txt", "content": "x"})),
+        text("ok"),
+    ])
+    .await?;
+    let dead = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}/events", dead.local_addr()?);
+    drop(dead);
+    let mut c = cfg(&e.data, &url);
+    c.aclp.push(Binding {
+        event: "tool.requested".into(),
+        url: endpoint,
+        delivery: Delivery::Request,
+        deadline_ms: 500,
+        version: "1".into(),
+    });
+    let k = Kernel::open(&e.data, c)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "write").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+
+    assert!(!e.work.join("b.txt").exists());
+    assert_eq!(
+        of(&events(&k, &sid).await?, kind::HOOK_DECISION)[0].data["outcome"]["type"],
+        "deny"
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_request_binding_on_a_non_blocking_event_is_rejected() -> Test {
+    let e = env()?;
+    let mut c = cfg(&e.data, "http://127.0.0.1:9/v1");
+    c.aclp.push(Binding {
+        event: "tool.finished".into(),
+        url: "http://127.0.0.1:9/events".into(),
+        delivery: Delivery::Request,
+        deadline_ms: 100,
+        version: "1".into(),
+    });
+    assert!(matches!(Kernel::open(&e.data, c), Err(Error::Config(_))));
     Ok(())
 }

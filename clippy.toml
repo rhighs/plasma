@@ -1,0 +1,4 @@
+# aclp enables serde_json's `preserve_order` for the whole workspace, which
+# makes every `serde_json::Value` larger; the default 200-byte threshold then
+# flags TUI enums whose size depends on that feature, not on their design.
+enum-variant-size-threshold = 400

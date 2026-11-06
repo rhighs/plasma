@@ -207,7 +207,15 @@ async fn chat_request_shape() -> Test {
         req.to_ascii_lowercase()
             .contains("authorization: bearer sk-test")
     );
-    assert!(req.contains("{\"content\":\"data\",\"role\":\"tool\",\"tool_call_id\":\"c0\"}"));
+    let body: serde_json::Value =
+        serde_json::from_str(req.split("\r\n\r\n").nth(1).ok_or("no body")?)?;
+    assert!(
+        body["messages"]
+            .as_array()
+            .ok_or("no messages")?
+            .contains(&json!({"content": "data", "role": "tool", "tool_call_id": "c0"})),
+        "{body}"
+    );
     assert!(req.contains("\"arguments\":\"{\\\"path\\\":\\\"b\\\"}\""));
     assert!(req.contains("\"include_usage\":true"));
     Ok(())
