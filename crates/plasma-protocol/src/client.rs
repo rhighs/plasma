@@ -3,7 +3,7 @@
 //!
 //! The table is the contract surface: every request the client makes names one
 //! entry here, and `tests/contract.rs` checks each entry against
-//! `packages/protocol/openapi.json`.
+//! `crates/plasma-protocol/openapi.json`.
 
 use crate::error::{Error, Result};
 use crate::location::{LocationQuery, encode_component};

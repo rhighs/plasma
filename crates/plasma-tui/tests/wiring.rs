@@ -584,7 +584,7 @@ fn conforms(document: &Value, schema: &Value, value: &Value) -> Result<(), Strin
 
 fn openapi() -> Result<Value, Box<dyn Error>> {
     let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../packages/protocol/openapi.json");
+        .join("../plasma-protocol/openapi.json");
     Ok(serde_json::from_str(&std::fs::read_to_string(path)?)?)
 }
 

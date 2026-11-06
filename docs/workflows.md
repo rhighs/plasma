@@ -1,6 +1,6 @@
-# Workflows, tasks, mailbox, hooks
+# Workflows and tasks
 
-Multi-step work in plasma runs as **workflows**: small TypeScript scripts the server executes step by step, persisting every step so a run survives Esc, restarts and failures. Everything a workflow, the subagent tool or a teammate starts is a **task**; sessions talk through a durable **mailbox**; configured **hooks** run shell commands on lifecycle events.
+Multi-step work runs as **workflows**: JavaScript scripts that `plasma` runs on embedded QuickJS, with the same `agent`, `parallel`, `pipeline` and `phase` API as Claude Code's workflow scripts. Every `agent()` call is a subagent task and a journal entry, so a run survives interrupts, pauses and restarts. Everything a workflow or the `agent` tool starts is a **task**.
 
 ## Using workflows in the TUI
 
@@ -68,7 +68,7 @@ The TUI has no key that retries a whole failed run.
 | project | `<project>/.plasma/workflows/` |
 | personal | `$PLASMA_CONFIG_DIR/workflows/`, else `$XDG_CONFIG_HOME/plasma/workflows/`, else `~/.config/plasma/workflows/` |
 
-The file is `<name>.ts`, or `<name>.design.json` when the run came from a design file. `enter` saves and `esc` goes back. The server picks the destination and copies the file. It refuses to write through a symlink (the target is opened with `O_NOFOLLOW`), and the dialog shows its error, which names the path.
+The Rust server does not serve saving yet: `enter` shows the server's error.
 
 ### Launch approval
 
@@ -85,131 +85,59 @@ An `always` answer is saved in the client's `state.json` (mode 0600, under `$XDG
 
 Only launches from the TUI ask for consent. A workflow that the agent starts through its workflow tool runs without this dialog.
 
-## Ultracode
-
-`ultracode` moves the orchestration into a script. If a prompt contains the keyword, the agent writes a workflow for that task and starts it, instead of working through the task inline.
-
-- A run the agent wrote itself is **dynamic**. The server stores its script with the run, and the progress view lists the phases declared in its `meta` before they run.
-- To keep a run's script, press `s` in the workflow view (see [The save dialog](#the-save-dialog)). Script workflows save as `.plasma/workflows/<name>.js` and never replace an existing file unless you confirm. After the save, the workflow is listed with the other definitions.
-- `workflow.size` (default `medium`) tells the authoring model how many agents to aim for: `small` under 5, `medium` under 15, `large` under 50, `unrestricted` no advice. It is advice, not a cap.
-- A session-wide ultracode mode is stored in the session metadata `ultracode`. `/ultracode` toggles it, and `/ultracode on` or `/ultracode off` sets it.
-
 ## Ultra
 
-The built-in `ultra` workflow runs: plan → explore (parallel, fast tier) → implement → verify (up to 3 repairs) → review → fix → acceptance check → complete. Small tasks skip explore and review. Launch it from the workflows overlay, where it is listed as a built-in definition.
-
-- Tiny requests (the planner says `small`) run as one implementation task plus verification.
-- Verification uses the `workflow.verify` commands. Without them, Ultra asks the planner for commands and runs them only through your shell permission rules.
-- Acceptance criteria live on the session goal, which the agent's `goal` tool manages. Ultra records evidence for each criterion. When all are met, the agent can end its completion reply with `GOAL COMPLETE` to close the goal, or call `goal` with `complete`.
+The built-in `ultra` workflow plans, explores in parallel, implements, verifies with repairs, reviews and fixes. Launch it from the workflows overlay, where it is listed as a built-in definition.
 
 ## Writing a workflow
 
-Put a file in `.plasma/workflows/<name>.ts` (project) or `~/.config/plasma/workflows/<name>.ts` (global). Project files override global ones, which override built-ins, by name. A file may export `{ description, run }` (below), `workflow(name, fn)`, a bare default function, or a `meta` export with a default function — the shape an authored dynamic workflow uses:
+Put a file in `.plasma/workflows/<name>.js` (project) or `~/.config/plasma/workflows/<name>.js` (global). Project files override global ones, which override built-ins, by name. A `.ts` file loads only when it is plain JavaScript.
 
-```ts
+```js
 export const meta = {
   name: "audit-auth",
   description: "Audit authentication and verify every finding",
   phases: [{ title: "Map" }, { title: "Verify" }],
 }
 
-export default async (ctx) => {
-  ctx.phase("Map")
-  const found = await ctx.pipeline(routes, (route, item) =>
-    ctx.task({
-      title: `Audit ${item}`,
-      prompt: `Audit ${item} for missing authentication. Cite file:line.`,
-      schema: {
-        type: "object",
-        required: ["findings"],
-        properties: { findings: { type: "array", items: { type: "string" } } },
-      },
-    }),
-  )
-  ctx.phase("Verify")
-  const checked = await ctx.parallel(
-    found.map((result, index) => () =>
-      ctx.task({ title: `Refute ${index}`, prompt: `Try to refute these findings: ${JSON.stringify(result.data)}` }),
-    ),
-  )
-  return { found, checked }
-}
+phase("Map")
+const found = await pipeline(args.routes ?? ["login", "logout"], (route) =>
+  agent(`Audit ${route} for missing authentication. Cite file:line.`, {
+    label: `audit ${route}`,
+    subagent_type: "explore",
+    schema: {
+      type: "object",
+      required: ["findings"],
+      properties: { findings: { type: "array", items: { type: "string" } } },
+    },
+  }),
+)
+phase("Verify")
+const checked = await parallel(
+  found.map((f, i) => () => agent(`Try to refute these findings: ${JSON.stringify(f)}`, { label: `refute ${i}` })),
+)
+return { found, checked }
 ```
 
-Declared phases are created as pending steps when the run starts, so the UI shows the whole plan up front; a matching `ctx.phase(title)` consumes the declared step. The script runs on the server with no shell or filesystem access of its own — agents do the work.
-
-A longer form without `meta`:
-
-```ts
-export default {
-  description: "Fix failing tests, then review",
-  async run(ctx) {
-    ctx.phase("Fix")
-    const fix = await ctx.task({ title: "Fix tests", prompt: `Make the tests pass. ${ctx.input}` })
-    const check = await ctx.verify({ commands: ctx.verifyCommands })
-    if (!check.ok) return ctx.fail(check.checks.find((c) => !c.ok)?.output ?? "verification failed")
-    const [a, b] = await ctx.parallel([
-      () => ctx.task({ title: "Review diff", prompt: "Review the change.", model: "strong" }),
-      () => ctx.task({ title: "Check docs", prompt: "Do docs need updating?", model: "fast" }),
-    ])
-    if (!(await ctx.approve({ title: "Ship it?", message: a.text }))) return ctx.fail("not approved")
-    await ctx.message("owner", `Done: ${fix.text}`)
-    return { review: a.text, docs: b.text }
-  },
-}
-```
-
-`ctx` API:
+`meta` must be a pure literal. The globals:
 
 | Call | What it does |
 |---|---|
-| `task({ title, prompt, agent?, model?, json?, schema?, continue?, isolation?, timeout?, optional?, id? })` | Runs a child session as a task. `model` accepts a tier (`fast`/`standard`/`strong`) or `provider/model`. `json` parses a JSON reply into `result.data`; `schema` (JSON Schema) validates the reply and retries with a correction until it matches. `optional` returns failures instead of failing the run. `continue` resumes a previous task's session. |
-| `parallel([...fns])` | Runs branches concurrently, at most `workflow.max_parallel` at a time, and returns results in input order. |
-| `pipeline(items, ...stages)` | Streams items through stages with no barrier between stages; each stage gets `(previous, item, index)`. Prefer it over `parallel` for per-item fan-out. |
-| `shell(command, opts?)` | Runs a command in the project; never throws. |
-| `verify({ commands, proposed? })` | Runs gate commands; `proposed: true` routes model-suggested commands through shell permissions. |
-| `approve({ title, message })` | Asks you; the run waits (status `waiting`). |
-| `criterion({ text, status, evidence })` | Records evidence against a goal acceptance criterion. |
-| `message(to, text)` | Durable message; `to` is `"owner"` or a session ID. |
-| `step(id, fn)` | Runs arbitrary code once and replays its JSON result on resume. |
-| `phase(title)`, `log(text)`, `fail(reason)` | Progress, logging, failing the run. |
+| `agent(prompt, opts?)` | Runs one subagent task and returns its final text, or the parsed JSON when `opts.schema` (an object JSON Schema) is given. Options: `label`, `phase`, `subagent_type`, `model`, `effort`, `isolation`, `schema`. |
+| `parallel([...thunks])` | Runs functions concurrently and returns their results in order. Pass functions, not promises. |
+| `pipeline(items, ...stages)` | Streams each item through the stages with no barrier between stages; a stage gets `(previous, item, index)`, and `null` drops the item. |
+| `phase(title)` | Marks the start of a phase; later `agent()` calls belong to it. |
+| `args` | The input the run was started with. |
+| `log(text)` | Adds a line to the run's log. |
 
-Steps are keyed by `id` (or by position within their scope). A step whose input changed re-runs; a completed step with the same input replays. Retries are bounded: each failed or interrupted step re-runs with its attempt count incremented, and a run may start at most `workflow.max_tasks` tasks.
+`Math.random()` is unavailable, because it would break resume. Each `agent()` call is keyed by its order and a hash of its prompt and options: resume replays finished calls from the journal without running them again, pause takes effect at the next `agent()` call, retry re-runs only failed calls, and a run that was running when `plasma` stopped opens paused.
 
 ## Tasks
 
-A task has one of the statuses `pending`, `blocked`, `ready`, `running`, `waiting`, `completed`, `failed`, `cancelled`, `timed_out`. Subagents (foreground and background), workflow tasks and teammates are all tasks, owned by the server and listed by `GET /api/session/:id/task`.
+A task is a subagent run in a child session: from the `agent` tool, from a workflow's `agent()` call, or restarted by you. Its status is `running`, `waiting`, `completed`, `failed` or `cancelled`.
 
-- **Background.** The subagent tool's `background: true` returns immediately; the parent is notified through the mailbox when the task finishes.
-- **Worktree isolation.** `isolation: "worktree"` (and automatically for concurrent writing workflow tasks) runs the task in its own git worktree. When the task ends, a worktree with no changes and no commits is removed; any other worktree is kept, on a `plasma/<task>` branch when it has commits, and its path is reported. plasma never deletes a worktree that has changes.
-- **Teams.** A team exists only when you ask for one: the `team_spawn` tool (permission `team`, runs without a prompt; add a deny rule to block it) adds a named background teammate. Teammates share the `tasklist` tool and reach each other by name with `message`.
-
-## Mailbox
-
-Messages (`message`, `request`, `result`, `event`) are rows in SQLite with a `read` time. A message to an idle session is delivered as a synthetic prompt; it is marked read when delivered. `POST /api/session/:id/mailbox` sends one as the user.
-
-## Hooks
-
-```jsonc
-{
-  "hooks": {
-    "BeforeTool": [{ "matcher": "shell", "command": "./scripts/guard.sh" }],
-    "TaskCompleted": [{ "command": "notify-send 'task done'" }]
-  }
-}
-```
-
-Events: `WorkflowStart`, `WorkflowStop`, `TaskCreated`, `TaskStarted`, `TaskCompleted`, `TaskFailed`, `BeforeTool`, `AfterTool`, `ToolFailed`, `BeforeModel`, `AfterModel`, `BeforeCompact`, `AfterCompact`, `AgentIdle`. The command gets the event as JSON on stdin. Exit 0 continues (stdout may be `{"decision":"block","reason":"…"}` or add `context`); exit 2 blocks with stderr as the reason; other exits are reported and ignored. `timeout` defaults to 30 s.
-
-## Configuration
-
-| Key | Default | Meaning |
-|---|---|---|
-| `workflow.verify` | none | Gate commands (tests, typecheck, lint). |
-| `workflow.max_parallel` | 3 | Concurrent tasks per run. |
-| `workflow.max_tasks` | 40 | Tasks per run, retries included. |
-| `workflow.size` | `medium` | Agent-count advice for authored workflows: small under 5, medium under 15, large under 50, unrestricted none. |
-| `model_tiers.fast` / `.standard` / `.strong` | session model | Models for tier names. |
-| `goal.auto_continue` | true | Automatic "keep going" prompts while a goal is active; set to `false` to disable. |
-| `goal.auto_complete` | false | Complete the goal as soon as every criterion is met, without a completion claim. |
-| `hooks` | none | See above. |
+- **Foreground.** The `agent` tool waits for the child and returns its answer. Interrupting the parent cancels the child.
+- **Background.** `run_in_background: true` returns the task id at once; when the task finishes, a notification is queued on the parent session.
+- **Agent types.** Built-ins `general-purpose` and `explore` (read-only tools), plus markdown definitions in `.plasma/agents/`, `.claude/agents/` and `~/.config/plasma/agents/`. A definition's `tools` limits what the child may call.
+- **Permissions.** A child's permission request opens in the child session; its task shows `waiting` until you answer there.
+- **Restart.** Tasks running when `plasma` stopped are marked cancelled; restart one from the task list.

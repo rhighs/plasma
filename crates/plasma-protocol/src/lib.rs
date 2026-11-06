@@ -1,6 +1,6 @@
 //! Typed wire types and the HTTP/SSE client for the plasma server.
 //!
-//! The surface is a hand-written subset of `packages/protocol/openapi.json`.
+//! The surface is a hand-written subset of `crates/plasma-protocol/openapi.json`.
 //! [`client::OPERATIONS`] is the committed operation table; the contract test
 //! fails when an operation, method, path or required field the client uses
 //! disappears from the document.

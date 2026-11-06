@@ -1,33 +1,15 @@
-# Local extensions
+# Extensions
 
-Extensions are directories with a `plasma-extension.json` manifest. They are installed from local paths only. There is no registry, hosting, payment or network fetch.
+Plasma has two extension points: cells and ACLP hooks. Neither loads code into the process.
 
-```json
-{
-  "id": "acme.demo",
-  "name": "Demo",
-  "version": "1.0.0",
-  "minHost": "2.0.0",
-  "main": "index.js",
-  "permissions": ["network"]
-}
-```
+## Cells
 
-Permissions are `fs.read`, `fs.write`, `network`, `shell` and `session`. `main` and theme paths must be relative and stay inside the extension directory.
+A cell is the plugin unit. Today every cell is a provider: a built-in preset compiled into the binary, or an installed `~/.config/plasma/cells/<name>/cell.toml` that names a wire (`openai-chat`, `openai-responses` or `anthropic`), a base URL, an auth source and optional models, prices and headers. An installed cell replaces a built-in of the same name; a malformed `cell.toml` is an error that names the file. See [settings](settings.md#cells) and [architecture](architecture.md#provider-cells-rust).
 
-## Lifecycle
+Planned, not built: tool and hook cells as executables that speak JSON-RPC over stdio, so a cell can be written in any language without linking into `plasma`.
 
-`plasma extension list|install|update|enable|disable|grant|revoke|uninstall` manages `<data>/extensions`.
+## ACLP hooks
 
-- Install copies the directory (symlinks are dereferenced) and records a content digest. A new install is disabled and has no grants.
-- An extension is `active` only when it is enabled, compatible with the host version, intact against its digest, and holds every permission it declares. Otherwise its status is `disabled`, `needs-grant`, `incompatible` or `corrupt`.
-- Grants can only cover declared permissions. An update or rollback drops grants the new manifest no longer declares and never adds any.
-- Updates must be newer and are refused for pinned extensions. Rollback restores the previous version.
+The kernel emits its lifecycle as [ACLP](https://github.com/superaligned-to/aclp) standard events through `aclp-rs`. At the boundaries where the kernel waits (input, model request, tool call, permission), request hooks run in order: a deny stops the action, a rewrite of tool arguments is what runs, and appended context reaches the model. An ACLP endpoint that fails or times out denies. Notification hooks run through a bounded queue and count drops. Only real decisions are stored, as `hook.decision` events with their actor.
 
-## Local index
-
-`--index <file>` reads a JSON file of `{ "extensions": [{ "id", "path" }] }`, with paths relative to the file. `list --index` shows what it offers and `install|update <id> --index <file>` installs from it. The id in the index must match the manifest.
-
-## Enforcement boundary
-
-`Extension.authorize(root, host, id, permission)` in `@plasma/plugin/extension` is the check that host services call before acting for an extension. It throws `denied` unless the extension is active and holds the permission. This is an in-process capability check. Nothing loads or runs extension `main` code yet, and there is no OS-level sandbox, so isolating extension code at runtime remains open.
+Native policies (the session title) use the same hook interface. Bindings to ACLP endpoints are a kernel setting (`plasma_kernel::Config::aclp`) and are not yet read from `config.toml`. [Architecture](architecture.md#kernel-hooks-and-aclp-rust) lists which ACLP events the kernel emits.

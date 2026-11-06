@@ -472,9 +472,8 @@ mod cheatsheet {
     }
 
     fn manifest() -> Result<Manifest, Box<dyn Error>> {
-        let text = std::fs::read_to_string(
-            workspace().join("packages/cli/src/config/keybind-manifest.json"),
-        )?;
+        let text =
+            std::fs::read_to_string(workspace().join("crates/plasma-tui/keybind-manifest.json"))?;
         let document: Value = serde_json::from_str(&text)?;
         let keybinds = document
             .get("keybinds")

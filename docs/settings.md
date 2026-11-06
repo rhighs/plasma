@@ -1,25 +1,74 @@
 # Settings
 
-The Rust TUI has no settings page in v1. Settings are files. Runtime behaviour (models, providers, permissions, agents, MCP, hooks, workflows) lives in `plasma.json` and is read by the server; see [configuration](configuration.md). This page covers the three files that belong to the terminal client.
+Settings are files. `plasma` reads `config.toml` and the cells directory; the terminal client reads `cli.json` and keeps its own `state.json`.
 
-| File | Owner | Written by | Read by |
-|---|---|---|---|
-| `~/.config/plasma/cli.json` | CLI | The CLI only (`packages/cli/src/config`), and you | The CLI and the Rust client |
-| `~/.local/state/plasma/state.json` | Rust client | The Rust client only | The Rust client |
-| `~/.local/share/plasma/log/tui.log` | Rust client | The Rust client only | You |
+| File | Read by | Written by |
+|---|---|---|
+| `~/.config/plasma/config.toml` | `plasma` | You |
+| `~/.config/plasma/cells/<name>/cell.toml` | `plasma` | You |
+| `~/.local/share/plasma/credentials/` | `plasma` | You, and `plasma login` |
+| `~/.config/plasma/cli.json` | `plasma-tui` | You |
+| `~/.local/state/plasma/state.json` | `plasma-tui` | `plasma-tui` |
+| `~/.local/share/plasma/log/tui.log` | You | `plasma-tui` |
+| `~/.local/share/plasma/kernel.db`, `server.json` | `plasma` | `plasma` |
+
+`XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` replace the `~/.config`, `~/.local/share` and `~/.local/state` bases.
+
+## `config.toml`
+
+```toml
+model = "anthropic/claude-sonnet-4-5"   # default <cell>/<model>; PLASMA_MODEL wins
+# system = "..."                        # replaces the built-in system prompt
+
+[[rule]]
+tool = "shell"
+pattern = "cargo test*"
+action = "allow"                        # allow, ask or deny
+
+[[rule]]
+tool = "write"
+pattern = "secrets/**"
+action = "deny"
+```
+
+Unknown keys are an error. Rules are evaluated deny > ask > allow; reads are allowed and everything else asks by default, and a path outside the project root always asks. "Allow always" in a permission prompt adds a grant for the session or the project; grants are stored in the database, not in this file.
+
+Project instructions are the project root's `AGENTS.md` (or `CLAUDE.md` when there is none) plus `~/.config/plasma/AGENTS.md`, appended to the system prompt verbatim.
+
+ACLP bindings exist in the kernel (`plasma_kernel::Config::aclp`) but are not yet read from `config.toml`.
+
+## Cells
+
+A cell is the plugin unit. Provider cells built into the binary: `anthropic`, `openai`, `openai-compatible` (`localhost:8000`), `gemini`, `openrouter`, `groq`, `deepseek`, `mistral`, `xai`, `ollama`, `lmstudio` and `chatgpt` (subscription). An installed cell replaces the built-in of the same name:
+
+```toml
+# ~/.config/plasma/cells/together/cell.toml
+kind = "provider"
+wire = "openai-chat"                    # or "openai-responses", "anthropic"
+base_url = "https://api.together.xyz/v1"
+auth = { env = "TOGETHER_API_KEY" }
+
+[[models]]
+id = "meta-llama/Llama-3.3-70B-Instruct-Turbo"
+price = { input = 0.88, output = 0.88 } # USD per million tokens
+```
+
+A cell's key comes from its environment variable, else from `~/.local/share/plasma/credentials/<cell name>`. Keys are never logged. `plasma login chatgpt` writes `credentials/chatgpt.json` (mode 0600) and refreshes it on demand. Anthropic is API-key only. `plasma doctor` shows which cells have a credential.
+
+## Agents and workflows
+
+Agent definitions are markdown with frontmatter (`name`, `description`, `tools`, `model`) in `.plasma/agents/`, `.claude/agents/` and `~/.config/plasma/agents/`. Workflow scripts are `.js` files in `.plasma/workflows/` and `~/.config/plasma/workflows/`. See [workflows](workflows.md).
 
 ## `cli.json`
 
-The CLI owns `cli.json`. It parses, migrates and writes the file (`packages/cli/src/config/config.ts`, `migrate.ts`, `persist.ts`), with an atomic write and mode 0600. The Rust client reads it at startup and never opens it for writing (`crates/plasma-tui/src/config.rs`).
+The client reads `cli.json` at startup and never writes it (`crates/plasma-tui/src/config.rs`). It looks in this order:
 
-The client finds the file in this order:
-
-1. The text of `PLASMA_CLI_CONFIG_CONTENT`, when set. The CLI also lays this text over the file.
+1. The text of `PLASMA_CLI_CONFIG_CONTENT`, when set.
 2. `$PLASMA_CONFIG_DIR/cli.json`
 3. `$XDG_CONFIG_HOME/plasma/cli.json`
 4. `$HOME/.config/plasma/cli.json`
 
-The file is JSONC: comments and trailing commas are accepted. If the file is missing, the client uses defaults. If the file cannot be read or decoded, the client prints `plasma-tui: <path>: <error>; using defaults`, writes the same line to the log, and starts with defaults.
+The file is JSONC: comments and trailing commas are accepted. If it is missing, the client uses defaults. If it cannot be read or decoded, the client prints `plasma-tui: <path>: <error>; using defaults`, logs the same line, and starts with defaults.
 
 ### Keys the Rust client honours
 
@@ -40,7 +89,7 @@ The client parses `session.grouping`, `session.verbosity`, `session.markdown`, `
 
 ### Retired keybind ids
 
-The CLI keeps every keybind id that older `cli.json` files can contain, so those files still load. Ids marked `reserved: true` in `packages/cli/src/config/keybind-manifest.json` are tombstones: they have no command in any client. The Rust client parses every id and binds only its 15. An unknown or retired id is ignored, never an error. The [cheatsheet](cheatsheet.md#ids-this-client-does-not-bind) lists both groups.
+`crates/plasma-tui/keybind-manifest.json` lists every keybind id older `cli.json` files can contain. Ids marked `reserved: true` are tombstones with no command. The client parses every id and binds only its 15; an unknown or retired id is ignored, never an error. The [cheatsheet](cheatsheet.md#ids-this-client-does-not-bind) lists both groups.
 
 ## `state.json`
 
@@ -65,14 +114,3 @@ The client log is `$XDG_DATA_HOME/plasma/log/tui.log`, else `$HOME/.local/share/
 - At 2 MiB the file rotates once, to `tui.log.1`.
 - Transcript bodies are not logged unless `PLASMA_LOG_TRANSCRIPT=1` (or `true`). Those lines are redacted too.
 - After a panic, the client restores the terminal, then prints `plasma-tui crashed. Diagnostics: <path>`.
-
-The CLI and server logs are separate: `plasma.log` (installed binary) and `plasma-local.log` (source runs) in the same `log/` directory.
-
-## Server-owned Codex and Claude harnesses
-
-Codex and Claude Code harnesses are not client provider accounts. The server's `harness` configuration owns the executable choice, the profile reference and the process lifecycle. The Rust TUI has no harness flows in v1; the desktop GUI ([superaligned-to/plasma-gui](https://github.com/superaligned-to/plasma-gui)) shows the server's availability and controls those sessions through the client API. See [server-owned harnesses](harnesses.md).
-
-## Defaults worth knowing
-
-- A session goal keeps the session working toward it: after each run, a bounded continue prompt starts the next turn (`goal.auto_continue`, on by default). The agent's `goal` tool manages goals.
-- Plasma is always autonomous, so there is no permission-prompt setting. An old `session.permissions` key in `cli.json` is ignored.
