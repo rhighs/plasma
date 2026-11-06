@@ -1,0 +1,438 @@
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use plasma_tools::{Action, Ask, Ctx, Error, Reply, Request, Rule, Rules, all, restore, run, vcs};
+use serde_json::json;
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+
+type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
+type Log = Arc<Mutex<Vec<Request>>>;
+
+fn ctx(root: &Path, rules: Rules, ask: Ask) -> Ctx {
+    Ctx {
+        root: root.to_path_buf(),
+        cwd: root.to_path_buf(),
+        rules,
+        cancel: CancellationToken::new(),
+        ask,
+        out: None,
+    }
+}
+
+fn answer(reply: Reply) -> (Ask, Log) {
+    let log: Log = Arc::default();
+    let seen = Arc::clone(&log);
+    let ask: Ask = Arc::new(move |req| {
+        if let Ok(mut log) = seen.lock() {
+            log.push(req);
+        }
+        let reply = reply.clone();
+        Box::pin(async move { reply })
+    });
+    (ask, log)
+}
+
+fn allow_shell() -> R<Rules> {
+    Ok(Rules::new(vec![Rule::new("shell", "*", Action::Allow)?]))
+}
+
+fn asked(log: &Log) -> Vec<Request> {
+    log.lock().map(|l| l.clone()).unwrap_or_default()
+}
+
+#[tokio::test]
+async fn read_edit_diff_and_restore() -> R {
+    let dir = tempfile::tempdir()?;
+    std::fs::write(dir.path().join("a.txt"), "one\ntwo\nthree\n")?;
+    let (ask, _) = answer(Reply::Allow);
+    let c = ctx(dir.path(), Rules::default(), ask);
+
+    let read = run(
+        "read",
+        json!({ "path": "a.txt", "offset": 2, "limit": 1 }),
+        &c,
+    )
+    .await?;
+    assert_eq!(read.text, "2\ttwo\n(more lines; continue with offset 3)\n");
+
+    let edit = run(
+        "edit",
+        json!({ "path": "a.txt", "old": "two", "new": "2" }),
+        &c,
+    )
+    .await?;
+    let change = edit.change.ok_or("edit returns a change")?;
+    assert!(change.patch().contains("-two\n+2\n"), "{}", change.patch());
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("a.txt"))?,
+        "one\n2\nthree\n"
+    );
+
+    restore(&change).await?;
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("a.txt"))?,
+        "one\ntwo\nthree\n"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_new_file_restores_to_absent_and_binary_is_refused() -> R {
+    let dir = tempfile::tempdir()?;
+    let (ask, _) = answer(Reply::Allow);
+    let c = ctx(dir.path(), Rules::default(), ask);
+    let out = run(
+        "write",
+        json!({ "path": "new/b.txt", "content": "x\n" }),
+        &c,
+    )
+    .await?;
+    let change = out.change.ok_or("write returns a change")?;
+    assert_eq!(change.before, None);
+    restore(&change).await?;
+    assert!(!dir.path().join("new/b.txt").exists());
+
+    std::fs::write(dir.path().join("bin"), [0u8, 1, 2])?;
+    let err = run("read", json!({ "path": "bin" }), &c)
+        .await
+        .err()
+        .ok_or("binary read fails")?;
+    assert!(err.to_string().contains("binary"), "{err}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn edit_rejects_a_non_unique_match_unless_all() -> R {
+    let dir = tempfile::tempdir()?;
+    std::fs::write(dir.path().join("a.txt"), "x x x")?;
+    let (ask, _) = answer(Reply::Allow);
+    let c = ctx(dir.path(), Rules::default(), ask);
+    let err = run(
+        "edit",
+        json!({ "path": "a.txt", "old": "x", "new": "y" }),
+        &c,
+    )
+    .await
+    .err()
+    .ok_or("ambiguous edit fails")?;
+    assert!(err.to_string().contains("matches 3 places"), "{err}");
+    assert_eq!(std::fs::read_to_string(dir.path().join("a.txt"))?, "x x x");
+
+    run(
+        "edit",
+        json!({ "path": "a.txt", "old": "x", "new": "y", "all": true }),
+        &c,
+    )
+    .await?;
+    assert_eq!(std::fs::read_to_string(dir.path().join("a.txt"))?, "y y y");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_deny_rule_beats_an_allow_rule() -> R {
+    let dir = tempfile::tempdir()?;
+    let mut rules = allow_shell()?;
+    rules.push(Rule::new("shell", "rm *", Action::Deny)?);
+    let (ask, log) = answer(Reply::Allow);
+    let c = ctx(dir.path(), rules, ask);
+    let err = run("shell", json!({ "command": "rm -rf x" }), &c)
+        .await
+        .err()
+        .ok_or("denied")?;
+    assert!(matches!(err, Error::Denied(_)), "{err}");
+    assert!(err.to_string().contains("rm -rf x"), "{err}");
+    assert!(asked(&log).is_empty());
+    Ok(())
+}
+
+#[test]
+fn ask_beats_allow_and_unmatched_rules_fall_through() -> R {
+    let rules = Rules::new(vec![
+        Rule::new("*", "*", Action::Allow)?,
+        Rule::new("shell", "git push*", Action::Ask)?,
+    ]);
+    assert_eq!(
+        rules.evaluate("shell", "git push origin"),
+        Some(Action::Ask)
+    );
+    assert_eq!(rules.evaluate("shell", "git status"), Some(Action::Allow));
+    assert_eq!(Rules::default().evaluate("shell", "ls"), None);
+    assert!(matches!(
+        Rule::new("shell", "[", Action::Deny),
+        Err(Error::Rule(_))
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn parallel_permission_requests_resolve_independently() -> R {
+    let dir = tempfile::tempdir()?;
+    let ask: Ask = Arc::new(|req| {
+        Box::pin(async move {
+            match req {
+                Request::Permission { subject, .. } if subject == "a.txt" => {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    Reply::Allow
+                }
+                _ => Reply::Deny(None),
+            }
+        })
+    });
+    let c = ctx(dir.path(), Rules::default(), ask);
+    let (a, b) = tokio::join!(
+        run("write", json!({ "path": "a.txt", "content": "a" }), &c),
+        run("write", json!({ "path": "b.txt", "content": "b" }), &c),
+    );
+    assert!(a.is_ok());
+    assert!(matches!(b, Err(Error::Denied(_))));
+    assert!(dir.path().join("a.txt").exists());
+    assert!(!dir.path().join("b.txt").exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cancelled_question_is_a_typed_outcome() -> R {
+    let dir = tempfile::tempdir()?;
+    let args = json!({ "questions": [{ "question": "Which?", "options": ["a", "b"] }] });
+
+    let (ask, log) = answer(Reply::Cancel);
+    let c = ctx(dir.path(), Rules::default(), ask);
+    assert!(matches!(
+        run("question", args.clone(), &c).await,
+        Err(Error::Cancelled)
+    ));
+    assert_eq!(asked(&log), vec![Request::Question(args.clone())]);
+
+    let (ask, _) = answer(Reply::Answer(json!([["a"]])));
+    let c = ctx(dir.path(), Rules::default(), ask);
+    assert_eq!(run("question", args, &c).await?.text, r#"[["a"]]"#);
+
+    let bad = json!({ "questions": [] });
+    assert!(matches!(
+        run("question", bad, &c).await,
+        Err(Error::Args(_))
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_path_outside_the_root_asks_and_a_refusal_is_actionable() -> R {
+    let base = tempfile::tempdir()?;
+    let root = base.path().join("proj");
+    std::fs::create_dir(&root)?;
+    std::fs::write(base.path().join("outside.txt"), "secret")?;
+    let rules = Rules::new(vec![Rule::new("read", "*", Action::Allow)?]);
+    let (ask, log) = answer(Reply::Deny(None));
+    let c = ctx(&root, rules, ask);
+
+    let err = run("read", json!({ "path": "../outside.txt" }), &c)
+        .await
+        .err()
+        .ok_or("outside read is refused")?;
+    assert!(
+        err.to_string().contains("outside the project root"),
+        "{err}"
+    );
+    assert!(matches!(
+        asked(&log).first(),
+        Some(Request::Permission { outside: true, .. })
+    ));
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_symlink_out_of_the_root_asks_before_it_is_followed() -> R {
+    let base = tempfile::tempdir()?;
+    let root = base.path().join("proj");
+    std::fs::create_dir(&root)?;
+    std::fs::write(base.path().join("outside.txt"), "secret")?;
+    std::os::unix::fs::symlink(base.path().join("outside.txt"), root.join("link"))?;
+
+    let (ask, log) = answer(Reply::Deny(None));
+    let c = ctx(&root, Rules::default(), ask);
+    assert!(matches!(
+        run("read", json!({ "path": "link" }), &c).await,
+        Err(Error::Denied(_))
+    ));
+    assert!(matches!(
+        asked(&log).first(),
+        Some(Request::Permission { outside: true, .. })
+    ));
+
+    let (ask, _) = answer(Reply::Allow);
+    let c = ctx(&root, Rules::default(), ask);
+    assert_eq!(
+        run("read", json!({ "path": "link" }), &c).await?.text,
+        "1\tsecret\n"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn grep_and_glob_respect_gitignore() -> R {
+    let dir = tempfile::tempdir()?;
+    std::fs::write(dir.path().join(".gitignore"), "ignored.txt\n")?;
+    std::fs::write(dir.path().join("ignored.txt"), "needle\n")?;
+    std::fs::create_dir(dir.path().join("src"))?;
+    std::fs::write(dir.path().join("src/kept.rs"), "hay\nNeedle here\n")?;
+    let (ask, _) = answer(Reply::Allow);
+    let c = ctx(dir.path(), Rules::default(), ask);
+
+    let hits = run("grep", json!({ "pattern": "needle", "i": true }), &c)
+        .await?
+        .text;
+    assert_eq!(hits, "src/kept.rs:2:Needle here");
+    let hits = run("grep", json!({ "pattern": "needle", "glob": "*.txt" }), &c)
+        .await?
+        .text;
+    assert_eq!(hits, "no matches");
+
+    let files = run("glob", json!({ "pattern": "**/*.txt" }), &c)
+        .await?
+        .text;
+    assert_eq!(files, "no files match");
+    let files = run("glob", json!({ "pattern": "*.rs", "path": "src" }), &c)
+        .await?
+        .text;
+    assert_eq!(files, "src/kept.rs");
+    Ok(())
+}
+
+#[tokio::test]
+async fn shell_streams_output_and_reports_the_exit_code() -> R {
+    let dir = tempfile::tempdir()?;
+    let (ask, _) = answer(Reply::Deny(None));
+    let (tx, mut rx) = mpsc::channel(16);
+    let mut c = ctx(dir.path(), allow_shell()?, ask);
+    c.out = Some(tx);
+    let out = run(
+        "shell",
+        json!({ "command": "echo hi; echo oops >&2; exit 3" }),
+        &c,
+    )
+    .await?;
+    assert_eq!(out.exit, Some(3));
+    assert!(out.text.contains("hi") && out.text.contains("oops") && out.text.ends_with("(exit 3)"));
+    drop(c);
+    let mut streamed = String::new();
+    while let Some(chunk) = rx.recv().await {
+        streamed.push_str(&chunk.data);
+    }
+    assert!(streamed.contains("hi") && streamed.contains("oops"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn shell_timeout_and_output_cap_kill_the_process() -> R {
+    let dir = tempfile::tempdir()?;
+    let (ask, _) = answer(Reply::Deny(None));
+    let c = ctx(dir.path(), allow_shell()?, ask);
+    let started = Instant::now();
+    let res = run("shell", json!({ "command": "sleep 5", "timeout": 200 }), &c).await;
+    assert!(matches!(res, Err(Error::Timeout(_))));
+    assert!(started.elapsed() < Duration::from_secs(3));
+    assert!(matches!(
+        run("shell", json!({ "command": "yes" }), &c).await,
+        Err(Error::OutputCap(_))
+    ));
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn interrupting_shell_kills_its_children() -> R {
+    let dir = tempfile::tempdir()?;
+    let (ask, _) = answer(Reply::Deny(None));
+    let (tx, mut rx) = mpsc::channel(16);
+    let mut c = ctx(dir.path(), allow_shell()?, ask);
+    c.out = Some(tx);
+    let cancel = c.cancel.clone();
+    let task = tokio::spawn(async move {
+        run(
+            "shell",
+            json!({ "command": "sleep 30 & echo $!; wait" }),
+            &c,
+        )
+        .await
+    });
+    let chunk = rx.recv().await.ok_or("pid is printed")?;
+    let pid = chunk.data.trim().to_string();
+    cancel.cancel();
+    assert!(matches!(task.await?, Err(Error::Cancelled)));
+
+    let alive = || {
+        std::process::Command::new("kill")
+            .args(["-0", &pid])
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while alive() && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(!alive(), "child {pid} survived the interrupt");
+    Ok(())
+}
+
+#[tokio::test]
+async fn vcs_status_and_diff_are_read_only_views() -> R {
+    let dir = tempfile::tempdir()?;
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(["-c", "core.hooksPath=/dev/null", "-C"])
+            .arg(dir.path())
+            .args(args)
+            .output()
+    };
+    git(&["init", "-q"])?;
+    std::fs::write(dir.path().join("a.txt"), "one\n")?;
+    git(&["add", "a.txt"])?;
+    git(&["commit", "-qm", "init"])?;
+    std::fs::write(dir.path().join("a.txt"), "two\n")?;
+
+    let status = vcs::status(dir.path()).await?;
+    assert!(status.contains(" M a.txt"), "{status}");
+    let diff = vcs::diff(dir.path(), Some("a.txt")).await?;
+    assert!(diff.contains("-one\n+two"), "{diff}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn unknown_tools_and_bad_arguments_are_typed_errors() -> R {
+    let dir = tempfile::tempdir()?;
+    let (ask, _) = answer(Reply::Allow);
+    let c = ctx(dir.path(), Rules::default(), ask);
+    assert!(matches!(
+        run("nope", json!({}), &c).await,
+        Err(Error::Unknown(_))
+    ));
+    assert!(matches!(
+        run("read", json!({ "file": "x" }), &c).await,
+        Err(Error::Args(_))
+    ));
+    Ok(())
+}
+
+#[test]
+fn tool_specs_stay_within_the_token_budget() -> R {
+    let specs = all();
+    let bytes: usize = specs
+        .iter()
+        .map(|s| s.name.len() + s.description.len() + s.schema.to_string().len())
+        .sum();
+    println!("tool specs: {} tools, {bytes} bytes", specs.len());
+    assert!(bytes < 10_000, "{bytes} bytes");
+    assert!(specs.iter().all(|s| s.description.len() <= 120));
+    Ok(())
+}
