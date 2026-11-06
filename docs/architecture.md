@@ -64,3 +64,27 @@ Dependency direction:
 Harness-backed sessions use a separate external-process path: clients create or control them through the typed server
 contract, then reconcile from a server snapshot plus ordered replay cursor. They never inherit the native runner's
 restart behavior, because an external CLI may have received work just before a server loss.
+
+## Provider cells (Rust)
+
+`crates/plasma-provider` is the Rust inference layer for the kernel rewrite. It has no kernel or store dependency.
+
+- One request shape (`ModelRequest`: system, messages of text, reasoning, tool-call and tool-result parts, tools as JSON Schema, max tokens, effort) and one stream of `Delta` values (text, reasoning, signature, tool start/args/end, one `Usage`, one `Finish`). A stream ends after `Finish` or its first typed `Error`. Tool `idx` is the call's ordinal in the response on every wire.
+- Three wire adapters: Anthropic Messages, OpenAI Chat Completions and OpenAI Responses. The same logical response produces the same deltas on all three. `idle` bounds the wait for the response head and every chunk.
+- A cell is the plugin unit. Built-in provider cells are presets compiled into the binary: `anthropic`, `openai` (Responses), `openai-compatible` (`localhost:8000`), `gemini`, `openrouter`, `groq`, `deepseek`, `mistral`, `xai`, `ollama`, `lmstudio`. An installed cell is `~/.config/plasma/cells/<name>/cell.toml` and replaces the built-in of the same name:
+
+  ```toml
+  kind = "provider"
+  wire = "openai-chat"            # or "openai-responses", "anthropic"
+  base_url = "https://api.together.xyz/v1"
+  auth = { env = "TOGETHER_API_KEY" }   # optional; `header = "api-key"` overrides the wire default
+
+  [headers]
+  x-team = "core"
+
+  [[models]]
+  id = "meta-llama/Llama-3.3-70B-Instruct-Turbo"
+  price = { input = 0.88, output = 0.88 }   # USD per million tokens
+  ```
+
+- A key comes from the cell's env var, else from `<cred_dir>/<cell name>`; it is never logged. `Auth::Subscription` (Claude, ChatGPT) is reserved for subscription login and returns `Unsupported` until that flow lands.

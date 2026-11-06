@@ -1,0 +1,150 @@
+use std::collections::{HashMap, VecDeque};
+
+use serde_json::{Value, json};
+
+use super::{emit, joined_text, json, num, obj, text};
+use crate::error::Error;
+use crate::sse::Frame;
+use crate::types::{Delta, Finish, ModelRequest, Part, Role, Usage};
+
+pub(super) fn body(req: &ModelRequest) -> Value {
+    let mut input = Vec::new();
+    for m in &req.messages {
+        let text = joined_text(&m.parts);
+        let items = m.parts.iter().filter_map(|p| match p {
+            Part::ToolCall { id, name, input } => Some(json!({
+                "type": "function_call",
+                "call_id": id,
+                "name": name,
+                "arguments": input.to_string(),
+            })),
+            Part::ToolResult { id, output, .. } => {
+                Some(json!({ "type": "function_call_output", "call_id": id, "output": output }))
+            }
+            _ => None,
+        });
+        let role = match m.role {
+            Role::User => "user",
+            Role::Assistant => "assistant",
+        };
+        let msg = (!text.is_empty()).then(|| json!({ "role": role, "content": text }));
+        match m.role {
+            Role::User => {
+                input.extend(items);
+                input.extend(msg);
+            }
+            Role::Assistant => {
+                input.extend(msg);
+                input.extend(items);
+            }
+        }
+    }
+    let mut b = obj([
+        ("model", json!(req.model)),
+        ("input", Value::Array(input)),
+        ("stream", json!(true)),
+        ("store", json!(false)),
+    ]);
+    if let Some(s) = &req.system {
+        b.insert("instructions".into(), json!(s));
+    }
+    if let Some(n) = req.max_tokens {
+        b.insert("max_output_tokens".into(), json!(n));
+    }
+    if !req.tools.is_empty() {
+        let tools = req
+            .tools
+            .iter()
+            .map(|t| json!({ "type": "function", "name": t.name, "description": t.description, "parameters": t.schema }))
+            .collect();
+        b.insert("tools".into(), tools);
+    }
+    if let Some(e) = req.effort {
+        b.insert(
+            "reasoning".into(),
+            json!({ "effort": e.as_str(), "summary": "auto" }),
+        );
+    }
+    Value::Object(b)
+}
+
+/// Keyed by `output_index`; the flag records whether arguments streamed, so
+/// arguments sent only on `output_item.done` still reach the caller.
+#[derive(Default)]
+pub(crate) struct State {
+    tools: HashMap<u64, (u32, bool)>,
+    next: u32,
+}
+
+impl State {
+    pub fn frame(&mut self, f: &Frame, out: &mut VecDeque<Delta>) -> Result<bool, Error> {
+        let v = json(&f.data)?;
+        let item = num(&v, "/output_index");
+        match text(&v, "/type") {
+            "response.output_item.added" if text(&v, "/item/type") == "function_call" => {
+                let idx = self.next;
+                self.next += 1;
+                self.tools.insert(item, (idx, false));
+                out.push_back(Delta::ToolStart {
+                    idx,
+                    id: text(&v, "/item/call_id").to_owned(),
+                    name: text(&v, "/item/name").to_owned(),
+                });
+            }
+            "response.function_call_arguments.delta" => {
+                let frag = text(&v, "/delta");
+                if let Some((idx, seen)) = self.tools.get_mut(&item)
+                    && !frag.is_empty()
+                {
+                    *seen = true;
+                    out.push_back(Delta::ToolArgs {
+                        idx: *idx,
+                        fragment: frag.to_owned(),
+                    });
+                }
+            }
+            "response.output_item.done" => {
+                if let Some(&(idx, seen)) = self.tools.get(&item) {
+                    let args = text(&v, "/item/arguments");
+                    if !seen && !args.is_empty() {
+                        out.push_back(Delta::ToolArgs {
+                            idx,
+                            fragment: args.to_owned(),
+                        });
+                    }
+                    out.push_back(Delta::ToolEnd { idx });
+                }
+            }
+            "response.output_text.delta" => emit(out, text(&v, "/delta"), Delta::Text),
+            "response.reasoning_summary_text.delta" => {
+                emit(out, text(&v, "/delta"), Delta::Reasoning)
+            }
+            kind @ ("response.completed" | "response.incomplete") => {
+                let cached = num(&v, "/response/usage/input_tokens_details/cached_tokens");
+                out.push_back(Delta::Usage(Usage {
+                    input: num(&v, "/response/usage/input_tokens").saturating_sub(cached),
+                    output: num(&v, "/response/usage/output_tokens"),
+                    cache_read: cached,
+                    cache_write: 0,
+                    reasoning: num(&v, "/response/usage/output_tokens_details/reasoning_tokens"),
+                }));
+                let finish = match (kind, text(&v, "/response/incomplete_details/reason")) {
+                    ("response.incomplete", "max_output_tokens") => Finish::Length,
+                    ("response.incomplete", r) => Finish::Other(r.to_owned()),
+                    _ if self.next > 0 => Finish::ToolUse,
+                    _ => Finish::Stop,
+                };
+                out.push_back(Delta::Finish(finish));
+                return Ok(true);
+            }
+            "response.failed" => {
+                return Err(Error::Provider(
+                    text(&v, "/response/error/message").to_owned(),
+                ));
+            }
+            "error" => return Err(Error::Provider(text(&v, "/message").to_owned())),
+            _ => {}
+        }
+        Ok(false)
+    }
+}

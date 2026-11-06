@@ -1,0 +1,151 @@
+use std::collections::{HashMap, VecDeque};
+
+use serde_json::{Value, json};
+
+use super::{emit, json, num, obj, text};
+use crate::error::Error;
+use crate::sse::Frame;
+use crate::types::{Delta, Effort, Finish, Message, ModelRequest, Part, Role, Usage};
+
+pub(super) fn body(req: &ModelRequest) -> Value {
+    let budget = req.effort.map(|e| match e {
+        Effort::Low => 1024,
+        Effort::Medium => 4096,
+        Effort::High => 16384,
+    });
+    let max = req
+        .max_tokens
+        .unwrap_or(8192)
+        .max(budget.map_or(0, |b| b + 1024));
+    let mut b = obj([
+        ("model", json!(req.model)),
+        ("max_tokens", json!(max)),
+        ("stream", json!(true)),
+        ("messages", req.messages.iter().map(message).collect()),
+    ]);
+    if let Some(s) = &req.system {
+        b.insert("system".into(), json!(s));
+    }
+    if !req.tools.is_empty() {
+        let tools = req
+            .tools
+            .iter()
+            .map(|t| json!({ "name": t.name, "description": t.description, "input_schema": t.schema }))
+            .collect();
+        b.insert("tools".into(), tools);
+    }
+    if let Some(budget) = budget {
+        b.insert(
+            "thinking".into(),
+            json!({ "type": "enabled", "budget_tokens": budget }),
+        );
+    }
+    Value::Object(b)
+}
+
+fn message(m: &Message) -> Value {
+    let role = match m.role {
+        Role::User => "user",
+        Role::Assistant => "assistant",
+    };
+    let content: Vec<Value> = m.parts.iter().filter_map(part).collect();
+    json!({ "role": role, "content": content })
+}
+
+fn part(p: &Part) -> Option<Value> {
+    Some(match p {
+        Part::Text(t) => json!({ "type": "text", "text": t }),
+        Part::Reasoning { text, signature } => {
+            json!({ "type": "thinking", "thinking": text, "signature": signature.as_ref()? })
+        }
+        Part::ToolCall { id, name, input } => {
+            json!({ "type": "tool_use", "id": id, "name": name, "input": input })
+        }
+        Part::ToolResult {
+            id,
+            output,
+            is_error,
+        } => {
+            json!({ "type": "tool_result", "tool_use_id": id, "content": output, "is_error": is_error })
+        }
+    })
+}
+
+#[derive(Default)]
+pub(crate) struct State {
+    tools: HashMap<u64, u32>,
+    next: u32,
+    usage: Usage,
+    finish: Option<Finish>,
+}
+
+impl State {
+    pub fn frame(&mut self, f: &Frame, out: &mut VecDeque<Delta>) -> Result<bool, Error> {
+        let v = json(&f.data)?;
+        let block = num(&v, "/index");
+        match text(&v, "/type") {
+            "message_start" => {
+                self.usage = Usage {
+                    input: num(&v, "/message/usage/input_tokens"),
+                    output: num(&v, "/message/usage/output_tokens"),
+                    cache_read: num(&v, "/message/usage/cache_read_input_tokens"),
+                    cache_write: num(&v, "/message/usage/cache_creation_input_tokens"),
+                    reasoning: 0,
+                };
+            }
+            "content_block_start" if text(&v, "/content_block/type") == "tool_use" => {
+                let idx = self.next;
+                self.next += 1;
+                self.tools.insert(block, idx);
+                out.push_back(Delta::ToolStart {
+                    idx,
+                    id: text(&v, "/content_block/id").to_owned(),
+                    name: text(&v, "/content_block/name").to_owned(),
+                });
+            }
+            "content_block_delta" => match text(&v, "/delta/type") {
+                "text_delta" => emit(out, text(&v, "/delta/text"), Delta::Text),
+                "thinking_delta" => emit(out, text(&v, "/delta/thinking"), Delta::Reasoning),
+                "signature_delta" => emit(out, text(&v, "/delta/signature"), Delta::Signature),
+                "input_json_delta" => {
+                    let frag = text(&v, "/delta/partial_json");
+                    if let Some(&idx) = self.tools.get(&block)
+                        && !frag.is_empty()
+                    {
+                        out.push_back(Delta::ToolArgs {
+                            idx,
+                            fragment: frag.to_owned(),
+                        });
+                    }
+                }
+                _ => {}
+            },
+            "content_block_stop" => {
+                if let Some(&idx) = self.tools.get(&block) {
+                    out.push_back(Delta::ToolEnd { idx });
+                }
+            }
+            "message_delta" => {
+                if let Some(r) = v.pointer("/delta/stop_reason").and_then(Value::as_str) {
+                    self.finish = Some(match r {
+                        "end_turn" | "stop_sequence" => Finish::Stop,
+                        "max_tokens" => Finish::Length,
+                        "tool_use" => Finish::ToolUse,
+                        r => Finish::Other(r.to_owned()),
+                    });
+                }
+                if let Some(n) = v.pointer("/usage/output_tokens").and_then(Value::as_u64) {
+                    self.usage.output = n;
+                }
+            }
+            "message_stop" => {
+                out.push_back(Delta::Usage(self.usage));
+                out.push_back(Delta::Finish(self.finish.take().unwrap_or(Finish::Stop)));
+                return Ok(true);
+            }
+            "error" => return Err(Error::Provider(text(&v, "/error/message").to_owned())),
+            _ => {}
+        }
+        Ok(false)
+    }
+}

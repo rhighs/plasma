@@ -1,0 +1,85 @@
+mod anthropic;
+mod openai_chat;
+mod openai_responses;
+
+use std::collections::VecDeque;
+
+use serde_json::{Map, Value};
+
+use crate::cell::Wire;
+use crate::error::Error;
+use crate::sse::Frame;
+use crate::types::{Delta, ModelRequest, Part};
+
+pub(crate) fn body(w: Wire, req: &ModelRequest) -> (&'static str, Value) {
+    match w {
+        Wire::Anthropic => ("/messages", anthropic::body(req)),
+        Wire::OpenaiChat => ("/chat/completions", openai_chat::body(req)),
+        Wire::OpenaiResponses => ("/responses", openai_responses::body(req)),
+    }
+}
+
+pub(crate) enum State {
+    Anthropic(anthropic::State),
+    Chat(openai_chat::State),
+    Responses(openai_responses::State),
+}
+
+impl State {
+    pub fn new(w: Wire) -> Self {
+        match w {
+            Wire::Anthropic => Self::Anthropic(Default::default()),
+            Wire::OpenaiChat => Self::Chat(Default::default()),
+            Wire::OpenaiResponses => Self::Responses(Default::default()),
+        }
+    }
+
+    /// Returns true once the response is finished.
+    pub fn frame(&mut self, f: &Frame, out: &mut VecDeque<Delta>) -> Result<bool, Error> {
+        match self {
+            Self::Anthropic(s) => s.frame(f, out),
+            Self::Chat(s) => s.frame(f, out),
+            Self::Responses(s) => s.frame(f, out),
+        }
+    }
+
+    pub fn eof(&mut self, out: &mut VecDeque<Delta>) -> Result<(), Error> {
+        match self {
+            Self::Chat(s) => s.eof(out),
+            Self::Anthropic(_) | Self::Responses(_) => Err(Error::Truncated),
+        }
+    }
+}
+
+fn json(data: &str) -> Result<Value, Error> {
+    serde_json::from_str(data).map_err(|e| Error::Decode(e.to_string()))
+}
+
+fn num(v: &Value, ptr: &str) -> u64 {
+    v.pointer(ptr).and_then(Value::as_u64).unwrap_or(0)
+}
+
+fn text<'a>(v: &'a Value, ptr: &str) -> &'a str {
+    v.pointer(ptr).and_then(Value::as_str).unwrap_or("")
+}
+
+fn emit(out: &mut VecDeque<Delta>, s: &str, f: fn(String) -> Delta) {
+    if !s.is_empty() {
+        out.push_back(f(s.to_owned()));
+    }
+}
+
+fn joined_text(parts: &[Part]) -> String {
+    parts
+        .iter()
+        .filter_map(|p| match p {
+            Part::Text(t) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn obj(pairs: impl IntoIterator<Item = (&'static str, Value)>) -> Map<String, Value> {
+    pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()
+}

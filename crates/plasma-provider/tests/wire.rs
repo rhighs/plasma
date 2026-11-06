@@ -1,0 +1,334 @@
+use std::time::Duration;
+
+use futures_util::StreamExt;
+use plasma_provider::{
+    Auth, Cell, Delta, Error, Finish, Key, Message, ModelRequest, Part, Role, Tool, Usage, Wire,
+    http_client, stream,
+};
+use serde_json::json;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio::task::JoinHandle;
+
+type Test = Result<(), Box<dyn std::error::Error>>;
+
+const IDLE: Duration = Duration::from_secs(5);
+
+/// One-shot HTTP/1.1 server: captures the request, then writes `head` and each
+/// chunk, sleeping `gap` between chunks, and closes.
+async fn serve(
+    head: &str,
+    chunks: Vec<Vec<u8>>,
+    gap: Duration,
+) -> std::io::Result<(String, JoinHandle<std::io::Result<String>>)> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}/v1", listener.local_addr()?);
+    let head = head.to_owned();
+    let task = tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await?;
+        let mut buf = Vec::new();
+        let mut tmp = [0u8; 4096];
+        loop {
+            let n = sock.read(&mut tmp).await?;
+            buf.extend_from_slice(&tmp[..n]);
+            let text = String::from_utf8_lossy(&buf).to_string();
+            if let Some(end) = text.find("\r\n\r\n") {
+                let len = text[..end]
+                    .lines()
+                    .find_map(|l| {
+                        l.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .map(|v| v.trim().to_owned())
+                    })
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .unwrap_or(0);
+                if buf.len() >= end + 4 + len || n == 0 {
+                    break;
+                }
+            }
+            if n == 0 {
+                break;
+            }
+        }
+        sock.write_all(head.as_bytes()).await?;
+        for c in chunks {
+            sock.write_all(&c).await?;
+            sock.flush().await?;
+            tokio::time::sleep(gap).await;
+        }
+        sock.shutdown().await?;
+        Ok(String::from_utf8_lossy(&buf).to_string())
+    });
+    Ok((url, task))
+}
+
+const SSE_HEAD: &str =
+    "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
+
+fn fixture(name: &str) -> std::io::Result<Vec<Vec<u8>>> {
+    let bytes = std::fs::read(format!(
+        "{}/tests/fixtures/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    ))?;
+    Ok(bytes.chunks(13).map(<[u8]>::to_vec).collect())
+}
+
+fn cell(wire: Wire, base_url: &str) -> Cell {
+    Cell {
+        name: "test".into(),
+        wire,
+        base_url: base_url.into(),
+        auth: Auth::Key {
+            env: "PLASMA_TEST_UNSET_KEY".into(),
+            header: None,
+        },
+        headers: vec![("x-extra".into(), "1".into())],
+        models: Vec::new(),
+    }
+}
+
+fn request() -> ModelRequest {
+    ModelRequest {
+        model: "m".into(),
+        system: Some("be brief".into()),
+        messages: vec![
+            Message {
+                role: Role::User,
+                parts: vec![Part::Text("hi".into())],
+            },
+            Message {
+                role: Role::Assistant,
+                parts: vec![
+                    Part::Text("ok".into()),
+                    Part::ToolCall {
+                        id: "c0".into(),
+                        name: "read".into(),
+                        input: json!({ "path": "b" }),
+                    },
+                ],
+            },
+            Message {
+                role: Role::User,
+                parts: vec![
+                    Part::ToolResult {
+                        id: "c0".into(),
+                        output: "data".into(),
+                        is_error: false,
+                    },
+                    Part::Text("next".into()),
+                ],
+            },
+        ],
+        tools: vec![Tool {
+            name: "read".into(),
+            description: "Read a file".into(),
+            schema: json!({ "type": "object", "properties": { "path": { "type": "string" } } }),
+        }],
+        max_tokens: Some(1000),
+        effort: None,
+    }
+}
+
+async fn run(
+    wire: Wire,
+    name: &str,
+) -> Result<(Vec<Result<Delta, Error>>, String), Box<dyn std::error::Error>> {
+    let (url, server) = serve(SSE_HEAD, fixture(name)?, Duration::ZERO).await?;
+    let http = http_client()?;
+    let key = Key::new("sk-test");
+    let s = stream(&http, &cell(wire, &url), Some(&key), &request(), IDLE).await?;
+    let out = s.collect().await;
+    Ok((out, server.await??))
+}
+
+fn expected() -> Vec<Delta> {
+    vec![
+        Delta::Text("Hello".into()),
+        Delta::Text(" world".into()),
+        Delta::ToolStart {
+            idx: 0,
+            id: "call_1".into(),
+            name: "read".into(),
+        },
+        Delta::ToolArgs {
+            idx: 0,
+            fragment: "{\"path\":".into(),
+        },
+        Delta::ToolArgs {
+            idx: 0,
+            fragment: "\"a.txt\"}".into(),
+        },
+        Delta::ToolEnd { idx: 0 },
+        Delta::Usage(Usage {
+            input: 10,
+            output: 5,
+            cache_read: 2,
+            cache_write: 0,
+            reasoning: 0,
+        }),
+        Delta::Finish(Finish::ToolUse),
+    ]
+}
+
+fn ok(out: Vec<Result<Delta, Error>>) -> Result<Vec<Delta>, Error> {
+    out.into_iter().collect()
+}
+
+#[tokio::test]
+async fn every_wire_yields_the_same_deltas() -> Test {
+    let (a, _) = run(Wire::Anthropic, "anthropic.sse").await?;
+    let (c, _) = run(Wire::OpenaiChat, "openai_chat.sse").await?;
+    let (r, _) = run(Wire::OpenaiResponses, "openai_responses.sse").await?;
+    assert_eq!(ok(a)?, expected());
+    assert_eq!(ok(c)?, expected());
+    assert_eq!(ok(r)?, expected());
+    Ok(())
+}
+
+#[tokio::test]
+async fn anthropic_request_shape() -> Test {
+    let (_, req) = run(Wire::Anthropic, "anthropic.sse").await?;
+    assert!(req.starts_with("POST /v1/messages "));
+    let lower = req.to_ascii_lowercase();
+    assert!(lower.contains("x-api-key: sk-test"));
+    assert!(lower.contains("anthropic-version: 2023-06-01"));
+    assert!(lower.contains("x-extra: 1"));
+    assert!(req.contains("\"input_schema\""));
+    assert!(req.contains("\"tool_use_id\":\"c0\""));
+    assert!(req.contains("\"system\":\"be brief\""));
+    Ok(())
+}
+
+#[tokio::test]
+async fn chat_request_shape() -> Test {
+    let (_, req) = run(Wire::OpenaiChat, "openai_chat.sse").await?;
+    assert!(req.starts_with("POST /v1/chat/completions "));
+    assert!(
+        req.to_ascii_lowercase()
+            .contains("authorization: bearer sk-test")
+    );
+    assert!(req.contains("{\"content\":\"data\",\"role\":\"tool\",\"tool_call_id\":\"c0\"}"));
+    assert!(req.contains("\"arguments\":\"{\\\"path\\\":\\\"b\\\"}\""));
+    assert!(req.contains("\"include_usage\":true"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn responses_request_shape() -> Test {
+    let (_, req) = run(Wire::OpenaiResponses, "openai_responses.sse").await?;
+    assert!(req.starts_with("POST /v1/responses "));
+    assert!(req.contains("\"type\":\"function_call_output\""));
+    assert!(req.contains("\"instructions\":\"be brief\""));
+    assert!(req.contains("\"store\":false"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn custom_auth_header() -> Test {
+    let (url, server) = serve(SSE_HEAD, fixture("openai_chat.sse")?, Duration::ZERO).await?;
+    let mut c = cell(Wire::OpenaiChat, &url);
+    c.auth = Auth::Key {
+        env: "X".into(),
+        header: Some("api-key".into()),
+    };
+    let s = stream(&http_client()?, &c, Some(&Key::new("k1")), &request(), IDLE).await?;
+    let _: Vec<_> = s.collect().await;
+    let req = server.await??.to_ascii_lowercase();
+    assert!(req.contains("api-key: k1"));
+    assert!(!req.contains("authorization:"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn idle_stream_times_out() -> Test {
+    let first = b"event: ping\ndata: {\"type\":\"ping\"}\n\n".to_vec();
+    let (url, _server) = serve(
+        SSE_HEAD,
+        vec![first, b"\n".to_vec()],
+        Duration::from_secs(3),
+    )
+    .await?;
+    let idle = Duration::from_millis(200);
+    let s = stream(
+        &http_client()?,
+        &cell(Wire::Anthropic, &url),
+        None,
+        &request(),
+        idle,
+    )
+    .await?;
+    let out: Vec<_> = s.collect().await;
+    assert!(
+        matches!(out.as_slice(), [Err(Error::Timeout(d))] if *d == idle),
+        "{out:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn http_error_is_typed() -> Test {
+    let body = "{\"error\":{\"message\":\"bad key\"}}";
+    let head = format!(
+        "HTTP/1.1 401 Unauthorized\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let (url, _server) = serve(&head, Vec::new(), Duration::ZERO).await?;
+    let res = stream(
+        &http_client()?,
+        &cell(Wire::OpenaiChat, &url),
+        None,
+        &request(),
+        IDLE,
+    )
+    .await;
+    match res {
+        Err(Error::Http { status, body }) => {
+            assert_eq!(status, 401);
+            assert!(body.contains("bad key"));
+        }
+        Err(e) => return Err(format!("wrong error: {e}").into()),
+        Ok(_) => return Err("expected an HTTP error".into()),
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn truncated_stream_is_an_error() -> Test {
+    let mut chunks = fixture("anthropic.sse")?.concat();
+    let cut = String::from_utf8_lossy(&chunks)
+        .find("event: message_delta")
+        .ok_or("fixture")?;
+    chunks.truncate(cut);
+    let (url, _server) = serve(SSE_HEAD, vec![chunks], Duration::ZERO).await?;
+    let s = stream(
+        &http_client()?,
+        &cell(Wire::Anthropic, &url),
+        None,
+        &request(),
+        IDLE,
+    )
+    .await?;
+    let out: Vec<_> = s.collect().await;
+    assert!(matches!(out.last(), Some(Err(Error::Truncated))), "{out:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn provider_error_event() -> Test {
+    let sse = b"event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n".to_vec();
+    let (url, _server) = serve(SSE_HEAD, vec![sse], Duration::ZERO).await?;
+    let s = stream(
+        &http_client()?,
+        &cell(Wire::Anthropic, &url),
+        None,
+        &request(),
+        IDLE,
+    )
+    .await?;
+    let out: Vec<_> = s.collect().await;
+    assert!(
+        matches!(out.as_slice(), [Err(Error::Provider(m))] if m == "Overloaded"),
+        "{out:?}"
+    );
+    Ok(())
+}

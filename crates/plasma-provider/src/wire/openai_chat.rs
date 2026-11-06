@@ -1,0 +1,188 @@
+use std::collections::VecDeque;
+
+use serde_json::{Value, json};
+
+use super::{emit, joined_text, json, num, obj, text};
+use crate::error::Error;
+use crate::sse::Frame;
+use crate::types::{Delta, Finish, ModelRequest, Part, Role, Usage};
+
+pub(super) fn body(req: &ModelRequest) -> Value {
+    let mut msgs: Vec<Value> = req
+        .system
+        .iter()
+        .map(|s| json!({ "role": "system", "content": s }))
+        .collect();
+    for m in &req.messages {
+        let text = joined_text(&m.parts);
+        match m.role {
+            Role::User => {
+                msgs.extend(m.parts.iter().filter_map(|p| match p {
+                    Part::ToolResult { id, output, .. } => {
+                        Some(json!({ "role": "tool", "tool_call_id": id, "content": output }))
+                    }
+                    _ => None,
+                }));
+                if !text.is_empty() {
+                    msgs.push(json!({ "role": "user", "content": text }));
+                }
+            }
+            Role::Assistant => {
+                let calls: Vec<Value> = m
+                    .parts
+                    .iter()
+                    .filter_map(|p| match p {
+                        Part::ToolCall { id, name, input } => Some(json!({
+                            "id": id,
+                            "type": "function",
+                            "function": { "name": name, "arguments": input.to_string() },
+                        })),
+                        _ => None,
+                    })
+                    .collect();
+                let content = if text.is_empty() {
+                    Value::Null
+                } else {
+                    json!(text)
+                };
+                let mut msg = obj([("role", json!("assistant")), ("content", content)]);
+                if !calls.is_empty() {
+                    msg.insert("tool_calls".into(), Value::Array(calls));
+                }
+                msgs.push(Value::Object(msg));
+            }
+        }
+    }
+    let mut b = obj([
+        ("model", json!(req.model)),
+        ("messages", Value::Array(msgs)),
+        ("stream", json!(true)),
+        ("stream_options", json!({ "include_usage": true })),
+    ]);
+    if let Some(n) = req.max_tokens {
+        b.insert("max_tokens".into(), json!(n));
+    }
+    if !req.tools.is_empty() {
+        let tools = req
+            .tools
+            .iter()
+            .map(|t| {
+                json!({
+                    "type": "function",
+                    "function": { "name": t.name, "description": t.description, "parameters": t.schema },
+                })
+            })
+            .collect();
+        b.insert("tools".into(), tools);
+    }
+    if let Some(e) = req.effort {
+        b.insert("reasoning_effort".into(), json!(e.as_str()));
+    }
+    Value::Object(b)
+}
+
+/// Chat streams tool calls one after another, so a new call id closes the
+/// previous call.
+#[derive(Default)]
+pub(crate) struct State {
+    open: Option<(u32, String)>,
+    next: u32,
+    usage: Usage,
+    finish: Option<Finish>,
+}
+
+impl State {
+    pub fn frame(&mut self, f: &Frame, out: &mut VecDeque<Delta>) -> Result<bool, Error> {
+        if f.data == "[DONE]" {
+            self.end(out);
+            return Ok(true);
+        }
+        let v = json(&f.data)?;
+        if let Some(e) = v.get("error") {
+            let msg = e
+                .get("message")
+                .and_then(Value::as_str)
+                .map_or_else(|| e.to_string(), str::to_owned);
+            return Err(Error::Provider(msg));
+        }
+        if let Some(u) = v.get("usage").filter(|u| u.is_object()) {
+            let cached = num(u, "/prompt_tokens_details/cached_tokens");
+            self.usage = Usage {
+                input: num(u, "/prompt_tokens").saturating_sub(cached),
+                output: num(u, "/completion_tokens"),
+                cache_read: cached,
+                cache_write: 0,
+                reasoning: num(u, "/completion_tokens_details/reasoning_tokens"),
+            };
+        }
+        let Some(choice) = v.pointer("/choices/0") else {
+            return Ok(false);
+        };
+        let reasoning = text(choice, "/delta/reasoning_content");
+        let reasoning = if reasoning.is_empty() {
+            text(choice, "/delta/reasoning")
+        } else {
+            reasoning
+        };
+        emit(out, reasoning, Delta::Reasoning);
+        emit(out, text(choice, "/delta/content"), Delta::Text);
+        for tc in choice
+            .pointer("/delta/tool_calls")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let id = text(tc, "/id");
+            if !id.is_empty() && self.open.as_ref().is_none_or(|o| o.1 != id) {
+                self.close(out);
+                let idx = self.next;
+                self.next += 1;
+                self.open = Some((idx, id.to_owned()));
+                out.push_back(Delta::ToolStart {
+                    idx,
+                    id: id.to_owned(),
+                    name: text(tc, "/function/name").to_owned(),
+                });
+            }
+            let frag = text(tc, "/function/arguments");
+            if let Some((idx, _)) = &self.open
+                && !frag.is_empty()
+            {
+                out.push_back(Delta::ToolArgs {
+                    idx: *idx,
+                    fragment: frag.to_owned(),
+                });
+            }
+        }
+        if let Some(r) = choice.get("finish_reason").and_then(Value::as_str) {
+            self.close(out);
+            self.finish = Some(match r {
+                "stop" => Finish::Stop,
+                "length" => Finish::Length,
+                "tool_calls" | "function_call" => Finish::ToolUse,
+                r => Finish::Other(r.to_owned()),
+            });
+        }
+        Ok(false)
+    }
+
+    pub fn eof(&mut self, out: &mut VecDeque<Delta>) -> Result<(), Error> {
+        if self.finish.is_none() {
+            return Err(Error::Truncated);
+        }
+        self.end(out);
+        Ok(())
+    }
+
+    fn close(&mut self, out: &mut VecDeque<Delta>) {
+        if let Some((idx, _)) = self.open.take() {
+            out.push_back(Delta::ToolEnd { idx });
+        }
+    }
+
+    fn end(&mut self, out: &mut VecDeque<Delta>) {
+        self.close(out);
+        out.push_back(Delta::Usage(self.usage));
+        out.push_back(Delta::Finish(self.finish.take().unwrap_or(Finish::Stop)));
+    }
+}
