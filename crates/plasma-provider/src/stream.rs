@@ -31,7 +31,12 @@ pub async fn stream(
     req: &ModelRequest,
     idle: Duration,
 ) -> Result<DeltaStream, Error> {
-    let (path, body) = wire::body(cell.wire, req);
+    let (path, mut body) = wire::body(cell.wire, req);
+    if cell.auth == Auth::ChatGpt
+        && let Some(b) = body.as_object_mut()
+    {
+        b.remove("max_output_tokens");
+    }
     let mut rb = http
         .post(format!("{}{path}", cell.base_url))
         .header("accept", "text/event-stream")
@@ -41,11 +46,21 @@ pub async fn stream(
     }
     if let Some(k) = key {
         rb = match &cell.auth {
+            Auth::ChatGpt => {
+                let rb = rb
+                    .bearer_auth(&k.secret)
+                    .header("originator", "opencode")
+                    .header("x-codex-beta-features", "remote_compaction_v2");
+                match &k.account {
+                    Some(a) => rb.header("chatgpt-account-id", a.as_str()),
+                    None => rb,
+                }
+            }
             Auth::Key {
                 header: Some(h), ..
-            } => rb.header(h.as_str(), k.0.as_str()),
-            _ if cell.wire == Wire::Anthropic => rb.header("x-api-key", k.0.as_str()),
-            _ => rb.bearer_auth(&k.0),
+            } => rb.header(h.as_str(), k.secret.as_str()),
+            _ if cell.wire == Wire::Anthropic => rb.header("x-api-key", k.secret.as_str()),
+            _ => rb.bearer_auth(&k.secret),
         };
     }
     for (k, v) in &cell.headers {
