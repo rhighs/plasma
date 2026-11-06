@@ -2,19 +2,13 @@
 
 # plasma
 
-plasma is a terminal coding agent. You run `plasma` in a project; a Rust terminal UI connects to a local background server, and the server runs the agent: it reads and edits files, runs shell commands, and starts subagents and workflows. It does not stop to ask for permission, but `deny` rules you write still block. Sessions, workflow runs and tasks are stored in a local SQLite database, so they survive Esc, restarts and crashes.
+plasma is a terminal coding agent written in Rust. Run `plasma` in a project: one process runs the agent kernel and a local server, and the Rust terminal UI attaches to it. The agent reads and edits files, runs shell commands, asks before anything a rule does not allow, and starts subagents and workflows. Sessions, tasks and workflow runs live in a local SQLite event log, so they survive interrupts, restarts and crashes.
 
-Status: the server and runtime are TypeScript on Bun (`packages/`); the TUI is Rust (`crates/`). The server is being rewritten in Rust ([`docs/plans/2026-10-26-001-refactor-rust-plasma-core-plan.md`](docs/plans/2026-10-26-001-refactor-rust-plasma-core-plan.md)). Cells, modules that extend the harness, are designed and not built yet.
-
-macOS and Linux (glibc or musl), x64 and arm64; Windows x64 through `install.ps1`.
+macOS and Linux, x64 and arm64.
 
 ## Install
 
-Prerequisites:
-
-- [Bun](https://bun.sh) exactly 1.4.2, the version pinned in `package.json`; the installer stops on any other version.
-- Rust and `cargo` from [rustup](https://rustup.rs). `rust-toolchain.toml` pins the toolchain and rustup installs it on the first build.
-- `git`, and an API key for a model provider or a local OpenAI-compatible server.
+Prerequisites: Rust and `cargo` from [rustup](https://rustup.rs) (`rust-toolchain.toml` pins the toolchain), `git`, and a model provider: an API key, a ChatGPT subscription, or a local OpenAI-compatible server.
 
 ```sh
 git clone https://github.com/superaligned-to/plasma
@@ -22,88 +16,68 @@ cd plasma
 ./install.sh
 ```
 
-`install.sh` runs `bun install --frozen-lockfile`, builds `packages/cli/dist/plasma` (CLI and server) and `packages/cli/dist/plasma-tui` (the Rust client), and links both into `~/.local/bin` (or `$PLASMA_BIN_DIR`). On Windows run `powershell -ExecutionPolicy Bypass -File install.ps1`. `bun run unlink` removes the links.
-
-`plasma` launches `plasma-tui` from next to its own executable; set `PLASMA_TUI_BIN` to use another build. A client whose version does not match is refused.
+`install.sh` builds `plasma` and `plasma-tui` in release mode, copies them to `~/.local/share/plasma/bin` (or `$PLASMA_INSTALL_DIR`) and links `plasma` into `~/.local/bin` (or `$PLASMA_BIN_DIR`).
 
 ## Run
 
 ```sh
 cd ~/code/my-project
+export ANTHROPIC_API_KEY=...        # or OPENAI_API_KEY, OPENROUTER_API_KEY, ...
 plasma
 ```
 
-The first launch starts a background server, then opens the TUI as a small viewport at the bottom of the terminal; everything above it stays ordinary scrollback.
-
-- Connect a provider with `plasma auth login`, or export its key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, …) before starting. Local endpoints go under `providers` in `plasma.json`.
-- `ctrl+m` opens the model list, `ctrl+c` interrupts the running turn, `ctrl+o` expands the newest tool run, `ctrl+w` opens workflows.
-- Ask for the built-in Ultra workflow in a prompt, or include `ultracode` to have the agent write and run a workflow for the task.
+- Pick a default model in `~/.config/plasma/config.toml` (`model = "anthropic/claude-sonnet-4-5"`) or with `PLASMA_MODEL`; `ctrl+m` switches the session's model.
+- `plasma login chatgpt` uses a ChatGPT subscription instead of a key.
+- Any OpenAI-compatible endpoint is a cell: drop a `cell.toml` in `~/.config/plasma/cells/<name>/`. See [settings](docs/settings.md#cells).
+- `plasma doctor` prints paths, cells, credentials, the default model and the size of the first request.
+- `ctrl+c` interrupts the running turn, `ctrl+w` opens workflows, `!cmd` runs a shell command.
 
 ## How it works
 
 ```text
-TUI (crates/plasma-tui*) ──HTTP + SSE──▶ server (packages/server) ──▶ core (packages/core) ──▶ packages/ai
-                                                                        │
-                                              SQLite ~/.local/share/plasma/plasma-<channel>.db
+plasma-tui ──HTTP + SSE──▶ plasma-server ──▶ plasma-kernel ──▶ provider cells
+                                                 │ tools · hooks (ACLP) · agents · workflows
+                                                 ▼
+                                   SQLite event log ~/.local/share/plasma/kernel.db
 ```
 
-- `plasma` finds or starts one background server per channel (`stable` for the installed binary, `local` for source runs) on `127.0.0.1`, registered in `~/.local/state/plasma/service-<channel>.json` (mode 0600). It hands the server URL and password to `plasma-tui` on stdin.
-- Sessions live in the server, so closing the TUI does not stop a running agent and several TUIs can attach. `--standalone` runs a private server that exits with the TUI; `plasma serve` runs only the server.
-- A prompt is admitted to a durable inbox, the runner assembles instructions, history and tools, makes one model call per step, runs tool calls inside the step, and loops until the model stops calling tools. Compaction writes a checkpoint near the context limit.
+- One prompt runs at a time per session; others queue. Each step is one model call; tool calls run inside it, and the loop continues until the model stops calling tools.
+- The system prompt and tool schemas are kept small: the first request for an empty project is under 1k tokens, checked by a test.
+- Kernel lifecycle points are [ACLP](https://github.com/superaligned-to/aclp) standard events, so an ACLP server can observe, rewrite or deny model and tool calls.
+- The `agent` tool starts subagents in child sessions, in the foreground or background. Workflow scripts use the same `agent`, `parallel`, `pipeline` and `phase` API as Claude Code and run on embedded QuickJS with a durable journal.
 
-[`docs/architecture.md`](docs/architecture.md) has the ownership table for each subsystem.
+[`docs/architecture.md`](docs/architecture.md) has the crate map.
 
 ## Documentation
 
 | Document | Contents |
 |---|---|
-| [`docs/configuration.md`](docs/configuration.md) | `plasma.json`, providers, agents, MCP entries, TUI settings, environment variables |
-| [`docs/features.md`](docs/features.md) | Permissions, sessions, goals, workflows, subagents, tools, providers, skills, MCP, hooks, themes |
+| [`docs/architecture.md`](docs/architecture.md) | Crates, cells, hooks, server, subagents, workflows |
+| [`docs/settings.md`](docs/settings.md) | `config.toml`, cells, credentials, client files |
 | [`docs/cli.md`](docs/cli.md) | Command-line reference |
-| [`docs/troubleshooting.md`](docs/troubleshooting.md) | FAQ and troubleshooting |
-| [`docs/cheatsheet.md`](docs/cheatsheet.md) | Every TUI key and slash command |
-| [`docs/workflows.md`](docs/workflows.md) | Workflows, tasks, mailbox, hooks |
-| [`docs/tui-interfaces.md`](docs/tui-interfaces.md) | The Rust TUI's screen contract |
-| [`docs/settings.md`](docs/settings.md), [`docs/skills.md`](docs/skills.md), [`docs/themes.md`](docs/themes.md) | Client files, skill locations, palette and terminal tiers |
-| [`docs/harnesses.md`](docs/harnesses.md) | Server-owned Codex and Claude Code harnesses |
-| [`docs/upstream.md`](docs/upstream.md) | Relationship to OpenCode v2 and intentional divergences |
+| [`docs/cheatsheet.md`](docs/cheatsheet.md) | TUI keys and slash commands |
+| [`docs/workflows.md`](docs/workflows.md) | Workflows and tasks in the TUI, writing a workflow |
+| [`docs/extensions.md`](docs/extensions.md) | Cells and ACLP hooks |
+| [`docs/tui-interfaces.md`](docs/tui-interfaces.md), [`docs/themes.md`](docs/themes.md) | The TUI's screen contract, palette and terminal tiers |
+| [`docs/troubleshooting.md`](docs/troubleshooting.md) | FAQ |
+| [`docs/benchmarks.md`](docs/benchmarks.md) | Frame budgets and prompt size |
+| [`docs/upstream.md`](docs/upstream.md) | Relationship to OpenCode v2 |
 | [`AGENTS.md`](AGENTS.md) | Rules for agents changing this repository |
 
 ## Development
 
-plasma is a lean fork of [OpenCode v2](https://github.com/anomalyco/opencode). The desktop GUI lives in [superaligned-to/plasma-gui](https://github.com/superaligned-to/plasma-gui).
-
 ```sh
-bun install --frozen-lockfile
-bun run fix:dependencies
-cargo build -p plasma-tui
-PLASMA_TUI_BIN=$PWD/target/debug/plasma-tui bun run dev   # CLI from source, channel local
-bun run build                                              # dist/plasma and dist/plasma-tui
-bun run check                                              # TypeScript gate
-./script/gate                                              # Rust gate: fmt, clippy, build, tests
-cd packages/core && bun run test                           # Bun tests run per package
+cargo build -p plasma-cli -p plasma-tui
+target/debug/plasma                            # finds plasma-tui next to itself
+./script/gate                                  # fmt, clippy, build, tests
+python3 -I script/smoke/plasma-rust-smoke.py   # PTY smoke against a mock provider
 ```
 
-`script/smoke/tui-rust-smoke.sh` is the PTY smoke test (launch, streaming, approval, interrupt, quit, terminal restore). `script/screenshots/take.sh` regenerates `docs/screenshots/`. Frame-time budgets are in [`docs/benchmarks.md`](docs/benchmarks.md).
-
-| Path | What it is |
-|---|---|
-| `packages/cli` | The `plasma` binary: commands, service discovery, `cli.json`, keybind manifest, TUI launch, build |
-| `crates/plasma-tui` | The Rust terminal UI: terminal, keys, rendering, overlays, logs |
-| `crates/plasma-tui-core` | The TUI's pure `AppState` reducer |
-| `crates/plasma-protocol` | The TUI's HTTP and SSE client, checked against `packages/protocol/openapi.json` |
-| `packages/server`, `packages/protocol`, `packages/client` | HTTP API server, its contract, and the generated TypeScript client |
-| `packages/core`, `packages/ai` | Runtime (sessions, runner, agents, tools, workflows, MCP, providers, storage) and model transports |
-| `packages/schema`, `packages/plugin`, `packages/util` | Shared schemas, the server plugin API, utilities |
-| `packages/aclp`, `packages/codemode`, `packages/merman`, `packages/rooms` | ACLP hooks, confined code execution, diagram rendering, the rooms plugin |
-| `packages/http-recorder`, `packages/simulation`, `packages/httpapi-codegen`, `packages/script` | Test support, client code generation, build helpers |
-| `plugins/` | User-facing plugins |
-| `script/` | Gate, smoke tests, PTY harness, screenshots, rename tooling, lint rules |
+The desktop GUI lives in [superaligned-to/plasma-gui](https://github.com/superaligned-to/plasma-gui).
 
 ## Security
 
-- plasma runs commands and edits files without asking. Run it where that is acceptable, and write `deny` rules for what must never happen.
-- The background server binds `127.0.0.1` and requires HTTP basic auth. If you bind `serve` elsewhere with `--hostname`, set `PLASMA_PASSWORD` and treat the port as a remote shell.
-- API keys from `plasma auth login` are stored in the local SQLite database under `~/.local/share/plasma`, not in config files.
-- The server password reaches the TUI on stdin, never argv. `state.json` and `tui.log` are mode 0600 and log lines are redacted. The agent's scratch directory is `<tmpdir>/plasma-<uid>`, mode 0700.
-- No telemetry and no update checks. Only the providers and MCP servers you configure are contacted.
+- The server binds `127.0.0.1` and requires HTTP basic auth. Its address and password reach the TUI on stdin, never argv, and the registration file `server.json` is mode 0600 and removed on exit.
+- Writes and shell commands ask unless a rule in `config.toml` or an "allow always" grant allows them; `deny` always wins. Paths outside the project root always ask.
+- API keys come from environment variables or `~/.local/share/plasma/credentials/` and are never logged. The ChatGPT token file is mode 0600.
+- No telemetry and no update checks. Only the providers you configure are contacted.

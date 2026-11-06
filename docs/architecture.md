@@ -1,69 +1,31 @@
 # Architecture
 
+Plasma is one Rust workspace. `plasma` runs the kernel and the HTTP/SSE server in one process and spawns the terminal client, `plasma-tui`, with a one-line JSON handshake on stdin.
+
 ```
-┌───────────────────────────────┐  HTTP + SSE  ┌──────────────┐        ┌──────────────────────────────────────┐
-│ TUI (Rust, inline viewport)   │ ───────────▶ │ server       │ ─────▶ │ core                                 │
-│ crates/plasma-tui          │ ◀─────────── │ packages/    │        │ packages/core                        │
-│   terminal · keys · render    │    events    │ server       │        │ sessions · agents · tools · MCP ·    │
-│ crates/plasma-tui-core     │              │ (HttpApi)    │        │ permissions · providers · storage    │
-│   AppState reducer            │              └──────▲───────┘        └───────────────┬──────────────────────┘
-│ crates/plasma-protocol │                     │                                │ packages/ai (model transports)
-│   hand-written HTTP/SSE       │                     │                                ▼
-└───────────────▲───────────────┘                     │              SQLite (~/.local/share/plasma/plasma-<channel>.db)
-                │ spawned with a stdin handshake      │
-        packages/cli (tui-process.ts)      packages/client (generated from packages/protocol)
+plasma-tui ──HTTP + SSE──▶ plasma-server ──▶ plasma-kernel ──▶ plasma-provider (cells)
+  plasma-tui-core (reducer)                    │  hooks (ACLP)   plasma-tools
+  plasma-protocol (client)                     │  agents, tasks  plasma-workflow (QuickJS)
+                                               ▼
+                                         plasma-store (SQLite event log)
 ```
 
-`packages/cli` is a launcher. `plasma` finds or starts one local background server (the "service") and then spawns the Rust client, `plasma-tui`, through `packages/cli/src/tui-process.ts`:
+| Crate | Owns |
+|---|---|
+| `plasma-store` | SQLite schema and migrations, the append-only event log (global `stream_seq`, per-session `seq`), projections, snapshot watermarks, the data-dir lock. |
+| `plasma-provider` | Provider cells: OpenAI Chat, OpenAI Responses and Anthropic wires, built-in presets, installable `cell.toml`, API keys and the ChatGPT subscription login. |
+| `plasma-tools` | read, write, edit, glob, grep, shell and question tools; permission rules (deny > ask > allow); read-only VCS status and diff. |
+| `plasma-kernel` | Sessions, admission, the step loop, restart recovery, hooks on ACLP events, the system prompt, subagents and tasks, the workflow runner. |
+| `plasma-workflow` | Workflow scripts on embedded QuickJS with a durable journal. |
+| `plasma-server` | The HTTP operations in `plasma_protocol::OPERATIONS` and the SSE stream with cursor resume. |
+| `plasma-cli` | The `plasma` binary: config, server discovery, `serve`, `login`, `doctor`, the TUI launch. |
+| `plasma-protocol` | The client types and operation table; `openapi.json` beside it is the contract document its contract test checks. |
+| `plasma-tui-core` | The pure `AppState` reducer (`Msg`, `Effect`), no I/O. |
+| `plasma-tui` | Terminal, keys, rendering, files and logs. |
 
-1. The CLI resolves the binary. `PLASMA_TUI_BIN` wins. Next is the installed `plasma-tui` next to the `plasma` executable (or `packages/cli/dist/plasma-tui` for a source run). Last, with `PLASMA_TUI_DEV=1`, the workspace build in `target/release` or `target/debug`. A missing binary is a startup error with build instructions. The CLI never falls back to another client.
-2. It runs `plasma-tui --version` and requires the version it was built for (`TUI_CLIENT_VERSION`, `CLIENT_VERSION` in `crates/plasma-tui/src/wiring.rs`).
-3. It spawns the client with an inherited terminal. It writes one JSON handshake line to the client's stdin and closes stdin. The handshake carries the endpoint and its basic-auth credentials, the registration file, the launch arguments (`--continue`, `--session`, `--prompt`) and an optional reload state. The password never appears in argv, and `PLASMA_PASSWORD` is removed from the child environment.
-4. The client reads the handshake, moves terminal input back onto stdin, and owns the terminal until it restores it on quit, panic or signal.
-5. The CLI treats exit code 75 as a reload request: it reads the reload state from the file named in `PLASMA_TUI_RELOAD_STATE` and launches the client again. The Rust v1 client never requests a reload itself. The CLI also stops the client when an installed replacement binary appears, then relaunches it.
+Dependency direction: `plasma-protocol → plasma-tui-core → plasma-tui`, with no dependency on the server crates. `plasma-store`, `plasma-provider`, `plasma-tools` and `plasma-protocol` depend on no workspace crate; `plasma-workflow` depends on the store; `plasma-kernel` on store, provider, tools and workflow; `plasma-server` on the kernel and the protocol types; `plasma-cli` on kernel, server, provider and store. The TUI is a separate process.
 
-`plasma serve` runs only the server. `plasma run` is a headless client.
-
-Dependency direction:
-
-- TypeScript (import-boundary tests): `schema → core, protocol → server`. `client` depends only on `schema` and `protocol`.
-- Rust (Cargo): `plasma-protocol → plasma-tui-core → plasma-tui`. The crates depend on no workspace package. The TUI reaches the server only through `plasma-protocol`, a hand-written client that follows `packages/protocol/openapi.json`. `crates/plasma-protocol/tests/contract.rs` fails when an operation the client calls loses its id, method, path, a parameter, a request field or a required response field in that document.
-- Configuration: the Rust client reads the CLI-owned `cli.json` and never writes it. Its own state is in `state.json`. See [settings](settings.md).
-
-## Ownership
-
-| Concern | Owner | Notes |
-|---|---|---|
-| Sessions | core `Session`, `SessionStore`, `SessionProjector` (global) | Durable prompt admission goes through `session_inbox`; the projector writes `session_message` rows. History reads cache decoded rows between steps (`session/history.ts`). |
-| Execution | core `SessionExecution` + `SessionRunCoordinator` (process-global, keyed by Session ID) | One busy period per Session; interrupt is acknowledged immediately and settles asynchronously; a user stop or a declined permission releases the execution claim, a shutdown keeps it for restart recovery. |
-| Codex and Claude harnesses | core `HarnessRuntime`, `HarnessController`, and contained process bridge | The server is the only process owner. It persists an external-harness snapshot and ordered replay log. The Rust TUI v1 has no harness flows; clients reach them through the generated client. Ambiguous delivery becomes `recovery-required`, never an automatic replay. See [server-owned harnesses](harnesses.md). |
-| Model steps | core `SessionStep` / runner | One `llm.stream` per attempt. Streams carry an abort signal and fail after the provider's `chunkTimeout` (otherwise `PLASMA_STREAM_IDLE_TIMEOUT_MS`, default 10 min) without data, or after the provider's `timeout` in total; either failure feeds the retry and continuation policy. |
-| Tasks | core `Task` (global, `task` table) + `TaskRunner` (per location) | Every subagent, workflow task and teammate is a task row with a status; `TaskRunner` is the only launcher, wraps the child Session in a `Job`, applies timeouts, worktree isolation (kept whenever it has changes) and settles the task. Parent interrupt cascades to foreground children. |
-| Workflows | core `Workflow` + `WorkflowStore` (global, `workflow_run` / `workflow_step` tables) | Scripts from built-ins, `~/.config/plasma/workflows` and `.plasma/workflows`. Each step is journaled with an input fingerprint; resume and retry replay completed steps. One active or paused run per Session; runs still running at boot are marked paused. |
-| Mailbox and teams | core `Mailbox`, `Team` (global) | Durable messages with read times, delivered to idle Sessions as synthetic prompts; teams are explicit (`team_spawn`). |
-| Hooks | core `LifecycleHooks` + hooks plugin | Config `hooks` commands on workflow, task, tool, model, compaction and idle events; they can block or add context. |
-| Permissions and questions | core `Permission`, `Form` (per location) | Server-owned pending state; the TUI shows it in the request zone and reads it again on reconnect. Answers are idempotent by request ID. Waits never expire through inactivity; a server restart resumes the Session, which re-asks. |
-| MCP | core `Mcp` + `McpShared` | Servers from the global config run once per server process and are shared by every location; project servers run per location. stdio children run in their own process group, retry timed-out cold starts, and are closed concurrently within the shutdown grace. |
-| Providers and models | core `Provider`, `Model`, `ModelsDev` (per location) + `packages/ai` | Catalog from a bundled models.dev snapshot; network refresh is opt-in. |
-| Storage | core `Database` (global) | Bun SQLite in WAL mode with a bounded WAL; one server process holds an exclusive lock on the database file. Migrations in `core/src/database/migration`. Tool output larger than 50 KB / 2000 lines is truncated in context and stored under `tool-output/` for 7 days. `plasma db vacuum` and `plasma session prune` are explicit maintenance commands. |
-| Undo | core `Snapshot` + `SessionRevert` | Private git repositories under `<data>/snapshot` record each step; reverts serialize with prompt admission and never overwrite files changed after the turn. Unreferenced snapshots past the retention window are pruned. |
-| Locations | core `LocationServiceMap` + `LocationActivity` | Per-directory service graphs; idle graphs are evicted after 60 minutes unless they own running Sessions. |
-
-"Per location" services are instantiated once per project directory; "global" services once per server process.
-
-## Session data flow
-
-1. The TUI posts a prompt (`POST /api/session/:id/prompt`) with a stable client message ID and shows it at once as a local row → server `session.prompt` → core admits it into `session_inbox` and wakes execution. The admitted inbox item replaces the local row. A rejection becomes a transcript row, and `ctrl+r` submits that prompt again.
-2. The coordinator starts a drain. The runner delivers inbox items, assembles instructions, history and tools, and streams one model step.
-3. Stream events are published on the bus. The projector turns them into `session_message` updates. The server's event feed forwards events over SSE to the TUI, where `plasma-protocol` decodes them and the `AppState` reducer in `plasma-tui-core` applies them. The reducer is the only writer of client state. It also reduces the `session.status` and `session.idle` events to show which sessions are running.
-4. The renderer commits finished blocks to the terminal's scrollback once and keeps live blocks in the inline viewport (see [the terminal interface](tui-interfaces.md)).
-5. Tool calls run inside the step. Permission checks create pending requests, which the TUI answers from its request zone.
-6. When the context nears the model window, compaction writes a checkpoint. History reads start at the latest completed checkpoint, and older rows stay in the database.
-7. On a disconnect, the TUI adds a `connection lost; reconnecting` notice and freezes its timers. On reconnect, it reads the active session, its messages and the other state that missed events could have changed. Startup uses the same path.
-
-Harness-backed sessions use a separate external-process path: clients create or control them through the typed server
-contract, then reconcile from a server snapshot plus ordered replay cursor. They never inherit the native runner's
-restart behavior, because an external CLI may have received work just before a server loss.
+Configuration is `~/.config/plasma/config.toml`, cells under `~/.config/plasma/cells/`, data under `~/.local/share/plasma`. The TUI reads `cli.json` for client settings and never writes it. See [settings](settings.md).
 
 ## Provider cells (Rust)
 
