@@ -174,6 +174,9 @@ def main():
     p.pump(2)
     check("the client starts", p.child.poll() is None)
     reg = f"{root}/data/plasma/server.json"
+    end = time.time() + 15
+    while not os.path.exists(reg) and time.time() < end:
+        p.pump(0.1)
     check("the registration is private", os.path.exists(reg) and (os.stat(reg).st_mode & 0o077) == 0)
     password = json.load(open(reg))["password"] if os.path.exists(reg) else "?"
     ps = subprocess.run(["ps", "-A", "-ww", "-o", "args="], capture_output=True, text=True).stdout
@@ -212,7 +215,7 @@ def main():
     check("a ! command shows its output", p.wait_for("shell-ok"))
 
     p.submit("spawn helper")
-    check("a background agent reports back", p.wait_for('Agent "helper job" completed', 30))
+    check("a background agent reports back", p.wait_for("Agent \u201chelper job\u201d completed", 30))
 
     p.submit("hang now")
     check("a hanging stream shows its partial text", p.wait_for("partial answer"))
