@@ -185,7 +185,7 @@ impl From<plasma_kernel::Error> for ApiErr {
         use plasma_kernel::Error as E;
         let status = match &e {
             E::UnknownSession(_) => 404,
-            E::NoModel(_) | E::Invalid(_) => 400,
+            E::NoModel(_) | E::Invalid(_) | E::Agent(_) => 400,
             E::QueueFull(_) | E::Busy(_) => 409,
             E::Stopped => 503,
             E::Store(_) | E::Provider(_) | E::Config(_) => 500,
@@ -252,15 +252,49 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
         "model.list" => {
             Ok(json!({ "location": { "directory": dir() }, "data": models(&app.opts) }))
         }
-        "agent.list" => Ok(json!({ "location": { "directory": dir() }, "data": [{
-            "id": view::AGENT,
-            "name": view::AGENT,
-            "description": "The default agent",
-            "mode": "primary",
-            "hidden": false,
-            "permissions": [],
-        }]})),
-        "task.list" | "workflow.list" | "workflow.recent" | "workflow.definition.list" => {
+        "agent.list" => {
+            let mut data = vec![json!({
+                "id": view::AGENT,
+                "name": view::AGENT,
+                "description": "The default agent",
+                "mode": "primary",
+                "hidden": false,
+                "permissions": [],
+            })];
+            data.extend(
+                plasma_kernel::agent::defs(Path::new(&dir()))
+                    .into_iter()
+                    .map(|d| {
+                        json!({
+                            "id": d.name,
+                            "name": d.name,
+                            "description": d.description,
+                            "model": d.model.as_deref().map(view::model_ref),
+                            "mode": "subagent",
+                            "hidden": false,
+                            "permissions": [],
+                        })
+                    }),
+            );
+            Ok(json!({ "location": { "directory": dir() }, "data": data }))
+        }
+        "task.list" => {
+            let data: Vec<Value> = app
+                .k
+                .tasks(sid())?
+                .iter()
+                .map(|t| app.task(t))
+                .collect::<Result<_, ApiErr>>()?;
+            Ok(json!({ "data": data }))
+        }
+        "task.get" => app.task(&app.find_task(sid())?),
+        "task.cancel" => {
+            let t = app.find_task(sid())?;
+            app.k.cancel_task(&t.id);
+            app.task(&t)
+        }
+        "task.restart" => app.task(&app.k.restart_task(sid()).await?),
+        "workflow.list" | "workflow.recent" | "workflow.definition.list" => {
             Ok(json!({ "data": [] }))
         }
         "session.list" => {
@@ -472,6 +506,17 @@ impl App {
             .val
             .ok_or_else(|| missing(&format!("unknown session {sid}")))?;
         Ok(view::session(&s, &view::totals(&r.aggregate(sid)?)))
+    }
+
+    fn task(&self, t: &plasma_kernel::Task) -> Res {
+        let usage = view::totals(&self.read().aggregate(&t.session_id)?);
+        Ok(view::task(t, Some(&usage)))
+    }
+
+    fn find_task(&self, id: &str) -> Result<plasma_kernel::Task, ApiErr> {
+        self.k
+            .task(id)?
+            .ok_or_else(|| missing(&format!("unknown task {id}")))
     }
 
     fn status(&self, sid: &str) -> Result<String, ApiErr> {

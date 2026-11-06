@@ -75,13 +75,20 @@ pub fn build(env: &Env) -> String {
     s
 }
 
-/// The first request's fixed prefix: the system prompt and every tool spec.
+/// The first request's fixed prefix: the system prompt, every tool spec
+/// and the `agent` tool.
 pub fn prefix(system: &str) -> String {
     let tools: Vec<serde_json::Value> = plasma_tools::all()
         .into_iter()
         .map(|t| serde_json::json!({ "name": t.name, "description": t.description, "input_schema": t.schema }))
+        .chain([agent_spec()])
         .collect();
     format!("{system}{}", serde_json::Value::Array(tools))
+}
+
+fn agent_spec() -> serde_json::Value {
+    let (desc, schema) = crate::agent::spec(&crate::agent::builtins());
+    serde_json::json!({ "name": crate::agent::NAME, "description": desc, "input_schema": schema })
 }
 
 pub fn estimate(s: &str) -> usize {
@@ -93,7 +100,7 @@ fn read(p: PathBuf) -> Option<(PathBuf, String)> {
     (!text.trim().is_empty()).then_some((p, text))
 }
 
-fn config_dir() -> Option<PathBuf> {
+pub(crate) fn config_dir() -> Option<PathBuf> {
     std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))

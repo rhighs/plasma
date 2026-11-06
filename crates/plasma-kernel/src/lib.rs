@@ -2,9 +2,11 @@
 //! recovery and the live event bus. One writer thread owns the store; every
 //! durable event is broadcast after it commits.
 
+pub mod agent;
 mod history;
 mod hooks;
 pub mod prompt;
+mod task;
 mod turn;
 
 use std::collections::{HashMap, VecDeque};
@@ -31,6 +33,7 @@ pub use hooks::{
 };
 pub use plasma_store::{Message, Part, Session, Snapshot, Tail};
 pub use plasma_tools::{Action, Reply, Rule, Rules};
+pub use task::{AgentResult, AgentSpec, Task, fold as fold_tasks};
 
 pub mod kind {
     pub use plasma_store::kind::{
@@ -50,6 +53,7 @@ pub mod kind {
     pub const PART_DELTA: &str = "part.delta";
     pub const HOOK_DECISION: &str = "hook.decision";
     pub const HOOK_SKIPPED: &str = "hook.skipped";
+    pub const TASK_UPDATED: &str = "task.updated";
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -66,6 +70,8 @@ pub enum Error {
     Config(String),
     /// A request the caller can fix, such as a move to a missing directory.
     Invalid(String),
+    /// An unknown agent type or task.
+    Agent(String),
     Stopped,
 }
 
@@ -78,7 +84,7 @@ impl fmt::Display for Error {
             Self::UnknownSession(id) => write!(f, "unknown session {id}"),
             Self::QueueFull(id) => write!(f, "prompt queue is full for session {id}"),
             Self::Busy(id) => write!(f, "session {id} is running a turn"),
-            Self::Config(msg) | Self::Invalid(msg) => f.write_str(msg),
+            Self::Config(msg) | Self::Invalid(msg) | Self::Agent(msg) => f.write_str(msg),
             Self::Stopped => f.write_str("kernel is shut down"),
         }
     }
@@ -189,6 +195,7 @@ struct Inner {
     /// One queue per hook that takes notifications; cleared on shutdown.
     notify: Mutex<Vec<Notifier>>,
     drops: Arc<AtomicU64>,
+    tasks: Mutex<HashMap<String, task::Live>>,
 }
 
 enum Cmd {
@@ -243,6 +250,7 @@ impl Kernel {
         let notify = notifiers(&hooks, &cfg, &drops)?;
         let mut store = Store::open(dir)?;
         recover(&mut store)?;
+        task::recover(&mut store)?;
         let read = store.reader()?;
         let head = Arc::new(AtomicI64::new(read.head()?));
         let (bus, _) = broadcast::channel(cfg.bus.max(1));
@@ -270,6 +278,7 @@ impl Kernel {
                 hooks,
                 notify: Mutex::new(notify),
                 drops,
+                tasks: Mutex::new(HashMap::new()),
             }),
         })
     }
@@ -326,6 +335,7 @@ impl Kernel {
     /// Stops the session's turn, drops its queue, then deletes it.
     pub async fn delete(&self, sid: &str) -> Result<()> {
         self.session(sid)?;
+        self.cancel_children(sid);
         let task = self.runs().remove(sid).and_then(|run| {
             if let Some(c) = run.cancel {
                 c.cancel();
@@ -570,6 +580,7 @@ impl Kernel {
         for t in tasks {
             let _ = t.await;
         }
+        self.abort_tasks();
         self.inner
             .notify
             .lock()
@@ -695,6 +706,13 @@ impl Kernel {
     fn runs(&self) -> MutexGuard<'_, HashMap<String, Run>> {
         self.inner
             .runs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn live_tasks(&self) -> MutexGuard<'_, HashMap<String, task::Live>> {
+        self.inner
+            .tasks
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
@@ -907,6 +925,12 @@ fn ev(sid: &str, kind: &str, data: Value) -> NewEvent {
         version: 1,
         data,
     }
+}
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
 /// Unique within a process and ordered by creation; a store has one process.

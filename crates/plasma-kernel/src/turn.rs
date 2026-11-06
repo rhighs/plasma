@@ -21,8 +21,8 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    Error, Job, Kernel, Lifecycle, Pending, Resolved, Result, ev, history, id, kind, model_ref,
-    prompt,
+    Error, Job, Kernel, Lifecycle, Pending, Resolved, Result, agent, ev, history, id, kind,
+    model_ref, prompt,
 };
 
 /// One task per busy session: runs queued jobs in order and exits when the
@@ -208,20 +208,41 @@ impl Kernel {
         turn_id: &str,
         cancel: &CancellationToken,
     ) -> Result<&'static str> {
-        let tools: Vec<Tool> = plasma_tools::all()
+        let s0 = self.session(sid)?;
+        let defs = agent::defs(Path::new(&s0.directory));
+        let def = s0
+            .parent_id
+            .as_ref()
+            .and(s0.agent.as_deref())
+            .and_then(|a| agent::find(&defs, a));
+        let allowed = def.and_then(|d| d.tools.as_ref());
+        let mut tools: Vec<Tool> = plasma_tools::all()
             .into_iter()
+            .filter(|t| allowed.is_none_or(|a| a.iter().any(|n| n == t.name)))
             .map(|t| Tool {
                 name: t.name.to_owned(),
                 description: t.description.to_owned(),
                 schema: t.schema,
             })
             .collect();
+        if s0.parent_id.is_none() {
+            let (description, schema) = agent::spec(&defs);
+            tools.push(Tool {
+                name: agent::NAME.to_owned(),
+                description,
+                schema,
+            });
+        }
         let system = match &self.inner.cfg.system {
             Some(s) => s.clone(),
-            None => prompt::build(&prompt::Env::detect(
-                Path::new(&self.session(sid)?.directory),
-                sid,
-            )),
+            None => {
+                let mut p = prompt::build(&prompt::Env::detect(Path::new(&s0.directory), sid));
+                if let Some(d) = def.filter(|d| !d.prompt.is_empty()) {
+                    p.push_str("\n\n");
+                    p.push_str(&d.prompt);
+                }
+                p
+            }
         };
         for step in 1..=self.inner.cfg.max_steps {
             let s = self.session(sid)?;
@@ -330,7 +351,9 @@ impl Kernel {
             let root = PathBuf::from(&s.directory);
             for (c, input) in &calls {
                 let mut input = input.clone();
-                let res = if input.is_object() {
+                let res = if !tools.iter().any(|t| t.name == c.name) {
+                    Err(plasma_tools::Error::Unknown(c.name.clone()))
+                } else if input.is_object() {
                     let d = self
                         .guard(
                             sid,
@@ -371,9 +394,13 @@ impl Kernel {
                                     arguments: input.clone(),
                                 },
                             };
-                            let rules = self.rules(sid, &s.directory)?;
-                            self.run_tool(&mid, &root, owner, input.clone(), rules, cancel)
-                                .await
+                            if c.name == agent::NAME {
+                                self.agent_tool(sid, &input, cancel).await
+                            } else {
+                                let rules = self.rules(sid, &s.directory)?;
+                                self.run_tool(&mid, &root, owner, input.clone(), rules, cancel)
+                                    .await
+                            }
                         }
                     }
                 } else {
@@ -585,7 +612,9 @@ impl Kernel {
                 }),
             );
         }
+        self.task_waiting(&sid, true).await;
         let reply = rx.await.unwrap_or(Reply::Cancel);
+        self.task_waiting(&sid, false).await;
         let _ = self
             .append(vec![ev(
                 &sid,
