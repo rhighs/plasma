@@ -15,6 +15,7 @@ use plasma_tui_core::transcript::tool_detail;
 use plasma_tui_core::{AppState, AssistantPart, MessageKind};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
+use std::collections::HashSet;
 use std::ops::Range;
 
 /// One agent of the tree, placed under the agent that spawned it.
@@ -60,13 +61,22 @@ pub fn panel(state: &AppState) -> AgentPanel {
         return AgentPanel::default();
     };
     let mut agents = Vec::new();
-    collect(state, active, None, &mut agents);
+    let mut seen = HashSet::from([active.to_string()]);
+    collect(state, active, None, &mut seen, &mut agents);
     AgentPanel { agents }
 }
 
 /// Push the children of `parent`, each followed by its own. `indent` is the
-/// tree drawn before a nested level; `None` at the top.
-fn collect(state: &AppState, parent: &str, indent: Option<&str>, out: &mut Vec<AgentRow>) {
+/// tree drawn before a nested level; `None` at the top. A child session
+/// already in the tree is not expanded again, so cyclic task links from the
+/// server cannot recurse forever.
+fn collect(
+    state: &AppState,
+    parent: &str,
+    indent: Option<&str>,
+    seen: &mut HashSet<String>,
+    out: &mut Vec<AgentRow>,
+) {
     let started = |task: &TaskInfo| task.time.started.unwrap_or(task.time.created);
     let mut tasks: Vec<_> = state
         .workflow
@@ -97,11 +107,13 @@ fn collect(state: &AppState, parent: &str, indent: Option<&str>, out: &mut Vec<A
                 format!("{indent}{}", if last { "└─ " } else { "├─ " })
             }),
         });
-        if let Some(session_id) = &task.session_id {
+        if let Some(session_id) = &task.session_id
+            && seen.insert(session_id.clone())
+        {
             let nested = indent.map_or_else(String::new, |indent| {
                 format!("{indent}{}", if last { "   " } else { "│  " })
             });
-            collect(state, session_id, Some(&nested), out);
+            collect(state, session_id, Some(&nested), seen, out);
         }
     }
 }
