@@ -1007,3 +1007,309 @@ async fn a_request_binding_on_a_non_blocking_event_is_rejected() -> Test {
     assert!(matches!(Kernel::open(&e.data, c), Err(Error::Config(_))));
     Ok(())
 }
+
+async fn until_in(
+    rx: &mut broadcast::Receiver<Signal>,
+    sid: &str,
+    want: &str,
+) -> Result<Event, Box<dyn std::error::Error>> {
+    let wait = async {
+        loop {
+            match rx.recv().await {
+                Ok(Signal::Durable(e)) if e.aggregate_id == sid && e.kind == want => return Ok(e),
+                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+    };
+    Ok(tokio::time::timeout(Duration::from_secs(10), wait).await??)
+}
+
+async fn task_status(
+    k: &Kernel,
+    parent: &str,
+    want: &str,
+) -> Result<plasma_kernel::Task, Box<dyn std::error::Error>> {
+    let wait = async {
+        loop {
+            if let Some(t) = k.tasks(parent)?.into_iter().find(|t| t.status == want) {
+                return Ok::<_, Error>(t);
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    Ok(tokio::time::timeout(Duration::from_secs(10), wait).await??)
+}
+
+fn tool_names(body: &Value) -> Vec<String> {
+    body["tools"]
+        .as_array()
+        .map(|ts| {
+            ts.iter()
+                .filter_map(|t| t["function"]["name"].as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn agent_call(kind: &str, background: bool) -> Script {
+    tool(
+        "call_a",
+        "agent",
+        json!({
+            "subagent_type": kind,
+            "description": "look around",
+            "prompt": "find the thing",
+            "run_in_background": background,
+        }),
+    )
+}
+
+#[tokio::test]
+async fn a_foreground_agent_returns_the_child_answer() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![
+        agent_call("general-purpose", false),
+        text("child answer"),
+        text("parent done"),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "delegate").await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+
+    let tool = tool_data(&k, &sid).await?;
+    assert_eq!(tool["status"], "completed", "{tool}");
+    assert_eq!(tool["output"], "child answer");
+    let tasks = k.tasks(&sid)?;
+    assert_eq!(tasks.len(), 1);
+    let t = &tasks[0];
+    assert_eq!(
+        (t.status.as_str(), t.result.as_deref(), t.background),
+        ("completed", Some("child answer"), false)
+    );
+    let child = k
+        .reader()
+        .await?
+        .session(&t.session_id)?
+        .val
+        .ok_or("no child")?;
+    assert_eq!(child.parent_id.as_deref(), Some(sid.as_str()));
+    assert_eq!(child.agent.as_deref(), Some("general-purpose"));
+    let b = bodies.lock().map_err(|_| "poisoned")?.clone();
+    assert!(tool_names(&b[0]).contains(&"agent".to_owned()));
+    assert!(!tool_names(&b[1]).contains(&"agent".to_owned()));
+    assert_eq!(k.task(&t.id)?.as_ref(), Some(t));
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_background_agent_notifies_the_parent() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![
+        agent_call("explore", true),
+        text("same"),
+        text("same"),
+        text("noted"),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "delegate").await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    let started = tool_data(&k, &sid).await?;
+    assert!(
+        started["output"]
+            .as_str()
+            .is_some_and(|o| o.starts_with("Started background agent task_")),
+        "{started}"
+    );
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+
+    let t = &k.tasks(&sid)?[0];
+    assert_eq!((t.status.as_str(), t.background), ("completed", true));
+    let msgs = k.reader().await?.messages(&sid)?.val;
+    let user: Vec<String> = texts(&msgs)
+        .into_iter()
+        .filter(|(r, _)| r == "user")
+        .map(|(_, t)| t)
+        .collect();
+    assert_eq!(user.len(), 2);
+    assert!(user[1].starts_with("<task-notification>"), "{}", user[1]);
+    assert!(user[1].contains(&format!("<task-id>{}</task-id>", t.id)));
+    assert!(user[1].contains("<status>completed</status>"));
+    assert!(user[1].contains("<result>same</result>"));
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_agent_definition_restricts_the_child_tools() -> Test {
+    let e = env()?;
+    let dir = e.work.join(".plasma/agents");
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(
+        dir.join("reader.md"),
+        "---\nname: reader\ndescription: Reads code\ntools: Read, Grep\n---\nOnly read files.\n",
+    )?;
+    let (url, bodies) = serve(vec![
+        agent_call("reader", false),
+        tool("call_w", "write", json!({"path": "x.txt", "content": "no"})),
+        text("read only"),
+        text("ok"),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "delegate").await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+
+    let b = bodies.lock().map_err(|_| "poisoned")?.clone();
+    assert_eq!(tool_names(&b[1]), ["read", "grep"]);
+    let system = b[1]["messages"][0]["content"].as_str().unwrap_or_default();
+    assert!(system.ends_with("Only read files."), "{system}");
+    assert!(!e.work.join("x.txt").exists());
+    let child = &k.tasks(&sid)?[0].session_id;
+    let write = tool_data(&k, child).await?;
+    assert_eq!(write["status"], "error");
+    assert!(
+        write["output"]
+            .as_str()
+            .is_some_and(|o| o.contains("unknown tool")),
+        "{write}"
+    );
+    assert!(
+        plasma_kernel::agent::defs(&e.work)
+            .iter()
+            .any(|d| d.name == "reader")
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_child_permission_is_answered_in_the_child() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![
+        agent_call("general-purpose", false),
+        tool("call_w", "write", json!({"path": "c.txt", "content": "x"})),
+        text("child wrote"),
+        text("parent done"),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "delegate").await?;
+    let req = match until(&mut rx, kind::REQUEST_OPENED).await? {
+        Signal::Durable(ev) => ev,
+        Signal::Live { .. } => return Err("live request".into()),
+    };
+    let t = task_status(&k, &sid, "waiting").await?;
+    assert_eq!(req.aggregate_id, t.session_id);
+    assert!(of(&events(&k, &sid).await?, kind::REQUEST_OPENED).is_empty());
+    assert!(k.reply(&request_id(&req.data)?, Reply::Allow));
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+
+    assert_eq!(std::fs::read_to_string(e.work.join("c.txt"))?, "x");
+    let t = &k.tasks(&sid)?[0];
+    assert_eq!(
+        (t.status.as_str(), t.result.as_deref()),
+        ("completed", Some("child wrote"))
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn interrupting_the_parent_cancels_its_foreground_child() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![
+        agent_call("general-purpose", false),
+        hang(&["partial"]),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "delegate").await?;
+    let child = task_status(&k, &sid, "running").await?.session_id;
+    until_in(&mut rx, &child, kind::STEP_STARTED).await?;
+    assert!(k.interrupt(&sid));
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+
+    let t = &k.tasks(&sid)?[0];
+    assert_eq!(t.status, "cancelled");
+    assert!(!k.cancel_task(&t.id));
+    let r = k.reader().await?;
+    assert_eq!(
+        r.session(&child)?.val.map(|s| s.status),
+        Some("idle".into())
+    );
+    assert_eq!(
+        of(&r.aggregate(&child)?, kind::TURN_FINISHED)[0].data["reason"],
+        "interrupted"
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_restart_marks_a_running_task_interrupted_and_restart_reruns_it() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![
+        agent_call("general-purpose", true),
+        hang(&[]),
+        hang(&[]),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "delegate").await?;
+    let child = task_status(&k, &sid, "running").await?.session_id;
+    until_in(&mut rx, &child, kind::STEP_STARTED).await?;
+    k.shutdown().await;
+    drop(k);
+
+    let (url, _) = serve(vec![text("second try"), text("noted")]).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let t = k.tasks(&sid)?.remove(0);
+    assert_eq!(t.status, "cancelled");
+    assert!(t.error.as_deref().is_some_and(|m| m.contains("restarted")));
+
+    let mut rx = k.subscribe();
+    let again = k.restart_task(&t.id).await?;
+    assert_eq!((again.attempt, again.status.as_str()), (2, "running"));
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    let t = k.task(&t.id)?.ok_or("no task")?;
+    assert_eq!(
+        (t.status.as_str(), t.result.as_deref()),
+        ("completed", Some("second try"))
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[test]
+fn a_claude_code_agent_file_parses() {
+    let d = plasma_kernel::agent::parse(
+        "---\nname: reviewer\ndescription: \"Reviews diffs\"\ntools:\n  - Read\n  - Bash\nmodel: sonnet\n---\n\nReview carefully.\n",
+    );
+    assert_eq!(
+        d,
+        Some(plasma_kernel::agent::Def {
+            name: "reviewer".into(),
+            description: "Reviews diffs".into(),
+            tools: Some(vec!["read".into(), "shell".into()]),
+            model: None,
+            prompt: "Review carefully.".into(),
+        })
+    );
+    assert_eq!(plasma_kernel::agent::parse("no frontmatter"), None);
+}
