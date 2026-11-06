@@ -1,17 +1,14 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use plasma_kernel::{
-    Admission, Config, Error, Kernel, NewSession, Signal, ToolCall, ToolFuture, ToolOutput, Tools,
-    kind,
-};
-use plasma_provider::{Auth, Cell, Model, Price, Tool, Wire};
+use plasma_kernel::{Admission, Config, Error, Kernel, NewSession, Reply, Signal, kind};
+use plasma_provider::{Auth, Cell, Model, Price, Wire};
 use plasma_store::Event;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
-use tokio::sync::{Notify, broadcast};
+use tokio::sync::broadcast;
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 
@@ -39,11 +36,12 @@ fn text(t: &str) -> Script {
     }
 }
 
-fn tool(id: &str, args: &str) -> Script {
+fn tool(id: &str, name: &str, args: Value) -> Script {
+    let args = args.to_string();
     Script {
         chunks: vec![
             chunk(
-                json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":id,"type":"function","function":{"name":"echo","arguments":args}}]}}]}),
+                json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":id,"type":"function","function":{"name":name,"arguments":args}}]}}]}),
             ),
             chunk(json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]})),
             chunk(json!({"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":3}})),
@@ -124,31 +122,22 @@ async fn serve(scripts: Vec<Script>) -> std::io::Result<(String, Arc<Mutex<Vec<V
     Ok((url, bodies))
 }
 
-struct Echo {
-    gate: Option<Arc<Notify>>,
+struct Env {
+    _tmp: tempfile::TempDir,
+    data: PathBuf,
+    work: PathBuf,
 }
 
-impl Tools for Echo {
-    fn list(&self) -> Vec<Tool> {
-        vec![Tool {
-            name: "echo".into(),
-            description: "Echo the input.".into(),
-            schema: json!({"type": "object"}),
-        }]
-    }
-
-    fn call(&self, call: ToolCall) -> ToolFuture {
-        let gate = self.gate.clone();
-        Box::pin(async move {
-            if let Some(g) = gate {
-                g.notified().await;
-            }
-            ToolOutput {
-                output: format!("echo {}", call.input),
-                is_error: false,
-            }
-        })
-    }
+fn env() -> std::io::Result<Env> {
+    let tmp = tempfile::tempdir()?;
+    let data = tmp.path().join("data");
+    let work = tmp.path().join("work");
+    std::fs::create_dir_all(&work)?;
+    Ok(Env {
+        _tmp: tmp,
+        data,
+        work,
+    })
 }
 
 fn cfg(dir: &Path, url: &str) -> Config {
@@ -179,14 +168,10 @@ fn cfg(dir: &Path, url: &str) -> Config {
     cfg
 }
 
-fn open(dir: &Path, url: &str, gate: Option<Arc<Notify>>) -> Result<Kernel, Error> {
-    Kernel::open(dir, cfg(dir, url), Arc::new(Echo { gate }))
-}
-
-async fn session(k: &Kernel) -> Result<String, Error> {
+async fn session(k: &Kernel, e: &Env) -> Result<String, Error> {
     k.create(NewSession {
         title: "t".into(),
-        directory: "/tmp".into(),
+        directory: e.work.display().to_string(),
         ..NewSession::default()
     })
     .await
@@ -216,6 +201,20 @@ async fn until(
     Ok(tokio::time::timeout(Duration::from_secs(10), wait).await??)
 }
 
+async fn opened(rx: &mut broadcast::Receiver<Signal>) -> Result<Value, Box<dyn std::error::Error>> {
+    match until(rx, kind::REQUEST_OPENED).await? {
+        Signal::Durable(e) => Ok(e.data),
+        Signal::Live { .. } => Err("live request".into()),
+    }
+}
+
+fn request_id(data: &Value) -> Result<String, Box<dyn std::error::Error>> {
+    Ok(data["request_id"]
+        .as_str()
+        .ok_or("no request id")?
+        .to_owned())
+}
+
 async fn events(k: &Kernel, sid: &str) -> Result<Vec<Event>, Error> {
     Ok(k.reader().await?.aggregate(sid)?)
 }
@@ -237,12 +236,22 @@ fn texts(msgs: &[plasma_kernel::Message]) -> Vec<(String, String)> {
         .collect()
 }
 
+async fn tool_data(k: &Kernel, sid: &str) -> Result<Value, Box<dyn std::error::Error>> {
+    let msgs = k.reader().await?.messages(sid)?.val;
+    let part = msgs
+        .iter()
+        .flat_map(|m| &m.parts)
+        .find(|p| p.kind == "tool")
+        .ok_or("no tool part")?;
+    Ok(part.data.clone())
+}
+
 #[tokio::test]
 async fn a_prompt_runs_one_turn_and_counts_usage_once() -> Test {
-    let dir = tempfile::tempdir()?;
+    let e = env()?;
     let (url, _) = serve(vec![text("Hello")]).await?;
-    let k = open(dir.path(), &url, None)?;
-    let sid = session(&k).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = session(&k, &e).await?;
     let mut rx = k.subscribe();
     assert_eq!(k.prompt(&sid, "r1", "hi").await?, Admission::Started);
     until(&mut rx, kind::PART_DELTA).await?;
@@ -293,44 +302,166 @@ async fn a_prompt_runs_one_turn_and_counts_usage_once() -> Test {
 
 #[tokio::test]
 async fn tool_calls_loop_until_the_model_stops() -> Test {
-    let dir = tempfile::tempdir()?;
-    let (url, bodies) = serve(vec![tool("call_1", r#"{"x":1}"#), text("done")]).await?;
-    let k = open(dir.path(), &url, None)?;
-    let sid = session(&k).await?;
+    let e = env()?;
+    std::fs::write(e.work.join("a.txt"), "hello file\n")?;
+    let (url, bodies) = serve(vec![
+        tool("call_1", "read", json!({"path": "a.txt"})),
+        text("done"),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = session(&k, &e).await?;
     let mut rx = k.subscribe();
     k.prompt(&sid, "r1", "go").await?;
     until(&mut rx, kind::TURN_FINISHED).await?;
 
     let evs = events(&k, &sid).await?;
     assert_eq!(of(&evs, kind::STEP_FINISHED).len(), 2);
-    let msgs = k.reader().await?.messages(&sid)?.val;
-    let tool = msgs
-        .iter()
-        .flat_map(|m| &m.parts)
-        .find(|p| p.kind == "tool")
-        .ok_or("no tool part")?;
-    assert_eq!(tool.data["status"], "completed");
-    assert_eq!(tool.data["output"], r#"echo {"x":1}"#);
+    let tool = tool_data(&k, &sid).await?;
+    assert_eq!(tool["status"], "completed");
+    assert!(
+        tool["output"]
+            .as_str()
+            .is_some_and(|o| o.contains("hello file")),
+        "{tool}"
+    );
 
     let bodies = bodies.lock().map_err(|_| "poisoned")?.clone();
     assert_eq!(bodies.len(), 2);
+    let names: Vec<&Value> = bodies[0]["tools"]
+        .as_array()
+        .ok_or("no tools")?
+        .iter()
+        .map(|t| &t["function"]["name"])
+        .collect();
+    assert!(names.contains(&&json!("read")) && names.contains(&&json!("shell")));
     let second = bodies[1]["messages"].as_array().ok_or("no messages")?;
     assert!(
         second
             .iter()
             .any(|m| m["role"] == "tool" && m["tool_call_id"] == "call_1")
     );
-    assert_eq!(bodies[0]["tools"][0]["function"]["name"], "echo");
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_allowed_permission_runs_the_write() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![
+        tool(
+            "call_1",
+            "write",
+            json!({"path": "b.txt", "content": "new"}),
+        ),
+        text("written"),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "write it").await?;
+    let req = opened(&mut rx).await?;
+    assert_eq!(req["type"], "permission");
+    assert_eq!(req["tool"], "write");
+    assert_eq!(req["call_id"], "call_1");
+    assert!(k.reply(&request_id(&req)?, Reply::Allow));
+    until(&mut rx, kind::TURN_FINISHED).await?;
+
+    assert_eq!(std::fs::read_to_string(e.work.join("b.txt"))?, "new");
+    let tool = tool_data(&k, &sid).await?;
+    assert_eq!(tool["status"], "completed");
+    assert!(
+        tool["patch"].as_str().is_some_and(|p| p.contains("+new")),
+        "{tool}"
+    );
+    let evs = events(&k, &sid).await?;
+    let resolved = of(&evs, kind::REQUEST_RESOLVED);
+    assert_eq!(resolved.len(), 1);
+    assert_eq!(resolved[0].data["reply"]["type"], "allow");
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_denied_permission_reaches_the_model_and_skips_the_write() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![
+        tool(
+            "call_1",
+            "write",
+            json!({"path": "b.txt", "content": "new"}),
+        ),
+        text("ok"),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "write it").await?;
+    let req = opened(&mut rx).await?;
+    assert!(k.reply(&request_id(&req)?, Reply::Deny(None)));
+    until(&mut rx, kind::TURN_FINISHED).await?;
+
+    assert!(!e.work.join("b.txt").exists());
+    let tool = tool_data(&k, &sid).await?;
+    assert_eq!(tool["status"], "error");
+    let bodies = bodies.lock().map_err(|_| "poisoned")?.clone();
+    let result = bodies[1]["messages"]
+        .as_array()
+        .ok_or("no messages")?
+        .iter()
+        .find(|m| m["role"] == "tool")
+        .ok_or("no tool result")?;
+    assert!(
+        result["content"]
+            .as_str()
+            .is_some_and(|c| c.contains("refused write")),
+        "{result}"
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn interrupt_while_asking_cancels_the_request() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![tool(
+        "call_1",
+        "write",
+        json!({"path": "b.txt", "content": "new"}),
+    )])
+    .await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "write it").await?;
+    let req = opened(&mut rx).await?;
+    assert!(k.interrupt(&sid));
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    assert!(!k.reply(&request_id(&req)?, Reply::Allow));
+
+    assert!(!e.work.join("b.txt").exists());
+    let evs = events(&k, &sid).await?;
+    let resolved = of(&evs, kind::REQUEST_RESOLVED);
+    assert_eq!(resolved.len(), 1);
+    assert_eq!(resolved[0].data["reply"]["type"], "cancel");
+    assert_eq!(
+        of(&evs, kind::TURN_FINISHED)[0].data["reason"],
+        "interrupted"
+    );
+    let tool = tool_data(&k, &sid).await?;
+    assert_eq!(tool["output"], "interrupted");
     k.shutdown().await;
     Ok(())
 }
 
 #[tokio::test]
 async fn interrupt_keeps_partial_text_and_promotes_the_queued_prompt() -> Test {
-    let dir = tempfile::tempdir()?;
+    let e = env()?;
     let (url, _) = serve(vec![hang(&["Hel"]), text("second")]).await?;
-    let k = open(dir.path(), &url, None)?;
-    let sid = session(&k).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = session(&k, &e).await?;
     let mut rx = k.subscribe();
     assert_eq!(k.prompt(&sid, "r1", "one").await?, Admission::Started);
     until(&mut rx, kind::PART_DELTA).await?;
@@ -362,10 +493,10 @@ async fn interrupt_keeps_partial_text_and_promotes_the_queued_prompt() -> Test {
 
 #[tokio::test]
 async fn a_repeated_request_id_admits_once() -> Test {
-    let dir = tempfile::tempdir()?;
+    let e = env()?;
     let (url, _) = serve(vec![text("once")]).await?;
-    let k = open(dir.path(), &url, None)?;
-    let sid = session(&k).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = session(&k, &e).await?;
     let mut rx = k.subscribe();
     assert_eq!(k.prompt(&sid, "r1", "hi").await?, Admission::Started);
     assert_eq!(k.prompt(&sid, "r1", "hi").await?, Admission::Duplicate);
@@ -375,18 +506,18 @@ async fn a_repeated_request_id_admits_once() -> Test {
     let evs = events(&k, &sid).await?;
     assert_eq!(of(&evs, kind::PROMPT_QUEUED).len(), 1);
     assert_eq!(of(&evs, kind::TURN_STARTED).len(), 1);
-    let users = k.reader().await?.messages(&sid)?.val;
-    assert_eq!(users.iter().filter(|m| m.role == "user").count(), 1);
+    let msgs = k.reader().await?.messages(&sid)?.val;
+    assert_eq!(msgs.iter().filter(|m| m.role == "user").count(), 1);
     k.shutdown().await;
     Ok(())
 }
 
 #[tokio::test]
 async fn a_restart_marks_the_turn_interrupted_and_retry_runs_it() -> Test {
-    let dir = tempfile::tempdir()?;
+    let e = env()?;
     let (url, _) = serve(vec![hang(&[])]).await?;
-    let k = open(dir.path(), &url, None)?;
-    let sid = session(&k).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = session(&k, &e).await?;
     let mut rx = k.subscribe();
     k.prompt(&sid, "r1", "hi").await?;
     until(&mut rx, kind::STEP_STARTED).await?;
@@ -394,7 +525,7 @@ async fn a_restart_marks_the_turn_interrupted_and_retry_runs_it() -> Test {
     drop(k);
 
     let (url, _) = serve(vec![text("recovered")]).await?;
-    let k = open(dir.path(), &url, None)?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
     let r = k.reader().await?;
     assert_eq!(r.session(&sid)?.val.map(|s| s.status), Some("idle".into()));
     let evs = r.aggregate(&sid)?;
@@ -423,11 +554,11 @@ async fn a_restart_marks_the_turn_interrupted_and_retry_runs_it() -> Test {
 
 #[tokio::test]
 async fn no_usable_model_is_an_actionable_error() -> Test {
-    let dir = tempfile::tempdir()?;
-    let mut c = cfg(dir.path(), "http://127.0.0.1:9/v1");
+    let e = env()?;
+    let mut c = cfg(&e.data, "http://127.0.0.1:9/v1");
     c.model = None;
-    let k = Kernel::open(dir.path(), c, Arc::new(Echo { gate: None }))?;
-    let sid = session(&k).await?;
+    let k = Kernel::open(&e.data, c)?;
+    let sid = session(&k, &e).await?;
     let err = k.prompt(&sid, "r1", "hi").await.err().ok_or("admitted")?;
     assert!(
         matches!(&err, Error::NoModel(m) if m.contains("connect a provider")),
@@ -445,16 +576,25 @@ async fn no_usable_model_is_an_actionable_error() -> Test {
 
 #[tokio::test]
 async fn a_model_switch_applies_at_the_next_step() -> Test {
-    let dir = tempfile::tempdir()?;
-    let (url, bodies) = serve(vec![tool("call_1", "{}"), text("done")]).await?;
-    let gate = Arc::new(Notify::new());
-    let k = open(dir.path(), &url, Some(Arc::clone(&gate)))?;
-    let sid = session(&k).await?;
+    let e = env()?;
+    let (url, bodies) = serve(vec![
+        tool(
+            "call_1",
+            "question",
+            json!({"questions": [{"question": "ok?"}]}),
+        ),
+        text("done"),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = session(&k, &e).await?;
     let mut rx = k.subscribe();
     k.prompt(&sid, "r1", "go").await?;
-    until(&mut rx, "tool.requested").await?;
+    let req = opened(&mut rx).await?;
+    assert_eq!(req["type"], "question");
+    assert_eq!(req["questions"][0]["question"], "ok?");
     k.set_model(&sid, "fake/m2").await?;
-    gate.notify_one();
+    assert!(k.reply(&request_id(&req)?, Reply::Answer(json!("yes"))));
     until(&mut rx, kind::TURN_FINISHED).await?;
 
     let evs = events(&k, &sid).await?;
@@ -475,6 +615,7 @@ async fn a_model_switch_applies_at_the_next_step() -> Test {
     let finished = of(&evs, kind::STEP_FINISHED);
     assert!(finished[0].data["cost"].is_number());
     assert!(finished[1].data["cost"].is_null());
+    assert_eq!(tool_data(&k, &sid).await?["output"], r#""yes""#);
     let sent: Vec<Value> = bodies
         .lock()
         .map_err(|_| "poisoned")?
@@ -488,12 +629,12 @@ async fn a_model_switch_applies_at_the_next_step() -> Test {
 
 #[tokio::test]
 async fn a_silent_provider_fails_the_step_and_leaves_the_session_readable() -> Test {
-    let dir = tempfile::tempdir()?;
+    let e = env()?;
     let (url, _) = serve(vec![hang(&[])]).await?;
-    let mut c = cfg(dir.path(), &url);
+    let mut c = cfg(&e.data, &url);
     c.idle = Duration::from_millis(200);
-    let k = Kernel::open(dir.path(), c, Arc::new(Echo { gate: None }))?;
-    let sid = session(&k).await?;
+    let k = Kernel::open(&e.data, c)?;
+    let sid = session(&k, &e).await?;
     let mut rx = k.subscribe();
     k.prompt(&sid, "r1", "hi").await?;
     until(&mut rx, kind::TURN_FINISHED).await?;

@@ -1484,6 +1484,7 @@ dependencies = [
  "futures-util",
  "plasma-provider",
  "plasma-store",
+ "plasma-tools",
  "reqwest",
  "serde_json",
  "tempfile",

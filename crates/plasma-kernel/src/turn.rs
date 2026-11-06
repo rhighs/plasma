@@ -1,10 +1,17 @@
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::Arc;
+
 use futures_util::StreamExt;
-use plasma_provider::{Delta, Finish, ModelRequest, Usage};
+use plasma_provider::{Delta, Finish, ModelRequest, Tool, Usage};
 use plasma_store::NewEvent;
+use plasma_tools::{Change, Chunk, Ctx, Output, Reply, Request, Stream};
 use serde_json::{Value, json};
+use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use crate::{Job, Kernel, Resolved, Result, ToolCall, ToolOutput, ev, history, id, kind};
+use crate::{Job, Kernel, Pending, Resolved, Result, ev, history, id, kind};
 
 /// One task per busy session: runs queued jobs in order and exits when the
 /// queue is empty or the session is deleted.
@@ -103,7 +110,14 @@ impl Kernel {
         turn_id: &str,
         cancel: &CancellationToken,
     ) -> Result<&'static str> {
-        let tools = self.inner.tools.list();
+        let tools: Vec<Tool> = plasma_tools::all()
+            .into_iter()
+            .map(|t| Tool {
+                name: t.name.to_owned(),
+                description: t.description.to_owned(),
+                schema: t.schema,
+            })
+            .collect();
         for step in 1..=self.inner.cfg.max_steps {
             let s = self.session(sid)?;
             let m = match self.model_for(&s) {
@@ -172,60 +186,47 @@ impl Kernel {
                 }
                 End::Done(f) => f,
             };
-            let dir = s.directory;
+            let root = PathBuf::from(&s.directory);
             for (c, input) in &calls {
                 self.emit(
                     sid,
                     "tool.requested",
                     json!({ "call_id": c.id, "name": c.name }),
                 );
-                let out = match input {
-                    input if !input.is_object() => ToolOutput {
-                        output: format!("invalid tool arguments: {input}"),
-                        is_error: true,
-                    },
-                    input => {
-                        let call = self.inner.tools.call(ToolCall {
-                            session_id: sid.to_owned(),
-                            directory: dir.clone(),
-                            call_id: c.id.clone(),
-                            name: c.name.clone(),
-                            input: input.clone(),
-                        });
-                        let out = tokio::select! {
-                            biased;
-                            () = cancel.cancelled() => None,
-                            out = call => Some(out),
-                        };
-                        let Some(out) = out else {
-                            self.append(vec![tool_part(
-                                sid,
-                                &mid,
-                                c,
-                                input,
-                                "error",
-                                Some("interrupted"),
-                            )])
-                            .await?;
-                            return Ok("interrupted");
-                        };
-                        out
-                    }
+                let res = if input.is_object() {
+                    self.run_tool(sid, &mid, &root, c, input.clone(), cancel)
+                        .await
+                } else {
+                    Err(plasma_tools::Error::Args(format!(
+                        "expected a JSON object, got {input}"
+                    )))
                 };
-                let status = if out.is_error { "error" } else { "completed" };
-                self.append(vec![tool_part(
-                    sid,
-                    &mid,
-                    c,
-                    input,
-                    status,
-                    Some(&out.output),
-                )])
-                .await?;
+                self.close_asks(sid, &c.id).await?;
+                if cancel.is_cancelled() {
+                    self.append(vec![tool_part(
+                        sid,
+                        &mid,
+                        c,
+                        input,
+                        "error",
+                        Some("interrupted"),
+                    )])
+                    .await?;
+                    return Ok("interrupted");
+                }
+                let mut done = match &res {
+                    Ok(o) => tool_part(sid, &mid, c, input, "completed", Some(&o.text)),
+                    Err(e) => tool_part(sid, &mid, c, input, "error", Some(&e.to_string())),
+                };
+                if let Ok(o) = &res {
+                    done.data["data"]["exit"] = json!(o.exit);
+                    done.data["data"]["patch"] = json!(o.change.as_ref().map(Change::patch));
+                }
+                self.append(vec![done]).await?;
                 self.emit(
                     sid,
                     "tool.finished",
-                    json!({ "call_id": c.id, "is_error": out.is_error }),
+                    json!({ "call_id": c.id, "is_error": res.is_err() }),
                 );
             }
             let u = acc.usage;
@@ -263,6 +264,149 @@ impl Kernel {
             }
         }
         Ok("max_steps")
+    }
+
+    /// Runs one call with the kernel as the tools' `ask`, streaming shell
+    /// output as live deltas. Cancellation reaches the tool through `ctx`.
+    async fn run_tool(
+        &self,
+        sid: &str,
+        mid: &str,
+        root: &Path,
+        c: &Call,
+        input: Value,
+        cancel: &CancellationToken,
+    ) -> std::result::Result<Output, plasma_tools::Error> {
+        let (tx, mut rx) = mpsc::channel(64);
+        let k = self.clone();
+        let owner = (sid.to_owned(), c.id.clone());
+        let ctx = Ctx {
+            root: root.to_owned(),
+            cwd: root.to_owned(),
+            rules: self.inner.cfg.rules.clone(),
+            cancel: cancel.clone(),
+            ask: Arc::new(move |req| -> Pin<Box<dyn Future<Output = Reply> + Send>> {
+                Box::pin(k.clone().ask(owner.0.clone(), owner.1.clone(), req))
+            }),
+            out: Some(tx),
+        };
+        let part_id = format!("tool:{}", c.id);
+        let delta = |ch: Chunk| {
+            let stream = if ch.stream == Stream::Stderr {
+                "stderr"
+            } else {
+                "stdout"
+            };
+            self.live(
+                sid,
+                kind::PART_DELTA,
+                json!({ "message_id": mid, "part_id": part_id, "stream": stream, "delta": ch.data }),
+            );
+        };
+        let run = plasma_tools::run(&c.name, input, &ctx);
+        tokio::pin!(run);
+        let res = loop {
+            tokio::select! {
+                res = &mut run => break res,
+                Some(ch) = rx.recv() => delta(ch),
+            }
+        };
+        while let Ok(ch) = rx.try_recv() {
+            delta(ch);
+        }
+        res
+    }
+
+    /// Each permission or question becomes a durable request that stays open
+    /// until `reply` answers it or its call ends.
+    async fn ask(self, sid: String, call_id: String, req: Request) -> Reply {
+        let rid = id("req");
+        let (tx, rx) = oneshot::channel();
+        self.asks().insert(
+            rid.clone(),
+            Pending {
+                sid: sid.clone(),
+                call_id: call_id.clone(),
+                tx,
+            },
+        );
+        let (event, mut data) = match &req {
+            Request::Permission {
+                tool,
+                subject,
+                outside,
+            } => (
+                "permission",
+                json!({ "type": "permission", "tool": tool, "subject": subject, "outside": outside }),
+            ),
+            Request::Question(q) => (
+                "interaction",
+                json!({ "type": "question", "questions": q.get("questions") }),
+            ),
+        };
+        data["request_id"] = json!(rid);
+        data["call_id"] = json!(call_id);
+        if self
+            .append(vec![ev(&sid, kind::REQUEST_OPENED, data)])
+            .await
+            .is_err()
+        {
+            self.asks().remove(&rid);
+            return Reply::Cancel;
+        }
+        let requested = if event == "permission" {
+            "permission.requested"
+        } else {
+            "interaction.requested"
+        };
+        self.emit(&sid, requested, json!({ "request_id": rid }));
+        let reply = rx.await.unwrap_or(Reply::Cancel);
+        let _ = self
+            .append(vec![ev(
+                &sid,
+                kind::REQUEST_RESOLVED,
+                json!({ "request_id": rid, "reply": reply_json(&reply) }),
+            )])
+            .await;
+        let resolved = if event == "permission" {
+            "permission.resolved"
+        } else {
+            "interaction.resolved"
+        };
+        self.emit(&sid, resolved, json!({ "request_id": rid }));
+        reply
+    }
+
+    /// Requests a cancelled tool left open are resolved as cancelled.
+    async fn close_asks(&self, sid: &str, call_id: &str) -> Result<()> {
+        let ids: Vec<String> = {
+            let mut asks = self.asks();
+            let ids: Vec<String> = asks
+                .iter()
+                .filter(|(_, p)| p.sid == sid && p.call_id == call_id)
+                .map(|(k, _)| k.clone())
+                .collect();
+            for i in &ids {
+                asks.remove(i);
+            }
+            ids
+        };
+        if ids.is_empty() {
+            return Ok(());
+        }
+        self.append(
+            ids.iter()
+                .map(|i| {
+                    ev(
+                        sid,
+                        kind::REQUEST_RESOLVED,
+                        json!({ "request_id": i, "reply": reply_json(&Reply::Cancel) }),
+                    )
+                })
+                .collect(),
+        )
+        .await?;
+        Ok(())
     }
 
     async fn fail(&self, sid: &str, turn_id: &str, step: u32, err: &str) -> Result<()> {
@@ -359,6 +503,15 @@ fn input(args: &str) -> Value {
         return json!({});
     }
     serde_json::from_str(args).unwrap_or_else(|_| Value::String(args.to_owned()))
+}
+
+fn reply_json(r: &Reply) -> Value {
+    match r {
+        Reply::Allow => json!({ "type": "allow" }),
+        Reply::Deny(m) => json!({ "type": "deny", "message": m }),
+        Reply::Answer(v) => json!({ "type": "answer", "value": v }),
+        Reply::Cancel => json!({ "type": "cancel" }),
+    }
 }
 
 fn finish_str(f: &Finish) -> &str {

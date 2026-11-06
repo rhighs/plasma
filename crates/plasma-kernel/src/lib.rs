@@ -7,15 +7,13 @@ mod turn;
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
-use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use plasma_provider::{Cell, Key, Tool};
+use plasma_provider::{Cell, Key};
 use plasma_store::{Event, NewEvent, Reader, Store};
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, oneshot};
@@ -23,6 +21,7 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 pub use plasma_store::{Message, Part, Session, Snapshot, Tail};
+pub use plasma_tools::{Action, Reply, Rule, Rules};
 
 pub mod kind {
     pub use plasma_store::kind::{
@@ -35,6 +34,8 @@ pub mod kind {
     pub const STEP_STARTED: &str = "step.started";
     pub const STEP_FINISHED: &str = "step.finished";
     pub const STEP_FAILED: &str = "step.failed";
+    pub const REQUEST_OPENED: &str = "request.opened";
+    pub const REQUEST_RESOLVED: &str = "request.resolved";
     pub const PART_DELTA: &str = "part.delta";
 }
 
@@ -81,6 +82,7 @@ pub struct Config {
     /// Default `<cell>/<model>` for sessions without their own.
     pub model: Option<String>,
     pub system: Option<String>,
+    pub rules: Rules,
     pub max_steps: u32,
     pub queue: usize,
     pub idle: Duration,
@@ -94,6 +96,7 @@ impl Config {
             cred_dir,
             model: None,
             system: None,
+            rules: Rules::default(),
             max_steps: 50,
             queue: 32,
             idle: Duration::from_secs(600),
@@ -130,30 +133,6 @@ pub enum Signal {
     },
 }
 
-#[derive(Debug, Clone)]
-pub struct ToolCall {
-    pub session_id: String,
-    pub directory: String,
-    pub call_id: String,
-    pub name: String,
-    pub input: Value,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ToolOutput {
-    pub output: String,
-    pub is_error: bool,
-}
-
-pub type ToolFuture = Pin<Box<dyn Future<Output = ToolOutput> + Send>>;
-
-/// Interrupt drops the returned future, so implementations must stop their
-/// work on drop.
-pub trait Tools: Send + Sync {
-    fn list(&self) -> Vec<Tool>;
-    fn call(&self, call: ToolCall) -> ToolFuture;
-}
-
 #[derive(Clone)]
 pub struct Kernel {
     inner: Arc<Inner>,
@@ -169,13 +148,13 @@ impl fmt::Debug for Kernel {
 
 struct Inner {
     cfg: Config,
-    tools: Arc<dyn Tools>,
     http: reqwest::Client,
     tx: mpsc::Sender<Cmd>,
     read: Mutex<Reader>,
     bus: broadcast::Sender<Signal>,
     head: Arc<AtomicI64>,
     runs: Mutex<HashMap<String, Run>>,
+    asks: Mutex<HashMap<String, Pending>>,
     epoch: String,
     writer: Mutex<Option<thread::JoinHandle<()>>>,
 }
@@ -197,6 +176,13 @@ struct Run {
     task: Option<JoinHandle<()>>,
 }
 
+/// An open permission or question request, answered through `reply`.
+struct Pending {
+    sid: String,
+    call_id: String,
+    tx: oneshot::Sender<Reply>,
+}
+
 struct Job {
     request_id: Option<String>,
     text: Option<String>,
@@ -205,7 +191,7 @@ struct Job {
 impl Kernel {
     /// Opens the store and marks every turn a previous process left running
     /// as interrupted; nothing resumes on its own.
-    pub fn open(dir: &Path, cfg: Config, tools: Arc<dyn Tools>) -> Result<Self> {
+    pub fn open(dir: &Path, cfg: Config) -> Result<Self> {
         let mut store = Store::open(dir)?;
         recover(&mut store)?;
         let read = store.reader()?;
@@ -224,12 +210,12 @@ impl Kernel {
             inner: Arc::new(Inner {
                 http: plasma_provider::http_client().map_err(Error::Provider)?,
                 cfg,
-                tools,
                 tx,
                 read: Mutex::new(read),
                 bus,
                 head,
                 runs: Mutex::new(HashMap::new()),
+                asks: Mutex::new(HashMap::new()),
                 epoch: id("epoch"),
                 writer: Mutex::new(Some(writer)),
             }),
@@ -352,6 +338,14 @@ impl Kernel {
         true
     }
 
+    /// Answers an open permission or question request. Returns false when
+    /// the request is not open, for example after its turn was interrupted.
+    pub fn reply(&self, request_id: &str, reply: Reply) -> bool {
+        self.asks()
+            .remove(request_id)
+            .is_some_and(|p| p.tx.send(reply).is_ok())
+    }
+
     /// Applies from the next step on.
     pub async fn set_model(&self, sid: &str, model: &str) -> Result<()> {
         self.session(sid)?;
@@ -430,6 +424,13 @@ impl Kernel {
     fn runs(&self) -> MutexGuard<'_, HashMap<String, Run>> {
         self.inner
             .runs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn asks(&self) -> MutexGuard<'_, HashMap<String, Pending>> {
+        self.inner
+            .asks
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
