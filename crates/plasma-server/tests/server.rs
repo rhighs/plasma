@@ -2,13 +2,14 @@
 //! response and event below is decoded by `plasma-protocol` types.
 
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::StreamExt;
 use plasma_kernel::{Config, Kernel};
 use plasma_protocol::sse::{EventClient, EventSource};
 use plasma_protocol::{
-    Client, Endpoint, Event, MessageListQuery, PermissionReply, PromptRequest,
+    Client, Endpoint, Event, MessageListQuery, PermissionReply, PromptFile, PromptRequest,
     SessionCreateRequest, SessionListQuery, SessionMessage,
 };
 use plasma_provider::{Auth, Cell, Model, Wire};
@@ -74,7 +75,10 @@ fn hang(t: &str) -> Script {
     }
 }
 
-async fn provider(scripts: Vec<Script>) -> std::io::Result<String> {
+type Bodies = Arc<Mutex<Vec<String>>>;
+
+/// Serves one script per request and records each request body.
+async fn provider(scripts: Vec<Script>, bodies: Bodies) -> std::io::Result<String> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("http://{}/v1", listener.local_addr()?);
     tokio::spawn(async move {
@@ -100,6 +104,9 @@ async fn provider(scripts: Vec<Script>) -> std::io::Result<String> {
                         })
                         .unwrap_or(0);
                     if buf.len() >= end + 4 + len {
+                        if let Ok(mut b) = bodies.lock() {
+                            b.push(String::from_utf8_lossy(&buf[end + 4..]).into_owned());
+                        }
                         break;
                     }
                 }
@@ -131,6 +138,7 @@ async fn provider(scripts: Vec<Script>) -> std::io::Result<String> {
 
 struct Harness {
     _tmp: tempfile::TempDir,
+    bodies: Bodies,
     work: PathBuf,
     kernel: Kernel,
     client: Client,
@@ -144,10 +152,11 @@ impl Harness {
         let tmp = tempfile::tempdir()?;
         let work = tmp.path().join("work");
         std::fs::create_dir_all(&work)?;
+        let bodies = Bodies::default();
         let cell = Cell {
             name: "fake".into(),
             wire: Wire::OpenaiChat,
-            base_url: provider(scripts).await?,
+            base_url: provider(scripts, Arc::clone(&bodies)).await?,
             auth: Auth::None,
             headers: Vec::new(),
             models: vec![Model {
@@ -178,6 +187,7 @@ impl Harness {
         Ok(Self {
             client: Client::new(endpoint.clone())?,
             _tmp: tmp,
+            bodies,
             work,
             kernel,
             endpoint,
@@ -225,6 +235,14 @@ impl Harness {
             )
             .await?;
         Ok(())
+    }
+
+    fn last_body(&self) -> String {
+        self.bodies
+            .lock()
+            .ok()
+            .and_then(|b| b.last().cloned())
+            .unwrap_or_default()
     }
 
     async fn shutdown(self) {
@@ -635,6 +653,265 @@ async fn a_workflow_runs_its_agents_as_subagents_and_streams_its_run() -> Test {
         .err()
         .ok_or("found")?;
     assert!(matches!(err, plasma_protocol::Error::NotFound(_)), "{err}");
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn allow_always_keeps_the_grant_for_the_rest_of_the_session() -> Test {
+    let h = Harness::start(vec![
+        tool("call_1", "write", json!({"path": "a.txt", "content": "x"})),
+        text(&["done"]),
+        tool("call_2", "write", json!({"path": "a.txt", "content": "y"})),
+        text(&["again"]),
+    ])
+    .await?;
+    let mut ev = h.events().await?;
+    let sid = h.session().await?;
+    h.prompt(&sid, "p1", "write").await?;
+    until(&mut ev, "permission.asked").await?;
+    let open = h.client.permissions(&sid).await?;
+    h.client
+        .reply_permission(&sid, &open[0].id, PermissionReply::Always, None)
+        .await?;
+    until(&mut ev, "session.execution.succeeded").await?;
+    h.prompt(&sid, "p2", "write again").await?;
+    let seen = until(&mut ev, "session.execution.succeeded").await?;
+    let t = types(&seen);
+    assert!(!t.contains(&"permission.asked"), "{t:?}");
+    assert!(t.contains(&"session.tool.success"), "{t:?}");
+    assert_eq!(std::fs::read_to_string(h.work.join("a.txt"))?, "y");
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_project_grant_covers_new_sessions_in_the_directory() -> Test {
+    let h = Harness::start(vec![
+        tool("call_1", "write", json!({"path": "b.txt", "content": "x"})),
+        text(&["done"]),
+        tool("call_2", "write", json!({"path": "b.txt", "content": "z"})),
+        text(&["done"]),
+    ])
+    .await?;
+    let mut ev = h.events().await?;
+    let first = h.session().await?;
+    h.prompt(&first, "p1", "write").await?;
+    until(&mut ev, "permission.asked").await?;
+    let open = h.client.permissions(&first).await?;
+    let res = reqwest::Client::new()
+        .post(format!(
+            "{}api/session/{first}/permission/{}/reply",
+            h.url, open[0].id
+        ))
+        .header(
+            "authorization",
+            plasma_protocol::basic_authorization("plasma", "pw"),
+        )
+        .json(&json!({ "decision": "always", "scope": "project" }))
+        .send()
+        .await?;
+    assert_eq!(res.status().as_u16(), 204);
+    until(&mut ev, "session.execution.succeeded").await?;
+    let second = h.session().await?;
+    h.prompt(&second, "p2", "write").await?;
+    let seen = until(&mut ev, "session.execution.succeeded").await?;
+    assert!(!types(&seen).contains(&"permission.asked"));
+    assert_eq!(std::fs::read_to_string(h.work.join("b.txt"))?, "z");
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shell_command_streams_as_a_tool_step_the_model_sees_next() -> Test {
+    let h = Harness::start(vec![text(&["seen"])]).await?;
+    let mut ev = h.events().await?;
+    let sid = h.session().await?;
+    h.client.shell(&sid, "echo hi").await?;
+    let seen = until(&mut ev, "session.execution.succeeded").await?;
+    let t = types(&seen);
+    for want in [
+        "session.execution.started",
+        "session.tool.called",
+        "session.tool.success",
+        "session.step.ended",
+    ] {
+        assert!(t.contains(&want), "missing {want} in {t:?}");
+    }
+    let page = h
+        .client
+        .messages(&sid, &MessageListQuery::default())
+        .await?;
+    let SessionMessage::Assistant(a) = &page.data[0] else {
+        return Err("the shell step is not an assistant message".into());
+    };
+    let shown = format!("{:?}", a.content);
+    assert!(
+        shown.contains("shell") && shown.contains(r#"text: "hi\n""#),
+        "{shown}"
+    );
+    h.prompt(&sid, "p1", "what did it print?").await?;
+    until(&mut ev, "session.execution.succeeded").await?;
+    let body = h.last_body();
+    assert!(body.contains("echo hi") && body.contains("hi\\n"), "{body}");
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn interrupt_stops_a_shell_command() -> Test {
+    let h = Harness::start(Vec::new()).await?;
+    let mut ev = h.events().await?;
+    let sid = h.session().await?;
+    let other = Client::new(h.endpoint.clone())?;
+    let run = {
+        let sid = sid.clone();
+        tokio::spawn(async move { other.shell(&sid, "sleep 30").await })
+    };
+    until(&mut ev, "session.tool.called").await?;
+    assert!(h.client.interrupt(&sid).await?.interrupted);
+    until(&mut ev, "session.execution.interrupted").await?;
+    tokio::time::timeout(WAIT, run).await???;
+    assert!(h.client.active_sessions().await?.is_empty());
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_diff_lists_changed_files_in_the_session_directory() -> Test {
+    let h = Harness::start(Vec::new()).await?;
+    let git = |args: &[&str]| -> Result<(), Box<dyn std::error::Error>> {
+        let o = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(&h.work)
+            .output()?;
+        if o.status.success() {
+            return Ok(());
+        }
+        Err(format!("git {args:?}: {}", String::from_utf8_lossy(&o.stderr)).into())
+    };
+    git(&["init", "-q"])?;
+    std::fs::write(h.work.join("f.txt"), "one\n")?;
+    git(&["add", "."])?;
+    git(&["commit", "-qm", "chore: init"])?;
+    std::fs::write(h.work.join("f.txt"), "one\ntwo\n")?;
+    std::fs::write(h.work.join("new.txt"), "n\n")?;
+    let sid = h.session().await?;
+    let mut diff = h.client.session_diff(&sid).await?;
+    diff.sort_by(|a, b| a.file.cmp(&b.file));
+    let got: Vec<(&str, u64, &str)> = diff
+        .iter()
+        .map(|d| (d.file.as_str(), d.additions, d.status.as_str()))
+        .collect();
+    assert_eq!(got, vec![("f.txt", 1, "modified"), ("new.txt", 0, "added")]);
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_moves_to_a_directory_relative_to_its_own() -> Test {
+    let h = Harness::start(Vec::new()).await?;
+    std::fs::create_dir_all(h.work.join("sub"))?;
+    let sid = h.session().await?;
+    h.client.move_session(&sid, "sub").await?;
+    let moved = h.client.session(&sid).await?;
+    assert_eq!(
+        moved.location.directory,
+        std::fs::canonicalize(h.work.join("sub"))?.to_string_lossy()
+    );
+    let err = h
+        .client
+        .move_session(&sid, "missing")
+        .await
+        .err()
+        .ok_or("moved to a missing directory")?;
+    assert!(err.message().contains("not a directory"), "{err}");
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_queued_prompt_can_be_cancelled_before_it_runs() -> Test {
+    let h = Harness::start(vec![hang("partial")]).await?;
+    let mut ev = h.events().await?;
+    let sid = h.session().await?;
+    h.prompt(&sid, "p1", "go").await?;
+    until(&mut ev, "session.text.delta").await?;
+    h.prompt(&sid, "p2", "next").await?;
+    h.client.cancel_inbox(&sid, "p2").await?;
+    let seen = until(&mut ev, "session.inbox.cancelled").await?;
+    assert_eq!(
+        seen.last().and_then(|e| e.data["inboxID"].as_str()),
+        Some("p2")
+    );
+    let again = h.client.cancel_inbox(&sid, "p2").await.err();
+    assert!(
+        matches!(again, Some(plasma_protocol::Error::NotFound(_))),
+        "{again:?}"
+    );
+    assert!(h.client.interrupt(&sid).await?.interrupted);
+    until(&mut ev, "session.execution.interrupted").await?;
+    h.client.wait_idle(&sid).await?;
+    let page = h
+        .client
+        .messages(&sid, &MessageListQuery::default())
+        .await?;
+    let users = page
+        .data
+        .iter()
+        .filter(|m| matches!(m, SessionMessage::User(_)))
+        .count();
+    assert_eq!(users, 1);
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn attached_files_reach_the_model_and_a_missing_one_is_rejected() -> Test {
+    let h = Harness::start(vec![text(&["ok"])]).await?;
+    let mut ev = h.events().await?;
+    let sid = h.session().await?;
+    let note = h.work.join("notes.txt");
+    std::fs::write(&note, "remember the milk")?;
+    let file = PromptFile::local(&note.to_string_lossy(), "notes.txt", 5, 15)
+        .ok_or("not an absolute path")?;
+    h.client
+        .prompt(
+            &sid,
+            &PromptRequest {
+                text: "read @notes.txt".into(),
+                files: vec![file],
+                skills: Vec::new(),
+                id: Some("p1".into()),
+                resume: None,
+            },
+        )
+        .await?;
+    until(&mut ev, "session.execution.succeeded").await?;
+    let body = h.last_body();
+    assert!(
+        body.contains("remember the milk") && body.contains("notes.txt"),
+        "{body}"
+    );
+    let gone = PromptFile::local(&h.work.join("gone.txt").to_string_lossy(), "gone.txt", 0, 9)
+        .ok_or("not an absolute path")?;
+    let err = h
+        .client
+        .prompt(
+            &sid,
+            &PromptRequest {
+                text: "read @gone.txt".into(),
+                files: vec![gone],
+                skills: Vec::new(),
+                id: Some("p2".into()),
+                resume: None,
+            },
+        )
+        .await
+        .err()
+        .ok_or("a missing attachment was accepted")?;
+    assert!(err.message().contains("cannot read"), "{err}");
     h.shutdown().await;
     Ok(())
 }

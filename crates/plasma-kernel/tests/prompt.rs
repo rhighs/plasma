@@ -1,7 +1,6 @@
 use std::path::PathBuf;
 
 use plasma_kernel::prompt::{BUDGET, Env, build, estimate};
-use serde_json::json;
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 
@@ -17,13 +16,7 @@ fn empty(cwd: PathBuf) -> Env {
 }
 
 fn prefix(env: &Env) -> String {
-    let (desc, schema) = plasma_kernel::agent::spec(&plasma_kernel::agent::builtins());
-    let tools = plasma_tools::all()
-        .into_iter()
-        .map(|t| json!({ "name": t.name, "description": t.description, "input_schema": t.schema }))
-        .chain([json!({ "name": plasma_kernel::agent::NAME, "description": desc, "input_schema": schema })])
-        .collect::<Vec<_>>();
-    format!("{}{}", build(env), json!(tools))
+    plasma_kernel::prompt::prefix(&build(env))
 }
 
 #[test]

@@ -21,12 +21,18 @@ pub mod kind {
     pub const SESSION_DELETED: &str = "session.deleted";
     pub const MESSAGE_CREATED: &str = "message.created";
     pub const MESSAGE_PART_UPDATED: &str = "message.part.updated";
+    /// An allow rule kept for the aggregate it is written to: a session, or
+    /// `project:<directory>`.
+    pub const PERMISSION_GRANTED: &str = "permission.granted";
 }
 
 const DB: &str = "kernel.db";
 const LOCK: &str = "kernel.lock";
 const BUSY: Duration = Duration::from_secs(5);
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_init.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/0001_init.sql"),
+    include_str!("../migrations/0002_grants.sql"),
+];
 const EVENT_SELECT: &str =
     "SELECT stream_seq, id, aggregate_id, aggregate_seq, type, version, data, created FROM events";
 
@@ -266,7 +272,7 @@ impl Store {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute_batch(
             "DELETE FROM sessions; DELETE FROM messages; DELETE FROM message_parts;
-             UPDATE aggregates SET deleted = 0;",
+             DELETE FROM grants; UPDATE aggregates SET deleted = 0;",
         )?;
         {
             let mut stmt = tx.prepare(&format!("{EVENT_SELECT} ORDER BY stream_seq"))?;
@@ -350,6 +356,21 @@ impl Reader {
             }
             Ok(msgs)
         })
+    }
+
+    /// `(tool, pattern)` allow grants kept for any of `scopes`.
+    pub fn grants(&self, scopes: &[&str]) -> Result<Vec<(String, String)>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT tool, pattern FROM grants WHERE scope = ?1 ORDER BY tool, pattern",
+        )?;
+        let mut out = Vec::new();
+        for s in scopes {
+            let rows = stmt.query_map([s], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            for r in rows {
+                out.push(r?);
+            }
+        }
+        Ok(out)
     }
 
     pub fn aggregate(&self, id: &str) -> Result<Vec<Event>> {

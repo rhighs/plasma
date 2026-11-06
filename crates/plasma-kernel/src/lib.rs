@@ -38,9 +38,11 @@ pub use task::{AgentResult, AgentSpec, Task, fold as fold_tasks};
 
 pub mod kind {
     pub use plasma_store::kind::{
-        MESSAGE_CREATED, MESSAGE_PART_UPDATED, SESSION_CREATED, SESSION_DELETED, SESSION_UPDATED,
+        MESSAGE_CREATED, MESSAGE_PART_UPDATED, PERMISSION_GRANTED, SESSION_CREATED,
+        SESSION_DELETED, SESSION_UPDATED,
     };
     pub const PROMPT_QUEUED: &str = "prompt.queued";
+    pub const PROMPT_CANCELLED: &str = "prompt.cancelled";
     pub const QUEUE_CLEARED: &str = "queue.cleared";
     pub const TURN_STARTED: &str = "turn.started";
     pub const TURN_FINISHED: &str = "turn.finished";
@@ -68,6 +70,8 @@ pub enum Error {
     QueueFull(String),
     Busy(String),
     Config(String),
+    /// A request the caller can fix, such as a move to a missing directory.
+    Invalid(String),
     /// An unknown agent type or task.
     Agent(String),
     Stopped,
@@ -82,7 +86,7 @@ impl fmt::Display for Error {
             Self::UnknownSession(id) => write!(f, "unknown session {id}"),
             Self::QueueFull(id) => write!(f, "prompt queue is full for session {id}"),
             Self::Busy(id) => write!(f, "session {id} is running a turn"),
-            Self::Config(msg) | Self::Agent(msg) => f.write_str(msg),
+            Self::Config(msg) | Self::Invalid(msg) | Self::Agent(msg) => f.write_str(msg),
             Self::Stopped => f.write_str("kernel is shut down"),
         }
     }
@@ -218,12 +222,26 @@ struct Run {
 struct Pending {
     sid: String,
     call_id: String,
+    /// `(tool, subject)` of a permission request, kept by `grant`.
+    grant: Option<(String, String)>,
     tx: oneshot::Sender<Reply>,
 }
 
+#[derive(Default)]
 struct Job {
     request_id: Option<String>,
     text: Option<String>,
+    files: Vec<Attachment>,
+    /// A command the user ran with `!`; it runs instead of a model turn.
+    shell: Option<String>,
+    done: Option<oneshot::Sender<()>>,
+}
+
+/// A file attached to a prompt, already read and size-capped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Attachment {
+    pub path: String,
+    pub text: String,
 }
 
 impl Kernel {
@@ -349,6 +367,16 @@ impl Kernel {
     /// Admits a prompt. A request id already admitted for this session is a
     /// no-op; a prompt while a turn runs joins the bounded queue.
     pub async fn prompt(&self, sid: &str, request_id: &str, text: &str) -> Result<Admission> {
+        self.prompt_files(sid, request_id, text, Vec::new()).await
+    }
+
+    pub async fn prompt_files(
+        &self,
+        sid: &str,
+        request_id: &str,
+        text: &str,
+        files: Vec<Attachment>,
+    ) -> Result<Admission> {
         let s = self.session(sid)?;
         self.model_for(&s).await?;
         if self
@@ -376,8 +404,99 @@ impl Kernel {
             Job {
                 request_id: Some(request_id.to_owned()),
                 text: Some(text.to_owned()),
+                files,
+                ..Job::default()
             },
         ))
+    }
+
+    /// Runs a user command in the session's directory as a turn of its own,
+    /// queued like a prompt, and returns when it exits or is interrupted.
+    pub async fn shell(&self, sid: &str, command: &str) -> Result<()> {
+        self.session(sid)?;
+        if self
+            .runs()
+            .get(sid)
+            .is_some_and(|r| r.queue.len() >= self.inner.cfg.queue)
+        {
+            return Err(Error::QueueFull(sid.to_owned()));
+        }
+        let (tx, rx) = oneshot::channel();
+        self.admit(
+            sid,
+            Job {
+                shell: Some(command.to_owned()),
+                done: Some(tx),
+                ..Job::default()
+            },
+        );
+        rx.await.map_err(|_| Error::Stopped)
+    }
+
+    /// Drops a prompt still waiting in the queue. False when it already
+    /// started or was never queued.
+    pub async fn cancel_queued(&self, sid: &str, request_id: &str) -> Result<bool> {
+        self.session(sid)?;
+        let removed = self.runs().get_mut(sid).is_some_and(|r| {
+            let n = r.queue.len();
+            r.queue
+                .retain(|j| j.request_id.as_deref() != Some(request_id));
+            r.queue.len() < n
+        });
+        if removed {
+            self.append(vec![ev(
+                sid,
+                kind::PROMPT_CANCELLED,
+                json!({ "request_id": request_id }),
+            )])
+            .await?;
+        }
+        Ok(removed)
+    }
+
+    /// Allows an open permission request and keeps an allow rule for its
+    /// tool and subject, for the session or for every session in its
+    /// directory. False when the request is not open.
+    pub async fn grant(&self, request_id: &str, project: bool) -> Result<bool> {
+        let open = self
+            .asks()
+            .get(request_id)
+            .and_then(|p| Some((p.sid.clone(), p.grant.clone()?)));
+        let Some((sid, (tool, pattern))) = open else {
+            return Ok(false);
+        };
+        let scope = if project {
+            project_scope(&self.session(&sid)?.directory)
+        } else {
+            sid.clone()
+        };
+        self.append(vec![ev(
+            &scope,
+            kind::PERMISSION_GRANTED,
+            json!({ "tool": tool, "pattern": pattern, "session_id": sid }),
+        )])
+        .await?;
+        Ok(self.reply(request_id, Reply::Allow))
+    }
+
+    /// Moves the session to `directory`, resolved against its current one.
+    /// Returns the new directory.
+    pub async fn move_to(&self, sid: &str, directory: &str) -> Result<String> {
+        let s = self.session(sid)?;
+        let to = Path::new(&s.directory).join(directory);
+        let to = std::fs::canonicalize(&to)
+            .ok()
+            .filter(|p| p.is_dir())
+            .ok_or_else(|| Error::Invalid(format!("{} is not a directory", to.display())))?
+            .to_string_lossy()
+            .into_owned();
+        self.append(vec![ev(
+            sid,
+            kind::SESSION_UPDATED,
+            json!({ "directory": to }),
+        )])
+        .await?;
+        Ok(to)
     }
 
     /// Runs a new turn on the existing history, for a failed or interrupted
@@ -388,13 +507,7 @@ impl Kernel {
         if self.runs().get(sid).is_some_and(|r| r.task.is_some()) {
             return Err(Error::Busy(sid.to_owned()));
         }
-        Ok(self.admit(
-            sid,
-            Job {
-                request_id: None,
-                text: None,
-            },
-        ))
+        Ok(self.admit(sid, Job::default()))
     }
 
     /// Cancels the running turn; the first queued prompt starts next. Returns
@@ -623,6 +736,19 @@ impl Kernel {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Configured rules plus the allow grants kept for the session and its
+    /// directory.
+    fn rules(&self, sid: &str, dir: &str) -> Result<Rules> {
+        let mut rules = self.inner.cfg.rules.clone();
+        for (tool, pattern) in self.read().grants(&[sid, &project_scope(dir)])? {
+            rules.push(
+                Rule::exact(&tool, &pattern, Action::Allow)
+                    .map_err(|e| Error::Config(e.to_string()))?,
+            );
+        }
+        Ok(rules)
+    }
+
     fn session(&self, sid: &str) -> Result<Session> {
         self.read()
             .session(sid)?
@@ -780,6 +906,10 @@ fn notifiers(
             (Arc::clone(h), tx)
         })
         .collect())
+}
+
+fn project_scope(dir: &str) -> String {
+    format!("project:{dir}")
 }
 
 fn model_ref(full: &str) -> ModelRef {
