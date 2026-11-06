@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use crate::{Job, Kernel, Pending, Resolved, Result, ev, history, id, kind};
+use crate::{Job, Kernel, Pending, Resolved, Result, ev, history, id, kind, prompt};
 
 /// One task per busy session: runs queued jobs in order and exits when the
 /// queue is empty or the session is deleted.
@@ -118,6 +118,13 @@ impl Kernel {
                 schema: t.schema,
             })
             .collect();
+        let system = match &self.inner.cfg.system {
+            Some(s) => s.clone(),
+            None => prompt::build(&prompt::Env::detect(
+                Path::new(&self.session(sid)?.directory),
+                sid,
+            )),
+        };
         for step in 1..=self.inner.cfg.max_steps {
             let s = self.session(sid)?;
             let m = match self.model_for(&s).await {
@@ -129,7 +136,7 @@ impl Kernel {
             };
             let req = ModelRequest {
                 model: m.id.clone(),
-                system: self.inner.cfg.system.clone(),
+                system: Some(system.clone()),
                 messages: history::request(&self.read().messages(sid)?.val),
                 tools: tools.clone(),
                 max_tokens: None,

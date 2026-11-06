@@ -3,6 +3,7 @@
 //! durable event is broadcast after it commits.
 
 mod history;
+pub mod prompt;
 mod turn;
 
 use std::collections::{HashMap, VecDeque};

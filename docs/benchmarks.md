@@ -80,3 +80,18 @@ Median per `SessionHistory.load`, alternating user and assistant (tool) messages
 | SSE event over 16 MiB | Stream fails, reconnect after backoff | Event skipped, stream replaced at once |
 
 These rows measure `packages/client`, which the GUI uses. The Rust client has its own SSE parser in `crates/plasma-protocol/src/sse.rs`, which this table does not cover.
+
+## First-request prefix
+
+The prefix is everything a session sends before the user's first message: the system prompt, environment, instructions and tool definitions. It is paid on every step and decides how much provider prompt caching saves. Tokens are bytes / 4.
+
+| Prefix, empty project | TypeScript server | Rust kernel |
+|---|---|---|
+| System prompt with environment, date and session ID | ~4.1 KB, ~1,020 tokens | 362 tokens |
+| Tool descriptions and schemas | ≥ 13.7 KB, ≥ 3,420 tokens (21 tools) | 466 tokens (7 tools) |
+| Total | ≥ 4,440 tokens | 828 tokens |
+
+- Rust: `cargo test -p plasma-kernel --test prompt -- --nocapture` prints the numbers. The test serialises `prompt::build` plus every `plasma_tools::all()` spec and fails above 2,500 tokens (system prompt alone: 1,200).
+- TypeScript system prompt: `SessionSystemPrompt.make(["shell", "write", "edit"])` from `packages/core/src/session/system-prompt.ts` (3,679 bytes) plus the environment, date and session blocks from `packages/core/src/instructions/builtins.ts` (~420 bytes).
+- TypeScript tools: the `description:` string literals in `packages/core/src/tool/plugin/*.ts` (12,591 bytes) plus `packages/core/src/tool/patch.txt` (1,092 bytes). This is a lower bound: it leaves out JSON schema structure, descriptions defined outside those files, and the skill, agent and workflow listings the server also inlines.
+- Instructions files (AGENTS.md and the global AGENTS.md) are the user's text and are excluded from both columns.
