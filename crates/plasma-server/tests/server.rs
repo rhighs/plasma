@@ -1,0 +1,500 @@
+//! The Rust server driven through the TUI's own protocol client: every
+//! response and event below is decoded by `plasma-protocol` types.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use futures_util::StreamExt;
+use plasma_kernel::{Config, Kernel};
+use plasma_protocol::sse::{EventClient, EventSource};
+use plasma_protocol::{
+    Client, Endpoint, Event, MessageListQuery, PermissionReply, PromptRequest,
+    SessionCreateRequest, SessionListQuery, SessionMessage,
+};
+use plasma_provider::{Auth, Cell, Model, Wire};
+use plasma_server::Opts;
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio_util::sync::CancellationToken;
+
+type Test = Result<(), Box<dyn std::error::Error>>;
+
+const SSE_HEAD: &str =
+    "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
+const WAIT: Duration = Duration::from_secs(10);
+
+struct Script {
+    chunks: Vec<String>,
+    hang: bool,
+}
+
+fn chunk(v: Value) -> String {
+    format!("data: {v}\n\n")
+}
+
+fn text(parts: &[&str]) -> Script {
+    let mut chunks: Vec<String> = parts
+        .iter()
+        .map(|t| chunk(json!({"choices":[{"index":0,"delta":{"content":t}}]})))
+        .collect();
+    chunks.push(chunk(
+        json!({"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}),
+    ));
+    chunks.push(chunk(
+        json!({"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":3}}),
+    ));
+    chunks.push("data: [DONE]\n\n".into());
+    Script {
+        chunks,
+        hang: false,
+    }
+}
+
+fn tool(id: &str, name: &str, args: Value) -> Script {
+    let args = args.to_string();
+    Script {
+        chunks: vec![
+            chunk(
+                json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":id,"type":"function","function":{"name":name,"arguments":args}}]}}]}),
+            ),
+            chunk(json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]})),
+            "data: [DONE]\n\n".into(),
+        ],
+        hang: false,
+    }
+}
+
+fn hang(t: &str) -> Script {
+    Script {
+        chunks: vec![chunk(
+            json!({"choices":[{"index":0,"delta":{"content":t}}]}),
+        )],
+        hang: true,
+    }
+}
+
+async fn provider(scripts: Vec<Script>) -> std::io::Result<String> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}/v1", listener.local_addr()?);
+    tokio::spawn(async move {
+        for s in scripts {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                return;
+            };
+            let mut buf = Vec::new();
+            let mut tmp = [0u8; 8192];
+            loop {
+                let Ok(n) = sock.read(&mut tmp).await else {
+                    return;
+                };
+                buf.extend_from_slice(&tmp[..n]);
+                let t = String::from_utf8_lossy(&buf).to_string();
+                if let Some(end) = t.find("\r\n\r\n") {
+                    let len = t[..end]
+                        .lines()
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .and_then(|v| v.trim().parse::<usize>().ok())
+                        })
+                        .unwrap_or(0);
+                    if buf.len() >= end + 4 + len {
+                        break;
+                    }
+                }
+                if n == 0 {
+                    return;
+                }
+            }
+            if sock.write_all(SSE_HEAD.as_bytes()).await.is_err() {
+                return;
+            }
+            for c in s.chunks {
+                if sock.write_all(c.as_bytes()).await.is_err() {
+                    return;
+                }
+            }
+            let _ = sock.flush().await;
+            if s.hang {
+                tokio::spawn(async move {
+                    let _sock = sock;
+                    tokio::time::sleep(Duration::from_secs(3600)).await;
+                });
+            } else {
+                let _ = sock.shutdown().await;
+            }
+        }
+    });
+    Ok(url)
+}
+
+struct Harness {
+    _tmp: tempfile::TempDir,
+    work: PathBuf,
+    kernel: Kernel,
+    client: Client,
+    endpoint: Endpoint,
+    url: String,
+    stop: CancellationToken,
+}
+
+impl Harness {
+    async fn start(scripts: Vec<Script>) -> Result<Self, Box<dyn std::error::Error>> {
+        let tmp = tempfile::tempdir()?;
+        let work = tmp.path().join("work");
+        std::fs::create_dir_all(&work)?;
+        let cell = Cell {
+            name: "fake".into(),
+            wire: Wire::OpenaiChat,
+            base_url: provider(scripts).await?,
+            auth: Auth::None,
+            headers: Vec::new(),
+            models: vec![Model {
+                id: "m".into(),
+                price: None,
+            }],
+        };
+        let mut cfg = Config::new(vec![cell.clone()], tmp.path().join("creds"));
+        cfg.model = Some("fake/m".into());
+        let kernel = Kernel::open(&tmp.path().join("data"), cfg)?;
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}/", listener.local_addr()?);
+        let stop = CancellationToken::new();
+        tokio::spawn(plasma_server::serve(
+            kernel.clone(),
+            listener,
+            Opts {
+                dir: work.to_string_lossy().into_owned(),
+                password: "pw".into(),
+                version: "test".into(),
+                cells: vec![cell],
+                model: Some("fake/m".into()),
+                config: None,
+            },
+            stop.clone(),
+        ));
+        let endpoint = Endpoint::parse(&url)?.with_password("pw");
+        Ok(Self {
+            client: Client::new(endpoint.clone())?,
+            _tmp: tmp,
+            work,
+            kernel,
+            endpoint,
+            url,
+            stop,
+        })
+    }
+
+    async fn events(&self) -> Result<EventClient, Box<dyn std::error::Error>> {
+        let mut ev = EventClient::new(EventSource::Endpoint(self.endpoint.clone()))?;
+        ev.subscribe().await?;
+        let first = ev.next().await?;
+        assert_eq!(first.event_type, "server.connected");
+        Ok(ev)
+    }
+
+    async fn session(&self) -> Result<String, Box<dyn std::error::Error>> {
+        Ok(self
+            .client
+            .create_session(&SessionCreateRequest {
+                location: None,
+                agent: None,
+                model: None,
+            })
+            .await?
+            .id)
+    }
+
+    async fn prompt(
+        &self,
+        sid: &str,
+        id: &str,
+        text: &str,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.client
+            .prompt(
+                sid,
+                &PromptRequest {
+                    text: text.into(),
+                    files: Vec::new(),
+                    skills: Vec::new(),
+                    id: Some(id.into()),
+                    resume: None,
+                },
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn shutdown(self) {
+        self.stop.cancel();
+        self.kernel.shutdown().await;
+    }
+}
+
+/// Collects events until one of type `until` arrives.
+async fn until(
+    ev: &mut EventClient,
+    until: &str,
+) -> Result<Vec<Event>, Box<dyn std::error::Error>> {
+    let mut seen = Vec::new();
+    loop {
+        let e = tokio::time::timeout(WAIT, ev.next()).await??;
+        let done = e.event_type == until;
+        seen.push(e);
+        if done {
+            return Ok(seen);
+        }
+    }
+}
+
+fn types(evs: &[Event]) -> Vec<&str> {
+    evs.iter().map(|e| e.event_type.as_str()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_prompt_streams_and_finishes_through_the_protocol_client() -> Test {
+    let h = Harness::start(vec![text(&["hel", "lo"])]).await?;
+    let mut ev = h.events().await?;
+    let sid = h.session().await?;
+    h.prompt(&sid, "p1", "hi").await?;
+    let seen = until(&mut ev, "session.execution.succeeded").await?;
+    let t = types(&seen);
+    for want in [
+        "session.inbox.enqueued",
+        "session.inbox.delivered",
+        "session.execution.started",
+        "session.step.started",
+        "session.text.started",
+        "session.text.ended",
+        "session.step.ended",
+    ] {
+        assert!(t.contains(&want), "missing {want} in {t:?}");
+    }
+    let streamed: String = seen
+        .iter()
+        .filter(|e| e.event_type == "session.text.delta")
+        .filter_map(|e| e.data["delta"].as_str())
+        .collect();
+    assert_eq!(streamed, "hello");
+
+    let page = h
+        .client
+        .messages(&sid, &MessageListQuery::default())
+        .await?;
+    assert_eq!(page.data.len(), 2);
+    let SessionMessage::Assistant(a) = &page.data[0] else {
+        return Err("newest message is not the answer".into());
+    };
+    assert!(
+        matches!(&a.content[..], [plasma_protocol::AssistantPart::Text { text }] if text == "hello")
+    );
+    assert_eq!(a.tokens.as_ref().map(|t| t.output), Some(3.0));
+    let SessionMessage::User(u) = &page.data[1] else {
+        return Err("oldest message is not the prompt".into());
+    };
+    assert_eq!((u.id.as_str(), u.text.as_str()), ("p1", "hi"));
+
+    let sessions = h.client.sessions(&SessionListQuery::default()).await?;
+    assert_eq!(sessions.data.len(), 1);
+    assert_eq!(sessions.data[0].tokens.output, 3.0);
+    assert!(h.client.active_sessions().await?.is_empty());
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_permission_request_is_answered_over_http() -> Test {
+    let h = Harness::start(vec![
+        tool("call_1", "write", json!({"path": "a.txt", "content": "x"})),
+        text(&["done"]),
+    ])
+    .await?;
+    let mut ev = h.events().await?;
+    let sid = h.session().await?;
+    h.prompt(&sid, "p1", "write a file").await?;
+    let seen = until(&mut ev, "permission.asked").await?;
+    let asked = seen.last().ok_or("no event")?;
+    let open = h.client.permissions(&sid).await?;
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].action, "write");
+    assert_eq!(Some(open[0].id.as_str()), asked.data["id"].as_str());
+    h.client
+        .reply_permission(&sid, &open[0].id, PermissionReply::Once, None)
+        .await?;
+    let seen = until(&mut ev, "session.execution.succeeded").await?;
+    let t = types(&seen);
+    assert!(t.contains(&"permission.replied"), "{t:?}");
+    assert!(t.contains(&"session.tool.success"), "{t:?}");
+    assert_eq!(std::fs::read_to_string(h.work.join("a.txt"))?, "x");
+    assert!(h.client.permissions(&sid).await?.is_empty());
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn interrupt_stops_a_streaming_turn() -> Test {
+    let h = Harness::start(vec![hang("partial")]).await?;
+    let mut ev = h.events().await?;
+    let sid = h.session().await?;
+    h.prompt(&sid, "p1", "go").await?;
+    until(&mut ev, "session.text.delta").await?;
+    assert_eq!(h.client.active_sessions().await?, vec![sid.clone()]);
+    assert!(h.client.interrupt(&sid).await?.interrupted);
+    until(&mut ev, "session.execution.interrupted").await?;
+    assert!(!h.client.interrupt(&sid).await?.interrupted);
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_prompt_without_a_model_is_rejected_with_the_reason() -> Test {
+    let h = Harness::start(Vec::new()).await?;
+    let sid = h
+        .client
+        .create_session(&SessionCreateRequest {
+            location: None,
+            agent: None,
+            model: Some(plasma_protocol::ModelRef {
+                id: "x".into(),
+                provider_id: "nowhere".into(),
+                variant: None,
+            }),
+        })
+        .await;
+    let err = sid.err().ok_or("an unknown provider was accepted")?;
+    assert!(
+        err.message().contains("unknown provider `nowhere`"),
+        "{err}"
+    );
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wrong_password_is_unauthorized() -> Test {
+    let h = Harness::start(Vec::new()).await?;
+    let bad = Client::new(Endpoint::parse(&h.url)?.with_password("nope"))?;
+    let err = bad
+        .server_info()
+        .await
+        .err()
+        .ok_or("accepted a wrong password")?;
+    assert!(
+        matches!(err, plasma_protocol::Error::Unauthorized(_)),
+        "{err}"
+    );
+    assert_eq!(h.client.server_info().await?.version, "test");
+    h.shutdown().await;
+    Ok(())
+}
+
+/// Raw frames from `GET /api/event?after=<cursor>`: `(id, type)` pairs until
+/// a reset arrives or the stream is quiet.
+async fn tail(
+    h: &Harness,
+    after: i64,
+) -> Result<Vec<(Option<i64>, String)>, Box<dyn std::error::Error>> {
+    let res = reqwest::Client::new()
+        .get(format!("{}api/event?after={after}", h.url))
+        .header(
+            "authorization",
+            plasma_protocol::basic_authorization("plasma", "pw"),
+        )
+        .send()
+        .await?;
+    let mut body = res.bytes_stream();
+    let mut buf = String::new();
+    let mut out = Vec::new();
+    loop {
+        let Ok(b) = tokio::time::timeout(Duration::from_millis(500), body.next()).await else {
+            return Ok(out);
+        };
+        let b = b.ok_or("stream ended")??;
+        buf.push_str(&String::from_utf8_lossy(&b));
+        while let Some(end) = buf.find("\n\n") {
+            let frame: String = buf.drain(..end + 2).collect();
+            let id = frame
+                .lines()
+                .find_map(|l| l.strip_prefix("id: "))
+                .and_then(|v| v.parse().ok());
+            let Some(data) = frame.lines().find_map(|l| l.strip_prefix("data: ")) else {
+                continue;
+            };
+            let v: Value = serde_json::from_str(data)?;
+            let t = v["type"].as_str().unwrap_or("").to_owned();
+            let stop = t == "stream.reset";
+            out.push((id, t));
+            if stop {
+                return Ok(out);
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cursor_resumes_without_gaps_or_duplicates_and_a_stale_one_resets() -> Test {
+    let h = Harness::start(vec![text(&["one"]), text(&["two"])]).await?;
+    let mut ev = h.events().await?;
+    let sid = h.session().await?;
+    h.prompt(&sid, "p1", "a").await?;
+    until(&mut ev, "session.execution.succeeded").await?;
+    let mid = h.kernel.reader().await?.head()?;
+    h.prompt(&sid, "p2", "b").await?;
+    until(&mut ev, "session.execution.succeeded").await?;
+    let r = h.kernel.reader().await?;
+    let head = r.head()?;
+    let finished = r
+        .aggregate(&sid)?
+        .iter()
+        .rev()
+        .find(|e| e.kind == plasma_kernel::kind::TURN_FINISHED)
+        .map(|e| e.stream_seq)
+        .ok_or("no finished turn")?;
+
+    let frames = tail(&h, mid).await?;
+    assert_eq!(frames[0].1, "server.connected");
+    let seqs: Vec<i64> = frames.iter().filter_map(|f| f.0).collect();
+    assert!(seqs.iter().all(|s| *s > mid && *s <= head), "{seqs:?}");
+    assert!(seqs.windows(2).all(|w| w[0] <= w[1]), "{seqs:?}");
+    assert_eq!(
+        seqs.last(),
+        Some(&finished),
+        "the tail must reach the last turn: {seqs:?}"
+    );
+    let types: Vec<&str> = frames.iter().map(|f| f.1.as_str()).collect();
+    let starts = types
+        .iter()
+        .filter(|t| **t == "session.execution.started")
+        .count();
+    assert_eq!(
+        starts, 1,
+        "only the second turn is after the cursor: {types:?}"
+    );
+    assert!(types.contains(&"session.inbox.enqueued"), "{types:?}");
+    assert!(
+        !types.contains(&"session.text.delta"),
+        "live deltas are never replayed"
+    );
+
+    let reset = tail(&h, head + 1000).await?;
+    assert_eq!(reset.last().map(|f| f.1.as_str()), Some("stream.reset"));
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deferred_operations_answer_not_found() -> Test {
+    let h = Harness::start(Vec::new()).await?;
+    let err = h.client.skills(None).await.err().ok_or("skills answered")?;
+    assert!(matches!(err, plasma_protocol::Error::NotFound(_)), "{err}");
+    assert!(h.client.tasks("ses_x").await?.is_empty());
+    assert_eq!(
+        h.client.location(None).await?.directory,
+        h.work.to_string_lossy()
+    );
+    assert_eq!(h.client.models(None).await?[0].provider_id, "fake");
+    h.shutdown().await;
+    Ok(())
+}
