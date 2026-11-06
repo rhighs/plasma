@@ -3,6 +3,7 @@
 //! durable event is broadcast after it commits.
 
 mod history;
+mod hooks;
 mod turn;
 
 use std::collections::{HashMap, VecDeque};
@@ -13,13 +14,20 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use aclp::events::{
+    ErrorOccurredParams, Failure, ModelChangedParams, ModelRef, RunCancellationRequestedParams,
+    SessionEndedParams, SessionStartedParams,
+};
 use plasma_provider::{Cell, Key};
 use plasma_store::{Event, NewEvent, Reader, Store};
 use serde_json::{Value, json};
-use tokio::sync::{broadcast, oneshot};
+use tokio::sync::{broadcast, mpsc as queue, oneshot};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
+pub use hooks::{
+    Binding, Delivery, EMITTED, GUARDED, Hook, Lifecycle, Outcome, Title, result_schema,
+};
 pub use plasma_store::{Message, Part, Session, Snapshot, Tail};
 pub use plasma_tools::{Action, Reply, Rule, Rules};
 
@@ -37,6 +45,8 @@ pub mod kind {
     pub const REQUEST_OPENED: &str = "request.opened";
     pub const REQUEST_RESOLVED: &str = "request.resolved";
     pub const PART_DELTA: &str = "part.delta";
+    pub const HOOK_DECISION: &str = "hook.decision";
+    pub const HOOK_SKIPPED: &str = "hook.skipped";
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -50,6 +60,7 @@ pub enum Error {
     UnknownSession(String),
     QueueFull(String),
     Busy(String),
+    Config(String),
     Stopped,
 }
 
@@ -62,6 +73,7 @@ impl fmt::Display for Error {
             Self::UnknownSession(id) => write!(f, "unknown session {id}"),
             Self::QueueFull(id) => write!(f, "prompt queue is full for session {id}"),
             Self::Busy(id) => write!(f, "session {id} is running a turn"),
+            Self::Config(msg) => f.write_str(msg),
             Self::Stopped => f.write_str("kernel is shut down"),
         }
     }
@@ -87,6 +99,13 @@ pub struct Config {
     pub queue: usize,
     pub idle: Duration,
     pub bus: usize,
+    /// Native hooks, run before ACLP bindings, in order.
+    pub hooks: Vec<Arc<dyn Hook>>,
+    pub aclp: Vec<Binding>,
+    /// Deadline for a native request hook; ACLP bindings carry their own.
+    pub hook_deadline: Duration,
+    /// Bounded notification queue per hook; overflow is counted and dropped.
+    pub hook_queue: usize,
 }
 
 impl Config {
@@ -101,6 +120,10 @@ impl Config {
             queue: 32,
             idle: Duration::from_secs(600),
             bus: 1024,
+            hooks: vec![Arc::new(Title)],
+            aclp: Vec::new(),
+            hook_deadline: Duration::from_millis(50),
+            hook_queue: 256,
         }
     }
 }
@@ -157,6 +180,10 @@ struct Inner {
     asks: Mutex<HashMap<String, Pending>>,
     epoch: String,
     writer: Mutex<Option<thread::JoinHandle<()>>>,
+    hooks: Vec<Arc<dyn Hook>>,
+    /// One queue per hook that takes notifications; cleared on shutdown.
+    notify: Mutex<Vec<Notifier>>,
+    drops: Arc<AtomicU64>,
 }
 
 enum Cmd {
@@ -192,6 +219,9 @@ impl Kernel {
     /// Opens the store and marks every turn a previous process left running
     /// as interrupted; nothing resumes on its own.
     pub fn open(dir: &Path, cfg: Config) -> Result<Self> {
+        let drops = Arc::new(AtomicU64::new(0));
+        let hooks = hooks(&cfg, &drops)?;
+        let notify = notifiers(&hooks, &cfg, &drops)?;
         let mut store = Store::open(dir)?;
         recover(&mut store)?;
         let read = store.reader()?;
@@ -218,8 +248,16 @@ impl Kernel {
                 asks: Mutex::new(HashMap::new()),
                 epoch: id("epoch"),
                 writer: Mutex::new(Some(writer)),
+                hooks,
+                notify: Mutex::new(notify),
+                drops,
             }),
         })
+    }
+
+    /// Notifications dropped because a hook queue was full or delivery failed.
+    pub fn hook_drops(&self) -> u64 {
+        self.inner.drops.load(Ordering::Relaxed)
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<Signal> {
@@ -253,7 +291,16 @@ impl Kernel {
             }),
         )])
         .await?;
-        self.emit(&sid, "session.started", json!({}));
+        self.emit(
+            &sid,
+            Lifecycle::SessionStarted(SessionStartedParams {
+                session_id: sid.clone(),
+                run_id: None,
+                agent_id: None,
+                reason: None,
+                parent_session_id: s.parent_id,
+            }),
+        );
         Ok(sid)
     }
 
@@ -271,7 +318,15 @@ impl Kernel {
         }
         self.append(vec![ev(sid, kind::SESSION_DELETED, json!({}))])
             .await?;
-        self.emit(sid, "session.ended", json!({}));
+        self.emit(
+            sid,
+            Lifecycle::SessionEnded(SessionEndedParams {
+                session_id: sid.to_owned(),
+                run_id: None,
+                agent_id: None,
+                reason: Some("deleted".into()),
+            }),
+        );
         Ok(())
     }
 
@@ -300,7 +355,6 @@ impl Kernel {
             }
             r => r?,
         };
-        self.emit(sid, "input.submitted", json!({ "request_id": request_id }));
         Ok(self.admit(
             sid,
             Job {
@@ -334,7 +388,15 @@ impl Kernel {
             return false;
         };
         c.cancel();
-        self.emit(sid, "run.cancellation.requested", json!({}));
+        self.emit(
+            sid,
+            Lifecycle::RunCancellationRequested(RunCancellationRequestedParams {
+                session_id: sid.to_owned(),
+                run_id: None,
+                agent_id: None,
+                reason: Some("user".into()),
+            }),
+        );
         true
     }
 
@@ -356,7 +418,16 @@ impl Kernel {
             json!({ "model": model }),
         )])
         .await?;
-        self.emit(sid, "model.changed", json!({ "model": model }));
+        self.emit(
+            sid,
+            Lifecycle::ModelChanged(ModelChangedParams {
+                session_id: Some(sid.to_owned()),
+                run_id: None,
+                agent_id: None,
+                model: model_ref(model),
+                previous_model: None,
+            }),
+        );
         Ok(())
     }
 
@@ -374,6 +445,11 @@ impl Kernel {
         for t in tasks {
             let _ = t.await;
         }
+        self.inner
+            .notify
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
         let _ = self.inner.tx.send(Cmd::Stop);
         let writer = self
             .inner
@@ -406,10 +482,80 @@ impl Kernel {
         Ok(rx.await.map_err(|_| Error::Stopped)??)
     }
 
-    /// Every kernel lifecycle boundary passes through here under its ACLP
-    /// event name; the hook chain (END-1765) attaches at this seam.
-    fn emit(&self, sid: &str, event: &'static str, data: Value) {
-        self.live(sid, event, data);
+    /// A lifecycle event after the fact: queued to notification hooks and
+    /// sent live under its ACLP method.
+    fn emit(&self, sid: &str, ev: Lifecycle) {
+        let method = ev.method();
+        for (h, tx) in self
+            .inner
+            .notify
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+        {
+            if h.delivery(method) == Some(Delivery::Notification)
+                && tx.try_send(ev.clone()).is_err()
+            {
+                self.inner.drops.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        self.live(sid, method, ev.params());
+    }
+
+    /// A guarded boundary: request hooks decide before the kernel continues.
+    /// Each non-noop decision is durable; a title is a no-op on a titled
+    /// session.
+    async fn guard(
+        &self,
+        sid: &str,
+        run_id: Option<&str>,
+        mut lc: Lifecycle,
+    ) -> Result<hooks::Decision> {
+        let method = lc.method();
+        let (mut d, mut ruled) = hooks::decide(
+            &self.inner.hooks,
+            &mut lc,
+            self.inner.cfg.hook_deadline,
+            |actor, reason| {
+                self.live(
+                    sid,
+                    kind::HOOK_SKIPPED,
+                    json!({ "method": method, "actor": actor, "reason": reason }),
+                );
+            },
+        )
+        .await;
+        if d.title.is_some() && !self.session(sid)?.title.is_empty() {
+            d.title = None;
+            ruled.retain(|r| !matches!(r.outcome, Outcome::Title(_)));
+        }
+        if !ruled.is_empty() {
+            self.append(
+                ruled
+                    .iter()
+                    .map(|r| ev(sid, kind::HOOK_DECISION, r.json(method, run_id)))
+                    .collect(),
+            )
+            .await?;
+        }
+        self.emit(sid, lc);
+        Ok(d)
+    }
+
+    fn error(&self, sid: &str, msg: &str) {
+        self.emit(
+            sid,
+            Lifecycle::ErrorOccurred(ErrorOccurredParams {
+                session_id: Some(sid.to_owned()),
+                run_id: None,
+                agent_id: None,
+                error: Failure {
+                    message: msg.to_owned(),
+                    code: None,
+                },
+                operation: None,
+            }),
+        );
     }
 
     fn live(&self, sid: &str, kind: &'static str, data: Value) {
@@ -555,6 +701,60 @@ fn recover(store: &mut Store) -> Result<()> {
         ])?;
     }
     Ok(())
+}
+
+fn hooks(cfg: &Config, drops: &Arc<AtomicU64>) -> Result<Vec<Arc<dyn Hook>>> {
+    let mut out = cfg.hooks.clone();
+    for b in &cfg.aclp {
+        out.push(Arc::new(
+            hooks::Aclp::new(b.clone(), Arc::clone(drops)).map_err(Error::Config)?,
+        ));
+    }
+    Ok(out)
+}
+
+type Notifier = (Arc<dyn Hook>, queue::Sender<Lifecycle>);
+
+/// Each notification hook drains its own bounded queue on its own task.
+fn notifiers(
+    hooks: &[Arc<dyn Hook>],
+    cfg: &Config,
+    drops: &Arc<AtomicU64>,
+) -> Result<Vec<Notifier>> {
+    let rt = tokio::runtime::Handle::try_current()
+        .map_err(|_| Error::Config("open the kernel inside a tokio runtime".into()))?;
+    Ok(hooks
+        .iter()
+        .filter(|h| {
+            EMITTED
+                .iter()
+                .any(|m| h.delivery(m) == Some(Delivery::Notification))
+        })
+        .map(|h| {
+            let (tx, mut rx) = queue::channel::<Lifecycle>(cfg.hook_queue.max(1));
+            let hook = Arc::clone(h);
+            let drops = Arc::clone(drops);
+            let wait = hook.deadline().unwrap_or(cfg.hook_deadline);
+            rt.spawn(async move {
+                while let Some(ev) = rx.recv().await {
+                    if !matches!(tokio::time::timeout(wait, hook.call(&ev)).await, Ok(Ok(_))) {
+                        drops.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            });
+            (Arc::clone(h), tx)
+        })
+        .collect())
+}
+
+fn model_ref(full: &str) -> ModelRef {
+    let (provider, name) = full
+        .split_once('/')
+        .map_or((None, full), |(p, n)| (Some(p.to_owned()), n));
+    ModelRef {
+        name: name.to_owned(),
+        provider,
+    }
 }
 
 fn ev(sid: &str, kind: &str, data: Value) -> NewEvent {

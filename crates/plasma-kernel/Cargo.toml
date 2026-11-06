@@ -7,11 +7,13 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+aclp = { git = "https://github.com/superaligned-to/aclp-rs", rev = "ab61e7ab3bdab9dbbf8f28a0dc65c69477c7ca0b" }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 plasma-provider = { path = "../plasma-provider" }
 plasma-store = { path = "../plasma-store" }
 plasma-tools = { path = "../plasma-tools" }
 reqwest = { version = "0.13", default-features = false }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 tokio-util = { version = "0.7", default-features = false }

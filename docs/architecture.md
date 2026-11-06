@@ -88,3 +88,28 @@ restart behavior, because an external CLI may have received work just before a s
   ```
 
 - A key comes from the cell's env var, else from `<cred_dir>/<cell name>`; it is never logged. `Auth::ChatGpt` cells use the ChatGPT subscription login (`login_url`, `callback`, `complete_login`); its token lives in `<cred_dir>/chatgpt.json` (0600) and refreshes on demand. Anthropic is API-key only.
+
+## Kernel hooks and ACLP (Rust)
+
+`crates/plasma-kernel` emits its lifecycle as ACLP standard events (`aclp::events` params from `superaligned-to/aclp-rs`). Native policies and ACLP endpoints attach through one `Hook` trait keyed by the event method.
+
+- At the four guarded boundaries (`input.submitted`, `model.requested`, `tool.requested`, `permission.requested`), request hooks run in order before the kernel continues. A deny stops the chain and beats any earlier allow. A tool-argument rewrite feeds the next hook and is what runs. Permitted effects: `input.submitted` deny, context or title; `model.requested` deny or context (appended to the system prompt for that call); `tool.requested` deny or rewrite; `permission.requested` allow or deny, answered without asking the operator. Other outcomes are ignored.
+- Each non-noop outcome is one durable `hook.decision` event with method, run, actor (policy name or endpoint URL) and revision.
+- A native hook that errs or misses `hook_deadline` (50 ms) is skipped and reported live as `hook.skipped`. An ACLP request that fails, times out or returns an invalid result denies, as the protocol requires.
+- Notification hooks drain a bounded queue each (`hook_queue`); overflow and failed deliveries count in `Kernel::hook_drops`.
+- ACLP bindings come from `Config::aclp`: `{ event, url, delivery = "request" | "notification", deadline_ms, version }`. Request delivery is accepted only for guarded events. Result contract (`result_schema`): `{ decision?: "allow" | "deny", reason?, arguments?, context? }`; `{}` is a no-op.
+- Native policy `title` titles an untitled session from its first prompt line, with no model call. Permission rules stay in `plasma-tools`, where subjects are resolved.
+
+| ACLP event | Emitted at |
+| --- | --- |
+| `session.started` / `session.ended` | `Kernel::create` / `Kernel::delete` |
+| `input.submitted` (guarded) | turn start, before the prompt enters history |
+| `run.started` / `run.finished` | turn start / turn end (`run_id` is the turn id) |
+| `run.cancellation.requested` | `Kernel::interrupt` |
+| `model.requested` (guarded) / `model.finished` | before / after each step's provider call |
+| `model.changed` | `Kernel::set_model` |
+| `tool.requested` (guarded) / `tool.started` / `tool.finished` | each tool call |
+| `permission.requested` (guarded) / `permission.resolved` | a tool's permission ask |
+| `interaction.requested` / `interaction.resolved` | the question tool |
+| `error.occurred` | a failed step or turn |
+| `run.finishing`, `run.paused`, `run.resumed`, `context.*`, `catalog.changed`, `agent.*`, `handoff.*`, `message.*`, `tool.batch.finished`, `plan.updated`, `task.*`, `workspace.changed`, `resource.changed`, `configuration.changed`, `notification.created` | not emitted yet |
