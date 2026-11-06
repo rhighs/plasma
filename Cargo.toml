@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/plasma-protocol", "crates/plasma-provider", "crates/plasma-store", "crates/plasma-tui-core", "crates/plasma-tui"]
+members = ["crates/plasma-kernel", "crates/plasma-protocol", "crates/plasma-provider", "crates/plasma-store", "crates/plasma-tui-core", "crates/plasma-tui"]
 resolver = "3"
 
 [workspace.package]
