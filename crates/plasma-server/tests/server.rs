@@ -498,3 +498,69 @@ async fn deferred_operations_answer_not_found() -> Test {
     h.shutdown().await;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_subagent_task_decodes_as_task_info_over_http_and_sse() -> Test {
+    let h = Harness::start(vec![
+        tool(
+            "call_a",
+            "agent",
+            json!({"subagent_type": "explore", "description": "scan", "prompt": "look"}),
+        ),
+        text(&["found it"]),
+        text(&["done"]),
+    ])
+    .await?;
+    let mut ev = h.events().await?;
+    let sid = h.session().await?;
+    h.prompt(&sid, "p1", "delegate").await?;
+    let mut updates = Vec::new();
+    loop {
+        let e = tokio::time::timeout(WAIT, ev.next()).await??;
+        if e.event_type == "task.updated" {
+            updates.push(serde_json::from_value::<plasma_protocol::TaskInfo>(
+                e.data["task"].clone(),
+            )?);
+        }
+        if e.event_type == "session.execution.succeeded" && e.data["sessionID"] == sid {
+            break;
+        }
+    }
+    assert_eq!(
+        updates.first().map(|t| t.status),
+        Some(plasma_protocol::TaskStatus::Running)
+    );
+    assert_eq!(
+        updates.last().map(|t| t.status),
+        Some(plasma_protocol::TaskStatus::Completed)
+    );
+
+    let tasks = h.client.tasks(&sid).await?;
+    assert_eq!(tasks.len(), 1);
+    let t = &tasks[0];
+    assert_eq!(t.parent_id, sid);
+    assert_eq!(t.agent.as_deref(), Some("explore"));
+    assert_eq!(t.title, "scan");
+    assert_eq!(t.result.as_deref(), Some("found it"));
+    assert_eq!(t.usage.as_ref().map(|u| u.tokens.output), Some(3.0));
+    let child = t.session_id.clone().ok_or("no child session")?;
+    assert_eq!(
+        h.client.session(&child).await?.parent_id.as_deref(),
+        Some(sid.as_str())
+    );
+    assert_eq!(h.client.task(&t.id).await?.id, t.id);
+    assert_eq!(
+        h.client.cancel_task(&t.id).await?.status,
+        plasma_protocol::TaskStatus::Completed
+    );
+    let agents = h.client.agents(None).await?;
+    assert!(
+        agents
+            .iter()
+            .any(|a| a.name == "explore" && a.mode == plasma_protocol::AgentMode::Subagent)
+    );
+    let err = h.client.task("task_missing").await.err().ok_or("found")?;
+    assert!(matches!(err, plasma_protocol::Error::NotFound(_)), "{err}");
+    h.shutdown().await;
+    Ok(())
+}

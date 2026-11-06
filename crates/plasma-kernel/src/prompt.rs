@@ -84,7 +84,7 @@ fn read(p: PathBuf) -> Option<(PathBuf, String)> {
     (!text.trim().is_empty()).then_some((p, text))
 }
 
-fn config_dir() -> Option<PathBuf> {
+pub(crate) fn config_dir() -> Option<PathBuf> {
     std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
