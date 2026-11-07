@@ -885,6 +885,41 @@ fn export_writes_markdown_or_json() {
 }
 
 #[test]
+fn login_custom_installs_a_provider_and_keeps_the_key_out_of_history() -> Test {
+    let mut state = full();
+    assert!(submitted(&mut state, "/login custom box").is_empty());
+    assert!(last_notice(&state).contains("/login custom <name> <base-url> [key]"));
+    assert_eq!(
+        submitted(
+            &mut state,
+            "/login custom box http://127.0.0.1:8000/v1 sk-box"
+        ),
+        vec![Effect::ConnectCustom {
+            name: "box".to_string(),
+            base_url: "http://127.0.0.1:8000/v1".to_string(),
+            key: Some("sk-box".to_string()),
+        }]
+    );
+    assert!(
+        state
+            .composer
+            .editor()
+            .history()
+            .iter()
+            .all(|entry| !entry.contains("sk-box"))
+    );
+    assert_eq!(
+        submitted(&mut state, "/login custom local http://127.0.0.1:1234/v1"),
+        vec![Effect::ConnectCustom {
+            name: "local".to_string(),
+            base_url: "http://127.0.0.1:1234/v1".to_string(),
+            key: None,
+        }]
+    );
+    Ok(())
+}
+
+#[test]
 fn connect_sends_a_key_that_never_enters_history() -> Test {
     let mut state = full();
     assert_eq!(
@@ -902,7 +937,7 @@ fn connect_sends_a_key_that_never_enters_history() -> Test {
         }))?]),
     );
     update(&mut state, Msg::OverlayAccept);
-    assert_eq!(state.composer.draft(), "/connect openai ");
+    assert_eq!(state.composer.draft(), "/login openai ");
 
     state.composer.set_draft("/connect openai sk-secret");
     let effects = update(&mut state, Msg::SubmitPrompt);

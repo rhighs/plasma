@@ -194,6 +194,15 @@ pub async fn complete_login(
     Ok(cred)
 }
 
+/// Stores a cell's API key in `<cred_dir>/<cell>`, readable only by the user.
+pub fn save_key(cred_dir: &Path, cell: &str, key: &str) -> Result<(), Error> {
+    std::fs::create_dir_all(cred_dir).map_err(|e| io(cred_dir, e))?;
+    let p = cred_dir.join(cell);
+    let tmp = cred_dir.join(format!(".{cell}.tmp"));
+    write_private(&tmp, key.trim().as_bytes()).map_err(|e| io(&tmp, e))?;
+    std::fs::rename(&tmp, &p).map_err(|e| io(&p, e))
+}
+
 pub fn credential(cred_dir: &Path) -> Result<Credential, Error> {
     stored(&path(cred_dir))
 }

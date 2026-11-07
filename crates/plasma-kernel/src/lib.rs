@@ -189,6 +189,8 @@ impl fmt::Debug for Kernel {
 
 struct Inner {
     cfg: Config,
+    /// `cfg.cells` plus cells installed while the kernel runs.
+    cells: std::sync::RwLock<Vec<Cell>>,
     dir: PathBuf,
     http: reqwest::Client,
     tx: mpsc::Sender<Cmd>,
@@ -263,6 +265,29 @@ impl Kernel {
     /// Opens the store and marks every turn a previous process left running
     /// as interrupted. Only the prompts still queued behind those turns run
     /// again, in order.
+    pub fn cells(&self) -> Vec<Cell> {
+        self.inner
+            .cells
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn cred_dir(&self) -> &Path {
+        &self.inner.cfg.cred_dir
+    }
+
+    /// Adds a cell, replacing one of the same name, for the next request.
+    pub fn put_cell(&self, cell: Cell) {
+        let mut cells = self
+            .inner
+            .cells
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        cells.retain(|c| c.name != cell.name);
+        cells.push(cell);
+    }
+
     pub fn open(dir: &Path, cfg: Config) -> Result<Self> {
         let drops = Arc::new(AtomicU64::new(0));
         let hooks = hooks(&cfg, &drops)?;
@@ -286,6 +311,7 @@ impl Kernel {
         let k = Self {
             inner: Arc::new(Inner {
                 http: plasma_provider::http_client().map_err(Error::Provider)?,
+                cells: std::sync::RwLock::new(cfg.cells.clone()),
                 cfg,
                 dir: dir.to_owned(),
                 tx,
@@ -874,23 +900,21 @@ impl Kernel {
             Error::NoModel(format!("model `{model}` must be written `<cell>/<model>`"))
         })?;
         let cell = self
-            .inner
-            .cfg
-            .cells
-            .iter()
+            .cells()
+            .into_iter()
             .find(|c| c.name == name)
             .ok_or_else(|| {
                 Error::NoModel(format!(
                     "unknown provider `{name}`: install its cell or pick another model"
                 ))
             })?;
-        let key = plasma_provider::key(&self.inner.http, cell, &self.inner.cfg.cred_dir)
+        let key = plasma_provider::key(&self.inner.http, &cell, &self.inner.cfg.cred_dir)
             .await
             .map_err(|e| Error::NoModel(e.to_string()))?;
         Ok(Resolved {
             full: model.to_owned(),
             id: id.to_owned(),
-            cell: cell.clone(),
+            cell,
             key,
             effort: effort.unwrap_or(self.inner.cfg.effort),
         })

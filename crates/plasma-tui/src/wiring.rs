@@ -848,6 +848,17 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 |error| failed(error.to_string()),
                 |()| Msg::IntegrationConnected { integration },
             ),
+        Effect::ConnectCustom {
+            name,
+            base_url,
+            key,
+        } => client
+            .connect_custom(location, &name, &base_url, key.as_deref())
+            .await
+            .map_or_else(
+                |error| failed(error.to_string()),
+                |()| Msg::IntegrationConnected { integration: name },
+            ),
         Effect::ConnectOAuth {
             integration,
             method,

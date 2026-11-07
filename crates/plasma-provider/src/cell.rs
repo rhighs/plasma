@@ -216,6 +216,12 @@ const PRESETS: &[Preset] = &[
         By::Env("OPENAI_API_KEY"),
     ),
     Preset(
+        "opencode-go",
+        Wire::OpenaiChat,
+        "https://opencode.ai/zen/go/v1",
+        By::Env("OPENCODE_API_KEY"),
+    ),
+    Preset(
         "openai-compatible",
         Wire::OpenaiChat,
         "http://localhost:8000/v1",
@@ -334,6 +340,47 @@ struct RawCell {
 struct RawAuth {
     env: String,
     header: Option<String>,
+}
+
+/// Writes `<dir>/<name>/cell.toml` for an OpenAI-compatible provider. With
+/// `key`, the cell reads it from `<NAME>_API_KEY` or the credentials file.
+pub fn install(dir: &Path, name: &str, base_url: &str, key: bool) -> Result<Cell, Error> {
+    let p = dir.join(name).join("cell.toml");
+    let fail = |msg: String| Error::Cell {
+        path: p.clone(),
+        msg,
+    };
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+    {
+        return Err(fail(format!(
+            "`{name}` must be lowercase letters, digits, - or _"
+        )));
+    }
+    if !(base_url.starts_with("http://") || base_url.starts_with("https://"))
+        || base_url
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(fail(format!("`{base_url}` is not an http(s) URL")));
+    }
+    let mut text = format!(
+        "kind = \"provider\"\nwire = \"openai-chat\"\nbase_url = {}\n",
+        toml_str(base_url.trim_end_matches('/'))
+    );
+    if key {
+        let env = format!("{}_API_KEY", name.to_ascii_uppercase().replace('-', "_"));
+        text.push_str(&format!("\n[auth]\nenv = {}\n", toml_str(&env)));
+    }
+    std::fs::create_dir_all(dir.join(name)).map_err(|e| fail(e.to_string()))?;
+    std::fs::write(&p, text).map_err(|e| fail(e.to_string()))?;
+    parse_cell(&p)
+}
+
+fn toml_str(s: &str) -> String {
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
 /// The cell's name is `name`, else its directory name.

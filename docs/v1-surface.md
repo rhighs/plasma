@@ -71,11 +71,13 @@ Guidelines applied: `general/rust` (`GEN-RS-001`–`GEN-RS-020`),
 | `session.diff` | GET | `/api/session/{sessionID}/diff` |
 | `session.compact` | POST | `/api/session/{sessionID}/compact` |
 | `integration.list` | GET | `/api/integration` |
+| `integration.connect.key` | POST | `/api/integration/{integrationID}/connect/key` |
+| `integration.custom.connect` | POST | `/api/integration/{integrationID}/connect/custom` |
 | `integration.oauth.connect` | POST | `/api/integration/{integrationID}/connect/oauth` |
 | `integration.oauth.status` | GET | `/api/integration/{integrationID}/connect/oauth/{attemptID}` |
 | `integration.oauth.complete` | POST | `/api/integration/{integrationID}/connect/oauth/{attemptID}/complete` |
 
-Kept: 54 of 73 operations.
+Kept: 56 of 74 operations.
 
 ## Deferred HTTP operations
 
@@ -95,13 +97,12 @@ Kept: 54 of 73 operations.
 | `mcp.list` | GET | `/api/mcp` |
 | `experimental.mcp.connect` | POST | `/api/experimental/mcp/{server}/connect` |
 | `experimental.mcp.disconnect` | POST | `/api/experimental/mcp/{server}/disconnect` |
-| `integration.connect.key` | POST | `/api/integration/{integrationID}/connect/key` |
 | `integration.command.connect` | POST | `/api/integration/{integrationID}/connect/command` |
 | `integration.command.status` | GET | `/api/integration/{integrationID}/connect/command/{attemptID}` |
 | `session.contextBreakdown` | GET | `/api/session/{sessionID}/context/breakdown` |
 | `mermaid.render` | POST | `/api/mermaid` |
 
-Deferred: 19 of 73 operations.
+Deferred: 18 of 74 operations.
 
 ## Kept events
 

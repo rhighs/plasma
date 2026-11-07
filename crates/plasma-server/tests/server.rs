@@ -189,10 +189,9 @@ impl Harness {
                 dir: work.to_string_lossy().into_owned(),
                 password: "pw".into(),
                 version: "test".into(),
-                cells: vec![cell],
                 model: Some("fake/m".into()),
                 config: None,
-                creds: tmp.path().join("creds"),
+                cells: tmp.path().join("cells"),
                 oauth: plasma_provider::OAuth::default(),
                 clients,
             },
@@ -1440,10 +1439,9 @@ async fn chatgpt_logs_in_through_the_browser_callback_or_a_pasted_url() -> Test 
             dir: tmp.path().to_string_lossy().into_owned(),
             password: "pw".into(),
             version: "test".into(),
-            cells: vec![chatgpt.clone()],
             model: None,
             config: None,
-            creds: creds.clone(),
+            cells: tmp.path().join("cells"),
             oauth,
             clients,
         },
@@ -1453,7 +1451,7 @@ async fn chatgpt_logs_in_through_the_browser_callback_or_a_pasted_url() -> Test 
     let id = chatgpt.name.as_str();
 
     let list = client.integrations(None).await?;
-    assert_eq!(list.len(), 1);
+    assert_eq!(list.len(), 2, "chatgpt and custom");
     assert_eq!(list[0].id, id);
     assert!(list[0].connections.is_empty());
     let method = list[0].methods[0].id.clone().ok_or("no method id")?;
@@ -1504,6 +1502,114 @@ async fn chatgpt_logs_in_through_the_browser_callback_or_a_pasted_url() -> Test 
         "complete"
     );
     assert!(creds.join("chatgpt.json").is_file());
+
+    stop.cancel();
+    kernel.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_key_or_a_custom_provider_logs_in_and_lists_its_models() -> Test {
+    let tmp = tempfile::tempdir()?;
+    let creds = tmp.path().join("creds");
+    let models = TcpListener::bind("127.0.0.1:0").await?;
+    let base = format!("http://{}/v1", models.local_addr()?);
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = models.accept().await {
+            let mut buf = [0u8; 4096];
+            let _ = sock.read(&mut buf).await;
+            let body = json!({ "data": [{ "id": "m1" }] }).to_string();
+            let res = format!(
+                "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(res.as_bytes()).await;
+        }
+    });
+    let cell = |name: &str, auth: Auth| Cell {
+        name: name.into(),
+        wire: Wire::OpenaiChat,
+        base_url: base.clone(),
+        auth,
+        headers: Vec::new(),
+        models: Vec::new(),
+    };
+    let keyed = cell(
+        "keyed",
+        Auth::Key {
+            env: "PLASMA_TEST_UNSET_KEY".into(),
+            header: None,
+        },
+    );
+    let kernel = Kernel::open(
+        &tmp.path().join("data"),
+        Config::new(vec![keyed, cell("ollama", Auth::None)], creds.clone()),
+    )?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}/", listener.local_addr()?);
+    let stop = CancellationToken::new();
+    let (clients, _watching) = tokio::sync::watch::channel(0);
+    tokio::spawn(plasma_server::serve(
+        kernel.clone(),
+        listener,
+        Opts {
+            dir: tmp.path().to_string_lossy().into_owned(),
+            password: "pw".into(),
+            version: "test".into(),
+            model: None,
+            config: None,
+            cells: tmp.path().join("cells"),
+            oauth: plasma_provider::OAuth::default(),
+            clients,
+        },
+        stop.clone(),
+    ));
+    let client = Client::new(Endpoint::parse(&url)?.with_password("pw"))?;
+
+    let list = client.integrations(None).await?;
+    let ids: Vec<&str> = list.iter().map(|i| i.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        ["keyed", "custom"],
+        "a cell without auth needs no login"
+    );
+    let kind = |id: &str| {
+        list.iter()
+            .find(|i| i.id == id)
+            .map(|i| i.methods[0].kind.clone())
+    };
+    assert_eq!(kind("keyed").as_deref(), Some("key"));
+    assert_eq!(kind("custom").as_deref(), Some("custom"));
+
+    assert!(client.models(None).await?.is_empty(), "no key, no listing");
+    client.connect_key(None, "keyed", "sk-k").await?;
+    assert_eq!(std::fs::read_to_string(creds.join("keyed"))?, "sk-k");
+    let keyed = client.integrations(None).await?;
+    assert!(
+        keyed
+            .iter()
+            .any(|i| i.id == "keyed" && !i.connections.is_empty())
+    );
+    assert!(client.connect_key(None, "ollama", "k").await.is_err());
+
+    assert!(
+        client
+            .connect_custom(None, "Bad Name", &base, None)
+            .await
+            .is_err()
+    );
+    client
+        .connect_custom(None, "box", &base, Some("sk-box"))
+        .await?;
+    assert!(tmp.path().join("cells/box/cell.toml").is_file());
+    assert_eq!(std::fs::read_to_string(creds.join("box"))?, "sk-box");
+    let slugs: Vec<String> = client
+        .models(None)
+        .await?
+        .into_iter()
+        .map(|m| format!("{}/{}", m.provider_id, m.model_id))
+        .collect();
+    assert_eq!(slugs, ["keyed/m1", "box/m1"]);
 
     stop.cancel();
     kernel.shutdown().await;

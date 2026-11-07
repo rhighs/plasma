@@ -503,6 +503,19 @@ fn connect(state: &mut AppState, arguments: &str) -> Vec<Effect> {
         .map_or((arguments, ""), |(integration, key)| {
             (integration, key.trim())
         });
+    if integration == "custom" {
+        let mut words = key.split_whitespace();
+        let (Some(name), Some(base_url)) = (words.next(), words.next()) else {
+            tell(state, "/login custom <name> <base-url> [key]");
+            return Vec::new();
+        };
+        tell(state, &format!("adding {name} at {base_url}"));
+        return vec![Effect::ConnectCustom {
+            name: name.to_string(),
+            base_url: base_url.to_string(),
+            key: words.next().map(str::to_string),
+        }];
+    }
     // An expired attempt no longer takes a code, so the text is an API key.
     if state
         .oauth
@@ -570,7 +583,7 @@ pub(crate) fn connect_interactive(state: &mut AppState, integration: &str) -> Ve
     if methods.iter().any(|method| method.kind == "key") || methods.is_empty() {
         tell(
             state,
-            &format!("/connect takes the key after the integration: /connect {integration} <key>"),
+            &format!("paste the API key: /login {integration} <key>"),
         );
         return Vec::new();
     }

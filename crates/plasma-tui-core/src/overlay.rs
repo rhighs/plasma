@@ -954,7 +954,7 @@ pub fn mcp_rows(state: &AppState) -> Vec<Row> {
         .collect()
 }
 
-/// Integrations that accept a key, with how many connections each has.
+/// Providers to log in to, with how many connections each has.
 pub fn integration_rows(state: &AppState) -> Vec<Row> {
     state
         .catalog
@@ -970,6 +970,7 @@ pub fn integration_rows(state: &AppState) -> Vec<Row> {
                     "oauth" => "oauth",
                     "command" => "login command",
                     "key" => "api key",
+                    "custom" => "base url and key",
                     "env" => "environment",
                     other => other,
                 })

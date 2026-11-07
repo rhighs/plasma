@@ -22,7 +22,7 @@ use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use plasma_kernel::{Admission, Attachment, Kernel, NewSession, Reply, Signal, Tail};
 use plasma_protocol::{Method, OPERATIONS, OperationSpec, ResponseKind, USERNAME};
-use plasma_provider::{Cell, Effort};
+use plasma_provider::{Auth, Cell, Effort};
 use plasma_store::Reader;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
@@ -53,7 +53,6 @@ const UNSUPPORTED: &[&str] = &[
     "mcp.list",
     "experimental.mcp.connect",
     "experimental.mcp.disconnect",
-    "integration.connect.key",
     "integration.command.connect",
     "integration.command.status",
     "mermaid.render",
@@ -67,10 +66,10 @@ pub struct Opts {
     pub dir: String,
     pub password: String,
     pub version: String,
-    pub cells: Vec<Cell>,
     pub model: Option<String>,
     pub config: Option<PathBuf>,
-    pub creds: PathBuf,
+    /// Where a custom provider's cell is installed.
+    pub cells: PathBuf,
     pub oauth: plasma_provider::OAuth,
     /// The number of open event streams, for a caller that keeps serving
     /// while any client is attached.
@@ -88,6 +87,8 @@ struct App {
     url: String,
     auth: String,
     login: Mutex<Option<login::Attempt>>,
+    /// Model ids each provider listed, by cell name.
+    listed: tokio::sync::Mutex<HashMap<String, Vec<String>>>,
 }
 
 const IDLE_READERS: usize = 4;
@@ -128,6 +129,7 @@ pub async fn serve(
         readers: Mutex::new(Vec::new()),
         url,
         login: Mutex::new(None),
+        listed: tokio::sync::Mutex::new(HashMap::new()),
     });
     loop {
         let sock = tokio::select! {
@@ -325,7 +327,7 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
         }
         "reference.list" => Ok(json!({ "location": { "directory": dir() }, "data": [] })),
         "model.list" => {
-            Ok(json!({ "location": { "directory": dir() }, "data": models(&app.opts) }))
+            Ok(json!({ "location": { "directory": dir() }, "data": models(app).await }))
         }
         "agent.list" => {
             let mut data = vec![json!({
@@ -1019,13 +1021,51 @@ async fn attachments(files: Option<&Value>) -> Result<Vec<Attachment>, ApiErr> {
     Ok(out)
 }
 
-fn models(o: &Opts) -> Vec<Value> {
-    let mut slugs: Vec<String> = o
-        .cells
+/// Each cell's configured models, else the ones its provider lists once it
+/// has a credential, and the default model first.
+async fn models(app: &App) -> Vec<Value> {
+    let cells = app.k.cells();
+    let builtins = plasma_provider::builtins();
+    let want: Vec<&Cell> = {
+        let listed = app.listed.lock().await;
+        cells
+            .iter()
+            .filter(|c| c.models.is_empty() && !listed.contains_key(&c.name))
+            .filter(|c| c.auth != Auth::None || !builtins.iter().any(|b| b.name == c.name))
+            .collect()
+    };
+    let http = plasma_provider::http_client().ok();
+    let found = futures_util::future::join_all(want.into_iter().map(|c| async {
+        let http = http.as_ref()?;
+        let key = plasma_provider::key(http, c, app.k.cred_dir()).await.ok()?;
+        let ids = tokio::time::timeout(
+            Duration::from_secs(5),
+            plasma_provider::models(http, c, key.as_ref()),
+        )
+        .await
+        .ok()?
+        .ok()?;
+        Some((c.name.clone(), ids))
+    }))
+    .await;
+    let mut listed = app.listed.lock().await;
+    listed.extend(found.into_iter().flatten());
+    let mut slugs: Vec<String> = cells
         .iter()
-        .flat_map(|c| c.models.iter().map(move |m| format!("{}/{}", c.name, m.id)))
+        .flat_map(|c| {
+            let ids: Vec<&str> = if c.models.is_empty() {
+                listed
+                    .get(&c.name)
+                    .map(|ids| ids.iter().map(String::as_str).collect())
+                    .unwrap_or_default()
+            } else {
+                c.models.iter().map(|m| m.id.as_str()).collect()
+            };
+            ids.into_iter().map(|id| format!("{}/{id}", c.name))
+        })
         .collect();
-    if let Some(m) = o.model.as_deref().and_then(|m| m.split('#').next())
+    drop(listed);
+    if let Some(m) = app.opts.model.as_deref().and_then(|m| m.split('#').next())
         && !slugs.iter().any(|s| s == m)
     {
         slugs.insert(0, m.to_owned());
@@ -1034,8 +1074,7 @@ fn models(o: &Opts) -> Vec<Value> {
         .iter()
         .map(|s| {
             let (provider, id) = s.split_once('/').unwrap_or(("", s));
-            let spec = o
-                .cells
+            let spec = cells
                 .iter()
                 .find(|c| c.name == provider)
                 .map(|c| c.spec(id))

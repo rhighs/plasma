@@ -8,6 +8,7 @@ use tokio::task::AbortHandle;
 use crate::{ApiErr, App, Res, bad, events, id, missing};
 
 const METHOD: &str = "chatgpt";
+const CUSTOM: &str = "custom";
 const TTL: Duration = Duration::from_secs(600);
 
 pub struct Attempt {
@@ -33,22 +34,82 @@ pub async fn handle(app: &App, op: &str, p: &[String], dir: &str, body: &Value) 
     let attempt = p.get(1).map_or("", String::as_str);
     match op {
         "integration.list" => {
-            let cred = plasma_provider::credential(&app.opts.creds).ok();
-            let data: Vec<Value> = app
-                .opts
-                .cells
-                .iter()
-                .filter(|c| c.auth == Auth::ChatGpt)
-                .map(|c| {
-                    json!({
-                        "id": c.name,
-                        "name": "ChatGPT subscription",
-                        "methods": [{ "type": "oauth", "id": METHOD, "label": "Log in with ChatGPT" }],
-                        "connections": cred.iter().map(|c| json!({ "account": c.account() })).collect::<Vec<_>>(),
-                    })
-                })
-                .collect();
+            let http = plasma_provider::http_client().map_err(|e| ApiErr(500, e.to_string()))?;
+            let mut data = Vec::new();
+            for c in app.k.cells() {
+                let method = match c.auth {
+                    Auth::None => continue,
+                    Auth::ChatGpt => {
+                        json!({ "type": "oauth", "id": METHOD, "label": "Log in with ChatGPT" })
+                    }
+                    Auth::Key { .. } => json!({ "type": "key", "label": "API key" }),
+                };
+                let connected = match c.auth {
+                    Auth::ChatGpt => plasma_provider::credential(app.k.cred_dir()).is_ok(),
+                    _ => plasma_provider::key(&http, &c, app.k.cred_dir())
+                        .await
+                        .is_ok_and(|k| k.is_some()),
+                };
+                data.push(json!({
+                    "id": c.name,
+                    "name": c.base_url,
+                    "methods": [method],
+                    "connections": if connected { vec![json!({})] } else { Vec::new() },
+                }));
+            }
+            data.push(json!({
+                "id": CUSTOM,
+                "name": "any OpenAI-compatible API: /login custom <name> <base-url> [key]",
+                "methods": [{ "type": "custom", "label": "base URL and key" }],
+                "connections": [],
+            }));
             Ok(json!({ "location": { "directory": dir }, "data": data }))
+        }
+        "integration.connect.key" => {
+            let key = body
+                .get("key")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|k| !k.is_empty())
+                .ok_or_else(|| bad("key is required"))?;
+            if !app
+                .k
+                .cells()
+                .iter()
+                .any(|c| c.name == integration && matches!(c.auth, Auth::Key { .. }))
+            {
+                return Err(missing(&format!("{integration} takes no API key")));
+            }
+            plasma_provider::save_key(app.k.cred_dir(), integration, key)
+                .map_err(|e| ApiErr(500, e.to_string()))?;
+            app.listed.lock().await.remove(integration);
+            Ok(Value::Null)
+        }
+        "integration.custom.connect" => {
+            if integration == CUSTOM {
+                return Err(bad(
+                    "name the provider: /login custom <name> <base-url> [key]",
+                ));
+            }
+            let base_url = body
+                .get("baseURL")
+                .and_then(Value::as_str)
+                .ok_or_else(|| bad("baseURL is required"))?;
+            let key = body
+                .get("key")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|k| !k.is_empty());
+            let cell =
+                plasma_provider::install(&app.opts.cells, integration, base_url, key.is_some())
+                    .map_err(|e| bad(&e.to_string()))?;
+            if let Some(key) = key {
+                plasma_provider::save_key(app.k.cred_dir(), integration, key)
+                    .map_err(|e| ApiErr(500, e.to_string()))?;
+            }
+            app.k.put_cell(cell);
+            app.listed.lock().await.remove(integration);
+            Ok(Value::Null)
         }
         "integration.oauth.connect" => connect(app, integration, body),
         "integration.oauth.status" => {
@@ -71,8 +132,8 @@ pub async fn handle(app: &App, op: &str, p: &[String], dir: &str, body: &Value) 
 
 fn connect(app: &App, integration: &str, body: &Value) -> Res {
     if !app
-        .opts
-        .cells
+        .k
+        .cells()
         .iter()
         .any(|c| c.name == integration && c.auth == Auth::ChatGpt)
     {
@@ -88,7 +149,7 @@ fn connect(app: &App, integration: &str, body: &Value) -> Res {
         let (oauth, login, creds, status) = (
             app.opts.oauth.clone(),
             login.clone(),
-            app.opts.creds.clone(),
+            app.k.cred_dir().to_owned(),
             Arc::clone(&status),
         );
         tokio::spawn(async move {
@@ -145,7 +206,7 @@ async fn complete(app: &App, integration: &str, attempt: &str, body: &Value) -> 
         (a.login.clone(), Arc::clone(&a.status), a.callback.clone())
     };
     let http = plasma_provider::http_client().map_err(|e| ApiErr(500, e.to_string()))?;
-    plasma_provider::complete_login(&http, &app.opts.oauth, &login, code, &app.opts.creds)
+    plasma_provider::complete_login(&http, &app.opts.oauth, &login, code, app.k.cred_dir())
         .await
         .map_err(|e| bad(&e.to_string()))?;
     callback.abort();

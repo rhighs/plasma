@@ -432,10 +432,9 @@ async fn start(l: &Loaded, port: u16) -> Result<Option<Running>, String> {
         dir: l.dir.clone(),
         password: password.clone(),
         version: VERSION.to_owned(),
-        cells: l.cells.clone(),
         model: l.model.clone(),
         config: Some(l.paths.file()),
-        creds: l.paths.creds(),
+        cells: l.paths.cells(),
         oauth: plasma_provider::OAuth::default(),
         clients,
     };

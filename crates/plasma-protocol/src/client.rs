@@ -936,6 +936,18 @@ operation!(
     &["key"]
 );
 operation!(
+    INTEGRATION_CUSTOM,
+    "integration.custom.connect",
+    Post,
+    "/api/integration/{integrationID}/connect/custom",
+    Empty,
+    204,
+    SchemaCheck::None,
+    &[],
+    QUERY_LOCATION,
+    &["baseURL"]
+);
+operation!(
     INTEGRATION_OAUTH,
     "integration.oauth.connect",
     Post,
@@ -1100,6 +1112,7 @@ pub const OPERATIONS: &[&OperationSpec] = &[
     &MCP_DISCONNECT,
     &INTEGRATION_LIST,
     &INTEGRATION_KEY,
+    &INTEGRATION_CUSTOM,
     &INTEGRATION_OAUTH,
     &INTEGRATION_OAUTH_STATUS,
     &INTEGRATION_OAUTH_COMPLETE,
@@ -1128,7 +1141,6 @@ pub const UNSUPPORTED: &[&str] = &[
     "mcp.list",
     "experimental.mcp.connect",
     "experimental.mcp.disconnect",
-    "integration.connect.key",
     "integration.command.connect",
     "integration.command.status",
     "mermaid.render",
@@ -1954,6 +1966,27 @@ impl Client {
         decode_empty(response).await
     }
 
+    /// `POST /api/integration/:integrationID/connect/custom`: install an
+    /// OpenAI-compatible provider named `integration`.
+    pub async fn connect_custom(
+        &self,
+        location: Option<&LocationQuery>,
+        integration: &str,
+        base_url: &str,
+        key: Option<&str>,
+    ) -> Result<()> {
+        let path = render_path(INTEGRATION_CUSTOM.path, &[integration]);
+        let response = self
+            .send(
+                &INTEGRATION_CUSTOM,
+                &path,
+                location_query(location),
+                Some(&CustomBody { base_url, key }),
+            )
+            .await?;
+        decode_empty(response).await
+    }
+
     /// `POST /api/integration/:integrationID/connect/oauth`.
     pub async fn connect_oauth(
         &self,
@@ -2408,6 +2441,13 @@ struct RevertBody<'a> {
 #[derive(Serialize)]
 struct KeyBody<'a> {
     key: &'a str,
+}
+
+#[derive(Serialize)]
+struct CustomBody<'a> {
+    #[serde(rename = "baseURL")]
+    base_url: &'a str,
+    key: Option<&'a str>,
 }
 
 #[derive(Serialize)]

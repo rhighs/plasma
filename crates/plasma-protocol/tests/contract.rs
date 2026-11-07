@@ -385,6 +385,7 @@ fn optional_request_fields_the_client_sends_stay_in_the_document() -> Test {
         ("session.prompt", vec!["files", "skills", "id"]),
         ("session.update", vec!["title", "metadata"]),
         ("session.synthetic", vec!["description", "metadata"]),
+        ("integration.custom.connect", vec!["key"]),
     ] {
         let path = document
             .get("paths")

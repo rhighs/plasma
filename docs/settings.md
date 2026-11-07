@@ -74,7 +74,7 @@ effort = "high"                         # optional: highest effort it takes; opt
 
 Built-in limits cover current Anthropic models (128K output, adaptive thinking; 64K and a thinking budget for the 4.5 models) and OpenAI `gpt-5*` and `gpt-6*` on the Responses wire. An unknown Anthropic model gets `max_tokens` 32000 and no thinking; an unknown OpenAI model, and every OpenAI-compatible chat model without these fields, gets neither an output cap nor reasoning effort.
 
-A cell's key comes from its environment variable, else from `~/.local/share/plasma/credentials/<cell name>`. Keys are never logged. `plasma login chatgpt` writes `credentials/chatgpt.json` (mode 0600) and refreshes it on demand. Anthropic is API-key only. `plasma doctor` shows which cells have a credential.
+A cell's key comes from its environment variable, else from `~/.local/share/plasma/credentials/<cell name>`. Keys are never logged. `plasma login chatgpt` or `/login chatgpt` writes `credentials/chatgpt.json` (mode 0600) and refreshes it on demand. `/login <cell> <key>` writes `credentials/<cell>` (mode 0600); `/login custom <name> <base-url> [key]` also writes `cells/<name>/cell.toml`. Anthropic is API-key only. `plasma doctor` shows which cells have a credential.
 
 ## Agents and workflows
 

@@ -963,7 +963,7 @@ fn overlay_accept(state: &mut AppState) -> Vec<Effect> {
             if interactive {
                 return slash::connect_interactive(state, &row.id);
             }
-            state.composer.set_draft(format!("/connect {} ", row.id));
+            state.composer.set_draft(format!("/login {} ", row.id));
             Vec::new()
         }
         Overlay::Themes => {

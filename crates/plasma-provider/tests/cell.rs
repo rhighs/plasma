@@ -1,7 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use plasma_provider::{
-    Auth, Error, Key, Price, Usage, Wire, builtins, catalog, http_client, key, parse_cell,
+    Auth, Error, Key, Price, Usage, Wire, builtins, catalog, http_client, install, key, models,
+    parse_cell, save_key,
 };
 
 type Test = Result<(), Box<dyn std::error::Error>>;
@@ -29,6 +30,7 @@ fn builtin_cells() {
             "chatgpt",
             "anthropic",
             "openai",
+            "opencode-go",
             "openai-compatible",
             "gemini",
             "openrouter",
@@ -185,4 +187,54 @@ fn usage_cost() {
         cache_write: 3.75,
     };
     assert!((u.cost(&p) - 11.1).abs() < 1e-9);
+}
+
+#[tokio::test]
+async fn a_custom_cell_reads_its_saved_key_and_lists_models() -> Test {
+    let dir = tmp("custom")?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let base = format!("http://{}/v1/", listener.local_addr()?);
+    let server = tokio::spawn(async move {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (mut sock, _) = listener.accept().await?;
+        let mut buf = vec![0u8; 4096];
+        let n = sock.read(&mut buf).await?;
+        let body = r#"{"data":[{"id":"b"},{"id":"a"}]}"#;
+        sock.write_all(
+            format!(
+                "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .as_bytes(),
+        )
+        .await?;
+        std::io::Result::Ok(String::from_utf8_lossy(&buf[..n]).into_owned())
+    });
+
+    assert!(install(&dir.join("cells"), "Bad Name", &base, true).is_err());
+    assert!(install(&dir.join("cells"), "box", "ftp://x", true).is_err());
+    let cell = install(&dir.join("cells"), "my-box", &base, true)?;
+    assert_eq!(cell.wire, Wire::OpenaiChat);
+    assert_eq!(cell.base_url, base.trim_end_matches('/'));
+    assert!(matches!(&cell.auth, Auth::Key { env, .. } if env == "MY_BOX_API_KEY"));
+    assert!(
+        catalog(&dir.join("cells"))?
+            .iter()
+            .any(|c| c.name == "my-box")
+    );
+
+    let creds = dir.join("creds");
+    save_key(&creds, "my-box", " sk-local\n")?;
+    let http = http_client()?;
+    let k = key(&http, &cell, &creds).await?;
+    assert_eq!(k, Some(Key::new("sk-local")));
+    assert_eq!(models(&http, &cell, k.as_ref()).await?, ["a", "b"]);
+    let req = server.await??;
+    assert!(req.starts_with("GET /v1/models "), "{req}");
+    assert!(
+        req.to_ascii_lowercase()
+            .contains("authorization: bearer sk-local"),
+        "{req}"
+    );
+    Ok(())
 }

@@ -339,8 +339,8 @@ pub const COMMANDS: &[CommandSpec] = &[
         "connect",
         &["login"],
         Group::Tools,
-        "[integration [key|code]]",
-        "Log in to a provider: OAuth, a login command or an API key",
+        "[provider [key|code]]",
+        "Log in to a provider: ChatGPT, an API key or a custom OpenAI-compatible URL",
     ),
     client(
         "status",
