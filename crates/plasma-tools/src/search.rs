@@ -7,7 +7,7 @@ use serde::Deserialize;
 
 use crate::fs::resolve;
 use crate::permission::check;
-use crate::{Ctx, Error, Output};
+use crate::{Action, Ctx, Error, Output, Rules};
 
 const MAX_HITS: usize = 100;
 const MAX_FILE: u64 = 5 * 1024 * 1024;
@@ -23,7 +23,7 @@ pub(crate) async fn glob(args: GlobArgs, ctx: &Ctx) -> Result<Output, Error> {
     let t = resolve(ctx, args.path.as_deref().unwrap_or("."));
     check(ctx, "glob", &t.subject, t.outside).await?;
     let matcher = matcher(&args.pattern, true)?;
-    let cancel = ctx.cancel.clone();
+    let (cancel, rules) = (ctx.cancel.clone(), ctx.rules.clone());
     let (dir, subject) = (t.path, t.subject);
     let mut hits = blocking(move || {
         let mut hits: Vec<(Option<SystemTime>, String)> = Vec::new();
@@ -36,9 +36,10 @@ pub(crate) async fn glob(args: GlobArgs, ctx: &Ctx) -> Result<Output, Error> {
                 continue;
             }
             let rel = entry.path().strip_prefix(&dir).unwrap_or(entry.path());
-            if matcher.is_match(rel) {
+            let shown = show(&subject, rel);
+            if matcher.is_match(rel) && !denied(&rules, &shown) {
                 let mtime = entry.metadata().ok().and_then(|m| m.modified().ok());
-                hits.push((mtime, show(&subject, rel)));
+                hits.push((mtime, shown));
             }
         }
         Ok(hits)
@@ -70,7 +71,7 @@ pub(crate) async fn grep(args: GrepArgs, ctx: &Ctx) -> Result<Output, Error> {
         .as_deref()
         .map(|g| matcher(g, false))
         .transpose()?;
-    let cancel = ctx.cancel.clone();
+    let (cancel, rules) = (ctx.cancel.clone(), ctx.rules.clone());
     let (dir, subject) = (t.path, t.subject);
     let (lines, more) = blocking(move || {
         let mut lines = Vec::new();
@@ -84,9 +85,11 @@ pub(crate) async fn grep(args: GrepArgs, ctx: &Ctx) -> Result<Output, Error> {
             }
             let rel = entry.path().strip_prefix(&dir).unwrap_or(entry.path());
             let name = Path::new(entry.file_name());
+            let shown = show(&subject, rel);
             if filter
                 .as_ref()
                 .is_some_and(|f| !f.is_match(rel) && !f.is_match(name))
+                || denied(&rules, &shown)
             {
                 continue;
             }
@@ -99,7 +102,6 @@ pub(crate) async fn grep(args: GrepArgs, ctx: &Ctx) -> Result<Output, Error> {
             if bytes[..bytes.len().min(8192)].contains(&0) {
                 continue;
             }
-            let shown = show(&subject, rel);
             for (idx, line) in String::from_utf8_lossy(&bytes).lines().enumerate() {
                 if !re.is_match(line) {
                     continue;
@@ -129,7 +131,17 @@ fn matcher(pattern: &str, literal_separator: bool) -> Result<GlobMatcher, Error>
 }
 
 fn walk(dir: &Path) -> ignore::Walk {
-    ignore::WalkBuilder::new(dir).require_git(false).build()
+    ignore::WalkBuilder::new(dir)
+        .require_git(false)
+        .hidden(false)
+        .filter_entry(|e| e.file_name() != ".git")
+        .build()
+}
+
+/// A search lists only what `read` could show: `subject` is the path a read
+/// of the file would check.
+fn denied(rules: &Rules, subject: &str) -> bool {
+    rules.evaluate("read", subject) == Some(Action::Deny)
 }
 
 fn show(subject: &str, rel: &Path) -> String {

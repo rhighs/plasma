@@ -12,7 +12,6 @@ use crate::{Chunk, Ctx, Error, Output, Stream};
 
 const DEFAULT_TIMEOUT: u64 = 120_000;
 const MAX_TIMEOUT: u64 = 600_000;
-const HARD_CAP: usize = 4 * 1024 * 1024;
 const KEEP: usize = 30 * 1024;
 
 #[derive(Deserialize)]
@@ -21,9 +20,9 @@ pub(crate) struct ShellArgs {
     timeout: Option<u64>,
 }
 
-/// Runs `sh -c` in its own process group. Timeout, cancellation and the
-/// output cap kill the whole group; so does a normal exit, so a background
-/// child never outlives the call.
+/// Runs `sh -c` in its own process group. Timeout, cancellation, dropping the
+/// call and a normal exit all kill the whole group, so a background child
+/// never outlives the call. Output beyond the kept tail is drained and dropped.
 pub(crate) async fn run(args: ShellArgs, ctx: &Ctx) -> Result<Output, Error> {
     check(ctx, "shell", &args.command, false).await?;
     let timeout = Duration::from_millis(args.timeout.unwrap_or(DEFAULT_TIMEOUT).min(MAX_TIMEOUT));
@@ -40,7 +39,7 @@ pub(crate) async fn run(args: ShellArgs, ctx: &Ctx) -> Result<Output, Error> {
     let mut child = cmd
         .spawn()
         .map_err(|err| Error::Failed(format!("cannot start sh: {err}")))?;
-    let pid = child.id();
+    let mut group = Group(child.id());
     let (tx, mut rx) = mpsc::channel(64);
     if let Some(out) = child.stdout.take() {
         tokio::spawn(pump(out, Stream::Stdout, tx.clone()));
@@ -63,9 +62,6 @@ pub(crate) async fn run(args: ShellArgs, ctx: &Ctx) -> Result<Output, Error> {
             chunk = rx.recv(), if !closed => match chunk {
                 Some(chunk) => {
                     total += chunk.data.len();
-                    if total > HARD_CAP {
-                        break Some(Error::OutputCap(HARD_CAP));
-                    }
                     keep(&mut kept, &chunk.data);
                     if let Some(out) = &ctx.out {
                         let _ = out.send(chunk).await;
@@ -75,23 +71,26 @@ pub(crate) async fn run(args: ShellArgs, ctx: &Ctx) -> Result<Output, Error> {
             },
             exit = child.wait(), if status.is_none() => {
                 status = Some(exit.map_err(|err| Error::Failed(err.to_string()))?);
-                kill_group(pid);
+                kill_group(group.0.take());
             }
             () = ctx.cancel.cancelled() => break Some(Error::Cancelled),
-            () = sleep_until(deadline) => break Some(Error::Timeout(timeout)),
+            () = sleep_until(deadline) => break Some(Error::Timeout(timeout, String::new())),
         }
     };
-    if let Some(err) = failure {
-        kill_group(pid);
-        let _ = child.kill().await;
-        return Err(err);
-    }
-    let exit = status.and_then(|s| s.code());
     let mut text = if total > kept.len() {
         format!("(first {} bytes dropped)\n{kept}", total - kept.len())
     } else {
         kept
     };
+    if let Some(err) = failure {
+        kill_group(group.0.take());
+        let _ = child.kill().await;
+        return Err(match err {
+            Error::Timeout(d, _) => Error::Timeout(d, text),
+            err => err,
+        });
+    }
+    let exit = status.and_then(|s| s.code());
     match exit {
         Some(0) => {}
         Some(code) => text.push_str(&format!("\n(exit {code})")),
@@ -138,6 +137,14 @@ fn keep(kept: &mut String, data: &str) {
             cut += 1;
         }
         kept.drain(..cut);
+    }
+}
+
+struct Group(Option<u32>);
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        kill_group(self.0.take());
     }
 }
 

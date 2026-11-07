@@ -1,6 +1,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
+use tokio::io::AsyncBufReadExt;
 
 use crate::permission::check;
 use crate::{Ctx, Error, Output};
@@ -44,23 +45,45 @@ pub(crate) struct ReadArgs {
 pub(crate) async fn read(args: ReadArgs, ctx: &Ctx) -> Result<Output, Error> {
     let t = resolve(ctx, &args.path);
     check(ctx, "read", &t.subject, t.outside).await?;
-    let bytes = tokio::fs::read(&t.path)
+    let file = tokio::fs::File::open(&t.path)
         .await
         .map_err(|err| io(&t.subject, err))?;
-    if bytes[..bytes.len().min(8192)].contains(&0) {
+    let mut src = tokio::io::BufReader::new(file);
+    if src
+        .fill_buf()
+        .await
+        .map_err(|err| io(&t.subject, err))?
+        .contains(&0)
+    {
         return Err(Error::Failed(format!("{} is a binary file", t.subject)));
     }
-    let text = String::from_utf8_lossy(&bytes);
     let start = args.offset.unwrap_or(1).max(1);
     let end = start.saturating_add(args.limit.unwrap_or(READ_LINES));
     let mut out = String::new();
-    let mut lines = text.lines().enumerate().skip(start - 1);
-    for (idx, line) in lines.by_ref() {
-        let n = idx + 1;
+    let mut buf = Vec::new();
+    let mut n = 0;
+    loop {
+        buf.clear();
+        let len = src
+            .read_until(b'\n', &mut buf)
+            .await
+            .map_err(|err| io(&t.subject, err))?;
+        if len == 0 {
+            break;
+        }
+        n += 1;
+        if n < start {
+            continue;
+        }
         if n >= end || out.len() >= READ_BYTES {
             out.push_str(&format!("(more lines; continue with offset {n})\n"));
             break;
         }
+        let line = match buf.strip_suffix(b"\n") {
+            Some(l) => l.strip_suffix(b"\r").unwrap_or(l),
+            None => &buf,
+        };
+        let line = String::from_utf8_lossy(line);
         match line.char_indices().nth(LINE_CHARS) {
             Some((cut, _)) => out.push_str(&format!("{n}\t{}…\n", &line[..cut])),
             None => out.push_str(&format!("{n}\t{line}\n")),
@@ -129,7 +152,11 @@ pub(crate) async fn edit(args: EditArgs, ctx: &Ctx) -> Result<Output, Error> {
     let before = tokio::fs::read_to_string(&t.path)
         .await
         .map_err(|err| io(&t.subject, err))?;
-    let n = before.matches(&args.old).count();
+    let n = std::iter::successors(before.find(&args.old), |&i| {
+        let next = i + before[i..].chars().next().map_or(1, char::len_utf8);
+        before[next..].find(&args.old).map(|j| next + j)
+    })
+    .count();
     if n == 0 {
         return Err(Error::Failed(format!(
             "old text not found in {}",
@@ -142,10 +169,13 @@ pub(crate) async fn edit(args: EditArgs, ctx: &Ctx) -> Result<Output, Error> {
             t.subject
         )));
     }
-    let after = if args.all {
-        before.replace(&args.old, &args.new)
+    let (after, n) = if args.all {
+        (
+            before.replace(&args.old, &args.new),
+            before.matches(&args.old).count(),
+        )
     } else {
-        before.replacen(&args.old, &args.new, 1)
+        (before.replacen(&args.old, &args.new, 1), 1)
     };
     tokio::fs::write(&t.path, &after)
         .await
@@ -206,10 +236,24 @@ fn normalize(p: &Path) -> PathBuf {
 }
 
 fn real(abs: &Path) -> PathBuf {
+    follow(abs, 40)
+}
+
+/// Like `canonicalize`, but a missing tail is kept and a dangling symlink is
+/// resolved to its target, so writing through it lands where the link points.
+fn follow(abs: &Path, hops: u8) -> PathBuf {
     let mut base = abs.to_path_buf();
     let mut rest = Vec::new();
     loop {
-        if let Ok(found) = std::fs::canonicalize(&base) {
+        let found = match std::fs::canonicalize(&base) {
+            Ok(found) => Some(found),
+            Err(_) if hops > 0 => std::fs::read_link(&base).ok().map(|to| {
+                let dir = base.parent().unwrap_or(Path::new("/"));
+                follow(&normalize(&dir.join(to)), hops - 1)
+            }),
+            Err(_) => None,
+        };
+        if let Some(found) = found {
             return rest.iter().rev().fold(found, |acc, name| acc.join(name));
         }
         let (Some(name), Some(parent)) = (base.file_name(), base.parent()) else {
