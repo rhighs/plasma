@@ -73,19 +73,49 @@ pub fn global() -> Option<PathBuf> {
 /// Every `.plasma` folder that applies to `cwd`, outermost first: `~/.plasma`,
 /// then each one between the home directory and `cwd`.
 pub fn layers(cwd: &Path) -> Vec<PathBuf> {
-    let home = homes();
-    let mut nested: Vec<PathBuf> = cwd
-        .ancestors()
-        .take_while(|d| !home.iter().any(|h| h == d))
-        .map(|d| d.join(".plasma"))
-        .filter(|d| d.is_dir())
-        .collect();
-    nested.reverse();
+    let nested = projects(cwd, &homes(), owner())
+        .into_iter()
+        .rev()
+        .map(|d| d.join(".plasma"));
     global()
         .filter(|d| d.is_dir())
         .into_iter()
         .chain(nested)
         .collect()
+}
+
+/// Directories at or above `cwd`, below the home directory, holding a
+/// `.plasma` folder owned by `uid`; innermost first. A folder another user
+/// owns (`/tmp/.plasma`) is skipped.
+fn projects<'a>(cwd: &'a Path, home: &[PathBuf], uid: Option<u32>) -> Vec<&'a Path> {
+    cwd.ancestors()
+        .take_while(|d| !home.iter().any(|h| h == d))
+        .filter(|d| owned(&d.join(".plasma"), uid))
+        .collect()
+}
+
+#[cfg(unix)]
+fn owned(p: &Path, uid: Option<u32>) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(p).is_ok_and(|m| m.is_dir() && uid.is_none_or(|u| m.uid() == u))
+}
+
+#[cfg(not(unix))]
+fn owned(p: &Path, _: Option<u32>) -> bool {
+    p.is_dir()
+}
+
+/// The owner of `$HOME`, taken as the current user.
+#[cfg(unix)]
+fn owner() -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    let home = std::env::var_os("HOME")?;
+    std::fs::metadata(home).ok().map(|m| m.uid())
+}
+
+#[cfg(not(unix))]
+fn owner() -> Option<u32> {
+    None
 }
 
 /// `$HOME` as set and as resolved, since a working directory reached through a
@@ -101,10 +131,9 @@ fn homes() -> Vec<PathBuf> {
 /// The nearest directory at or above `cwd` holding a `.plasma` folder, else
 /// `cwd`. The home directory is never a project root.
 pub fn root(cwd: &Path) -> PathBuf {
-    let home = homes();
-    cwd.ancestors()
-        .take_while(|d| !home.iter().any(|h| h == d))
-        .find(|d| d.join(".plasma").is_dir())
+    projects(cwd, &homes(), owner())
+        .first()
+        .copied()
         .unwrap_or(cwd)
         .to_owned()
 }
@@ -169,4 +198,21 @@ fn today() -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + i64::from(m <= 2);
     format!("{y:04}-{m:02}-{d:02}")
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::MetadataExt;
+
+    #[test]
+    fn a_plasma_folder_another_user_owns_is_skipped() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let cwd = dir.path().join("x");
+        std::fs::create_dir_all(dir.path().join(".plasma"))?;
+        std::fs::create_dir(&cwd)?;
+        let uid = std::fs::metadata(dir.path().join(".plasma"))?.uid();
+        assert!(super::projects(&cwd, &[], Some(uid)).contains(&dir.path()));
+        assert!(!super::projects(&cwd, &[], Some(uid + 1)).contains(&dir.path()));
+        Ok(())
+    }
 }
