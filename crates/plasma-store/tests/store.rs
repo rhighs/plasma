@@ -298,3 +298,19 @@ fn a_read_only_reader_needs_no_lock() -> R {
     assert_eq!(r.aggregate("s1")?.len(), 1);
     Ok(())
 }
+
+#[test]
+fn owner_finds_the_aggregate_inside_an_event_id() -> R {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    store.append(vec![
+        created("e1", "ses_a"),
+        ev("prompt:ses_a:p1", "ses_a", "prompt.queued", json!({})),
+        ev("prompt:ses_a:p10", "ses_a", "prompt.queued", json!({})),
+    ])?;
+    let r = store.reader()?;
+    assert_eq!(r.owner("prompt:", ":p1")?.as_deref(), Some("ses_a"));
+    assert_eq!(r.owner("prompt:", ":p2")?, None);
+    assert_eq!(r.owner("other:", ":p1")?, None);
+    Ok(())
+}

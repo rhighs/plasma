@@ -24,7 +24,7 @@ use plasma_provider::Cell;
 use plasma_store::Reader;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
 pub use events::Translator;
@@ -33,6 +33,36 @@ const HEARTBEAT: Duration = Duration::from_secs(15);
 const MAX_BODY: usize = 16 * 1024 * 1024;
 const BACKLOG_PAGE: usize = 512;
 const ATTACHMENT_CAP: u64 = 256 * 1024;
+
+/// Protocol operations this build answers with 404. Every other operation
+/// has a handler; a unit test keeps the two sets covering `OPERATIONS`.
+const UNSUPPORTED: &[&str] = &[
+    "session.command",
+    "command.list",
+    "agent.save",
+    "session.synthetic",
+    "session.fork",
+    "session.compact",
+    "session.generate",
+    "session.revert.stage",
+    "session.revert.clear",
+    "session.contextBreakdown",
+    "experimental.session.export",
+    "skill.list",
+    "mcp.list",
+    "experimental.mcp.connect",
+    "experimental.mcp.disconnect",
+    "integration.list",
+    "integration.connect.key",
+    "integration.oauth.connect",
+    "integration.oauth.status",
+    "integration.oauth.complete",
+    "integration.command.connect",
+    "integration.command.status",
+    "mermaid.render",
+    "workflow.save",
+    "workflow.skip",
+];
 
 #[derive(Debug, Clone)]
 pub struct Opts {
@@ -43,6 +73,9 @@ pub struct Opts {
     pub cells: Vec<Cell>,
     pub model: Option<String>,
     pub config: Option<PathBuf>,
+    /// The number of open event streams, for a caller that keeps serving
+    /// while any client is attached.
+    pub clients: watch::Sender<usize>,
 }
 
 type Body = BoxBody<Bytes, Infallible>;
@@ -51,8 +84,28 @@ struct App {
     k: Kernel,
     opts: Opts,
     read: Mutex<Reader>,
+    /// Idle readers; each blocking read takes one or opens another.
+    readers: Mutex<Vec<Reader>>,
     url: String,
     auth: String,
+}
+
+const IDLE_READERS: usize = 4;
+
+/// Counts an open event stream until the stream is dropped.
+struct Subscriber(watch::Sender<usize>);
+
+impl Subscriber {
+    fn new(tx: &watch::Sender<usize>) -> Self {
+        tx.send_modify(|n| *n += 1);
+        Self(tx.clone())
+    }
+}
+
+impl Drop for Subscriber {
+    fn drop(&mut self) {
+        self.0.send_modify(|n| *n = n.saturating_sub(1));
+    }
 }
 
 /// Serves until `stop` fires. The kernel stays owned by the caller.
@@ -72,6 +125,7 @@ pub async fn serve(
         k,
         opts,
         read: Mutex::new(read),
+        readers: Mutex::new(Vec::new()),
         url,
     });
     loop {
@@ -100,12 +154,11 @@ pub async fn serve(
 }
 
 async fn dispatch(app: Arc<App>, req: Request<Incoming>) -> Response<Body> {
-    let authorized = req
+    let given = req
         .headers()
         .get(hyper::header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        == Some(app.auth.as_str());
-    if !authorized {
+        .map_or(&b""[..], |v| v.as_bytes());
+    if !same(given, app.auth.as_bytes()) {
         return error(401, "missing or wrong credentials");
     }
     let path = req.uri().path().to_owned();
@@ -121,16 +174,30 @@ async fn dispatch(app: Arc<App>, req: Request<Incoming>) -> Response<Body> {
                     .get("last-event-id")
                     .and_then(|v| v.to_str().ok())
             })
-            .and_then(|v| v.parse().ok());
-        return events(app, after).await;
+            .map(str::parse::<i64>);
+        return match after {
+            Some(Err(_)) => error(400, "after must be an integer cursor"),
+            Some(Ok(a)) => events(app, Some(a)).await,
+            None => events(app, None).await,
+        };
     }
-    let body = match req.into_body().collect().await {
-        Ok(b) => b.to_bytes(),
-        Err(_) => return error(400, "could not read the request body"),
-    };
-    if body.len() > MAX_BODY {
+    let declared = req
+        .headers()
+        .get(hyper::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
+    if declared.is_some_and(|n| n > MAX_BODY as u64) {
         return error(413, "request body too large");
     }
+    let body = match http_body_util::Limited::new(req.into_body(), MAX_BODY)
+        .collect()
+        .await
+    {
+        Ok(b) => b.to_bytes(),
+        Err(e) if e.is::<http_body_util::LengthLimitError>() => {
+            return error(413, "request body too large");
+        }
+        Err(_) => return error(400, "could not read the request body"),
+    };
     let body: Value = if body.is_empty() {
         Value::Null
     } else {
@@ -144,6 +211,12 @@ async fn dispatch(app: Arc<App>, req: Request<Incoming>) -> Response<Body> {
         Ok(v) => respond(op.success, Some(&v)),
         Err(e) => error(e.0, &e.1),
     }
+}
+
+/// Compares without an early exit on the first differing byte, so the time
+/// taken does not reveal how much of the password matched.
+fn same(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 fn route(m: &hyper::Method, path: &str) -> Option<(&'static OperationSpec, Vec<String>)> {
@@ -242,7 +315,7 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
         "fs.find" => {
             let d = dir();
             let query = q.get("query").unwrap_or("").to_owned();
-            let limit = q.get("limit").and_then(|l| l.parse().ok()).unwrap_or(50);
+            let limit = limit(q)?.unwrap_or(50);
             let root = d.clone();
             let data = tokio::task::spawn_blocking(move || find(Path::new(&root), &query, limit))
                 .await
@@ -280,46 +353,47 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
             Ok(json!({ "location": { "directory": dir() }, "data": data }))
         }
         "task.list" => {
-            let data: Vec<Value> = app
-                .k
-                .tasks(sid())?
-                .iter()
-                .map(|t| app.task(t))
-                .collect::<Result<_, ApiErr>>()?;
+            app.session(sid()).await?;
+            let mut data = Vec::new();
+            for t in app.k.tasks(sid())? {
+                data.push(app.task(t).await?);
+            }
             Ok(json!({ "data": data }))
         }
-        "task.get" => app.task(&app.find_task(sid()).await?),
+        "task.get" => app.task(app.find_task(sid()).await?).await,
         "task.cancel" => {
             let t = app.find_task(sid()).await?;
             app.k.cancel_task(&t.id);
-            app.task(&t)
+            app.task(t).await
         }
-        "task.restart" => app.task(&app.k.restart_task(sid()).await?),
+        "task.restart" => app.task(app.k.restart_task(sid()).await?).await,
+        o if UNSUPPORTED.contains(&o) => {
+            Err(missing(&format!("{o} is not available in this build")))
+        }
         o if o.starts_with("workflow.") => flows::handle(app, o, p, q, body).await,
         "session.list" => {
-            let r = app.read();
-            let mut all = r.sessions()?.val;
-            all.retain(|s| s.parent_id.is_none());
-            all.sort_by_key(|s| std::cmp::Reverse(s.updated));
-            if q.get("order") == Some("asc") {
-                all.reverse();
-            }
-            let limit = q
-                .get("limit")
-                .and_then(|l| l.parse().ok())
-                .unwrap_or(all.len());
-            let data: Vec<Value> = all
-                .iter()
-                .take(limit)
-                .map(|s| Ok(view::session(s, &view::totals(&r.aggregate(&s.id)?))))
-                .collect::<Result<_, ApiErr>>()?;
-            Ok(json!({ "data": data, "cursor": {} }))
+            let asc = asc(q)?;
+            let limit = limit(q)?;
+            app.blocking(move |r| {
+                let mut all = r.sessions()?.val;
+                all.retain(|s| s.parent_id.is_none());
+                all.sort_by_key(|s| std::cmp::Reverse(s.updated));
+                if asc {
+                    all.reverse();
+                }
+                let data: Vec<Value> = all
+                    .iter()
+                    .take(limit.unwrap_or(all.len()))
+                    .map(|s| Ok(view::session(s, &view::totals(&r.aggregate(&s.id)?))))
+                    .collect::<Result<_, ApiErr>>()?;
+                Ok(json!({ "data": data, "cursor": {} }))
+            })
+            .await
         }
         "session.active" => {
             let running: serde_json::Map<String, Value> = app
-                .read()
-                .sessions()?
-                .val
+                .blocking(|r| Ok(r.sessions()?.val))
+                .await?
                 .into_iter()
                 .filter(|s| s.status == "running")
                 .map(|s| (s.id, json!({})))
@@ -327,10 +401,21 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
             Ok(json!({ "data": running }))
         }
         "session.create" => {
+            if let Some(id) = body.get("id").and_then(Value::as_str) {
+                return match app.info(id).await {
+                    Ok(v) => Ok(json!({ "data": v })),
+                    Err(_) => Err(bad(
+                        "session ids are assigned by the server; an id may only name an existing session",
+                    )),
+                };
+            }
             let directory = body
                 .pointer("/location/directory")
                 .and_then(Value::as_str)
                 .map_or_else(dir, str::to_owned);
+            if !Path::new(&directory).is_absolute() || !Path::new(&directory).is_dir() {
+                return Err(bad(&format!("{directory} is not an absolute directory")));
+            }
             let id = app
                 .k
                 .create(NewSession {
@@ -340,41 +425,70 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
                     ..NewSession::default()
                 })
                 .await?;
-            Ok(json!({ "data": app.info(&id)? }))
+            Ok(json!({ "data": app.info(&id).await? }))
         }
-        "session.get" => Ok(json!({ "data": app.info(sid())? })),
+        "session.get" => Ok(json!({ "data": app.info(sid()).await? })),
         "session.message.list" => {
-            let r = app.read();
-            r.session(sid())?
-                .val
-                .ok_or_else(|| missing(&format!("unknown session {}", sid())))?;
-            let all = view::messages(&r.messages(sid())?.val, &r.aggregate(sid())?);
-            let start = q
-                .get("cursor")
-                .and_then(|c| all.iter().position(|m| m["id"] == c))
-                .map_or(0, |i| i + 1);
-            let limit = q.get("limit").and_then(|l| l.parse().ok()).unwrap_or(100);
-            let page: Vec<Value> = all.iter().skip(start).take(limit).cloned().collect();
-            let next = (start + page.len() < all.len())
-                .then(|| page.last().map(|m| m["id"].clone()))
-                .flatten();
-            Ok(json!({ "data": page, "cursor": { "next": next } }))
+            let asc = asc(q)?;
+            let limit = limit(q)?.unwrap_or(100);
+            let cursor = q.get("cursor").map(str::to_owned);
+            let sid = sid().to_owned();
+            app.blocking(move |r| {
+                r.session(&sid)?
+                    .val
+                    .ok_or_else(|| missing(&format!("unknown session {sid}")))?;
+                let mut all = view::messages(&r.messages(&sid)?.val, &r.aggregate(&sid)?);
+                if asc {
+                    all.reverse();
+                }
+                let start = match &cursor {
+                    Some(c) => {
+                        all.iter()
+                            .position(|m| m["id"] == c.as_str())
+                            .ok_or_else(|| bad(&format!("unknown cursor {c}")))?
+                            + 1
+                    }
+                    None => 0,
+                };
+                let page: Vec<Value> = all.iter().skip(start).take(limit).cloned().collect();
+                let next = (start + page.len() < all.len())
+                    .then(|| page.last().map(|m| m["id"].clone()))
+                    .flatten();
+                Ok(json!({ "data": page, "cursor": { "next": next } }))
+            })
+            .await
         }
         "session.prompt" => {
             let text = body
                 .get("text")
                 .and_then(Value::as_str)
                 .ok_or_else(|| bad("text is required"))?;
-            let rid = body
-                .get("id")
-                .and_then(Value::as_str)
-                .map_or_else(|| id("inbox"), str::to_owned);
+            let given = body.get("id").and_then(Value::as_str);
+            let rid = given.map_or_else(|| id("inbox"), str::to_owned);
+            if given.is_some() {
+                // The kernel keys a prompt as `prompt:{session}:{request}`.
+                let suffix = format!(":{rid}");
+                let owner = app
+                    .blocking(move |r| Ok(r.owner("prompt:", &suffix)?))
+                    .await?;
+                if owner.as_deref().is_some_and(|o| o != sid()) {
+                    return Err(ApiErr(
+                        409,
+                        format!("prompt id {rid} belongs to another session"),
+                    ));
+                }
+            }
             let files = attachments(body.get("files")).await?;
             let adm = app.k.prompt_files(sid(), &rid, text, files).await?;
+            let (text, created) = if adm == Admission::Duplicate {
+                app.queued(sid(), &rid).await?
+            } else {
+                (text.to_owned(), events::now())
+            };
             Ok(json!({ "data": {
                 "id": rid,
                 "sessionID": sid(),
-                "time": { "created": events::now() },
+                "time": { "created": created },
                 "type": "user",
                 "payload": { "text": text },
                 "delivery": if adm == Admission::Started { "steer" } else { "queue" },
@@ -398,55 +512,65 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
             }
             Ok(Value::Null)
         }
-        "session.interrupt" => Ok(json!({ "interrupted": app.k.interrupt(sid()) })),
+        "session.interrupt" => {
+            app.session(sid()).await?;
+            Ok(json!({ "interrupted": app.k.interrupt(sid()) }))
+        }
         "session.retry" => {
             app.k.retry(sid()).await?;
             Ok(json!({ "retried": true }))
         }
         "experimental.session.wait" => {
-            app.session(sid())?;
+            app.session(sid()).await?;
             while app.k.running(sid()) {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
             Ok(Value::Null)
         }
-        "session.permission.list" => Ok(json!({ "data": app.requests(sid(), "permission")? })),
-        "session.form.list" => Ok(json!({ "data": app.requests(sid(), "question")? })),
+        "session.permission.list" => {
+            Ok(json!({ "data": app.requests(sid(), "permission").await? }))
+        }
+        "session.form.list" => Ok(json!({ "data": app.requests(sid(), "question").await? })),
         "permission.request.list" => {
-            let ids: Vec<String> = app
-                .read()
-                .sessions()?
-                .val
-                .into_iter()
-                .map(|s| s.id)
-                .collect();
-            let mut data = Vec::new();
-            for s in &ids {
-                data.extend(app.requests(s, "permission")?);
-            }
+            let data = app
+                .blocking(|r| {
+                    let mut data = Vec::new();
+                    for s in r.sessions()?.val {
+                        data.extend(requests(r, &s.id, "permission")?);
+                    }
+                    Ok(data)
+                })
+                .await?;
             Ok(json!({ "location": { "directory": dir() }, "data": data }))
         }
         "session.permission.reply" => {
             let rid = p.get(1).map_or("", String::as_str);
-            let reply = match body.get("decision").and_then(Value::as_str) {
+            let decision = body.get("decision").and_then(Value::as_str);
+            if !matches!(decision, Some("always" | "once" | "reject")) {
+                return Err(bad("decision must be once, always or reject"));
+            }
+            if app.request(sid(), rid).await?.is_none() {
+                return Err(missing(&format!("request {rid} is not open in {}", sid())));
+            }
+            let reply = match decision {
                 Some("always") => {
                     let project = body.get("scope").and_then(Value::as_str) == Some("project");
                     return reply_or_missing(app.k.grant(rid, project).await?, rid);
                 }
                 Some("once") => Reply::Allow,
-                Some("reject") => Reply::Deny(
+                _ => Reply::Deny(
                     body.get("message")
                         .and_then(Value::as_str)
                         .map(str::to_owned),
                 ),
-                _ => return Err(bad("decision must be once, always or reject")),
             };
             reply_or_missing(app.k.reply(rid, reply), rid)
         }
         "session.form.reply" => {
             let rid = p.get(1).map_or("", String::as_str);
             let d = app
-                .request(sid(), rid)?
+                .request(sid(), rid)
+                .await?
                 .ok_or_else(|| missing(&format!("no open form {rid}")))?;
             let answer = view::answer(&d, body.get("answer").unwrap_or(&Value::Null));
             reply_or_missing(app.k.reply(rid, Reply::Answer(answer)), rid)
@@ -461,7 +585,7 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
             Ok(Value::Null)
         }
         "session.diff" => {
-            let d = app.session(sid())?.directory;
+            let d = app.session(sid()).await?.directory;
             Ok(json!({ "data": vcs_status(&d).await }))
         }
         "session.move" => {
@@ -483,7 +607,7 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
             let rid = p.get(1).map_or("", String::as_str);
             reply_or_missing(app.k.reply(rid, Reply::Cancel), rid)
         }
-        other => Err(missing(&format!("{other} is not available in this build"))),
+        other => Err(ApiErr(500, format!("{other} has no handler"))),
     }
 }
 
@@ -499,18 +623,52 @@ impl App {
         self.read.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn info(&self, sid: &str) -> Res {
-        let r = self.read();
-        let s = r
-            .session(sid)?
-            .val
-            .ok_or_else(|| missing(&format!("unknown session {sid}")))?;
-        Ok(view::session(&s, &view::totals(&r.aggregate(sid)?)))
+    /// Runs a store read on the blocking pool with a reader of its own, so a
+    /// long history never stalls the runtime or another request's read.
+    async fn blocking<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&Reader) -> Result<T, ApiErr> + Send + 'static,
+    ) -> Result<T, ApiErr> {
+        let idle = self
+            .readers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop();
+        let r = match idle {
+            Some(r) => r,
+            None => self.k.reader().await?,
+        };
+        let (r, out) = tokio::task::spawn_blocking(move || {
+            let out = f(&r);
+            (r, out)
+        })
+        .await
+        .map_err(|e| ApiErr(500, e.to_string()))?;
+        let mut idle = self.readers.lock().unwrap_or_else(PoisonError::into_inner);
+        if idle.len() < IDLE_READERS {
+            idle.push(r);
+        }
+        out
     }
 
-    fn task(&self, t: &plasma_kernel::Task) -> Res {
-        let usage = view::totals(&self.read().aggregate(&t.session_id)?);
-        Ok(view::task(t, Some(&usage)))
+    async fn info(&self, sid: &str) -> Res {
+        let sid = sid.to_owned();
+        self.blocking(move |r| {
+            let s = r
+                .session(&sid)?
+                .val
+                .ok_or_else(|| missing(&format!("unknown session {sid}")))?;
+            Ok(view::session(&s, &view::totals(&r.aggregate(&sid)?)))
+        })
+        .await
+    }
+
+    async fn task(&self, t: plasma_kernel::Task) -> Res {
+        let child = t.session_id.clone();
+        let usage = self
+            .blocking(move |r| Ok(view::totals(&r.aggregate(&child)?)))
+            .await?;
+        Ok(view::task(&t, Some(&usage)))
     }
 
     async fn find_task(&self, id: &str) -> Result<plasma_kernel::Task, ApiErr> {
@@ -520,54 +678,107 @@ impl App {
             .ok_or_else(|| missing(&format!("unknown task {id}")))
     }
 
-    fn session(&self, sid: &str) -> Result<plasma_kernel::Session, ApiErr> {
-        self.read()
-            .session(sid)?
-            .val
-            .ok_or_else(|| missing(&format!("unknown session {sid}")))
+    async fn session(&self, sid: &str) -> Result<plasma_kernel::Session, ApiErr> {
+        let sid = sid.to_owned();
+        self.blocking(move |r| {
+            r.session(&sid)?
+                .val
+                .ok_or_else(|| missing(&format!("unknown session {sid}")))
+        })
+        .await
     }
 
-    fn requests(&self, sid: &str, kind: &str) -> Result<Vec<Value>, ApiErr> {
-        let evs = self.read().aggregate(sid)?;
-        Ok(view::open_requests(&evs)
-            .into_iter()
-            .filter(|e| e.data.get("type").and_then(Value::as_str) == Some(kind))
-            .map(|e| match kind {
-                "question" => view::form(sid, &e.data),
-                _ => view::permission(sid, &e.data),
-            })
-            .collect())
+    async fn requests(&self, sid: &str, kind: &'static str) -> Result<Vec<Value>, ApiErr> {
+        let sid = sid.to_owned();
+        self.blocking(move |r| requests(r, &sid, kind)).await
     }
 
-    fn request(&self, sid: &str, rid: &str) -> Result<Option<Value>, ApiErr> {
-        let evs = self.read().aggregate(sid)?;
-        Ok(view::open_requests(&evs)
-            .into_iter()
-            .find(|e| e.data.get("request_id").and_then(Value::as_str) == Some(rid))
-            .map(|e| e.data.clone()))
+    async fn request(&self, sid: &str, rid: &str) -> Result<Option<Value>, ApiErr> {
+        let (sid, rid) = (sid.to_owned(), rid.to_owned());
+        self.blocking(move |r| {
+            Ok(view::open_requests(&r.aggregate(&sid)?)
+                .into_iter()
+                .find(|e| e.data.get("request_id").and_then(Value::as_str) == Some(rid.as_str()))
+                .map(|e| e.data.clone()))
+        })
+        .await
+    }
+
+    /// The text and admission time of a prompt the session already queued.
+    async fn queued(&self, sid: &str, rid: &str) -> Result<(String, i64), ApiErr> {
+        let (sid, rid) = (sid.to_owned(), rid.to_owned());
+        self.blocking(move |r| {
+            r.aggregate(&sid)?
+                .into_iter()
+                .find(|e| {
+                    e.kind == plasma_kernel::kind::PROMPT_QUEUED
+                        && e.data.get("request_id").and_then(Value::as_str) == Some(rid.as_str())
+                })
+                .map(|e| {
+                    let text = e.data.get("text").and_then(Value::as_str).unwrap_or("");
+                    (text.to_owned(), e.created)
+                })
+                .ok_or_else(|| missing(&format!("prompt {rid} is not in {sid}")))
+        })
+        .await
     }
 }
 
-/// One stream per connection. It subscribes before reading the backlog, so
-/// nothing commits unseen between the two, and skips durable events at or
-/// below the newest cursor it already sent.
+fn requests(r: &Reader, sid: &str, kind: &str) -> Result<Vec<Value>, ApiErr> {
+    let evs = r.aggregate(sid)?;
+    Ok(view::open_requests(&evs)
+        .into_iter()
+        .filter(|e| e.data.get("type").and_then(Value::as_str) == Some(kind))
+        .map(|e| match kind {
+            "question" => view::form(sid, &e.data),
+            _ => view::permission(sid, &e.data),
+        })
+        .collect())
+}
+
+fn limit(q: &Query) -> Result<Option<usize>, ApiErr> {
+    q.get("limit")
+        .map(|l| {
+            l.parse()
+                .map_err(|_| bad(&format!("limit must be a non-negative integer, not {l}")))
+        })
+        .transpose()
+}
+
+fn asc(q: &Query) -> Result<bool, ApiErr> {
+    match q.get("order") {
+        None | Some("desc") => Ok(false),
+        Some("asc") => Ok(true),
+        Some(o) => Err(bad(&format!("order must be asc or desc, not {o}"))),
+    }
+}
+
+/// One stream per connection. It subscribes and reads the head before
+/// `server.connected`, so nothing commits unseen between the two, and skips
+/// durable events at or below the newest cursor it already sent. Anything it
+/// cannot deliver (a lagging subscriber, a failed read) becomes `stream.reset`
+/// and the client refetches.
 async fn events(app: Arc<App>, after: Option<i64>) -> Response<Body> {
     let mut rx = app.k.subscribe();
     let mut reader = match app.k.reader().await {
         Ok(r) => r,
         Err(e) => return error(503, &e.to_string()),
     };
+    let mut last = match after {
+        Some(a) => a,
+        None => match reader.head() {
+            Ok(h) => h,
+            Err(e) => return error(503, &e.to_string()),
+        },
+    };
     let (tx, out) = mpsc::channel::<Bytes>(256);
+    let guard = Subscriber::new(&app.opts.clients);
     tokio::spawn(async move {
         let mut tr = Translator::default();
         let connected = events::envelope("connected", "server.connected", 0, json!({}), None);
         if tx.send(line(None, &connected)).await.is_err() {
             return;
         }
-        let mut last = match after {
-            Some(a) => a,
-            None => reader.head().unwrap_or(0),
-        };
         if after.is_some() && !backlog(&mut reader, &mut tr, &tx, &mut last).await {
             return;
         }
@@ -584,7 +795,10 @@ async fn events(app: Arc<App>, after: Option<i64>) -> Response<Body> {
             let sig = match sig {
                 Ok(s) => s,
                 Err(broadcast::error::RecvError::Lagged(_)) => {
-                    if !backlog(&mut reader, &mut tr, &tx, &mut last).await {
+                    let head = last;
+                    if !backlog(&mut reader, &mut tr, &tx, &mut last).await
+                        || !reset(&tx, head, last).await
+                    {
                         return;
                     }
                     continue;
@@ -611,10 +825,10 @@ async fn events(app: Arc<App>, after: Option<i64>) -> Response<Body> {
             }
         }
     });
-    let stream = futures_util::stream::unfold(out, |mut rx| async move {
+    let stream = futures_util::stream::unfold((out, guard), |(mut rx, g)| async move {
         rx.recv()
             .await
-            .map(|b| (Ok::<_, Infallible>(Frame::data(b)), rx))
+            .map(|b| (Ok::<_, Infallible>(Frame::data(b)), (rx, g)))
     });
     Response::builder()
         .status(StatusCode::OK)
@@ -624,8 +838,19 @@ async fn events(app: Arc<App>, after: Option<i64>) -> Response<Body> {
         .unwrap_or_else(|_| error(500, "could not build the event stream"))
 }
 
+async fn reset(tx: &mpsc::Sender<Bytes>, floor: i64, head: i64) -> bool {
+    let v = events::envelope(
+        &events::unique("reset"),
+        "stream.reset",
+        events::now(),
+        json!({ "floor": floor, "head": head }),
+        None,
+    );
+    tx.send(line(None, &v)).await.is_ok()
+}
+
 /// Sends every durable event after `last`; a cursor the store no longer
-/// holds becomes an explicit `stream.reset` and the client refetches.
+/// holds, or a failed read, becomes an explicit `stream.reset`.
 async fn backlog(
     r: &mut Reader,
     tr: &mut Translator,
@@ -637,16 +862,14 @@ async fn backlog(
             Ok(Tail::Events(evs)) => evs,
             Ok(Tail::Reset { floor, head }) => {
                 *last = head;
-                let reset = events::envelope(
-                    &format!("reset:{head}"),
-                    "stream.reset",
-                    events::now(),
-                    json!({ "floor": floor, "head": head }),
-                    None,
-                );
-                return tx.send(line(None, &reset)).await.is_ok();
+                return reset(tx, floor, head).await;
             }
-            Err(_) => return true,
+            Err(_) => {
+                let head = r.head().unwrap_or(*last);
+                let floor = *last;
+                *last = head.max(*last);
+                return reset(tx, floor, head).await;
+            }
         };
         if evs.is_empty() {
             return true;
@@ -910,7 +1133,32 @@ fn id(prefix: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{OPERATIONS, method, route};
+    use super::{OPERATIONS, ResponseKind, UNSUPPORTED, method, route};
+
+    #[test]
+    fn every_operation_is_handled_or_listed_unsupported() {
+        let src = [include_str!("lib.rs"), include_str!("flows.rs")].concat();
+        let arm = |id: &str| {
+            [" =>", " |"]
+                .iter()
+                .any(|t| src.contains(&format!("\"{id}\"{t}")))
+        };
+        let drift: Vec<&str> = OPERATIONS
+            .iter()
+            .filter(|op| op.response != ResponseKind::Sse)
+            .map(|op| op.id)
+            .filter(|id| arm(id) == UNSUPPORTED.contains(id))
+            .collect();
+        assert!(
+            drift.is_empty(),
+            "neither handled nor unsupported, or both: {drift:?}"
+        );
+        let unknown: Vec<&&str> = UNSUPPORTED
+            .iter()
+            .filter(|id| !OPERATIONS.iter().any(|op| op.id == **id))
+            .collect();
+        assert!(unknown.is_empty(), "not protocol operations: {unknown:?}");
+    }
 
     #[test]
     fn every_operation_path_routes_to_itself() {

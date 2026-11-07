@@ -3,6 +3,7 @@
 //! their part already started, which is per connection.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use plasma_kernel::{Signal, kind};
 use plasma_store::Event;
@@ -17,10 +18,14 @@ pub struct Translator {
     users: HashSet<String>,
     started: HashSet<(String, &'static str)>,
     output: HashMap<String, String>,
-    n: u64,
 }
 
-/// One SSE frame: the payload and, for durable events, the stream cursor.
+/// Live ids are unique for the process: a client remembers recent ids across
+/// reconnects and drops repeats.
+static LIVE: AtomicU64 = AtomicU64::new(0);
+
+/// One SSE frame: the payload and, on the last frame of a durable event, the
+/// stream cursor, so a resume from it never skips the event's other frames.
 pub struct Out {
     pub seq: Option<i64>,
     pub json: Value,
@@ -141,10 +146,11 @@ impl Translator {
                 .unwrap_or_default(),
             _ => Vec::new(),
         };
+        let n = out.len();
         out.into_iter()
             .enumerate()
             .map(|(i, (t, data))| Out {
-                seq: Some(e.stream_seq),
+                seq: (i + 1 == n).then_some(e.stream_seq),
                 json: envelope(&format!("{}:{i}", e.id), t, e.created, data, Some(e)),
             })
             .collect()
@@ -274,15 +280,17 @@ impl Translator {
             }
         }
         out.into_iter()
-            .map(|(t, data)| {
-                self.n += 1;
-                Out {
-                    seq: None,
-                    json: envelope(&format!("live:{}", self.n), t, now(), data, None),
-                }
+            .map(|(t, data)| Out {
+                seq: None,
+                json: envelope(&unique("live"), t, now(), data, None),
             })
             .collect()
     }
+}
+
+/// An id no other live frame of this process carries.
+pub fn unique(prefix: &str) -> String {
+    format!("{prefix}:{}", LIVE.fetch_add(1, Ordering::Relaxed) + 1)
 }
 
 pub fn envelope(id: &str, t: &str, created: i64, data: Value, e: Option<&Event>) -> Value {

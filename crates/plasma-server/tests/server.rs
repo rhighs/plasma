@@ -145,10 +145,18 @@ struct Harness {
     endpoint: Endpoint,
     url: String,
     stop: CancellationToken,
+    clients: tokio::sync::watch::Receiver<usize>,
 }
 
 impl Harness {
     async fn start(scripts: Vec<Script>) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::start_with(scripts, |_| {}).await
+    }
+
+    async fn start_with(
+        scripts: Vec<Script>,
+        tune: impl FnOnce(&mut Config),
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let tmp = tempfile::tempdir()?;
         let work = tmp.path().join("work");
         std::fs::create_dir_all(&work)?;
@@ -166,10 +174,12 @@ impl Harness {
         };
         let mut cfg = Config::new(vec![cell.clone()], tmp.path().join("creds"));
         cfg.model = Some("fake/m".into());
+        tune(&mut cfg);
         let kernel = Kernel::open(&tmp.path().join("data"), cfg)?;
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let url = format!("http://{}/", listener.local_addr()?);
         let stop = CancellationToken::new();
+        let (clients, watching) = tokio::sync::watch::channel(0);
         tokio::spawn(plasma_server::serve(
             kernel.clone(),
             listener,
@@ -180,6 +190,7 @@ impl Harness {
                 cells: vec![cell],
                 model: Some("fake/m".into()),
                 config: None,
+                clients,
             },
             stop.clone(),
         ));
@@ -193,6 +204,7 @@ impl Harness {
             endpoint,
             url,
             stop,
+            clients: watching,
         })
     }
 
@@ -475,7 +487,10 @@ async fn a_cursor_resumes_without_gaps_or_duplicates_and_a_stale_one_resets() ->
     assert_eq!(frames[0].1, "server.connected");
     let seqs: Vec<i64> = frames.iter().filter_map(|f| f.0).collect();
     assert!(seqs.iter().all(|s| *s > mid && *s <= head), "{seqs:?}");
-    assert!(seqs.windows(2).all(|w| w[0] <= w[1]), "{seqs:?}");
+    assert!(
+        seqs.windows(2).all(|w| w[0] < w[1]),
+        "only the last frame of an event carries its cursor: {seqs:?}"
+    );
     assert_eq!(
         seqs.last(),
         Some(&finished),
@@ -507,7 +522,13 @@ async fn deferred_operations_answer_not_found() -> Test {
     let h = Harness::start(Vec::new()).await?;
     let err = h.client.skills(None).await.err().ok_or("skills answered")?;
     assert!(matches!(err, plasma_protocol::Error::NotFound(_)), "{err}");
-    assert!(h.client.tasks("ses_x").await?.is_empty());
+    let err = h
+        .client
+        .tasks("ses_x")
+        .await
+        .err()
+        .ok_or("tasks answered")?;
+    assert!(matches!(err, plasma_protocol::Error::NotFound(_)), "{err}");
     assert_eq!(
         h.client.location(None).await?.directory,
         h.work.to_string_lossy()
@@ -927,6 +948,247 @@ async fn wait_returns_only_once_the_session_takes_a_retry() -> Test {
         h.client.retry(&sid).await?;
         h.client.wait_idle(&sid).await?;
     }
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_ids_stay_unique_across_connections() -> Test {
+    let h = Harness::start(vec![text(&["a", "b"]), text(&["c", "d"])]).await?;
+    let sid = h.session().await?;
+    let mut ids = Vec::new();
+    for p in ["p1", "p2"] {
+        let mut ev = h.events().await?;
+        h.prompt(&sid, p, "go").await?;
+        let seen = until(&mut ev, "session.execution.succeeded").await?;
+        ids.extend(
+            seen.into_iter()
+                .filter(|e| e.event_type == "session.text.delta")
+                .map(|e| e.id),
+        );
+    }
+    let unique: std::collections::HashSet<&String> = ids.iter().collect();
+    assert_eq!(ids.len(), 4, "{ids:?}");
+    assert_eq!(
+        unique.len(),
+        ids.len(),
+        "a reconnect reused live ids: {ids:?}"
+    );
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lagging_stream_resets_instead_of_dropping_deltas() -> Test {
+    let n = 3000;
+    let part = "x".repeat(1024);
+    let parts: Vec<&str> = (0..n).map(|_| part.as_str()).collect();
+    let h = Harness::start_with(vec![text(&parts)], |c| c.bus = 4).await?;
+    let sid = h.session().await?;
+    let res = reqwest::Client::new()
+        .get(format!("{}api/event", h.url))
+        .header(
+            "authorization",
+            plasma_protocol::basic_authorization("plasma", "pw"),
+        )
+        .send()
+        .await?;
+    h.prompt(&sid, "p1", "go").await?;
+    h.client.wait_idle(&sid).await?;
+    let mut body = res.bytes_stream();
+    let mut buf = String::new();
+    let (mut deltas, mut reset) = (0, false);
+    while let Ok(Some(b)) = tokio::time::timeout(Duration::from_millis(500), body.next()).await {
+        buf.push_str(&String::from_utf8_lossy(&b?));
+        while let Some(end) = buf.find("\n\n") {
+            let frame: String = buf.drain(..end + 2).collect();
+            deltas += usize::from(frame.contains("\"session.text.delta\""));
+            reset |= frame.contains("\"stream.reset\"");
+        }
+    }
+    assert!(
+        deltas == n || reset,
+        "{deltas} of {n} deltas arrived without a stream.reset"
+    );
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_oversized_body_is_refused_before_it_is_read() -> Test {
+    let h = Harness::start(Vec::new()).await?;
+    let sid = h.session().await?;
+    let addr = h.url.trim_start_matches("http://").trim_end_matches('/');
+    let mut sock = tokio::net::TcpStream::connect(addr).await?;
+    let head = format!(
+        "POST /api/session/{sid}/prompt HTTP/1.1\r\nhost: x\r\nauthorization: {}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{{\"text\":\"",
+        plasma_protocol::basic_authorization("plasma", "pw"),
+        100 << 20
+    );
+    sock.write_all(head.as_bytes()).await?;
+    let mut buf = [0u8; 256];
+    let n = tokio::time::timeout(Duration::from_secs(2), sock.read(&mut buf)).await??;
+    let reply = String::from_utf8_lossy(&buf[..n]);
+    assert!(reply.starts_with("HTTP/1.1 413"), "{reply}");
+    h.shutdown().await;
+    Ok(())
+}
+
+async fn status(
+    h: &Harness,
+    method: reqwest::Method,
+    path: &str,
+    body: Option<Value>,
+) -> Result<(u16, Value), Box<dyn std::error::Error>> {
+    let mut req = reqwest::Client::new()
+        .request(method, format!("{}{path}", h.url))
+        .header(
+            "authorization",
+            plasma_protocol::basic_authorization("plasma", "pw"),
+        );
+    if let Some(b) = body {
+        req = req.json(&b);
+    }
+    let res = req.send().await?;
+    let code = res.status().as_u16();
+    let text = res.text().await?;
+    Ok((code, serde_json::from_str(&text).unwrap_or(Value::Null)))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn malformed_requests_are_rejected() -> Test {
+    use reqwest::Method;
+    let h = Harness::start(vec![text(&["one"]), hang("partial")]).await?;
+    let mut ev = h.events().await?;
+    let a = h.session().await?;
+    let b = h.session().await?;
+    h.prompt(&a, "p1", "first").await?;
+    until(&mut ev, "session.execution.succeeded").await?;
+
+    let reused = json!({ "text": "x", "id": "p1" });
+    let (code, _) = status(
+        &h,
+        Method::POST,
+        &format!("api/session/{b}/prompt"),
+        Some(reused),
+    )
+    .await?;
+    assert_eq!(code, 409, "a prompt id from another session was accepted");
+    let dup = json!({ "text": "changed", "id": "p1" });
+    let (code, v) = status(
+        &h,
+        Method::POST,
+        &format!("api/session/{a}/prompt"),
+        Some(dup),
+    )
+    .await?;
+    assert_eq!(code, 200);
+    assert_eq!(v["data"]["payload"]["text"], "first", "{v}");
+
+    for (m, path, want) in [
+        (
+            Method::POST,
+            "api/session/ses_nope/interrupt".to_owned(),
+            404,
+        ),
+        (Method::GET, "api/session/ses_nope/task".to_owned(), 404),
+        (
+            Method::GET,
+            format!("api/session/{a}/message?limit=abc"),
+            400,
+        ),
+        (
+            Method::GET,
+            format!("api/session/{a}/message?limit=-1"),
+            400,
+        ),
+        (
+            Method::GET,
+            format!("api/session/{a}/message?cursor=zzz"),
+            400,
+        ),
+        (
+            Method::GET,
+            format!("api/session/{a}/message?order=up"),
+            400,
+        ),
+        (Method::GET, "api/session?limit=x".to_owned(), 400),
+        (Method::GET, "api/event?after=abc".to_owned(), 400),
+    ] {
+        let (code, _) = status(&h, m, &path, None).await?;
+        assert_eq!(code, want, "{path}");
+    }
+    let (_, desc) = status(&h, Method::GET, &format!("api/session/{a}/message"), None).await?;
+    let (_, asc) = status(
+        &h,
+        Method::GET,
+        &format!("api/session/{a}/message?order=asc"),
+        None,
+    )
+    .await?;
+    assert_eq!(desc["data"][0]["type"], "assistant", "{desc}");
+    assert_eq!(asc["data"][0]["type"], "user", "{asc}");
+
+    let (code, _) = status(
+        &h,
+        Method::POST,
+        "api/session",
+        Some(json!({ "location": { "directory": "/nonexistent/x" } })),
+    )
+    .await?;
+    assert_eq!(code, 400, "a missing directory was accepted");
+    let (code, _) = status(
+        &h,
+        Method::POST,
+        "api/session",
+        Some(json!({ "id": "ses_custom" })),
+    )
+    .await?;
+    assert_eq!(code, 400, "an unknown session id was silently replaced");
+    let (code, v) = status(&h, Method::POST, "api/session", Some(json!({ "id": a }))).await?;
+    assert_eq!((code, v["data"]["id"].as_str()), (200, Some(a.as_str())));
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_permission_reply_must_name_the_requests_session() -> Test {
+    let h = Harness::start(vec![
+        tool("call_1", "write", json!({"path": "a.txt", "content": "x"})),
+        text(&["done"]),
+    ])
+    .await?;
+    let mut ev = h.events().await?;
+    let a = h.session().await?;
+    let b = h.session().await?;
+    h.prompt(&a, "p1", "write").await?;
+    until(&mut ev, "permission.asked").await?;
+    let open = h.client.permissions(&a).await?;
+    let err = h
+        .client
+        .reply_permission(&b, &open[0].id, PermissionReply::Once, None)
+        .await
+        .err()
+        .ok_or("another session's path answered the request")?;
+    assert!(matches!(err, plasma_protocol::Error::NotFound(_)), "{err}");
+    assert_eq!(h.client.permissions(&a).await?.len(), 1);
+    h.client
+        .reply_permission(&a, &open[0].id, PermissionReply::Once, None)
+        .await?;
+    until(&mut ev, "session.execution.succeeded").await?;
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn open_event_streams_are_counted() -> Test {
+    let mut h = Harness::start(Vec::new()).await?;
+    let ev = h.events().await?;
+    let other = h.events().await?;
+    tokio::time::timeout(WAIT, h.clients.wait_for(|n| *n == 2)).await??;
+    drop(ev);
+    drop(other);
+    tokio::time::timeout(WAIT, h.clients.wait_for(|n| *n == 0)).await??;
     h.shutdown().await;
     Ok(())
 }
