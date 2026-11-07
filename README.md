@@ -31,6 +31,7 @@ plasma
 - Any OpenAI-compatible endpoint is a cell: drop a `cell.toml` in `~/.config/plasma/cells/<name>/`. See [settings](docs/settings.md#cells).
 - `plasma doctor` prints paths, cells, credentials, the default model and the size of the first request.
 - Settings nest: `~/.plasma/` applies everywhere and every `.plasma/` between `~` and the working directory stacks on top. `plasma init` creates `.plasma/config.toml` (model, rules) here. Add `SYSTEM.md` to replace the system prompt or `APPEND.md` to extend it; `plasma config` shows the layers in effect and `plasma config --prompt` prints the prompt. See [settings](docs/settings.md#project-settings-plasma).
+- `plasma sessions`, `plasma trace last` and `plasma insights` show past sessions, their tool calls and usage, and where tokens were wasted; the `harness-optimizer` subagent turns that into ranked prompt edits. See [insights](docs/insights.md).
 - `ctrl+c` interrupts the running turn, `ctrl+w` opens workflows, `!cmd` runs a shell command.
 
 ## How it works
@@ -56,6 +57,7 @@ plasma-tui ──HTTP + SSE──▶ plasma-server ──▶ plasma-kernel ─�
 | [`docs/architecture.md`](docs/architecture.md) | Crates, cells, hooks, server, subagents, workflows |
 | [`docs/settings.md`](docs/settings.md) | `config.toml`, cells, credentials, client files |
 | [`docs/cli.md`](docs/cli.md) | Command-line reference |
+| [`docs/insights.md`](docs/insights.md) | Session history, traces and token waste |
 | [`docs/cheatsheet.md`](docs/cheatsheet.md) | TUI keys and slash commands |
 | [`docs/workflows.md`](docs/workflows.md) | Workflows and tasks in the TUI, writing a workflow |
 | [`docs/extensions.md`](docs/extensions.md) | Cells and ACLP hooks |
