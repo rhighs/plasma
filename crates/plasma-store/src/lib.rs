@@ -195,12 +195,7 @@ impl Store {
     }
 
     pub fn reader(&self) -> Result<Reader> {
-        let conn = Connection::open_with_flags(
-            &self.path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
-        conn.busy_timeout(BUSY)?;
-        Ok(Reader { conn })
+        Reader::open(&self.path)
     }
 
     pub fn append(&mut self, evs: Vec<NewEvent>) -> Result<Vec<Event>> {
@@ -292,6 +287,28 @@ pub struct Reader {
 }
 
 impl Reader {
+    /// Reads `dir`'s store without taking its lock, so it works while another
+    /// process holds the `Store`.
+    pub fn open_read_only(dir: &Path) -> Result<Self> {
+        let path = dir.join(DB);
+        if !path.is_file() {
+            return Err(Error::Io(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("no store at {}", path.display()),
+            )));
+        }
+        Self::open(&path)
+    }
+
+    fn open(path: &Path) -> Result<Self> {
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        conn.busy_timeout(BUSY)?;
+        Ok(Self { conn })
+    }
+
     pub fn head(&self) -> Result<i64> {
         head(&self.conn)
     }

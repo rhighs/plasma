@@ -302,3 +302,20 @@ fn prune_keeps_live_and_recent_aggregates() -> R {
     assert_eq!(reader.aggregate("late")?.len(), 2);
     Ok(())
 }
+
+#[test]
+fn a_read_only_reader_needs_no_lock() -> R {
+    let dir = tempfile::tempdir()?;
+    assert!(Reader::open_read_only(dir.path()).is_err());
+    let mut s = Store::open(dir.path())?;
+    s.append(vec![created("e1", "s1")])?;
+    let r = Reader::open_read_only(dir.path())?;
+    assert!(matches!(Store::open(dir.path()), Err(Error::Locked(_))));
+    s.append(vec![created("e2", "s2")])?;
+    assert_eq!(r.sessions()?.val.len(), 2);
+    drop(s);
+    drop(r);
+    let r = Reader::open_read_only(dir.path())?;
+    assert_eq!(r.aggregate("s1")?.len(), 1);
+    Ok(())
+}
