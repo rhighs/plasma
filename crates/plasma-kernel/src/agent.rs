@@ -170,7 +170,7 @@ pub fn spec(defs: &[Def]) -> (String, Value) {
         })
         .collect();
     let desc = format!(
-        "Run a subagent and return its final answer. With run_in_background it returns at once and you are notified when it finishes.\nAgent types:\n{}",
+        "Run a subagent and return its final answer. Delegate broad searches and self-contained tasks whose intermediate output you do not need. The subagent sees none of this conversation: give it a complete prompt. Independent agent calls in one response run in parallel. With run_in_background it returns at once and you are notified when it finishes.\nAgent types:\n{}",
         types.join("\n")
     );
     let s = json!({ "type": "string" });

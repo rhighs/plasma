@@ -429,7 +429,7 @@ fn tool_specs_stay_within_the_token_budget() -> R {
         .sum();
     println!("tool specs: {} tools, {bytes} bytes", specs.len());
     assert!(bytes < 10_000, "{bytes} bytes");
-    assert!(specs.iter().all(|s| s.description.len() <= 120));
+    assert!(specs.iter().all(|s| s.description.len() <= 300));
     Ok(())
 }
 

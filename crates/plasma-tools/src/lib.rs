@@ -128,17 +128,17 @@ pub fn all() -> Vec<ToolSpec> {
     vec![
         ToolSpec {
             name: "read",
-            description: "Read a text file as numbered lines. Use offset and limit for large files.",
+            description: "Read a text file as numbered lines, at most 2000 per call. For a large file, read only the range you need with offset (1-based line) and limit.",
             schema: obj(json!({ "path": s, "offset": i, "limit": i }), &["path"]),
         },
         ToolSpec {
             name: "write",
-            description: "Create or overwrite a file.",
+            description: "Create a file or replace all of it. To change part of a file, use edit. An existing file must be read first.",
             schema: obj(json!({ "path": s, "content": s }), &["path", "content"]),
         },
         ToolSpec {
             name: "edit",
-            description: "Replace exact text in a file. old must match once unless all is true.",
+            description: "Replace exact text in a file you read this session. old must match byte for byte, including indentation but not read's line-number prefix, and only once unless all is true; add surrounding lines to make it unique.",
             schema: obj(
                 json!({ "path": s, "old": s, "new": s, "all": b }),
                 &["path", "old", "new"],
@@ -146,12 +146,12 @@ pub fn all() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "glob",
-            description: "Find files by glob pattern, newest first. Respects .gitignore.",
+            description: "Find files by glob pattern, newest first. Respects .gitignore. Use this, not find or ls in shell.",
             schema: obj(json!({ "pattern": s, "path": s }), &["pattern"]),
         },
         ToolSpec {
             name: "grep",
-            description: "Search file contents by regex. Respects .gitignore.",
+            description: "Search file contents by regex; prints matching lines under each path. Respects .gitignore. Use this, not grep or rg in shell.",
             schema: obj(
                 json!({ "pattern": s, "path": s, "glob": s, "i": b }),
                 &["pattern"],
@@ -159,7 +159,7 @@ pub fn all() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "shell",
-            description: "Run a shell command in the project directory. timeout is in ms (default 120000, max 600000).",
+            description: "Run a command with sh -c in the project directory; cd and exports do not persist between calls. Quote paths with spaces. No stdin: never run interactive commands (editors, pagers, prompts). Only the last 30KB of output is kept; filter long output. timeout is in ms (default 120000, max 600000).",
             schema: obj(json!({ "command": s, "timeout": i }), &["command"]),
         },
         ToolSpec {
