@@ -618,3 +618,27 @@ fn a_stream_reset_refetches_while_connected() -> Test {
     assert!(state.connection.is_connected());
     Ok(())
 }
+
+#[test]
+fn a_refetch_keeps_client_notices_in_time_order() -> Test {
+    let mut state = ready();
+    let page = || -> Result<Vec<plasma_protocol::SessionMessage>, Box<dyn std::error::Error>> {
+        Ok(vec![
+            common::user_message("msg_u1", "first", 1000.0)?,
+            common::user_message("msg_u2", "second", 3000.0)?,
+        ])
+    };
+    common::load_messages(&mut state, "ses_1", page()?);
+    let notice = state
+        .transcript
+        .append_notice("ses_1", 2000.0, CONNECTION_LOST);
+    common::load_messages(&mut state, "ses_1", page()?);
+    let ids: Vec<&str> = state
+        .transcript
+        .messages("ses_1")
+        .iter()
+        .map(|message| message.id.as_str())
+        .collect();
+    assert_eq!(ids, ["msg_u1", notice.as_str(), "msg_u2"]);
+    Ok(())
+}

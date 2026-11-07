@@ -835,7 +835,8 @@ impl Transcript {
     }
 
     /// Replace the projected server range, keeping client-only rows and
-    /// admitted prompts the page does not contain yet.
+    /// admitted prompts the page does not contain yet, each placed by its
+    /// `created` time.
     pub fn replace_messages(
         &mut self,
         session_id: &str,
@@ -864,7 +865,12 @@ impl Transcript {
                 {
                     continue;
                 }
-                session.messages.push(message);
+                let index = session
+                    .messages
+                    .iter()
+                    .position(|existing| existing.created > message.created)
+                    .unwrap_or(session.messages.len());
+                session.messages.insert(index, message);
             }
             session.cursor = cursor.map(ToString::to_string);
             session.trimmed = session.cursor.is_some();
