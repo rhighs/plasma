@@ -98,6 +98,14 @@ Configuration is every `.plasma/` layer from `~/.plasma` down to the working dir
 - A second `plasma` on the same data directory finds the store locked and attaches its TUI to the first process's server through `server.json` (0600, removed on exit).
 - `plasma serve [--port n]`, `plasma login chatgpt`, `plasma logout chatgpt` and `plasma doctor` cover the headless server, the subscription login and diagnostics. `script/smoke/plasma-rust-smoke.py` is the PTY smoke for this path.
 
+## Context window (Rust)
+
+`crates/plasma-kernel/src/compact.rs` and `history.rs` keep long sessions inside the window and cheap per step.
+
+- Compaction: after a step whose input (uncached plus cache read and write) exceeds the window minus a 20,000-token output reserve minus 13,000, one summary call runs with the step's own system prompt and tools, so the cached prefix applies. Its sections are goal, decisions, files touched, current state, open tasks and next step. The summary is a durable `session.compacted` event, projected as a `compaction` message; requests then start from the latest one: the system prompt, a user message carrying the summary, then the messages after it. The call's usage is a `step.started` / `step.finished` pair marked `compaction`, so totals and `plasma insights` count it. `/compact` (`session.compact`) queues the same call as a turn of its own. Windows come from a model-id lookup (200k default) until cells declare one.
+- Clearing: the newest 12 tool results stay whole. Claude models on the Anthropic wire get a server-side `context_management` edit (`clear_tool_uses_20250919`, trigger 20 tool uses, keep 12, and `clear_thinking_20251015` keeping one thinking turn when thinking is on), because a client-side change to an earlier tool result invalidates every later signed thinking block on Claude 5.1+ models. Every other model has older results replaced client-side by `[output cleared: <tool> <subject>; re-run if needed]`, in batches of 8, so the cached prefix changes once per batch. `agent` and `question` results are never cleared.
+- Unchanged reads: a full `read` whose output equals the newest full read of the same path, with no write or edit of that path since and still among the newest 12 results, returns `File unchanged since your read at step N; refer to that output.` Ranged reads and changed files read normally.
+
 ## Subagents and tasks (Rust)
 
 A top-level session's model gets an `agent` tool (`subagent_type`, `description`, `prompt`, optional `run_in_background`, `model`). Each call starts a child session (`parent_id` set, `agent` = the type) and a task.
