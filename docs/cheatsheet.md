@@ -3,7 +3,7 @@
 Every key and slash command the Rust TUI implements. This page is built from two sources:
 
 - `crates/plasma-tui/src/keys.rs`: the default chords (`KeyMap::default`), the ids that rebind them (`BINDINGS`), and the fixed keys of each surface.
-- `packages/cli/src/config/keybind-manifest.json`: the committed keybind manifest. It is generated from `packages/cli/src/config/keybind.ts`, and `bun run --cwd packages/cli generate:keybind-manifest --check` keeps it current.
+- `crates/plasma-tui/keybind-manifest.json`: the committed keybind manifest. The `cheatsheet` tests in `crates/plasma-tui/tests/keys.rs` (`cargo test -p plasma-tui --test keys`) check this page against it.
 
 The manifest lists 257 ids, because `cli.json` files written for earlier clients must still load. The Rust client binds 18 of them. The other ids parse and are ignored. See [Ids this client does not bind](#ids-this-client-does-not-bind).
 

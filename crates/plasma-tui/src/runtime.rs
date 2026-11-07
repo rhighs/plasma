@@ -1459,9 +1459,9 @@ impl Runtime {
         if let Msg::Connection { status, .. } = &msg {
             self.log.event(&format!("connection {status:?}"));
         }
-        // The PTY smoke (script/smoke/tui-rust.ts) waits on these lines to see a
-        // turn settle. They carry the event type and session id only, never a
-        // transcript body.
+        // The PTY smoke (script/smoke/plasma-rust-smoke.py) waits on these
+        // lines to see a turn settle. They carry the event type and session
+        // id only, never a transcript body.
         if let Msg::Event(event) = &msg
             && (event.event_type.starts_with("session.execution")
                 || event.event_type == "session.status")
