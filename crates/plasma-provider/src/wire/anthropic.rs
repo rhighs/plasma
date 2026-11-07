@@ -17,14 +17,32 @@ pub(super) fn body(req: &ModelRequest) -> Value {
         .max_tokens
         .unwrap_or(8192)
         .max(budget.map_or(0, |b| b + 1024));
+    let mut messages: Vec<Value> = req.messages.iter().map(message).collect();
+    // Cache breakpoints: the system prompt (with the tools before it), the
+    // last message, and the user message before it, which is where the
+    // previous step put its breakpoint, so that step's cache entry is found
+    // however many blocks the step added.
+    let users = messages
+        .iter_mut()
+        .rev()
+        .filter(|m| m["role"] == "user")
+        .take(2);
+    for m in users {
+        if let Some(last) = m["content"].as_array_mut().and_then(|c| c.last_mut()) {
+            last["cache_control"] = json!({ "type": "ephemeral" });
+        }
+    }
     let mut b = obj([
         ("model", json!(req.model)),
         ("max_tokens", json!(max)),
         ("stream", json!(true)),
-        ("messages", req.messages.iter().map(message).collect()),
+        ("messages", Value::Array(messages)),
     ]);
-    if let Some(s) = &req.system {
-        b.insert("system".into(), json!(s));
+    if let Some(s) = req.system.as_ref().filter(|s| !s.is_empty()) {
+        b.insert(
+            "system".into(),
+            json!([{ "type": "text", "text": s, "cache_control": { "type": "ephemeral" } }]),
+        );
     }
     if !req.tools.is_empty() {
         let tools = req
@@ -64,9 +82,12 @@ fn part(p: &Part) -> Option<Value> {
         Part::ToolResult {
             id,
             output,
-            is_error,
+            is_error: true,
         } => {
-            json!({ "type": "tool_result", "tool_use_id": id, "content": output, "is_error": is_error })
+            json!({ "type": "tool_result", "tool_use_id": id, "content": output, "is_error": true })
+        }
+        Part::ToolResult { id, output, .. } => {
+            json!({ "type": "tool_result", "tool_use_id": id, "content": output })
         }
     })
 }
@@ -92,6 +113,9 @@ impl State {
                     cache_write: num(&v, "/message/usage/cache_creation_input_tokens"),
                     reasoning: 0,
                 };
+                // Input and cache counts are final here; sending them now
+                // lets a step that fails mid-stream still record them.
+                out.push_back(Delta::Usage(self.usage));
             }
             "content_block_start" if text(&v, "/content_block/type") == "tool_use" => {
                 let idx = self.next;

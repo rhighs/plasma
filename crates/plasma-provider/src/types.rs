@@ -84,7 +84,9 @@ pub enum Delta {
 }
 
 /// `input` excludes cached tokens on every wire; `reasoning` is a subset of
-/// `output`.
+/// `output`. A wire may send usage more than once, each a running total: the
+/// Anthropic wire sends input and cache counts when the message starts, the
+/// OpenAI wires only at the end.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Usage {
     pub input: u64,

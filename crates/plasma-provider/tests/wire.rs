@@ -179,7 +179,19 @@ async fn every_wire_yields_the_same_deltas() -> Test {
     let (a, _) = run(Wire::Anthropic, "anthropic.sse").await?;
     let (c, _) = run(Wire::OpenaiChat, "openai_chat.sse").await?;
     let (r, _) = run(Wire::OpenaiResponses, "openai_responses.sse").await?;
-    assert_eq!(ok(a)?, expected());
+    let started = Delta::Usage(Usage {
+        input: 10,
+        output: 1,
+        cache_read: 2,
+        cache_write: 0,
+        reasoning: 0,
+    });
+    assert_eq!(
+        ok(a)?,
+        std::iter::once(started)
+            .chain(expected())
+            .collect::<Vec<_>>()
+    );
     assert_eq!(ok(c)?, expected());
     assert_eq!(ok(r)?, expected());
     Ok(())
@@ -193,9 +205,22 @@ async fn anthropic_request_shape() -> Test {
     assert!(lower.contains("x-api-key: sk-test"));
     assert!(lower.contains("anthropic-version: 2023-06-01"));
     assert!(lower.contains("x-extra: 1"));
-    assert!(req.contains("\"input_schema\""));
-    assert!(req.contains("\"tool_use_id\":\"c0\""));
-    assert!(req.contains("\"system\":\"be brief\""));
+    let body: serde_json::Value =
+        serde_json::from_str(req.split("\r\n\r\n").nth(1).ok_or("no body")?)?;
+    let eph = json!({ "type": "ephemeral" });
+    assert_eq!(
+        body["system"],
+        json!([{ "type": "text", "text": "be brief", "cache_control": eph }])
+    );
+    assert!(body["tools"][0]["input_schema"].is_object());
+    let msgs = &body["messages"];
+    assert_eq!(
+        msgs[2]["content"][0],
+        json!({ "type": "tool_result", "tool_use_id": "c0", "content": "data" })
+    );
+    assert_eq!(msgs[2]["content"][1]["cache_control"], eph);
+    assert_eq!(msgs[0]["content"][0]["cache_control"], eph);
+    assert!(msgs[1]["content"][1].get("cache_control").is_none());
     Ok(())
 }
 
