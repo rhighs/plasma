@@ -591,7 +591,9 @@ fn tui_bin() -> Result<PathBuf, String> {
     if let Some(p) = std::env::var_os("PLASMA_TUI_BIN").filter(|v| !v.is_empty()) {
         return Ok(PathBuf::from(p));
     }
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = std::env::current_exe()
+        .and_then(std::fs::canonicalize)
+        .map_err(|e| e.to_string())?;
     let p = exe.with_file_name("plasma-tui");
     if p.is_file() {
         return Ok(p);
