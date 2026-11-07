@@ -195,12 +195,7 @@ impl Store {
     }
 
     pub fn reader(&self) -> Result<Reader> {
-        let conn = Connection::open_with_flags(
-            &self.path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
-        conn.busy_timeout(BUSY)?;
-        Ok(Reader { conn })
+        Reader::at(&self.path)
     }
 
     pub fn append(&mut self, evs: Vec<NewEvent>) -> Result<Vec<Event>> {
@@ -270,6 +265,20 @@ pub struct Reader {
 }
 
 impl Reader {
+    /// A read-only connection to the store a `Store` opened in `dir`.
+    pub fn open(dir: &Path) -> Result<Self> {
+        Self::at(&dir.join(DB))
+    }
+
+    fn at(path: &Path) -> Result<Self> {
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        conn.busy_timeout(BUSY)?;
+        Ok(Self { conn })
+    }
+
     pub fn head(&self) -> Result<i64> {
         head(&self.conn)
     }
