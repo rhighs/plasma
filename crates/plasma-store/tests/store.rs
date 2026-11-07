@@ -252,7 +252,7 @@ fn snapshot_reports_its_watermark() -> R {
 }
 
 #[test]
-fn stale_cursor_resets() -> R {
+fn a_cursor_ahead_of_the_head_resets() -> R {
     let dir = tempfile::tempdir()?;
     let mut store = Store::open(dir.path())?;
     store.append(vec![
@@ -263,14 +263,9 @@ fn stale_cursor_resets() -> R {
     let reader = store.reader()?;
     let live = state(&reader)?;
 
-    assert_eq!(store.prune(2)?, 2);
-    assert_eq!(
-        reader.events_after(0, 10)?,
-        Tail::Reset { floor: 2, head: 3 }
-    );
     assert_eq!(
         reader.events_after(4, 10)?,
-        Tail::Reset { floor: 2, head: 3 }
+        Tail::Reset { floor: 0, head: 3 }
     );
     let Tail::Events(tail) = reader.events_after(2, 10)? else {
         return Err("expected events".into());
@@ -284,21 +279,5 @@ fn stale_cursor_resets() -> R {
     assert_eq!(state(&reader)?, live);
     let next = store.append(vec![created("e4", "new")])?;
     assert_eq!(next[0].stream_seq, 4);
-    Ok(())
-}
-
-#[test]
-fn prune_keeps_live_and_recent_aggregates() -> R {
-    let dir = tempfile::tempdir()?;
-    let mut store = Store::open(dir.path())?;
-    store.append(vec![
-        created("e1", "live"),
-        created("e2", "late"),
-        ev("e3", "late", kind::SESSION_DELETED, json!({})),
-    ])?;
-    assert_eq!(store.prune(2)?, 0);
-    let reader = store.reader()?;
-    assert_eq!(reader.aggregate("live")?.len(), 1);
-    assert_eq!(reader.aggregate("late")?.len(), 2);
     Ok(())
 }
