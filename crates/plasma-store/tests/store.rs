@@ -314,3 +314,38 @@ fn owner_finds_the_aggregate_inside_an_event_id() -> R {
     assert_eq!(r.owner("other:", ":p1")?, None);
     Ok(())
 }
+
+#[test]
+fn a_compaction_projects_a_checkpoint_message_in_order() -> R {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    store.append(vec![
+        created("e1", "s1"),
+        ev(
+            "e2",
+            "s1",
+            kind::MESSAGE_CREATED,
+            json!({ "id": "m1", "role": "user" }),
+        ),
+        ev(
+            "e3",
+            "s1",
+            kind::SESSION_COMPACTED,
+            json!({ "id": "c1", "summary": "goal: ship", "reason": "auto" }),
+        ),
+    ])?;
+    let msgs = store.reader()?.messages("s1")?.val;
+    let ids: Vec<(&str, &str)> = msgs
+        .iter()
+        .map(|m| (m.id.as_str(), m.role.as_str()))
+        .collect();
+    assert_eq!(ids, [("m1", "user"), ("c1", "compaction")]);
+    assert_eq!(msgs[1].data["reason"], "auto");
+    assert_eq!(msgs[1].parts.len(), 1);
+    assert_eq!(msgs[1].parts[0].kind, "summary");
+    assert_eq!(msgs[1].parts[0].data["text"], "goal: ship");
+    let live = state(&store.reader()?)?;
+    store.rebuild()?;
+    assert_eq!(state(&store.reader()?)?, live);
+    Ok(())
+}
