@@ -25,6 +25,7 @@ Usage:
   plasma logout chatgpt
   plasma init                      create .plasma/config.toml in this directory
   plasma config [--prompt]         show the project's effective settings, or its system prompt
+  plasma trust [--list]            let this project's .plasma allow rules apply, or list trusted projects
   plasma doctor                    print paths, cells and the default model
   plasma --version";
 
@@ -54,6 +55,7 @@ fn main() -> ExitCode {
             Some("doctor") => doctor().await,
             Some("init") => init(),
             Some("config") => config(args.get(1).map(String::as_str)),
+            Some("trust") => trust(args.get(1).map(String::as_str)),
             _ => run(&args).await,
         }
     });
@@ -128,38 +130,62 @@ struct Loaded {
     rules: Rules,
     rule_count: usize,
     dir: String,
-    /// Every `config.toml` read, outermost first.
-    files: Vec<PathBuf>,
+    /// Every `.plasma` layer, outermost first.
+    layers: Vec<Layer>,
+}
+
+struct Layer {
+    dir: PathBuf,
+    trusted: bool,
+    /// Allow rules skipped because the layer is untrusted.
+    ignored: usize,
 }
 
 /// `config.toml` from every `.plasma` layer, outermost first: the innermost
-/// `model` wins and rules add up in order.
+/// `model` wins and rules add up in order. Allow rules apply only from
+/// `~/.plasma` and from layers whose directory `plasma trust` listed, so a
+/// cloned repository cannot grant itself tools.
 fn load() -> Result<Loaded, String> {
     let paths = Paths::get()?;
     let cwd =
         std::env::current_dir().map_err(|e| format!("cannot read the working directory: {e}"))?;
-    let files: Vec<PathBuf> = plasma_kernel::prompt::layers(&cwd)
-        .into_iter()
-        .map(|l| l.join("config.toml"))
-        .filter(|p| p.is_file())
-        .collect();
+    let list = trusted();
+    let global = plasma_kernel::prompt::global();
+    let mut layers = Vec::new();
     let mut model = None;
     let mut rules = Rules::default();
     let mut rule_count = 0;
-    for file in &files {
-        let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
-        let cfg: FileCfg = toml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
-        for r in &cfg.rule {
-            let action = match r.action.as_str() {
-                "allow" => Action::Allow,
-                "ask" => Action::Ask,
-                "deny" => Action::Deny,
-                a => return Err(format!("{}: unknown rule action `{a}`", file.display())),
-            };
-            rules.push(Rule::new(&r.tool, &r.pattern, action).map_err(|e| e.to_string())?);
+    for dir in plasma_kernel::prompt::layers(&cwd) {
+        let trusted = global.as_ref() == Some(&dir)
+            || dir.parent().is_some_and(|p| list.iter().any(|t| t == p));
+        let mut ignored = 0;
+        let file = dir.join("config.toml");
+        if file.is_file() {
+            let text =
+                std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+            let cfg: FileCfg =
+                toml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+            for r in &cfg.rule {
+                let action = match r.action.as_str() {
+                    "allow" => Action::Allow,
+                    "ask" => Action::Ask,
+                    "deny" => Action::Deny,
+                    a => return Err(format!("{}: unknown rule action `{a}`", file.display())),
+                };
+                if action == Action::Allow && !trusted {
+                    ignored += 1;
+                    continue;
+                }
+                rules.push(Rule::new(&r.tool, &r.pattern, action).map_err(|e| e.to_string())?);
+                rule_count += 1;
+            }
+            model = cfg.model.or(model);
         }
-        rule_count += cfg.rule.len();
-        model = cfg.model.or(model);
+        layers.push(Layer {
+            dir,
+            trusted,
+            ignored,
+        });
     }
     let cells = plasma_provider::catalog(&paths.cells()).map_err(|e| e.to_string())?;
     let model = std::env::var("PLASMA_MODEL")
@@ -173,13 +199,66 @@ fn load() -> Result<Loaded, String> {
         rules,
         rule_count,
         dir: cwd.to_string_lossy().into_owned(),
-        files,
+        layers,
     })
+}
+
+/// `~/.plasma/trusted`: one absolute directory per line.
+fn trust_file() -> Result<PathBuf, String> {
+    plasma_kernel::prompt::global()
+        .map(|g| g.join("trusted"))
+        .ok_or_else(|| "set HOME".to_owned())
+}
+
+fn trusted() -> Vec<PathBuf> {
+    trust_file()
+        .and_then(|f| std::fs::read_to_string(f).map_err(|e| e.to_string()))
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(PathBuf::from)
+        .collect()
+}
+
+fn trust(arg: Option<&str>) -> Result<u8, String> {
+    match arg {
+        Some("--list") => {
+            for d in trusted() {
+                println!("{}", d.display());
+            }
+            return Ok(0);
+        }
+        Some(a) => return Err(format!("unknown argument `{a}`; see plasma --help")),
+        None => {}
+    }
+    let cwd =
+        std::env::current_dir().map_err(|e| format!("cannot read the working directory: {e}"))?;
+    let root = plasma_kernel::prompt::root(&cwd);
+    if trusted().contains(&root) {
+        println!("already trusted: {}", root.display());
+        return Ok(0);
+    }
+    let file = trust_file()?;
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    let sep = if text.is_empty() || text.ends_with('\n') {
+        ""
+    } else {
+        "\n"
+    };
+    std::fs::write(&file, format!("{text}{sep}{}\n", root.display()))
+        .map_err(|e| format!("{}: {e}", file.display()))?;
+    println!("trusted {}", root.display());
+    Ok(0)
 }
 
 const INIT: &str = r#"# Settings for plasma in this directory and below. Every .plasma folder from
 # ~/.plasma down to the working directory is a layer, read outermost first:
 # the innermost `model` wins and rules add up (deny > ask > allow).
+# Allow rules outside ~/.plasma apply only after `plasma trust` in the project.
 
 # model = "anthropic/claude-sonnet-4-5"
 
@@ -240,11 +319,11 @@ fn config(arg: Option<&str>) -> Result<u8, String> {
         plasma_kernel::prompt::estimate(&plasma_kernel::prompt::prefix(&system))
     );
     println!("layers (outermost first):");
-    let layers = plasma_kernel::prompt::layers(Path::new(&l.dir));
-    if layers.is_empty() {
+    if l.layers.is_empty() {
         println!("  none: run `plasma init` here or in ~ to create one");
     }
-    for d in layers {
+    for x in &l.layers {
+        let d = &x.dir;
         let found: Vec<&str> = [
             "config.toml",
             "SYSTEM.md",
@@ -255,7 +334,13 @@ fn config(arg: Option<&str>) -> Result<u8, String> {
         .into_iter()
         .filter(|f| d.join(f).exists())
         .collect();
-        println!("  {}  {}", d.display(), found.join(" "));
+        let trust = match (x.trusted, x.ignored) {
+            (true, _) => "trusted".to_owned(),
+            (false, 0) => "untrusted".to_owned(),
+            (false, 1) => "untrusted, 1 allow rule ignored".to_owned(),
+            (false, n) => format!("untrusted, {n} allow rules ignored"),
+        };
+        println!("  {}  {}  ({trust})", d.display(), found.join(" "));
     }
     let agents = ["AGENTS.md", "CLAUDE.md"]
         .iter()
@@ -534,8 +619,9 @@ async fn doctor() -> Result<u8, String> {
             .as_deref()
             .unwrap_or("none (set `model` in config.toml or PLASMA_MODEL)")
     );
-    for p in &l.files {
-        println!("layer      {}", p.display());
+    for x in &l.layers {
+        let trust = if x.trusted { "trusted" } else { "untrusted" };
+        println!("layer      {} ({trust})", x.dir.display());
     }
     println!("rules      {} from config.toml", l.rule_count);
     let env = plasma_kernel::prompt::Env::detect(Path::new(&l.dir), "ses_doctor");

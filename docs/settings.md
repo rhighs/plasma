@@ -34,7 +34,9 @@ Unknown keys are an error. Rules are evaluated deny > ask > allow; reads are all
 
 ## Project settings: `.plasma/`
 
-Every `.plasma/` folder from `~/.plasma` down to the working directory is a layer, read outermost first. `~/.plasma` applies everywhere; a `.plasma/` in `~/code`, then in `~/code/app`, then in `~/code/app/web` each stack on top. `plasma init` creates `.plasma/config.toml` in the current directory with every option commented out (run it in `~` for the global layer). The project root is the innermost directory below `~` that holds a `.plasma/`, else the working directory; its `AGENTS.md` (or `CLAUDE.md`) and `.git` are the ones used.
+Every `.plasma/` folder from `~/.plasma` down to the working directory is a layer, read outermost first. `~/.plasma` applies everywhere; a `.plasma/` in `~/code`, then in `~/code/app`, then in `~/code/app/web` each stack on top. `plasma init` creates `.plasma/config.toml` in the current directory with every option commented out (run it in `~` for the global layer). The project root is the innermost directory below `~` that holds a `.plasma/`, else the working directory; its `AGENTS.md` (or `CLAUDE.md`) and `.git` are the ones used. A `.plasma/` owned by another user (for example `/tmp/.plasma`) is skipped.
+
+A cloned repository can ship a `.plasma/`, so allow rules apply only from `~/.plasma` and from trusted layers; deny and ask rules always apply. `plasma trust` adds the project root to `~/.plasma/trusted` (one absolute directory per line), which trusts the `.plasma/` in that directory; `plasma trust --list` prints the list.
 
 | File in a layer | Effect |
 |---|---|
@@ -46,7 +48,7 @@ Every `.plasma/` folder from `~/.plasma` down to the working directory is a laye
 
 The system prompt is the innermost `SYSTEM.md` or the built-in prompt, the environment block, the project root's `AGENTS.md` (or `CLAUDE.md` when there is none), every `APPEND.md` outermost first, then the session id. Files are inlined verbatim and re-read on every turn, so edits apply to the next prompt without a restart.
 
-`plasma config` lists the project root, the model, the rule count, every layer with the files it holds, and the first-request size. `plasma config --prompt` prints the exact system prompt a new session would get.
+`plasma config` lists the project root, the model, the rule count, every layer with the files it holds and whether it is trusted (with the number of allow rules ignored), and the first-request size. `plasma config --prompt` prints the exact system prompt a new session would get.
 
 ACLP bindings exist in the kernel (`plasma_kernel::Config::aclp`) but are not yet read from `config.toml`.
 

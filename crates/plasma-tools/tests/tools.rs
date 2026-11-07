@@ -326,18 +326,14 @@ async fn shell_streams_output_and_reports_the_exit_code() -> R {
 }
 
 #[tokio::test]
-async fn shell_timeout_and_output_cap_kill_the_process() -> R {
+async fn shell_timeout_kills_the_process() -> R {
     let dir = tempfile::tempdir()?;
     let (ask, _) = answer(Reply::Deny(None));
     let c = ctx(dir.path(), allow_shell()?, ask);
     let started = Instant::now();
     let res = run("shell", json!({ "command": "sleep 5", "timeout": 200 }), &c).await;
-    assert!(matches!(res, Err(Error::Timeout(_))));
+    assert!(matches!(res, Err(Error::Timeout(..))));
     assert!(started.elapsed() < Duration::from_secs(3));
-    assert!(matches!(
-        run("shell", json!({ "command": "yes" }), &c).await,
-        Err(Error::OutputCap(_))
-    ));
     Ok(())
 }
 
@@ -434,5 +430,198 @@ fn tool_specs_stay_within_the_token_budget() -> R {
     println!("tool specs: {} tools, {bytes} bytes", specs.len());
     assert!(bytes < 10_000, "{bytes} bytes");
     assert!(specs.iter().all(|s| s.description.len() <= 120));
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_dangling_symlink_out_of_the_root_asks_before_a_write() -> R {
+    let base = tempfile::tempdir()?;
+    let root = base.path().join("proj");
+    std::fs::create_dir(&root)?;
+    std::os::unix::fs::symlink("../outside.txt", root.join("link"))?;
+    let rules = Rules::new(vec![Rule::new("write", "*", Action::Allow)?]);
+    let (ask, log) = answer(Reply::Deny(None));
+    let c = ctx(&root, rules, ask);
+    let res = run("write", json!({ "path": "link", "content": "x" }), &c).await;
+    assert!(matches!(res, Err(Error::Denied(_))), "{res:?}");
+    assert!(matches!(
+        asked(&log).first(),
+        Some(Request::Permission { outside: true, .. })
+    ));
+    assert!(!base.path().join("outside.txt").exists());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn dropping_a_shell_call_kills_its_children() -> R {
+    let dir = tempfile::tempdir()?;
+    let (ask, _) = answer(Reply::Deny(None));
+    let (tx, mut rx) = mpsc::channel(16);
+    let mut c = ctx(dir.path(), allow_shell()?, ask);
+    c.out = Some(tx);
+    let task = tokio::spawn(async move {
+        run(
+            "shell",
+            json!({ "command": "sleep 30 & echo $!; wait" }),
+            &c,
+        )
+        .await
+    });
+    let chunk = rx.recv().await.ok_or("pid is printed")?;
+    let pid = chunk.data.trim().to_string();
+    task.abort();
+    let _ = task.await;
+
+    let alive = || {
+        std::process::Command::new("kill")
+            .args(["-0", &pid])
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while alive() && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(!alive(), "child {pid} survived the dropped call");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_prefix_allow_rule_asks_for_a_chained_command() -> R {
+    let dir = tempfile::tempdir()?;
+    let mut rules = Rules::new(vec![Rule::new("shell", "echo hi*", Action::Allow)?]);
+    rules.push(Rule::exact("shell", "echo a; echo b", Action::Allow)?);
+    let (ask, log) = answer(Reply::Deny(None));
+    let c = ctx(dir.path(), rules, ask);
+    assert_eq!(
+        run("shell", json!({ "command": "echo hi" }), &c)
+            .await?
+            .text,
+        "hi\n"
+    );
+    assert_eq!(
+        run("shell", json!({ "command": "echo a; echo b" }), &c)
+            .await?
+            .text,
+        "a\nb\n"
+    );
+    assert!(asked(&log).is_empty());
+    let chained = [
+        "echo hi; echo x",
+        "echo hi && echo x",
+        "echo hi | sh",
+        "echo hi `id`",
+        "echo hi $(id)",
+        "echo hi > f",
+        "echo hi < f",
+        "echo hi\nid",
+    ];
+    for cmd in chained {
+        let res = run("shell", json!({ "command": cmd }), &c).await;
+        assert!(matches!(res, Err(Error::Denied(_))), "{cmd}: {res:?}");
+    }
+    assert_eq!(asked(&log).len(), chained.len());
+    Ok(())
+}
+
+#[tokio::test]
+async fn grep_and_glob_see_dotfiles_and_skip_read_denied_files() -> R {
+    let dir = tempfile::tempdir()?;
+    std::fs::create_dir_all(dir.path().join(".github/workflows"))?;
+    std::fs::create_dir(dir.path().join(".git"))?;
+    std::fs::write(dir.path().join(".github/workflows/ci.yml"), "needle\n")?;
+    std::fs::write(dir.path().join(".env.example"), "needle\n")?;
+    std::fs::write(dir.path().join(".git/config"), "needle\n")?;
+    std::fs::create_dir(dir.path().join("keys"))?;
+    std::fs::write(dir.path().join("keys/secret.txt"), "needle\n")?;
+    let rules = Rules::new(vec![Rule::new("read", "keys/*", Action::Deny)?]);
+    let (ask, _) = answer(Reply::Allow);
+    let c = ctx(dir.path(), rules, ask);
+
+    let hits = run("grep", json!({ "pattern": "needle" }), &c).await?.text;
+    let mut hits: Vec<&str> = hits.lines().collect();
+    hits.sort_unstable();
+    assert_eq!(
+        hits,
+        [".env.example:1:needle", ".github/workflows/ci.yml:1:needle"]
+    );
+    let files = run("glob", json!({ "pattern": "**/*" }), &c).await?.text;
+    let mut files: Vec<&str> = files.lines().collect();
+    files.sort_unstable();
+    assert_eq!(files, [".env.example", ".github/workflows/ci.yml"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn large_output_keeps_running_and_failures_keep_the_tail() -> R {
+    let dir = tempfile::tempdir()?;
+    let (ask, _) = answer(Reply::Deny(None));
+    let c = ctx(dir.path(), allow_shell()?, ask);
+    let out = run(
+        "shell",
+        json!({ "command": "yes | head -c 5000000; echo done" }),
+        &c,
+    )
+    .await?;
+    assert!(out.text.starts_with("(first "), "{}", &out.text[..40]);
+    assert!(out.text.ends_with("y\ndone\n"));
+    assert!(out.text.len() < 100 * 1024);
+
+    let err = run(
+        "shell",
+        json!({ "command": "echo partial; sleep 5", "timeout": 300 }),
+        &c,
+    )
+    .await
+    .err()
+    .ok_or("times out")?;
+    assert!(matches!(err, Error::Timeout(..)), "{err}");
+    assert!(err.to_string().contains("partial"), "{err}");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn read_stops_at_the_end_of_the_range() -> R {
+    let dir = tempfile::tempdir()?;
+    let fifo = dir.path().join("fifo");
+    let made = std::process::Command::new("mkfifo").arg(&fifo).status()?;
+    assert!(made.success());
+    let w = fifo.clone();
+    std::thread::spawn(move || {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open(&w) {
+            let _ = f.write_all(b"a\nb\nc\n");
+            std::thread::sleep(Duration::from_secs(5));
+        }
+    });
+    let (ask, _) = answer(Reply::Allow);
+    let c = ctx(dir.path(), Rules::default(), ask);
+    let out = tokio::time::timeout(
+        Duration::from_secs(2),
+        run("read", json!({ "path": "fifo", "limit": 1 }), &c),
+    )
+    .await??;
+    assert_eq!(out.text, "1\ta\n(more lines; continue with offset 2)\n");
+    Ok(())
+}
+
+#[tokio::test]
+async fn edit_counts_overlapping_matches() -> R {
+    let dir = tempfile::tempdir()?;
+    std::fs::write(dir.path().join("a.rs"), "}\n}\n}")?;
+    let (ask, _) = answer(Reply::Allow);
+    let c = ctx(dir.path(), Rules::default(), ask);
+    let err = run(
+        "edit",
+        json!({ "path": "a.rs", "old": "}\n}", "new": "}" }),
+        &c,
+    )
+    .await
+    .err()
+    .ok_or("ambiguous edit fails")?;
+    assert!(err.to_string().contains("matches 2 places"), "{err}");
     Ok(())
 }

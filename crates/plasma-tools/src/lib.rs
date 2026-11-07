@@ -82,8 +82,8 @@ pub enum Error {
     Args(String),
     Denied(String),
     Cancelled,
-    Timeout(Duration),
-    OutputCap(usize),
+    /// Carries the command's kept output tail.
+    Timeout(Duration, String),
     Rule(String),
     Failed(String),
 }
@@ -95,12 +95,16 @@ impl fmt::Display for Error {
             Self::Args(msg) => write!(f, "invalid arguments: {msg}"),
             Self::Denied(msg) => write!(f, "denied: {msg}"),
             Self::Cancelled => f.write_str("cancelled"),
-            Self::Timeout(d) => write!(
+            Self::Timeout(d, out) if out.is_empty() => write!(
                 f,
                 "timed out after {}ms; the process was killed",
                 d.as_millis()
             ),
-            Self::OutputCap(n) => write!(f, "output exceeded {n} bytes; the process was killed"),
+            Self::Timeout(d, out) => write!(
+                f,
+                "timed out after {}ms; the process was killed. Output:\n{out}",
+                d.as_millis()
+            ),
             Self::Rule(msg) => write!(f, "invalid permission rule: {msg}"),
             Self::Failed(msg) => f.write_str(msg),
         }

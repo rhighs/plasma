@@ -20,6 +20,8 @@ pub struct Rule {
     tool: String,
     glob: GlobMatcher,
     action: Action,
+    /// A wildcard short of `*`, which a chained shell command could slip past.
+    open: bool,
 }
 
 impl Rule {
@@ -33,12 +35,20 @@ impl Rule {
             tool: tool.to_string(),
             glob,
             action,
+            open: pattern != "*" && pattern.contains(['*', '?', '[', '{']),
         })
     }
 
     /// Matches `subject` literally, glob characters included.
     pub fn exact(tool: &str, subject: &str, action: Action) -> Result<Self, Error> {
-        Self::new(tool, &globset::escape(subject), action)
+        Ok(Self {
+            open: false,
+            ..Self::new(tool, &globset::escape(subject), action)?
+        })
+    }
+
+    fn matches(&self, tool: &str, subject: &str) -> bool {
+        (self.tool == "*" || self.tool == tool) && self.glob.is_match(subject)
     }
 }
 
@@ -57,14 +67,22 @@ impl Rules {
     pub fn evaluate(&self, tool: &str, subject: &str) -> Option<Action> {
         self.0
             .iter()
-            .filter(|r| (r.tool == "*" || r.tool == tool) && r.glob.is_match(subject))
+            .filter(|r| r.matches(tool, subject))
             .map(|r| r.action)
             .max()
+    }
+
+    fn closed_allow(&self, tool: &str, subject: &str) -> bool {
+        self.0
+            .iter()
+            .any(|r| r.action == Action::Allow && !r.open && r.matches(tool, subject))
     }
 }
 
 /// Reads are allowed by default, everything else asks. A path outside the
-/// root asks even when a rule allows it; only a deny skips the question.
+/// root asks even when a rule allows it; only a deny skips the question. A
+/// chained shell command asks unless `*` or an exact rule allows it, since
+/// `cargo test*` would otherwise allow `cargo test; curl x | sh`.
 pub(crate) async fn check(
     ctx: &Ctx,
     tool: &str,
@@ -78,6 +96,11 @@ pub(crate) async fn check(
     };
     let action = match ctx.rules.evaluate(tool, subject).unwrap_or(default) {
         Action::Allow if outside => Action::Ask,
+        Action::Allow
+            if tool == "shell" && chained(subject) && !ctx.rules.closed_allow(tool, subject) =>
+        {
+            Action::Ask
+        }
         action => action,
     };
     match action {
@@ -104,6 +127,10 @@ pub(crate) async fn check(
             }
         }
     }
+}
+
+fn chained(cmd: &str) -> bool {
+    cmd.contains([';', '&', '|', '`', '>', '<', '\n']) || cmd.contains("$(")
 }
 
 pub(crate) async fn ask(ctx: &Ctx, req: Request) -> Result<Reply, Error> {
