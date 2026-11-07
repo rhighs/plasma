@@ -625,3 +625,12 @@ async fn edit_counts_overlapping_matches() -> R {
     assert!(err.to_string().contains("matches 2 places"), "{err}");
     Ok(())
 }
+
+#[test]
+fn an_exact_rule_matches_backslashes_and_glob_characters_literally() -> R {
+    let subject = r"printf 'a\n' > out[1]*.txt \";
+    let rules = Rules::new(vec![Rule::exact("shell", subject, Action::Allow)?]);
+    assert_eq!(rules.evaluate("shell", subject), Some(Action::Allow));
+    assert_eq!(rules.evaluate("shell", r"printf 'an' > out1x.txt "), None);
+    Ok(())
+}

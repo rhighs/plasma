@@ -18,10 +18,16 @@ pub enum Action {
 #[derive(Debug, Clone)]
 pub struct Rule {
     tool: String,
-    glob: GlobMatcher,
+    pat: Pat,
     action: Action,
     /// A wildcard short of `*`, which a chained shell command could slip past.
     open: bool,
+}
+
+#[derive(Debug, Clone)]
+enum Pat {
+    Glob(GlobMatcher),
+    Exact(String),
 }
 
 impl Rule {
@@ -33,7 +39,7 @@ impl Rule {
             .compile_matcher();
         Ok(Self {
             tool: tool.to_string(),
-            glob,
+            pat: Pat::Glob(glob),
             action,
             open: pattern != "*" && pattern.contains(['*', '?', '[', '{']),
         })
@@ -42,13 +48,19 @@ impl Rule {
     /// Matches `subject` literally, glob characters included.
     pub fn exact(tool: &str, subject: &str, action: Action) -> Result<Self, Error> {
         Ok(Self {
+            tool: tool.to_string(),
+            pat: Pat::Exact(subject.to_string()),
+            action,
             open: false,
-            ..Self::new(tool, &globset::escape(subject), action)?
         })
     }
 
     fn matches(&self, tool: &str, subject: &str) -> bool {
-        (self.tool == "*" || self.tool == tool) && self.glob.is_match(subject)
+        (self.tool == "*" || self.tool == tool)
+            && match &self.pat {
+                Pat::Glob(g) => g.is_match(subject),
+                Pat::Exact(s) => s == subject,
+            }
     }
 }
 
