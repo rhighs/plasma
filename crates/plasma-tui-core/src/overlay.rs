@@ -803,7 +803,11 @@ pub const KEYS: &[(Option<&str>, &str, &str)] = &[
         "ctrl+x t",
         "show or hide reasoning for this session",
     ),
-    (None, "ctrl+o", "expand a tool run; again for older"),
+    (
+        None,
+        "click",
+        "expand or collapse a tool call or subagent (fullscreen)",
+    ),
     (
         Some("session.retry"),
         "ctrl+r",

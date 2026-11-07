@@ -1,7 +1,7 @@
 //! Unified-diff rendering for file writes, edits and patches.
 //!
 //! The transcript shows a compact preview: changed lines only, hunks parted by
-//! one faint row, bounded with an omission hint. The run detail shows every
+//! one faint row, bounded with an omission hint. An expanded call shows every
 //! line. A removed line followed by its added replacement highlights the span
 //! that changed between them.
 
@@ -10,8 +10,9 @@ use crate::sanitise::sanitise;
 use crate::theme::{TextRole, Theme};
 use ratatui::text::{Line, Span};
 
-/// The key that opens the full rendering, named in omission hints.
-pub const EXPAND_KEY: &str = "ctrl+o";
+/// How an omission hint offers the full rendering where clicks reach the
+/// transcript.
+pub const EXPAND_HINT: &str = "click to expand";
 
 /// One parsed row of a unified diff.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,11 +48,13 @@ pub fn parse(patch: &str) -> Vec<DiffLine> {
 }
 
 /// Render a diff. `compact` keeps only changed lines and draws one faint row
-/// between hunks; `limit` caps the rows and names how many were left out.
+/// between hunks; `limit` caps the rows and names how many were left out,
+/// with the [`EXPAND_HINT`] when `hint` is set.
 pub fn render(
     patch: &str,
     compact: bool,
     limit: usize,
+    hint: bool,
     width: u16,
     theme: Theme,
 ) -> Vec<Line<'static>> {
@@ -78,23 +81,23 @@ pub fn render(
         .map(|(row, span)| row_line(row, span, compact, width, theme))
         .collect();
     if total > limit {
-        lines.push(omitted(total - limit, width, theme));
+        lines.push(omitted(total - limit, hint, width, theme));
     }
     lines
 }
 
-/// The `… N more lines · ctrl+o to expand` hint.
-pub fn omitted(count: usize, width: u16, theme: Theme) -> Line<'static> {
+/// The `… N more lines` hint, with `· click to expand` when `hint` is set.
+pub fn omitted(count: usize, hint: bool, width: u16, theme: Theme) -> Line<'static> {
+    let mut text = format!(
+        "  {} {count} more line{}",
+        theme.ellipsis(),
+        if count == 1 { "" } else { "s" }
+    );
+    if hint {
+        text.push_str(&format!(" {} {EXPAND_HINT}", theme.separator()));
+    }
     clip_line(
-        Line::from(Span::styled(
-            format!(
-                "  {} {count} more line{} {} {EXPAND_KEY} to expand",
-                theme.ellipsis(),
-                if count == 1 { "" } else { "s" },
-                theme.separator()
-            ),
-            theme.style(TextRole::Faint),
-        )),
+        Line::from(Span::styled(text, theme.style(TextRole::Faint))),
         width,
         theme,
     )
@@ -223,7 +226,10 @@ mod tests {
     #[test]
     fn the_compact_preview_keeps_changed_lines_and_parts_hunks() {
         let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true);
-        let lines: Vec<String> = render(PATCH, true, 8, 80, theme).iter().map(text).collect();
+        let lines: Vec<String> = render(PATCH, true, 8, false, 80, theme)
+            .iter()
+            .map(text)
+            .collect();
         assert_eq!(
             lines,
             vec![
@@ -238,7 +244,7 @@ mod tests {
     #[test]
     fn a_changed_pair_highlights_only_the_changed_span() {
         let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true);
-        let lines = render(PATCH, true, 8, 80, theme);
+        let lines = render(PATCH, true, 8, false, 80, theme);
         let strong = |line: &ratatui::text::Line<'_>, role: TextRole| {
             line.spans
                 .iter()
@@ -255,7 +261,7 @@ mod tests {
     }
 
     #[test]
-    fn a_long_diff_names_the_omitted_lines_and_the_expand_key() {
+    fn a_long_diff_names_the_omitted_lines_and_offers_a_click() {
         let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true);
         let patch = format!(
             "@@ -1 +1,12 @@\n{}",
@@ -263,15 +269,15 @@ mod tests {
                 .map(|index| format!("+line {index}\n"))
                 .collect::<String>()
         );
-        let lines = render(&patch, true, 8, 80, theme);
+        let lines = render(&patch, true, 8, true, 80, theme);
         assert_eq!(lines.len(), 9);
-        assert_eq!(text(&lines[8]), "  … 4 more lines · ctrl+o to expand");
+        assert_eq!(text(&lines[8]), "  … 4 more lines · click to expand");
     }
 
     #[test]
     fn the_full_rendering_keeps_context_and_hunk_headers() {
         let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true);
-        let lines: Vec<String> = render(PATCH, false, 100, 80, theme)
+        let lines: Vec<String> = render(PATCH, false, 100, false, 80, theme)
             .iter()
             .map(text)
             .collect();

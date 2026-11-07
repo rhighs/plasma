@@ -2,13 +2,16 @@
 //!
 //! Only finished blocks with no pending interactive affordance are committed to
 //! native scrollback. The open turn, the newest tool run and every pending
-//! request stay in the viewport. Committed rows are never repainted; the run
-//! detail overlay reads the block's source instead.
+//! request stay in the viewport. Committed rows are never repainted.
 //!
 //! Assistant prose and reasoning keep a one-column left margin; user prompts,
 //! tool rows and subagent headers start at column zero. A subagent is one
 //! compact block: its header, and once it finishes, a bounded preview of the
 //! result it returned. The child's narration stays in the child session.
+//!
+//! Each tool call, the `+N more` row of a long run and each finished subagent
+//! is a [`Fold`]: a click on its rows in the fullscreen view expands it in
+//! place, and a second click collapses it. Other items keep their state.
 
 use crate::diff;
 use crate::layout::{blank, clip_line, duration, wrap_spans, wrap_text};
@@ -18,12 +21,12 @@ use crate::sanitise::sanitise;
 use crate::theme::{Role, TextRole, Theme};
 use plasma_protocol::{TaskInfo, TaskStatus};
 use plasma_tui_core::{
-    AppState, AssistantPart, Block, BlockId, BlockKind, MessageKind, ToolCall, ToolInput, ToolPart,
-    ToolRunBlock, ToolStatus,
+    AppState, Block, BlockId, BlockKind, ToolCall, ToolRunBlock, ToolStatus, WorkflowState,
 };
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use std::collections::{BTreeSet, HashMap};
+use std::ops::Range;
 use std::sync::Arc;
 
 /// One rendered block.
@@ -74,21 +77,32 @@ pub fn commit_lines(plan: &Plan) -> Vec<Line<'static>> {
     lines
 }
 
-/// One inline subagent block.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SubagentBlock {
+/// One inline subagent block, borrowed from the task it projects.
+#[derive(Debug, Clone)]
+pub struct SubagentBlock<'a> {
     pub id: BlockId,
-    pub session_id: Option<String>,
-    pub agent: Option<String>,
-    pub title: String,
-    pub status: TaskStatus,
+    pub task: &'a TaskInfo,
+}
+
+impl SubagentBlock<'_> {
     /// When the task was created: the spawning tool call started before it.
-    pub spawned: f64,
-    pub started: f64,
-    pub completed: Option<f64>,
-    /// The answer the child returned to the parent.
-    pub result: Option<String>,
-    pub complete: bool,
+    pub fn spawned(&self) -> f64 {
+        self.task.time.created
+    }
+
+    pub fn started(&self) -> f64 {
+        self.task.time.started.unwrap_or(self.task.time.created)
+    }
+
+    pub fn complete(&self) -> bool {
+        matches!(
+            self.task.status,
+            TaskStatus::Completed
+                | TaskStatus::Failed
+                | TaskStatus::Cancelled
+                | TaskStatus::TimedOut
+        )
+    }
 }
 
 /// One child session row for the agents overlay.
@@ -166,13 +180,18 @@ pub fn children(state: &AppState) -> Vec<ChildRow> {
 /// The child session enter should open: a subagent waiting on a permission
 /// or question, then the newest subagent block, then the newest child session.
 pub fn newest_child(state: &AppState) -> Option<String> {
-    let blocks = subagents(state);
+    let blocks = subagents(&state.workflow, state.active_session());
     blocks
         .iter()
         .rev()
-        .find(|block| block.status == TaskStatus::Waiting)
-        .or_else(|| blocks.iter().rev().find(|block| block.session_id.is_some()))
-        .and_then(|block| block.session_id.clone())
+        .find(|block| block.task.status == TaskStatus::Waiting)
+        .or_else(|| {
+            blocks
+                .iter()
+                .rev()
+                .find(|block| block.task.session_id.is_some())
+        })
+        .and_then(|block| block.task.session_id.clone())
         .or_else(|| {
             children(state)
                 .first()
@@ -180,13 +199,14 @@ pub fn newest_child(state: &AppState) -> Option<String> {
         })
 }
 
-/// Project the active session's tasks into inline subagent blocks.
-pub fn subagents(state: &AppState) -> Vec<SubagentBlock> {
-    let Some(active) = state.active_session() else {
+/// Project the active session's tasks into inline subagent blocks. It takes
+/// the workflow state rather than the whole `AppState`, so the blocks can stay
+/// borrowed while the caller moves the scroll position.
+pub fn subagents<'a>(workflow: &'a WorkflowState, active: Option<&str>) -> Vec<SubagentBlock<'a>> {
+    let Some(active) = active else {
         return Vec::new();
     };
-    let mut tasks: Vec<&TaskInfo> = state
-        .workflow
+    let mut tasks: Vec<&TaskInfo> = workflow
         .tasks()
         .filter(|task| task.parent_id == active)
         .collect();
@@ -200,21 +220,7 @@ pub fn subagents(state: &AppState) -> Vec<SubagentBlock> {
         .into_iter()
         .map(|task| SubagentBlock {
             id: BlockId::new(format!("subagent:{}", task.id), 0),
-            session_id: task.session_id.clone(),
-            agent: task.agent.clone(),
-            title: task.title.clone(),
-            status: task.status,
-            spawned: task.time.created,
-            started: task.time.started.unwrap_or(task.time.created),
-            completed: task.time.completed,
-            result: task.result.clone(),
-            complete: matches!(
-                task.status,
-                TaskStatus::Completed
-                    | TaskStatus::Failed
-                    | TaskStatus::Cancelled
-                    | TaskStatus::TimedOut
-            ),
+            task,
         })
         .collect()
 }
@@ -241,7 +247,7 @@ pub enum Item<'a> {
     /// A tool run whose subagent calls are drawn by the subagent blocks that
     /// follow it; only its other calls render.
     Spawner(&'a Block),
-    Subagent(&'a SubagentBlock),
+    Subagent(&'a SubagentBlock<'a>),
 }
 
 impl Item<'_> {
@@ -255,7 +261,7 @@ impl Item<'_> {
     pub fn complete(&self) -> bool {
         match self {
             Item::Block(block) | Item::Spawner(block) => block.complete,
-            Item::Subagent(block) => block.complete,
+            Item::Subagent(block) => block.complete(),
         }
     }
 }
@@ -268,7 +274,7 @@ impl Item<'_> {
 ///
 /// Each subagent is one block: the spawning calls of a run that anchors a
 /// subagent are left out, and a run of nothing else is left out whole.
-pub fn sequence<'a>(blocks: &'a [Arc<Block>], subagents: &'a [SubagentBlock]) -> Vec<Item<'a>> {
+pub fn sequence<'a>(blocks: &'a [Arc<Block>], subagents: &'a [SubagentBlock<'a>]) -> Vec<Item<'a>> {
     let mut anchored: Vec<Vec<&SubagentBlock>> = vec![Vec::new(); blocks.len()];
     let mut trailing = Vec::new();
     for subagent in subagents {
@@ -294,14 +300,14 @@ pub fn sequence<'a>(blocks: &'a [Arc<Block>], subagents: &'a [SubagentBlock]) ->
         items.extend(
             children
                 .into_iter()
-                .filter(|child| child.complete)
+                .filter(|child| child.complete())
                 .map(Item::Subagent),
         );
     }
     items.extend(
         trailing
             .into_iter()
-            .filter(|child| child.complete)
+            .filter(|child| child.complete())
             .map(Item::Subagent),
     );
     items
@@ -311,7 +317,7 @@ fn spawning(call: &ToolCall) -> bool {
     SPAWNING_TOOLS.contains(&call.name.as_str())
 }
 
-fn anchor(blocks: &[Arc<Block>], subagent: &SubagentBlock) -> Option<usize> {
+fn anchor(blocks: &[Arc<Block>], subagent: &SubagentBlock<'_>) -> Option<usize> {
     let started_before = |block: &Block, spawning: bool| {
         let BlockKind::ToolRun(run) = &block.kind else {
             return false;
@@ -320,7 +326,7 @@ fn anchor(blocks: &[Arc<Block>], subagent: &SubagentBlock) -> Option<usize> {
             (!spawning || SPAWNING_TOOLS.contains(&call.name.as_str()))
                 && call
                     .started
-                    .is_some_and(|started| started <= subagent.spawned)
+                    .is_some_and(|started| started <= subagent.spawned())
         })
     };
     blocks
@@ -356,11 +362,25 @@ enum CacheKey {
     Live,
 }
 
+/// What a click on a transcript row expands or collapses.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Fold {
+    /// A tool run's hidden calls, or a subagent's whole result.
+    Item(BlockId),
+    /// One tool call's full command, output or diff, by call id.
+    Call(String),
+}
+
 #[derive(Debug)]
 struct Cached {
     width: u16,
     key: CacheKey,
+    /// The fold generation a tool run or subagent was drawn at; zero for
+    /// items no click changes.
+    folds: u64,
     lines: Vec<Line<'static>>,
+    /// The rows of `lines` each fold covers.
+    targets: Vec<(Range<usize>, Fold)>,
 }
 
 /// The transcript renderer, its committed set and the wrapped rows of every
@@ -374,6 +394,12 @@ pub struct Renderer {
     /// newline: an append never changes them.
     reasoning: HashMap<BlockId, FrozenText>,
     wraps: u64,
+    open_items: BTreeSet<BlockId>,
+    open_calls: BTreeSet<String>,
+    /// Bumped on every toggle, so only foldable items are drawn again.
+    folds: u64,
+    /// Whether a click reaches the transcript, so hints may offer one.
+    clickable: bool,
 }
 
 /// Wrapped rows for the stable prefix of a streaming text.
@@ -394,6 +420,44 @@ impl Renderer {
             cache: HashMap::new(),
             reasoning: HashMap::new(),
             wraps: 0,
+            open_items: BTreeSet::new(),
+            open_calls: BTreeSet::new(),
+            folds: 0,
+            clickable: false,
+        }
+    }
+
+    /// Whether clicks reach the transcript (fullscreen captures the mouse,
+    /// inline does not). Omission hints offer a click only when they do.
+    pub fn set_clickable(&mut self, clickable: bool) {
+        if self.clickable != clickable {
+            self.clickable = clickable;
+            self.cache.clear();
+        }
+    }
+
+    /// Expand a collapsed tool call, run or subagent, or collapse it again.
+    /// Every other item keeps its state.
+    pub fn toggle(&mut self, fold: Fold) {
+        match fold {
+            Fold::Item(id) => {
+                if !self.open_items.remove(&id) {
+                    self.open_items.insert(id);
+                }
+            }
+            Fold::Call(id) => {
+                if !self.open_calls.remove(&id) {
+                    self.open_calls.insert(id);
+                }
+            }
+        }
+        self.folds = self.folds.wrapping_add(1);
+    }
+
+    pub fn is_open(&self, fold: &Fold) -> bool {
+        match fold {
+            Fold::Item(id) => self.open_items.contains(id),
+            Fold::Call(id) => self.open_calls.contains(id),
         }
     }
 
@@ -470,8 +534,38 @@ impl Renderer {
     }
 
     /// The joined rows in `range`, from renderings [`Self::measure`] made.
-    pub fn rows(&self, items: &[Item<'_>], range: std::ops::Range<usize>) -> Vec<Line<'static>> {
+    pub fn rows(&self, items: &[Item<'_>], range: Range<usize>) -> Vec<Line<'static>> {
         let mut out = Vec::with_capacity(range.len());
+        self.visit(items, range, |row| {
+            out.push(row.map_or_else(Line::default, |(cached, index)| cached.lines[index].clone()));
+        });
+        out
+    }
+
+    /// What a click on each row in `range` toggles, parallel to
+    /// [`Self::rows`]: `None` for rows no click changes.
+    pub fn targets(&self, items: &[Item<'_>], range: Range<usize>) -> Vec<Option<Fold>> {
+        let mut out = Vec::with_capacity(range.len());
+        self.visit(items, range, |row| {
+            out.push(row.and_then(|(cached, index)| {
+                cached
+                    .targets
+                    .iter()
+                    .find(|(rows, _)| rows.contains(&index))
+                    .map(|(_, fold)| fold.clone())
+            }));
+        });
+        out
+    }
+
+    /// Walk the joined rows in `range`: an item's row as its rendering and
+    /// the row's index in it, or `None` for the blank row between items.
+    fn visit(
+        &self,
+        items: &[Item<'_>],
+        range: Range<usize>,
+        mut row_at: impl FnMut(Option<(&Cached, usize)>),
+    ) {
         let mut row = 0usize;
         for (index, item) in items.iter().enumerate() {
             if row >= range.end {
@@ -479,23 +573,23 @@ impl Renderer {
             }
             if index > 0 {
                 if range.contains(&row) {
-                    out.push(Line::default());
+                    row_at(None);
                 }
                 row += 1;
             }
-            let lines = self
-                .cache
-                .get(item.id())
-                .map_or(&[][..], |cached| cached.lines.as_slice());
-            let end = row + lines.len();
+            let Some(cached) = self.cache.get(item.id()) else {
+                continue;
+            };
+            let end = row + cached.lines.len();
             if end > range.start && row < range.end {
                 let from = range.start.saturating_sub(row);
-                let to = lines.len().min(range.end - row);
-                out.extend(lines[from..to].iter().cloned());
+                let to = cached.lines.len().min(range.end - row);
+                for line in from..to {
+                    row_at(Some((cached, line)));
+                }
             }
             row = end;
         }
-        out
     }
 
     /// The wrapped rows of one item, rendered from source only when the
@@ -507,28 +601,31 @@ impl Renderer {
                 _ if matches!(item, Item::Spawner(_)) => CacheKey::Spawner(block.version),
                 _ => CacheKey::Block(block.version),
             },
-            Item::Subagent(block) if block.complete => CacheKey::Subagent {
-                status: block.status,
-                started: block.started.to_bits(),
-                completed: block.completed.map(f64::to_bits),
-                title: block.title.len(),
-                agent: block.agent.as_ref().map_or(0, String::len),
-                result: block.result.as_ref().map_or(0, String::len),
+            Item::Subagent(block) if block.complete() => CacheKey::Subagent {
+                status: block.task.status,
+                started: block.started().to_bits(),
+                completed: block.task.time.completed.map(f64::to_bits),
+                title: block.task.title.len(),
+                agent: block.task.agent.as_ref().map_or(0, String::len),
+                result: block.task.result.as_ref().map_or(0, String::len),
             },
             Item::Subagent(_) => CacheKey::Live,
         };
+        let foldable = match item {
+            Item::Block(block) => matches!(block.kind, BlockKind::ToolRun(_)),
+            Item::Spawner(_) | Item::Subagent(_) => true,
+        };
+        let folds = if foldable { self.folds } else { 0 };
         let hit = key != CacheKey::Live
-            && self
-                .cache
-                .get(item.id())
-                .is_some_and(|cached| cached.width == width && cached.key == key);
+            && self.cache.get(item.id()).is_some_and(|cached| {
+                cached.width == width && cached.key == key && cached.folds == folds
+            });
         if !hit {
             self.wraps = self.wraps.saturating_add(1);
             let inner = width.saturating_sub(GUTTER);
-            let lines = match item {
-                Item::Block(block) => self.render_block(block, now, inner),
-                Item::Spawner(block) => match &block.kind {
-                    BlockKind::ToolRun(run) => {
+            let (lines, targets) = match item {
+                Item::Block(block) | Item::Spawner(block) => match &block.kind {
+                    BlockKind::ToolRun(run) if matches!(item, Item::Spawner(_)) => {
                         let rest = ToolRunBlock {
                             calls: run
                                 .calls
@@ -538,15 +635,24 @@ impl Renderer {
                                 .collect(),
                             ..run.clone()
                         };
-                        self.render_tool_run(&rest, now, inner)
+                        self.render_tool_run(&block.id, &rest, now, inner)
                     }
-                    _ => self.render_block(block, now, inner),
+                    BlockKind::ToolRun(run) => self.render_tool_run(&block.id, run, now, inner),
+                    _ => (self.render_block(block, now, inner), Vec::new()),
                 },
                 Item::Subagent(block) => self.render_subagent(block, now, inner),
             };
             let lines = indent(lines, GUTTER);
-            self.cache
-                .insert(item.id().clone(), Cached { width, key, lines });
+            self.cache.insert(
+                item.id().clone(),
+                Cached {
+                    width,
+                    key,
+                    folds,
+                    lines,
+                    targets,
+                },
+            );
         }
         self.cache
             .get(item.id())
@@ -599,12 +705,6 @@ impl Renderer {
     /// Render one block or subagent from its source.
     pub fn render_item(&mut self, item: Item<'_>, now: f64, width: u16) -> Vec<Line<'static>> {
         self.lines(item, now, width).to_vec()
-    }
-
-    /// Render one block from the source, ignoring the committed set. Used by the
-    /// run detail overlay, which must never depend on scrollback.
-    pub fn render_source(&mut self, block: &Block, now: f64, width: u16) -> Vec<Line<'static>> {
-        self.render_block(block, now, width)
     }
 
     /// Wrap reasoning. While it streams, the logical lines before its last
@@ -691,7 +791,7 @@ impl Renderer {
                 ),
                 INDENT,
             ),
-            BlockKind::ToolRun(run) => self.render_tool_run(run, now, width),
+            BlockKind::ToolRun(run) => self.render_tool_run(&block.id, run, now, width).0,
             BlockKind::Notice { text } => indent(
                 wrap_text(
                     text,
@@ -765,9 +865,19 @@ impl Renderer {
         lines
     }
 
-    fn render_tool_run(&mut self, run: &ToolRunBlock, now: f64, width: u16) -> Vec<Line<'static>> {
+    /// A tool run's rows and the rows each call, or the run's own fold,
+    /// covers.
+    fn render_tool_run(
+        &mut self,
+        id: &BlockId,
+        run: &ToolRunBlock,
+        now: f64,
+        width: u16,
+    ) -> (Vec<Line<'static>>, Vec<(Range<usize>, Fold)>) {
         let theme = self.theme;
         let width = width.min(ROW_WIDTH);
+        let open = self.open_items.contains(id);
+        let fold = || Fold::Item(id.clone());
         let kinds: Vec<&str> = run.calls.iter().map(|call| tool_kind(&call.name)).collect();
         let homogeneous = kinds.windows(2).all(|pair| pair[0] == pair[1]);
         let quiet = run
@@ -775,7 +885,7 @@ impl Renderer {
             .iter()
             .all(|call| call.files.is_empty() && call.status != ToolStatus::Error);
         // A long run of one quiet kind reads best as a count: `✓ 12 reads`.
-        if !run.live && run.calls.len() > CALL_ROWS && homogeneous && quiet {
+        if !open && !run.live && run.calls.len() > CALL_ROWS && homogeneous && quiet {
             let mut spans = vec![
                 Span::styled(format!("{} ", theme.check()), theme.style(TextRole::Done)),
                 Span::styled(
@@ -792,53 +902,87 @@ impl Renderer {
                     theme.style(TextRole::Faint),
                 ));
             }
-            return vec![clip_line(Line::from(spans), width, theme)];
+            return (
+                vec![clip_line(Line::from(spans), width, theme)],
+                vec![(0..1, fold())],
+            );
         }
+        let shown = if open { run.calls.len() } else { CALL_ROWS };
         let mut lines = Vec::new();
-        for (index, call) in run.calls.iter().take(CALL_ROWS).enumerate() {
+        let mut targets = Vec::new();
+        for (index, call) in run.calls.iter().take(shown).enumerate() {
             if index > 0 {
                 lines.push(Line::default());
             }
-            lines.extend(call_line(call, now, width, theme));
-            lines.extend(call_body(call, width, theme));
+            let start = lines.len();
+            let expanded = self.open_calls.contains(&call.id);
+            lines.extend(call_line(call, expanded, now, width, theme));
+            lines.extend(call_body(call, expanded, self.clickable, width, theme));
+            targets.push((start..lines.len(), Fold::Call(call.id.clone())));
         }
-        if run.calls.len() > CALL_ROWS {
+        let separator = theme.separator();
+        let footer = if run.calls.len() <= CALL_ROWS {
+            None
+        } else if open {
+            Some(format!(
+                "  {} {separator} click to collapse",
+                plural("call", run.calls.len())
+            ))
+        } else {
             let hidden = &run.calls[CALL_ROWS..];
+            let more = format!(
+                "  +{} more {separator} {}",
+                hidden.len(),
+                one_line(&kinds_text(hidden))
+            );
+            Some(if self.clickable {
+                format!("{more} {separator} {}", diff::EXPAND_HINT)
+            } else {
+                more
+            })
+        };
+        if let Some(footer) = footer {
+            targets.push((lines.len()..lines.len() + 1, fold()));
             lines.push(clip_line(
-                Line::from(Span::styled(
-                    format!(
-                        "  +{} more {} {} {} {} to expand",
-                        hidden.len(),
-                        theme.separator(),
-                        one_line(&kinds_text(hidden)),
-                        theme.separator(),
-                        diff::EXPAND_KEY
-                    ),
-                    theme.style(TextRole::Faint),
-                )),
+                Line::from(Span::styled(footer, theme.style(TextRole::Faint))),
                 width,
                 theme,
             ));
         }
-        lines
+        (lines, targets)
     }
 
+    /// A subagent's rows; a click anywhere on them shows or hides the whole
+    /// result.
     fn render_subagent(
         &mut self,
-        block: &SubagentBlock,
+        block: &SubagentBlock<'_>,
+        now: f64,
+        width: u16,
+    ) -> (Vec<Line<'static>>, Vec<(Range<usize>, Fold)>) {
+        let lines = self.subagent_lines(block, now, width);
+        let targets = if block.complete() {
+            vec![(0..lines.len(), Fold::Item(block.id.clone()))]
+        } else {
+            Vec::new()
+        };
+        (lines, targets)
+    }
+
+    fn subagent_lines(
+        &mut self,
+        block: &SubagentBlock<'_>,
         now: f64,
         width: u16,
     ) -> Vec<Line<'static>> {
         let theme = self.theme;
         let width = width.min(ROW_WIDTH);
-        let (label, tone) = task_label(block.status);
-        let elapsed = match block.completed {
-            Some(completed) => completed - block.started,
-            None => now - block.started,
-        };
+        let task = block.task;
+        let (label, tone) = task_label(task.status);
+        let elapsed = task.time.completed.unwrap_or(now) - block.started();
         // The same state marks as a tool row: one cell wide on every terminal,
         // where a role emoji's width is not.
-        let glyph = match block.status {
+        let glyph = match task.status {
             TaskStatus::Completed => theme.check(),
             TaskStatus::Failed | TaskStatus::TimedOut | TaskStatus::Cancelled => theme.cross(),
             _ => theme.arrow(),
@@ -847,13 +991,13 @@ impl Renderer {
         let mut header = vec![
             Span::styled(format!("{glyph} "), theme.style(tone)),
             Span::styled(
-                sanitise(block.agent.as_deref().unwrap_or("agent")),
+                sanitise(task.agent.as_deref().unwrap_or("agent")),
                 theme.style(TextRole::Primary).add_modifier(Modifier::BOLD),
             ),
             Span::styled(separator.clone(), theme.style(TextRole::Faint)),
-            Span::styled(one_line(&block.title), theme.style(TextRole::Dim)),
+            Span::styled(one_line(&task.title), theme.style(TextRole::Dim)),
         ];
-        if block.status != TaskStatus::Completed {
+        if task.status != TaskStatus::Completed {
             header.push(Span::styled(separator, theme.style(TextRole::Faint)));
             header.push(Span::styled(label, theme.style(tone)));
         }
@@ -862,18 +1006,18 @@ impl Renderer {
             theme.style(TextRole::Faint),
         ));
         let mut lines = vec![clip_line(Line::from(header), width, theme)];
-        if !block.complete {
+        if !block.complete() {
             return lines;
         }
         let elbow = format!("  {} ", theme.elbow());
-        let result = block
+        let result = task
             .result
             .as_deref()
             .map(str::trim)
             .filter(|result| !result.is_empty());
         // The header already names a failed or cancelled run.
         let Some(result) = result else {
-            if block.status == TaskStatus::Completed {
+            if task.status == TaskStatus::Completed {
                 lines.push(Line::from(vec![
                     Span::styled(elbow, theme.style(TextRole::Faint)),
                     Span::styled("returned to parent", theme.style(TextRole::Faint)),
@@ -882,6 +1026,7 @@ impl Renderer {
             return lines;
         };
         let lead = u16::try_from(crate::layout::measure(&elbow)).unwrap_or(4);
+        let open = self.open_items.contains(&block.id);
         let rendered: Vec<Line<'static>> = tinted(
             self.markdown.render(
                 &block.id,
@@ -894,10 +1039,11 @@ impl Renderer {
             theme.style(TextRole::Dim),
         )
         .into_iter()
-        .filter(|line| !blank(line))
+        .filter(|line| open || !blank(line))
         .collect();
         let total = rendered.len();
-        for (index, line) in rendered.into_iter().take(RESULT_LINES).enumerate() {
+        let shown = if open { total } else { RESULT_LINES };
+        for (index, line) in rendered.into_iter().take(shown).enumerate() {
             let head = if index == 0 {
                 elbow.clone()
             } else {
@@ -907,8 +1053,8 @@ impl Renderer {
             spans.extend(line.spans);
             lines.push(Line::from(spans));
         }
-        if total > RESULT_LINES {
-            lines.push(diff::omitted(total - RESULT_LINES, width, theme));
+        if total > shown {
+            lines.push(diff::omitted(total - shown, self.clickable, width, theme));
         }
         lines
     }
@@ -933,6 +1079,8 @@ const OUTPUT_LINES: usize = 3;
 const DIFF_LINES: usize = 8;
 /// Result lines a finished subagent previews.
 const RESULT_LINES: usize = 3;
+/// Output lines and diff rows an expanded call shows; the rest are counted.
+const EXPANDED_LINES: usize = 200;
 /// Shorter durations are noise and are left out of a settled row.
 const SHOWN_DURATION: f64 = 100.0;
 
@@ -970,9 +1118,15 @@ fn tinted(lines: Vec<Line<'static>>, style: ratatui::style::Style) -> Vec<Line<'
 }
 
 /// One call row: state glyph, tool name and its key argument, wrapped under
-/// the name for at most [`CALL_LINES`] rows, then the line counts it changed
-/// and how long it took.
-fn call_line(call: &ToolCall, now: f64, width: u16, theme: Theme) -> Vec<Line<'static>> {
+/// the name for at most [`CALL_LINES`] rows (all of them once expanded), then
+/// the line counts it changed and how long it took.
+fn call_line(
+    call: &ToolCall,
+    expanded: bool,
+    now: f64,
+    width: u16,
+    theme: Theme,
+) -> Vec<Line<'static>> {
     let running = matches!(call.status, ToolStatus::Running | ToolStatus::Streaming);
     let (glyph, tone) = match call.status {
         ToolStatus::Error => (theme.cross(), TextRole::Failed),
@@ -1036,7 +1190,7 @@ fn call_line(call: &ToolCall, now: f64, width: u16, theme: Theme) -> Vec<Line<'s
         ));
     }
     let mut rows = wrap_spans(&body, width.saturating_sub(2));
-    if rows.len() > CALL_LINES {
+    if !expanded && rows.len() > CALL_LINES {
         rows.truncate(CALL_LINES);
         if let Some(last) = rows.last_mut() {
             let room = width.saturating_sub(3);
@@ -1065,20 +1219,39 @@ fn call_line(call: &ToolCall, now: f64, width: u16, theme: Theme) -> Vec<Line<'s
 }
 
 /// What a call row folds under it: the compact diff of a file change, the
-/// first lines of command output, or nothing for reads.
-fn call_body(call: &ToolCall, width: u16, theme: Theme) -> Vec<Line<'static>> {
+/// first lines of command output, or nothing for reads. Expanded, it is the
+/// whole error, every diff with its context and the output of any tool, each
+/// up to [`EXPANDED_LINES`]. `clickable` lets an omission hint offer a click.
+fn call_body(
+    call: &ToolCall,
+    expanded: bool,
+    clickable: bool,
+    width: u16,
+    theme: Theme,
+) -> Vec<Line<'static>> {
+    let hint = clickable && !expanded;
+    let mut lines = Vec::new();
     if let Some(error) = &call.error {
-        return vec![clip_line(
-            Line::from(Span::styled(
-                format!("  {}", one_line(&first_line(error))),
+        if !expanded {
+            return vec![clip_line(
+                Line::from(Span::styled(
+                    format!("  {}", one_line(&first_line(error))),
+                    theme.style(TextRole::Failed),
+                )),
+                width,
+                theme,
+            )];
+        }
+        lines.extend(indent(
+            wrap_text(
+                error.trim_end(),
+                width.saturating_sub(INDENT),
                 theme.style(TextRole::Failed),
-            )),
-            width,
-            theme,
-        )];
+            ),
+            INDENT,
+        ));
     }
     if !call.files.is_empty() {
-        let mut lines = Vec::new();
         let named =
             call.files.len() > 1 || call.detail.as_deref() != Some(call.files[0].file.as_str());
         for file in &call.files {
@@ -1103,13 +1276,14 @@ fn call_body(call: &ToolCall, width: u16, theme: Theme) -> Vec<Line<'static>> {
                 ));
             }
             if let Some(patch) = &file.patch {
-                lines.extend(diff::render(patch, true, DIFF_LINES, width, theme));
+                let limit = if expanded { EXPANDED_LINES } else { DIFF_LINES };
+                lines.extend(diff::render(patch, !expanded, limit, hint, width, theme));
             }
         }
         return lines;
     }
-    if !shows_output(&call.name) {
-        return Vec::new();
+    if !expanded && !shows_output(&call.name) {
+        return lines;
     }
     // The shell tool tells the model "(no output)"; the row alone says it.
     let Some(output) = call
@@ -1117,258 +1291,54 @@ fn call_body(call: &ToolCall, width: u16, theme: Theme) -> Vec<Line<'static>> {
         .as_ref()
         .filter(|output| output.trim() != "(no output)")
     else {
-        return Vec::new();
+        return lines;
     };
     let text = sanitise(output);
     let logical: Vec<&str> = text
+        .trim_end()
         .lines()
-        .filter(|line| !line.trim().is_empty())
+        .filter(|line| expanded || !line.trim().is_empty())
         .collect();
-    let mut lines: Vec<Line<'static>> = logical
-        .iter()
-        .take(OUTPUT_LINES)
-        .map(|line| {
-            clip_line(
+    let style = theme.style(if call.status == ToolStatus::Error {
+        TextRole::Failed
+    } else {
+        TextRole::Dim
+    });
+    let limit = if expanded {
+        EXPANDED_LINES
+    } else {
+        OUTPUT_LINES
+    };
+    for line in logical.iter().take(limit) {
+        if expanded {
+            lines.extend(indent(
+                wrap_text(line, width.saturating_sub(INDENT), style),
+                INDENT,
+            ));
+        } else {
+            lines.push(clip_line(
                 Line::from(Span::styled(
                     format!("  {}", crate::layout::expand_tabs(line)),
-                    theme.style(if call.status == ToolStatus::Error {
-                        TextRole::Failed
-                    } else {
-                        TextRole::Dim
-                    }),
+                    style,
                 )),
                 width,
                 theme,
-            )
-        })
-        .collect();
-    if logical.len() > OUTPUT_LINES {
-        lines.push(diff::omitted(logical.len() - OUTPUT_LINES, width, theme));
+            ));
+        }
+    }
+    if logical.len() > limit {
+        lines.push(diff::omitted(logical.len() - limit, hint, width, theme));
     }
     lines
 }
 
 /// Reads, writes and question answers are summarised by their row; their
-/// raw output only shows in the run detail.
+/// raw output only shows once the call is expanded.
 fn shows_output(name: &str) -> bool {
     !matches!(
         name,
         "read" | "write" | "edit" | "patch" | "agent" | "subagent" | "task" | "question" | "skill"
     )
-}
-
-/// Every expandable item in reading order: tool runs and subagent blocks.
-fn expandable(state: &AppState) -> Vec<BlockId> {
-    let blocks = state.blocks();
-    let subagents = subagents(state);
-    sequence(&blocks, &subagents)
-        .into_iter()
-        .filter(|item| match item {
-            Item::Block(block) | Item::Spawner(block) => {
-                matches!(block.kind, BlockKind::ToolRun(_))
-            }
-            Item::Subagent(_) => true,
-        })
-        .map(|item| item.id().clone())
-        .collect()
-}
-
-/// The item the detail overlay shows after a step of `delta` from `current`:
-/// negative steps toward older ones. With nothing open it is the newest tool
-/// run or subagent; stepping past either end wraps.
-pub fn step_run(state: &AppState, current: Option<&BlockId>, delta: isize) -> Option<BlockId> {
-    let runs = expandable(state);
-    let newest = runs.len().checked_sub(1)?;
-    let Some(index) = current.and_then(|current| runs.iter().position(|id| id == current)) else {
-        return runs.get(newest).cloned();
-    };
-    let len = isize::try_from(runs.len()).ok()?;
-    let index = isize::try_from(index).ok()?;
-    let next = usize::try_from((index + delta).rem_euclid(len)).ok()?;
-    runs.get(next).cloned()
-}
-
-/// Which item the detail overlay shows, as `N of M`, oldest first.
-pub fn run_position(state: &AppState, id: &BlockId) -> Option<(usize, usize)> {
-    let runs = expandable(state);
-    let index = runs.iter().position(|run| run == id)?;
-    Some((index + 1, runs.len()))
-}
-
-/// The detail overlay, rendered from the source, not scrollback: every call
-/// of a tool run with its full diff and output, or a subagent's whole result.
-pub fn run_detail(
-    state: &AppState,
-    id: &BlockId,
-    width: u16,
-    theme: Theme,
-) -> Option<Vec<Line<'static>>> {
-    if let Some(block) = subagents(state).into_iter().find(|block| block.id == *id) {
-        return Some(subagent_detail(&block, width, theme));
-    }
-    let session_id = state.active_session()?;
-    let message = state.transcript.message(session_id, &id.message_id)?;
-    let MessageKind::Assistant(assistant) = &message.kind else {
-        return None;
-    };
-    let calls: Vec<&ToolPart> = assistant
-        .content
-        .iter()
-        .skip(id.part_index)
-        .map_while(|part| match part {
-            AssistantPart::Tool(tool) => Some(tool),
-            _ => None,
-        })
-        .collect();
-    if calls.is_empty() {
-        return None;
-    }
-    let mut lines = vec![Line::from(Span::styled(
-        format!("tool run {} {}", theme.separator(), call_count(calls.len())),
-        theme.style(TextRole::Dim),
-    ))];
-    for call in calls {
-        let glyph = match call.status {
-            ToolStatus::Error => theme.cross(),
-            ToolStatus::Completed => theme.check(),
-            ToolStatus::Running | ToolStatus::Streaming => theme.arrow(),
-        };
-        let tone = match call.status {
-            ToolStatus::Error => TextRole::Failed,
-            ToolStatus::Completed => TextRole::Done,
-            ToolStatus::Running | ToolStatus::Streaming => TextRole::Running,
-        };
-        let mut header = vec![
-            Span::styled(format!("{glyph} "), theme.style(tone)),
-            Span::styled(sanitise(&call.name), theme.style(TextRole::Primary)),
-        ];
-        if let Some(detail) = plasma_tui_core::transcript::tool_detail(call) {
-            header.push(Span::styled(
-                format!(" {}", first_line(&sanitise(&detail))),
-                theme.style(TextRole::Dim),
-            ));
-        }
-        if let (Some(started), Some(completed)) = (call.started, call.completed) {
-            header.push(Span::styled(
-                format!(" {} {}", theme.separator(), duration(completed - started)),
-                theme.style(TextRole::Faint),
-            ));
-        }
-        lines.push(clip_line(Line::from(header), width, theme));
-        if let Some(error) = &call.error {
-            lines.extend(wrap_text(
-                &format!("{} {}", theme.cross(), error.message),
-                width,
-                theme.style(TextRole::Failed),
-            ));
-        }
-        let files = plasma_tui_core::transcript::file_changes(call);
-        for file in &files {
-            lines.push(clip_line(
-                Line::from(vec![
-                    Span::styled(
-                        format!("  {}", one_line(&file.file)),
-                        theme.style(TextRole::Dim),
-                    ),
-                    Span::styled(
-                        format!(" +{}", file.additions),
-                        theme.style(TextRole::DiffAdded),
-                    ),
-                    Span::styled(
-                        format!(" {}{}", theme.minus(), file.deletions),
-                        theme.style(TextRole::DiffRemoved),
-                    ),
-                ]),
-                width,
-                theme,
-            ));
-            if let Some(patch) = &file.patch {
-                lines.extend(diff::render(patch, false, DETAIL_LINES, width, theme));
-            }
-        }
-        if files.is_empty() {
-            for content in &call.content {
-                match content {
-                    plasma_protocol::ToolContent::Text { text } => {
-                        let mut preview = preview_lines(
-                            text,
-                            DETAIL_LINES,
-                            width,
-                            theme.style(TextRole::Dim),
-                            theme,
-                        );
-                        lines.append(&mut preview);
-                    }
-                    plasma_protocol::ToolContent::File { uri, .. } => {
-                        lines.push(Line::from(Span::styled(
-                            sanitise(uri),
-                            theme.style(TextRole::Faint),
-                        )));
-                    }
-                }
-            }
-        }
-        if let ToolInput::Ready(input) = &call.input
-            && files.is_empty()
-            && lines.len() < 400
-        {
-            let rendered = serde_json::to_string(input).unwrap_or_default();
-            if rendered.len() > 2 {
-                lines.push(clip_line(
-                    Line::from(Span::styled(
-                        sanitise(&rendered),
-                        theme.style(TextRole::Faint),
-                    )),
-                    width,
-                    theme,
-                ));
-            }
-        }
-    }
-    Some(lines)
-}
-
-/// Rows the detail overlay shows of one output or diff.
-const DETAIL_LINES: usize = 200;
-
-fn subagent_detail(block: &SubagentBlock, width: u16, theme: Theme) -> Vec<Line<'static>> {
-    let (label, tone) = task_label(block.status);
-    let mut lines = vec![clip_line(
-        Line::from(vec![
-            Span::styled(
-                sanitise(block.agent.as_deref().unwrap_or("agent")),
-                theme.style(TextRole::Primary).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                format!(" {} ", theme.separator()),
-                theme.style(TextRole::Faint),
-            ),
-            Span::styled(one_line(&block.title), theme.style(TextRole::Dim)),
-            Span::styled(
-                format!(" {} ", theme.separator()),
-                theme.style(TextRole::Faint),
-            ),
-            Span::styled(label, theme.style(tone)),
-        ]),
-        width,
-        theme,
-    )];
-    match block
-        .result
-        .as_deref()
-        .filter(|result| !result.trim().is_empty())
-    {
-        Some(result) => lines.extend(wrap_text(result, width, theme.style(TextRole::Primary))),
-        None => lines.push(Line::from(Span::styled(
-            if block.complete {
-                "no result"
-            } else {
-                "still running"
-            },
-            theme.style(TextRole::Faint),
-        ))),
-    }
-    lines
 }
 
 /// The agents overlay: every child, newest first.
@@ -1518,10 +1488,6 @@ fn kinds_text(calls: &[ToolCall]) -> String {
         .join(", ")
 }
 
-fn call_count(count: usize) -> String {
-    format!("{count} call{}", if count == 1 { "" } else { "s" })
-}
-
 fn task_label(status: TaskStatus) -> (&'static str, TextRole) {
     match status {
         TaskStatus::Pending | TaskStatus::Blocked | TaskStatus::Ready => {
@@ -1537,30 +1503,6 @@ fn task_label(status: TaskStatus) -> (&'static str, TextRole) {
 
 fn first_line(text: &str) -> String {
     text.lines().next().unwrap_or_default().trim().to_string()
-}
-
-fn preview_lines(
-    text: &str,
-    limit: usize,
-    width: u16,
-    style: ratatui::style::Style,
-    theme: Theme,
-) -> Vec<Line<'static>> {
-    let text = sanitise(text);
-    let total = text.lines().count();
-    let mut lines = Vec::new();
-    for logical in text.lines().take(limit) {
-        lines.extend(wrap_text(logical, width, style));
-    }
-    if total > limit
-        && let Some(last) = lines.last_mut()
-    {
-        last.spans.push(Span::styled(
-            format!(" {} {} more lines", theme.separator(), total - limit),
-            style,
-        ));
-    }
-    lines
 }
 
 /// The explicit omission line a reader sees at the top of a re-emitted page.

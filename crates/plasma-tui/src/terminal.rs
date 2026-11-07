@@ -2,10 +2,12 @@
 //! bracketed paste, focus events, a keyboard-protocol probe and a restore that
 //! survives panics and signals.
 //!
-//! Fullscreen owns the alternate screen and reports the mouse wheel so the
-//! transcript can scroll. Inline mode never enables the mouse: committed
-//! history belongs in native scrollback, and the viewport is the live tail
-//! anchored to the bottom row.
+//! Fullscreen owns the alternate screen and reports the mouse so the
+//! transcript can scroll and a click can expand a tool call. Inline mode never
+//! enables the mouse: reporting covers the whole terminal, not only the
+//! viewport, so it would take the wheel and selection from native scrollback,
+//! where committed history belongs. The viewport is the live tail anchored to
+//! the bottom row.
 
 use crate::layout::inline_height;
 use crate::link;
@@ -57,8 +59,8 @@ pub const KEYBOARD_OFF: &str = "\x1b[<u";
 /// The alternate screen, entered only in fullscreen mode.
 pub const ALT_SCREEN_ON: &str = "\x1b[?1049h";
 pub const ALT_SCREEN_OFF: &str = "\x1b[?1049l";
-/// Button and drag reporting with SGR coordinates, for the wheel and mouse
-/// selection in fullscreen mode.
+/// Button and drag reporting with SGR coordinates, for the wheel, clicks and
+/// mouse selection in fullscreen mode.
 pub const MOUSE_ON: &str = "\x1b[?1000h\x1b[?1002h\x1b[?1006h";
 pub const MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1002l\x1b[?1000l";
 pub const CURSOR_ON: &str = "\x1b[?25h";

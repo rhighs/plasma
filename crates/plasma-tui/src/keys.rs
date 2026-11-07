@@ -57,7 +57,6 @@ pub struct KeyMap {
     pub reasoning: Chord,
     pub reemit: Chord,
     pub agents: Chord,
-    pub run_detail: Chord,
     pub interrupt: Chord,
     /// Move the running foreground tools of this session to the background.
     pub background: Chord,
@@ -91,7 +90,6 @@ impl Default for KeyMap {
             reasoning: Chord::Sequence(KeyCode::Char('x'), KeyCode::Char('t')),
             reemit: Chord::Ctrl(KeyCode::Char('l')),
             agents: Chord::Ctrl(KeyCode::Char('a')),
-            run_detail: Chord::Ctrl(KeyCode::Char('o')),
             interrupt: Chord::Ctrl(KeyCode::Char('c')),
             background: Chord::Ctrl(KeyCode::Char('b')),
             sessions: Chord::Ctrl(KeyCode::Char('s')),
@@ -278,7 +276,6 @@ pub enum Action {
     ToggleShell,
     OpenChild,
     OpenAgents,
-    OpenRunDetail,
     OpenSessions,
     OpenModels,
     OpenPalette,
@@ -692,9 +689,6 @@ fn control_key(key: KeyEvent, map: &KeyMap) -> Option<Action> {
     }
     if map.agents.completes(key) {
         return Some(Action::OpenAgents);
-    }
-    if map.run_detail.completes(key) {
-        return Some(Action::OpenRunDetail);
     }
     if map.sessions.completes(key) {
         return Some(Action::OpenSessions);

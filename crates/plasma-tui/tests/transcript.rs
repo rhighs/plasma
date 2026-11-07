@@ -9,7 +9,7 @@ use plasma_tui::layout::{measure, measured};
 use plasma_tui::overlays::request_zone;
 use plasma_tui::sanitise::sanitise;
 use plasma_tui::theme::{ColorTier, GlyphTier, Role, Theme};
-use plasma_tui::transcript::{self, Renderer};
+use plasma_tui::transcript::{self, Fold, Renderer};
 use plasma_tui_core::{BlockKind, Msg, SessionStatus, ToolStatus, update};
 use ratatui::style::Modifier;
 use serde_json::json;
@@ -136,7 +136,7 @@ fn a_pending_request_holds_every_commit() -> Test {
 }
 
 #[test]
-fn committed_rows_are_read_only_and_the_detail_reads_the_source() -> Test {
+fn committed_rows_are_read_only_and_an_expanded_call_reads_the_source() -> Test {
     let mut state = fixture::ready();
     fixture::load(
         &mut state,
@@ -184,11 +184,17 @@ fn committed_rows_are_read_only_and_the_detail_reads_the_source() -> Test {
         again.commit.iter().all(|block| block.id != run),
         "a committed row is never repainted"
     );
-    let detail = transcript::run_detail(&state, &run, 80, theme()).ok_or("detail from source")?;
-    let detail = all_text(&detail);
+    let blocks = state.blocks();
+    let block = blocks
+        .iter()
+        .find(|block| block.id == run)
+        .ok_or("the run is still a block")?;
+    let mut expanded = Renderer::new(theme());
+    expanded.toggle(Fold::Call("call_1".to_string()));
+    let detail = all_text(&expanded.render_item(transcript::Item::Block(block), 5_100.0, 80));
     assert!(
         detail.contains("edited output"),
-        "the overlay reads the source, not the committed row: {detail}"
+        "an expanded call reads the source, not the committed row: {detail}"
     );
     Ok(())
 }
@@ -243,8 +249,10 @@ fn untrusted_strings_never_reach_a_cell() -> Test {
         .into_iter()
         .find(|block| matches!(block.kind, BlockKind::ToolRun(_)))
         .ok_or("the fixture has a tool run")?;
-    let detail = transcript::run_detail(&state, &run.id, 80, theme()).ok_or("detail")?;
-    assert_no_controls(&detail);
+    let mut expanded = Renderer::new(theme());
+    expanded.toggle(Fold::Call("call_1".to_string()));
+    expanded.toggle(Fold::Call("call_2".to_string()));
+    assert_no_controls(&expanded.render_item(transcript::Item::Block(&run), 5_000.0, 80));
 
     let form = fixture::form("form_1", payload, payload);
     let mut requests = plasma_tui_core::Requests::default();
@@ -256,10 +264,21 @@ fn untrusted_strings_never_reach_a_cell() -> Test {
 }
 
 #[test]
-fn an_older_tool_run_opens_by_stepping_from_the_newest() -> Test {
+fn a_click_expands_one_call_in_place_and_a_second_click_collapses_it() -> Test {
     let mut state = fixture::ready();
-    let call = |id: &str, path: &str, at: f64| {
-        fixture::tool_completed(id, "read", json!({ "path": path }), "line", at, at + 10.0)
+    let output = (1..=8)
+        .map(|line| format!("line {line}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let call = |id: &str, command: &str, at: f64| {
+        fixture::tool_completed(
+            id,
+            "bash",
+            json!({ "command": command }),
+            &output,
+            at,
+            at + 10.0,
+        )
     };
     fixture::load(
         &mut state,
@@ -268,28 +287,103 @@ fn an_older_tool_run_opens_by_stepping_from_the_newest() -> Test {
             1_000.0,
             4_000.0,
             vec![
-                call("call_first", "src/first.rs", 1_000.0),
-                fixture::text("between"),
-                call("call_second", "src/second.rs", 2_000.0),
-                fixture::text("and"),
-                call("call_third", "src/third.rs", 3_000.0),
+                call("call_a", "make a", 1_000.0),
+                call("call_b", "make b", 2_000.0),
             ],
         )],
     );
-    let newest = transcript::step_run(&state, None, -1).ok_or("the newest run")?;
-    assert_eq!(transcript::run_position(&state, &newest), Some((3, 3)));
-    let older = transcript::step_run(&state, Some(&newest), -1).ok_or("an older run")?;
-    let oldest = transcript::step_run(&state, Some(&older), -1).ok_or("the oldest run")?;
-    assert_eq!(transcript::run_position(&state, &oldest), Some((1, 3)));
-    let detail = all_text(&transcript::run_detail(&state, &oldest, 80, theme()).ok_or("detail")?);
-    assert!(detail.contains("src/first.rs"), "{detail}");
-    assert!(!detail.contains("src/third.rs"), "{detail}");
+    let blocks = state.blocks();
+    let items = transcript::sequence(&blocks, &[]);
+    let mut renderer = Renderer::new(theme());
+    renderer.set_clickable(true);
+    let view = |renderer: &mut Renderer| {
+        let total = renderer.measure(&items, 5_000.0, 80);
+        let rows: Vec<String> = renderer
+            .rows(&items, 0..total)
+            .iter()
+            .map(line_text)
+            .collect();
+        (rows, renderer.targets(&items, 0..total))
+    };
+    let (collapsed, targets) = view(&mut renderer);
+    assert_eq!(collapsed.len(), targets.len());
     assert_eq!(
-        transcript::step_run(&state, Some(&oldest), -1),
-        Some(newest.clone()),
-        "stepping past the oldest wraps"
+        collapsed
+            .iter()
+            .filter(|row| row.ends_with("… 5 more lines · click to expand"))
+            .count(),
+        2,
+        "{collapsed:?}"
     );
-    assert_eq!(transcript::step_run(&state, Some(&oldest), 1), Some(older));
+    let row = collapsed
+        .iter()
+        .position(|row| row.contains("make b"))
+        .ok_or("the second call's row")?;
+    let fold = targets[row].clone().ok_or("a call row is clickable")?;
+    assert_eq!(fold, Fold::Call("call_b".to_string()));
+    assert_eq!(
+        targets[row + 4],
+        Some(fold.clone()),
+        "the call's preview and hint toggle it too"
+    );
+
+    renderer.toggle(fold.clone());
+    let (open, _) = view(&mut renderer);
+    assert_eq!(open[..row + 1], collapsed[..row + 1], "rows above stay put");
+    assert!(open.iter().any(|row| row.trim() == "line 8"), "{open:?}");
+    assert_eq!(
+        open.iter().filter(|row| row.contains("more lines")).count(),
+        1,
+        "the other call stays collapsed: {open:?}"
+    );
+
+    renderer.toggle(fold);
+    assert_eq!(
+        view(&mut renderer).0,
+        collapsed,
+        "a second click collapses it"
+    );
+    Ok(())
+}
+
+#[test]
+fn hints_offer_a_click_only_where_clicks_reach_the_transcript() -> Test {
+    let mut state = fixture::ready();
+    let output = (1..=6)
+        .map(|line| format!("line {line}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    fixture::load(
+        &mut state,
+        vec![fixture::assistant(
+            "msg_a",
+            1_000.0,
+            2_000.0,
+            vec![fixture::tool_completed(
+                "call_a",
+                "bash",
+                json!({ "command": "make" }),
+                &output,
+                1_000.0,
+                1_010.0,
+            )],
+        )],
+    );
+    let blocks = state.blocks();
+    let item = transcript::Item::Block(&blocks[0]);
+    let mut renderer = Renderer::new(theme());
+    let inline = all_text(&renderer.render_item(item, 5_000.0, 80));
+    assert!(inline.contains("… 3 more lines"), "{inline}");
+    assert!(
+        !inline.contains("click"),
+        "inline captures no clicks: {inline}"
+    );
+    renderer.set_clickable(true);
+    let fullscreen = all_text(&renderer.render_item(item, 5_000.0, 80));
+    assert!(
+        fullscreen.contains("… 3 more lines · click to expand"),
+        "{fullscreen}"
+    );
     Ok(())
 }
 
@@ -390,7 +484,7 @@ fn a_mixed_run_lists_five_calls_and_folds_the_rest() -> Test {
         lines[1..9].iter().step_by(2).all(String::is_empty),
         "{lines:?}"
     );
-    assert_eq!(lines[9], "   +1 more · 1 search · ctrl+o to expand");
+    assert_eq!(lines[9], "   +1 more · 1 search");
     Ok(())
 }
 
@@ -486,7 +580,7 @@ fn finished_subagents_render_inline_and_running_ones_stay_under_the_composer() -
             ],
         )],
     );
-    let blocks = transcript::subagents(&state);
+    let blocks = transcript::subagents(&state.workflow, state.active_session());
     assert_eq!(blocks.len(), 2);
     assert_eq!(transcript::newest_child(&state).as_deref(), Some("ses_b"));
 
@@ -558,7 +652,7 @@ fn a_running_subagent_is_one_header_row_whatever_its_child_streams() -> Test {
     );
     for visible in [true, false] {
         state.overlays.set_reasoning_visible("ses_1", visible);
-        let blocks = transcript::subagents(&state);
+        let blocks = transcript::subagents(&state.workflow, state.active_session());
         let mut renderer = Renderer::new(theme());
         let lines = renderer.render_item(transcript::Item::Subagent(&blocks[0]), 5_000.0, 100);
         let text: Vec<String> = lines.iter().map(line_text).collect();
@@ -608,7 +702,7 @@ fn a_finished_subagent_shows_its_answer_once_as_a_bounded_preview() -> Test {
             ],
         )],
     );
-    let blocks = transcript::subagents(&state);
+    let blocks = transcript::subagents(&state.workflow, state.active_session());
     let mut renderer = Renderer::new(theme());
     let lines = renderer.render_item(transcript::Item::Subagent(&blocks[0]), 5_000.0, 100);
     let text: Vec<String> = lines.iter().map(line_text).collect();
@@ -624,7 +718,7 @@ fn a_finished_subagent_shows_its_answer_once_as_a_bounded_preview() -> Test {
     );
     assert_eq!(text[1], "   ⎿ The date is 2026-10-25.");
     assert_eq!(text[2], "     Source one.");
-    assert_eq!(text[4], "   … 3 more lines · ctrl+o to expand");
+    assert_eq!(text[4], "   … 3 more lines");
     assert!(text[0].starts_with(" ✓ web-researcher"), "{}", text[0]);
     assert!(text[0].ends_with("web research · 1.0s"), "{}", text[0]);
     assert!(
@@ -633,15 +727,22 @@ fn a_finished_subagent_shows_its_answer_once_as_a_bounded_preview() -> Test {
         text[0]
     );
 
-    let detail = transcript::run_detail(&state, &blocks[0].id, 100, theme()).ok_or("detail")?;
-    let detail = all_text(&detail);
+    let fold = Fold::Item(blocks[0].id.clone());
+    renderer.set_clickable(true);
+    let item = transcript::Item::Subagent(&blocks[0]);
+    let total = renderer.measure(&[item], 5_000.0, 100);
+    assert!(
+        renderer
+            .targets(&[item], 0..total)
+            .iter()
+            .all(|target| target.as_ref() == Some(&fold)),
+        "every row of a finished subagent toggles it"
+    );
+    renderer.toggle(fold);
+    let detail = all_text(&renderer.render_item(item, 5_000.0, 100));
     assert!(
         detail.contains("Source four."),
-        "the detail expands the result: {detail}"
-    );
-    assert_eq!(
-        transcript::step_run(&state, None, 0),
-        Some(blocks[0].id.clone())
+        "a click expands the result: {detail}"
     );
     Ok(())
 }
@@ -681,7 +782,7 @@ fn a_finished_subagent_and_its_completion_notice_show_the_answer_once() -> Test 
         vec![fixture::user("msg_u", "look it up", 900.0), notice],
     );
     let blocks = state.blocks();
-    let subagents = transcript::subagents(&state);
+    let subagents = transcript::subagents(&state.workflow, state.active_session());
     let mut renderer = Renderer::new(theme());
     let plan = renderer.plan(&blocks, &subagents, false, 5_000.0, 100);
     let mut lines = transcript::commit_lines(&plan);
@@ -1054,7 +1155,7 @@ fn a_subagent_sits_after_the_tool_run_that_spawned_it() -> Test {
         },
     );
     let blocks = state.blocks();
-    let subagents = transcript::subagents(&state);
+    let subagents = transcript::subagents(&state.workflow, state.active_session());
     let order: Vec<String> = transcript::sequence(&blocks, &subagents)
         .iter()
         .map(|item| item.id().to_string())
@@ -1132,7 +1233,7 @@ fn a_subagent_shows_once_and_its_runs_other_calls_keep_their_rows() -> Test {
         },
     );
     let blocks = state.blocks();
-    let subagents = transcript::subagents(&state);
+    let subagents = transcript::subagents(&state.workflow, state.active_session());
     let mut renderer = Renderer::new(theme());
     let plan = renderer.plan(&blocks, &subagents, false, 5_000.0, 100);
     let mut lines = transcript::commit_lines(&plan);
@@ -1387,7 +1488,7 @@ fn command_output_collapses_to_its_first_lines_with_an_expand_hint() -> Test {
             "   line 1".to_string(),
             "   line 2".to_string(),
             "   line 3".to_string(),
-            "   … 7 more lines · ctrl+o to expand".to_string()
+            "   … 7 more lines".to_string()
         ]
     );
     Ok(())

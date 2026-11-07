@@ -264,6 +264,16 @@ fn the_help_key_rows_follow_rebinding_and_name_every_fixed_key() {
         "the default interrupt chord is listed once"
     );
     assert!(row("key:enter").1.contains("empty draft"));
+    assert!(
+        row("key:click")
+            .1
+            .contains("expand or collapse a tool call"),
+        "a click expands one item in place"
+    );
+    assert!(
+        !defaults.iter().any(|row| row.title == "ctrl+o"),
+        "ctrl+o no longer opens a run detail"
+    );
 }
 
 #[test]
