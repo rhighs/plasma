@@ -348,6 +348,7 @@ fn request() -> ModelRequest {
         tools: Vec::new(),
         max_tokens: Some(1000),
         effort: None,
+        budget: None,
     }
 }
 

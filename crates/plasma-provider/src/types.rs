@@ -1,3 +1,4 @@
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::cell::Price;
@@ -10,6 +11,9 @@ pub struct ModelRequest {
     pub tools: Vec<Tool>,
     pub max_tokens: Option<u32>,
     pub effort: Option<Effort>,
+    /// A thinking token budget, for Anthropic models without adaptive
+    /// thinking.
+    pub budget: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,19 +56,38 @@ pub struct Tool {
     pub schema: Value,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Effort {
     Low,
     Medium,
     High,
+    Max,
 }
 
 impl Effort {
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Low => "low",
             Self::Medium => "medium",
             Self::High => "high",
+            Self::Max => "max",
+        }
+    }
+}
+
+impl std::str::FromStr for Effort {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s {
+            "low" => Ok(Self::Low),
+            "medium" => Ok(Self::Medium),
+            "high" => Ok(Self::High),
+            "max" => Ok(Self::Max),
+            _ => Err(format!(
+                "unknown effort `{s}`: use low, medium, high or max"
+            )),
         }
     }
 }

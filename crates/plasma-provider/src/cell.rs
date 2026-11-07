@@ -5,6 +5,11 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 use crate::error::Error;
+use crate::types::{Effort, ModelRequest};
+
+/// The output cap sent to an Anthropic model plasma has no limits for; the
+/// wire requires one.
+pub(crate) const DEFAULT_OUTPUT: u32 = 32_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -39,12 +44,47 @@ pub struct Price {
     pub cache_write: f64,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Model {
     pub id: String,
     pub price: Option<Price>,
+    /// Output token cap; sent as the request's `max_tokens`.
+    pub max_output: Option<u32>,
+    /// Context window in tokens.
+    pub context: Option<u32>,
+    /// The highest reasoning effort the model takes. Set, it opts the model
+    /// into sending effort; without it plasma sends none for unknown models.
+    pub effort: Option<Effort>,
 }
+
+/// What plasma knows about one model: a cell's `[[models]]` entry, else the
+/// built-in table for the cell's wire.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Spec {
+    pub output: Option<u32>,
+    pub context: Option<u32>,
+    pub effort: Option<Effort>,
+    /// Takes `thinking.budget_tokens` instead of adaptive thinking.
+    pub budget: bool,
+}
+
+struct Known(&'static str, u32, u32, Option<Effort>, bool);
+
+/// Prefix-matched, most specific first. Anthropic: platform.claude.com
+/// models overview, effort and thinking pages; OpenAI: the models and
+/// reasoning guides.
+const ANTHROPIC: &[Known] = &[
+    Known("claude-opus-4-5", 64_000, 200_000, Some(Effort::High), true),
+    Known("claude-sonnet-4-5", 64_000, 200_000, None, true),
+    Known("claude-haiku-4-5", 64_000, 200_000, None, true),
+    Known("claude-", 128_000, 1_000_000, Some(Effort::Max), false),
+];
+
+const OPENAI: &[Known] = &[
+    Known("gpt-6", 128_000, 1_050_000, Some(Effort::Max), false),
+    Known("gpt-5", 128_000, 400_000, Some(Effort::High), false),
+];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cell {
@@ -95,6 +135,49 @@ impl Cell {
                     env: env.clone(),
                 }),
         }
+    }
+
+    pub fn spec(&self, model: &str) -> Spec {
+        let table = match self.wire {
+            Wire::Anthropic => ANTHROPIC,
+            Wire::OpenaiResponses => OPENAI,
+            Wire::OpenaiChat => &[],
+        };
+        let known = table
+            .iter()
+            .find(|k| model.starts_with(k.0))
+            .map(|k| Spec {
+                output: Some(k.1),
+                context: Some(k.2),
+                effort: k.3,
+                budget: k.4,
+            })
+            .unwrap_or_default();
+        let Some(m) = self.models.iter().find(|m| m.id == model) else {
+            return known;
+        };
+        Spec {
+            output: m.max_output.or(known.output),
+            context: m.context.or(known.context),
+            effort: m.effort.or(known.effort),
+            budget: known.budget,
+        }
+    }
+
+    /// Sets the output cap and reasoning for `req.model` at `want`, clamped
+    /// to what the model takes.
+    pub fn tune(&self, req: &mut ModelRequest, want: Effort) {
+        let s = self.spec(&req.model);
+        req.max_tokens = s
+            .output
+            .or((self.wire == Wire::Anthropic).then_some(DEFAULT_OUTPUT));
+        req.effort = s.effort.map(|top| want.min(top));
+        req.budget = s.budget.then_some(match want {
+            Effort::Low => 1024,
+            Effort::Medium => 4096,
+            Effort::High => 16_384,
+            Effort::Max => 32_000,
+        });
     }
 
     pub fn price(&self, model: &str) -> Option<Price> {

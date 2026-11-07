@@ -2,10 +2,10 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use plasma_provider::{
-    Auth, Cell, Delta, Error, Finish, Key, Message, ModelRequest, Part, Role, Tool, Usage, Wire,
-    http_client, stream,
+    Auth, Cell, Delta, Effort, Error, Finish, Key, Message, Model, ModelRequest, Part, Role, Tool,
+    Usage, Wire, http_client, stream,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
@@ -126,6 +126,7 @@ fn request() -> ModelRequest {
         }],
         max_tokens: Some(1000),
         effort: None,
+        budget: None,
     }
 }
 
@@ -253,6 +254,89 @@ async fn responses_request_shape() -> Test {
     assert!(req.contains("\"type\":\"function_call_output\""));
     assert!(req.contains("\"instructions\":\"be brief\""));
     assert!(req.contains("\"store\":false"));
+    Ok(())
+}
+
+/// The body `cell` sends for `model` after `tune` at `effort`.
+async fn tuned(c: &Cell, model: &str, effort: Effort) -> Result<Value, Box<dyn std::error::Error>> {
+    let fx = match c.wire {
+        Wire::Anthropic => "anthropic.sse",
+        Wire::OpenaiChat => "openai_chat.sse",
+        Wire::OpenaiResponses => "openai_responses.sse",
+    };
+    let (url, server) = serve(SSE_HEAD, fixture(fx)?, Duration::ZERO).await?;
+    let mut c = c.clone();
+    c.base_url = url;
+    let mut req = request();
+    req.model = model.into();
+    c.tune(&mut req, effort);
+    let s = stream(&http_client()?, &c, Some(&Key::new("k")), &req, IDLE).await?;
+    let _: Vec<_> = s.collect().await;
+    let raw = server.await??;
+    Ok(serde_json::from_str(
+        raw.split("\r\n\r\n").nth(1).ok_or("no body")?,
+    )?)
+}
+
+#[tokio::test]
+async fn tune_sends_each_models_output_cap_and_reasoning() -> Test {
+    let a = cell(Wire::Anthropic, "");
+    let b = tuned(&a, "claude-opus-5-5", Effort::High).await?;
+    assert_eq!(b["max_tokens"], 128_000);
+    assert_eq!(
+        b["thinking"],
+        json!({ "type": "adaptive", "display": "summarized" })
+    );
+    assert_eq!(b["output_config"], json!({ "effort": "high" }));
+    let b = tuned(&a, "claude-sonnet-4-6", Effort::Max).await?;
+    assert_eq!(b["output_config"], json!({ "effort": "max" }));
+    let b = tuned(&a, "claude-opus-4-5-20251101", Effort::Max).await?;
+    assert_eq!(b["max_tokens"], 64_000);
+    assert_eq!(
+        b["thinking"],
+        json!({ "type": "enabled", "budget_tokens": 32_000 })
+    );
+    assert_eq!(b["output_config"], json!({ "effort": "high" }));
+    let b = tuned(&a, "claude-haiku-4-5", Effort::Medium).await?;
+    assert_eq!(
+        b["thinking"],
+        json!({ "type": "enabled", "budget_tokens": 4096 })
+    );
+    assert!(b.get("output_config").is_none(), "{b}");
+    let b = tuned(&a, "some-proxy-model", Effort::High).await?;
+    assert_eq!(b["max_tokens"], 32_000);
+    assert!(b.get("thinking").is_none() && b.get("output_config").is_none());
+
+    let r = cell(Wire::OpenaiResponses, "");
+    let b = tuned(&r, "gpt-5.2", Effort::Max).await?;
+    assert_eq!(b["max_output_tokens"], 128_000);
+    assert_eq!(
+        b["reasoning"],
+        json!({ "effort": "high", "summary": "auto" })
+    );
+    let b = tuned(&r, "gpt-6.1-sol", Effort::Max).await?;
+    assert_eq!(b["reasoning"]["effort"], "max");
+    let b = tuned(&r, "gpt-4.1", Effort::High).await?;
+    assert!(b.get("reasoning").is_none() && b.get("max_output_tokens").is_none());
+
+    let mut c = cell(Wire::OpenaiChat, "");
+    let b = tuned(&c, "llama", Effort::High).await?;
+    assert!(
+        b.get("max_tokens").is_none() && b.get("reasoning_effort").is_none(),
+        "{b}"
+    );
+    c.models.push(Model {
+        id: "qwq".into(),
+        price: None,
+        max_output: Some(16_384),
+        context: Some(131_072),
+        effort: Some(Effort::Medium),
+    });
+    let b = tuned(&c, "qwq", Effort::High).await?;
+    assert_eq!(b["max_tokens"], 16_384);
+    assert_eq!(b["reasoning_effort"], "medium");
+    assert_eq!(c.spec("qwq").context, Some(131_072));
+    assert_eq!(a.spec("claude-opus-5-5").context, Some(1_000_000));
     Ok(())
 }
 

@@ -3,20 +3,16 @@ use std::collections::{HashMap, VecDeque};
 use serde_json::{Value, json};
 
 use super::{emit, json, num, obj, text};
+use crate::cell::DEFAULT_OUTPUT;
 use crate::error::Error;
 use crate::sse::Frame;
-use crate::types::{Delta, Effort, Finish, Message, ModelRequest, Part, Role, Usage};
+use crate::types::{Delta, Finish, Message, ModelRequest, Part, Role, Usage};
 
 pub(super) fn body(req: &ModelRequest) -> Value {
-    let budget = req.effort.map(|e| match e {
-        Effort::Low => 1024,
-        Effort::Medium => 4096,
-        Effort::High => 16384,
-    });
     let max = req
         .max_tokens
-        .unwrap_or(8192)
-        .max(budget.map_or(0, |b| b + 1024));
+        .unwrap_or(DEFAULT_OUTPUT)
+        .max(req.budget.map_or(0, |b| b + 1024));
     let mut messages: Vec<Value> = req.messages.iter().map(message).collect();
     // Cache breakpoints: the system prompt (with the tools before it), the
     // last message, and the user message before it, which is where the
@@ -52,11 +48,23 @@ pub(super) fn body(req: &ModelRequest) -> Value {
             .collect();
         b.insert("tools".into(), tools);
     }
-    if let Some(budget) = budget {
-        b.insert(
-            "thinking".into(),
-            json!({ "type": "enabled", "budget_tokens": budget }),
-        );
+    match (req.budget, req.effort) {
+        (Some(n), _) => {
+            b.insert(
+                "thinking".into(),
+                json!({ "type": "enabled", "budget_tokens": n }),
+            );
+        }
+        (None, Some(_)) => {
+            b.insert(
+                "thinking".into(),
+                json!({ "type": "adaptive", "display": "summarized" }),
+            );
+        }
+        (None, None) => {}
+    }
+    if let Some(e) = req.effort {
+        b.insert("output_config".into(), json!({ "effort": e.as_str() }));
     }
     Value::Object(b)
 }
