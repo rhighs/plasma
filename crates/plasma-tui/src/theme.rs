@@ -1,9 +1,10 @@
 //! The Console palette, colour tiers, glyph tiers and the fixed mark set.
 //!
-//! Colour carries state only: running, waiting, done, failed, queued. Role
-//! identity is an emoji from a fixed inventory, always reserved two cells, with
-//! an ASCII fallback. A tier never changes layout: it only changes how the same
-//! semantic role is painted.
+//! Colour carries state only: running, waiting, done, failed, queued. The one
+//! identity hue is the user's own prompt, painted warm so it is findable when
+//! scrolling back. Role identity is otherwise an emoji from a fixed inventory,
+//! always reserved two cells, with an ASCII fallback. A tier never changes
+//! layout: it only changes how the same semantic role is painted.
 
 use ratatui::style::{Color, Modifier, Style};
 use unicode_width::UnicodeWidthStr;
@@ -119,6 +120,9 @@ pub enum TextRole {
     Dim,
     Faint,
     User,
+    /// The user's own prompt in the transcript. Warmer than body text so it is
+    /// findable when scrolling back through a long session.
+    Prompt,
     Running,
     Waiting,
     Done,
@@ -206,6 +210,7 @@ impl TextRole {
     pub fn rgb(self) -> (u8, u8, u8) {
         match self {
             Self::Primary | Self::User => (0xe6, 0xe7, 0xea),
+            Self::Prompt => (0xff, 0x8f, 0x2e),
             Self::Dim => (0x8b, 0x90, 0x9c),
             // At least 3:1 on common dark backgrounds and on white.
             Self::Faint => (0x6b, 0x72, 0x80),
@@ -262,6 +267,7 @@ impl TextRole {
                 (0xc0, 0x36, 0x2f)
             }
             Self::Warning | Self::FeedbackWarning => (0x8a, 0x61, 0x00),
+            Self::Prompt => (0xa6, 0x44, 0x00),
             Self::Blocked => (0x9a, 0x4a, 0x1f),
             Self::Attention => (0x00, 0x78, 0x8a),
             Self::Info => (0x5b, 0x62, 0x70),
@@ -289,6 +295,7 @@ impl TextRole {
             | Self::OverlayBorder
             | Self::Info => Color::Gray,
             Self::Attention => Color::LightCyan,
+            Self::Prompt => Color::LightRed,
             Self::Warning => Color::LightYellow,
             Self::Error | Self::FeedbackError => Color::LightRed,
             Self::FeedbackWarning => Color::LightYellow,
@@ -611,7 +618,7 @@ impl Theme {
     }
 
     pub fn user_style(self) -> Style {
-        self.style(TextRole::User).add_modifier(Modifier::BOLD)
+        self.style(TextRole::Prompt).add_modifier(Modifier::BOLD)
     }
 
     /// A phase's structural colour. Never used for a state.

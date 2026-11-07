@@ -6,11 +6,12 @@ Two independent tiers adapt Console to the terminal: a **colour tier** and a **g
 
 ## Semantic roles
 
-Colour carries state only. Role identity, for example planner or reviewer, is an emoji from a fixed set, never a colour.
+Colour carries state only. Role identity, for example planner or reviewer, is an emoji from a fixed set, never a colour. The one identity hue is the user's own prompt, so it stays findable when scrolling back.
 
 | Role (`TextRole`) | Truecolor | 16-colour | Used for |
 |---|---|---|---|
-| `Primary`, `User` | terminal foreground | terminal foreground | Body text; the user prompt (bold). Drawn in the terminal's own foreground in every tier, so it reads on a light or a dark background |
+| `Primary`, `User` | terminal foreground | terminal foreground | Body text. Drawn in the terminal's own foreground in every tier, so it reads on a light or a dark background |
+| `Prompt` | `#ff8f2e` | light red | The user's own prompt in the transcript, bold. `#a64400` on a light background |
 | `Code` | terminal foreground | terminal foreground | Code outside a highlighted fence. Inside a fence the highlighter's plain text also uses the terminal foreground; only keywords, strings and other accent scopes keep a colour |
 | `Dim` | `#8b909c` | gray | Secondary text; reasoning (dim italic) |
 | `Faint` | `#6b7280` | gray | Separators, key hints, help descriptions, paths. At least 3:1 on `#1e1e1e`, black and white |
@@ -78,7 +79,7 @@ Role emoji are on only in the `blocks` tier. `terminal.emoji: false` in `cli.jso
 
 `light_background` decides once at startup. `PLASMA_BACKGROUND=light` or `dark` wins; otherwise the background index of `COLORFGBG` (`fg;bg`, set by rxvt, Konsole and some iTerm2 profiles) is light when it is `7` or `15`. Without either the background counts as dark: the client does not query the terminal for its colour.
 
-On a light background every state and feedback role (`Running`, `Waiting`, `Done`, `Failed`, `Warning`, `FeedbackWarning`, `FeedbackError`, `Blocked`, `Attention`, `Info`, `Thinking`, `Dim`, the diff roles) takes a darker value with at least 4.5:1 on white (`TextRole::light_rgb`), and the empty bar track a light grey. The 16-colour tier swaps each bright colour for its normal one and gray for dark gray. Code fences use the `InspiredGitHub` palette instead of `base16-ocean.dark`.
+On a light background every state and feedback role (`Running`, `Waiting`, `Done`, `Failed`, `Warning`, `FeedbackWarning`, `FeedbackError`, `Blocked`, `Attention`, `Info`, `Thinking`, `Prompt`, `Dim`, the diff roles) takes a darker value with at least 4.5:1 on white (`TextRole::light_rgb`), and the empty bar track a light grey. The 16-colour tier swaps each bright colour for its normal one and gray for dark gray. Code fences use the `InspiredGitHub` palette instead of `base16-ocean.dark`.
 
 ## Deferred
 

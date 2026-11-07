@@ -78,6 +78,32 @@ fn ansi256_and_ansi16_resolve_the_same_roles() {
 }
 
 #[test]
+fn the_user_prompt_is_warm_in_every_colour_tier() {
+    let truecolor = detect(&[("COLORTERM", "truecolor")]);
+    assert_eq!(
+        truecolor.fg(TextRole::Prompt),
+        Some(Color::Rgb(0xff, 0x8f, 0x2e))
+    );
+    let light = truecolor.with_light_background(true);
+    assert_eq!(
+        light.fg(TextRole::Prompt),
+        Some(Color::Rgb(0xa6, 0x44, 0x00))
+    );
+    assert!(matches!(
+        detect(&[("TERM", "xterm-256color")]).fg(TextRole::Prompt),
+        Some(Color::Indexed(_))
+    ));
+    assert_eq!(
+        detect(&[("PLASMA_COLOR", "16")]).fg(TextRole::Prompt),
+        Some(Color::LightRed)
+    );
+    let mono = detect(&[("PLASMA_COLOR", "mono")]);
+    assert_eq!(mono.fg(TextRole::Prompt), None);
+    assert!(mono.user_style().add_modifier.contains(Modifier::BOLD));
+    assert!(truecolor.user_style().add_modifier.contains(Modifier::BOLD));
+}
+
+#[test]
 fn mono_emits_no_foreground_and_keeps_emphasis() {
     let mono = detect(&[("PLASMA_COLOR", "mono")]);
     assert_eq!(mono.color_tier(), ColorTier::Mono);
