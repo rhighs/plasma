@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -13,8 +14,7 @@ use aclp::events::{
     RunFinishedParams, RunStartedParams, ToolCompletion, ToolFinishedParams, ToolRequestedParams,
     ToolStartedParams,
 };
-use futures_util::StreamExt;
-use futures_util::future::join_all;
+use futures_util::{StreamExt, stream};
 use plasma_provider::{Delta, Finish, ModelRequest, Tool, Usage};
 use plasma_store::NewEvent;
 use plasma_tools::{Action, Change, Chunk, Ctx, Output, Reply, Request, Rule, Rules, Stream};
@@ -34,6 +34,15 @@ const BACKOFF: [Duration; 3] = [
     Duration::from_secs(4),
     Duration::from_secs(10),
 ];
+
+/// Read-only calls and foreground agents running at once within one step.
+const PARALLEL: usize = 10;
+
+/// Model calls that may continue a response cut off by the output limit.
+const CONTINUATIONS: u32 = 3;
+
+const CONTINUE: &str =
+    "Output limit reached. Continue exactly where you stopped; do not repeat or recap.";
 
 /// One task per busy session: runs queued jobs in order and exits when the
 /// queue is empty or the session is deleted.
@@ -100,52 +109,7 @@ impl Kernel {
             return self.run_shell(sid, cmd, cancel).await;
         }
         let turn_id = id("turn");
-        let mut evs = Vec::new();
-        let mut denied = None;
-        if let Some(text) = &job.text {
-            let d = self
-                .guard(
-                    sid,
-                    Some(&turn_id),
-                    Lifecycle::InputSubmitted(InputSubmittedParams {
-                        session_id: sid.to_owned(),
-                        run_id: Some(turn_id.clone()),
-                        agent_id: None,
-                        content: vec![ContentBlock::Text { text: text.clone() }],
-                        structured_content: None,
-                    }),
-                )
-                .await?;
-            let mid = id("msg");
-            evs.push(ev(
-                sid,
-                kind::MESSAGE_CREATED,
-                json!({ "id": mid, "role": "user", "request_id": job.request_id }),
-            ));
-            evs.push(part(sid, &mid, "text", "text", json!({ "text": text })));
-            evs.extend(job.files.iter().enumerate().map(|(i, f)| {
-                part(
-                    sid,
-                    &mid,
-                    &format!("file:{i}"),
-                    "file",
-                    json!({ "path": f.path, "text": f.text }),
-                )
-            }));
-            evs.extend(d.context.iter().enumerate().map(|(i, c)| {
-                part(
-                    sid,
-                    &mid,
-                    &format!("context:{i}"),
-                    "text",
-                    json!({ "text": c, "synthetic": true }),
-                )
-            }));
-            if let Some(t) = d.title {
-                evs.push(ev(sid, kind::SESSION_UPDATED, json!({ "title": t })));
-            }
-            denied = d.deny;
-        }
+        let (mut evs, denied) = self.user_message(sid, &turn_id, &job).await?;
         evs.push(ev(
             sid,
             kind::TURN_STARTED,
@@ -194,6 +158,11 @@ impl Kernel {
         if let Some(e) = &err {
             done["error"] = json!(e.to_string());
         }
+        if reason == "length" {
+            done["message"] = json!(format!(
+                "Stopped at the output limit after {CONTINUATIONS} continuations."
+            ));
+        }
         self.append(vec![
             ev(sid, kind::TURN_FINISHED, done),
             ev(sid, kind::SESSION_UPDATED, json!({ "status": "idle" })),
@@ -223,6 +192,85 @@ impl Kernel {
             }),
         );
         err.map_or(Ok(()), Err)
+    }
+
+    /// The events of the user message a prompt becomes, and the reason a
+    /// hook denied it.
+    async fn user_message(
+        &self,
+        sid: &str,
+        turn_id: &str,
+        job: &Job,
+    ) -> Result<(Vec<NewEvent>, Option<String>)> {
+        let mut evs = Vec::new();
+        let Some(text) = &job.text else {
+            return Ok((evs, None));
+        };
+        let d = self
+            .guard(
+                sid,
+                Some(turn_id),
+                Lifecycle::InputSubmitted(InputSubmittedParams {
+                    session_id: sid.to_owned(),
+                    run_id: Some(turn_id.to_owned()),
+                    agent_id: None,
+                    content: vec![ContentBlock::Text { text: text.clone() }],
+                    structured_content: None,
+                }),
+            )
+            .await?;
+        let mid = id("msg");
+        evs.push(ev(
+            sid,
+            kind::MESSAGE_CREATED,
+            json!({ "id": mid, "role": "user", "request_id": job.request_id }),
+        ));
+        evs.push(part(sid, &mid, "text", "text", json!({ "text": text })));
+        evs.extend(job.files.iter().enumerate().map(|(i, f)| {
+            part(
+                sid,
+                &mid,
+                &format!("file:{i}"),
+                "file",
+                json!({ "path": f.path, "text": f.text }),
+            )
+        }));
+        evs.extend(d.context.iter().enumerate().map(|(i, c)| {
+            part(
+                sid,
+                &mid,
+                &format!("context:{i}"),
+                "text",
+                json!({ "text": c, "synthetic": true }),
+            )
+        }));
+        if let Some(t) = d.title {
+            evs.push(ev(sid, kind::SESSION_UPDATED, json!({ "title": t })));
+        }
+        Ok((evs, d.deny))
+    }
+
+    /// Steering prompts queued while the turn ran join it as user messages.
+    /// Returns whether any did and whether a hook denied one.
+    async fn steer(&self, sid: &str, turn_id: &str) -> Result<(bool, bool)> {
+        let jobs: VecDeque<Job> = {
+            let mut runs = self.runs();
+            let Some(run) = runs.get_mut(sid) else {
+                return Ok((false, false));
+            };
+            let (steer, keep) = std::mem::take(&mut run.queue)
+                .into_iter()
+                .partition(|j| j.steer);
+            run.queue = keep;
+            steer
+        };
+        let mut denied = false;
+        for j in &jobs {
+            let (evs, deny) = self.user_message(sid, turn_id, j).await?;
+            self.append(evs).await?;
+            denied |= deny.is_some();
+        }
+        Ok((!jobs.is_empty(), denied))
     }
 
     async fn steps(
@@ -267,6 +315,7 @@ impl Kernel {
                 p
             }
         };
+        let mut continued = 0;
         for step in 1..=self.inner.cfg.max_steps {
             let s = self.session(sid)?;
             let m = match self.model_for(&s).await {
@@ -287,7 +336,9 @@ impl Kernel {
                 tools: tools.clone(),
                 max_tokens: None,
                 effort: None,
+                budget: None,
             };
+            m.cell.tune(&mut req, m.effort);
             let mid = id("msg");
             self.append(vec![
                 ev(
@@ -367,7 +418,7 @@ impl Kernel {
             let calls: Vec<(&Call, Value)> =
                 acc.calls.iter().map(|c| (c, input(&c.args))).collect();
             let mut parts = Vec::new();
-            if !acc.reasoning.is_empty() {
+            if !acc.reasoning.is_empty() || !acc.signature.is_empty() {
                 parts.push(part(
                     sid,
                     &mid,
@@ -461,6 +512,10 @@ impl Kernel {
                             }
                         }
                     }
+                } else if finish == Finish::Length {
+                    Err(plasma_tools::Error::Failed(
+                        "not run: the output limit cut off its arguments".into(),
+                    ))
                 } else {
                     Err(plasma_tools::Error::Args(format!(
                         "expected a JSON object, got {input}"
@@ -468,11 +523,16 @@ impl Kernel {
                 };
                 Ok((input, res))
             };
-            // Consecutive foreground agents run together; every other call
-            // runs alone, in order.
-            for batch in calls.chunk_by(|a, b| a.0.name == agent::NAME && b.0.name == agent::NAME) {
-                let outs = join_all(batch.iter().map(|(c, input)| exec(c, input))).await;
-                for ((c, _), out) in batch.iter().zip(outs) {
+            // Consecutive read-only calls and foreground agents run together,
+            // recorded in call order; every other call runs alone, in order.
+            let together = |n: &str| matches!(n, "read" | "glob" | "grep") || n == agent::NAME;
+            for batch in calls.chunk_by(|a, b| together(&a.0.name) && together(&b.0.name)) {
+                let futs: Vec<_> = batch.iter().map(|(c, input)| exec(c, input)).collect();
+                let mut outs = stream::iter(futs).buffered(PARALLEL);
+                for (c, _) in batch {
+                    let Some(out) = outs.next().await else {
+                        break;
+                    };
                     let (input, res) = out?;
                     self.close_asks(sid, &c.id).await?;
                     if cancel.is_cancelled() {
@@ -495,8 +555,7 @@ impl Kernel {
                                 &Err(plasma_tools::Error::Cancelled),
                             ),
                         );
-                        self.aborted(sid, turn_id, step, &mid, &acc.usage).await?;
-                        return Ok("interrupted");
+                        continue;
                     }
                     let mut done = match &res {
                         Ok(o) => tool_part(sid, &mid, c, &input, "completed", Some(&o.text)),
@@ -508,6 +567,10 @@ impl Kernel {
                     }
                     self.append(vec![done]).await?;
                     self.emit(sid, tool_finished(sid, turn_id, c, &input, &res));
+                }
+                if cancel.is_cancelled() {
+                    self.aborted(sid, turn_id, step, &mid, &acc.usage).await?;
+                    return Ok("interrupted");
                 }
             }
             let u = acc.usage;
@@ -526,13 +589,36 @@ impl Kernel {
                 }),
             )])
             .await?;
-            if calls.is_empty() {
-                return Ok(if finish == Finish::Length {
-                    "length"
-                } else {
-                    "stop"
-                });
+            let (steered, denied) = self.steer(sid, turn_id).await?;
+            if denied {
+                return Ok("denied");
             }
+            if !calls.is_empty() || steered {
+                continue;
+            }
+            if finish != Finish::Length {
+                return Ok("stop");
+            }
+            if continued == CONTINUATIONS {
+                return Ok("length");
+            }
+            continued += 1;
+            let cid = id("msg");
+            self.append(vec![
+                ev(
+                    sid,
+                    kind::MESSAGE_CREATED,
+                    json!({ "id": cid, "role": "user", "turn_id": turn_id }),
+                ),
+                part(
+                    sid,
+                    &cid,
+                    "text",
+                    "text",
+                    json!({ "text": CONTINUE, "synthetic": true }),
+                ),
+            ])
+            .await?;
         }
         Ok("max_steps")
     }

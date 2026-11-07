@@ -417,7 +417,7 @@ impl Kernel {
             );
             let rid = format!("notify:{}:{}", t.id, t.attempt);
             if let Err(e) = k
-                .enqueue(&t.parent_id, &rid, &text, Vec::new(), false)
+                .enqueue(&t.parent_id, &rid, &text, Vec::new(), false, false)
                 .await
             {
                 k.error(&t.parent_id, &e.to_string());

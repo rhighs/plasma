@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use plasma_kernel::{Action, Kernel, Rule, Rules};
-use plasma_provider::Cell;
+use plasma_provider::{Cell, Effort};
 use plasma_server::Opts;
 use serde::Deserialize;
 use serde_json::json;
@@ -85,6 +85,7 @@ fn fail(msg: &str) -> ExitCode {
 #[serde(deny_unknown_fields)]
 struct FileCfg {
     model: Option<String>,
+    effort: Option<Effort>,
     #[serde(default)]
     rule: Vec<RuleCfg>,
 }
@@ -138,6 +139,7 @@ struct Loaded {
     paths: Paths,
     cells: Vec<Cell>,
     model: Option<String>,
+    effort: Option<Effort>,
     rules: Rules,
     rule_count: usize,
     dir: String,
@@ -164,6 +166,7 @@ fn load() -> Result<Loaded, String> {
     let global = plasma_kernel::prompt::global();
     let mut layers = Vec::new();
     let mut model = None;
+    let mut effort = None;
     let mut rules = Rules::default();
     let mut rule_count = 0;
     for dir in plasma_kernel::prompt::layers(&cwd) {
@@ -191,6 +194,7 @@ fn load() -> Result<Loaded, String> {
                 rule_count += 1;
             }
             model = cfg.model.or(model);
+            effort = cfg.effort.or(effort);
         }
         layers.push(Layer {
             dir,
@@ -207,6 +211,7 @@ fn load() -> Result<Loaded, String> {
         paths,
         cells,
         model,
+        effort,
         rules,
         rule_count,
         dir: cwd.to_string_lossy().into_owned(),
@@ -272,6 +277,7 @@ const INIT: &str = r#"# Settings for plasma in this directory and below. Every .
 # Allow rules outside ~/.plasma apply only after `plasma trust` in the project.
 
 # model = "anthropic/claude-sonnet-4-5"
+# effort = "high"                    # low, medium, high or max
 
 # [[rule]]
 # tool = "shell"
@@ -397,6 +403,9 @@ async fn start(l: &Loaded, port: u16) -> Result<Option<Running>, String> {
     std::fs::create_dir_all(&l.paths.data).map_err(|e| e.to_string())?;
     let mut cfg = plasma_kernel::Config::new(l.cells.clone(), l.paths.creds());
     cfg.model = l.model.clone();
+    if let Some(e) = l.effort {
+        cfg.effort = e;
+    }
     cfg.rules = l.rules.clone();
     let kernel = match Kernel::open(&l.paths.data, cfg) {
         Ok(k) => k,

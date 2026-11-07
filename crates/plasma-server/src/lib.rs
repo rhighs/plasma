@@ -21,7 +21,7 @@ use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use plasma_kernel::{Admission, Attachment, Kernel, NewSession, Reply, Signal, Tail};
 use plasma_protocol::{Method, OPERATIONS, OperationSpec, ResponseKind, USERNAME};
-use plasma_provider::Cell;
+use plasma_provider::{Cell, Effort};
 use plasma_store::Reader;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
@@ -479,8 +479,13 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
                     ));
                 }
             }
+            let steer = match body.get("delivery").and_then(Value::as_str) {
+                None | Some("steer") => true,
+                Some("queue") => false,
+                Some(d) => return Err(bad(&format!("delivery must be steer or queue, not {d}"))),
+            };
             let files = attachments(body.get("files")).await?;
-            let adm = app.k.prompt_files(sid(), &rid, text, files).await?;
+            let adm = app.k.prompt_files(sid(), &rid, text, files, steer).await?;
             let (text, created) = if adm == Admission::Duplicate {
                 app.queued(sid(), &rid).await?
             } else {
@@ -492,7 +497,7 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
                 "time": { "created": created },
                 "type": "user",
                 "payload": { "text": text },
-                "delivery": if adm == Admission::Started { "steer" } else { "queue" },
+                "delivery": if adm == Admission::Started || steer { "steer" } else { "queue" },
             }}))
         }
         "session.switchModel" => {
@@ -1008,15 +1013,26 @@ fn models(o: &Opts) -> Vec<Value> {
         .iter()
         .flat_map(|c| c.models.iter().map(move |m| format!("{}/{}", c.name, m.id)))
         .collect();
-    if let Some(m) = &o.model
-        && !slugs.contains(m)
+    if let Some(m) = o.model.as_deref().and_then(|m| m.split('#').next())
+        && !slugs.iter().any(|s| s == m)
     {
-        slugs.insert(0, m.clone());
+        slugs.insert(0, m.to_owned());
     }
     slugs
         .iter()
         .map(|s| {
             let (provider, id) = s.split_once('/').unwrap_or(("", s));
+            let spec = o
+                .cells
+                .iter()
+                .find(|c| c.name == provider)
+                .map(|c| c.spec(id))
+                .unwrap_or_default();
+            let variants: Vec<Value> = [Effort::Low, Effort::Medium, Effort::High, Effort::Max]
+                .into_iter()
+                .filter(|e| spec.effort.is_some_and(|top| *e <= top))
+                .map(|e| json!({ "id": e.as_str() }))
+                .collect();
             json!({
                 "id": id,
                 "modelID": id,
@@ -1027,7 +1043,8 @@ fn models(o: &Opts) -> Vec<Value> {
                 "cost": [],
                 "status": "active",
                 "enabled": true,
-                "limit": { "context": 0, "output": 0 },
+                "variants": variants,
+                "limit": { "context": spec.context.unwrap_or(0), "output": spec.output.unwrap_or(0) },
             })
         })
         .collect()

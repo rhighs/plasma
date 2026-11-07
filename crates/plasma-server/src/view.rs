@@ -8,15 +8,26 @@ use serde_json::{Value, json};
 
 pub const AGENT: &str = "build";
 
+/// `<cell>/<model>#<effort>`; the effort is the TUI's variant.
 pub fn model_ref(model: &str) -> Value {
+    let (model, variant) = model
+        .split_once('#')
+        .map_or((model, None), |(m, v)| (m, Some(v)));
     let (provider, id) = model.split_once('/').unwrap_or(("", model));
-    json!({ "id": id, "providerID": provider })
+    let mut v = json!({ "id": id, "providerID": provider });
+    if let Some(e) = variant {
+        v["variant"] = json!(e);
+    }
+    v
 }
 
 pub fn model_slug(v: &Value) -> Option<String> {
     let provider = v.get("providerID")?.as_str()?;
     let id = v.get("id")?.as_str()?;
-    Some(format!("{provider}/{id}"))
+    Some(match v.get("variant").and_then(Value::as_str) {
+        Some(e) => format!("{provider}/{id}#{e}"),
+        None => format!("{provider}/{id}"),
+    })
 }
 
 /// A stable id for a directory, so sessions in one checkout share a project.

@@ -9,7 +9,7 @@ use plasma_kernel::{
     Admission, Binding, Config, Delivery, Error, Hook, Kernel, Lifecycle, NewSession, Outcome,
     Reply, Signal, kind, result_schema,
 };
-use plasma_provider::{Auth, Cell, Model, Price, Wire};
+use plasma_provider::{Auth, Cell, Effort, Model, Price, Wire};
 use plasma_store::Event;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -193,10 +193,12 @@ fn cfg(dir: &Path, url: &str) -> Config {
             Model {
                 id: "m1".into(),
                 price: Some(price),
+                ..Model::default()
             },
             Model {
                 id: "m2".into(),
                 price: None,
+                ..Model::default()
             },
         ],
     };
@@ -1708,6 +1710,260 @@ async fn a_prompt_during_delete_is_rejected() -> Test {
         evs.last().map(|e| e.kind.as_str()),
         Some(kind::SESSION_DELETED)
     );
+    k.shutdown().await;
+    Ok(())
+}
+
+fn length(t: &str, call: Option<(&str, &str, &str)>) -> Script {
+    let delta = match call {
+        Some((id, name, args)) => {
+            json!({"tool_calls":[{"index":0,"id":id,"type":"function","function":{"name":name,"arguments":args}}]})
+        }
+        None => json!({"content": t}),
+    };
+    Script {
+        head: SSE_HEAD,
+        chunks: vec![
+            chunk(json!({"choices":[{"index":0,"delta":delta}]})),
+            chunk(json!({"choices":[{"index":0,"delta":{},"finish_reason":"length"}]})),
+            "data: [DONE]\n\n".into(),
+        ],
+        hang: false,
+    }
+}
+
+fn bodies_of(b: &Arc<Mutex<Vec<Value>>>) -> Result<Vec<Value>, Box<dyn std::error::Error>> {
+    Ok(b.lock().map_err(|_| "poisoned")?.clone())
+}
+
+#[tokio::test]
+async fn a_request_carries_the_models_output_cap_and_the_configured_effort() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![text("a"), text("b")]).await?;
+    let mut c = cfg(&e.data, &url);
+    c.cells[0].models[0].max_output = Some(5000);
+    c.cells[0].models[0].effort = Some(Effort::Max);
+    let k = Kernel::open(&e.data, c)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "one").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    k.set_model(&sid, "fake/m1#low").await?;
+    k.prompt(&sid, "r2", "two").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+
+    let b = bodies_of(&bodies)?;
+    assert_eq!(b[0]["max_tokens"], 5000);
+    assert_eq!(b[0]["reasoning_effort"], "high");
+    assert_eq!(b[1]["reasoning_effort"], "low");
+    assert_eq!(b[1]["model"], "m1");
+    assert!(k.set_model(&sid, "fake/m1#huge").await.is_err());
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn read_only_calls_of_one_step_run_together_in_call_order() -> Test {
+    let e = env()?;
+    for (f, t) in [
+        ("a.txt", "alpha\n"),
+        ("b.txt", "beta\n"),
+        ("c.txt", "gamma\n"),
+    ] {
+        std::fs::write(e.work.join(f), t)?;
+    }
+    let (url, bodies) = serve(vec![
+        calls(&[
+            ("call_a", "read", json!({"path": "a.txt"})),
+            ("call_b", "read", json!({"path": "b.txt"})),
+            ("call_c", "read", json!({"path": "c.txt"})),
+            ("call_g", "grep", json!({"pattern": "beta"})),
+        ]),
+        text("done"),
+    ])
+    .await?;
+    let mut probe = Probe::new("tool.requested", Outcome::Noop);
+    probe.delay = Duration::from_millis(400);
+    let mut c = with_hook(cfg(&e.data, &url), probe);
+    c.hook_deadline = Duration::from_secs(5);
+    let k = Kernel::open(&e.data, c)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "look").await?;
+    until(&mut rx, kind::STEP_STARTED).await?;
+    let t0 = std::time::Instant::now();
+    until(&mut rx, kind::STEP_FINISHED).await?;
+    let took = t0.elapsed();
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    eprintln!("4 read-only calls at 400ms each took {took:?}");
+    assert!(took < Duration::from_millis(1200), "{took:?}");
+
+    let msgs = k.reader().await?.messages(&sid)?.val;
+    let tools: Vec<(String, String)> = msgs
+        .iter()
+        .flat_map(|m| &m.parts)
+        .filter(|p| p.kind == "tool")
+        .map(|p| {
+            (
+                p.data["call_id"].as_str().unwrap_or_default().to_owned(),
+                p.data["status"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        tools,
+        ["call_a", "call_b", "call_c", "call_g"].map(|c| (c.to_owned(), "completed".to_owned()))
+    );
+    let b = bodies_of(&bodies)?;
+    let results: Vec<&str> = b[1]["messages"]
+        .as_array()
+        .ok_or("no messages")?
+        .iter()
+        .filter(|m| m["role"] == "tool")
+        .filter_map(|m| m["tool_call_id"].as_str())
+        .collect();
+    assert_eq!(results, ["call_a", "call_b", "call_c", "call_g"]);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_output_limit_continues_three_times_then_ends_the_turn() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![
+        length("one ", None),
+        length("two ", None),
+        length("three ", None),
+        length("four", None),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "write a lot").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+
+    let evs = events(&k, &sid).await?;
+    assert_eq!(of(&evs, kind::TURN_STARTED).len(), 1);
+    assert_eq!(of(&evs, kind::STEP_FINISHED).len(), 4);
+    let done = &of(&evs, kind::TURN_FINISHED)[0].data;
+    assert_eq!(done["reason"], "length");
+    assert!(
+        done["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("output limit")),
+        "{done}"
+    );
+    let b = bodies_of(&bodies)?;
+    assert_eq!(b.len(), 4);
+    let last = b[1]["messages"]
+        .as_array()
+        .and_then(|m| m.last())
+        .ok_or("no messages")?;
+    assert_eq!(last["role"], "user");
+    assert!(
+        last["content"]
+            .as_str()
+            .is_some_and(|t| t.starts_with("Output limit reached")),
+        "{last}"
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_tool_call_cut_off_by_the_output_limit_does_not_run() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![
+        length(
+            "",
+            Some((
+                "call_w",
+                "write",
+                "{\"path\": \"out.txt\", \"content\": \"par",
+            )),
+        ),
+        text("done"),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "write it").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+
+    assert!(!e.work.join("out.txt").exists());
+    let tool = tool_data(&k, &sid).await?;
+    assert_eq!(tool["status"], "error");
+    assert!(
+        tool["output"]
+            .as_str()
+            .is_some_and(|o| o.contains("output limit")),
+        "{tool}"
+    );
+    let b = bodies_of(&bodies)?;
+    let call = b[1]["messages"]
+        .as_array()
+        .ok_or("no messages")?
+        .iter()
+        .find_map(|m| m["tool_calls"].as_array()?.first().cloned())
+        .ok_or("no call")?;
+    assert_eq!(call["function"]["arguments"], "{}");
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_steering_prompt_joins_the_running_turn_and_a_queued_one_waits() -> Test {
+    let e = env()?;
+    std::fs::write(e.work.join("a.txt"), "alpha\n")?;
+    let (url, bodies) = serve(vec![
+        tool("call_r", "read", json!({"path": "a.txt"})),
+        text("both seen"),
+        text("later"),
+    ])
+    .await?;
+    let mut probe = Probe::new("tool.requested", Outcome::Noop);
+    probe.delay = Duration::from_millis(300);
+    let seen = Arc::clone(&probe.seen);
+    let mut c = with_hook(cfg(&e.data, &url), probe);
+    c.hook_deadline = Duration::from_secs(5);
+    let k = Kernel::open(&e.data, c)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "one").await?;
+    let entered = async {
+        while !seen
+            .lock()
+            .is_ok_and(|s| s.iter().any(|m| m == "tool.requested"))
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), entered).await?;
+    assert_eq!(k.prompt(&sid, "r2", "two").await?, Admission::Queued(1));
+    k.prompt_files(&sid, "r3", "three", Vec::new(), false)
+        .await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+
+    let evs = events(&k, &sid).await?;
+    assert_eq!(of(&evs, kind::TURN_STARTED).len(), 2);
+    assert_eq!(
+        texts(&k.reader().await?.messages(&sid)?.val),
+        [
+            ("user".into(), "one".into()),
+            ("user".into(), "two".into()),
+            ("assistant".into(), "both seen".into()),
+            ("user".into(), "three".into()),
+            ("assistant".into(), "later".into()),
+        ]
+    );
+    let b = bodies_of(&bodies)?;
+    let second = b[1]["messages"].as_array().ok_or("no messages")?;
+    let n = second.len();
+    assert_eq!(second[n - 2]["role"], "tool");
+    assert_eq!(second[n - 1], json!({"role": "user", "content": "two"}));
     k.shutdown().await;
     Ok(())
 }

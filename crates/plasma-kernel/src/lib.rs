@@ -22,7 +22,7 @@ use aclp::events::{
     ErrorOccurredParams, Failure, ModelChangedParams, ModelRef, RunCancellationRequestedParams,
     SessionEndedParams, SessionStartedParams,
 };
-use plasma_provider::{Cell, Key};
+use plasma_provider::{Cell, Effort, Key};
 use plasma_store::{Event, NewEvent, Reader, Store};
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc as queue, oneshot};
@@ -109,6 +109,9 @@ pub struct Config {
     pub system: Option<String>,
     pub rules: Rules,
     pub max_steps: u32,
+    /// Reasoning effort, clamped to what each model takes; a session model
+    /// written `<cell>/<model>#<effort>` overrides it.
+    pub effort: Effort,
     pub queue: usize,
     pub idle: Duration,
     pub bus: usize,
@@ -130,6 +133,7 @@ impl Config {
             system: None,
             rules: Rules::default(),
             max_steps: 50,
+            effort: Effort::High,
             queue: 32,
             idle: Duration::from_secs(600),
             bus: 1024,
@@ -239,6 +243,9 @@ struct Job {
     files: Vec<Attachment>,
     /// A command the user ran with `!`; it runs instead of a model turn.
     shell: Option<String>,
+    /// Joins the running turn at its next step boundary instead of waiting
+    /// for the turn to end.
+    steer: bool,
     done: Option<oneshot::Sender<()>>,
 }
 
@@ -384,19 +391,24 @@ impl Kernel {
     }
 
     /// Admits a prompt. A request id already admitted for this session is a
-    /// no-op; a prompt while a turn runs joins the bounded queue.
+    /// no-op; a prompt while a turn runs joins the bounded queue and steers
+    /// the turn at its next step boundary.
     pub async fn prompt(&self, sid: &str, request_id: &str, text: &str) -> Result<Admission> {
-        self.prompt_files(sid, request_id, text, Vec::new()).await
+        self.prompt_files(sid, request_id, text, Vec::new(), true)
+            .await
     }
 
+    /// `steer` false waits for the running turn to end.
     pub async fn prompt_files(
         &self,
         sid: &str,
         request_id: &str,
         text: &str,
         files: Vec<Attachment>,
+        steer: bool,
     ) -> Result<Admission> {
-        self.enqueue(sid, request_id, text, files, true).await
+        self.enqueue(sid, request_id, text, files, true, steer)
+            .await
     }
 
     /// `bounded` false skips the queue limit, for task notifications that
@@ -408,6 +420,7 @@ impl Kernel {
         text: &str,
         files: Vec<Attachment>,
         bounded: bool,
+        steer: bool,
     ) -> Result<Admission> {
         let s = self.session(sid)?;
         self.model_for(&s).await?;
@@ -438,6 +451,7 @@ impl Kernel {
                 request_id: Some(request_id.to_owned()),
                 text: Some(text.to_owned()),
                 files,
+                steer,
                 ..Job::default()
             },
         )
@@ -827,6 +841,10 @@ impl Kernel {
     }
 
     async fn resolve(&self, model: &str) -> Result<Resolved> {
+        let (model, effort) = match model.split_once('#') {
+            Some((m, e)) => (m, Some(e.parse::<Effort>().map_err(Error::NoModel)?)),
+            None => (model, None),
+        };
         let (name, id) = model.split_once('/').ok_or_else(|| {
             Error::NoModel(format!("model `{model}` must be written `<cell>/<model>`"))
         })?;
@@ -849,15 +867,18 @@ impl Kernel {
             id: id.to_owned(),
             cell: cell.clone(),
             key,
+            effort: effort.unwrap_or(self.inner.cfg.effort),
         })
     }
 }
 
 struct Resolved {
+    /// `<cell>/<model>`, without the effort.
     full: String,
     id: String,
     cell: Cell,
     key: Option<Key>,
+    effort: Effort,
 }
 
 fn write_loop(

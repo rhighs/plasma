@@ -9,10 +9,10 @@ use futures_util::StreamExt;
 use plasma_kernel::{Config, Kernel};
 use plasma_protocol::sse::{EventClient, EventSource};
 use plasma_protocol::{
-    Client, Endpoint, Event, MessageListQuery, PermissionReply, PromptFile, PromptRequest,
-    SessionCreateRequest, SessionListQuery, SessionMessage,
+    Client, Endpoint, Event, MessageListQuery, ModelRef, PermissionReply, PromptFile,
+    PromptRequest, SessionCreateRequest, SessionListQuery, SessionMessage,
 };
-use plasma_provider::{Auth, Cell, Model, Wire};
+use plasma_provider::{Auth, Cell, Effort, Model, Wire};
 use plasma_server::Opts;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -170,6 +170,8 @@ impl Harness {
             models: vec![Model {
                 id: "m".into(),
                 price: None,
+                effort: Some(Effort::High),
+                ..Model::default()
             }],
         };
         let mut cfg = Config::new(vec![cell.clone()], tmp.path().join("creds"));
@@ -1053,6 +1055,49 @@ async fn status(
     let code = res.status().as_u16();
     let text = res.text().await?;
     Ok((code, serde_json::from_str(&text).unwrap_or(Value::Null)))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn effort_is_a_model_variant_and_delivery_picks_steer_or_queue() -> Test {
+    use reqwest::Method;
+    let h = Harness::start(vec![hang("partial")]).await?;
+    let models = h.client.models(None).await?;
+    let variants: Vec<&str> = models[0].variants.iter().map(|v| v.id.as_str()).collect();
+    assert_eq!(variants, ["low", "medium", "high"]);
+    let sid = h.session().await?;
+    let low = ModelRef {
+        id: "m".into(),
+        provider_id: "fake".into(),
+        variant: Some("low".into()),
+    };
+    h.client.switch_model(&sid, &low).await?;
+    assert_eq!(h.client.session(&sid).await?.model, Some(low));
+    h.prompt(&sid, "p1", "go").await?;
+    let sent = async {
+        while h.last_body().is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(WAIT, sent).await?;
+    assert!(h.last_body().contains("\"reasoning_effort\":\"low\""));
+
+    let path = format!("api/session/{sid}/prompt");
+    for (body, want) in [
+        (
+            json!({ "text": "a", "id": "p2", "delivery": "queue" }),
+            "queue",
+        ),
+        (json!({ "text": "b", "id": "p3" }), "steer"),
+    ] {
+        let (code, v) = status(&h, Method::POST, &path, Some(body)).await?;
+        assert_eq!(code, 200, "{v}");
+        assert_eq!(v["data"]["delivery"], want, "{v}");
+    }
+    let bad = json!({ "text": "c", "delivery": "later" });
+    let (code, _) = status(&h, Method::POST, &path, Some(bad)).await?;
+    assert_eq!(code, 400);
+    h.shutdown().await;
+    Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
