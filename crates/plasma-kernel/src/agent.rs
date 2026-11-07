@@ -37,17 +37,17 @@ pub fn builtins() -> Vec<Def> {
     ]
 }
 
-/// Built-ins, then global, `.claude/agents` and `.plasma/agents`; a later
-/// definition replaces an earlier one with the same name.
+/// Built-ins, then the project's `.claude/agents`, then `agents/` in every
+/// `.plasma` layer, outermost first; a later definition replaces an earlier
+/// one with the same name.
 pub fn defs(dir: &Path) -> Vec<Def> {
-    let project = crate::prompt::root(dir);
-    let dirs = [
-        crate::prompt::config_dir().map(|d| d.join("agents")),
-        Some(project.join(".claude/agents")),
-        Some(project.join(".plasma/agents")),
-    ];
+    let dirs = std::iter::once(crate::prompt::root(dir).join(".claude/agents")).chain(
+        crate::prompt::layers(dir)
+            .into_iter()
+            .map(|l| l.join("agents")),
+    );
     let mut out = builtins();
-    for d in dirs.into_iter().flatten() {
+    for d in dirs {
         let Ok(rd) = std::fs::read_dir(&d) else {
             continue;
         };

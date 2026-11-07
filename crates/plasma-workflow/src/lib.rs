@@ -7,7 +7,7 @@ mod project;
 mod run;
 mod schema;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -180,16 +180,12 @@ pub fn builtins() -> Vec<Def> {
         .collect()
 }
 
-/// Built-ins, then `global` (`~/.config/plasma/workflows`), then `<project>/.plasma/workflows`; a later
-/// definition replaces an earlier one with the same name. Files that do not parse are returned as errors.
-pub fn discover(project: &Path, global: Option<&Path>) -> (Vec<Def>, Vec<String>) {
+/// Built-ins, then each directory in order; a later definition replaces an
+/// earlier one with the same name. Files that do not parse are returned as errors.
+pub fn discover(dirs: &[(PathBuf, Source)]) -> (Vec<Def>, Vec<String>) {
     let mut defs = builtins();
     let mut errs = Vec::new();
-    let dirs = global
-        .map(|g| (g.to_path_buf(), Source::Global))
-        .into_iter()
-        .chain([(project.join(".plasma").join("workflows"), Source::Project)]);
-    for (dir, source) in dirs {
+    for (dir, source) in dirs.iter().cloned() {
         let Ok(rd) = std::fs::read_dir(&dir) else {
             continue;
         };

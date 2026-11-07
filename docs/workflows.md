@@ -66,7 +66,7 @@ The TUI has no key that retries a whole failed run.
 | Scope | Directory |
 |---|---|
 | project | `<project>/.plasma/workflows/` |
-| personal | `$PLASMA_CONFIG_DIR/workflows/`, else `$XDG_CONFIG_HOME/plasma/workflows/`, else `~/.config/plasma/workflows/` |
+| personal | `~/.plasma/workflows/` |
 
 The Rust server does not serve saving yet: `enter` shows the server's error.
 
@@ -91,7 +91,7 @@ The built-in `ultra` workflow plans, explores in parallel, implements, verifies 
 
 ## Writing a workflow
 
-Put a file in `.plasma/workflows/<name>.js` (project) or `~/.config/plasma/workflows/<name>.js` (global). Project files override global ones, which override built-ins, by name. A `.ts` file loads only when it is plain JavaScript.
+Put a file in `.plasma/workflows/<name>.js` of any layer: `~/.plasma` (global) or a `.plasma/` between `~` and the working directory. Inner files override outer ones, which override built-ins, by name. A `.ts` file loads only when it is plain JavaScript.
 
 ```js
 export const meta = {
@@ -138,6 +138,6 @@ A task is a subagent run in a child session: from the `agent` tool, from a workf
 
 - **Foreground.** The `agent` tool waits for the child and returns its answer. Interrupting the parent cancels the child.
 - **Background.** `run_in_background: true` returns the task id at once; when the task finishes, a notification is queued on the parent session.
-- **Agent types.** Built-ins `general-purpose` and `explore` (read-only tools), plus markdown definitions in `.plasma/agents/`, `.claude/agents/` and `~/.config/plasma/agents/`. A definition's `tools` limits what the child may call.
+- **Agent types.** Built-ins `general-purpose` and `explore` (read-only tools), plus markdown definitions in `.claude/agents/` and `agents/` of every `.plasma` layer. A definition's `tools` limits what the child may call.
 - **Permissions.** A child's permission request opens in the child session; its task shows `waiting` until you answer there.
 - **Restart.** Tasks running when `plasma` stopped are marked cancelled; restart one from the task list.

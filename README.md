@@ -26,11 +26,11 @@ export ANTHROPIC_API_KEY=...        # or OPENAI_API_KEY, OPENROUTER_API_KEY, ...
 plasma
 ```
 
-- Pick a default model in `~/.config/plasma/config.toml` (`model = "anthropic/claude-sonnet-4-5"`) or with `PLASMA_MODEL`; `ctrl+m` switches the session's model.
+- Pick a default model in `~/.plasma/config.toml` (`model = "anthropic/claude-sonnet-4-5"`) or with `PLASMA_MODEL`; `ctrl+m` switches the session's model.
 - `plasma login chatgpt` uses a ChatGPT subscription instead of a key.
 - Any OpenAI-compatible endpoint is a cell: drop a `cell.toml` in `~/.config/plasma/cells/<name>/`. See [settings](docs/settings.md#cells).
 - `plasma doctor` prints paths, cells, credentials, the default model and the size of the first request.
-- Per project: `plasma init` creates `.plasma/config.toml` (model, rules). Add `.plasma/SYSTEM.md` to replace the system prompt or `.plasma/APPEND.md` to extend it; `plasma config` shows what is in effect and `plasma config --prompt` prints the prompt. See [settings](docs/settings.md#project-settings-plasma).
+- Settings nest: `~/.plasma/` applies everywhere and every `.plasma/` between `~` and the working directory stacks on top. `plasma init` creates `.plasma/config.toml` (model, rules) here. Add `SYSTEM.md` to replace the system prompt or `APPEND.md` to extend it; `plasma config` shows the layers in effect and `plasma config --prompt` prints the prompt. See [settings](docs/settings.md#project-settings-plasma).
 - `ctrl+c` interrupts the running turn, `ctrl+w` opens workflows, `!cmd` runs a shell command.
 
 ## How it works

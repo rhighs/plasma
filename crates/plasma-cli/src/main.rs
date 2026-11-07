@@ -101,8 +101,11 @@ impl Paths {
         Ok(Self { data, config })
     }
 
+    /// `~/.plasma/config.toml`, the outermost layer's settings.
     fn file(&self) -> PathBuf {
-        self.config.join("config.toml")
+        plasma_kernel::prompt::global()
+            .unwrap_or_else(|| self.config.clone())
+            .join("config.toml")
     }
 
     fn cells(&self) -> PathBuf {
@@ -125,27 +128,27 @@ struct Loaded {
     rules: Rules,
     rule_count: usize,
     dir: String,
-    /// The project's `.plasma/config.toml`, when it exists.
-    project: Option<PathBuf>,
+    /// Every `config.toml` read, outermost first.
+    files: Vec<PathBuf>,
 }
 
-/// The global `config.toml`, then the project's: the project's `model` wins
-/// and its rules are added after the global ones.
+/// `config.toml` from every `.plasma` layer, outermost first: the innermost
+/// `model` wins and rules add up in order.
 fn load() -> Result<Loaded, String> {
     let paths = Paths::get()?;
     let cwd =
         std::env::current_dir().map_err(|e| format!("cannot read the working directory: {e}"))?;
-    let project =
-        Some(plasma_kernel::prompt::root(&cwd).join(".plasma/config.toml")).filter(|p| p.is_file());
+    let files: Vec<PathBuf> = plasma_kernel::prompt::layers(&cwd)
+        .into_iter()
+        .map(|l| l.join("config.toml"))
+        .filter(|p| p.is_file())
+        .collect();
     let mut model = None;
     let mut rules = Rules::default();
     let mut rule_count = 0;
-    for file in std::iter::once(paths.file()).chain(project.clone()) {
-        let cfg: FileCfg = match std::fs::read_to_string(&file) {
-            Ok(s) => toml::from_str(&s).map_err(|e| format!("{}: {e}", file.display()))?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => FileCfg::default(),
-            Err(e) => return Err(format!("{}: {e}", file.display())),
-        };
+    for file in &files {
+        let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let cfg: FileCfg = toml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
         for r in &cfg.rule {
             let action = match r.action.as_str() {
                 "allow" => Action::Allow,
@@ -170,12 +173,13 @@ fn load() -> Result<Loaded, String> {
         rules,
         rule_count,
         dir: cwd.to_string_lossy().into_owned(),
-        project,
+        files,
     })
 }
 
-const INIT: &str = r#"# Project settings for plasma, merged over ~/.config/plasma/config.toml.
-# `model` here wins; rules are added after the global ones (deny > ask > allow).
+const INIT: &str = r#"# Settings for plasma in this directory and below. Every .plasma folder from
+# ~/.plasma down to the working directory is a layer, read outermost first:
+# the innermost `model` wins and rules add up (deny > ask > allow).
 
 # model = "anthropic/claude-sonnet-4-5"
 
@@ -185,8 +189,8 @@ const INIT: &str = r#"# Project settings for plasma, merged over ~/.config/plasm
 # action = "allow"
 
 # Other files plasma reads from this folder:
-#   SYSTEM.md        replaces the built-in system prompt
-#   APPEND.md        appended to the system prompt, after AGENTS.md
+#   SYSTEM.md        replaces the built-in system prompt (innermost wins)
+#   APPEND.md        appended to the system prompt (every layer, outermost first)
 #   agents/*.md      agent definitions (frontmatter: name, description, tools, model)
 #   workflows/*.js   workflow scripts
 # `plasma config` shows what is in effect; `plasma config --prompt` prints the prompt.
@@ -217,10 +221,6 @@ fn config(arg: Option<&str>) -> Result<u8, String> {
         None => {}
     }
     let root = plasma_kernel::prompt::root(Path::new(&l.dir));
-    let show = |p: &Path| {
-        let mark = if p.exists() { "+" } else { "-" };
-        println!("  {mark} {}", p.display());
-    };
     println!("project    {}", root.display());
     println!(
         "model      {}",
@@ -239,17 +239,31 @@ fn config(arg: Option<&str>) -> Result<u8, String> {
         "prefix     ~{} tokens",
         plasma_kernel::prompt::estimate(&plasma_kernel::prompt::prefix(&system))
     );
-    println!("files (+ found, - absent):");
-    show(&l.paths.file());
-    for f in ["SYSTEM.md", "APPEND.md", "AGENTS.md"] {
-        show(&l.paths.config.join(f));
+    println!("layers (outermost first):");
+    let layers = plasma_kernel::prompt::layers(Path::new(&l.dir));
+    if layers.is_empty() {
+        println!("  none: run `plasma init` here or in ~ to create one");
     }
-    let dot = root.join(".plasma");
-    show(&dot.join("config.toml"));
-    for f in ["SYSTEM.md", "APPEND.md", "agents", "workflows"] {
-        show(&dot.join(f));
+    for d in layers {
+        let found: Vec<&str> = [
+            "config.toml",
+            "SYSTEM.md",
+            "APPEND.md",
+            "agents",
+            "workflows",
+        ]
+        .into_iter()
+        .filter(|f| d.join(f).exists())
+        .collect();
+        println!("  {}  {}", d.display(), found.join(" "));
     }
-    show(&root.join("AGENTS.md"));
+    let agents = ["AGENTS.md", "CLAUDE.md"]
+        .iter()
+        .map(|f| root.join(f))
+        .find(|p| p.is_file());
+    if let Some(p) = agents {
+        println!("instructions {}", p.display());
+    }
     Ok(0)
 }
 
@@ -520,8 +534,8 @@ async fn doctor() -> Result<u8, String> {
             .as_deref()
             .unwrap_or("none (set `model` in config.toml or PLASMA_MODEL)")
     );
-    if let Some(p) = &l.project {
-        println!("project    {}", p.display());
+    for p in &l.files {
+        println!("layer      {}", p.display());
     }
     println!("rules      {} from config.toml", l.rule_count);
     let env = plasma_kernel::prompt::Env::detect(Path::new(&l.dir), "ses_doctor");

@@ -18,7 +18,7 @@ One Cargo workspace; see `docs/architecture.md` for the full map.
 - `./install.sh` runs `cargo build --release --locked -p plasma-cli -p plasma-tui`, copies both binaries to `~/.local/share/plasma/bin` and links `plasma` into `~/.local/bin`.
 - From source: `cargo build -p plasma-cli -p plasma-tui`, then `target/debug/plasma`. `plasma` finds `plasma-tui` next to itself, or uses `PLASMA_TUI_BIN`. No hot reload: rebuild and relaunch.
 - `python3 -I script/smoke/plasma-rust-smoke.py` is the PTY smoke: a real pty, a mock OpenAI-compatible cell and isolated XDG directories. It covers launch, streaming, approval, allow-always, `!shell`, interrupt, quit, terminal restore and registration cleanup. Run it after user-visible changes.
-- Config is `~/.config/plasma/config.toml`, cells are `~/.config/plasma/cells/<name>/cell.toml`, data is under `~/.local/share/plasma`. The TUI reads `cli.json` for client settings and never writes it; its own state is `state.json` under the XDG state directory and its log is `~/.local/share/plasma/log/tui.log`. See `docs/settings.md`.
+- Config is `.plasma/` layers (`~/.plasma`, then each `.plasma/` down to the working directory: `config.toml`, `SYSTEM.md`, `APPEND.md`, `agents/`, `workflows/`), cells are `~/.config/plasma/cells/<name>/cell.toml`, data is under `~/.local/share/plasma`. The TUI reads `cli.json` for client settings and never writes it; its own state is `state.json` under the XDG state directory and its log is `~/.local/share/plasma/log/tui.log`. See `docs/settings.md`.
 
 ## TUI Theme Tokens
 

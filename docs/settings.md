@@ -4,7 +4,7 @@ Settings are files. `plasma` reads `config.toml` and the cells directory; the te
 
 | File | Read by | Written by |
 |---|---|---|
-| `~/.config/plasma/config.toml` | `plasma` | You |
+| `~/.plasma/config.toml`, `<dir>/.plasma/config.toml` | `plasma` | You, and `plasma init` |
 | `~/.config/plasma/cells/<name>/cell.toml` | `plasma` | You |
 | `~/.local/share/plasma/credentials/` | `plasma` | You, and `plasma login` |
 | `~/.config/plasma/cli.json` | `plasma-tui` | You |
@@ -34,19 +34,19 @@ Unknown keys are an error. Rules are evaluated deny > ask > allow; reads are all
 
 ## Project settings: `.plasma/`
 
-A project is the nearest directory at or above the working directory that holds a `.plasma/` folder (the home directory never counts); without one, the working directory is the project. `plasma init` creates `.plasma/config.toml` with every option commented out.
+Every `.plasma/` folder from `~/.plasma` down to the working directory is a layer, read outermost first. `~/.plasma` applies everywhere; a `.plasma/` in `~/code`, then in `~/code/app`, then in `~/code/app/web` each stack on top. `plasma init` creates `.plasma/config.toml` in the current directory with every option commented out (run it in `~` for the global layer). The project root is the innermost directory below `~` that holds a `.plasma/`, else the working directory; its `AGENTS.md` (or `CLAUDE.md`) and `.git` are the ones used.
 
-| File | Effect |
+| File in a layer | Effect |
 |---|---|
-| `.plasma/config.toml` | Same keys as the global `config.toml`. Its `model` wins; its rules are added after the global ones. |
-| `.plasma/SYSTEM.md` | Replaces the built-in system prompt. `~/.config/plasma/SYSTEM.md` does the same for every project; the project's file wins. |
-| `.plasma/APPEND.md` | Appended to the system prompt. `~/.config/plasma/APPEND.md` is appended too, before the project's. |
-| `.plasma/agents/*.md` | Agent definitions, see below. |
-| `.plasma/workflows/*.js` | Workflow scripts, see below. |
+| `config.toml` | `model`: the innermost wins (`PLASMA_MODEL` beats all). `[[rule]]`: rules from every layer add up. |
+| `SYSTEM.md` | Replaces the built-in system prompt; the innermost wins. |
+| `APPEND.md` | Appended to the system prompt; every layer's, outermost first. |
+| `agents/*.md` | Agent definitions; an inner file replaces an outer one with the same name. |
+| `workflows/*.js` | Workflow scripts; an inner file replaces an outer one with the same name. |
 
-The system prompt is assembled in this order: `SYSTEM.md` or the built-in prompt, the environment block, `~/.config/plasma/AGENTS.md`, `~/.config/plasma/APPEND.md`, the project's `AGENTS.md` (or `CLAUDE.md` when there is none), `.plasma/APPEND.md`, then the session id. Files are inlined verbatim and re-read on every turn, so edits apply to the next prompt without a restart.
+The system prompt is the innermost `SYSTEM.md` or the built-in prompt, the environment block, the project root's `AGENTS.md` (or `CLAUDE.md` when there is none), every `APPEND.md` outermost first, then the session id. Files are inlined verbatim and re-read on every turn, so edits apply to the next prompt without a restart.
 
-`plasma config` lists the project root, the model, the rule count, which of these files exist and the first-request size. `plasma config --prompt` prints the exact system prompt a new session would get.
+`plasma config` lists the project root, the model, the rule count, every layer with the files it holds, and the first-request size. `plasma config --prompt` prints the exact system prompt a new session would get.
 
 ACLP bindings exist in the kernel (`plasma_kernel::Config::aclp`) but are not yet read from `config.toml`.
 
@@ -70,7 +70,7 @@ A cell's key comes from its environment variable, else from `~/.local/share/plas
 
 ## Agents and workflows
 
-Agent definitions are markdown with frontmatter (`name`, `description`, `tools`, `model`) in `.plasma/agents/`, `.claude/agents/` and `~/.config/plasma/agents/`. Workflow scripts are `.js` files in `.plasma/workflows/` and `~/.config/plasma/workflows/`. See [workflows](workflows.md).
+Agent definitions are markdown with frontmatter (`name`, `description`, `tools`, `model`) in the project's `.claude/agents/` and in `agents/` of every `.plasma` layer. Workflow scripts are `.js` files in `workflows/` of every `.plasma` layer. See [workflows](workflows.md).
 
 ## `cli.json`
 

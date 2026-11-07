@@ -78,11 +78,22 @@ impl wf::Runner for Flow {
 }
 
 impl Kernel {
-    /// Built-ins, `~/.config/plasma/workflows` and `<dir>/.plasma/workflows`,
-    /// plus one error per file that does not parse.
+    /// Built-ins, then `workflows/` in every `.plasma` layer, outermost
+    /// first, plus one error per file that does not parse.
     pub fn workflow_defs(dir: &Path) -> (Vec<wf::Def>, Vec<String>) {
-        let global = crate::prompt::config_dir().map(|d| d.join("workflows"));
-        wf::discover(&crate::prompt::root(dir), global.as_deref())
+        let global = crate::prompt::global();
+        let dirs: Vec<(std::path::PathBuf, wf::Source)> = crate::prompt::layers(dir)
+            .into_iter()
+            .map(|l| {
+                let source = if Some(&l) == global.as_ref() {
+                    wf::Source::Global
+                } else {
+                    wf::Source::Project
+                };
+                (l.join("workflows"), source)
+            })
+            .collect();
+        wf::discover(&dirs)
     }
 
     pub async fn start_workflow(

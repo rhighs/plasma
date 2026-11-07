@@ -116,3 +116,28 @@ fn a_project_plasma_folder_overrides_and_appends_from_a_subdirectory() -> Test {
     assert!(rules < append);
     Ok(())
 }
+
+#[test]
+fn nested_plasma_layers_stack_outermost_first_and_the_innermost_system_wins() -> Test {
+    let dir = tempfile::tempdir()?;
+    let outer = dir.path().join("work");
+    let inner = outer.join("repo");
+    let cwd = inner.join("src");
+    std::fs::create_dir_all(&cwd)?;
+    std::fs::create_dir_all(outer.join(".plasma"))?;
+    std::fs::create_dir_all(inner.join(".plasma"))?;
+    std::fs::write(outer.join(".plasma/SYSTEM.md"), "Outer system.\n")?;
+    std::fs::write(outer.join(".plasma/APPEND.md"), "Outer append.\n")?;
+    std::fs::write(inner.join(".plasma/SYSTEM.md"), "Inner system.\n")?;
+    std::fs::write(inner.join(".plasma/APPEND.md"), "Inner append.\n")?;
+    let layers = plasma_kernel::prompt::layers(&cwd);
+    assert!(layers.ends_with(&[outer.join(".plasma"), inner.join(".plasma")]));
+    assert_eq!(plasma_kernel::prompt::root(&cwd), inner);
+    let s = build(&Env::detect(&cwd, "ses_1"));
+    assert!(s.starts_with("Inner system."));
+    assert!(!s.contains("Outer system."));
+    let o = s.find("Outer append.").ok_or("outer APPEND.md missing")?;
+    let i = s.find("Inner append.").ok_or("inner APPEND.md missing")?;
+    assert!(o < i);
+    Ok(())
+}

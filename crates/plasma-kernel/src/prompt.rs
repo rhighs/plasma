@@ -41,11 +41,11 @@ pub struct Env {
 }
 
 impl Env {
-    /// Global files first, then the project's, so project text reads last.
+    /// The innermost `SYSTEM.md` wins; `APPEND.md` from every layer follows
+    /// the project's `AGENTS.md`, outermost first.
     pub fn detect(cwd: &Path, session: &str) -> Self {
         let root = root(cwd);
-        let global = |f: &str| config_dir().map(|d| d.join(f)).and_then(read);
-        let local = |f: &str| read(root.join(".plasma").join(f));
+        let layers = layers(cwd);
         let agents = ["AGENTS.md", "CLAUDE.md"]
             .iter()
             .map(|f| root.join(f))
@@ -56,26 +56,54 @@ impl Env {
             date: today(),
             git: root.join(".git").exists(),
             session: session.to_owned(),
-            base: local("SYSTEM.md").or_else(|| global("SYSTEM.md")),
-            instructions: [
-                global("AGENTS.md"),
-                global("APPEND.md"),
-                agents,
-                local("APPEND.md"),
-            ]
-            .into_iter()
-            .flatten()
-            .collect(),
+            base: layers.iter().rev().find_map(|l| read(l.join("SYSTEM.md"))),
+            instructions: agents
+                .into_iter()
+                .chain(layers.iter().filter_map(|l| read(l.join("APPEND.md"))))
+                .collect(),
         }
     }
+}
+
+/// `~/.plasma`, the layer that applies everywhere.
+pub fn global() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".plasma"))
+}
+
+/// Every `.plasma` folder that applies to `cwd`, outermost first: `~/.plasma`,
+/// then each one between the home directory and `cwd`.
+pub fn layers(cwd: &Path) -> Vec<PathBuf> {
+    let home = homes();
+    let mut nested: Vec<PathBuf> = cwd
+        .ancestors()
+        .take_while(|d| !home.iter().any(|h| h == d))
+        .map(|d| d.join(".plasma"))
+        .filter(|d| d.is_dir())
+        .collect();
+    nested.reverse();
+    global()
+        .filter(|d| d.is_dir())
+        .into_iter()
+        .chain(nested)
+        .collect()
+}
+
+/// `$HOME` as set and as resolved, since a working directory reached through a
+/// symlinked home (macOS `/var` -> `/private/var`) never equals the unresolved one.
+fn homes() -> Vec<PathBuf> {
+    let Some(h) = std::env::var_os("HOME").map(PathBuf::from) else {
+        return Vec::new();
+    };
+    let resolved = std::fs::canonicalize(&h).ok().filter(|r| *r != h);
+    std::iter::once(h).chain(resolved).collect()
 }
 
 /// The nearest directory at or above `cwd` holding a `.plasma` folder, else
 /// `cwd`. The home directory is never a project root.
 pub fn root(cwd: &Path) -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = homes();
     cwd.ancestors()
-        .take_while(|d| Some(*d) != home.as_deref())
+        .take_while(|d| !home.iter().any(|h| h == d))
         .find(|d| d.join(".plasma").is_dir())
         .unwrap_or(cwd)
         .to_owned()
@@ -124,13 +152,6 @@ pub fn estimate(s: &str) -> usize {
 fn read(p: PathBuf) -> Option<(PathBuf, String)> {
     let text = std::fs::read_to_string(&p).ok()?;
     (!text.trim().is_empty()).then_some((p, text))
-}
-
-pub(crate) fn config_dir() -> Option<PathBuf> {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-        .map(|d| d.join("plasma"))
 }
 
 fn today() -> String {

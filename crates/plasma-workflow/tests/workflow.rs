@@ -174,7 +174,10 @@ fn project_overrides_global_overrides_builtin() -> Test {
         wf.join("bad.ts"),
         "export const meta = { name: 'bad', description: 'x' }\nlet a: string = ''",
     )?;
-    let (defs, errs) = discover(project.path(), Some(global.path()));
+    let (defs, errs) = discover(&[
+        (global.path().to_path_buf(), Source::Global),
+        (wf.clone(), Source::Project),
+    ]);
     let by = |n: &str| defs.iter().find(|d| d.script.meta.name == n);
     assert_eq!(by("ultra").map(|d| d.source), Some(Source::Global));
     assert_eq!(
