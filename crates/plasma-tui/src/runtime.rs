@@ -951,16 +951,15 @@ impl Runtime {
             Action::DeleteForward => self.edit(|editor| editor.delete_forward()),
             Action::Insert(value) => self.insert(value),
             Action::PopupAccept => {
-                let accepted = self
-                    .view
-                    .popup
+                let popup = self.view.popup.take();
+                let accepted = popup
                     .as_ref()
                     .is_some_and(|popup| composer::accept(&mut self.state, popup));
-                if accepted {
+                let slash = popup.is_some_and(|popup| popup.kind == composer::PopupKind::Slash);
+                if accepted && !slash {
                     self.view.popup_dismissed = false;
                     self.refresh_popup();
                 } else {
-                    self.view.popup = None;
                     self.view.popup_dismissed = true;
                 }
                 self.dirty = true;

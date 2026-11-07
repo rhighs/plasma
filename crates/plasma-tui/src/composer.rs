@@ -264,7 +264,10 @@ pub fn accept(state: &mut AppState, popup: &Popup) -> bool {
     let end = popup.end.min(chars.len()).max(start);
     let before: String = chars[..start].iter().collect();
     let after: String = chars[end..].iter().collect();
-    let insertion = format!("{}{} ", popup.kind.trigger(), item.value);
+    let insertion = match popup.kind {
+        PopupKind::Slash => format!("/{}", item.value),
+        PopupKind::Mention => format!("@{} ", item.value),
+    };
     let next = format!("{before}{insertion}{after}");
     editor.set_text(next);
     editor.set_cursor(start + insertion.chars().count());

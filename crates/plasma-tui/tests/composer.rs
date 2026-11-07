@@ -62,7 +62,7 @@ fn a_slash_popup_completes_without_submitting() -> Test {
     assert!(popup.selected_item().is_some_and(|item| item.known));
 
     assert!(composer::accept(&mut state, &popup));
-    assert_eq!(state.composer.draft(), "/compact ");
+    assert_eq!(state.composer.draft(), "/compact");
     assert_eq!(
         state.composer.outbox_len(),
         0,
