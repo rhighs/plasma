@@ -154,6 +154,14 @@ impl Markdown {
         let mut lines = frozen.lines.clone();
         let tail = held_tail(&text[frozen.boundary..]);
         let tail_lines = self.parse(block, tail, width, theme, visible);
+        // The frozen prefix ends at a blank line, but a parse never emits a
+        // leading or trailing gap, so the break the source carries between the
+        // prefix and the live tail has to be put back here. Without it the tail
+        // sits directly under the last frozen line until the block closes and
+        // is parsed in one piece.
+        if !lines.is_empty() && !tail_lines.is_empty() {
+            lines.push(Line::default());
+        }
         append_lines(&mut lines, tail_lines);
         self.frozen.insert(block.clone(), frozen);
         trim_trailing_blank(&mut lines);

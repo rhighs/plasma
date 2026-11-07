@@ -795,6 +795,52 @@ fn a_closed_fence_highlights_while_the_block_still_streams() {
 }
 
 #[test]
+fn a_streaming_tail_keeps_the_blank_line_after_the_frozen_prefix() {
+    let block = plasma_tui_core::BlockId::new("msg_a", 0);
+    let text = "First paragraph.\n\nSecond paragraph streams";
+    let mut renderer = Renderer::new(theme());
+    let live = renderer
+        .markdown_mut()
+        .render(&block, text, false, 60, theme(), true);
+    assert!(
+        all_text(&live).contains("First paragraph.\n\nSecond paragraph streams"),
+        "the live tail must keep its paragraph break: {:?}",
+        all_text(&live)
+    );
+    let closed =
+        Renderer::new(theme())
+            .markdown_mut()
+            .render(&block, text, true, 60, theme(), true);
+    assert_eq!(all_text(&live), all_text(&closed));
+}
+
+#[test]
+fn a_streaming_tail_matches_the_closed_render_across_blocks() {
+    let block = plasma_tui_core::BlockId::new("msg_a", 0);
+    let samples = [
+        "## Title\n\nA paragraph.\n\nAnother paragraph.",
+        "- one\n- two\n\nAfter the list.",
+        "> quoted\n\nAfter the quote.",
+        "```rust\nfn main() {}\n```\n\nAfter the fence.",
+    ];
+    for sample in samples {
+        let live =
+            Renderer::new(theme())
+                .markdown_mut()
+                .render(&block, sample, false, 60, theme(), true);
+        let closed =
+            Renderer::new(theme())
+                .markdown_mut()
+                .render(&block, sample, true, 60, theme(), true);
+        assert_eq!(
+            all_text(&live),
+            all_text(&closed),
+            "streaming and closed renders must agree for {sample:?}"
+        );
+    }
+}
+
+#[test]
 fn stable_prefix_is_not_parsed_twice() {
     let mut renderer = Renderer::new(theme());
     let block = plasma_tui_core::BlockId::new("msg_a", 0);
