@@ -169,8 +169,6 @@ impl SeenEvents {
 pub struct LocationState {
     pub info: Option<LocationInfo>,
     pub config: Config,
-    /// Set by `location.shutdown`; a read is pending.
-    pub stale: bool,
     /// The checked-out branch from `vcs.get`, when the location has one.
     pub branch: Option<String>,
 }

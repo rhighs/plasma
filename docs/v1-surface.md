@@ -107,11 +107,9 @@ Deferred: 24 of 73 operations.
 
 | Event | Surface |
 | --- | --- |
-| `config.updated` | SSE live or durable |
 | `form.cancelled` | SSE live or durable |
 | `form.created` | SSE live or durable |
 | `form.replied` | SSE live or durable |
-| `location.shutdown` | SSE live or durable |
 | `permission.asked` | SSE live or durable |
 | `permission.replied` | SSE live or durable |
 | `server.connected` | SSE live or durable |
@@ -126,7 +124,6 @@ Deferred: 24 of 73 operations.
 | `session.reasoning.delta` | SSE live or durable |
 | `session.reasoning.ended` | SSE live or durable |
 | `session.reasoning.started` | SSE live or durable |
-| `session.retry.scheduled` | SSE live or durable |
 | `session.status` | SSE live or durable |
 | `session.step.ended` | SSE live or durable |
 | `session.step.failed` | SSE live or durable |
@@ -137,17 +134,15 @@ Deferred: 24 of 73 operations.
 | `session.text.started` | SSE live or durable |
 | `session.tool.called` | SSE live or durable |
 | `session.tool.failed` | SSE live or durable |
-| `session.tool.input.delta` | SSE live or durable |
 | `session.tool.input.ended` | SSE live or durable |
 | `session.tool.input.started` | SSE live or durable |
 | `session.tool.progress` | SSE live or durable |
 | `session.tool.success` | SSE live or durable |
-| `session.usage.updated` | SSE live or durable |
 | `task.updated` | SSE live or durable |
 | `workflow.run.updated` | SSE live or durable |
 | `workflow.step.updated` | SSE live or durable |
 
-Kept: 39 events. There are no deferred events: every event the TUI reducer
+Kept: 34 events. There are no deferred events: every event the TUI reducer
 handles belongs to the conversation loop or orchestration.
 
 ## Deferred events

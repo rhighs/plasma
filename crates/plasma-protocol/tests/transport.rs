@@ -3,7 +3,7 @@
 
 use plasma_protocol::client::{Client, Endpoint, Registration};
 use plasma_protocol::error::Error;
-use plasma_protocol::sse::{ConnectionState, EventClient, EventSource};
+use plasma_protocol::sse::{EventClient, EventSource};
 use plasma_protocol::{LocationInfo, LocationQuery};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -240,13 +240,12 @@ fn plaintext_is_rejected_outside_loopback_without_an_opt_in() {
 async fn the_event_stream_must_start_with_server_connected() -> Test {
     let server = Server::start(vec![sse_response(&delta("evt_1", "early"))]).await?;
     let source = EventSource::Endpoint(Endpoint::parse(&server.url)?);
-    let mut events = EventClient::new(source)?.with_retry_delay(Duration::ZERO);
+    let mut events = EventClient::new(source)?;
     let error = match events.subscribe().await {
         Ok(()) => return Err("a stream without server.connected was accepted".into()),
         Err(error) => error,
     };
     assert!(matches!(&error, Error::Malformed(_)), "unexpected {error}");
-    assert_eq!(events.state(), ConnectionState::Disconnected);
     server.finish().await;
     Ok(())
 }
@@ -260,10 +259,8 @@ async fn subscribe_delivers_connected_then_events() -> Test {
     );
     let server = Server::start(vec![sse_response(&frames)]).await?;
     let source = EventSource::Endpoint(Endpoint::parse(&server.url)?.with_password("secret"));
-    let mut events = EventClient::new(source)?.with_retry_delay(Duration::ZERO);
-    assert_eq!(events.state(), ConnectionState::Disconnected);
+    let mut events = EventClient::new(source)?;
     events.subscribe().await?;
-    assert_eq!(events.state(), ConnectionState::Connected);
     let first = events.next().await?;
     assert_eq!(first.id, "evt_1");
     assert_eq!(first.event_type, "server.connected");
@@ -272,7 +269,6 @@ async fn subscribe_delivers_connected_then_events() -> Test {
     assert_eq!(second.data["text"], "hello");
     let closed = events.next().await;
     assert!(closed.is_err(), "the closed stream should fail");
-    assert_eq!(events.state(), ConnectionState::Disconnected);
     let request = server.request(0)?;
     server.finish().await;
     assert!(
@@ -306,15 +302,14 @@ async fn reconnect_rereads_the_registration_file() -> Test {
     let path = registration_path("reconnect");
     write_registration(&path, &first.url, "password-a")?;
 
-    let mut events = EventClient::from_registration(&path, false)?.with_retry_delay(Duration::ZERO);
+    let mut events = EventClient::from_registration(&path, false)?;
     events.subscribe().await?;
     assert_eq!(events.next().await?.event_type, "server.connected");
     assert_eq!(events.next().await?.id, "evt_a_2");
     assert!(events.next().await.is_err());
 
     write_registration(&path, &second.url, "password-b")?;
-    events.reconnect().await?;
-    assert_eq!(events.state(), ConnectionState::Connected);
+    events.subscribe().await?;
     assert_eq!(events.next().await?.id, "evt_b");
     assert_eq!(events.next().await?.id, "evt_b_2");
     let _ = std::fs::remove_file(&path);
@@ -332,7 +327,7 @@ async fn reconnect_rereads_the_registration_file() -> Test {
 async fn reconnect_without_a_registration_file_fails_retryably() -> Test {
     let path = registration_path("missing");
     let _ = std::fs::remove_file(&path);
-    let mut events = EventClient::from_registration(&path, false)?.with_retry_delay(Duration::ZERO);
+    let mut events = EventClient::from_registration(&path, false)?;
     let error = match events.subscribe().await {
         Ok(()) => return Err("a missing registration file connected".into()),
         Err(error) => error,
@@ -341,7 +336,6 @@ async fn reconnect_without_a_registration_file_fails_retryably() -> Test {
         matches!(&error, Error::Registration(_)),
         "unexpected {error}"
     );
-    assert_eq!(events.state(), ConnectionState::Disconnected);
     Ok(())
 }
 
@@ -459,7 +453,7 @@ async fn an_undecodable_frame_is_skipped_without_dropping_the_stream() -> Test {
     );
     let server = Server::start(vec![sse_response(&frames)]).await?;
     let source = EventSource::Endpoint(Endpoint::parse(&server.url)?);
-    let mut events = EventClient::new(source)?.with_retry_delay(Duration::ZERO);
+    let mut events = EventClient::new(source)?;
     events.subscribe().await?;
     assert_eq!(events.next().await?.id, "evt_1");
     assert_eq!(events.next().await?.id, "evt_2");
@@ -476,9 +470,7 @@ async fn a_silent_event_stream_fails_retryably() -> Test {
     );
     let (url, handle) = silent_server(head).await?;
     let source = EventSource::Endpoint(Endpoint::parse(&url)?);
-    let mut events = EventClient::new(source)?
-        .with_retry_delay(Duration::ZERO)
-        .with_idle_timeout(Duration::from_millis(100));
+    let mut events = EventClient::new(source)?.with_idle_timeout(Duration::from_millis(100));
     events.subscribe().await?;
     assert_eq!(events.next().await?.id, "evt_1");
     let error = match events.next().await {
@@ -486,7 +478,6 @@ async fn a_silent_event_stream_fails_retryably() -> Test {
         Err(error) => error,
     };
     assert!(error.is_retryable(), "{error}");
-    assert_eq!(events.state(), ConnectionState::Disconnected);
     handle.abort();
     Ok(())
 }

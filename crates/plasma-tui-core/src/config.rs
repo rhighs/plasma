@@ -9,31 +9,19 @@ use plasma_protocol::{ConfigEntry, ModelSelector};
 use std::collections::BTreeMap;
 
 /// The subset of `GET /api/config` the TUI uses.
-///
-/// `config.updated` carries no payload: it means the server dropped its cached
-/// configuration, so the client marks this value stale and refetches it through
-/// the effect the reducer returns.
 #[derive(Debug, Clone, Default)]
 pub struct Config {
     /// Whether a read has completed at least once.
     pub loaded: bool,
-    /// Whether the server invalidated the cached value.
-    pub stale: bool,
     pub default_agent: Option<String>,
     pub model: Option<String>,
 }
 
 impl Config {
-    /// Mark the cached value as needing a fresh read.
-    pub fn mark_stale(&mut self) {
-        self.stale = true;
-    }
-
     /// Apply one successful `config.get` response. The last document wins,
     /// matching the server's merged-config ordering.
     pub fn apply(&mut self, entries: &[ConfigEntry]) {
         self.loaded = true;
-        self.stale = false;
         for entry in entries {
             let ConfigEntry::Document { info, .. } = entry else {
                 continue;

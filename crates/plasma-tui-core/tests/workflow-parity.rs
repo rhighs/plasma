@@ -168,6 +168,10 @@ fn with_run(state: &mut AppState) -> Test {
                 "background": true,
                 "agent": "build",
                 "workflow": { "runID": "wfr_1", "stepID": "step_b1" },
+                "usage": {
+                    "cost": 0.5,
+                    "tokens": { "input": 700, "output": 300, "reasoning": 0, "cache": { "read": 0, "write": 0 } }
+                },
                 "attempt": 2,
                 "stalled": true,
                 "waitingUntil": 9000,
@@ -213,17 +217,6 @@ fn with_run(state: &mut AppState) -> Test {
                 "agent": "verify",
                 "time": { "created": 2000.0, "updated": 2800.0, "started": 2000.0, "completed": 2800.0 }
             }
-        }),
-    )?;
-    send_json(
-        state,
-        "evt_usage_child",
-        "session.usage.updated",
-        3000.0,
-        json!({
-            "sessionID": "ses_child",
-            "cost": 0.5,
-            "tokens": { "input": 700, "output": 300, "reasoning": 0, "cache": { "read": 0, "write": 0 } }
         }),
     )?;
     Ok(())
@@ -665,6 +658,10 @@ fn an_attempt_restarted_after_a_stall_keeps_the_reason() -> Test {
                 "background": true,
                 "agent": "build",
                 "workflow": { "runID": "wfr_1", "stepID": "step_b1" },
+                "usage": {
+                    "cost": 0.5,
+                    "tokens": { "input": 700, "output": 300, "reasoning": 0, "cache": { "read": 0, "write": 0 } }
+                },
                 "attempt": 2,
                 "stallRestarted": true,
                 "time": { "created": 1600.0, "updated": 3500.0, "started": 1600.0 }

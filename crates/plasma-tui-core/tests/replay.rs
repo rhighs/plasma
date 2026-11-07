@@ -53,7 +53,7 @@ fn replay_produces_ordered_stable_blocks() -> Test {
         .sessions
         .get("ses_1")
         .ok_or("missing session summary")?;
-    assert_eq!(summary.cost, 0.02);
+    assert_eq!(summary.cost, 0.01);
     assert_eq!(summary.tokens.input, 10.0);
     Ok(())
 }

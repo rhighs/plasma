@@ -28,27 +28,15 @@ fn projected(order: &[&str]) -> Result<plasma_tui_core::WorkflowProjection, Box<
 
 #[test]
 fn task_and_step_order_do_not_change_projection() -> Test {
-    let first = projected(&[
-        "workflow.step.updated",
-        "task.updated",
-        "session.usage.updated",
-    ])?;
-    let second = projected(&[
-        "task.updated",
-        "session.usage.updated",
-        "workflow.step.updated",
-    ])?;
+    let first = projected(&["workflow.step.updated", "task.updated"])?;
+    let second = projected(&["task.updated", "workflow.step.updated"])?;
     assert_eq!(format!("{first:?}"), format!("{second:?}"));
     Ok(())
 }
 
 #[test]
 fn projection_joins_phase_task_state_attempt_and_usage() -> Test {
-    let projection = projected(&[
-        "workflow.step.updated",
-        "task.updated",
-        "session.usage.updated",
-    ])?;
+    let projection = projected(&["workflow.step.updated", "task.updated"])?;
     assert_eq!(projection.phases.len(), 1);
     assert_eq!(projection.phases[0].title, "Plan");
     assert_eq!(projection.phases[0].agents, vec![0]);

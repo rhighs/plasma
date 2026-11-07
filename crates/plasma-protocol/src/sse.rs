@@ -2,9 +2,9 @@
 //!
 //! The decoder owns the SSE grammar the server uses (`data:` frames separated
 //! by a blank line, comments for the heartbeat) and a hard per-frame cap. The
-//! client owns the handshake (`server.connected` must arrive first), the
-//! connection state and the reconnect policy; each reconnect re-reads the
-//! registration file so a restarted server's URL and password are picked up.
+//! client owns the handshake (`server.connected` must arrive first); each
+//! subscribe re-reads the registration file so a restarted server's URL and
+//! password are picked up. The caller owns the reconnect policy.
 
 use crate::client::{Endpoint, Registration, http_client, is_event_stream, join, response_error};
 use crate::error::{Error, Result};
@@ -20,26 +20,9 @@ use std::time::Duration;
 /// The hard cap for one frame, counted in bytes before the terminating blank line.
 pub const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 
-/// The default reconnect delay before the first retry.
-const DEFAULT_RETRY_DELAY: Duration = Duration::from_secs(1);
-/// The reconnect delay ceiling.
-const MAX_RETRY_DELAY: Duration = Duration::from_secs(30);
 /// The server sends a heartbeat every 15 s. Three missed heartbeats mean the
 /// connection is half-open, and the stream fails so the client reconnects.
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(45);
-
-/// What the connection is doing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConnectionState {
-    /// No live stream.
-    Disconnected,
-    /// The first attempt is in flight.
-    Connecting,
-    /// `server.connected` arrived; the stream is live.
-    Connected,
-    /// A retry is in flight.
-    Reconnecting,
-}
 
 /// One decoded item from the byte stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -194,13 +177,10 @@ pub enum EventSource {
     },
 }
 
-/// A reconnecting `GET /api/event` client.
+/// A `GET /api/event` client.
 pub struct EventClient {
     http: reqwest::Client,
     source: EventSource,
-    state: ConnectionState,
-    attempt: u32,
-    retry_delay: Duration,
     idle_timeout: Duration,
     oversized: u64,
     malformed: u64,
@@ -227,9 +207,6 @@ impl EventClient {
         Ok(Self {
             http: http_client()?,
             source,
-            state: ConnectionState::Disconnected,
-            attempt: 0,
-            retry_delay: DEFAULT_RETRY_DELAY,
             idle_timeout: IDLE_TIMEOUT,
             oversized: 0,
             malformed: 0,
@@ -245,26 +222,10 @@ impl EventClient {
         })
     }
 
-    /// Override the base reconnect delay. Zero makes reconnects immediate.
-    pub fn with_retry_delay(mut self, delay: Duration) -> Self {
-        self.retry_delay = delay;
-        self
-    }
-
     /// Override how long a silent stream may stay open, for tests.
     pub fn with_idle_timeout(mut self, timeout: Duration) -> Self {
         self.idle_timeout = timeout;
         self
-    }
-
-    /// The current connection state.
-    pub fn state(&self) -> ConnectionState {
-        self.state
-    }
-
-    /// How many reconnect attempts have failed in a row.
-    pub fn attempt(&self) -> u32 {
-        self.attempt
     }
 
     /// How many oversized frames have been dropped.
@@ -287,30 +248,18 @@ impl EventClient {
     /// The attempt only succeeds once a `server.connected` event has arrived.
     /// That event stays queued and is returned by the first [`EventClient::next`].
     pub async fn subscribe(&mut self) -> Result<()> {
-        self.state = if self.attempt == 0 {
-            ConnectionState::Connecting
-        } else {
-            ConnectionState::Reconnecting
-        };
-        match self.open().await {
-            Ok(()) => Ok(()),
-            Err(error) => {
-                self.subscription = None;
-                self.state = ConnectionState::Disconnected;
-                Err(error)
-            }
-        }
+        self.subscription = None;
+        self.open().await
     }
 
     /// Read the next event.
     ///
-    /// A closed stream or a failed read clears the subscription, marks the
-    /// connection disconnected and returns a retryable error.
+    /// A closed stream or a failed read clears the subscription and returns a
+    /// retryable error.
     pub async fn next(&mut self) -> Result<Event> {
         let mut dropped = Dropped::default();
         let outcome = {
             let Some(subscription) = self.subscription.as_mut() else {
-                self.state = ConnectionState::Disconnected;
                 return Err(Error::Retryable(
                     "event stream is not connected".to_string(),
                 ));
@@ -322,38 +271,13 @@ impl EventClient {
             Ok(Some(event)) => Ok(event),
             Ok(None) => {
                 self.subscription = None;
-                self.state = ConnectionState::Disconnected;
                 Err(Error::Retryable("event stream closed".to_string()))
             }
             Err(error) => {
                 self.subscription = None;
-                self.state = ConnectionState::Disconnected;
                 Err(error)
             }
         }
-    }
-
-    /// Drop the live stream without treating it as a failure.
-    pub fn disconnect(&mut self) {
-        self.subscription = None;
-        self.state = ConnectionState::Disconnected;
-    }
-
-    /// Reconnect with exponential backoff, resolving the endpoint again.
-    pub async fn reconnect(&mut self) -> Result<()> {
-        self.disconnect();
-        self.state = ConnectionState::Reconnecting;
-        let delay = self.retry_delay_for(self.attempt);
-        if !delay.is_zero() {
-            tokio::time::sleep(delay).await;
-        }
-        self.attempt = self.attempt.saturating_add(1);
-        self.subscribe().await
-    }
-
-    fn retry_delay_for(&self, attempt: u32) -> Duration {
-        let factor = 1u32.checked_shl(attempt.min(5)).unwrap_or(32);
-        self.retry_delay.saturating_mul(factor).min(MAX_RETRY_DELAY)
     }
 
     fn resolve(&self) -> Result<Endpoint> {
@@ -415,8 +339,6 @@ impl EventClient {
         }
         subscription.pending.push_front(first);
         self.subscription = Some(subscription);
-        self.state = ConnectionState::Connected;
-        self.attempt = 0;
         Ok(())
     }
 }

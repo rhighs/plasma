@@ -60,7 +60,7 @@ pub use transcript::{
     MessageKind, OMITTED_LINE, PAGE_SIZE, RECENT_MESSAGES, ReasoningPart, TextPart, ToolCall,
     ToolInput, ToolPart, ToolRunBlock, ToolStatus, Transcript, TranscriptMessage,
 };
-pub use update::{CONNECTION_LOST, LOCATION_RELOADED, update};
+pub use update::{CONNECTION_LOST, update};
 pub use workflow::{
     AgentCall, AgentDetail, AgentRow, AgentStatus, AgentTask, ApprovalDecision, ApprovalDialog,
     ApprovalEntry, Approvals, CallStatus, IDLE_MS, LARGE_RUN_AGENTS, LARGE_RUN_TOKENS,
