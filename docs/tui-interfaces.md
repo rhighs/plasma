@@ -6,8 +6,8 @@ The TUI is the Rust client in three crates. `crates/plasma-tui` owns rendering, 
 
 The client draws in one of two screens (`terminal.screen`, `--inline` / `--fullscreen`, or `/mode` while running; see [settings](settings.md)).
 
-- **Fullscreen** (the default) owns the alternate screen. The transcript fills the rows above the composer and follows the newest row. `pageup`, `pagedown` and the mouse wheel scroll it; while it is scrolled up, the composer's top border reads `↓ N more · end jumps to latest`, and new output does not move the rows in view. Every item's wrapped rows are cached per width and message revision, so a frame only wraps what changed. On quit the transcript is printed to the main screen, so it stays in the terminal's scrollback.
-- **Inline** never enters the alternate screen. Committed history goes to the terminal's native scrollback, so scrolling, search and copy are the terminal's own. The client owns only an inline viewport at the bottom of the screen. It takes a third of the terminal height, between 6 and 22 rows (`layout::inline_height`).
+- **Fullscreen** (the default) owns the alternate screen. The transcript fills the rows above the composer and follows the newest row. `pageup`, `pagedown` and the mouse wheel scroll it; while it is scrolled up, the composer's top border reads `↓ N more · end jumps to latest`, and new output does not move the rows in view. Every item's wrapped rows are cached per width and message revision, so a frame only wraps what changed. A click on a tool call, on the `+N more` row of a long run or on a finished subagent expands that one item in place, and a second click collapses it; the clicked row stays under the pointer. On quit the transcript is printed to the main screen, so it stays in the terminal's scrollback.
+- **Inline** never enters the alternate screen and never enables mouse reporting. Committed history goes to the terminal's native scrollback, so scrolling, search and copy are the terminal's own. Mouse reporting would capture the wheel and drag for the whole terminal, not only the viewport, so inline has no click-to-expand: tool calls stay collapsed, and `/fullscreen` shows them expanded. The client owns only an inline viewport at the bottom of the screen. It takes a third of the terminal height, between 6 and 22 rows (`layout::inline_height`).
 
 Every frame is wrapped in a synchronized update, and stream events only mark the screen dirty: the next input or 33 ms tick draws, so a burst of deltas costs one frame. Every exit path, including `SIGTERM`, `SIGINT` and `SIGHUP`, quits through the runtime loop, erases the inline viewport and leaves the cursor on its top row, so the next writer never lands on a stale prompt.
 
@@ -29,11 +29,11 @@ The composer and the status line always exist. When rows are short, the agents p
 `transcript::Renderer::plan` splits every render pass into rows to commit and rows to keep live. A block is committed to scrollback only when all of these conditions are true:
 
 - It is complete. A streaming text block or a running tool run stays live.
-- It is not the newest tool run. The newest run stays in the viewport so `ctrl+o` can expand it.
+- It is not the newest tool run. The newest run stays in the viewport while the turn may add calls to it.
 - No earlier block is still live. Order is kept: when one block is held, every later block is held too.
 - No permission or form is pending. A request stays next to the conversation it interrupts.
 
-The client writes a committed block once, above the viewport, and never repaints it. The run detail (`ctrl+o`) renders from the block's source, not from scrollback.
+The client writes a committed block once, above the viewport, and never repaints it.
 
 Two operations write history again:
 

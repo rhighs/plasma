@@ -22,7 +22,7 @@ use crate::overlays;
 pub use crate::overlays::OverlayView;
 use crate::terminal::{self, TerminalSession};
 use crate::theme::{TextRole, Theme};
-use crate::transcript::{self, Renderer};
+use crate::transcript::{self, Fold, Renderer};
 use crate::wiring::{self, Handshake, HandshakeArgs, Session};
 use plasma_protocol::LocationQuery;
 use plasma_protocol::client::Client;
@@ -123,20 +123,15 @@ pub fn composer_contents(
 }
 
 /// Who owns the next key press, from the state and the runtime's own view.
-pub fn key_context(
-    state: &AppState,
-    popup: bool,
-    run_detail: bool,
-    workflow: WorkflowInput,
-) -> KeyContext {
+pub fn key_context(state: &AppState, popup: bool, workflow: WorkflowInput) -> KeyContext {
     let active = state.active_session();
     let scope = state.request_scope();
     let permission = state.requests.permission_in(&scope).is_some();
     let form = state.requests.form_in(&scope).is_some();
-    // An overlay or the run detail can cover the request zone, so it keeps the
-    // keys: a filter typed there must never answer a request the operator
-    // cannot see. The request owns the keys again once it is closed.
-    let overlay = !state.overlays.is_empty() || run_detail;
+    // An overlay can cover the request zone, so it keeps the keys: a filter
+    // typed there must never answer a request the operator cannot see. The
+    // request owns the keys again once it is closed.
+    let overlay = !state.overlays.is_empty();
     KeyContext {
         // A request drawn in the draft's place owns the keys; the popup of the
         // hidden draft waits until it is answered.
@@ -282,7 +277,7 @@ pub fn reemit(
 ) -> Option<HistoryEmission> {
     state.active_session()?;
     let blocks = state.blocks();
-    let subagents = transcript::subagents(state);
+    let subagents = transcript::subagents(&state.workflow, state.active_session());
     let mut output = HistoryEmission::default();
     for item in transcript::sequence(&blocks, &subagents) {
         if !item.complete() {
@@ -314,7 +309,7 @@ pub fn emission(
     // The page is a suffix of the session's blocks; subagents keep their place
     // inside it, and one spawned before the page stays outside it.
     let blocks = state.blocks();
-    let subagents = transcript::subagents(state);
+    let subagents = transcript::subagents(&state.workflow, state.active_session());
     let items = transcript::sequence(&blocks, &subagents);
     // A run left out because its subagents draw it has no item; the page
     // starts at the first of its blocks that has one.
@@ -414,7 +409,6 @@ struct View {
     popup: Option<Popup>,
     /// Escape closed the popup; editing opens it again.
     popup_dismissed: bool,
-    run_detail: Option<BlockId>,
     /// The sessions escape returns to.
     trail: Trail,
     /// The `@` query the last file lookup was sent for.
@@ -447,6 +441,10 @@ pub struct Runtime {
     mode: ScreenMode,
     /// Transcript rows the last fullscreen frame showed, for paging.
     page_rows: usize,
+    /// What a click on each transcript row of the last fullscreen frame
+    /// toggles, from the screen row `click_top` down.
+    click_rows: Vec<Option<Fold>>,
+    click_top: u16,
     quit: bool,
     dirty: bool,
     focused: bool,
@@ -547,7 +545,7 @@ impl Runtime {
         let (inbox_tx, inbox) = tokio::sync::mpsc::unbounded_channel();
         let (input_tx, inputs) = tokio::sync::mpsc::unbounded_channel();
         spawn_input(input_tx);
-        spawn_events(events, inbox_tx.clone());
+        spawn_events(events, inbox_tx.clone(), log.clone());
 
         let ordered_tx = spawn_ordered(Arc::clone(&client), inbox_tx.clone());
         let mut state = AppState::default();
@@ -570,9 +568,11 @@ impl Runtime {
                 .overlays
                 .set_reasoning_visible(&session_id, reasoning_default);
         }
+        let mut renderer = Renderer::new(theme);
+        renderer.set_clickable(mode == ScreenMode::Fullscreen);
         let runtime = Self {
             state,
-            renderer: Renderer::new(theme),
+            renderer,
             terminal,
             theme,
             client,
@@ -589,6 +589,8 @@ impl Runtime {
             view: View::default(),
             mode,
             page_rows: 0,
+            click_rows: Vec::new(),
+            click_top: 0,
             quit: false,
             dirty: true,
             focused: true,
@@ -707,7 +709,7 @@ impl Runtime {
     fn transcript_rows(&mut self) -> Vec<Line<'static>> {
         let now = self.state.connection.now();
         let blocks = self.state.blocks();
-        let subagents = transcript::subagents(&self.state);
+        let subagents = transcript::subagents(&self.state.workflow, self.state.active_session());
         let items = transcript::sequence(&blocks, &subagents);
         let mut rows = transcript_head(&self.state, self.last_width, self.theme);
         let total = self.renderer.measure(&items, now, self.last_width);
@@ -730,9 +732,11 @@ impl Runtime {
                     }
                 }
                 if press == Press::Up {
-                    // A click selects nothing; a drag copies on the next frame.
+                    // A click selects nothing and toggles the item under it;
+                    // a drag copies on the next frame.
                     if self.selection.is_some_and(|selection| selection.is_empty()) {
                         self.selection = None;
+                        self.click(row);
                     } else {
                         self.copy_selection = true;
                     }
@@ -775,7 +779,6 @@ impl Runtime {
         key_context(
             &self.state,
             self.view.popup.is_some(),
-            self.view.run_detail.is_some(),
             self.workflow_input(),
         )
     }
@@ -912,21 +915,8 @@ impl Runtime {
             Action::OpenPalette => self.push(Overlay::Palette),
             Action::OpenWorkflows => self.push(Overlay::Workflows),
             Action::OpenHelp => self.push(Overlay::Help),
-            // The first press opens the newest run; each further press steps
-            // to the next older one.
-            Action::OpenRunDetail => {
-                let current = self.view.run_detail.clone();
-                if let Some(id) = transcript::step_run(&self.state, current.as_ref(), -1) {
-                    self.view.run_detail = Some(id);
-                    self.dirty = true;
-                }
-            }
             Action::Back => {
                 if self.view.popup.take().is_some() || self.view.agent_focus.take().is_some() {
-                    self.dirty = true;
-                    return;
-                }
-                if self.view.run_detail.take().is_some() {
                     self.dirty = true;
                     return;
                 }
@@ -1234,13 +1224,6 @@ impl Runtime {
             self.send(Msg::OverlayMove { delta });
             return;
         }
-        if let Some(current) = self.view.run_detail.clone() {
-            if let Some(id) = transcript::step_run(&self.state, Some(&current), delta) {
-                self.view.run_detail = Some(id);
-                self.dirty = true;
-            }
-            return;
-        }
         // Down from an empty draft walks into the agents under the composer;
         // up from the first of them returns to the draft.
         let panel = agents::panel(&self.state);
@@ -1280,6 +1263,34 @@ impl Runtime {
                 total_rows: total,
             });
         }
+    }
+
+    /// Toggle the tool call, run or subagent drawn on screen `row`. Only the
+    /// fullscreen view captures the mouse; a completion popup covers the
+    /// transcript rows under it.
+    fn click(&mut self, row: u16) {
+        if self.mode != ScreenMode::Fullscreen || self.view.popup.is_some() {
+            return;
+        }
+        let Some(fold) = row
+            .checked_sub(self.click_top)
+            .and_then(|index| self.click_rows.get(usize::from(index)))
+            .cloned()
+            .flatten()
+        else {
+            return;
+        };
+        let now = self.state.connection.now();
+        toggle_fold(
+            &mut self.renderer,
+            &mut self.state,
+            fold,
+            now,
+            self.last_width,
+            self.page_rows,
+            self.theme,
+        );
+        self.dirty = true;
     }
 
     /// Scroll the fullscreen transcript. Inline mode leaves scrolling to the
@@ -1406,7 +1417,6 @@ impl Runtime {
             self.renderer.reset();
             self.emitted = None;
             self.view.popup = None;
-            self.view.run_detail = None;
             self.record_reload_state();
             // `session.thinking` from `cli.json` is the default for a session
             // this process has not toggled yet. An explicit toggle wins and is
@@ -1449,9 +1459,9 @@ impl Runtime {
         if let Msg::Connection { status, .. } = &msg {
             self.log.event(&format!("connection {status:?}"));
         }
-        // The PTY smoke (script/smoke/tui-rust.ts) waits on these lines to see a
-        // turn settle. They carry the event type and session id only, never a
-        // transcript body.
+        // The PTY smoke (script/smoke/plasma-rust-smoke.py) waits on these
+        // lines to see a turn settle. They carry the event type and session
+        // id only, never a transcript body.
         if let Msg::Event(event) = &msg
             && (event.event_type.starts_with("session.execution")
                 || event.event_type == "session.status")
@@ -1633,6 +1643,9 @@ impl Runtime {
             let _ = self.terminal.clear_scrollback();
         }
         self.renderer.reset();
+        self.renderer
+            .set_clickable(self.mode == ScreenMode::Fullscreen);
+        self.click_rows.clear();
         self.emitted = None;
         self.last_area = Rect::default();
         self.state.scroll.follow();
@@ -1705,7 +1718,9 @@ impl Runtime {
             theme,
         );
         self.page_rows = height;
-        screen.tail = tail;
+        self.click_top = view.tail.y + u16::from(screen.breadcrumb.is_some());
+        self.click_rows = tail.targets;
+        screen.tail = tail.lines;
         if !self.state.scroll.following() {
             screen.rule = Some(layout::latest_rule(
                 self.state.scroll.offset(),
@@ -1769,7 +1784,8 @@ impl Runtime {
             // Every older complete block is deliberately outside the page and
             // must never be painted: the omission line stands in for it.
             let blocks = self.state.blocks();
-            let subagents = transcript::subagents(&self.state);
+            let subagents =
+                transcript::subagents(&self.state.workflow, self.state.active_session());
             let suppressed: Vec<BlockId> = transcript::sequence(&blocks, &subagents)
                 .into_iter()
                 .filter(|item| item.complete())
@@ -1781,7 +1797,7 @@ impl Runtime {
 
         let plan = self.renderer.plan(
             &self.state.blocks(),
-            &transcript::subagents(&self.state),
+            &transcript::subagents(&self.state.workflow, self.state.active_session()),
             holds_commits(&self.state, self.emitted.as_deref()),
             now,
             width,
@@ -1869,12 +1885,9 @@ impl Runtime {
     }
 
     /// The filter typed into the top list dialog; `None` for a dialog that
-    /// takes no filter, such as a tool run or a `/btw` answer.
+    /// takes no filter, such as a `/btw` answer.
     fn dialog_filter(&self) -> Option<&str> {
-        if self.view.run_detail.is_some()
-            || self.state.workflow.view().is_some()
-            || self.state.workflow.dialog().is_some()
-        {
+        if self.state.workflow.view().is_some() || self.state.workflow.dialog().is_some() {
             return None;
         }
         let surface = self.state.overlays.top_surface()?;
@@ -1882,30 +1895,6 @@ impl Runtime {
     }
 
     fn overlay(&self, width: u16, rows: usize) -> Option<OverlayView> {
-        if let Some(id) = &self.view.run_detail {
-            return transcript::run_detail(
-                &self.state,
-                id,
-                width.saturating_sub(layout::COMPOSER_INSET),
-                self.theme,
-            )
-            .map(|lines| OverlayView {
-                title: transcript::run_position(&self.state, id).map_or_else(
-                    || "tool run".to_string(),
-                    |(index, total)| format!("tool run {index} of {total}"),
-                ),
-                lines,
-                footer: Some(Line::from(Span::styled(
-                    format!(
-                        "{up} ctrl+o older {separator} {down} newer {separator} esc close",
-                        up = self.theme.up(),
-                        down = self.theme.down(),
-                        separator = self.theme.separator(),
-                    ),
-                    self.theme.style(TextRole::Faint),
-                ))),
-            });
-        }
         overlays::view_in(
             &self.state,
             self.state.connection.now(),
@@ -2017,6 +2006,13 @@ pub fn tick_redraws(state: &AppState) -> bool {
     state.connection.is_connected() && (live || running || workflow_open || waiting || agents)
 }
 
+/// The rows a fullscreen view shows, and what a click on each toggles.
+#[derive(Debug, Clone, Default)]
+pub struct FullscreenTail {
+    pub lines: Vec<Line<'static>>,
+    pub targets: Vec<Option<Fold>>,
+}
+
 /// The fullscreen transcript rows a view of `height` rows shows: the omission
 /// line of a truncated session, then every retained item joined by a blank
 /// row, scrolled by `state.scroll`. Measuring here also pins a scrolled view
@@ -2028,24 +2024,53 @@ pub fn fullscreen_tail(
     width: u16,
     height: usize,
     theme: Theme,
-) -> Vec<Line<'static>> {
+) -> FullscreenTail {
     let head = transcript_head(state, width, theme);
     let blocks = state.blocks();
-    let subagents = transcript::subagents(state);
+    let subagents = transcript::subagents(&state.workflow, state.active_session());
     let items = transcript::sequence(&blocks, &subagents);
     let total = head.len() + renderer.measure(&items, now, width);
     state.scroll.measure(total, height);
     let end = total - state.scroll.offset();
     let start = end.saturating_sub(height);
-    let mut tail: Vec<Line<'static>> = head
-        .get(start.min(head.len())..end.min(head.len()))
+    let shown = start.min(head.len())..end.min(head.len());
+    let mut lines: Vec<Line<'static>> = head
+        .get(shown.clone())
         .map(<[Line<'static>]>::to_vec)
         .unwrap_or_default();
-    tail.extend(renderer.rows(
-        &items,
-        start.saturating_sub(head.len())..end.saturating_sub(head.len()),
-    ));
-    tail
+    let mut targets = vec![None; shown.len()];
+    let rows = start.saturating_sub(head.len())..end.saturating_sub(head.len());
+    lines.extend(renderer.rows(&items, rows.clone()));
+    targets.extend(renderer.targets(&items, rows));
+    FullscreenTail { lines, targets }
+}
+
+/// Expand or collapse `fold` in the fullscreen view and keep the rows above
+/// it where they were, so the clicked row stays under the pointer.
+pub fn toggle_fold(
+    renderer: &mut Renderer,
+    state: &mut AppState,
+    fold: Fold,
+    now: f64,
+    width: u16,
+    height: usize,
+    theme: Theme,
+) {
+    let head = transcript_head(state, width, theme).len();
+    let blocks = state.blocks();
+    let subagents = transcript::subagents(&state.workflow, state.active_session());
+    let items = transcript::sequence(&blocks, &subagents);
+    let before = renderer.measure(&items, now, width);
+    renderer.toggle(fold);
+    let after = renderer.measure(&items, now, width);
+    let following = state.scroll.following();
+    // A scrolled view already keeps its top row when the transcript grows.
+    state.scroll.measure(head + after, height);
+    let delta = isize::try_from(after).unwrap_or(isize::MAX)
+        - isize::try_from(before).unwrap_or(isize::MAX);
+    if (following && delta > 0) || delta < 0 {
+        state.scroll.scroll(-delta);
+    }
 }
 
 /// The omission line above a truncated fullscreen transcript.
@@ -2173,7 +2198,11 @@ fn spawn_input(tx: UnboundedSender<Input>) {
     });
 }
 
-fn spawn_events(mut events: plasma_protocol::sse::EventClient, tx: UnboundedSender<Msg>) {
+fn spawn_events(
+    mut events: plasma_protocol::sse::EventClient,
+    tx: UnboundedSender<Msg>,
+    log: Logger,
+) {
     tokio::spawn(async move {
         let mut attempt = 0u32;
         loop {
@@ -2198,6 +2227,13 @@ fn spawn_events(mut events: plasma_protocol::sse::EventClient, tx: UnboundedSend
                                 }
                             }
                             Err(error) => {
+                                let oversized = events.oversized_frames();
+                                let malformed = events.malformed_frames();
+                                if oversized > 0 || malformed > 0 {
+                                    log.event(&format!(
+                                        "event stream dropped frames: oversized={oversized} malformed={malformed}"
+                                    ));
+                                }
                                 let _ = tx.send(Msg::Connection {
                                     status: ConnectionStatus::Reconnecting,
                                     attempt: attempt.saturating_add(1),

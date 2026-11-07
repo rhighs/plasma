@@ -3,7 +3,7 @@
 Every key and slash command the Rust TUI implements. This page is built from two sources:
 
 - `crates/plasma-tui/src/keys.rs`: the default chords (`KeyMap::default`), the ids that rebind them (`BINDINGS`), and the fixed keys of each surface.
-- `packages/cli/src/config/keybind-manifest.json`: the committed keybind manifest. It is generated from `packages/cli/src/config/keybind.ts`, and `bun run --cwd packages/cli generate:keybind-manifest --check` keeps it current.
+- `crates/plasma-tui/keybind-manifest.json`: the committed keybind manifest. The `cheatsheet` tests in `crates/plasma-tui/tests/keys.rs` (`cargo test -p plasma-tui --test keys`) check this page against it.
 
 The manifest lists 257 ids, because `cli.json` files written for earlier clients must still load. The Rust client binds 18 of them. The other ids parse and are ignored. See [Ids this client does not bind](#ids-this-client-does-not-bind).
 
@@ -68,8 +68,7 @@ These keys are fixed. They apply when no popup, request, workflow surface or ove
 | `ctrl+c` | In this order: leave shell mode (empty draft), interrupt the running turn, clear the draft, quit. |
 | `ctrl+u` | Clear the draft. |
 | `ctrl+l` | Write the transcript again at the current width. |
-| `ctrl+o` | Expand the newest tool run. Press again, or `↑`/`↓`, to step to older or newer runs. |
-| `esc` | Leave shell mode when the draft is empty. Otherwise close the run detail, then the top overlay, then return to the parent session. |
+| `esc` | Leave shell mode when the draft is empty. Otherwise close the top overlay, then return to the parent session. |
 | `!` (empty draft) | Toggle shell mode. A submitted draft then runs as a shell command. |
 | `?` (empty draft), `f1` | Help sheet. |
 | `↑` `↓` `←` `→` `home` `end` | Move the cursor. `↑` on the first line and `↓` on the last line step through submitted prompts instead. |
@@ -79,6 +78,18 @@ These keys are fixed. They apply when no popup, request, workflow surface or ove
 | `tab` | Insert a tab. |
 
 A bracketed paste is inserted as text. Its control bytes are removed, so a paste cannot submit, approve or launch anything.
+
+## Mouse
+
+Only the fullscreen screen reports the mouse. Inline mode leaves the wheel, selection and copy to the terminal, so it has no click-to-expand.
+
+| Input | Action |
+|---|---|
+| click a tool call | Expand that call in place: the whole command, its output or its diff with context. Click again to collapse it. Other calls keep their state. |
+| click `+N more` | List every call of a long tool run. Click the closing row to fold it again. |
+| click a finished subagent | Show its whole result. Click again to collapse it. |
+| wheel | Scroll the transcript. |
+| drag | Select text; the release copies it. |
 
 ## Popups
 

@@ -287,7 +287,7 @@ fn replay_fullscreen(frames: usize, cached: bool) -> Result<(Vec<f64>, u64), Box
         let cpu = thread_cpu_ms();
         let now = state.connection.now();
         let view = Screen {
-            tail: fullscreen_tail(&mut renderer, &mut state, now, WIDTH, rows, theme()),
+            tail: fullscreen_tail(&mut renderer, &mut state, now, WIDTH, rows, theme()).lines,
             prompt: vec![ratatui::text::Line::from("›")],
             status: ratatui::text::Line::from("ctx 12.0%/200k · /tmp/replay"),
             ..Screen::default()

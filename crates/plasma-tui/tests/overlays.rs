@@ -323,12 +323,8 @@ fn a_tall_form_keeps_the_focused_field_and_the_hints_in_view() -> Test {
 #[test]
 fn a_request_takes_the_keys_from_an_open_completion_popup() {
     let mut state = fixture::ready();
-    let idle = plasma_tui::runtime::key_context(
-        &state,
-        true,
-        false,
-        plasma_tui::keys::WorkflowInput::None,
-    );
+    let idle =
+        plasma_tui::runtime::key_context(&state, true, plasma_tui::keys::WorkflowInput::None);
     assert!(idle.popup);
     update(
         &mut state,
@@ -337,12 +333,8 @@ fn a_request_takes_the_keys_from_an_open_completion_popup() {
             requests: vec![fixture::permission("per_1", "shell", "ls")],
         },
     );
-    let context = plasma_tui::runtime::key_context(
-        &state,
-        true,
-        false,
-        plasma_tui::keys::WorkflowInput::None,
-    );
+    let context =
+        plasma_tui::runtime::key_context(&state, true, plasma_tui::keys::WorkflowInput::None);
     assert!(!context.popup);
     assert!(context.permission);
     let mut keys = plasma_tui::keys::KeyState::default();
@@ -385,7 +377,7 @@ fn an_open_overlay_keeps_its_filter_keys_when_a_request_arrives() {
     let map = KeyMap::default();
     let mut keys = KeyState::default();
     let press = |code| KeyEvent::new(code, KeyModifiers::NONE);
-    let context = plasma_tui::runtime::key_context(&state, false, false, WorkflowInput::None);
+    let context = plasma_tui::runtime::key_context(&state, false, WorkflowInput::None);
     assert!(!context.permission && !context.form, "{context:?}");
     for (value, digit) in [('s', '1'), ('a', '2'), ('d', '3')] {
         assert_eq!(
@@ -403,11 +395,9 @@ fn an_open_overlay_keeps_its_filter_keys_when_a_request_arrives() {
         Some(Action::Back),
         "esc closes the overlay instead of rejecting the request"
     );
-    let detail = plasma_tui::runtime::key_context(&state, false, true, WorkflowInput::None);
     update(&mut state, Msg::PopOverlay);
-    assert!(!detail.permission, "the run detail covers the request too");
 
-    let closed = plasma_tui::runtime::key_context(&state, false, false, WorkflowInput::None);
+    let closed = plasma_tui::runtime::key_context(&state, false, WorkflowInput::None);
     assert!(
         closed.permission,
         "the request owns the keys once the overlay closes"

@@ -5,11 +5,14 @@ mod common;
 
 use common as fixture;
 use plasma_protocol::{SessionMessage, TaskStatus};
-use plasma_tui::runtime::fullscreen_tail;
+use plasma_tui::runtime::{Screen, fullscreen_tail, render_screen, toggle_fold};
 use plasma_tui::theme::{ColorTier, GlyphTier, Theme};
-use plasma_tui::transcript::Renderer;
+use plasma_tui::transcript::{Fold, Renderer};
 use plasma_tui_core::{AppState, Msg, update};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
 use ratatui::text::Line;
+use serde_json::json;
 use std::error::Error;
 
 type Test = Result<(), Box<dyn Error>>;
@@ -47,6 +50,7 @@ fn conversation(turns: usize) -> Vec<SessionMessage> {
 
 fn view(renderer: &mut Renderer, state: &mut AppState) -> Vec<String> {
     fullscreen_tail(renderer, state, 5_000.0, WIDTH, ROWS, theme())
+        .lines
         .iter()
         .map(text)
         .collect()
@@ -474,4 +478,95 @@ fn a_waiting_agent_shows_it_needs_the_operator() {
         plasma_tui::transcript::newest_child(&state).as_deref(),
         Some("ses_child")
     );
+}
+
+#[test]
+fn a_click_on_a_drawn_call_expands_it_under_the_pointer() -> Test {
+    let mut state = fixture::ready();
+    let output = (1..=12)
+        .map(|line| format!("out {line}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut messages = conversation(6);
+    messages.push(fixture::assistant(
+        "msg_run",
+        2_000.0,
+        2_100.0,
+        vec![
+            fixture::tool_completed(
+                "call_x",
+                "bash",
+                json!({ "command": "make check" }),
+                &output,
+                2_000.0,
+                2_010.0,
+            ),
+            fixture::text("done"),
+        ],
+    ));
+    fixture::load(&mut state, messages);
+    let mut renderer = Renderer::new(theme());
+    renderer.set_clickable(true);
+    let tail = fullscreen_tail(&mut renderer, &mut state, 5_000.0, WIDTH, ROWS, theme());
+    let mut terminal = Terminal::new(TestBackend::new(WIDTH, 16))?;
+    let screen = Screen {
+        tail: tail.lines.clone(),
+        prompt: vec![Line::from("›")],
+        ..Screen::default()
+    };
+    terminal.draw(|frame| render_screen(frame, &screen, theme()))?;
+    let buffer = terminal.backend().buffer();
+    let drawn = |y: u16| {
+        (0..WIDTH)
+            .map(|x| buffer[(x, y)].symbol())
+            .collect::<String>()
+    };
+    let row = (0..16)
+        .find(|y| drawn(*y).contains("make check"))
+        .ok_or("the call row is drawn")?;
+    let fold = tail.targets[usize::from(row)]
+        .clone()
+        .ok_or("the drawn call row is clickable")?;
+    assert_eq!(fold, Fold::Call("call_x".to_string()));
+    assert!(
+        !drawn(row + 4).contains("out 4"),
+        "collapsed shows three lines"
+    );
+
+    toggle_fold(
+        &mut renderer,
+        &mut state,
+        fold.clone(),
+        5_000.0,
+        WIDTH,
+        ROWS,
+        theme(),
+    );
+    let open = view(&mut renderer, &mut state);
+    assert!(
+        open[usize::from(row)].contains("make check"),
+        "the clicked row stays under the pointer: {open:?}"
+    );
+    assert!(open[usize::from(row) + 4].contains("out 4"), "{open:?}");
+    assert!(!state.scroll.following(), "the view holds its rows");
+
+    toggle_fold(
+        &mut renderer,
+        &mut state,
+        fold,
+        5_000.0,
+        WIDTH,
+        ROWS,
+        theme(),
+    );
+    let closed = view(&mut renderer, &mut state);
+    assert!(
+        closed[usize::from(row)].contains("make check"),
+        "{closed:?}"
+    );
+    assert!(
+        !closed.iter().any(|line| line.contains("out 4")),
+        "{closed:?}"
+    );
+    Ok(())
 }
