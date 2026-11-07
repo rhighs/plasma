@@ -46,7 +46,7 @@ pub(crate) async fn glob(args: GlobArgs, ctx: &Ctx) -> Result<Output, Error> {
     })
     .await?;
     hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-    let lines: Vec<String> = hits.iter().map(|h| h.1.clone()).collect();
+    let lines: Vec<String> = hits.iter().take(MAX_HITS).map(|h| h.1.clone()).collect();
     Ok(listing(lines, hits.len() > MAX_HITS, "no files match"))
 }
 
@@ -75,6 +75,7 @@ pub(crate) async fn grep(args: GrepArgs, ctx: &Ctx) -> Result<Output, Error> {
     let (dir, subject) = (t.path, t.subject);
     let (lines, more) = blocking(move || {
         let mut lines = Vec::new();
+        let mut hits = 0;
         for entry in walk(&dir) {
             if cancel.is_cancelled() {
                 return Err(Error::Cancelled);
@@ -102,18 +103,24 @@ pub(crate) async fn grep(args: GrepArgs, ctx: &Ctx) -> Result<Output, Error> {
             if bytes[..bytes.len().min(8192)].contains(&0) {
                 continue;
             }
+            let mut head = false;
             for (idx, line) in String::from_utf8_lossy(&bytes).lines().enumerate() {
                 if !re.is_match(line) {
                     continue;
                 }
-                if lines.len() == MAX_HITS {
+                if hits == MAX_HITS {
                     return Ok((lines, true));
+                }
+                hits += 1;
+                if !head {
+                    lines.push(shown.clone());
+                    head = true;
                 }
                 let line = match line.char_indices().nth(LINE_CHARS) {
                     Some((cut, _)) => format!("{}…", &line[..cut]),
                     None => line.to_string(),
                 };
-                lines.push(format!("{shown}:{}:{line}", idx + 1));
+                lines.push(format!("{}:{line}", idx + 1));
             }
         }
         Ok((lines, false))
@@ -159,7 +166,6 @@ fn listing(mut lines: Vec<String>, more: bool, empty: &str) -> Output {
             ..Output::default()
         };
     }
-    lines.truncate(MAX_HITS);
     if more {
         lines.push(format!("(stopped at {MAX_HITS}; narrow the search)"));
     }

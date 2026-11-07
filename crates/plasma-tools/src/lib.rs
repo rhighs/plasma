@@ -151,7 +151,7 @@ pub fn all() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "grep",
-            description: "Search file contents by regex; returns path:line:text. Respects .gitignore.",
+            description: "Search file contents by regex. Respects .gitignore.",
             schema: obj(
                 json!({ "pattern": s, "path": s, "glob": s, "i": b }),
                 &["pattern"],

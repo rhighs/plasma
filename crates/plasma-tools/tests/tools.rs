@@ -284,7 +284,7 @@ async fn grep_and_glob_respect_gitignore() -> R {
     let hits = run("grep", json!({ "pattern": "needle", "i": true }), &c)
         .await?
         .text;
-    assert_eq!(hits, "src/kept.rs:2:Needle here");
+    assert_eq!(hits, "src/kept.rs\n2:Needle here");
     let hits = run("grep", json!({ "pattern": "needle", "glob": "*.txt" }), &c)
         .await?
         .text;
@@ -545,7 +545,12 @@ async fn grep_and_glob_see_dotfiles_and_skip_read_denied_files() -> R {
     hits.sort_unstable();
     assert_eq!(
         hits,
-        [".env.example:1:needle", ".github/workflows/ci.yml:1:needle"]
+        [
+            ".env.example",
+            ".github/workflows/ci.yml",
+            "1:needle",
+            "1:needle"
+        ]
     );
     let files = run("glob", json!({ "pattern": "**/*" }), &c).await?.text;
     let mut files: Vec<&str> = files.lines().collect();
