@@ -156,7 +156,8 @@ def main():
                XDG_CACHE_HOME=f"{root}/cache", TERM="xterm-256color", HOME=root)
     os.makedirs(f"{root}/config/plasma/cells/mock")
     os.makedirs(f"{root}/project")
-    with open(f"{root}/config/plasma/config.toml", "w") as f:
+    os.makedirs(f"{root}/.plasma")
+    with open(f"{root}/.plasma/config.toml", "w") as f:
         f.write('model = "mock/mock-model"\n')
     with open(f"{root}/config/plasma/cells/mock/cell.toml", "w") as f:
         f.write(f'kind = "provider"\nwire = "openai-chat"\nbase_url = "http://127.0.0.1:{port}/v1"\n'
