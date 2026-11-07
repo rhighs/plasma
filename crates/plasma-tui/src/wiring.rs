@@ -856,9 +856,22 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             .await
             .map_or_else(
                 |error| failed(error.to_string()),
-                |attempt| Msg::OAuthStarted {
-                    integration,
-                    attempt,
+                |attempt| {
+                    let opener = if cfg!(target_os = "macos") {
+                        "open"
+                    } else {
+                        "xdg-open"
+                    };
+                    let _ = tokio::process::Command::new(opener)
+                        .arg(&attempt.url)
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .spawn();
+                    Msg::OAuthStarted {
+                        integration,
+                        attempt,
+                    }
                 },
             ),
         Effect::AwaitOAuth {
@@ -877,7 +890,10 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             .complete_oauth(location, &integration, &attempt, Some(&code))
             .await
         {
-            Ok(()) => Msg::IntegrationConnected { integration },
+            Ok(()) => Msg::Notice {
+                text: format!("{integration} accepted the code"),
+                error: false,
+            },
             Err(error) => failed(error.to_string()),
         },
         Effect::ConnectCommand {

@@ -227,7 +227,7 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 |---|---|---|---|---|
 | `/skills` |  |  | client | Browse installed skills; enter mentions one in the draft. |
 | `/mcp` | `/mcps` |  | client | MCP servers; enter connects or disconnects one. |
-| `/connect [integration [key\|code]]` |  |  | client | Connect a provider: OAuth, a login command or an API key. |
+| `/connect [integration [key\|code]]` | `/login` |  | client | Log in to a provider: OAuth, a login command or an API key. |
 | `/status` |  |  | client | Show the server version and the MCP servers' state. |
 
 ### Workflows
@@ -246,7 +246,7 @@ Notes:
 - `/settings` and `/theme` write the `settings` object under `preferences` in the Rust-owned `state.json` (`$XDG_STATE_HOME/plasma/state.json`); `cli.json` stays read-only. A `--screen` flag still wins over the stored screen.
 - `/goal <text>` sets an active goal under the session metadata `goal` and starts the turn; `/goal pause` and `/goal resume` change its status, resume also continues the turn; `/goal clear` removes it. A child session refuses `/goal`.
 - `/undo` cancels the newest prompt while it is still queued; otherwise it interrupts a running turn, waits for idle and stages a revert at that prompt. The prompt text returns to the draft. `/redo` drops the staged revert; the next prompt commits it.
-- `/connect <integration> <key>` never records the line in the prompt history. `/connect <integration>` or enter in the `/connect` list starts the integration's OAuth method, or else its login command, and waits for it. An OAuth method in `code` mode prints the URL and waits for `/connect <integration> <code>`.
+- `/login` is `/connect`. `/connect <integration> <key>` never records the line in the prompt history. `/connect <integration>` or enter in the `/connect` list starts the integration's OAuth method, or else its login command, and waits for it. An OAuth start opens the URL in the browser; in `code` mode it also takes `/login <integration> <code>`. The `chatgpt` cell logs in this way: the browser returns to the loopback callback, or you paste the redirect URL.
 - `/context`, `/diff` and `/status` print their report as a notice. `/effort` opens a picker of the session model's effort levels; `/effort <level>` sets one and `/effort default` clears it. Before a session exists, `/effort` and a `/models` pick apply to the next session.
 - `/export` writes `plasma-<session>.md` or `.json` to the temporary directory and names the path in a notice.
 - `/cd <directory>` moves the open session (`POST /api/session/{id}/move`), which the server resolves against the session's directory and applies at the next step boundary. Before a session exists it switches the location the next session starts in; a relative directory is resolved against the current one.

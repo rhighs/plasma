@@ -653,14 +653,13 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             if attempt.mode == "code" {
                 tell(
                     state,
-                    &format!("then paste the code: /connect {integration} <code>"),
+                    &format!("or paste the code or redirect URL: /login {integration} <code>"),
                 );
                 state.oauth = Some(crate::app::OAuthCode {
-                    integration,
-                    attempt: attempt.attempt_id,
+                    integration: integration.clone(),
+                    attempt: attempt.attempt_id.clone(),
                     expires: attempt.time.expires,
                 });
-                return Vec::new();
             }
             vec![Effect::AwaitOAuth {
                 integration,

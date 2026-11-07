@@ -192,6 +192,8 @@ impl Harness {
                 cells: vec![cell],
                 model: Some("fake/m".into()),
                 config: None,
+                creds: tmp.path().join("creds"),
+                oauth: plasma_provider::OAuth::default(),
                 clients,
             },
             stop.clone(),
@@ -1386,5 +1388,124 @@ async fn a_schema_correction_shows_the_schema_once_and_counts_both_replies() -> 
     assert!(fix.contains("did not match"), "{fix}");
     assert_eq!(fix.matches(r#"\"required\""#).count(), 1, "{fix}");
     h.shutdown().await;
+    Ok(())
+}
+
+/// Answers every token request with the same token body.
+async fn token_server() -> std::io::Result<String> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}/oauth/token", listener.local_addr()?);
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let mut buf = [0u8; 8192];
+            let _ = sock.read(&mut buf).await;
+            let body = json!({ "access_token": "acc", "refresh_token": "ref", "expires_in": 3600 })
+                .to_string();
+            let res = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(res.as_bytes()).await;
+        }
+    });
+    Ok(url)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chatgpt_logs_in_through_the_browser_callback_or_a_pasted_url() -> Test {
+    let tmp = tempfile::tempdir()?;
+    let creds = tmp.path().join("creds");
+    let chatgpt = plasma_provider::builtins()
+        .into_iter()
+        .find(|c| c.auth == Auth::ChatGpt)
+        .ok_or("no chatgpt cell")?;
+    let port = TcpListener::bind("127.0.0.1:0").await?.local_addr()?.port();
+    let oauth = plasma_provider::OAuth {
+        token_url: token_server().await?,
+        redirect: format!("http://localhost:{port}/auth/callback"),
+        ..plasma_provider::OAuth::default()
+    };
+    let kernel = Kernel::open(
+        &tmp.path().join("data"),
+        Config::new(vec![chatgpt.clone()], creds.clone()),
+    )?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}/", listener.local_addr()?);
+    let stop = CancellationToken::new();
+    let (clients, _watching) = tokio::sync::watch::channel(0);
+    tokio::spawn(plasma_server::serve(
+        kernel.clone(),
+        listener,
+        Opts {
+            dir: tmp.path().to_string_lossy().into_owned(),
+            password: "pw".into(),
+            version: "test".into(),
+            cells: vec![chatgpt.clone()],
+            model: None,
+            config: None,
+            creds: creds.clone(),
+            oauth,
+            clients,
+        },
+        stop.clone(),
+    ));
+    let client = Client::new(Endpoint::parse(&url)?.with_password("pw"))?;
+    let id = chatgpt.name.as_str();
+
+    let list = client.integrations(None).await?;
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].id, id);
+    assert!(list[0].connections.is_empty());
+    let method = list[0].methods[0].id.clone().ok_or("no method id")?;
+
+    let attempt = client.connect_oauth(None, id, &method).await?;
+    assert_eq!(attempt.mode, "code");
+    let state = attempt
+        .url
+        .split("state=")
+        .nth(1)
+        .and_then(|s| s.split('&').next())
+        .ok_or("no state")?
+        .to_owned();
+    let redirect = format!("http://127.0.0.1:{port}/auth/callback?code=c&state={state}");
+    let http = reqwest::Client::new();
+    eventually("the browser callback", || async {
+        Ok(http.get(&redirect).send().await.is_ok())
+    })
+    .await?;
+    eventually("the attempt to complete", || async {
+        Ok(client
+            .oauth_status(None, id, &attempt.attempt_id)
+            .await?
+            .status
+            == "complete")
+    })
+    .await?;
+    assert_eq!(client.integrations(None).await?[0].connections.len(), 1);
+
+    std::fs::remove_file(creds.join("chatgpt.json"))?;
+    let attempt = client.connect_oauth(None, id, &method).await?;
+    let state = attempt
+        .url
+        .split("state=")
+        .nth(1)
+        .and_then(|s| s.split('&').next())
+        .ok_or("no state")?
+        .to_owned();
+    let pasted = format!("http://localhost:{port}/auth/callback?code=c&state={state}");
+    client
+        .complete_oauth(None, id, &attempt.attempt_id, Some(&pasted))
+        .await?;
+    assert_eq!(
+        client
+            .oauth_status(None, id, &attempt.attempt_id)
+            .await?
+            .status,
+        "complete"
+    );
+    assert!(creds.join("chatgpt.json").is_file());
+
+    stop.cancel();
+    kernel.shutdown().await;
     Ok(())
 }

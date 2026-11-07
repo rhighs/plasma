@@ -194,6 +194,10 @@ pub async fn complete_login(
     Ok(cred)
 }
 
+pub fn credential(cred_dir: &Path) -> Result<Credential, Error> {
+    stored(&path(cred_dir))
+}
+
 pub fn logout(cred_dir: &Path) -> Result<(), Error> {
     let p = path(cred_dir);
     match std::fs::remove_file(&p) {

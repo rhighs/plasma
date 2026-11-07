@@ -65,7 +65,7 @@ Overlays are on a stack. Only the top overlay receives keys, and each overlay fi
 | theme | `/theme` | The colour tiers; `enter` stores one. |
 | skills | `/skills` | Installed skills. `enter` mentions one as `@name` and attaches it to the next prompt. |
 | mcp servers | `/mcp` | Configured MCP servers and their state. `enter` connects or disconnects one. |
-| integrations | `/connect` | Integrations that take an API key. `enter` starts `/connect <id> ` in the draft. |
+| integrations | `/connect`, `/login` | Integrations and their connections. `enter` starts an OAuth login, or `/connect <id> ` in the draft for a key. |
 | btw | `/btw <question>` | The side answer from `session.generate`; nothing is added to the session. |
 
 A `/` at the start of the draft opens the slash-command popup. It lists the client's own commands and their aliases, from the manifest in `crates/plasma-tui-core/src/commands.rs`, then the commands the server advertises, ranked by the fuzzy scorer; a name that matches none is marked `unknown command`, and submitting it names the closest command instead of sending anything. `/help` lists every command by group with its chord; see [the cheatsheet](cheatsheet.md#slash-commands). An `@` at the start of a word opens the mention popup, which lists agents, configured references and the files `fs.find` ranks for the typed text. A picked file is sent with the prompt as a `file://` attachment while its `@path` mention stays in the text. While a popup is open, it receives every key: `enter` or `tab` accepts and `esc` dismisses.

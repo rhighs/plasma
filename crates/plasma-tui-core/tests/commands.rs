@@ -1170,14 +1170,21 @@ fn connect_runs_oauth_and_a_code_finishes_it() -> Test {
             attempt,
         },
     );
-    assert!(effects.is_empty());
+    assert_eq!(
+        effects,
+        vec![Effect::AwaitOAuth {
+            integration: "copilot".to_string(),
+            attempt: "att_1".to_string(),
+        }],
+        "a code attempt also waits for the browser to finish it"
+    );
     assert!(
         notices(&state)
             .iter()
             .any(|text| text.contains("https://example.test/device"))
     );
     assert_eq!(
-        submitted(&mut state, "/connect copilot ABCD-1234"),
+        submitted(&mut state, "/login copilot ABCD-1234"),
         vec![Effect::CompleteOAuth {
             integration: "copilot".to_string(),
             attempt: "att_1".to_string(),

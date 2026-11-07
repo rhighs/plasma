@@ -337,10 +337,10 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     client(
         "connect",
-        &[],
+        &["login"],
         Group::Tools,
         "[integration [key|code]]",
-        "Connect a provider: OAuth, a login command or an API key",
+        "Log in to a provider: OAuth, a login command or an API key",
     ),
     client(
         "status",

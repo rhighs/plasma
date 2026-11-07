@@ -435,6 +435,8 @@ async fn start(l: &Loaded, port: u16) -> Result<Option<Running>, String> {
         cells: l.cells.clone(),
         model: l.model.clone(),
         config: Some(l.paths.file()),
+        creds: l.paths.creds(),
+        oauth: plasma_provider::OAuth::default(),
         clients,
     };
     let server = tokio::spawn(plasma_server::serve(

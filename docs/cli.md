@@ -19,7 +19,7 @@ plasma --version
 | `-s`, `--session <id>` | Continue a specific session. |
 | `--inline` | Draw an inline viewport instead of the alternate screen. |
 | `plasma serve [--port <n>]` | Run the server without the TUI. |
-| `plasma login chatgpt` | Log in with a ChatGPT subscription (browser and localhost callback, or paste the redirect URL). |
+| `plasma login chatgpt` | Log in with a ChatGPT subscription (browser and localhost callback, or paste the redirect URL). `/login chatgpt` does the same inside the TUI. |
 | `plasma logout chatgpt` | Remove the ChatGPT token. |
 | `plasma doctor` | Print versions, paths, cells and their credential state, the default model, rule count and the first-request token estimate. |
 | `plasma sessions`, `trace`, `insights` | Past sessions, one session's steps and tool calls, and where tokens were wasted; read-only, safe while `plasma` runs. See [insights](insights.md). |

@@ -4,6 +4,7 @@
 
 mod events;
 mod flows;
+mod login;
 mod view;
 
 use std::collections::HashMap;
@@ -52,11 +53,7 @@ const UNSUPPORTED: &[&str] = &[
     "mcp.list",
     "experimental.mcp.connect",
     "experimental.mcp.disconnect",
-    "integration.list",
     "integration.connect.key",
-    "integration.oauth.connect",
-    "integration.oauth.status",
-    "integration.oauth.complete",
     "integration.command.connect",
     "integration.command.status",
     "mermaid.render",
@@ -73,6 +70,8 @@ pub struct Opts {
     pub cells: Vec<Cell>,
     pub model: Option<String>,
     pub config: Option<PathBuf>,
+    pub creds: PathBuf,
+    pub oauth: plasma_provider::OAuth,
     /// The number of open event streams, for a caller that keeps serving
     /// while any client is attached.
     pub clients: watch::Sender<usize>,
@@ -88,6 +87,7 @@ struct App {
     readers: Mutex<Vec<Reader>>,
     url: String,
     auth: String,
+    login: Mutex<Option<login::Attempt>>,
 }
 
 const IDLE_READERS: usize = 4;
@@ -127,6 +127,7 @@ pub async fn serve(
         read: Mutex::new(read),
         readers: Mutex::new(Vec::new()),
         url,
+        login: Mutex::new(None),
     });
     loop {
         let sock = tokio::select! {
@@ -371,6 +372,7 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
             Err(missing(&format!("{o} is not available in this build")))
         }
         o if o.starts_with("workflow.") => flows::handle(app, o, p, q, body).await,
+        o if o.starts_with("integration.") => login::handle(app, o, p, &dir(), body).await,
         "session.list" => {
             let asc = asc(q)?;
             let limit = limit(q)?;
@@ -1198,7 +1200,12 @@ mod tests {
 
     #[test]
     fn every_operation_is_handled_or_listed_unsupported() {
-        let src = [include_str!("lib.rs"), include_str!("flows.rs")].concat();
+        let src = [
+            include_str!("lib.rs"),
+            include_str!("flows.rs"),
+            include_str!("login.rs"),
+        ]
+        .concat();
         let arm = |id: &str| {
             [" =>", " |"]
                 .iter()

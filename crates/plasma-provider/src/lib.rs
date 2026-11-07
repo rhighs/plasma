@@ -11,7 +11,7 @@ mod types;
 mod wire;
 
 pub use auth::{
-    Credential, Login, OAuth, access, callback, complete_login, key, login_url, logout,
+    Credential, Login, OAuth, access, callback, complete_login, credential, key, login_url, logout,
 };
 pub use cell::{Auth, Cell, Key, Model, Price, Spec, Wire, builtins, catalog, parse_cell};
 pub use error::Error;
