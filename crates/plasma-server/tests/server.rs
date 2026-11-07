@@ -713,6 +713,7 @@ async fn a_project_grant_covers_new_sessions_in_the_directory() -> Test {
     let h = Harness::start(vec![
         tool("call_1", "write", json!({"path": "b.txt", "content": "x"})),
         text(&["done"]),
+        tool("call_r", "read", json!({"path": "b.txt"})),
         tool("call_2", "write", json!({"path": "b.txt", "content": "z"})),
         text(&["done"]),
     ])
