@@ -1348,6 +1348,12 @@ fn connected(state: &mut AppState) -> Vec<Effect> {
     if !state.connection.connect() {
         return Vec::new();
     }
+    resync(state)
+}
+
+/// Events were lost (`stream.reset`, or a reconnect): refetch everything they
+/// could have changed.
+fn resync(state: &mut AppState) -> Vec<Effect> {
     state.workflow.clear_live();
     let mut effects = refetch_active(state);
     // A request in another session may have been answered while the stream
@@ -1662,6 +1668,7 @@ fn retry_prompt(state: &mut AppState, rejection_id: &str) -> Vec<Effect> {
 fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
     match event.event_type.as_str() {
         "server.connected" => connected(state),
+        "stream.reset" => resync(state),
         "location.shutdown" => location_shutdown(state),
         "config.updated" => {
             state.location.config.mark_stale();

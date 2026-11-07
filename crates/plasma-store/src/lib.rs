@@ -380,6 +380,18 @@ impl Reader {
         collect(stmt.query([id])?)
     }
 
+    /// The aggregate of an event whose id is `{prefix}{aggregate}{suffix}`.
+    /// Only ids starting with `prefix` are read, through the id index.
+    pub fn owner(&self, prefix: &str, suffix: &str) -> Result<Option<String>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT aggregate_id FROM events
+             WHERE id >= ?1 AND id < ?1 || char(1114111) AND id = ?1 || aggregate_id || ?2
+             LIMIT 1",
+        )?;
+        let mut rows = stmt.query_map([prefix, suffix], |r| r.get(0))?;
+        Ok(rows.next().transpose()?)
+    }
+
     /// Durable events after `cursor`, or a reset when the cursor is below the
     /// retention floor or ahead of this store's head.
     pub fn events_after(&self, cursor: i64, limit: usize) -> Result<Tail> {

@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -13,6 +14,7 @@ use serde::Deserialize;
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 mod insights;
@@ -368,14 +370,24 @@ struct Running {
     url: String,
     password: String,
     registration: PathBuf,
+    /// Open event streams: this TUI's and any other `plasma` attached to it.
+    clients: watch::Receiver<usize>,
 }
 
 impl Running {
+    /// The registration goes first, while this process still holds the store,
+    /// so it never removes the file of a process that started after it.
     async fn stop(self) {
+        let ours = std::fs::read_to_string(&self.registration)
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .is_some_and(|v| v["pid"].as_u64() == Some(u64::from(std::process::id())));
+        if ours {
+            let _ = std::fs::remove_file(&self.registration);
+        }
         self.stop.cancel();
         let _ = self.server.await;
         self.kernel.shutdown().await;
-        let _ = std::fs::remove_file(&self.registration);
     }
 }
 
@@ -406,6 +418,7 @@ async fn start(l: &Loaded, port: u16) -> Result<Option<Running>, String> {
             .to_string(),
     )?;
     let stop = CancellationToken::new();
+    let (clients, watching) = watch::channel(0);
     let opts = Opts {
         dir: l.dir.clone(),
         password: password.clone(),
@@ -413,6 +426,7 @@ async fn start(l: &Loaded, port: u16) -> Result<Option<Running>, String> {
         cells: l.cells.clone(),
         model: l.model.clone(),
         config: Some(l.paths.file()),
+        clients,
     };
     let server = tokio::spawn(plasma_server::serve(
         kernel.clone(),
@@ -427,6 +441,7 @@ async fn start(l: &Loaded, port: u16) -> Result<Option<Running>, String> {
         url,
         password,
         registration,
+        clients: watching,
     }))
 }
 
@@ -448,22 +463,60 @@ async fn run(args: &[String]) -> Result<u8, String> {
     let running = start(&l, 0).await?;
     let (url, password) = match &running {
         Some(r) => (r.url.clone(), r.password.clone()),
-        None => discover(&l.paths.registration())?,
+        None => discover(&l.paths.registration()).await?,
     };
     tokio::spawn(async { while tokio::signal::ctrl_c().await.is_ok() {} });
+    launch["directory"] = json!(l.dir);
     let handshake = json!({
         "version": 1,
         "endpoint": { "url": url, "auth": { "username": "plasma", "password": password } },
         "clientVersion": VERSION,
         "args": launch,
     });
+    let stop = terminated();
+    tokio::pin!(stop);
     tmux(&["rename-window", "plasma"]);
-    let code = launch_tui(&tui, &handshake.to_string()).await;
+    let (code, signalled) = launch_tui(&tui, &handshake.to_string(), &mut stop).await;
     tmux(&["set-window-option", "automatic-rename", "on"]);
-    if let Some(r) = running {
-        r.stop().await;
+    let Some(mut r) = running else {
+        return code;
+    };
+    // Another `plasma` may be attached to this server mid-turn; keep serving
+    // until its stream closes. This TUI's own stream closes as it exits.
+    let attached = !signalled
+        && tokio::time::timeout(Duration::from_secs(1), r.clients.wait_for(|n| *n == 0))
+            .await
+            .is_err();
+    if attached {
+        eprintln!("plasma: another client is attached; serving until it disconnects");
+        tokio::select! {
+            _ = r.clients.wait_for(|n| *n == 0) => {}
+            () = &mut stop => {}
+        }
     }
+    r.stop().await;
     code
+}
+
+/// SIGTERM or SIGHUP. Ctrl-C is not here: in the terminal it belongs to the
+/// TUI.
+async fn terminated() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let (Ok(mut term), Ok(mut hup)) = (
+            signal(SignalKind::terminate()),
+            signal(SignalKind::hangup()),
+        ) else {
+            return std::future::pending().await;
+        };
+        tokio::select! {
+            _ = term.recv() => {}
+            _ = hup.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    std::future::pending::<()>().await;
 }
 
 /// Targets `$TMUX_PANE` so the window running plasma is named, not whichever
@@ -485,23 +538,44 @@ fn tmux(args: &[&str]) {
         .status();
 }
 
-async fn launch_tui(bin: &Path, handshake: &str) -> Result<u8, String> {
-    let mut child = tokio::process::Command::new(bin)
+/// Runs the TUI to its exit. A stop signal is passed on as SIGTERM, so the
+/// TUI restores the terminal; the flag says whether one arrived.
+async fn launch_tui(
+    bin: &Path,
+    handshake: &str,
+    stop: &mut std::pin::Pin<&mut impl std::future::Future<Output = ()>>,
+) -> (Result<u8, String>, bool) {
+    let mut child = match tokio::process::Command::new(bin)
         .stdin(std::process::Stdio::piped())
         .env_remove("PLASMA_PASSWORD")
         .spawn()
-        .map_err(|e| format!("cannot start {}: {e}", bin.display()))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(format!("{handshake}\n").as_bytes())
-            .await
-            .map_err(|e| format!("cannot write the handshake: {e}"))?;
+    {
+        Ok(c) => c,
+        Err(e) => return (Err(format!("cannot start {}: {e}", bin.display())), false),
+    };
+    if let Some(mut stdin) = child.stdin.take()
+        && let Err(e) = stdin.write_all(format!("{handshake}\n").as_bytes()).await
+    {
+        let _ = child.kill().await;
+        return (Err(format!("cannot write the handshake: {e}")), false);
     }
-    let status = child.wait().await.map_err(|e| e.to_string())?;
-    Ok(status
-        .code()
-        .and_then(|c| u8::try_from(c).ok())
-        .unwrap_or(1))
+    let (status, signalled) = tokio::select! {
+        s = child.wait() => (s, false),
+        () = stop.as_mut() => {
+            if let Some(pid) = child.id() {
+                let _ = tokio::process::Command::new("kill")
+                    .arg("-TERM")
+                    .arg(pid.to_string())
+                    .status()
+                    .await;
+            }
+            (child.wait().await, true)
+        }
+    };
+    let code = status
+        .map_err(|e| e.to_string())
+        .map(|s| s.code().and_then(|c| u8::try_from(c).ok()).unwrap_or(1));
+    (code, signalled)
 }
 
 fn tui_bin() -> Result<PathBuf, String> {
@@ -519,7 +593,28 @@ fn tui_bin() -> Result<PathBuf, String> {
     ))
 }
 
-fn discover(path: &Path) -> Result<(String, String), String> {
+/// The server another process registered, once it answers with the
+/// registered credentials. The file can lag behind the store lock (a server
+/// still starting, or one killed before it removed the file), so it is read
+/// again until the deadline.
+async fn discover(path: &Path) -> Result<(String, String), String> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let err = match registered(path) {
+            Ok((u, p)) => match probe(&u, &p).await {
+                Ok(()) => return Ok((u, p)),
+                Err(e) => format!("another plasma holds the store, but its server at {u} {e}"),
+            },
+            Err(e) => e,
+        };
+        if Instant::now() >= deadline {
+            return Err(err);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+fn registered(path: &Path) -> Result<(String, String), String> {
     let text = std::fs::read_to_string(path).map_err(|e| {
         format!(
             "another plasma holds the store but {} is unreadable: {e}",
@@ -531,6 +626,20 @@ fn discover(path: &Path) -> Result<(String, String), String> {
         (Some(u), Some(p)) => Ok((u.to_owned(), p.to_owned())),
         _ => Err(format!("{} has no url or password", path.display())),
     }
+}
+
+async fn probe(url: &str, password: &str) -> Result<(), String> {
+    let endpoint = plasma_protocol::Endpoint::parse(url)
+        .map_err(|e| e.to_string())?
+        .with_password(password);
+    let client = plasma_protocol::Client::new(endpoint)
+        .map_err(|e| e.to_string())?
+        .with_timeout(Duration::from_secs(1));
+    client
+        .server_info()
+        .await
+        .map(|_| ())
+        .map_err(|e| format!("did not answer: {e}"))
 }
 
 async fn serve(args: &[String]) -> Result<u8, String> {
@@ -547,7 +656,10 @@ async fn serve(args: &[String]) -> Result<u8, String> {
         "{}",
         json!({ "url": r.url, "registration": r.registration })
     );
-    let _ = tokio::signal::ctrl_c().await;
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        () = terminated() => {}
+    }
     r.stop().await;
     Ok(0)
 }

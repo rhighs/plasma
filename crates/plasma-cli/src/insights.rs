@@ -69,6 +69,8 @@ struct Step {
     ms: Option<i64>,
     /// Until the first durable part: the model stream, without tool time.
     model_ms: Option<i64>,
+    /// From the step start to the model's first text, reasoning or call.
+    first_token_ms: Option<i64>,
     finish: Option<String>,
     error: Option<String>,
     text: String,
@@ -262,6 +264,7 @@ fn fold(evs: &[Event]) -> Vec<Turn> {
                         started: e.created,
                         ms: None,
                         model_ms: None,
+                        first_token_ms: None,
                         finish: None,
                         error: None,
                         text: String::new(),
@@ -285,6 +288,7 @@ fn fold(evs: &[Event]) -> Vec<Turn> {
                     reasoning: u("reasoning"),
                 };
                 st.cost = d["cost"].as_f64();
+                st.first_token_ms = d["first_token_ms"].as_i64();
                 st.finish = d["finish"].as_str().map(str::to_owned);
                 st.error = d["error"].as_str().map(str::to_owned);
             }
@@ -447,7 +451,7 @@ fn show(t: &Trace, depth: usize) {
         }
         for st in &tu.steps {
             println!(
-                "{pad}  step {}  {}  in {} out {} cached {}  {}  {} (model {})  {}",
+                "{pad}  step {}  {}  in {} out {} cached {}  {}  {} (model {}, first token {})  {}",
                 st.step,
                 st.model,
                 tokens(st.usage.input),
@@ -456,6 +460,7 @@ fn show(t: &Trace, depth: usize) {
                 st.cost.map_or("-".into(), dollars),
                 st.ms.map_or("-".into(), dur),
                 st.model_ms.map_or("-".into(), dur),
+                st.first_token_ms.map_or("-".into(), dur),
                 st.error
                     .as_deref()
                     .or(st.finish.as_deref())

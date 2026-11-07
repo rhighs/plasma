@@ -596,3 +596,25 @@ fn an_older_snapshot_arriving_after_a_newer_one_is_dropped() -> Test {
     assert!(state.sessions.is_running("ses_1"));
     Ok(())
 }
+
+#[test]
+fn a_stream_reset_refetches_while_connected() -> Test {
+    let mut state = ready();
+    let effects = send(
+        &mut state,
+        event(
+            "reset:7",
+            "stream.reset",
+            1.0,
+            serde_json::json!({ "floor": 3, "head": 9 }),
+        )?,
+    );
+    assert!(
+        effects.contains(&Effect::FetchSession {
+            session_id: "ses_1".to_string()
+        }),
+        "{effects:?}"
+    );
+    assert!(state.connection.is_connected());
+    Ok(())
+}

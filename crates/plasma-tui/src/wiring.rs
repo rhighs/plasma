@@ -182,7 +182,15 @@ pub struct HandshakeArgs {
     /// `--inline` asks for the inline viewport over `terminal.screen`.
     #[serde(default)]
     pub screen: Option<String>,
+    /// The directory `plasma` was started in. The server may belong to a
+    /// `plasma` started elsewhere, so its default location is not this one.
+    #[serde(default)]
+    pub directory: Option<String>,
 }
+
+/// The launch directory, for requests made before the first location read
+/// resolves one.
+static LAUNCH: std::sync::OnceLock<LocationQuery> = std::sync::OnceLock::new();
 
 impl Handshake {
     /// Validate the versions and build the transport endpoint.
@@ -239,6 +247,9 @@ pub fn read_handshake() -> Result<Handshake, String> {
 /// Build the HTTP and SSE clients from a handshake.
 pub fn connect(handshake: &Handshake) -> Result<Session, String> {
     let endpoint = handshake.endpoint()?;
+    if let Some(dir) = &handshake.args.directory {
+        let _ = LAUNCH.set(LocationQuery::directory(dir.clone()));
+    }
     let client = Client::new(endpoint.clone())
         .map_err(|error| format!("could not build the HTTP client: {error}"))?;
     // HTTP follows the same registration file as the event stream, so both
@@ -297,6 +308,7 @@ pub async fn initial_session(
 /// Execute one effect and return the reducer message it produced. Transport
 /// failures are messages too: the reducer decides where the reason is shown.
 pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: Effect) -> Msg {
+    let location = location.or(LAUNCH.get());
     match effect {
         Effect::CreateSession { text, agent, model } => {
             let request = SessionCreateRequest {
