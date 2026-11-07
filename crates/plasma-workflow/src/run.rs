@@ -9,9 +9,13 @@ use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
 use crate::js::{self, Msg, Settle};
-use crate::{AgentCall, AgentOut, Def, RESTARTED, Runner, Status, ev, fold, kind, schema};
+use crate::{AgentCall, AgentOut, Def, RESTARTED, Runner, Status, Usage, ev, fold, kind, schema};
 
 const MAX_AGENTS: u32 = 1000;
+/// The largest step value or run result, serialized: 1 MB.
+const MAX_VALUE: usize = 1 << 20;
+const MAX_LOGS: usize = 1000;
+const MAX_LOG_BYTES: usize = 1 << 20;
 const CORRECTIONS: u32 = 2;
 const CACHE_KEYS: [&str; 7] = [
     "schema",
@@ -101,7 +105,7 @@ pub fn recover(history: &[Event]) -> Option<NewEvent> {
         .then(|| ev(&d.run.id, kind::PAUSED, json!({ "reason": RESTARTED })))
 }
 
-type Flight<'a> = BoxFuture<'a, (u32, AgentCall, u32, Result<AgentOut, String>)>;
+type Flight<'a> = BoxFuture<'a, (u32, AgentCall, u32, Usage, Result<AgentOut, String>)>;
 
 /// Runs (or resumes, or retries) a workflow. `history` is the run's events so far: finished `agent()` calls replay
 /// from it, failed and interrupted ones run again. Every state change is written through `runner.record`.
@@ -111,31 +115,42 @@ pub async fn run(runner: &dyn Runner, start: Start, history: &[Event], ctl: Cont
         id: start.run_id.clone(),
         journal: HashMap::new(),
         attempts: HashMap::new(),
+        spent: 0.0,
+        logs: 0,
+        log_bytes: 0,
     };
-    let mut spent = 0.0;
-    for e in history
-        .iter()
-        .filter(|e| e.kind == kind::STEP_STARTED || e.kind == kind::STEP_FINISHED)
-    {
+    for e in history {
         let key = e
             .data
             .get("key")
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
-        if e.kind == kind::STEP_STARTED {
-            *d.attempts.entry(key).or_insert(0) += 1;
-            continue;
-        }
-        let out = |k: &str| {
+        let n = |k: &str| {
             e.data
                 .pointer(&format!("/usage/{k}"))
                 .and_then(Value::as_f64)
                 .unwrap_or(0.0)
         };
-        spent += out("output");
-        d.journal
-            .insert(key, e.data.get("value").cloned().unwrap_or(Value::Null));
+        match e.kind.as_str() {
+            kind::STEP_STARTED => *d.attempts.entry(key).or_insert(0) += 1,
+            kind::STEP_FINISHED => {
+                d.spent += n("input") + n("output");
+                d.journal
+                    .insert(key, e.data.get("value").cloned().unwrap_or(Value::Null));
+            }
+            kind::STEP_FAILED => d.spent += n("input") + n("output"),
+            kind::LOG if e.data.get("truncated").is_some() => d.logs = MAX_LOGS + 1,
+            kind::LOG => {
+                d.logs += 1;
+                d.log_bytes += e
+                    .data
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .map_or(0, str::len);
+            }
+            _ => {}
+        }
     }
     let first = match fold(history) {
         None => Some(started(&start)),
@@ -152,7 +167,8 @@ pub async fn run(runner: &dyn Runner, start: Start, history: &[Event], ctl: Cont
     if let Err(e) = js::spawn(
         start.def.script.body.clone(),
         start.args.to_string(),
-        spent,
+        d.spent,
+        js::SLICE,
         tx,
         srx,
     ) {
@@ -164,46 +180,65 @@ pub async fn run(runner: &dyn Runner, start: Start, history: &[Event], ctl: Cont
     let mut seen: HashMap<String, u32> = HashMap::new();
     let mut index = 0u32;
     let mut paused = false;
-    let settle = |id: u32, res: Result<String, String>| {
-        let _ = stx.send(Settle { id, res });
+    // Replaying recorded calls repeats the logs written around them; up to the recorded count, they are skipped
+    // until the first call that runs anew.
+    let mut replay = !d.journal.is_empty();
+    let mut skip = d.logs;
+    let settle = |id: u32, res: Result<String, String>, spent: f64| {
+        let _ = stx.send(Settle { id, res, spent });
     };
     loop {
         let step: Result<Option<End>, String> = tokio::select! {
             biased;
             () = ctl.cancel.cancelled() => {
-                d.stop(&mut tokens).await;
+                d.stop(&mut tokens, &mut flight).await;
                 d.record(vec![ev(&d.id, kind::CANCELLED, json!({}))]).await.map(|()| Some(End::Cancelled))
             }
             () = ctl.pause.cancelled(), if !paused => {
                 paused = true;
                 Ok(None)
             }
-            Some((id, call, n, res)) = flight.next(), if !flight.is_empty() => {
+            Some((id, call, n, used, res)) = flight.next(), if !flight.is_empty() => {
                 tokens.remove(&id);
                 match res {
-                    Ok(out) => match answer(&call, &out) {
-                        Ok(v) => d.finished(&call, &out, &v).await.map(|()| {
-                            settle(id, Ok(v.to_string()));
-                            None
-                        }),
-                        Err(e) if n < CORRECTIONS => {
-                            let mut again = call.clone();
-                            again.prompt = correction(&call, &e);
-                            let t = CancellationToken::new();
-                            tokens.insert(id, (t.clone(), call.key.clone()));
-                            flight.push(dispatch(runner, id, call, n + 1, again, t));
-                            Ok(None)
+                    Ok(out) => {
+                        let used = add(used, out.usage);
+                        match answer(&call, &out) {
+                            Ok(v) => {
+                                let s = v.to_string();
+                                let size = if call.schema.is_some() { s.len().max(out.text.len()) } else { s.len() };
+                                if size > MAX_VALUE {
+                                    let e = format!("the agent reply is {size} bytes, over the 1 MB limit for a step value");
+                                    d.failed(&call.key, &e, used).await.map(|()| {
+                                        settle(id, Err(e), d.spent);
+                                        None
+                                    })
+                                } else {
+                                    d.finished(&call, &out, used, &v).await.map(|()| {
+                                        settle(id, Ok(s), d.spent);
+                                        None
+                                    })
+                                }
+                            }
+                            Err(e) if n < CORRECTIONS => {
+                                let mut again = call.clone();
+                                again.prompt = correction(&call, &e);
+                                let t = CancellationToken::new();
+                                tokens.insert(id, (t.clone(), call.key.clone()));
+                                flight.push(dispatch(runner, id, call, n + 1, used, again, t));
+                                Ok(None)
+                            }
+                            Err(e) => {
+                                let e = format!("the reply does not match the schema: {e}");
+                                d.failed(&call.key, &e, used).await.map(|()| {
+                                    settle(id, Err(e), d.spent);
+                                    None
+                                })
+                            }
                         }
-                        Err(e) => {
-                            let e = format!("the reply does not match the schema: {e}");
-                            d.failed(&call.key, &e).await.map(|()| {
-                                settle(id, Err(e));
-                                None
-                            })
-                        }
-                    },
-                    Err(e) => d.failed(&call.key, &e).await.map(|()| {
-                        settle(id, Err(e));
+                    }
+                    Err(e) => d.failed(&call.key, &e, used).await.map(|()| {
+                        settle(id, Err(e), d.spent);
                         None
                     }),
                 }
@@ -211,24 +246,40 @@ pub async fn run(runner: &dyn Runner, start: Start, history: &[Event], ctl: Cont
             m = rx.recv() => match m {
                 None => Err("the workflow script stopped unexpectedly".into()),
                 Some(Msg::Phase(title)) => d.record(vec![ev(&d.id, kind::PHASE, json!({ "title": title }))]).await.map(|()| None),
-                Some(Msg::Log(text)) => d.record(vec![ev(&d.id, kind::LOG, json!({ "text": text }))]).await.map(|()| None),
+                Some(Msg::Log(_)) if replay && skip > 0 => {
+                    skip -= 1;
+                    Ok(None)
+                }
+                Some(Msg::Log(text)) => match d.log(text) {
+                    Some(e) => d.record(vec![e]).await.map(|()| None),
+                    None => Ok(None),
+                },
                 Some(Msg::Done(Ok(v))) => {
-                    d.stop(&mut tokens).await;
-                    let v: Value = serde_json::from_str(&v).unwrap_or(Value::Null);
-                    d.record(vec![ev(&d.id, kind::COMPLETED, json!({ "result": v }))]).await.map(|()| Some(End::Completed(v)))
+                    d.stop(&mut tokens, &mut flight).await;
+                    if v.len() > MAX_VALUE {
+                        Err(format!("the workflow result is {} bytes, over the 1 MB limit", v.len()))
+                    } else {
+                        match serde_json::from_str::<Value>(&v) {
+                            Ok(v) => d.record(vec![ev(&d.id, kind::COMPLETED, json!({ "result": v }))]).await.map(|()| Some(End::Completed(v))),
+                            Err(e) => Err(format!("the workflow result is not JSON: {e}")),
+                        }
+                    }
                 }
                 Some(Msg::Done(Err(e))) => {
-                    d.stop(&mut tokens).await;
+                    d.stop(&mut tokens, &mut flight).await;
                     d.record(vec![ev(&d.id, kind::FAILED, json!({ "error": e }))]).await.map(|()| Some(End::Failed(e)))
                 }
                 Some(Msg::Call { id, prompt, opts }) => {
                     index += 1;
                     match call(&d.id, index, prompt, &opts, &mut seen) {
-                        Err(e) => settle(id, Err(e)),
-                        Ok(_) if index > MAX_AGENTS => settle(id, Err(format!("Workflow agent() call cap reached ({MAX_AGENTS})."))),
+                        Err(e) => settle(id, Err(e), d.spent),
+                        Ok(_) if index > MAX_AGENTS => settle(id, Err(format!("Workflow agent() call cap reached ({MAX_AGENTS}).")), d.spent),
                         Ok(c) => match d.journal.get(&c.key) {
-                            Some(v) => settle(id, Ok(v.to_string())),
-                            None => queue.push_back((id, c)),
+                            Some(v) => settle(id, Ok(v.to_string()), d.spent),
+                            None => {
+                                replay = false;
+                                queue.push_back((id, c));
+                            }
                         },
                     }
                     Ok(None)
@@ -238,7 +289,7 @@ pub async fn run(runner: &dyn Runner, start: Start, history: &[Event], ctl: Cont
         match step {
             Ok(Some(end)) => return end,
             Err(e) => {
-                d.stop(&mut tokens).await;
+                d.stop(&mut tokens, &mut flight).await;
                 return d.fail(e).await;
             }
             Ok(None) => {}
@@ -259,12 +310,12 @@ pub async fn run(runner: &dyn Runner, start: Start, history: &[Event], ctl: Cont
                 }),
             );
             if let Err(e) = d.record(vec![started]).await {
-                d.stop(&mut tokens).await;
+                d.stop(&mut tokens, &mut flight).await;
                 return d.fail(e).await;
             }
             let t = CancellationToken::new();
             tokens.insert(id, (t.clone(), c.key.clone()));
-            flight.push(dispatch(runner, id, c.clone(), 0, c, t));
+            flight.push(dispatch(runner, id, c.clone(), 0, Usage::default(), c, t));
         }
         if paused && flight.is_empty() {
             let reason = "Paused".to_owned();
@@ -284,6 +335,10 @@ struct Driver<'a> {
     id: String,
     journal: HashMap<String, Value>,
     attempts: HashMap<String, u32>,
+    /// Input plus output tokens of every finished or failed call.
+    spent: f64,
+    logs: usize,
+    log_bytes: usize,
 }
 
 impl Driver<'_> {
@@ -291,30 +346,63 @@ impl Driver<'_> {
         self.runner.record(evs).await
     }
 
-    async fn finished(&mut self, c: &AgentCall, out: &AgentOut, v: &Value) -> Result<(), String> {
-        self.record(vec![ev(
-            &self.id,
-            kind::STEP_FINISHED,
-            json!({
-                "key": c.key, "value": v, "text": out.text, "task_id": out.task_id,
-                "session_id": out.session_id, "usage": out.usage,
-            }),
-        )])
-        .await?;
+    async fn finished(
+        &mut self,
+        c: &AgentCall,
+        out: &AgentOut,
+        used: Usage,
+        v: &Value,
+    ) -> Result<(), String> {
+        let mut data = json!({
+            "key": c.key, "value": v, "task_id": out.task_id,
+            "session_id": out.session_id, "usage": used,
+        });
+        if c.schema.is_some() {
+            data["text"] = Value::String(out.text.clone());
+        }
+        self.record(vec![ev(&self.id, kind::STEP_FINISHED, data)])
+            .await?;
+        self.spent += tokens(used);
         self.journal.insert(c.key.clone(), v.clone());
         Ok(())
     }
 
-    async fn failed(&self, key: &str, err: &str) -> Result<(), String> {
+    async fn failed(&mut self, key: &str, err: &str, used: Usage) -> Result<(), String> {
         self.record(vec![ev(
             &self.id,
             kind::STEP_FAILED,
-            json!({ "key": key, "error": err }),
+            json!({ "key": key, "error": err, "usage": used }),
         )])
-        .await
+        .await?;
+        self.spent += tokens(used);
+        Ok(())
     }
 
-    async fn stop(&self, tokens: &mut HashMap<u32, (CancellationToken, String)>) {
+    /// The event for one `log()`, until the run holds `MAX_LOGS` entries or `MAX_LOG_BYTES`; then one last entry
+    /// says the rest were dropped.
+    fn log(&mut self, text: String) -> Option<NewEvent> {
+        if self.logs > MAX_LOGS {
+            return None;
+        }
+        if self.logs == MAX_LOGS || self.log_bytes + text.len() > MAX_LOG_BYTES {
+            self.logs = MAX_LOGS + 1;
+            return Some(ev(
+                &self.id,
+                kind::LOG,
+                json!({ "text": format!("logs truncated: a run keeps at most {MAX_LOGS} entries and 1 MB of log text"), "truncated": true }),
+            ));
+        }
+        self.logs += 1;
+        self.log_bytes += text.len();
+        Some(ev(&self.id, kind::LOG, json!({ "text": text })))
+    }
+
+    /// Cancels every in-flight call and waits for each to wind down, so its subagent stops before the run ends.
+    async fn stop(
+        &self,
+        tokens: &mut HashMap<u32, (CancellationToken, String)>,
+        flight: &mut FuturesUnordered<Flight<'_>>,
+    ) {
         let evs = tokens
             .drain()
             .map(|(_, (t, key))| {
@@ -322,6 +410,7 @@ impl Driver<'_> {
                 ev(&self.id, kind::STEP_CANCELLED, json!({ "key": key }))
             })
             .collect::<Vec<_>>();
+        while flight.next().await.is_some() {}
         if !evs.is_empty() {
             let _ = self.record(evs).await;
         }
@@ -335,16 +424,30 @@ impl Driver<'_> {
     }
 }
 
+fn add(a: Usage, b: Usage) -> Usage {
+    Usage {
+        input: a.input + b.input,
+        output: a.output + b.output,
+        cost: a.cost + b.cost,
+    }
+}
+
+#[expect(clippy::cast_precision_loss, reason = "token counts fit in f64")]
+fn tokens(u: Usage) -> f64 {
+    (u.input + u.output) as f64
+}
+
 fn dispatch<'a>(
     runner: &'a dyn Runner,
     id: u32,
     call: AgentCall,
     n: u32,
+    used: Usage,
     send: AgentCall,
     t: CancellationToken,
 ) -> Flight<'a> {
     let fut = runner.agent(send, t);
-    async move { (id, call, n, fut.await) }.boxed()
+    async move { (id, call, n, used, fut.await) }.boxed()
 }
 
 fn call(
@@ -415,10 +518,10 @@ fn answer(c: &AgentCall, out: &AgentOut) -> Result<Value, String> {
     Ok(v)
 }
 
+/// The runner shows the schema itself, so the retry only says what went wrong.
 fn correction(c: &AgentCall, err: &str) -> String {
-    let schema = c.schema.as_ref().map(Value::to_string).unwrap_or_default();
     format!(
-        "{}\n\nYour previous reply did not match the required JSON schema ({err}). Reply with only a JSON object matching this schema:\n{schema}",
+        "{}\n\nYour previous reply did not match the required JSON schema ({err}).",
         c.prompt
     )
 }
