@@ -143,7 +143,13 @@ impl State {
                 out.push_back(Delta::Finish(self.finish.take().unwrap_or(Finish::Stop)));
                 return Ok(true);
             }
-            "error" => return Err(Error::Provider(text(&v, "/error/message").to_owned())),
+            "error" => {
+                let msg = text(&v, "/error/message").to_owned();
+                return Err(match text(&v, "/error/type") {
+                    "overloaded_error" | "rate_limit_error" => Error::Overloaded(msg),
+                    _ => Error::Provider(msg),
+                });
+            }
             _ => {}
         }
         Ok(false)

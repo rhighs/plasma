@@ -288,9 +288,9 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
                 .collect::<Result<_, ApiErr>>()?;
             Ok(json!({ "data": data }))
         }
-        "task.get" => app.task(&app.find_task(sid())?),
+        "task.get" => app.task(&app.find_task(sid()).await?),
         "task.cancel" => {
-            let t = app.find_task(sid())?;
+            let t = app.find_task(sid()).await?;
             app.k.cancel_task(&t.id);
             app.task(&t)
         }
@@ -404,7 +404,8 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
             Ok(json!({ "retried": true }))
         }
         "experimental.session.wait" => {
-            while app.status(sid())? == "running" {
+            app.session(sid())?;
+            while app.k.running(sid()) {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
             Ok(Value::Null)
@@ -512,14 +513,11 @@ impl App {
         Ok(view::task(t, Some(&usage)))
     }
 
-    fn find_task(&self, id: &str) -> Result<plasma_kernel::Task, ApiErr> {
+    async fn find_task(&self, id: &str) -> Result<plasma_kernel::Task, ApiErr> {
         self.k
-            .task(id)?
+            .task(id)
+            .await?
             .ok_or_else(|| missing(&format!("unknown task {id}")))
-    }
-
-    fn status(&self, sid: &str) -> Result<String, ApiErr> {
-        Ok(self.session(sid)?.status)
     }
 
     fn session(&self, sid: &str) -> Result<plasma_kernel::Session, ApiErr> {

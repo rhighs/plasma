@@ -204,13 +204,17 @@ pub fn logout(cred_dir: &Path) -> Result<(), Error> {
 
 /// The stored access token, refreshed and saved first when it expires within
 /// a minute.
+/// Refreshes are serialized process-wide: a refresh token is single-use, so
+/// a second caller reads the token the first one saved.
 pub async fn access(http: &reqwest::Client, oauth: &OAuth, cred_dir: &Path) -> Result<Key, Error> {
+    static REFRESH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let p = path(cred_dir);
-    let text = std::fs::read_to_string(&p).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => Error::Auth("chatgpt is not logged in".into()),
-        _ => io(&p, e),
-    })?;
-    let cur: Credential = serde_json::from_str(&text).map_err(|e| io(&p, e))?;
+    let cur = stored(&p)?;
+    if cur.expires > now_ms() + REFRESH_MARGIN_MS {
+        return Ok(cur.key());
+    }
+    let _refresh = REFRESH.lock().await;
+    let cur = stored(&p)?;
     if cur.expires > now_ms() + REFRESH_MARGIN_MS {
         return Ok(cur.key());
     }
@@ -222,6 +226,14 @@ pub async fn access(http: &reqwest::Client, oauth: &OAuth, cred_dir: &Path) -> R
     let next = token(http, oauth, &fields, Some(&cur)).await?;
     save(&p, &next)?;
     Ok(next.key())
+}
+
+fn stored(p: &Path) -> Result<Credential, Error> {
+    let text = std::fs::read_to_string(p).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => Error::Auth("chatgpt is not logged in".into()),
+        _ => io(p, e),
+    })?;
+    serde_json::from_str(&text).map_err(|e| io(p, e))
 }
 
 /// Resolves the credential a cell sends: none, an API key, or the ChatGPT

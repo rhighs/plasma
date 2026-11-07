@@ -915,3 +915,18 @@ async fn attached_files_reach_the_model_and_a_missing_one_is_rejected() -> Test 
     h.shutdown().await;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wait_returns_only_once_the_session_takes_a_retry() -> Test {
+    let runs = 20;
+    let h = Harness::start((0..runs * 2).map(|_| text(&["hi"])).collect()).await?;
+    for i in 0..runs {
+        let sid = h.session().await?;
+        h.prompt(&sid, &format!("p{i}"), "hi").await?;
+        h.client.wait_idle(&sid).await?;
+        h.client.retry(&sid).await?;
+        h.client.wait_idle(&sid).await?;
+    }
+    h.shutdown().await;
+    Ok(())
+}

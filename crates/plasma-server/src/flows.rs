@@ -10,10 +10,10 @@ use crate::{ApiErr, App, Query, Res, bad, missing};
 pub async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> Res {
     let first = p.first().map_or("", String::as_str);
     match op {
-        "workflow.list" => runs(app.k.workflows(first)?),
+        "workflow.list" => runs(app.k.workflows(first).await?),
         "workflow.recent" => {
             let mut all = match q.get("sessionID") {
-                Some(sid) => app.k.workflows(sid)?,
+                Some(sid) => app.k.workflows(sid).await?,
                 None => {
                     let ids: Vec<String> = app
                         .read()
@@ -24,7 +24,7 @@ pub async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) 
                         .collect();
                     let mut out = Vec::new();
                     for sid in ids {
-                        out.extend(app.k.workflows(&sid)?);
+                        out.extend(app.k.workflows(&sid).await?);
                     }
                     out
                 }

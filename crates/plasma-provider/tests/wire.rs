@@ -290,7 +290,11 @@ async fn http_error_is_typed() -> Test {
     )
     .await;
     match res {
-        Err(Error::Http { status, body }) => {
+        Err(e @ Error::Http { .. }) => {
+            assert!(!e.retryable());
+            let Error::Http { status, body, .. } = e else {
+                return Err("not http".into());
+            };
             assert_eq!(status, 401);
             assert!(body.contains("bad key"));
         }
@@ -335,8 +339,33 @@ async fn provider_error_event() -> Test {
     .await?;
     let out: Vec<_> = s.collect().await;
     assert!(
-        matches!(out.as_slice(), [Err(Error::Provider(m))] if m == "Overloaded"),
+        matches!(out.as_slice(), [Err(e @ Error::Overloaded(m))] if m == "Overloaded" && e.retryable()),
         "{out:?}"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_rate_limit_is_retryable_after_its_delay() -> Test {
+    let head = "HTTP/1.1 429 Too Many Requests\r\nretry-after: 7\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+    let (url, _server) = serve(head, Vec::new(), Duration::ZERO).await?;
+    let res = stream(
+        &http_client()?,
+        &cell(Wire::Anthropic, &url),
+        None,
+        &request(),
+        IDLE,
+    )
+    .await;
+    match res {
+        Err(e @ Error::Http { .. }) => {
+            assert!(e.retryable());
+            assert!(
+                matches!(e, Error::Http { status: 429, retry_after: Some(d), .. } if d == Duration::from_secs(7))
+            );
+        }
+        Err(e) => return Err(format!("wrong error: {e}").into()),
+        Ok(_) => return Err("expected an HTTP error".into()),
+    }
     Ok(())
 }

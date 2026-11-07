@@ -279,6 +279,26 @@ async fn an_expired_token_refreshes_exactly_once() -> Test {
 }
 
 #[tokio::test]
+async fn concurrent_callers_share_one_refresh() -> Test {
+    let dir = tmp("concurrent")?;
+    let http = http_client()?;
+    let (url, server) =
+        token_server(json!({ "access_token": "old", "refresh_token": "rt-1", "expires_in": 0 }))
+            .await?;
+    let o = oauth(&url);
+    let login = login_url(&o)?;
+    complete_login(&http, &o, &login, "abc", &dir).await?;
+    server.await??;
+
+    let (url, server) = token_server(json!({ "access_token": "new", "expires_in": 3600 })).await?;
+    let o = oauth(&url);
+    let (a, b) = tokio::join!(access(&http, &o, &dir), access(&http, &o, &dir));
+    assert_eq!((a?, b?), (Key::new("new"), Key::new("new")));
+    server.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn the_loopback_callback_returns_the_redirect() -> Test {
     let port = TcpListener::bind("127.0.0.1:0").await?.local_addr()?.port();
     let o = OAuth {

@@ -195,12 +195,7 @@ impl Store {
     }
 
     pub fn reader(&self) -> Result<Reader> {
-        let conn = Connection::open_with_flags(
-            &self.path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
-        conn.busy_timeout(BUSY)?;
-        Ok(Reader { conn })
+        Reader::at(&self.path)
     }
 
     pub fn append(&mut self, evs: Vec<NewEvent>) -> Result<Vec<Event>> {
@@ -244,28 +239,6 @@ impl Store {
         Ok(out)
     }
 
-    /// Drops the whole history of deleted aggregates that ended at or below
-    /// `floor`, then raises the retention floor. Cursors below it reset.
-    pub fn prune(&mut self, floor: i64) -> Result<usize> {
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let floor = floor.min(head(&tx)?).max(retention_floor(&tx)?);
-        let n = tx.execute(
-            "DELETE FROM events WHERE aggregate_id IN (
-               SELECT a.id FROM aggregates a WHERE a.deleted = 1
-               AND (SELECT max(e.stream_seq) FROM events e WHERE e.aggregate_id = a.id) <= ?1)",
-            [floor],
-        )?;
-        tx.execute(
-            "INSERT INTO meta (key, value) VALUES ('floor', ?1)
-             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-            [floor],
-        )?;
-        tx.commit()?;
-        Ok(n)
-    }
-
     pub fn rebuild(&mut self) -> Result<()> {
         let tx = self
             .conn
@@ -292,6 +265,20 @@ pub struct Reader {
 }
 
 impl Reader {
+    /// A read-only connection to the store a `Store` opened in `dir`.
+    pub fn open(dir: &Path) -> Result<Self> {
+        Self::at(&dir.join(DB))
+    }
+
+    fn at(path: &Path) -> Result<Self> {
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        conn.busy_timeout(BUSY)?;
+        Ok(Self { conn })
+    }
+
     pub fn head(&self) -> Result<i64> {
         head(&self.conn)
     }
