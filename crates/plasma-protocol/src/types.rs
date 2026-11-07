@@ -1429,7 +1429,7 @@ pub struct Event {
 impl Event {
     /// Decode the event payload into a typed event from the core crate.
     pub fn decode_data<T: serde::de::DeserializeOwned>(&self) -> crate::Result<T> {
-        serde_json::from_value(self.data.clone())
+        T::deserialize(&self.data)
             .map_err(|error| crate::Error::Malformed(format!("event {} payload: {error}", self.id)))
     }
 }
