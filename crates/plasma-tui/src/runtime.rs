@@ -545,7 +545,7 @@ impl Runtime {
         let (inbox_tx, inbox) = tokio::sync::mpsc::unbounded_channel();
         let (input_tx, inputs) = tokio::sync::mpsc::unbounded_channel();
         spawn_input(input_tx);
-        spawn_events(events, inbox_tx.clone());
+        spawn_events(events, inbox_tx.clone(), log.clone());
 
         let ordered_tx = spawn_ordered(Arc::clone(&client), inbox_tx.clone());
         let mut state = AppState::default();
@@ -2198,7 +2198,11 @@ fn spawn_input(tx: UnboundedSender<Input>) {
     });
 }
 
-fn spawn_events(mut events: plasma_protocol::sse::EventClient, tx: UnboundedSender<Msg>) {
+fn spawn_events(
+    mut events: plasma_protocol::sse::EventClient,
+    tx: UnboundedSender<Msg>,
+    log: Logger,
+) {
     tokio::spawn(async move {
         let mut attempt = 0u32;
         loop {
@@ -2223,6 +2227,13 @@ fn spawn_events(mut events: plasma_protocol::sse::EventClient, tx: UnboundedSend
                                 }
                             }
                             Err(error) => {
+                                let oversized = events.oversized_frames();
+                                let malformed = events.malformed_frames();
+                                if oversized > 0 || malformed > 0 {
+                                    log.event(&format!(
+                                        "event stream dropped frames: oversized={oversized} malformed={malformed}"
+                                    ));
+                                }
                                 let _ = tx.send(Msg::Connection {
                                     status: ConnectionStatus::Reconnecting,
                                     attempt: attempt.saturating_add(1),
