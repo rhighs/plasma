@@ -43,7 +43,6 @@ const UNSUPPORTED: &[&str] = &[
     "agent.save",
     "session.synthetic",
     "session.fork",
-    "session.compact",
     "session.generate",
     "session.revert.stage",
     "session.revert.clear",
@@ -520,6 +519,17 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
         "session.retry" => {
             app.k.retry(sid()).await?;
             Ok(json!({ "retried": true }))
+        }
+        "session.compact" => {
+            let id = app.k.compact(sid()).await?;
+            Ok(json!({ "data": {
+                "id": id,
+                "sessionID": sid(),
+                "time": { "created": events::now() },
+                "type": "compaction",
+                "payload": {},
+                "delivery": "queue",
+            }}))
         }
         "experimental.session.wait" => {
             app.session(sid()).await?;

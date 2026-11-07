@@ -137,6 +137,7 @@ pub fn messages(msgs: &[Message], evs: &[Event]) -> Vec<Value> {
         .rev()
         .map(|m| match m.role.as_str() {
             "user" => user(m),
+            "compaction" => compaction(m, steps.get(m.id.as_str()).copied()),
             _ => assistant(m, steps.get(m.id.as_str()).copied()),
         })
         .collect()
@@ -160,6 +161,21 @@ fn user(m: &Message) -> Value {
         "id": message_id(m),
         "time": { "created": m.created },
         "text": text,
+    })
+}
+
+fn compaction(m: &Message, step: Option<&Event>) -> Value {
+    let d = step.map(|e| &e.data);
+    json!({
+        "type": "compaction",
+        "id": m.id,
+        "time": { "created": m.created, "completed": step.map(|e| e.created) },
+        "status": "completed",
+        "reason": m.data.get("reason"),
+        "summary": m.parts.iter().find_map(|p| p.data.get("text")),
+        "model": d.and_then(|d| d.get("model")?.as_str()).map(model_ref),
+        "cost": d.and_then(|d| d.get("cost")?.as_f64()),
+        "tokens": d.map(|d| Tokens::from_usage(d.get("usage").unwrap_or(&Value::Null)).json()),
     })
 }
 

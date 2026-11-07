@@ -1119,7 +1119,6 @@ pub const UNSUPPORTED: &[&str] = &[
     "agent.save",
     "session.synthetic",
     "session.fork",
-    "session.compact",
     "session.generate",
     "session.revert.stage",
     "session.revert.clear",

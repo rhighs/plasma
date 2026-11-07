@@ -744,6 +744,45 @@ async fn a_project_grant_covers_new_sessions_in_the_directory() -> Test {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn compact_lists_a_summary_the_model_continues_from() -> Test {
+    let h = Harness::start(vec![
+        text(&["hi"]),
+        text(&["Goal: greet."]),
+        text(&["again"]),
+    ])
+    .await?;
+    let mut ev = h.events().await?;
+    let sid = h.session().await?;
+    h.prompt(&sid, "p1", "hello").await?;
+    until(&mut ev, "session.execution.succeeded").await?;
+    h.client.compact(&sid).await?;
+    let seen = until(&mut ev, "session.execution.succeeded").await?;
+    assert!(
+        !types(&seen).contains(&"session.step.started"),
+        "{:?}",
+        types(&seen)
+    );
+    let page = h
+        .client
+        .messages(&sid, &MessageListQuery::default())
+        .await?;
+    let SessionMessage::Compaction(c) = &page.data[0] else {
+        return Err("the newest message is not the compaction".into());
+    };
+    assert_eq!(c.summary.as_deref(), Some("Goal: greet."));
+    assert_eq!(c.status, plasma_protocol::CompactionState::Completed);
+    h.prompt(&sid, "p2", "and now?").await?;
+    until(&mut ev, "session.execution.succeeded").await?;
+    let body = h.last_body();
+    assert!(
+        body.contains("Goal: greet.") && !body.contains("hello"),
+        "{body}"
+    );
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_shell_command_streams_as_a_tool_step_the_model_sees_next() -> Test {
     let h = Harness::start(vec![text(&["seen"])]).await?;
     let mut ev = h.events().await?;

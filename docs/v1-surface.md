@@ -69,8 +69,9 @@ Guidelines applied: `general/rust` (`GEN-RS-001`–`GEN-RS-020`),
 | `session.inbox.cancel` | DELETE | `/api/session/{sessionID}/inbox/{inboxID}` |
 | `experimental.session.wait` | POST | `/api/experimental/session/{sessionID}/wait` |
 | `session.diff` | GET | `/api/session/{sessionID}/diff` |
+| `session.compact` | POST | `/api/session/{sessionID}/compact` |
 
-Kept: 49 of 73 operations.
+Kept: 50 of 73 operations.
 
 ## Deferred HTTP operations
 
@@ -82,7 +83,6 @@ Kept: 49 of 73 operations.
 | `agent.save` | POST | `/api/agent` |
 | `session.synthetic` | POST | `/api/session/{sessionID}/synthetic` |
 | `session.fork` | POST | `/api/session/{sessionID}/fork` |
-| `session.compact` | POST | `/api/session/{sessionID}/compact` |
 | `session.generate` | POST | `/api/session/{sessionID}/generate` |
 | `session.revert.stage` | POST | `/api/session/{sessionID}/revert/stage` |
 | `session.revert.clear` | DELETE | `/api/session/{sessionID}/revert` |
@@ -101,7 +101,7 @@ Kept: 49 of 73 operations.
 | `session.contextBreakdown` | GET | `/api/session/{sessionID}/context/breakdown` |
 | `mermaid.render` | POST | `/api/mermaid` |
 
-Deferred: 24 of 73 operations.
+Deferred: 23 of 73 operations.
 
 ## Kept events
 
@@ -178,8 +178,9 @@ None. A deferred surface emits no events because its emitters are deleted with i
 | `workflows` | client |
 | `approvals` | client |
 | `ultracode` | client |
+| `compact` | client |
 
-Kept: 25 commands.
+Kept: 26 commands.
 
 ## Deferred TUI commands
 
@@ -193,10 +194,9 @@ Kept: 25 commands.
 | `undo` | session revert is deferred |
 | `redo` | session revert is deferred |
 | `context` | context breakdown is deferred |
-| `compact` | compaction control is deferred; compaction itself is native |
 | `review` | custom server commands are deferred |
 | `init` | custom server commands are deferred |
 | `skills` | skills are deferred |
 | `mcp` | MCP is deferred |
 
-Deferred: 13 commands.
+Deferred: 12 commands.

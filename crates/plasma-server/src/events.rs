@@ -48,7 +48,12 @@ impl Translator {
         let sid = e.aggregate_id.as_str();
         let d = &e.data;
         let mid = d.get("message_id").and_then(Value::as_str).unwrap_or("");
+        // A compaction's summary call shows as its compaction message.
+        let compaction = d.get("compaction") == Some(&json!(true));
         let out: Vec<(&str, Value)> = match e.kind.as_str() {
+            kind::STEP_STARTED | kind::STEP_FINISHED | kind::STEP_FAILED if compaction => {
+                Vec::new()
+            }
             kind::PROMPT_QUEUED => vec![(
                 "session.inbox.enqueued",
                 json!({
