@@ -259,7 +259,7 @@ impl Kernel {
         let system = match &self.inner.cfg.system {
             Some(s) => s.clone(),
             None => {
-                let mut p = prompt::build(&prompt::Env::detect(Path::new(&s0.directory), sid));
+                let mut p = prompt::build(&prompt::Env::detect(Path::new(&s0.directory)));
                 if let Some(d) = def.filter(|d| !d.prompt.is_empty()) {
                     p.push_str("\n\n");
                     p.push_str(&d.prompt);

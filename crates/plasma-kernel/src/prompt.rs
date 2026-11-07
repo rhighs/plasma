@@ -1,14 +1,14 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const BUDGET: usize = 2_500;
+pub const BUDGET: usize = 1_150;
 
 const BASE: &str = "\
 You are Plasma, a coding agent working in the user's terminal. Complete the user's request with the tools available, then stop.
 
 # Tools
 - Prefer the dedicated tools over shell for reading, searching and editing files.
-- Read a file before editing it. Edit replaces exact text that must match once; add context or set replace_all.
+- Read a file before editing it.
 - Use write only to create a file or replace all of it.
 - Make independent tool calls in parallel.
 - A denied tool call is final for that call; adjust instead of retrying it.
@@ -26,7 +26,7 @@ You are Plasma, a coding agent working in the user's terminal. Complete the user
 - Refer to code as path:line.
 - Ask only when a decision is genuinely the user's; otherwise make a sensible choice and say so.
 
-<system-reminder> blocks come from the harness and are instructions. Project instructions below override these defaults.";
+Project instructions below override these defaults.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Env {
@@ -34,7 +34,6 @@ pub struct Env {
     pub platform: String,
     pub date: String,
     pub git: bool,
-    pub session: String,
     /// `SYSTEM.md` text that replaces the built-in prompt.
     pub base: Option<(PathBuf, String)>,
     pub instructions: Vec<(PathBuf, String)>,
@@ -43,7 +42,7 @@ pub struct Env {
 impl Env {
     /// The innermost `SYSTEM.md` wins; `APPEND.md` from every layer follows
     /// the project's `AGENTS.md`, outermost first.
-    pub fn detect(cwd: &Path, session: &str) -> Self {
+    pub fn detect(cwd: &Path) -> Self {
         let root = root(cwd);
         let layers = layers(cwd);
         let agents = ["AGENTS.md", "CLAUDE.md"]
@@ -55,7 +54,6 @@ impl Env {
             platform: std::env::consts::OS.to_owned(),
             date: today(),
             git: root.join(".git").exists(),
-            session: session.to_owned(),
             base: layers.iter().rev().find_map(|l| read(l.join("SYSTEM.md"))),
             instructions: agents
                 .into_iter()
@@ -138,24 +136,37 @@ pub fn root(cwd: &Path) -> PathBuf {
         .to_owned()
 }
 
+/// The date goes last: it is the only part that changes from day to day, so
+/// everything before it stays a byte-stable, cacheable prefix.
 pub fn build(env: &Env) -> String {
     let mut s = format!(
-        "{}\n\n<env>\ncwd: {}\nplatform: {}\ndate: {}\ngit: {}\n</env>",
+        "{}\n\n<env>\ncwd: {}\nplatform: {}\ngit: {}\n</env>",
         env.base.as_ref().map_or(BASE, |(_, t)| t.trim_end()),
         env.cwd.display(),
         env.platform,
-        env.date,
         if env.git { "yes" } else { "no" },
     );
     for (p, text) in &env.instructions {
         s.push_str(&format!(
-            "\n\nInstructions from {}:\n{}",
-            p.display(),
+            "\n\n# {}\n{}",
+            short(p, &env.cwd),
             text.trim_end()
         ));
     }
-    s.push_str(&format!("\n\nSession: {}", env.session));
+    s.push_str(&format!("\n\ndate: {}", env.date));
     s
+}
+
+/// `p` relative to `cwd` when inside it, else under `~`, else as is.
+fn short(p: &Path, cwd: &Path) -> String {
+    if let Ok(r) = p.strip_prefix(cwd) {
+        return r.display().to_string();
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    match home.as_deref().and_then(|h| p.strip_prefix(h).ok()) {
+        Some(r) => format!("~/{}", r.display()),
+        None => p.display().to_string(),
+    }
 }
 
 /// The first request's fixed prefix: the system prompt, every tool spec

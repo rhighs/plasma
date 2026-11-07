@@ -300,7 +300,7 @@ fn init() -> Result<u8, String> {
 
 fn config(arg: Option<&str>) -> Result<u8, String> {
     let l = load()?;
-    let env = plasma_kernel::prompt::Env::detect(Path::new(&l.dir), "ses_preview");
+    let env = plasma_kernel::prompt::Env::detect(Path::new(&l.dir));
     let system = plasma_kernel::prompt::build(&env);
     match arg {
         Some("--prompt") => {
@@ -745,7 +745,7 @@ async fn doctor() -> Result<u8, String> {
         println!("layer      {} ({trust})", x.dir.display());
     }
     println!("rules      {} from config.toml", l.rule_count);
-    let env = plasma_kernel::prompt::Env::detect(Path::new(&l.dir), "ses_doctor");
+    let env = plasma_kernel::prompt::Env::detect(Path::new(&l.dir));
     let system = plasma_kernel::prompt::build(&env);
     println!(
         "system     {} ({} bytes)",

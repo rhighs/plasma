@@ -1203,7 +1203,7 @@ async fn a_background_agent_notifies_the_parent() -> Test {
     assert!(
         started["output"]
             .as_str()
-            .is_some_and(|o| o.starts_with("Started background agent task_")),
+            .is_some_and(|o| o.starts_with("Started \"look around\" in the background")),
         "{started}"
     );
     until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
@@ -1218,8 +1218,8 @@ async fn a_background_agent_notifies_the_parent() -> Test {
         .collect();
     assert_eq!(user.len(), 2);
     assert!(user[1].starts_with("<task-notification>"), "{}", user[1]);
-    assert!(user[1].contains(&format!("<task-id>{}</task-id>", t.id)));
-    assert!(user[1].contains("<status>completed</status>"));
+    assert!(!user[1].contains(&t.id));
+    assert!(user[1].contains("<summary>Agent \"look around\" completed</summary>"));
     assert!(user[1].contains("<result>same</result>"));
     k.shutdown().await;
     Ok(())
@@ -1390,6 +1390,64 @@ fn a_claude_code_agent_file_parses() {
         })
     );
     assert_eq!(plasma_kernel::agent::parse("no frontmatter"), None);
+}
+
+#[test]
+fn the_agent_tool_lists_each_type_by_its_first_description_line() -> Test {
+    let d = plasma_kernel::agent::parse(&format!(
+        "---\nname: long\ndescription: Use this agent to review.\\n\\n<example>{}</example>\n---\nbody\n",
+        "x".repeat(400)
+    ))
+    .ok_or("no def")?;
+    let wide = plasma_kernel::agent::Def {
+        name: "wide".into(),
+        description: "y".repeat(200),
+        ..d.clone()
+    };
+    let (desc, _) = plasma_kernel::agent::spec(&[d, wide]);
+    assert!(
+        desc.contains("\n- long: Use this agent to review.\n"),
+        "{desc}"
+    );
+    assert!(
+        desc.ends_with(&format!("- wide: {}…", "y".repeat(120))),
+        "{desc}"
+    );
+    assert!(!desc.contains("<example>") && !desc.contains("body"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_step_that_fails_mid_stream_records_the_usage_seen_so_far() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![anthropic(
+        &[
+            json!({"type":"message_start","message":{"usage":{"input_tokens":50,"output_tokens":1,"cache_read_input_tokens":7,"cache_creation_input_tokens":3}}}),
+            json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"partial"}}),
+        ],
+        true,
+    )])
+    .await?;
+    let mut c = cfg(&e.data, &url);
+    c.cells[0].wire = Wire::Anthropic;
+    c.idle = Duration::from_millis(200);
+    let k = Kernel::open(&e.data, c)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "go").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    let evs = events(&k, &sid).await?;
+    let failed = of(&evs, kind::STEP_FAILED);
+    assert_eq!(failed.len(), 1);
+    let u = &failed[0].data["usage"];
+    assert_eq!(
+        (&u["input"], &u["cache_read"], &u["cache_write"]),
+        (&json!(50), &json!(7), &json!(3)),
+        "{u}"
+    );
+    k.shutdown().await;
+    Ok(())
 }
 
 #[tokio::test]
@@ -1957,6 +2015,21 @@ async fn token_breakdown_of_a_four_step_turn() -> Test {
     let b = bodies.lock().map_err(|_| "poisoned")?.clone();
     assert_eq!(b.len(), 5);
     assert!(report("four-step turn", &b, &[AGENTS_MD]) > 0);
+    let eph = json!({ "type": "ephemeral" });
+    let marked = |body: &Value| -> usize {
+        body["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|m| m["content"].as_array().into_iter().flatten())
+            .filter(|c| c["cache_control"] == eph)
+            .count()
+    };
+    assert!(b.iter().all(|x| x["system"][0]["cache_control"] == eph));
+    assert_eq!(b.iter().map(marked).collect::<Vec<_>>(), [1, 2, 2, 2, 2]);
+    let system = b[0]["system"][0]["text"].as_str().unwrap_or_default();
+    assert!(b.iter().all(|x| x["system"][0]["text"] == system));
+    assert!(system.contains("\n\n# AGENTS.md\n"), "{system}");
     k.shutdown().await;
     Ok(())
 }

@@ -209,7 +209,7 @@ pub fn insights(data: &Path, args: &[String]) -> Result<u8, String> {
         .map(|s| Ok((s, fold(&r.aggregate(&s.id).map_err(str_err)?))))
         .collect::<Result<Vec<_>, String>>()?;
     let cwd = std::env::current_dir().map_err(str_err)?;
-    let system = prompt::build(&prompt::Env::detect(&cwd, "ses_insights"));
+    let system = prompt::build(&prompt::Env::detect(&cwd));
     let rep = report(&folded, prompt::estimate(&prompt::prefix(&system)), since);
     if f.json {
         return print_json(&rep);

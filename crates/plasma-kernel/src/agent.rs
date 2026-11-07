@@ -153,14 +153,24 @@ pub fn find<'a>(defs: &'a [Def], name: &str) -> Option<&'a Def> {
 }
 
 /// The model-visible `agent` tool. Agent types are listed in the description
-/// in definition order, so the prefix stays stable for one project.
+/// in definition order, so the prefix stays stable for one project. Each
+/// lists only its description's first line, at most `LINE` characters:
+/// Claude Code agent files often carry pages of examples there, paid on
+/// every step.
 pub fn spec(defs: &[Def]) -> (String, Value) {
+    const LINE: usize = 120;
     let types: Vec<String> = defs
         .iter()
-        .map(|d| format!("- {}: {}", d.name, d.description))
+        .map(|d| {
+            let first = d.description.split("\\n").next().unwrap_or_default().trim();
+            match first.char_indices().nth(LINE) {
+                Some((cut, _)) => format!("- {}: {}…", d.name, &first[..cut]),
+                None => format!("- {}: {first}", d.name),
+            }
+        })
         .collect();
     let desc = format!(
-        "Run a subagent in its own session and return its final answer. With run_in_background it returns at once and you are notified when it finishes.\nAgent types:\n{}",
+        "Run a subagent and return its final answer. With run_in_background it returns at once and you are notified when it finishes.\nAgent types:\n{}",
         types.join("\n")
     );
     let s = json!({ "type": "string" });

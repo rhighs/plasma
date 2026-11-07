@@ -10,7 +10,6 @@ fn empty(cwd: PathBuf) -> Env {
         platform: "linux".into(),
         date: "2026-11-06".into(),
         git: false,
-        session: "ses_test".into(),
         base: None,
         instructions: Vec::new(),
     }
@@ -26,7 +25,7 @@ fn the_first_request_prefix_stays_within_the_budget() {
     let system = estimate(&build(&env));
     let total = estimate(&prefix(&env));
     println!("prefix: system {system} tokens, system + tools {total} tokens, budget {BUDGET}");
-    assert!(system <= 1_200, "system prompt is {system} tokens");
+    assert!(system <= 390, "system prompt is {system} tokens");
     assert!(total <= BUDGET, "prefix is {total} tokens");
 }
 
@@ -37,19 +36,22 @@ fn the_prefix_is_byte_identical_for_the_same_env() {
 }
 
 #[test]
-fn the_session_id_is_the_trailing_block() {
+fn the_date_is_the_trailing_block_and_instructions_name_their_file_relative_to_cwd() {
     let mut env = empty(PathBuf::from("/work/project"));
     env.instructions = vec![(
         PathBuf::from("/work/project/AGENTS.md"),
         "Use tabs.\n".into(),
     )];
     let s = build(&env);
-    assert!(s.ends_with("\n\nSession: ses_test"), "{s}");
+    assert!(
+        s.ends_with("\n\n# AGENTS.md\nUse tabs.\n\ndate: 2026-11-06"),
+        "{s}"
+    );
     let other = build(&Env {
-        session: "ses_other".into(),
+        date: "2026-11-07".into(),
         ..env
     });
-    let head = s.len() - "ses_test".len();
+    let head = s.len() - "2026-11-06".len();
     assert_eq!(s[..head], other[..head]);
 }
 
@@ -62,7 +64,7 @@ fn project_agents_md_wins_over_claude_md_and_is_inlined_verbatim() -> Test {
         "Ignored when AGENTS.md exists.\n",
     )?;
     std::fs::create_dir(dir.path().join(".git"))?;
-    let env = Env::detect(dir.path(), "ses_1");
+    let env = Env::detect(dir.path());
     assert!(env.git);
     assert!(
         env.instructions
@@ -87,7 +89,7 @@ fn project_agents_md_wins_over_claude_md_and_is_inlined_verbatim() -> Test {
 fn claude_md_is_read_when_there_is_no_agents_md() -> Test {
     let dir = tempfile::tempdir()?;
     std::fs::write(dir.path().join("CLAUDE.md"), "Prefer small commits.\n")?;
-    let env = Env::detect(dir.path(), "ses_1");
+    let env = Env::detect(dir.path());
     assert!(!env.git);
     assert!(build(&env).contains("Prefer small commits."));
     Ok(())
@@ -105,7 +107,7 @@ fn a_project_plasma_folder_overrides_and_appends_from_a_subdirectory() -> Test {
         "You are a reviewer.\n",
     )?;
     std::fs::write(dir.path().join(".plasma/APPEND.md"), "Answer in Italian.\n")?;
-    let env = Env::detect(&sub, "ses_1");
+    let env = Env::detect(&sub);
     assert_eq!(plasma_kernel::prompt::root(&sub), dir.path());
     let s = build(&env);
     assert!(s.starts_with("You are a reviewer."));
@@ -133,7 +135,7 @@ fn nested_plasma_layers_stack_outermost_first_and_the_innermost_system_wins() ->
     let layers = plasma_kernel::prompt::layers(&cwd);
     assert!(layers.ends_with(&[outer.join(".plasma"), inner.join(".plasma")]));
     assert_eq!(plasma_kernel::prompt::root(&cwd), inner);
-    let s = build(&Env::detect(&cwd, "ses_1"));
+    let s = build(&Env::detect(&cwd));
     assert!(s.starts_with("Inner system."));
     assert!(!s.contains("Outer system."));
     let o = s.find("Outer append.").ok_or("outer APPEND.md missing")?;

@@ -192,8 +192,8 @@ impl Kernel {
                 .await
                 .map_err(fail)?;
             let text = format!(
-                "Started background agent {} (session {}). You will be notified when it finishes.",
-                t.id, t.session_id
+                "Started \"{}\" in the background; you will be notified when it finishes.",
+                t.title
             );
             self.background(t, token);
             return Ok(output(text));
@@ -409,9 +409,11 @@ impl Kernel {
                 }
                 Err(e) => ("failed".into(), e.to_string()),
             };
+            // The model has no tool that takes a task or session ID, so the
+            // notification carries only what it can act on.
             let text = format!(
-                "<task-notification>\n<task-id>{}</task-id>\n<status>{status}</status>\n<summary>Agent \"{}\" {status}</summary>\n<result>{body}</result>\n</task-notification>",
-                t.id, t.title
+                "<task-notification>\n<summary>Agent \"{}\" {status}</summary>\n<result>{body}</result>\n</task-notification>",
+                t.title
             );
             let rid = format!("notify:{}:{}", t.id, t.attempt);
             if let Err(e) = k

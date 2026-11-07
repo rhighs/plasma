@@ -13,7 +13,7 @@ pub(crate) fn request(msgs: &[plasma_store::Message]) -> Vec<Message> {
         for p in &m.parts {
             let s = |k: &str| p.data.get(k).and_then(Value::as_str).map(str::to_owned);
             match p.kind.as_str() {
-                "text" => parts.push(Part::Text(s("text").unwrap_or_default())),
+                "text" => parts.extend(s("text").filter(|t| !t.is_empty()).map(Part::Text)),
                 "file" => parts.push(Part::Text(format!(
                     "<file path=\"{}\">\n{}\n</file>",
                     s("path").unwrap_or_default(),
