@@ -198,13 +198,27 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 .filter(|task| matches!(task.status, TaskStatus::Running | TaskStatus::Waiting))
                 .filter_map(|task| task.session_id.clone())
                 .collect();
+            // A finished child may still hold agents of its own the client
+            // last saw running, so its task list is read again too.
+            let nested: Vec<String> = tasks
+                .iter()
+                .filter_map(|task| task.session_id.clone())
+                .filter(|child| {
+                    !waiting.contains(child)
+                        && state.workflow.tasks().any(|task| &task.parent_id == child)
+                })
+                .collect();
             state.workflow.replace_tasks(&session_id, tasks);
+            let reread = nested
+                .into_iter()
+                .map(|session_id| Effect::FetchTasks { session_id });
             // Running children may run agents of their own, which the
             // agents tree shows nested under them.
             if state.active_session.as_deref() != Some(session_id.as_str()) {
                 return waiting
                     .into_iter()
                     .map(|session_id| Effect::FetchTasks { session_id })
+                    .chain(reread)
                     .collect();
             }
             waiting
@@ -220,6 +234,7 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                         Effect::FetchTasks { session_id },
                     ]
                 })
+                .chain(reread)
                 .collect()
         }
         Msg::WorkflowsLoaded { session_id, runs } => {

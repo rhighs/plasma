@@ -405,6 +405,44 @@ fn a_running_child_task_reads_its_pending_requests() -> Test {
 }
 
 #[test]
+fn a_finished_child_with_tasks_of_its_own_rereads_them() -> Test {
+    let mut state = ready();
+    let task = |id: &str, parent: &str, child: &str, status: &str| -> Result<TaskInfo, serde_json::Error> {
+        serde_json::from_value(json!({
+            "id": id,
+            "title": id,
+            "parentID": parent,
+            "sessionID": child,
+            "status": status,
+            "dependencies": [],
+            "background": true,
+            "time": { "created": 1.0, "updated": 1.0 }
+        }))
+    };
+    update(
+        &mut state,
+        Msg::TasksLoaded {
+            session_id: "ses_b".to_string(),
+            tasks: vec![task("tsk_c", "ses_b", "ses_c", "running")?],
+        },
+    );
+    let effects = update(
+        &mut state,
+        Msg::TasksLoaded {
+            session_id: "ses_1".to_string(),
+            tasks: vec![task("tsk_b", "ses_1", "ses_b", "completed")?],
+        },
+    );
+    assert!(
+        effects.contains(&Effect::FetchTasks {
+            session_id: "ses_b".to_string()
+        }),
+        "{effects:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_number_picks_that_choice_and_a_single_question_submits_with_it() -> Test {
     let mut state = ready();
     queued(&mut state, choice())?;
