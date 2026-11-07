@@ -228,7 +228,12 @@ async fn a_custom_cell_reads_its_saved_key_and_lists_models() -> Test {
     let http = http_client()?;
     let k = key(&http, &cell, &creds).await?;
     assert_eq!(k, Some(Key::new("sk-local")));
-    assert_eq!(models(&http, &cell, k.as_ref()).await?, ["a", "b"]);
+    let ids: Vec<String> = models(&http, &cell, k.as_ref())
+        .await?
+        .into_iter()
+        .map(|m| m.id)
+        .collect();
+    assert_eq!(ids, ["b", "a"], "in the order the provider lists them");
     let req = server.await??;
     assert!(req.starts_with("GET /v1/models "), "{req}");
     assert!(

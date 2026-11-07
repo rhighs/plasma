@@ -22,7 +22,7 @@ use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use plasma_kernel::{Admission, Attachment, Kernel, NewSession, Reply, Signal, Tail};
 use plasma_protocol::{Method, OPERATIONS, OperationSpec, ResponseKind, USERNAME};
-use plasma_provider::{Auth, Cell, Effort};
+use plasma_provider::{Cell, Effort, Listed};
 use plasma_store::Reader;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
@@ -88,7 +88,7 @@ struct App {
     auth: String,
     login: Mutex<Option<login::Attempt>>,
     /// Model ids each provider listed, by cell name.
-    listed: tokio::sync::Mutex<HashMap<String, Vec<String>>>,
+    listed: tokio::sync::Mutex<HashMap<String, Vec<Listed>>>,
 }
 
 const IDLE_READERS: usize = 4;
@@ -1022,61 +1022,78 @@ async fn attachments(files: Option<&Value>) -> Result<Vec<Attachment>, ApiErr> {
 }
 
 /// Each cell's configured models, else the ones its provider lists once it
-/// has a credential, and the default model first.
+/// has a credential, and the default model first. A listed model's limits
+/// fill what the cell and the built-in table leave unknown.
 async fn models(app: &App) -> Vec<Value> {
     let cells = app.k.cells();
-    let builtins = plasma_provider::builtins();
     let want: Vec<&Cell> = {
         let listed = app.listed.lock().await;
         cells
             .iter()
             .filter(|c| c.models.is_empty() && !listed.contains_key(&c.name))
-            .filter(|c| c.auth != Auth::None || !builtins.iter().any(|b| b.name == c.name))
             .collect()
     };
     let http = plasma_provider::http_client().ok();
     let found = futures_util::future::join_all(want.into_iter().map(|c| async {
         let http = http.as_ref()?;
         let key = plasma_provider::key(http, c, app.k.cred_dir()).await.ok()?;
-        let ids = tokio::time::timeout(
-            Duration::from_secs(5),
+        let models = tokio::time::timeout(
+            Duration::from_secs(10),
             plasma_provider::models(http, c, key.as_ref()),
         )
         .await
         .ok()?
         .ok()?;
-        Some((c.name.clone(), ids))
+        Some((c.name.clone(), models))
     }))
     .await;
     let mut listed = app.listed.lock().await;
     listed.extend(found.into_iter().flatten());
-    let mut slugs: Vec<String> = cells
+    let mut rows: Vec<(String, Listed)> = cells
         .iter()
         .flat_map(|c| {
-            let ids: Vec<&str> = if c.models.is_empty() {
-                listed
-                    .get(&c.name)
-                    .map(|ids| ids.iter().map(String::as_str).collect())
-                    .unwrap_or_default()
+            let models = if c.models.is_empty() {
+                listed.get(&c.name).cloned().unwrap_or_default()
             } else {
-                c.models.iter().map(|m| m.id.as_str()).collect()
+                c.models
+                    .iter()
+                    .map(|m| Listed {
+                        id: m.id.clone(),
+                        context: None,
+                        output: None,
+                    })
+                    .collect()
             };
-            ids.into_iter().map(|id| format!("{}/{id}", c.name))
+            models.into_iter().map(|m| (c.name.clone(), m))
         })
         .collect();
     drop(listed);
-    if let Some(m) = app.opts.model.as_deref().and_then(|m| m.split('#').next())
-        && !slugs.iter().any(|s| s == m)
+    if let Some((provider, id)) = app
+        .opts
+        .model
+        .as_deref()
+        .and_then(|m| m.split('#').next())
+        .and_then(|m| m.split_once('/'))
+        && !rows.iter().any(|(p, m)| p == provider && m.id == id)
     {
-        slugs.insert(0, m.to_owned());
+        rows.insert(
+            0,
+            (
+                provider.to_owned(),
+                Listed {
+                    id: id.to_owned(),
+                    context: None,
+                    output: None,
+                },
+            ),
+        );
     }
-    slugs
-        .iter()
-        .map(|s| {
-            let (provider, id) = s.split_once('/').unwrap_or(("", s));
+    rows.iter()
+        .map(|(provider, m)| {
+            let id = m.id.as_str();
             let spec = cells
                 .iter()
-                .find(|c| c.name == provider)
+                .find(|c| &c.name == provider)
                 .map(|c| c.spec(id))
                 .unwrap_or_default();
             let variants: Vec<Value> = [Effort::Low, Effort::Medium, Effort::High, Effort::Max]
@@ -1095,7 +1112,10 @@ async fn models(app: &App) -> Vec<Value> {
                 "status": "active",
                 "enabled": true,
                 "variants": variants,
-                "limit": { "context": spec.context.unwrap_or(0), "output": spec.output.unwrap_or(0) },
+                "limit": {
+                    "context": spec.context.or(m.context).unwrap_or(0),
+                    "output": spec.output.or(m.output).unwrap_or(0),
+                },
             })
         })
         .collect()

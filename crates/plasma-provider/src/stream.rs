@@ -82,7 +82,7 @@ pub async fn stream(
     Ok(Box::pin(futures_util::stream::unfold(run, next)))
 }
 
-fn authorize(
+pub(crate) fn authorize(
     mut rb: reqwest::RequestBuilder,
     cell: &Cell,
     key: Option<&Key>,
@@ -110,51 +110,6 @@ fn authorize(
         rb = rb.header(k.as_str(), v.as_str());
     }
     rb
-}
-
-/// The model ids the provider lists at `GET {base_url}/models`.
-pub async fn models(
-    http: &reqwest::Client,
-    cell: &Cell,
-    key: Option<&Key>,
-) -> Result<Vec<String>, Error> {
-    let query = match (cell.wire, &cell.auth) {
-        (Wire::Anthropic, _) => "?limit=1000",
-        (_, Auth::ChatGpt) => "?client_version=1.0.0",
-        _ => "",
-    };
-    let mut rb = http.get(format!("{}/models{query}", cell.base_url));
-    if cell.wire == Wire::Anthropic {
-        rb = rb.header("anthropic-version", "2023-06-01");
-    }
-    let res = authorize(rb, cell, key).send().await?;
-    if !res.status().is_success() {
-        return Err(Error::Http {
-            status: res.status().as_u16(),
-            body: res
-                .text()
-                .await
-                .unwrap_or_default()
-                .chars()
-                .take(500)
-                .collect(),
-            retry_after: None,
-        });
-    }
-    let v: serde_json::Value = res.json().await?;
-    let ids = |list: &str, field: &str| -> Vec<String> {
-        v.get(list)
-            .and_then(serde_json::Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|m| m.get(field)?.as_str().map(str::to_owned))
-            .collect()
-    };
-    let mut out = ids("data", "id");
-    out.extend(ids("models", "slug"));
-    out.sort();
-    out.dedup();
-    Ok(out)
 }
 
 struct Run {

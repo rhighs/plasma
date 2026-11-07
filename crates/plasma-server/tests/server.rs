@@ -1581,7 +1581,17 @@ async fn a_key_or_a_custom_provider_logs_in_and_lists_its_models() -> Test {
     assert_eq!(kind("keyed").as_deref(), Some("key"));
     assert_eq!(kind("custom").as_deref(), Some("custom"));
 
-    assert!(client.models(None).await?.is_empty(), "no key, no listing");
+    let before: Vec<String> = client
+        .models(None)
+        .await?
+        .into_iter()
+        .map(|m| format!("{}/{}", m.provider_id, m.model_id))
+        .collect();
+    assert_eq!(
+        before,
+        ["ollama/m1"],
+        "a keyed cell lists once it has a key"
+    );
     client.connect_key(None, "keyed", "sk-k").await?;
     assert_eq!(std::fs::read_to_string(creds.join("keyed"))?, "sk-k");
     let keyed = client.integrations(None).await?;
@@ -1609,7 +1619,7 @@ async fn a_key_or_a_custom_provider_logs_in_and_lists_its_models() -> Test {
         .into_iter()
         .map(|m| format!("{}/{}", m.provider_id, m.model_id))
         .collect();
-    assert_eq!(slugs, ["keyed/m1", "box/m1"]);
+    assert_eq!(slugs, ["keyed/m1", "ollama/m1", "box/m1"]);
 
     stop.cancel();
     kernel.shutdown().await;

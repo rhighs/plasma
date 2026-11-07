@@ -218,7 +218,7 @@ const PRESETS: &[Preset] = &[
     Preset(
         "opencode-go",
         Wire::OpenaiChat,
-        "https://opencode.ai/zen/go/v1",
+        "https://opencode.ai/inference/go/openai/v1",
         By::Env("OPENCODE_API_KEY"),
     ),
     Preset(
