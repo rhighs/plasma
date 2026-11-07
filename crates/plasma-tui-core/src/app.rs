@@ -169,8 +169,6 @@ impl SeenEvents {
 pub struct LocationState {
     pub info: Option<LocationInfo>,
     pub config: Config,
-    /// Set by `location.shutdown`; a read is pending.
-    pub stale: bool,
     /// The checked-out branch from `vcs.get`, when the location has one.
     pub branch: Option<String>,
 }
@@ -1070,10 +1068,28 @@ pub struct FileMatches {
     pub entries: Vec<FileEntry>,
 }
 
+/// The operations the server answers with 404, [`plasma_protocol::UNSUPPORTED`]
+/// by default. What only calls them is hidden or refused with one notice.
+#[derive(Debug, Clone, Copy)]
+pub struct Unsupported(pub &'static [&'static str]);
+
+impl Default for Unsupported {
+    fn default() -> Self {
+        Self(plasma_protocol::UNSUPPORTED)
+    }
+}
+
+impl Unsupported {
+    pub fn blocks(self, operation: &str) -> bool {
+        self.0.contains(&operation)
+    }
+}
+
 /// The whole client state.
 #[derive(Debug, Clone, Default)]
 pub struct AppState {
     pub connection: Connection,
+    pub unsupported: Unsupported,
     pub location: LocationState,
     pub sessions: Sessions,
     pub active_session: Option<String>,
@@ -1213,6 +1229,32 @@ impl AppState {
                 }
             }
             index += 1;
+        }
+        scope
+    }
+
+    /// The sessions that keep a transcript: the request scope, whose children
+    /// show their newest activity from theirs, then the active session's
+    /// ancestors.
+    pub fn transcript_scope(&self) -> Vec<String> {
+        let mut scope = self.request_scope();
+        let mut current = self.active_session.clone();
+        while let Some(session_id) = current {
+            let parent = self
+                .sessions
+                .get(&session_id)
+                .and_then(|summary| summary.parent_id.clone())
+                .or_else(|| {
+                    self.workflow
+                        .tasks()
+                        .find(|task| task.session_id.as_deref() == Some(session_id.as_str()))
+                        .map(|task| task.parent_id.clone())
+                })
+                .filter(|parent| !scope.contains(parent));
+            if let Some(parent) = &parent {
+                scope.push(parent.clone());
+            }
+            current = parent;
         }
         scope
     }

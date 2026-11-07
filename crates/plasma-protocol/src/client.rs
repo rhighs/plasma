@@ -1110,6 +1110,42 @@ pub const OPERATIONS: &[&OperationSpec] = &[
     &EVENT_SUBSCRIBE,
 ];
 
+/// The operations plasma-server answers with 404. The TUI hides or refuses
+/// what only calls these; `tests/unsupported.rs` keeps the list equal to the
+/// server's.
+pub const UNSUPPORTED: &[&str] = &[
+    "session.command",
+    "command.list",
+    "agent.save",
+    "session.synthetic",
+    "session.fork",
+    "session.compact",
+    "session.generate",
+    "session.revert.stage",
+    "session.revert.clear",
+    "session.contextBreakdown",
+    "experimental.session.export",
+    "skill.list",
+    "mcp.list",
+    "experimental.mcp.connect",
+    "experimental.mcp.disconnect",
+    "integration.list",
+    "integration.connect.key",
+    "integration.oauth.connect",
+    "integration.oauth.status",
+    "integration.oauth.complete",
+    "integration.command.connect",
+    "integration.command.status",
+    "mermaid.render",
+    "workflow.save",
+    "workflow.skip",
+];
+
+/// Whether the server answers an operation.
+pub fn supported(id: &str) -> bool {
+    !UNSUPPORTED.contains(&id)
+}
+
 /// The contents of the local registration file.
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct Registration {

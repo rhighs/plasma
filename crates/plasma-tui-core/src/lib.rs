@@ -30,8 +30,8 @@ pub mod workflow;
 
 pub use app::{
     AnswerKind, AppState, Carry, Catalog, CatalogPart, Connection, ConnectionStatus, FileMatches,
-    FormInput, Loaded, LocationState, Notice, QueuedItem, Requests, field_choices, field_hidden,
-    field_label, field_options, typable, visible_fields,
+    FormInput, Loaded, LocationState, Notice, QueuedItem, Requests, Unsupported, field_choices,
+    field_hidden, field_label, field_options, typable, visible_fields,
 };
 pub use commands::{COMMANDS, CommandSpec, Group, Scope};
 pub use composer::{
@@ -60,7 +60,7 @@ pub use transcript::{
     MessageKind, OMITTED_LINE, PAGE_SIZE, RECENT_MESSAGES, ReasoningPart, TextPart, ToolCall,
     ToolInput, ToolPart, ToolRunBlock, ToolStatus, Transcript, TranscriptMessage,
 };
-pub use update::{CONNECTION_LOST, LOCATION_RELOADED, update};
+pub use update::{CONNECTION_LOST, update};
 pub use workflow::{
     AgentCall, AgentDetail, AgentRow, AgentStatus, AgentTask, ApprovalDecision, ApprovalDialog,
     ApprovalEntry, Approvals, CallStatus, IDLE_MS, LARGE_RUN_AGENTS, LARGE_RUN_TOKENS,

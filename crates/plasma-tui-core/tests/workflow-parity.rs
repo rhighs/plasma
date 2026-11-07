@@ -168,6 +168,10 @@ fn with_run(state: &mut AppState) -> Test {
                 "background": true,
                 "agent": "build",
                 "workflow": { "runID": "wfr_1", "stepID": "step_b1" },
+                "usage": {
+                    "cost": 0.5,
+                    "tokens": { "input": 700, "output": 300, "reasoning": 0, "cache": { "read": 0, "write": 0 } }
+                },
                 "attempt": 2,
                 "stalled": true,
                 "waitingUntil": 9000,
@@ -213,17 +217,6 @@ fn with_run(state: &mut AppState) -> Test {
                 "agent": "verify",
                 "time": { "created": 2000.0, "updated": 2800.0, "started": 2000.0, "completed": 2800.0 }
             }
-        }),
-    )?;
-    send_json(
-        state,
-        "evt_usage_child",
-        "session.usage.updated",
-        3000.0,
-        json!({
-            "sessionID": "ses_child",
-            "cost": 0.5,
-            "tokens": { "input": 700, "output": 300, "reasoning": 0, "cache": { "read": 0, "write": 0 } }
         }),
     )?;
     Ok(())
@@ -568,6 +561,7 @@ fn the_filter_cycles_only_through_statuses_the_phase_has() -> Test {
 #[test]
 fn x_stops_the_workflow_at_the_phases_and_a_running_agent_below() -> Test {
     let mut state = ready();
+    state.unsupported = plasma_tui_core::Unsupported(&[]);
     scripted_run(&mut state, "running")?;
     update(
         &mut state,
@@ -665,6 +659,10 @@ fn an_attempt_restarted_after_a_stall_keeps_the_reason() -> Test {
                 "background": true,
                 "agent": "build",
                 "workflow": { "runID": "wfr_1", "stepID": "step_b1" },
+                "usage": {
+                    "cost": 0.5,
+                    "tokens": { "input": 700, "output": 300, "reasoning": 0, "cache": { "read": 0, "write": 0 } }
+                },
                 "attempt": 2,
                 "stallRestarted": true,
                 "time": { "created": 1600.0, "updated": 3500.0, "started": 1600.0 }
@@ -994,6 +992,7 @@ fn launch_consent_records_always_reasks_after_an_edit_and_can_be_revoked() -> Te
 #[test]
 fn the_save_dialog_slugs_the_name_and_carries_the_scope() -> Test {
     let mut state = parity_state()?;
+    state.unsupported = plasma_tui_core::Unsupported(&[]);
     open(&mut state);
     update(&mut state, Msg::WorkflowSaveOpen);
     match state.workflow.dialog() {
@@ -1215,6 +1214,7 @@ fn a_resumed_agent_waiting_for_a_slot_is_queued_despite_its_old_task() -> Test {
 #[test]
 fn a_save_collision_arms_an_overwrite_until_the_name_changes() -> Test {
     let mut state = ready();
+    state.unsupported = plasma_tui_core::Unsupported(&[]);
     script_run(&mut state, "wfr_n", "completed", 1000.0, 1000.0)?;
     update(
         &mut state,

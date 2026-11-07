@@ -29,8 +29,6 @@ use serde_json::Value;
 
 /// One line appended when a live stream drops.
 pub const CONNECTION_LOST: &str = "connection lost; reconnecting";
-/// One line appended after a location reload invalidated cached state.
-pub const LOCATION_RELOADED: &str = "location reloaded; refreshing state";
 
 /// Apply one message and return the work the I/O edge must perform.
 pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
@@ -200,13 +198,27 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 .filter(|task| matches!(task.status, TaskStatus::Running | TaskStatus::Waiting))
                 .filter_map(|task| task.session_id.clone())
                 .collect();
+            // A finished child may still hold agents of its own the client
+            // last saw running, so its task list is read again too.
+            let nested: Vec<String> = tasks
+                .iter()
+                .filter_map(|task| task.session_id.clone())
+                .filter(|child| {
+                    !waiting.contains(child)
+                        && state.workflow.tasks().any(|task| &task.parent_id == child)
+                })
+                .collect();
             state.workflow.replace_tasks(&session_id, tasks);
+            let reread = nested
+                .into_iter()
+                .map(|session_id| Effect::FetchTasks { session_id });
             // Running children may run agents of their own, which the
             // agents tree shows nested under them.
             if state.active_session.as_deref() != Some(session_id.as_str()) {
                 return waiting
                     .into_iter()
                     .map(|session_id| Effect::FetchTasks { session_id })
+                    .chain(reread)
                     .collect();
             }
             waiting
@@ -222,6 +234,7 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                         Effect::FetchTasks { session_id },
                     ]
                 })
+                .chain(reread)
                 .collect()
         }
         Msg::WorkflowsLoaded { session_id, runs } => {
@@ -340,6 +353,13 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             vec![Effect::RestartTask { task_id }]
         }
         Msg::WorkflowSaveOpen => {
+            if state
+                .unsupported
+                .blocks(plasma_protocol::client::WORKFLOW_SAVE.id)
+            {
+                note(state, "saving a workflow is not available in this build");
+                return Vec::new();
+            }
             state.workflow.open_save();
             Vec::new()
         }
@@ -375,7 +395,6 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::LocationLoaded(info) => {
             state.location.info = Some(*info);
-            state.location.stale = false;
             vec![Effect::FetchVcs]
         }
         Msg::MermaidRendered { .. } => Vec::new(),
@@ -719,8 +738,15 @@ fn select_session(state: &mut AppState, session_id: &str) -> Vec<Effect> {
     if state.active_session.as_deref() != Some(session_id) {
         state.scroll.reset();
     }
+    // The session left keeps its scope until the next switch: going back
+    // shows its page at once, and a child's parent may not be known yet.
+    let mut scope = state.transcript_scope();
     state.active_session = Some(session_id.to_string());
     state.composer.select_session(session_id);
+    scope.extend(state.transcript_scope());
+    state
+        .transcript
+        .retain(|kept| scope.iter().any(|scoped| scoped == kept));
     state.transcript.ensure(session_id);
     state.overlays.close(Overlay::Sessions);
     state.overlays.close(Overlay::Agents);
@@ -1042,6 +1068,13 @@ fn workflow_stop(state: &mut AppState, run_id: Option<String>) -> Vec<Effect> {
             .unwrap_or_default();
     };
     if view.level != crate::workflow::WorkflowLevel::Phases {
+        if state
+            .unsupported
+            .blocks(plasma_protocol::client::WORKFLOW_SKIP.id)
+        {
+            note(state, "skipping a step is not available in this build");
+            return Vec::new();
+        }
         return state
             .workflow
             .skip_target()
@@ -1669,11 +1702,6 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
     match event.event_type.as_str() {
         "server.connected" => connected(state),
         "stream.reset" => resync(state),
-        "location.shutdown" => location_shutdown(state),
-        "config.updated" => {
-            state.location.config.mark_stale();
-            vec![Effect::FetchConfig]
-        }
         "session.step.started" => match decode::<StepStarted>(event) {
             Some(data) => step_started(state, event, &data),
             None => Vec::new(),
@@ -1832,26 +1860,6 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             None => Vec::new(),
         },
-        "session.tool.input.delta" => match decode::<ToolDelta>(event) {
-            Some(data) => {
-                state.transcript.edit_assistant(
-                    &data.session_id,
-                    &data.assistant_message_id,
-                    |assistant| {
-                        if let Some(tool) = assistant.tool_mut(&data.id) {
-                            if tool.status != ToolStatus::Streaming {
-                                return;
-                            }
-                            if let ToolInput::Streaming(input) = &mut tool.input {
-                                input.push_str(&data.delta);
-                            }
-                        }
-                    },
-                );
-                Vec::new()
-            }
-            None => Vec::new(),
-        },
         "session.tool.input.ended" => match decode::<ToolText>(event) {
             Some(data) => {
                 state.transcript.edit_assistant(
@@ -1955,23 +1963,6 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             None => Vec::new(),
         },
-        "session.retry.scheduled" => match decode::<RetryScheduled>(event) {
-            Some(data) => {
-                state.transcript.edit_assistant(
-                    &data.session_id,
-                    &data.assistant_message_id,
-                    |assistant| {
-                        assistant.retry = Some(plasma_protocol::RetryInfo {
-                            attempt: data.attempt,
-                            at: data.at,
-                            error: data.error,
-                        });
-                    },
-                );
-                Vec::new()
-            }
-            None => Vec::new(),
-        },
         "session.status" => match decode::<SessionStatusRef>(event) {
             Some(data) => {
                 live_status(
@@ -2055,18 +2046,6 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             None => Vec::new(),
         },
-        "session.usage.updated" => match decode::<UsageUpdated>(event) {
-            Some(data) => {
-                state
-                    .sessions
-                    .apply_usage(&data.session_id, data.cost, &data.tokens);
-                state
-                    .workflow
-                    .apply_usage(&data.session_id, data.cost, &data.tokens);
-                Vec::new()
-            }
-            None => Vec::new(),
-        },
         "permission.asked" => match decode::<PermissionRequest>(event) {
             Some(request) => {
                 let effects = learn_parent(state, &request.session_id);
@@ -2125,22 +2104,13 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
     }
 }
 
-fn location_shutdown(state: &mut AppState) -> Vec<Effect> {
-    state.location.stale = true;
-    state.requests.clear();
-    state.workflow.clear_live();
-    if let Some(session_id) = state.active_session.clone() {
-        let now = state.connection.now();
-        state
-            .transcript
-            .append_notice(&session_id, now, LOCATION_RELOADED);
-    }
-    let mut effects = vec![Effect::FetchLocation, Effect::FetchConfig];
-    effects.extend(refetch_active(state));
-    effects
-}
-
+/// Only a session in the transcript scope keeps a transcript: the stream
+/// carries every session on the server, and a session opened later reads its
+/// page.
 fn step_started(state: &mut AppState, event: &Event, data: &StepStarted) -> Vec<Effect> {
+    if !in_transcript_scope(state, &data.session_id) {
+        return Vec::new();
+    }
     state.transcript.close_active_assistant(
         &data.session_id,
         &data.assistant_message_id,
@@ -2164,6 +2134,14 @@ fn step_started(state: &mut AppState, event: &Event, data: &StepStarted) -> Vec<
     Vec::new()
 }
 
+fn in_transcript_scope(state: &AppState, session_id: &str) -> bool {
+    state.transcript.has_session(session_id)
+        || state
+            .transcript_scope()
+            .iter()
+            .any(|scoped| scoped == session_id)
+}
+
 /// Show a user or synthetic message admitted by another client (the GUI, a
 /// workflow, a resume) when it is delivered, so it sits before the reply it
 /// causes. This client's own prompts already have a row.
@@ -2180,6 +2158,9 @@ fn inbox_delivered(state: &mut AppState, created: f64, data: &InboxRef) -> Vec<E
             .message(session_id, &data.inbox_id)
             .is_some()
     {
+        return Vec::new();
+    }
+    if !in_transcript_scope(state, session_id) {
         return Vec::new();
     }
     let Some(item) = queued else {
@@ -2393,17 +2374,6 @@ struct ToolStarted {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ToolDelta {
-    #[serde(rename = "sessionID")]
-    session_id: String,
-    #[serde(rename = "assistantMessageID")]
-    assistant_message_id: String,
-    id: String,
-    delta: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct ToolText {
     #[serde(rename = "sessionID")]
     session_id: String,
@@ -2452,27 +2422,6 @@ struct ToolResult {
     executed: bool,
     #[serde(default)]
     error: Option<StructuredError>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RetryScheduled {
-    #[serde(rename = "sessionID")]
-    session_id: String,
-    #[serde(rename = "assistantMessageID")]
-    assistant_message_id: String,
-    attempt: u32,
-    at: f64,
-    error: StructuredError,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct UsageUpdated {
-    #[serde(rename = "sessionID")]
-    session_id: String,
-    cost: f64,
-    tokens: TokenUsage,
 }
 
 #[derive(Deserialize)]

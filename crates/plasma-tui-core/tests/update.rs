@@ -85,6 +85,61 @@ fn begin_text(state: &mut plasma_tui_core::AppState, suffix: &str, created: f64)
 }
 
 #[test]
+fn events_of_an_unopened_session_keep_no_transcript() -> Test {
+    let mut state = ready();
+    send_json(
+        &mut state,
+        "evt_other_step",
+        "session.step.started",
+        1000.0,
+        serde_json::json!({
+            "sessionID": "ses_other",
+            "assistantMessageID": "msg_o",
+            "agent": "build",
+            "model": { "id": "m", "providerID": "p" },
+            "started": 1000.0
+        }),
+    )?;
+    send_json(
+        &mut state,
+        "evt_other_enqueued",
+        "session.inbox.enqueued",
+        1001.0,
+        serde_json::json!({
+            "sessionID": "ses_other",
+            "inboxID": "inb_o",
+            "item": { "type": "user", "payload": { "text": "hi" } }
+        }),
+    )?;
+    send_json(
+        &mut state,
+        "evt_other_delivered",
+        "session.inbox.delivered",
+        1002.0,
+        serde_json::json!({ "sessionID": "ses_other", "inboxID": "inb_o" }),
+    )?;
+    assert!(!state.transcript.has_session("ses_other"));
+    start_assistant(&mut state)?;
+    assert_eq!(state.transcript.len("ses_1"), 1);
+
+    for session_id in ["ses_other", "ses_third"] {
+        update(
+            &mut state,
+            Msg::SelectSession {
+                session_id: session_id.to_string(),
+            },
+        );
+    }
+    assert!(
+        !state.transcript.has_session("ses_1"),
+        "a session two switches back drops its transcript"
+    );
+    assert!(state.transcript.has_session("ses_other"));
+    assert!(state.transcript.has_session("ses_third"));
+    Ok(())
+}
+
+#[test]
 fn duplicate_events_are_idempotent() -> Test {
     let mut state = ready();
     start_assistant(&mut state)?;
@@ -441,18 +496,8 @@ fn tool_run_summary_counts_kinds_and_duration() -> Test {
 }
 
 #[test]
-fn config_updated_marks_stale_and_requests_a_refetch() -> Test {
+fn config_loaded_applies_the_last_document() -> Test {
     let mut state = ready();
-    let effects = send_json(
-        &mut state,
-        "evt_config",
-        "config.updated",
-        2000.0,
-        serde_json::json!({}),
-    )?;
-    assert_eq!(effects, vec![Effect::FetchConfig]);
-    assert!(state.location.config.stale);
-
     let entries: Vec<plasma_protocol::ConfigEntry> = serde_json::from_value(serde_json::json!([{
         "type": "document",
         "path": "/home/operator/.config/plasma/plasma.json",
@@ -463,7 +508,6 @@ fn config_updated_marks_stale_and_requests_a_refetch() -> Test {
     }]))?;
     update(&mut state, Msg::ConfigLoaded(entries));
     assert!(state.location.config.loaded);
-    assert!(!state.location.config.stale);
     assert_eq!(
         state.location.config.default_agent.as_deref(),
         Some("build")
@@ -505,32 +549,6 @@ fn session_status_marks_a_running_turn() -> Test {
         serde_json::json!({ "sessionID": "ses_1", "status": { "type": "idle" } }),
     )?;
     assert!(!state.sessions.is_running("ses_1"));
-    Ok(())
-}
-
-#[test]
-fn location_shutdown_drops_requests_and_refetches_state() -> Test {
-    let mut state = ready();
-    let events = common::fixture_events("permissions.jsonl")?;
-    for event in events.iter().take(4) {
-        send(&mut state, event.clone());
-    }
-    let effects = send_json(
-        &mut state,
-        "evt_shutdown",
-        "location.shutdown",
-        2000.0,
-        serde_json::json!({}),
-    )?;
-    assert!(state.location.stale);
-    assert!(state.requests.permissions().is_empty());
-    assert!(state.requests.forms().is_empty());
-    assert_eq!(effects[0], Effect::FetchLocation);
-    assert_eq!(effects[1], Effect::FetchConfig);
-    assert!(effects.iter().any(|effect| matches!(
-        effect,
-        Effect::FetchMessages { session_id, limit: 200, cursor: None, .. } if session_id == "ses_1"
-    )));
     Ok(())
 }
 

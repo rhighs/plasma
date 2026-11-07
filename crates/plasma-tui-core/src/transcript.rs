@@ -738,6 +738,17 @@ impl Transcript {
         self.sessions.entry(session_id.to_string()).or_default();
     }
 
+    /// Drop every session transcript, and its cached blocks, that `keep`
+    /// rejects.
+    pub fn retain(&mut self, keep: impl Fn(&str) -> bool) {
+        self.sessions.retain(|session_id, _| keep(session_id));
+        let mut cache = match self.blocks.0.lock() {
+            Ok(cache) => cache,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        cache.retain(|session_id, _| keep(session_id));
+    }
+
     /// Whether live events for this session have a transcript to target.
     pub fn has_session(&self, session_id: &str) -> bool {
         self.sessions.contains_key(session_id)
@@ -835,7 +846,8 @@ impl Transcript {
     }
 
     /// Replace the projected server range, keeping client-only rows and
-    /// admitted prompts the page does not contain yet.
+    /// admitted prompts the page does not contain yet, each placed by its
+    /// `created` time.
     pub fn replace_messages(
         &mut self,
         session_id: &str,
@@ -864,7 +876,12 @@ impl Transcript {
                 {
                     continue;
                 }
-                session.messages.push(message);
+                let index = session
+                    .messages
+                    .iter()
+                    .position(|existing| existing.created > message.created)
+                    .unwrap_or(session.messages.len());
+                session.messages.insert(index, message);
             }
             session.cursor = cursor.map(ToString::to_string);
             session.trimmed = session.cursor.is_some();

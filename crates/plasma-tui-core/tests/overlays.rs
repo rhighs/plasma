@@ -502,6 +502,24 @@ fn a_hidden_session_keeps_streaming_and_keeps_its_draft() -> Test {
     let mut state = ready();
     send_json(
         &mut state,
+        "evt_hidden_task",
+        "task.updated",
+        1_050.0,
+        json!({
+            "task": {
+                "id": "tsk_2",
+                "title": "explore",
+                "parentID": "ses_1",
+                "sessionID": "ses_2",
+                "status": "running",
+                "dependencies": [],
+                "background": true,
+                "time": { "created": 1_050.0, "updated": 1_050.0 }
+            }
+        }),
+    )?;
+    send_json(
+        &mut state,
         "evt_hidden_step",
         "session.step.started",
         1_100.0,

@@ -18,9 +18,9 @@ pub use client::{
 };
 pub use client::{
     CommandRequest, Endpoint, PromptFile, PromptMention, PromptSkill, ResponseKind,
-    SessionCreateRequest, SessionUpdate, SyntheticRequest,
+    SessionCreateRequest, SessionUpdate, SyntheticRequest, UNSUPPORTED, supported,
 };
 pub use error::{Error, Result};
 pub use location::LocationQuery;
-pub use sse::{ConnectionState, EventClient, EventSource, Frame, MAX_FRAME_BYTES, SseDecoder};
+pub use sse::{EventClient, EventSource, Frame, MAX_FRAME_BYTES, SseDecoder};
 pub use types::*;

@@ -2,7 +2,9 @@
 //! description. Slash completion, the palette, the help sheet and the slash
 //! table in `docs/cheatsheet.md` are all derived from [`COMMANDS`].
 
+use crate::app::Unsupported;
 use crate::fuzzy;
+use plasma_protocol::client::{self, OperationSpec};
 
 /// Where a command is answered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -379,6 +381,27 @@ pub fn find(name: &str) -> Option<&'static CommandSpec> {
     COMMANDS
         .iter()
         .find(|spec| spec.name == name || spec.aliases.contains(&name))
+}
+
+/// Whether the server answers what a command needs. A command whose every
+/// operation is unsupported is hidden and refused with one notice. `/undo` is
+/// not listed: it still cancels a queued prompt.
+pub fn available(unsupported: Unsupported, name: &str) -> bool {
+    let operations: &[&OperationSpec] = match name {
+        "fork" => &[&client::SESSION_FORK],
+        "export" => &[&client::SESSION_EXPORT],
+        "redo" => &[&client::SESSION_REVERT_CLEAR],
+        "compact" => &[&client::SESSION_COMPACT],
+        "btw" => &[&client::SESSION_GENERATE],
+        "context" => &[&client::SESSION_CONTEXT],
+        "skills" => &[&client::SKILL_LIST],
+        "mcp" => &[&client::MCP_LIST],
+        "connect" => &[&client::INTEGRATION_LIST],
+        "save-agent" | "save-agent-global" => &[&client::AGENT_SAVE],
+        "review" | "init" => &[&client::SESSION_COMMAND],
+        _ => &[],
+    };
+    operations.is_empty() || operations.iter().any(|op| !unsupported.blocks(op.id))
 }
 
 /// Every name and alias of the manifest.

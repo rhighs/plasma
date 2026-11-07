@@ -7,12 +7,13 @@
 
 use plasma_protocol::PromptMention;
 use plasma_protocol::client::{
-    AgentSaveRequest, Client, CommandRequest, MessageListQuery, Order, PromptFile, PromptRequest,
-    PromptSkill, SessionCreateRequest, SessionListQuery, SessionUpdate, SyntheticRequest,
-    WorkflowRecentQuery, WorkflowSaveRequest, WorkflowStartRequest,
+    AgentSaveRequest, COMMAND_LIST, Client, CommandRequest, INTEGRATION_LIST, MCP_LIST,
+    MERMAID_RENDER, MessageListQuery, Order, PromptFile, PromptRequest, PromptSkill, SKILL_LIST,
+    SessionCreateRequest, SessionListQuery, SessionUpdate, SyntheticRequest, WorkflowRecentQuery,
+    WorkflowSaveRequest, WorkflowStartRequest,
 };
 use plasma_protocol::sse::{EventClient, EventSource};
-use plasma_protocol::{AttemptStatus, Endpoint, LocationQuery, USERNAME};
+use plasma_protocol::{AttemptStatus, Endpoint, LocationQuery, USERNAME, supported};
 use plasma_tui_core::{CatalogPart, Effect, Msg};
 use serde::{Deserialize, Serialize};
 use std::io::{self, BufRead};
@@ -358,6 +359,8 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 error: error.to_string(),
             },
         },
+        // A catalogue the server does not serve loads empty, without a read.
+        Effect::FetchCommands if !supported(COMMAND_LIST.id) => Msg::CommandsLoaded(Vec::new()),
         Effect::FetchCommands => match client.commands(location).await {
             Ok(commands) => Msg::CommandsLoaded(commands),
             Err(error) => Msg::CatalogFailed {
@@ -597,6 +600,13 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             .config(location)
             .await
             .map_or_else(|error| failed(error.to_string()), Msg::ConfigLoaded),
+        Effect::RenderMermaid { source, width } if !supported(MERMAID_RENDER.id) => {
+            Msg::MermaidRendered {
+                diagram: None,
+                source,
+                width,
+            }
+        }
         Effect::RenderMermaid { source, width } => Msg::MermaidRendered {
             diagram: client.render_mermaid(&source, width).await.ok().flatten(),
             source,
@@ -810,14 +820,19 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 Err(error) => failed(error.to_string()),
             }
         }
+        Effect::FetchSkills if !supported(SKILL_LIST.id) => Msg::SkillsLoaded(Vec::new()),
         Effect::FetchSkills => client.skills(location).await.map_or_else(
             |error| catalog_failed(CatalogPart::Skills, error),
             Msg::SkillsLoaded,
         ),
+        Effect::FetchMcp if !supported(MCP_LIST.id) => Msg::McpLoaded(Vec::new()),
         Effect::FetchMcp => client.mcp_servers(location).await.map_or_else(
             |error| catalog_failed(CatalogPart::Mcp, error),
             Msg::McpLoaded,
         ),
+        Effect::FetchIntegrations if !supported(INTEGRATION_LIST.id) => {
+            Msg::IntegrationsLoaded(Vec::new())
+        }
         Effect::FetchIntegrations => client.integrations(location).await.map_or_else(
             |error| catalog_failed(CatalogPart::Integrations, error),
             Msg::IntegrationsLoaded,
@@ -899,10 +914,14 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
         ),
         Effect::FetchStatus => match client.server_info().await {
             Ok(info) => {
-                let servers = client
-                    .mcp_servers(location)
-                    .await
-                    .map_err(|error| error.to_string());
+                let servers = if supported(MCP_LIST.id) {
+                    client
+                        .mcp_servers(location)
+                        .await
+                        .map_err(|error| error.to_string())
+                } else {
+                    Err("not available in this build".to_string())
+                };
                 Msg::Notice {
                     text: plasma_tui_core::report::status(
                         &info,

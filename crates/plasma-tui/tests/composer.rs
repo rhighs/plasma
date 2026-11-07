@@ -14,6 +14,27 @@ fn theme() -> Theme {
     Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true)
 }
 
+/// A state whose server answers every operation, so every manifest command
+/// completes.
+fn ready() -> plasma_tui_core::AppState {
+    let mut state = fixture::ready();
+    state.unsupported = plasma_tui_core::Unsupported(&[]);
+    state
+}
+
+#[test]
+fn a_command_the_server_cannot_answer_does_not_complete() -> Test {
+    let mut state = fixture::ready();
+    state.composer.set_draft("/fork");
+    let popup = composer::popup(&state, 0).ok_or("a slash popup opens")?;
+    assert!(
+        popup
+            .selected_item()
+            .is_none_or(|item| item.value != "fork" || !item.known)
+    );
+    Ok(())
+}
+
 fn line_text(line: &ratatui::text::Line<'_>) -> String {
     line.spans
         .iter()
@@ -23,7 +44,7 @@ fn line_text(line: &ratatui::text::Line<'_>) -> String {
 
 #[test]
 fn a_slash_popup_completes_without_submitting() -> Test {
-    let mut state = fixture::ready();
+    let mut state = ready();
     update(
         &mut state,
         Msg::CommandsLoaded(vec![
@@ -52,7 +73,7 @@ fn a_slash_popup_completes_without_submitting() -> Test {
 
 #[test]
 fn an_unknown_slash_command_is_marked_and_not_accepted() -> Test {
-    let mut state = fixture::ready();
+    let mut state = ready();
     update(
         &mut state,
         Msg::CommandsLoaded(vec![fixture::command("compact")]),
@@ -70,7 +91,7 @@ fn an_unknown_slash_command_is_marked_and_not_accepted() -> Test {
 
 #[test]
 fn an_at_popup_completes_agents_and_references() -> Test {
-    let mut state = fixture::ready();
+    let mut state = ready();
     update(
         &mut state,
         Msg::AgentsLoaded(vec![fixture::agent("explore")]),
@@ -100,7 +121,7 @@ fn an_at_popup_completes_agents_and_references() -> Test {
 
 #[test]
 fn a_popup_closes_once_whitespace_follows_the_mention() -> Test {
-    let mut state = fixture::ready();
+    let mut state = ready();
     update(
         &mut state,
         Msg::AgentsLoaded(vec![fixture::agent("explore")]),
@@ -112,7 +133,7 @@ fn a_popup_closes_once_whitespace_follows_the_mention() -> Test {
 
 #[test]
 fn the_prompt_renders_multiline_text_with_a_shell_marker() -> Test {
-    let mut state = fixture::ready();
+    let mut state = ready();
     state.composer.set_draft("first line\nsecond line");
     let lines = composer::prompt_lines(&state, 40, theme());
     assert_eq!(lines.len(), 2);
@@ -131,7 +152,7 @@ fn the_prompt_renders_multiline_text_with_a_shell_marker() -> Test {
 
 #[test]
 fn a_selection_is_rendered_in_reverse_video() -> Test {
-    let mut state = fixture::ready();
+    let mut state = ready();
     state.composer.set_draft("abc");
     state.composer.editor_mut().set_cursor(0);
     state.composer.editor_mut().select_right();
@@ -155,7 +176,7 @@ fn commands_len(state: &plasma_tui_core::AppState) -> usize {
 
 #[test]
 fn the_popup_window_follows_the_selection_and_stays_short() -> Test {
-    let mut state = fixture::ready();
+    let mut state = ready();
     let commands: Vec<_> = (0..20)
         .map(|index| fixture::command(&format!("command{index}")))
         .collect();
@@ -177,7 +198,7 @@ fn the_popup_window_follows_the_selection_and_stays_short() -> Test {
 
 #[test]
 fn popup_labels_and_details_from_the_server_are_sanitised_onto_one_line() -> Test {
-    let mut state = fixture::ready();
+    let mut state = ready();
     let command: plasma_protocol::CommandInfo = serde_json::from_value(serde_json::json!({
         "name": "deploy\u{202e}gnp.exe",
         "description": "ships it\nrm -rf / \u{2066}hidden\u{2069}"
@@ -197,7 +218,7 @@ fn popup_labels_and_details_from_the_server_are_sanitised_onto_one_line() -> Tes
 
 #[test]
 fn an_at_mention_completes_a_file_and_attaches_it_on_submit() -> Test {
-    let mut state = fixture::ready();
+    let mut state = ready();
     state.composer.set_draft("read @src/ma");
     assert_eq!(composer::mention_query(&state).as_deref(), Some("src/ma"));
     state.catalog.files.requested = Some("src/ma".to_string());
@@ -254,7 +275,7 @@ fn file_candidates_are_ranked_by_the_client_scorer() -> Test {
         ("src/main", "src/main.rs"),
         ("api2", "packages/v2api/index.ts"),
     ] {
-        let mut state = fixture::ready();
+        let mut state = ready();
         state.composer.set_draft(format!("read @{query}"));
         state.catalog.files.requested = Some(query.to_string());
         update(
@@ -278,7 +299,7 @@ fn file_candidates_are_ranked_by_the_client_scorer() -> Test {
 
 #[test]
 fn a_stale_file_answer_is_not_offered_and_a_deleted_mention_is_not_sent() -> Test {
-    let mut state = fixture::ready();
+    let mut state = ready();
     state.catalog.files.requested = Some("src".to_string());
     update(
         &mut state,
@@ -311,7 +332,7 @@ fn a_stale_file_answer_is_not_offered_and_a_deleted_mention_is_not_sent() -> Tes
 
 #[test]
 fn the_screen_commands_complete_in_the_slash_popup() -> Test {
-    let mut state = fixture::ready();
+    let mut state = ready();
     state.composer.set_draft("/mo");
     let popup = composer::popup(&state, 0).ok_or("a slash popup opens")?;
     assert_eq!(popup.items[0].label, "/mode");
@@ -323,7 +344,7 @@ fn the_screen_commands_complete_in_the_slash_popup() -> Test {
 
 #[test]
 fn every_manifest_command_and_alias_completes() -> Test {
-    let state = fixture::ready();
+    let state = ready();
     for spec in plasma_tui_core::COMMANDS {
         for name in std::iter::once(spec.name).chain(spec.aliases.iter().copied()) {
             let mut state = state.clone();
@@ -348,7 +369,7 @@ fn every_manifest_command_and_alias_completes() -> Test {
 
 #[test]
 fn slash_completion_matches_fuzzily_and_ranks_the_best_alignment_first() -> Test {
-    let mut state = fixture::ready();
+    let mut state = ready();
     update(
         &mut state,
         Msg::CommandsLoaded(vec![
@@ -382,7 +403,7 @@ fn a_late_answer_for_an_older_query_does_not_replace_the_newest() -> Test {
             )?],
         })
     };
-    let mut state = fixture::ready();
+    let mut state = ready();
     state.composer.set_draft("@src");
     // `sr` was asked first, then `src`; the `src` answer lands before `sr`'s.
     state.catalog.files.requested = Some("src".to_string());
@@ -399,7 +420,7 @@ fn a_late_answer_for_an_older_query_does_not_replace_the_newest() -> Test {
 
 #[test]
 fn file_completion_requires_every_token_and_ranks_by_score() -> Test {
-    let mut state = fixture::ready();
+    let mut state = ready();
     state.composer.set_draft("@src/mod");
     state.catalog.files.requested = Some("src/mod".to_string());
     update(
