@@ -2,6 +2,7 @@
 //! tasks of the session that started them. A run's events live under the run
 //! ID; the session's log only links to it.
 
+use std::collections::hash_map::Entry;
 use std::path::Path;
 use std::sync::PoisonError;
 
@@ -123,7 +124,10 @@ impl Kernel {
             .collect();
         let detail = wf::fold(&history)
             .ok_or_else(|| crate::Error::Config("the run did not start".into()))?;
-        self.spawn_workflow(start, history);
+        let ctl = wf::Control::default();
+        self.live_workflows()
+            .insert(start.run_id.clone(), ctl.clone());
+        self.spawn_workflow(start, history, ctl);
         Ok(detail)
     }
 
@@ -170,20 +174,34 @@ impl Kernel {
 
     /// Resumes a paused run, or retries a failed or cancelled one: finished
     /// `agent()` calls replay from the journal. False when the run is live.
+    /// The run is claimed before its history is read, so concurrent retries
+    /// start it once and the replay sees every event of the previous attempt.
     pub async fn continue_workflow(&self, run_id: &str) -> Result<bool> {
-        if self.live_workflows().contains_key(run_id) {
-            return Ok(false);
-        }
-        let history = self.read().aggregate(run_id)?;
-        let start = wf::Start::from_history(&history, PARALLEL).map_err(crate::Error::Config)?;
-        self.spawn_workflow(start, history);
+        let ctl = match self.live_workflows().entry(run_id.to_owned()) {
+            Entry::Occupied(_) => return Ok(false),
+            Entry::Vacant(v) => v.insert(wf::Control::default()).clone(),
+        };
+        let start = self
+            .read()
+            .aggregate(run_id)
+            .map_err(Into::into)
+            .and_then(|h| {
+                wf::Start::from_history(&h, PARALLEL)
+                    .map(|s| (s, h))
+                    .map_err(crate::Error::Config)
+            });
+        let (start, history) = match start {
+            Ok(v) => v,
+            Err(e) => {
+                self.live_workflows().remove(run_id);
+                return Err(e);
+            }
+        };
+        self.spawn_workflow(start, history, ctl);
         Ok(true)
     }
 
-    fn spawn_workflow(&self, start: wf::Start, history: Vec<Event>) {
-        let ctl = wf::Control::default();
-        self.live_workflows()
-            .insert(start.run_id.clone(), ctl.clone());
+    fn spawn_workflow(&self, start: wf::Start, history: Vec<Event>, ctl: wf::Control) {
         let flow = Flow {
             k: self.clone(),
             sid: start.session_id.clone(),

@@ -6,6 +6,7 @@ mod events;
 mod flows;
 mod view;
 
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -775,11 +776,12 @@ async fn events(app: Arc<App>, after: Option<i64>) -> Response<Body> {
     let guard = Subscriber::new(&app.opts.clients);
     tokio::spawn(async move {
         let mut tr = Translator::default();
+        let mut runs = Runs::new();
         let connected = events::envelope("connected", "server.connected", 0, json!({}), None);
         if tx.send(line(None, &connected)).await.is_err() {
             return;
         }
-        if after.is_some() && !backlog(&mut reader, &mut tr, &tx, &mut last).await {
+        if after.is_some() && !backlog(&mut reader, &mut tr, &mut runs, &tx, &mut last).await {
             return;
         }
         loop {
@@ -796,7 +798,7 @@ async fn events(app: Arc<App>, after: Option<i64>) -> Response<Body> {
                 Ok(s) => s,
                 Err(broadcast::error::RecvError::Lagged(_)) => {
                     let head = last;
-                    if !backlog(&mut reader, &mut tr, &tx, &mut last).await
+                    if !backlog(&mut reader, &mut tr, &mut runs, &tx, &mut last).await
                         || !reset(&tx, head, last).await
                     {
                         return;
@@ -817,7 +819,7 @@ async fn events(app: Arc<App>, after: Option<i64>) -> Response<Body> {
                 }
             }
             if let Signal::Durable(e) = &sig {
-                for b in workflow_frames(&reader, e) {
+                for b in workflow_frames(&reader, &mut runs, e) {
                     if tx.send(b).await.is_err() {
                         return;
                     }
@@ -854,6 +856,7 @@ async fn reset(tx: &mpsc::Sender<Bytes>, floor: i64, head: i64) -> bool {
 async fn backlog(
     r: &mut Reader,
     tr: &mut Translator,
+    runs: &mut Runs,
     tx: &mpsc::Sender<Bytes>,
     last: &mut i64,
 ) -> bool {
@@ -862,12 +865,14 @@ async fn backlog(
             Ok(Tail::Events(evs)) => evs,
             Ok(Tail::Reset { floor, head }) => {
                 *last = head;
+                runs.clear();
                 return reset(tx, floor, head).await;
             }
             Err(_) => {
                 let head = r.head().unwrap_or(*last);
                 let floor = *last;
                 *last = head.max(*last);
+                runs.clear();
                 return reset(tx, floor, head).await;
             }
         };
@@ -881,7 +886,7 @@ async fn backlog(
                     return false;
                 }
             }
-            for b in workflow_frames(r, e) {
+            for b in workflow_frames(r, runs, e) {
                 if tx.send(b).await.is_err() {
                     return false;
                 }
@@ -890,21 +895,50 @@ async fn backlog(
     }
 }
 
+/// Running runs this stream has folded, keyed by run ID.
+type Runs = HashMap<String, plasma_workflow::Detail>;
+
 /// A workflow event is folded with its run's history, so a client gets whole
-/// run and step snapshots.
-fn workflow_frames(r: &Reader, e: &plasma_store::Event) -> Vec<Bytes> {
+/// run and step snapshots. A running run's view is kept and advanced one
+/// event at a time; any other run is folded again from the store, up to this
+/// event, when it next changes. Only the last frame carries the event's
+/// cursor, so a client resuming from it has seen every frame of the event.
+fn workflow_frames(r: &Reader, runs: &mut Runs, e: &plasma_store::Event) -> Vec<Bytes> {
     if !e.kind.starts_with("workflow.") {
         return Vec::new();
     }
-    let history = r.aggregate(&e.aggregate_id).unwrap_or_default();
-    flows::updates(e, &history)
+    let d = match runs.remove(&e.aggregate_id) {
+        Some(mut d) => {
+            d.apply(e);
+            d
+        }
+        None => {
+            let history: Vec<_> = r
+                .aggregate(&e.aggregate_id)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|h| h.stream_seq <= e.stream_seq)
+                .collect();
+            let Some(d) = plasma_workflow::fold(&history) else {
+                return Vec::new();
+            };
+            d
+        }
+    };
+    let ups = flows::updates(e, &d);
+    let n = ups.len();
+    let frames = ups
         .into_iter()
         .enumerate()
         .map(|(i, (t, data))| {
             let v = events::envelope(&format!("{}:w{i}", e.id), t, e.created, data, Some(e));
-            line(Some(e.stream_seq), &v)
+            line((i + 1 == n).then_some(e.stream_seq), &v)
         })
-        .collect()
+        .collect();
+    if d.run.status == plasma_workflow::Status::Running {
+        runs.insert(e.aggregate_id.clone(), d);
+    }
+    frames
 }
 
 fn line(seq: Option<i64>, v: &Value) -> Bytes {

@@ -135,7 +135,7 @@ struct Started {
 pub fn fold(events: &[Event]) -> Option<Detail> {
     let mut it = events.iter();
     let first = it.find(|e| e.kind == kind::STARTED)?;
-    let s: Started = serde_json::from_value(first.data.clone()).ok()?;
+    let s = Started::deserialize(&first.data).ok()?;
     let at = ms(first.created);
     let mut d = Detail {
         run: Run {
@@ -176,11 +176,20 @@ pub fn fold(events: &[Event]) -> Option<Detail> {
 }
 
 impl Detail {
-    fn apply(&mut self, e: &Event) {
+    /// Folds the run's next event into this view.
+    pub fn apply(&mut self, e: &Event) {
         let at = ms(e.created);
         self.run.time.updated = at;
         let str_of = |k: &str| e.data.get(k).and_then(Value::as_str).map(str::to_owned);
         let key = str_of("key").unwrap_or_default();
+        let used = |k: &str| {
+            e.data
+                .pointer(&format!("/usage/{k}"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0)
+        };
+        self.run.projection.tokens += used("input") + used("output");
+        self.run.projection.projected_tokens = self.run.projection.tokens;
         match e.kind.as_str() {
             kind::RESUMED => {
                 self.run.status = Status::Running;
@@ -191,9 +200,10 @@ impl Detail {
             kind::PHASE => {
                 let title = str_of("title").unwrap_or_default();
                 self.finish_phase(at);
-                let found = self.steps.iter().position(|s| {
-                    s.kind == StepKind::Phase && s.title == title && s.state == StepState::Pending
-                });
+                let found = self
+                    .steps
+                    .iter()
+                    .position(|s| s.kind == StepKind::Phase && s.title == title);
                 let idx = found.unwrap_or_else(|| {
                     let n = self.steps.len();
                     self.step(format!("phase:{n}"), StepKind::Phase, &title, at);
@@ -253,15 +263,6 @@ impl Detail {
                 }
             }
             kind::STEP_FINISHED => {
-                let usage = e.data.get("usage");
-                let n = |k: &str| {
-                    usage
-                        .and_then(|u| u.get(k))
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0)
-                };
-                self.run.projection.tokens += n("input") + n("output");
-                self.run.projection.projected_tokens = self.run.projection.tokens;
                 if let Some(s) = self.task(&key, at) {
                     s.state = StepState::Completed;
                     s.result = e.data.get("value").cloned();

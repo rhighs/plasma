@@ -11,6 +11,7 @@
   const pending = new Map()
   let seq = 0
   let current
+  let spent = host.spent
   const define = (name, value) =>
     Object.defineProperty(globalThis, name, { value, writable: false, configurable: false })
   const format = (v) => {
@@ -68,7 +69,8 @@
     throw new Error(RANDOM)
   }
 
-  define("__settle", (id, ok, payload) => {
+  define("__settle", (id, ok, payload, total) => {
+    spent = total
     const p = pending.get(id)
     if (!p) return
     pending.delete(id)
@@ -141,7 +143,7 @@
   )
   define(
     "budget",
-    Object.freeze({ total: null, spent: () => host.spent(), remaining: () => Infinity }),
+    Object.freeze({ total: null, spent: () => spent, remaining: () => Infinity }),
   )
   define("args", args)
 })()

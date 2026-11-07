@@ -1192,3 +1192,114 @@ async fn open_event_streams_are_counted() -> Test {
     h.shutdown().await;
     Ok(())
 }
+fn dynamic(script: &str) -> plasma_protocol::WorkflowStartRequest {
+    plasma_protocol::WorkflowStartRequest {
+        workflow: "dyn".into(),
+        input: None,
+        script: Some(script.into()),
+        path: None,
+        digest: None,
+    }
+}
+
+async fn eventually<F, Fut>(what: &str, mut check: F) -> Test
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<bool, Box<dyn std::error::Error>>>,
+{
+    let t = std::time::Instant::now();
+    while !check().await? {
+        if t.elapsed() > WAIT {
+            return Err(format!("timed out waiting for {what}").into());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancelling_a_workflow_cancels_its_running_subagents() -> Test {
+    let h = Harness::start(vec![hang("x"), hang("y")]).await?;
+    let sid = h.session().await?;
+    let script = "export const meta = { name: 'dyn', description: 'd' }\nreturn await parallel([1, 2].map((i) => () => agent(`child ${i}`)))";
+    let run = h.client.start_workflow(&sid, &dynamic(script)).await?;
+    eventually("both children to stream", || async {
+        Ok(h.bodies.lock().map(|b| b.len()).unwrap_or(0) == 2)
+    })
+    .await?;
+    h.client.cancel_workflow(&run.id).await?;
+    eventually("both tasks to end cancelled", || async {
+        let ts = h.client.tasks(&sid).await?;
+        Ok(ts.len() == 2
+            && ts
+                .iter()
+                .all(|t| t.status == plasma_protocol::TaskStatus::Cancelled))
+    })
+    .await?;
+    for t in h.client.tasks(&sid).await? {
+        let child = t.session_id.ok_or("no child session")?;
+        h.client.wait_idle(&child).await?;
+    }
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_retries_start_a_run_once() -> Test {
+    let h = Harness::start((0..20).map(|_| hang("x")).collect()).await?;
+    let sid = h.session().await?;
+    let script =
+        "export const meta = { name: 'dyn', description: 'd' }\nreturn await agent('slow')";
+    let run = h.client.start_workflow(&sid, &dynamic(script)).await?;
+    for _ in 0..5 {
+        eventually("the run to be running", || async {
+            Ok(h.kernel.workflow(&run.id)?.map(|d| d.run.status)
+                == Some(plasma_workflow::Status::Running))
+        })
+        .await?;
+        h.client.cancel_workflow(&run.id).await?;
+        eventually("the run to stop", || async {
+            Ok(h.kernel.workflow(&run.id)?.map(|d| d.run.status)
+                == Some(plasma_workflow::Status::Cancelled)
+                && !h.kernel.pause_workflow(&run.id))
+        })
+        .await?;
+        let tries: Vec<_> = (0..8)
+            .map(|_| {
+                let k = h.kernel.clone();
+                let id = run.id.clone();
+                tokio::spawn(async move { k.continue_workflow(&id).await })
+            })
+            .collect();
+        let mut started = 0;
+        for t in tries {
+            if t.await?? {
+                started += 1;
+            }
+        }
+        assert_eq!(started, 1);
+    }
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_schema_correction_shows_the_schema_once_and_counts_both_replies() -> Test {
+    let h = Harness::start(vec![text(&["{\"n\": \"two\"}"]), text(&["{\"n\": 2}"])]).await?;
+    let sid = h.session().await?;
+    let script = "export const meta = { name: 'dyn', description: 'd' }\nconst r = await agent('count', { schema: { type: 'object', required: ['n'], properties: { n: { type: 'number' } } } })\nreturn r.n";
+    let run = h.client.start_workflow(&sid, &dynamic(script)).await?;
+    eventually("the run to complete", || async {
+        Ok(h.kernel.workflow(&run.id)?.map(|d| d.run.status)
+            == Some(plasma_workflow::Status::Completed))
+    })
+    .await?;
+    let d = h.kernel.workflow(&run.id)?.ok_or("no run")?;
+    assert_eq!(d.run.result, Some(json!(2)));
+    assert_eq!(d.run.projection.tokens, 26);
+    let fix = h.last_body();
+    assert!(fix.contains("did not match"), "{fix}");
+    assert_eq!(fix.matches(r#"\"required\""#).count(), 1, "{fix}");
+    h.shutdown().await;
+    Ok(())
+}
