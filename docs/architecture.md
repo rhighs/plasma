@@ -31,7 +31,7 @@ Configuration is every `.plasma/` layer from `~/.plasma` down to the working dir
 
 `crates/plasma-provider` is the Rust inference layer for the kernel rewrite. It has no kernel or store dependency.
 
-- One request shape (`ModelRequest`: system, messages of text, reasoning, tool-call and tool-result parts, tools as JSON Schema, max tokens, effort) and one stream of `Delta` values (text, reasoning, signature, tool start/args/end, one `Usage`, one `Finish`). A stream ends after `Finish` or its first typed `Error`. Tool `idx` is the call's ordinal in the response on every wire.
+- One request shape (`ModelRequest`: system, messages of text, reasoning, tool-call and tool-result parts, tools as JSON Schema, max tokens, effort, thinking budget) and one stream of `Delta` values (text, reasoning, signature, tool start/args/end, one `Usage`, one `Finish`). A stream ends after `Finish` or its first typed `Error`. Tool `idx` is the call's ordinal in the response on every wire.
 - Three wire adapters: Anthropic Messages, OpenAI Chat Completions and OpenAI Responses. The same logical response produces the same deltas on all three. `idle` bounds the wait for the response head and every chunk.
 - A cell is the plugin unit. Built-in provider cells are presets compiled into the binary: `anthropic`, `openai` (Responses), `openai-compatible` (`localhost:8000`), `gemini`, `openrouter`, `groq`, `deepseek`, `mistral`, `xai`, `ollama`, `lmstudio`. An installed cell is `~/.config/plasma/cells/<name>/cell.toml` and replaces the built-in of the same name:
 
@@ -50,6 +50,15 @@ Configuration is every `.plasma/` layer from `~/.plasma` down to the working dir
   ```
 
 - A key comes from the cell's env var, else from `<cred_dir>/<cell name>`; it is never logged. `Auth::ChatGpt` cells use the ChatGPT subscription login (`login_url`, `callback`, `complete_login`); its token lives in `<cred_dir>/chatgpt.json` (0600) and refreshes on demand. Anthropic is API-key only.
+
+## Step loop (Rust)
+
+A turn runs steps until the model stops; one step is one model call (`crates/plasma-kernel/src/turn.rs`).
+
+- Each request carries the model's output cap and the configured effort (`Cell::tune`): Anthropic gets `max_tokens`, `thinking` (adaptive, or a budget on 4.5 models) and `output_config.effort`; OpenAI Responses gets `max_output_tokens` and `reasoning.effort`; chat-compatible cells send these only for models their `cell.toml` declares.
+- Consecutive `read`, `glob`, `grep` and foreground `agent` calls of one step run together, at most 10 at a time, and are recorded and returned in call order. Every other call runs alone, in order, so a write, a shell command or a permission prompt never overlaps another call. An interrupt cancels every call in flight.
+- A response cut off by the output limit (`finish: length`) without tool calls gets a synthetic user message asking the model to continue, up to 3 times; then the turn ends with reason `length`. A tool call whose arguments were cut off does not run; it fails with an output-limit error.
+- A prompt sent while a turn runs steers it by default (`delivery: "steer"`): at the next step boundary it becomes a user message of the running turn, and a turn that would stop continues with it. A `delivery: "queue"` prompt waits for the turn to end, in order.
 
 ## Kernel hooks and ACLP (Rust)
 

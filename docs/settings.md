@@ -18,6 +18,7 @@ Settings are files. `plasma` reads `config.toml` and the cells directory; the te
 
 ```toml
 model = "anthropic/claude-sonnet-4-5"   # default <cell>/<model>; PLASMA_MODEL wins
+effort = "high"                         # low, medium, high (default) or max
 
 [[rule]]
 tool = "shell"
@@ -30,7 +31,7 @@ pattern = "secrets/**"
 action = "deny"
 ```
 
-Unknown keys are an error. Rules are evaluated deny > ask > allow; reads are allowed and everything else asks by default, and a path outside the project root always asks. "Allow always" in a permission prompt adds a grant for the session or the project; grants are stored in the database, not in this file.
+`effort` is the reasoning effort of every model call, clamped to the highest level the model takes; a model that takes none gets none. `/effort` in the TUI overrides it for one session (the session model becomes `<cell>/<model>#<effort>`). Unknown keys are an error. Rules are evaluated deny > ask > allow; reads are allowed and everything else asks by default, and a path outside the project root always asks. "Allow always" in a permission prompt adds a grant for the session or the project; grants are stored in the database, not in this file.
 
 ## Project settings: `.plasma/`
 
@@ -40,7 +41,7 @@ A cloned repository can ship a `.plasma/`, so allow rules apply only from `~/.pl
 
 | File in a layer | Effect |
 |---|---|
-| `config.toml` | `model`: the innermost wins (`PLASMA_MODEL` beats all). `[[rule]]`: rules from every layer add up. |
+| `config.toml` | `model` and `effort`: the innermost wins (`PLASMA_MODEL` beats all). `[[rule]]`: rules from every layer add up. |
 | `SYSTEM.md` | Replaces the built-in system prompt; the innermost wins. |
 | `APPEND.md` | Appended to the system prompt; every layer's, outermost first. |
 | `agents/*.md` | Agent definitions; an inner file replaces an outer one with the same name. |
@@ -66,7 +67,12 @@ auth = { env = "TOGETHER_API_KEY" }
 [[models]]
 id = "meta-llama/Llama-3.3-70B-Instruct-Turbo"
 price = { input = 0.88, output = 0.88 } # USD per million tokens
+max_output = 16384                      # optional: sent as max_tokens
+context = 131072                        # optional: context window
+effort = "high"                         # optional: highest effort it takes; opts it into reasoning effort
 ```
+
+Built-in limits cover current Anthropic models (128K output, adaptive thinking; 64K and a thinking budget for the 4.5 models) and OpenAI `gpt-5*` and `gpt-6*` on the Responses wire. An unknown Anthropic model gets `max_tokens` 32000 and no thinking; an unknown OpenAI model, and every OpenAI-compatible chat model without these fields, gets neither an output cap nor reasoning effort.
 
 A cell's key comes from its environment variable, else from `~/.local/share/plasma/credentials/<cell name>`. Keys are never logged. `plasma login chatgpt` writes `credentials/chatgpt.json` (mode 0600) and refreshes it on demand. Anthropic is API-key only. `plasma doctor` shows which cells have a credential.
 
