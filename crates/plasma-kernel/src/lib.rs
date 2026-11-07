@@ -3,6 +3,7 @@
 //! durable event is broadcast after it commits.
 
 pub mod agent;
+mod compact;
 mod history;
 mod hooks;
 pub mod prompt;
@@ -38,8 +39,8 @@ pub use task::{AgentResult, AgentSpec, Task, fold as fold_tasks};
 
 pub mod kind {
     pub use plasma_store::kind::{
-        MESSAGE_CREATED, MESSAGE_PART_UPDATED, PERMISSION_GRANTED, SESSION_CREATED,
-        SESSION_DELETED, SESSION_UPDATED,
+        MESSAGE_CREATED, MESSAGE_PART_UPDATED, PERMISSION_GRANTED, SESSION_COMPACTED,
+        SESSION_CREATED, SESSION_DELETED, SESSION_UPDATED,
     };
     pub const PROMPT_QUEUED: &str = "prompt.queued";
     pub const PROMPT_CANCELLED: &str = "prompt.cancelled";
@@ -239,6 +240,8 @@ struct Job {
     files: Vec<Attachment>,
     /// A command the user ran with `!`; it runs instead of a model turn.
     shell: Option<String>,
+    /// `/compact`: the id of the summary it writes, instead of a model turn.
+    compact: Option<String>,
     done: Option<oneshot::Sender<()>>,
 }
 
@@ -464,6 +467,28 @@ impl Kernel {
             },
         )?;
         rx.await.map_err(|_| Error::Stopped)
+    }
+
+    /// Queues a summary of the session's history, which then replaces that
+    /// history as model input. Returns the summary's message id.
+    pub async fn compact(&self, sid: &str) -> Result<String> {
+        self.session(sid)?;
+        if self
+            .runs()
+            .get(sid)
+            .is_some_and(|r| r.queue.len() >= self.inner.cfg.queue)
+        {
+            return Err(Error::QueueFull(sid.to_owned()));
+        }
+        let cid = id("msg");
+        self.admit(
+            sid,
+            Job {
+                compact: Some(cid.clone()),
+                ..Job::default()
+            },
+        )?;
+        Ok(cid)
     }
 
     /// Drops a prompt still waiting in the queue. False when it already

@@ -58,6 +58,22 @@ pub(super) fn body(req: &ModelRequest) -> Value {
             json!({ "type": "enabled", "budget_tokens": budget }),
         );
     }
+    // Server-side edits never invalidate signed thinking; clearing an earlier
+    // tool result client-side would invalidate every later thinking block.
+    // clear_thinking must come first and only applies with thinking on.
+    if let Some(c) = &req.clear {
+        let mut edits = Vec::new();
+        if budget.is_some() {
+            edits.push(json!({ "type": "clear_thinking_20251015", "keep": { "type": "thinking_turns", "value": 1 } }));
+        }
+        edits.push(json!({
+            "type": "clear_tool_uses_20250919",
+            "trigger": { "type": "tool_uses", "value": c.keep + c.batch },
+            "keep": { "type": "tool_uses", "value": c.keep },
+            "exclude_tools": c.exclude,
+        }));
+        b.insert("context_management".into(), json!({ "edits": edits }));
+    }
     Value::Object(b)
 }
 

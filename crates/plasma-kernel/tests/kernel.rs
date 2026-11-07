@@ -2091,3 +2091,259 @@ async fn token_breakdown_of_a_subagent_turn() -> Test {
     k.shutdown().await;
     Ok(())
 }
+
+/// A tool step whose input reported `prompt` tokens.
+fn tool_at(id: &str, name: &str, args: Value, prompt: u64) -> Script {
+    let mut s = tool(id, name, args);
+    s.chunks[2] =
+        chunk(json!({"choices":[],"usage":{"prompt_tokens":prompt,"completion_tokens":3}}));
+    s
+}
+
+fn tool_outputs(body: &Value) -> Vec<String> {
+    body["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| m["role"] == "tool")
+        .map(|m| m["content"].as_str().unwrap_or_default().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_step_near_the_window_compacts_and_the_next_request_starts_from_the_summary() -> Test {
+    let e = env()?;
+    std::fs::write(e.work.join("a.txt"), "hello file\n")?;
+    let (url, bodies) = serve(vec![
+        tool_at("call_1", "read", json!({"path": "a.txt"}), 170_000),
+        text("Goal: read a.txt. Next step: report."),
+        text("done"),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "go").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+
+    let b = bodies.lock().map_err(|_| "poisoned")?.clone();
+    assert_eq!(b.len(), 3);
+    assert_eq!(b[1]["tools"], b[0]["tools"]);
+    assert_eq!(b[1]["messages"][0], b[0]["messages"][0]);
+    let asked = b[1]["messages"]
+        .as_array()
+        .and_then(|m| m.last())
+        .ok_or("no messages")?;
+    assert_eq!(asked["role"], "user");
+    assert!(asked.to_string().contains("Files touched"), "{asked}");
+    assert_eq!(tool_outputs(&b[1]).len(), 1);
+    let next = b[2]["messages"].as_array().ok_or("no messages")?;
+    assert_eq!(next.len(), 2, "{next:?}");
+    assert_eq!(next[0], b[0]["messages"][0]);
+    assert_eq!(
+        next[1]["content"],
+        "This session continues from a summary of earlier work:\n\nGoal: read a.txt. Next step: report."
+    );
+
+    let evs = events(&k, &sid).await?;
+    let done = of(&evs, kind::SESSION_COMPACTED);
+    assert_eq!(done.len(), 1);
+    assert_eq!(done[0].data["reason"], "auto");
+    let summary = of(&evs, kind::STEP_FINISHED)
+        .into_iter()
+        .find(|e| e.data["compaction"] == true)
+        .ok_or("no compaction step")?;
+    assert_eq!(summary.data["message_id"], done[0].data["id"]);
+    assert_eq!(summary.data["usage"]["input"], 10);
+    let msgs = k.reader().await?.messages(&sid)?.val;
+    assert!(msgs.iter().any(|m| m.role == "compaction"));
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_manual_compaction_runs_as_its_own_turn() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![text("hi"), text("Goal: greet.")]).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "hello").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    k.compact(&sid).await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+
+    let b = bodies.lock().map_err(|_| "poisoned")?.clone();
+    assert_eq!(b.len(), 2);
+    assert_eq!(b[1]["tools"], b[0]["tools"]);
+    let evs = events(&k, &sid).await?;
+    assert_eq!(
+        of(&evs, kind::SESSION_COMPACTED)[0].data["reason"],
+        "manual"
+    );
+    assert_eq!(of(&evs, kind::TURN_FINISHED)[1].data["reason"], "stop");
+    k.shutdown().await;
+    Ok(())
+}
+
+/// `n` steps that each read a distinct file of about `size` bytes in lines of
+/// 100, then a stop.
+async fn reads(n: usize, size: usize) -> Result<Vec<Value>, Box<dyn std::error::Error>> {
+    let e = env()?;
+    let mut scripts = Vec::new();
+    for i in 0..n {
+        std::fs::write(
+            e.work.join(format!("f{i}.txt")),
+            format!(
+                "{i:04}\n{}",
+                format!("{}\n", "x".repeat(99)).repeat(size / 100)
+            ),
+        )?;
+        scripts.push(tool(
+            &format!("call_{i}"),
+            "read",
+            json!({"path": format!("f{i}.txt")}),
+        ));
+    }
+    scripts.push(text("done"));
+    let (url, bodies) = serve(scripts).await?;
+    let mut c = cfg(&e.data, &url);
+    c.max_steps = 200;
+    let k = Kernel::open(&e.data, c)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "go").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    k.shutdown().await;
+    Ok(bodies.lock().map_err(|_| "poisoned")?.clone())
+}
+
+#[tokio::test]
+async fn old_tool_results_are_cleared_in_batches_beyond_the_newest_twelve() -> Test {
+    let b = reads(22, 300).await?;
+    assert_eq!(b.len(), 23);
+    let cleared = |body: &Value| {
+        tool_outputs(body)
+            .iter()
+            .filter(|o| o.starts_with("[output cleared"))
+            .count()
+    };
+    assert_eq!(cleared(&b[19]), 0);
+    assert_eq!(cleared(&b[20]), 8);
+    assert_eq!(cleared(&b[22]), 8);
+    assert_eq!(
+        tool_outputs(&b[20])[0],
+        "[output cleared: read f0.txt; re-run if needed]"
+    );
+    assert!(tool_outputs(&b[20])[8].contains("0008"));
+    let prefix = |body: &Value| body["messages"].as_array().map(|m| m[..30].to_vec());
+    assert_eq!(prefix(&b[20]), prefix(&b[22]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn claude_on_the_anthropic_wire_clears_server_side() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![step("", "ok", None)]).await?;
+    let mut c = anthropic_cfg(&e.data, &url)?;
+    c.cells[0].models[1].id = "claude-test".into();
+    c.model = Some("fake/claude-test".into());
+    let k = Kernel::open(&e.data, c)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "go").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    let b = bodies.lock().map_err(|_| "poisoned")?.clone();
+    let edit = &b[0]["context_management"]["edits"][0];
+    assert_eq!(edit["type"], "clear_tool_uses_20250919");
+    assert_eq!(edit["keep"]["value"], 12);
+    assert_eq!(edit["exclude_tools"], json!(["agent", "question"]));
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_second_full_read_of_an_unchanged_file_points_at_the_first() -> Test {
+    let e = env()?;
+    std::fs::write(e.work.join("a.txt"), "one\n")?;
+    let (url, _) = serve(vec![
+        tool("c1", "read", json!({"path": "a.txt"})),
+        tool("c2", "read", json!({"path": "a.txt"})),
+        tool(
+            "c3",
+            "edit",
+            json!({"path": "a.txt", "old": "one", "new": "two"}),
+        ),
+        tool("c4", "read", json!({"path": "a.txt"})),
+        tool("c5", "read", json!({"path": "a.txt", "offset": 1})),
+        tool("c6", "read", json!({"path": "a.txt"})),
+        text("done"),
+    ])
+    .await?;
+    let mut c = anthropic_cfg(&e.data, &url)?;
+    c.cells[0].wire = Wire::OpenaiChat;
+    let k = Kernel::open(&e.data, c)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "go").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    let outs: Vec<String> = k
+        .reader()
+        .await?
+        .messages(&sid)?
+        .val
+        .iter()
+        .flat_map(|m| &m.parts)
+        .filter(|p| p.kind == "tool")
+        .map(|p| p.data["output"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(outs[0], "1\tone\n");
+    assert_eq!(
+        outs[1],
+        "File unchanged since your read at step 1; refer to that output."
+    );
+    assert_eq!(outs[3], "1\ttwo\n");
+    assert_eq!(outs[4], "1\ttwo\n");
+    assert_eq!(
+        outs[5],
+        "File unchanged since your read at step 4; refer to that output."
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+/// Request bytes over a long session, as sent and as they would have been
+/// without clearing. Run with `--nocapture` to print them.
+#[tokio::test]
+async fn sixty_steps_of_large_reads_send_far_fewer_bytes() -> Test {
+    let b = reads(60, 4000).await?;
+    let mut full = std::collections::HashMap::new();
+    for m in b
+        .iter()
+        .flat_map(|x| x["messages"].as_array().into_iter().flatten())
+    {
+        let n = m["content"].as_str().map_or(0, str::len);
+        let e = full
+            .entry(m["tool_call_id"].as_str().unwrap_or_default().to_owned())
+            .or_insert(0);
+        *e = n.max(*e);
+    }
+    let after: usize = b.iter().map(|x| x.to_string().len()).sum();
+    let saved: usize = b
+        .iter()
+        .flat_map(|x| x["messages"].as_array().into_iter().flatten())
+        .filter(|m| m["role"] == "tool")
+        .map(|m| {
+            let id = m["tool_call_id"].as_str().unwrap_or_default();
+            full.get(id).copied().unwrap_or(0) - m["content"].as_str().map_or(0, str::len)
+        })
+        .sum();
+    let before = after + saved;
+    eprintln!(
+        "60 steps: {before} request bytes (~{} tokens) without clearing, {after} (~{} tokens) with",
+        before / 4,
+        after / 4
+    );
+    assert!(after * 5 < before * 3, "{after} vs {before}");
+    Ok(())
+}

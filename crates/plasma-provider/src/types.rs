@@ -10,6 +10,18 @@ pub struct ModelRequest {
     pub tools: Vec<Tool>,
     pub max_tokens: Option<u32>,
     pub effort: Option<Effort>,
+    /// Server-side clearing of old tool results, sent only by the Anthropic
+    /// wire; the caller clears history itself for the others.
+    pub clear: Option<Clear>,
+}
+
+/// Keep the newest `keep` tool results and clear older ones once `batch`
+/// more have accumulated. Results of `exclude` tools are never cleared.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Clear {
+    pub keep: u32,
+    pub batch: u32,
+    pub exclude: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

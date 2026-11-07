@@ -1,0 +1,241 @@
+//! Keeping long sessions inside the context window: a summary checkpoint
+//! when a step comes near the window, cleared old tool results, and a pointer
+//! instead of a second copy of an unchanged file.
+
+use futures_util::StreamExt;
+use plasma_provider::{Clear, Delta, Message, ModelRequest, Part, Role, Usage, Wire};
+use plasma_tools::Output;
+use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
+
+use crate::history::{self, BATCH, KEEP, KEPT_TOOLS, UNCHANGED};
+use crate::{Kernel, Resolved, Result, ev, id, kind};
+
+/// Output tokens kept free below the window.
+const RESERVE: u64 = 20_000;
+/// A step whose input comes this close to the usable window compacts.
+const MARGIN: u64 = 13_000;
+
+const PROMPT: &str = "Summarize this session so far so the work can continue from the summary alone. Do not call tools. Use these sections: Goal; Decisions; Files touched (paths and what changed); Current state; Open tasks; Next step. Quote exact paths, names, commands and errors. Stay under 2000 tokens.";
+
+/// Context window by model id, until cells declare one.
+fn window(model: &str) -> u64 {
+    if model.ends_with("[1m]") || model.starts_with("gemini") || model.starts_with("gpt-4.1") {
+        1_000_000
+    } else if model.starts_with("gpt-5") {
+        400_000
+    } else {
+        200_000
+    }
+}
+
+/// Claude on the Anthropic wire clears old tool results server-side, which
+/// keeps signed thinking valid; every other model gets them cleared in
+/// `history::request`.
+pub(crate) fn clear(m: &Resolved) -> Option<Clear> {
+    (m.cell.wire == Wire::Anthropic && m.id.starts_with("claude-")).then(|| Clear {
+        keep: KEEP as u32,
+        batch: BATCH as u32,
+        exclude: KEPT_TOOLS.map(str::to_owned).to_vec(),
+    })
+}
+
+impl Kernel {
+    pub(crate) async fn history(&self, sid: &str, m: &Resolved) -> Result<Vec<Message>> {
+        let sid = sid.to_owned();
+        let local = clear(m).is_none();
+        self.query(move |r| Ok(history::request(&r.messages(&sid)?.val, local)))
+            .await
+    }
+
+    /// Compacts after a step whose input came within `MARGIN` of the usable
+    /// window. `req` is the step's request: the summary call reuses its system
+    /// prompt and tools, so the provider's cached prefix still applies.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn compact_after(
+        &self,
+        sid: &str,
+        turn_id: &str,
+        step: u32,
+        m: &Resolved,
+        req: &ModelRequest,
+        u: &Usage,
+        cancel: &CancellationToken,
+    ) -> Result<()> {
+        let used = u.input + u.cache_read + u.cache_write;
+        if used + RESERVE + MARGIN <= window(&m.id) {
+            return Ok(());
+        }
+        self.summarize(sid, turn_id, step, &id("msg"), m, req, "auto", cancel)
+            .await
+    }
+
+    /// `/compact`: a turn of its own that only writes the summary.
+    pub(crate) async fn compact_turn(
+        &self,
+        sid: &str,
+        cid: &str,
+        cancel: &CancellationToken,
+    ) -> Result<()> {
+        let turn_id = id("turn");
+        self.append(vec![
+            ev(sid, kind::TURN_STARTED, json!({ "turn_id": turn_id })),
+            ev(
+                sid,
+                kind::SESSION_UPDATED,
+                json!({ "status": "running", "claim": { "epoch": self.inner.epoch, "turn_id": turn_id } }),
+            ),
+        ])
+        .await?;
+        let s = self.session(sid)?;
+        let res = match self.model_for(&s).await {
+            Ok(m) => {
+                let (system, tools) = self.prefix(&s);
+                let req = ModelRequest {
+                    model: m.id.clone(),
+                    system: Some(system),
+                    messages: Vec::new(),
+                    tools,
+                    max_tokens: None,
+                    effort: None,
+                    clear: clear(&m),
+                };
+                self.summarize(sid, &turn_id, 1, cid, &m, &req, "manual", cancel)
+                    .await
+            }
+            Err(e) => Err(e),
+        };
+        if let Some(run) = self.runs().get_mut(sid) {
+            run.cancel = None;
+        }
+        let mut done = json!({ "turn_id": turn_id, "reason": if cancel.is_cancelled() { "interrupted" } else { "stop" } });
+        if let Err(e) = &res {
+            done["reason"] = json!("failed");
+            done["error"] = json!(e.to_string());
+        }
+        self.append(vec![
+            ev(sid, kind::TURN_FINISHED, done),
+            ev(sid, kind::SESSION_UPDATED, json!({ "status": "idle" })),
+        ])
+        .await?;
+        res
+    }
+
+    /// One summary call over the history since the last summary. Its usage is
+    /// a step of its own, marked `compaction`; a failed call leaves the
+    /// history as it was.
+    #[allow(clippy::too_many_arguments)]
+    async fn summarize(
+        &self,
+        sid: &str,
+        turn_id: &str,
+        step: u32,
+        cid: &str,
+        m: &Resolved,
+        req: &ModelRequest,
+        reason: &str,
+        cancel: &CancellationToken,
+    ) -> Result<()> {
+        let mut messages = self.history(sid, m).await?;
+        if messages.is_empty() {
+            return Ok(());
+        }
+        history::push(
+            &mut messages,
+            Role::User,
+            vec![Part::Text(PROMPT.to_owned())],
+        );
+        let req = ModelRequest {
+            messages,
+            ..req.clone()
+        };
+        let step_ref = json!({ "turn_id": turn_id, "step": step, "message_id": cid, "model": m.full, "compaction": true });
+        self.append(vec![ev(sid, kind::STEP_STARTED, step_ref.clone())])
+            .await?;
+        let mut text = String::new();
+        let mut usage = Usage::default();
+        let call = async {
+            let mut s = plasma_provider::stream(
+                &self.inner.http,
+                &m.cell,
+                m.key.as_ref(),
+                &req,
+                self.inner.cfg.idle,
+            )
+            .await?;
+            while let Some(d) = s.next().await {
+                match d? {
+                    Delta::Text(t) => text.push_str(&t),
+                    Delta::Usage(u) => usage = u,
+                    _ => {}
+                }
+            }
+            Ok::<_, plasma_provider::Error>(())
+        };
+        let res = tokio::select! {
+            () = cancel.cancelled() => Err("Step interrupted".to_owned()),
+            r = call => r.map_err(|e| e.to_string()),
+        };
+        let mut data = step_ref;
+        data["usage"] = json!({
+            "input": usage.input,
+            "output": usage.output,
+            "cache_read": usage.cache_read,
+            "cache_write": usage.cache_write,
+            "reasoning": usage.reasoning,
+        });
+        let summary = text.trim();
+        let evs = match res {
+            Ok(()) if !summary.is_empty() => {
+                data["cost"] = json!(m.cell.price(&m.id).map(|p| usage.cost(&p)));
+                data["finish"] = json!("stop");
+                vec![
+                    ev(
+                        sid,
+                        kind::SESSION_COMPACTED,
+                        json!({ "id": cid, "summary": summary, "reason": reason }),
+                    ),
+                    ev(sid, kind::STEP_FINISHED, data),
+                ]
+            }
+            r => {
+                data["error"] = json!(r.err().unwrap_or_else(|| "empty summary".to_owned()));
+                data["aborted"] = json!(cancel.is_cancelled());
+                vec![ev(sid, kind::STEP_FAILED, data)]
+            }
+        };
+        self.append(evs).await?;
+        Ok(())
+    }
+
+    /// A full read whose output the model still sees from an earlier read of
+    /// the same path answers with a pointer to that read instead.
+    pub(crate) async fn unchanged(
+        &self,
+        sid: &str,
+        name: &str,
+        args: &Value,
+        res: std::result::Result<Output, plasma_tools::Error>,
+    ) -> std::result::Result<Output, plasma_tools::Error> {
+        let (Ok(o), "read", None, None, Some(path)) = (
+            &res,
+            name,
+            args.get("offset"),
+            args.get("limit"),
+            args.get("path").and_then(Value::as_str),
+        ) else {
+            return res;
+        };
+        let (sid, path, text) = (sid.to_owned(), path.to_owned(), o.text.clone());
+        let step = self
+            .query(move |r| Ok(history::read_before(&r.messages(&sid)?.val, &path, &text)))
+            .await;
+        match step {
+            Ok(Some(n)) => Ok(Output {
+                text: format!("{UNCHANGED} {n}; refer to that output."),
+                ..Output::default()
+            }),
+            _ => res,
+        }
+    }
+}
