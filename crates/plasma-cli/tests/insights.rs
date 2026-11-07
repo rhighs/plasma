@@ -59,6 +59,7 @@ fn turn(sid: &str, prompt: &str, steps: &[&[(&str, Value, &str)]]) -> Vec<(Strin
                 "turn_id": format!("{sid}_t"), "step": i + 1, "message_id": mid, "model": "mock/m",
                 "usage": { "input": 100, "output": 10, "cache_read": 900, "cache_write": 0, "reasoning": 0 },
                 "cost": 0.01, "finish": if calls.is_empty() { "stop" } else { "tool_use" },
+                "first_token_ms": 250,
             }),
         ));
     }
@@ -135,6 +136,7 @@ fn sessions_trace_and_insights_read_a_held_store() -> R {
     let call = &t["turns"][0]["steps"][0]["calls"][0];
     assert_eq!(call["name"], "read");
     assert_eq!(call["out_bytes"], 4_000);
+    assert_eq!(t["turns"][0]["steps"][0]["first_token_ms"], 250);
     assert_eq!(t["turns"][0]["steps"][2]["text"], "all done");
     assert_eq!(t["children"][0]["session"]["id"], "ses_b");
 
