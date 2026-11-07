@@ -8,12 +8,13 @@ mod search;
 mod shell;
 pub mod vcs;
 
+use std::collections::HashSet;
 use std::fmt;
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -33,6 +34,9 @@ pub struct Ctx {
     pub cancel: CancellationToken,
     pub ask: Ask,
     pub out: Option<mpsc::Sender<Chunk>>,
+    /// Resolved paths the session has read or written. When set, edit and
+    /// write refuse an existing file outside it.
+    pub read: Option<HashSet<PathBuf>>,
 }
 
 pub type Ask = Arc<dyn Fn(Request) -> Pin<Box<dyn Future<Output = Reply> + Send>> + Send + Sync>;
@@ -73,6 +77,8 @@ pub struct Output {
     pub text: String,
     pub change: Option<Change>,
     pub exit: Option<i32>,
+    /// The resolved file a read, write or edit acted on and its `mtime` then.
+    pub file: Option<(PathBuf, u64)>,
 }
 
 /// A failed call. `Display` is the message the model receives.
@@ -187,6 +193,12 @@ pub async fn run(name: &str, args: Value, ctx: &Ctx) -> Result<Output, Error> {
         "question" => form::ask_user(args, ctx).await,
         _ => Err(Error::Unknown(name.to_string())),
     }
+}
+
+/// Modification time in nanoseconds since the epoch.
+pub fn mtime(p: &Path) -> Option<u64> {
+    let t = std::fs::metadata(p).ok()?.modified().ok()?;
+    u64::try_from(t.duration_since(UNIX_EPOCH).ok()?.as_nanos()).ok()
 }
 
 fn parse<T: DeserializeOwned>(args: Value) -> Result<T, Error> {

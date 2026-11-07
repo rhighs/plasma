@@ -2605,3 +2605,166 @@ async fn sixty_steps_of_large_reads_send_far_fewer_bytes() -> Test {
     assert!(after * 5 < before * 3, "{after} vs {before}");
     Ok(())
 }
+
+fn allow_all(dir: &Path, url: &str) -> Result<Config, Box<dyn std::error::Error>> {
+    let mut c = anthropic_cfg(dir, url)?;
+    c.cells[0].wire = Wire::OpenaiChat;
+    Ok(c)
+}
+
+async fn tool_parts(k: &Kernel, sid: &str) -> Result<Vec<Value>, Box<dyn std::error::Error>> {
+    Ok(k.reader()
+        .await?
+        .messages(sid)?
+        .val
+        .iter()
+        .flat_map(|m| &m.parts)
+        .filter(|p| p.kind == "tool")
+        .map(|p| p.data.clone())
+        .collect())
+}
+
+#[tokio::test]
+async fn an_edit_of_an_unread_file_is_refused_until_it_is_read_even_after_a_restart() -> Test {
+    let e = env()?;
+    std::fs::write(e.work.join("a.txt"), "one\n")?;
+    let (url, _) = serve(vec![
+        tool(
+            "c1",
+            "edit",
+            json!({"path": "a.txt", "old": "one", "new": "two"}),
+        ),
+        tool("c2", "write", json!({"path": "a.txt", "content": "two\n"})),
+        tool("c3", "read", json!({"path": "a.txt", "limit": 1})),
+        tool(
+            "c4",
+            "edit",
+            json!({"path": "./a.txt", "old": "one", "new": "two"}),
+        ),
+        text("done"),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, allow_all(&e.data, &url)?)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "go").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    let tools = tool_parts(&k, &sid).await?;
+    let refused = json!("a.txt has not been read in this session; read it first, then retry");
+    for t in &tools[..2] {
+        assert_eq!((&t["status"], &t["output"]), (&json!("error"), &refused));
+    }
+    assert_eq!(tools[3]["status"], "completed", "{}", tools[3]);
+    assert_eq!(std::fs::read_to_string(e.work.join("a.txt"))?, "two\n");
+    k.shutdown().await;
+    drop(k);
+
+    let (url, _) = serve(vec![
+        tool(
+            "c5",
+            "edit",
+            json!({"path": "a.txt", "old": "two", "new": "three"}),
+        ),
+        text("done"),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, allow_all(&e.data, &url)?)?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r2", "again").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    let tools = tool_parts(&k, &sid).await?;
+    assert_eq!(tools[4]["status"], "completed", "{}", tools[4]);
+    assert_eq!(std::fs::read_to_string(e.work.join("a.txt"))?, "three\n");
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_write_creating_a_new_file_needs_no_read() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![
+        tool(
+            "c1",
+            "write",
+            json!({"path": "new/b.txt", "content": "fresh\n"}),
+        ),
+        tool(
+            "c2",
+            "write",
+            json!({"path": "new/b.txt", "content": "again\n"}),
+        ),
+        text("done"),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, allow_all(&e.data, &url)?)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "go").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    let tools = tool_parts(&k, &sid).await?;
+    assert_eq!(tools.len(), 2);
+    assert!(
+        tools.iter().all(|t| t["status"] == "completed"),
+        "{tools:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(e.work.join("new/b.txt"))?,
+        "again\n"
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_external_change_to_a_read_file_gets_one_reminder() -> Test {
+    let e = env()?;
+    let file = e.work.join("a.txt");
+    std::fs::write(&file, "one\n")?;
+    let (url, bodies) = serve(vec![
+        tool("c1", "read", json!({"path": "a.txt"})),
+        tool(
+            "c2",
+            "edit",
+            json!({"path": "a.txt", "old": "one", "new": "two"}),
+        ),
+        text("edited"),
+        text("nothing changed"),
+        text("noticed"),
+        text("still once"),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, allow_all(&e.data, &url)?)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    for (r, p) in [("r1", "edit it"), ("r2", "next")] {
+        k.prompt(&sid, r, p).await?;
+        until(&mut rx, kind::TURN_FINISHED).await?;
+    }
+    std::fs::write(&file, "changed by the user\n")?;
+    std::fs::File::options()
+        .write(true)
+        .open(&file)?
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_000_000_000))?;
+    for (r, p) in [("r3", "go on"), ("r4", "and on")] {
+        k.prompt(&sid, r, p).await?;
+        until(&mut rx, kind::TURN_FINISHED).await?;
+    }
+
+    let b = bodies_of(&bodies)?;
+    assert_eq!(b.len(), 6);
+    let reminder =
+        "a.txt changed on disk since you last read or wrote it; read it again before editing it.";
+    let n = |body: &Value| body.to_string().matches(reminder).count();
+    assert_eq!((n(&b[3]), n(&b[4]), n(&b[5])), (0, 1, 1));
+    let msgs = k.reader().await?.messages(&sid)?.val;
+    let parts: Vec<&Value> = msgs
+        .iter()
+        .flat_map(|m| &m.parts)
+        .filter(|p| p.data["text"] == reminder)
+        .map(|p| &p.data)
+        .collect();
+    assert_eq!(parts.len(), 1);
+    assert_eq!(parts[0]["synthetic"], true);
+    k.shutdown().await;
+    Ok(())
+}

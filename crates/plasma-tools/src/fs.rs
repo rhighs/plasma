@@ -4,7 +4,7 @@ use serde::Deserialize;
 use tokio::io::AsyncBufReadExt;
 
 use crate::permission::check;
-use crate::{Ctx, Error, Output};
+use crate::{Ctx, Error, Output, mtime};
 
 const READ_LINES: usize = 2000;
 const LINE_CHARS: usize = 2000;
@@ -48,6 +48,7 @@ pub(crate) async fn read(args: ReadArgs, ctx: &Ctx) -> Result<Output, Error> {
     let file = tokio::fs::File::open(&t.path)
         .await
         .map_err(|err| io(&t.subject, err))?;
+    let seen = mtime(&t.path);
     let mut src = tokio::io::BufReader::new(file);
     if src
         .fill_buf()
@@ -94,6 +95,7 @@ pub(crate) async fn read(args: ReadArgs, ctx: &Ctx) -> Result<Output, Error> {
     }
     Ok(Output {
         text: out,
+        file: seen.map(|m| (t.path, m)),
         ..Output::default()
     })
 }
@@ -106,6 +108,7 @@ pub(crate) struct WriteArgs {
 
 pub(crate) async fn write(args: WriteArgs, ctx: &Ctx) -> Result<Output, Error> {
     let t = resolve(ctx, &args.path);
+    unread(ctx, &t)?;
     check(ctx, "write", &t.subject, t.outside).await?;
     let before = tokio::fs::read_to_string(&t.path).await.ok();
     if let Some(parent) = t.path.parent() {
@@ -122,6 +125,7 @@ pub(crate) async fn write(args: WriteArgs, ctx: &Ctx) -> Result<Output, Error> {
             t.subject,
             args.content.lines().count()
         ),
+        file: mtime(&t.path).map(|m| (t.path.clone(), m)),
         change: Some(Change {
             path: t.path,
             before,
@@ -148,6 +152,7 @@ pub(crate) async fn edit(args: EditArgs, ctx: &Ctx) -> Result<Output, Error> {
         return Err(Error::Args("old and new are identical".into()));
     }
     let t = resolve(ctx, &args.path);
+    unread(ctx, &t)?;
     check(ctx, "edit", &t.subject, t.outside).await?;
     let before = tokio::fs::read_to_string(&t.path)
         .await
@@ -182,6 +187,7 @@ pub(crate) async fn edit(args: EditArgs, ctx: &Ctx) -> Result<Output, Error> {
         .map_err(|err| io(&t.subject, err))?;
     Ok(Output {
         text: format!("edited {} ({n} replaced)", t.subject),
+        file: mtime(&t.path).map(|m| (t.path.clone(), m)),
         change: Some(Change {
             path: t.path,
             before: Some(before),
@@ -189,6 +195,18 @@ pub(crate) async fn edit(args: EditArgs, ctx: &Ctx) -> Result<Output, Error> {
         }),
         exit: None,
     })
+}
+
+/// With `ctx.read` set, an existing file must have been read first, so a
+/// change is never made blind.
+fn unread(ctx: &Ctx, t: &Target) -> Result<(), Error> {
+    match &ctx.read {
+        Some(r) if !r.contains(&t.path) && t.path.exists() => Err(Error::Failed(format!(
+            "{} has not been read in this session; read it first, then retry",
+            t.subject
+        ))),
+        _ => Ok(()),
+    }
 }
 
 pub(crate) struct Target {

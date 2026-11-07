@@ -98,8 +98,8 @@ pub(crate) async fn run(args: ShellArgs, ctx: &Ctx) -> Result<Output, Error> {
     }
     Ok(Output {
         text,
-        change: None,
         exit,
+        ..Output::default()
     })
 }
 

@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -23,8 +23,8 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    Error, Job, Kernel, Lifecycle, Pending, Resolved, Result, agent, compact, ev, id, kind,
-    model_ref, prompt,
+    Error, Job, Kernel, Lifecycle, Pending, Resolved, Result, agent, compact, ev, history, id,
+    kind, model_ref, prompt,
 };
 
 /// Waits before each retry of a step that failed with a retryable error
@@ -276,6 +276,51 @@ impl Kernel {
         Ok((!jobs.is_empty(), denied))
     }
 
+    async fn stamps(&self, sid: &str) -> Result<BTreeMap<PathBuf, u64>> {
+        let sid = sid.to_owned();
+        self.query(move |r| Ok(history::stamps(&r.messages(&sid)?.val)))
+            .await
+    }
+
+    /// A file this session read or wrote that has changed on disk since gets
+    /// one reminder before the next model call. The reminder records the
+    /// `mtime` it reports, so it fires once per change.
+    async fn remind(&self, sid: &str, turn_id: &str, root: &Path) -> Result<()> {
+        let changed: Vec<(PathBuf, u64)> = self
+            .stamps(sid)
+            .await?
+            .into_iter()
+            .filter_map(|(p, t)| {
+                let now = plasma_tools::mtime(&p).filter(|&n| n != t)?;
+                Some((p, now))
+            })
+            .collect();
+        if changed.is_empty() {
+            return Ok(());
+        }
+        let mid = id("msg");
+        let mut evs = vec![ev(
+            sid,
+            kind::MESSAGE_CREATED,
+            json!({ "id": mid, "role": "user", "turn_id": turn_id }),
+        )];
+        evs.extend(changed.iter().enumerate().map(|(i, (p, t))| {
+            let text = format!(
+                "{} changed on disk since you last read or wrote it; read it again before editing it.",
+                p.strip_prefix(root).unwrap_or(p).display()
+            );
+            part(
+                sid,
+                &mid,
+                &format!("reminder:{i}"),
+                "text",
+                json!({ "text": text, "synthetic": true, "file": { "path": p.to_string_lossy(), "mtime": t } }),
+            )
+        }));
+        self.append(evs).await?;
+        Ok(())
+    }
+
     /// The system prompt and tools of a session's requests, which every
     /// step and its compaction share as the cached prefix.
     pub(crate) fn prefix(&self, s0: &Session) -> (String, Vec<Tool>) {
@@ -325,8 +370,11 @@ impl Kernel {
     ) -> Result<&'static str> {
         let s0 = self.session(sid)?;
         let (system, tools) = self.prefix(&s0);
+        let shown =
+            std::fs::canonicalize(&s0.directory).unwrap_or_else(|_| PathBuf::from(&s0.directory));
         let mut continued = 0;
         for step in 1..=self.inner.cfg.max_steps {
+            self.remind(sid, turn_id, &shown).await?;
             let s = self.session(sid)?;
             let m = match self.model_for(&s).await {
                 Ok(m) => m,
@@ -572,6 +620,10 @@ impl Kernel {
                     if let Ok(o) = &res {
                         done.data["data"]["exit"] = json!(o.exit);
                         done.data["data"]["patch"] = json!(o.change.as_ref().map(Change::patch));
+                        if let Some((p, t)) = &o.file {
+                            done.data["data"]["file"] =
+                                json!({ "path": p.to_string_lossy(), "mtime": t });
+                        }
                     }
                     self.append(vec![done]).await?;
                     self.emit(sid, tool_finished(sid, turn_id, c, &input, &res));
@@ -649,6 +701,13 @@ impl Kernel {
         let sid = owner.sid.clone();
         let part_id = format!("tool:{}", owner.call.id.as_deref().unwrap_or_default());
         let name = owner.call.name.clone();
+        let read = match name.as_str() {
+            "edit" | "write" => match self.stamps(&sid).await {
+                Ok(s) => Some(s.into_keys().collect()),
+                Err(e) => return Err(plasma_tools::Error::Failed(e.to_string())),
+            },
+            _ => None,
+        };
         let owner = Arc::new(owner);
         let ctx = Ctx {
             root: root.to_owned(),
@@ -659,6 +718,7 @@ impl Kernel {
                 Box::pin(k.clone().ask(Arc::clone(&owner), req))
             }),
             out: Some(tx),
+            read,
         };
         let delta = |ch: Chunk| {
             let stream = if ch.stream == Stream::Stderr {

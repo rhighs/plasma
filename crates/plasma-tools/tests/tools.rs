@@ -18,6 +18,7 @@ fn ctx(root: &Path, rules: Rules, ask: Ask) -> Ctx {
         cancel: CancellationToken::new(),
         ask,
         out: None,
+        read: None,
     }
 }
 

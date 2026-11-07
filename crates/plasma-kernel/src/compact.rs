@@ -224,6 +224,7 @@ impl Kernel {
         match step {
             Ok(Some(n)) => Ok(Output {
                 text: format!("{UNCHANGED} {n}; refer to that output."),
+                file: o.file.clone(),
                 ..Output::default()
             }),
             _ => res,

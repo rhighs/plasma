@@ -183,8 +183,7 @@ impl Kernel {
         let fail = |e: Error| plasma_tools::Error::Failed(e.to_string());
         let output = |text| plasma_tools::Output {
             text,
-            change: None,
-            exit: None,
+            ..plasma_tools::Output::default()
         };
         if input.get("run_in_background").and_then(Value::as_bool) == Some(true) {
             let (t, token) = self
