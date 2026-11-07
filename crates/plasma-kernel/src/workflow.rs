@@ -127,19 +127,22 @@ impl Kernel {
         Ok(detail)
     }
 
-    pub fn workflows(&self, sid: &str) -> Result<Vec<Detail>> {
-        let r = self.read();
-        let mut out = Vec::new();
-        for e in r
-            .aggregate(sid)?
-            .iter()
-            .filter(|e| e.kind == kind::WORKFLOW_LINKED)
-        {
-            if let Some(d) = e.data.get("run_id").and_then(Value::as_str) {
-                out.extend(wf::fold(&r.aggregate(d)?));
+    pub async fn workflows(&self, sid: &str) -> Result<Vec<Detail>> {
+        let sid = sid.to_owned();
+        self.query(move |r| {
+            let mut out = Vec::new();
+            for e in r
+                .aggregate(&sid)?
+                .iter()
+                .filter(|e| e.kind == kind::WORKFLOW_LINKED)
+            {
+                if let Some(d) = e.data.get("run_id").and_then(Value::as_str) {
+                    out.extend(wf::fold(&r.aggregate(d)?));
+                }
             }
-        }
-        Ok(out)
+            Ok(out)
+        })
+        .await
     }
 
     pub fn workflow(&self, run_id: &str) -> Result<Option<Detail>> {

@@ -10,10 +10,10 @@ mod task;
 mod turn;
 mod workflow;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -184,6 +184,7 @@ impl fmt::Debug for Kernel {
 
 struct Inner {
     cfg: Config,
+    dir: PathBuf,
     http: reqwest::Client,
     tx: mpsc::Sender<Cmd>,
     read: Mutex<Reader>,
@@ -197,6 +198,8 @@ struct Inner {
     /// One queue per hook that takes notifications; cleared on shutdown.
     notify: Mutex<Vec<Notifier>>,
     drops: Arc<AtomicU64>,
+    /// Set by `shutdown`; nothing is admitted after it.
+    stopping: AtomicBool,
     tasks: Mutex<HashMap<String, task::Live>>,
     workflows: Mutex<HashMap<String, plasma_workflow::Control>>,
 }
@@ -216,6 +219,8 @@ struct Run {
     /// Present only while a turn's steps run; taking it is the interrupt.
     cancel: Option<CancellationToken>,
     task: Option<JoinHandle<()>>,
+    /// Set while `delete` waits for the turn; admission is refused.
+    deleting: bool,
 }
 
 /// An open permission or question request, answered through `reply`.
@@ -246,13 +251,14 @@ pub struct Attachment {
 
 impl Kernel {
     /// Opens the store and marks every turn a previous process left running
-    /// as interrupted; nothing resumes on its own.
+    /// as interrupted. Only the prompts still queued behind those turns run
+    /// again, in order.
     pub fn open(dir: &Path, cfg: Config) -> Result<Self> {
         let drops = Arc::new(AtomicU64::new(0));
         let hooks = hooks(&cfg, &drops)?;
         let notify = notifiers(&hooks, &cfg, &drops)?;
         let mut store = Store::open(dir)?;
-        recover(&mut store)?;
+        let queued = recover(&mut store)?;
         task::recover(&mut store)?;
         workflow::recover(&mut store)?;
         let read = store.reader()?;
@@ -267,10 +273,11 @@ impl Kernel {
                 .spawn(move || write_loop(store, &rx, &bus, &head))
                 .map_err(|e| Error::Store(e.into()))?
         };
-        Ok(Self {
+        let k = Self {
             inner: Arc::new(Inner {
                 http: plasma_provider::http_client().map_err(Error::Provider)?,
                 cfg,
+                dir: dir.to_owned(),
                 tx,
                 read: Mutex::new(read),
                 bus,
@@ -282,10 +289,15 @@ impl Kernel {
                 hooks,
                 notify: Mutex::new(notify),
                 drops,
+                stopping: AtomicBool::new(false),
                 tasks: Mutex::new(HashMap::new()),
                 workflows: Mutex::new(HashMap::new()),
             }),
-        })
+        };
+        for (sid, job) in queued {
+            k.admit(&sid, job)?;
+        }
+        Ok(k)
     }
 
     /// Notifications dropped because a hook queue was full or delivery failed.
@@ -341,17 +353,24 @@ impl Kernel {
     pub async fn delete(&self, sid: &str) -> Result<()> {
         self.session(sid)?;
         self.cancel_children(sid);
-        let task = self.runs().remove(sid).and_then(|run| {
-            if let Some(c) = run.cancel {
+        let task = {
+            let mut runs = self.runs();
+            let run = runs.entry(sid.to_owned()).or_default();
+            run.deleting = true;
+            run.queue.clear();
+            if let Some(c) = run.cancel.take() {
                 c.cancel();
             }
-            run.task
-        });
+            run.task.take()
+        };
         if let Some(t) = task {
             let _ = t.await;
         }
-        self.append(vec![ev(sid, kind::SESSION_DELETED, json!({}))])
-            .await?;
+        let deleted = self
+            .append(vec![ev(sid, kind::SESSION_DELETED, json!({}))])
+            .await;
+        self.runs().remove(sid);
+        deleted?;
         self.emit(
             sid,
             Lifecycle::SessionEnded(SessionEndedParams {
@@ -377,12 +396,26 @@ impl Kernel {
         text: &str,
         files: Vec<Attachment>,
     ) -> Result<Admission> {
+        self.enqueue(sid, request_id, text, files, true).await
+    }
+
+    /// `bounded` false skips the queue limit, for task notifications that
+    /// would otherwise be lost.
+    async fn enqueue(
+        &self,
+        sid: &str,
+        request_id: &str,
+        text: &str,
+        files: Vec<Attachment>,
+        bounded: bool,
+    ) -> Result<Admission> {
         let s = self.session(sid)?;
         self.model_for(&s).await?;
-        if self
-            .runs()
-            .get(sid)
-            .is_some_and(|r| r.queue.len() >= self.inner.cfg.queue)
+        if bounded
+            && self
+                .runs()
+                .get(sid)
+                .is_some_and(|r| r.queue.len() >= self.inner.cfg.queue)
         {
             return Err(Error::QueueFull(sid.to_owned()));
         }
@@ -399,7 +432,7 @@ impl Kernel {
             }
             r => r?,
         };
-        Ok(self.admit(
+        self.admit(
             sid,
             Job {
                 request_id: Some(request_id.to_owned()),
@@ -407,7 +440,7 @@ impl Kernel {
                 files,
                 ..Job::default()
             },
-        ))
+        )
     }
 
     /// Runs a user command in the session's directory as a turn of its own,
@@ -429,7 +462,7 @@ impl Kernel {
                 done: Some(tx),
                 ..Job::default()
             },
-        );
+        )?;
         rx.await.map_err(|_| Error::Stopped)
     }
 
@@ -507,7 +540,12 @@ impl Kernel {
         if self.runs().get(sid).is_some_and(|r| r.task.is_some()) {
             return Err(Error::Busy(sid.to_owned()));
         }
-        Ok(self.admit(sid, Job::default()))
+        self.admit(sid, Job::default())
+    }
+
+    /// True while a turn runs or a queued job waits to start.
+    pub fn running(&self, sid: &str) -> bool {
+        self.runs().get(sid).is_some_and(|r| r.task.is_some())
     }
 
     /// Cancels the running turn; the first queued prompt starts next. Returns
@@ -574,6 +612,7 @@ impl Kernel {
     /// Aborts every turn without writing an outcome, so the next start marks
     /// them interrupted, then stops the writer.
     pub async fn shutdown(&self) {
+        self.inner.stopping.store(true, Ordering::Release);
         let tasks: Vec<_> = self
             .runs()
             .values_mut()
@@ -603,15 +642,32 @@ impl Kernel {
         }
     }
 
-    fn admit(&self, sid: &str, job: Job) -> Admission {
+    fn admit(&self, sid: &str, job: Job) -> Result<Admission> {
         let mut runs = self.runs();
         let run = runs.entry(sid.to_owned()).or_default();
+        if self.inner.stopping.load(Ordering::Acquire) {
+            return Err(Error::Stopped);
+        }
+        if run.deleting {
+            return Err(Error::UnknownSession(sid.to_owned()));
+        }
         run.queue.push_back(job);
         if run.task.is_some() {
-            return Admission::Queued(run.queue.len());
+            return Ok(Admission::Queued(run.queue.len()));
         }
         run.task = Some(tokio::spawn(turn::drive(self.clone(), sid.to_owned())));
-        Admission::Started
+        Ok(Admission::Started)
+    }
+
+    /// Runs `f` on a read connection of its own, off the async workers.
+    async fn query<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&Reader) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let dir = self.inner.dir.clone();
+        tokio::task::spawn_blocking(move || f(&Reader::open(&dir)?))
+            .await
+            .map_err(|_| Error::Stopped)?
     }
 
     async fn append(&self, evs: Vec<NewEvent>) -> Result<Vec<Event>> {
@@ -832,18 +888,21 @@ fn write_loop(
     }
 }
 
-/// A running session's newest claim names the turn it was running.
-fn recover(store: &mut Store) -> Result<()> {
+/// A running session's newest claim names the turn it was running. Its open
+/// step fails, and the prompts of a top-level session that were queued but
+/// never delivered are returned to queue again in order.
+fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
     let read = store.reader()?;
+    let mut queued = Vec::new();
     for s in read
         .sessions()?
         .val
         .into_iter()
         .filter(|s| s.status == "running")
     {
-        let turn_id = read
-            .aggregate(&s.id)?
-            .into_iter()
+        let evs = read.aggregate(&s.id)?;
+        let turn_id = evs
+            .iter()
             .rev()
             .find_map(|e| {
                 (e.kind == kind::SESSION_UPDATED)
@@ -851,17 +910,76 @@ fn recover(store: &mut Store) -> Result<()> {
                     .flatten()
             })
             .unwrap_or(Value::Null);
-        store.append(vec![
-            ev(
+        let mut out = Vec::new();
+        if let Some(open) = evs
+            .iter()
+            .rev()
+            .take_while(|e| e.kind != kind::STEP_FINISHED && e.kind != kind::STEP_FAILED)
+            .find(|e| e.kind == kind::STEP_STARTED)
+        {
+            out.push(ev(
                 &s.id,
-                kind::TURN_FINISHED,
-                json!({ "turn_id": turn_id, "reason": "interrupted", "by": "restart", "retryable": true }),
-            ),
-            ev(&s.id, kind::QUEUE_CLEARED, json!({ "reason": "restart" })),
-            ev(&s.id, kind::SESSION_UPDATED, json!({ "status": "idle" })),
-        ])?;
+                kind::STEP_FAILED,
+                json!({
+                    "turn_id": open.data.get("turn_id"),
+                    "step": open.data.get("step"),
+                    "message_id": open.data.get("message_id"),
+                    "error": "Step interrupted",
+                    "aborted": true,
+                    "by": "restart",
+                    "retryable": true,
+                }),
+            ));
+        }
+        out.push(ev(
+            &s.id,
+            kind::TURN_FINISHED,
+            json!({ "turn_id": turn_id, "reason": "interrupted", "by": "restart", "retryable": true }),
+        ));
+        out.push(ev(
+            &s.id,
+            kind::SESSION_UPDATED,
+            json!({ "status": "idle" }),
+        ));
+        store.append(out)?;
+        if s.parent_id.is_some() {
+            continue;
+        }
+        let rid = |e: &Event| {
+            e.data
+                .get("request_id")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        };
+        let done: HashSet<String> = evs
+            .iter()
+            .filter(|e| e.kind == kind::MESSAGE_CREATED || e.kind == kind::PROMPT_CANCELLED)
+            .filter_map(rid)
+            .collect();
+        // Older stores cleared the queue on restart; prompts before that stay
+        // cleared.
+        let since = evs
+            .iter()
+            .rposition(|e| e.kind == kind::QUEUE_CLEARED)
+            .map_or(0, |i| i + 1);
+        queued.extend(
+            evs[since..]
+                .iter()
+                .filter(|e| e.kind == kind::PROMPT_QUEUED)
+                .filter_map(|e| {
+                    let r = rid(e).filter(|r| !done.contains(r))?;
+                    Some((
+                        s.id.clone(),
+                        Job {
+                            request_id: Some(r),
+                            text: Some(e.data.get("text")?.as_str()?.to_owned()),
+                            ..Job::default()
+                        },
+                    ))
+                }),
+        );
     }
-    Ok(())
+    Ok(queued)
 }
 
 fn hooks(cfg: &Config, drops: &Arc<AtomicU64>) -> Result<Vec<Arc<dyn Hook>>> {

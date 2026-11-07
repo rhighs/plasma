@@ -104,27 +104,31 @@ impl Kernel {
         Ok(fold(&self.read().aggregate(parent)?))
     }
 
-    pub fn task(&self, task_id: &str) -> Result<Option<Task>> {
+    pub async fn task(&self, task_id: &str) -> Result<Option<Task>> {
         if let Some(l) = self.live_tasks().get(task_id) {
             return Ok(Some(l.task.clone()));
         }
-        let r = self.read();
-        let mut parents: Vec<String> = r
-            .sessions()?
-            .val
-            .into_iter()
-            .filter_map(|s| s.parent_id)
-            .collect();
-        parents.dedup();
-        for p in parents {
-            if let Some(t) = fold(&r.aggregate(&p)?)
+        let task_id = task_id.to_owned();
+        self.query(move |r| {
+            let mut parents: Vec<String> = r
+                .sessions()?
+                .val
                 .into_iter()
-                .find(|t| t.id == task_id)
-            {
-                return Ok(Some(t));
+                .filter_map(|s| s.parent_id)
+                .collect();
+            parents.sort();
+            parents.dedup();
+            for p in parents {
+                if let Some(t) = fold(&r.aggregate(&p)?)
+                    .into_iter()
+                    .find(|t| t.id == task_id)
+                {
+                    return Ok(Some(t));
+                }
             }
-        }
-        Ok(None)
+            Ok(None)
+        })
+        .await
     }
 
     /// Returns false when the task is not running.
@@ -138,7 +142,8 @@ impl Kernel {
     /// Runs a finished task again in its child session, in the background.
     pub async fn restart_task(&self, task_id: &str) -> Result<Task> {
         let mut t = self
-            .task(task_id)?
+            .task(task_id)
+            .await?
             .ok_or_else(|| Error::Agent(format!("unknown task {task_id}")))?;
         if !t.done() {
             return Err(Error::Busy(t.session_id));
@@ -409,7 +414,10 @@ impl Kernel {
                 t.id, t.title
             );
             let rid = format!("notify:{}:{}", t.id, t.attempt);
-            if let Err(e) = k.prompt(&t.parent_id, &rid, &text).await {
+            if let Err(e) = k
+                .enqueue(&t.parent_id, &rid, &text, Vec::new(), false)
+                .await
+            {
                 k.error(&t.parent_id, &e.to_string());
             }
         });
