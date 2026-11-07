@@ -15,6 +15,8 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
+mod insights;
+
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const HELP: &str = "plasma {v}
 
@@ -27,6 +29,10 @@ Usage:
   plasma config [--prompt]         show the project's effective settings, or its system prompt
   plasma trust [--list]            let this project's .plasma allow rules apply, or list trusted projects
   plasma doctor                    print paths, cells and the default model
+  plasma sessions [--limit <n>]    past sessions with usage, newest first
+  plasma trace <id|last>           one session's steps, tool calls and subagents
+  plasma insights [--since 7d] [--dir <path>]
+                                   where tokens are wasted; all three take --json
   plasma --version";
 
 fn main() -> ExitCode {
@@ -56,6 +62,9 @@ fn main() -> ExitCode {
             Some("init") => init(),
             Some("config") => config(args.get(1).map(String::as_str)),
             Some("trust") => trust(args.get(1).map(String::as_str)),
+            Some("sessions") => insights::sessions(&Paths::get()?.data, &args[1..]),
+            Some("trace") => insights::trace(&Paths::get()?.data, &args[1..]),
+            Some("insights") => insights::insights(&Paths::get()?.data, &args[1..]),
             _ => run(&args).await,
         }
     });

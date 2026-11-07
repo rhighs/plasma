@@ -270,6 +270,19 @@ impl Reader {
         Self::at(&dir.join(DB))
     }
 
+    /// Like [`Reader::open`], but fails instead of creating an empty store, so
+    /// another process's `Store` can be read without taking its lock.
+    pub fn open_read_only(dir: &Path) -> Result<Self> {
+        let path = dir.join(DB);
+        if !path.is_file() {
+            return Err(Error::Io(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("no store at {}", path.display()),
+            )));
+        }
+        Self::at(&path)
+    }
+
     fn at(path: &Path) -> Result<Self> {
         let conn = Connection::open_with_flags(
             path,
