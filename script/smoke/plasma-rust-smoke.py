@@ -117,12 +117,31 @@ class Pty:
     def text(self):
         return re.sub(rb"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[()][0-9A-B]|\x1b[=>78]", b"", self.raw).decode(errors="replace")
 
+    def cells(self):
+        """The text with each cell a repaint skipped as NUL: the renderer writes
+        only cells that changed and jumps the cursor over the rest, so a needle
+        can arrive with a character missing (`c\\x1b[24;25Hmpleted`)."""
+        out, row, col = [], None, 0
+        for m in re.finditer(rb"\x1b\[(\d*);(\d*)H|\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[()][0-9A-B]|\x1b[=>78]|[^\x1b]+",
+                             self.raw):
+            if m.group(1) is not None:
+                r, c = int(m.group(1) or 1), int(m.group(2) or 1)
+                out.append("\0" * (c - col) if r == row and c > col else "\n")
+                row, col = r, c
+            elif not m.group(0).startswith(b"\x1b"):
+                text = m.group(0).decode(errors="replace")
+                out.append(text)
+                col = col + len(text) if "\n" not in text and "\r" not in text else 0
+                row = row if "\n" not in text and "\r" not in text else None
+        return "".join(out)
+
     def wait_for(self, needle, timeout=15):
-        """Repaints move the cursor between words, so whitespace is ignored."""
-        want = "".join(needle.split())
+        """Repaints move the cursor between words, so whitespace is ignored,
+        and a cell a repaint skipped matches any character."""
+        want = re.compile("\0*".join(f"(?:{re.escape(c)}|\0)" for c in "".join(needle.split())))
         end = time.time() + timeout
         while time.time() < end:
-            if want in "".join(self.text().split()):
+            if want.search("".join(self.cells().split())):
                 return True
             if self.child.poll() is not None:
                 break
