@@ -270,6 +270,19 @@ impl Reader {
         Self::at(&dir.join(DB))
     }
 
+    /// Like [`Reader::open`], but fails instead of creating an empty store, so
+    /// another process's `Store` can be read without taking its lock.
+    pub fn open_read_only(dir: &Path) -> Result<Self> {
+        let path = dir.join(DB);
+        if !path.is_file() {
+            return Err(Error::Io(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("no store at {}", path.display()),
+            )));
+        }
+        Self::at(&path)
+    }
+
     fn at(path: &Path) -> Result<Self> {
         let conn = Connection::open_with_flags(
             path,
@@ -365,6 +378,18 @@ impl Reader {
             "{EVENT_SELECT} WHERE aggregate_id = ?1 ORDER BY aggregate_seq"
         ))?;
         collect(stmt.query([id])?)
+    }
+
+    /// The aggregate of an event whose id is `{prefix}{aggregate}{suffix}`.
+    /// Only ids starting with `prefix` are read, through the id index.
+    pub fn owner(&self, prefix: &str, suffix: &str) -> Result<Option<String>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT aggregate_id FROM events
+             WHERE id >= ?1 AND id < ?1 || char(1114111) AND id = ?1 || aggregate_id || ?2
+             LIMIT 1",
+        )?;
+        let mut rows = stmt.query_map([prefix, suffix], |r| r.get(0))?;
+        Ok(rows.next().transpose()?)
     }
 
     /// Durable events after `cursor`, or a reset when the cursor is below the

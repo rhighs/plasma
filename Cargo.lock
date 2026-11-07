@@ -1783,6 +1783,7 @@ dependencies = [
  "base64 0.22.1",
  "getrandom 0.3.4",
  "plasma-kernel",
+ "plasma-protocol",
  "plasma-provider",
  "plasma-server",
  "plasma-store",

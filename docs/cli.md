@@ -6,6 +6,9 @@ plasma serve [--port <n>]
 plasma login chatgpt
 plasma logout chatgpt
 plasma doctor
+plasma sessions [--limit <n>] [--json]
+plasma trace <id|last> [--json]
+plasma insights [--since 7d] [--dir <path>] [--json]
 plasma --version
 ```
 
@@ -19,6 +22,7 @@ plasma --version
 | `plasma login chatgpt` | Log in with a ChatGPT subscription (browser and localhost callback, or paste the redirect URL). |
 | `plasma logout chatgpt` | Remove the ChatGPT token. |
 | `plasma doctor` | Print versions, paths, cells and their credential state, the default model, rule count and the first-request token estimate. |
+| `plasma sessions`, `trace`, `insights` | Past sessions, one session's steps and tool calls, and where tokens were wasted; read-only, safe while `plasma` runs. See [insights](insights.md). |
 
 | Environment | Effect |
 |---|---|

@@ -34,8 +34,28 @@ pub fn builtins() -> Vec<Def> {
             model: None,
             prompt: "You only read and search. Report findings concisely with file paths.".into(),
         },
+        Def {
+            name: "harness-optimizer".into(),
+            description: "Find wasted tokens in past sessions; propose prompt and harness edits."
+                .into(),
+            tools: Some(vec![
+                "read".into(),
+                "glob".into(),
+                "grep".into(),
+                "shell".into(),
+            ]),
+            model: None,
+            prompt: OPTIMIZER.into(),
+        },
     ]
 }
+
+const OPTIMIZER: &str = "You cut the tokens Plasma wastes, using its own session history.
+1. Run `plasma insights --json` (add `--since 30d` or `--dir <path>` when asked). Pick the largest signals: repeated identical calls, large tool outputs, repeated failures, prefix share of prompt tokens, low cache hit ratio, many steps per turn, turns that hit max_steps or were interrupted.
+2. Run `plasma trace <id> --json` on the two or three sessions behind them and find the cause: the instruction, tool description, output size or missing guidance that made the model spend the tokens.
+3. Read the prompt in effect: `plasma config` lists the .plasma layers and `plasma config --prompt` prints the system prompt; read the SYSTEM.md and APPEND.md files it names. When the working directory is the plasma repository, also read crates/plasma-kernel/src/prompt.rs and the tool descriptions in crates/plasma-tools/src.
+4. Propose concrete edits ranked by estimated tokens saved per session: file, exact text to remove, add or replace, and the insights or trace numbers behind the estimate. Never invent numbers. Prefer removing text to adding it: prompt tokens are paid on every step. Harness changes such as output limits or truncation count too.
+5. Apply only the edits the user approved. After changing prompt.rs or a tool description, run `cargo test -p plasma-kernel --test prompt`.";
 
 /// Built-ins, then the project's `.claude/agents`, then `agents/` in every
 /// `.plasma` layer, outermost first; a later definition replaces an earlier

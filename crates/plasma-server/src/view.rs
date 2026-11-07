@@ -86,7 +86,7 @@ pub fn totals(evs: &[Event]) -> Totals {
     let mut t = Totals::default();
     for e in evs {
         match e.kind.as_str() {
-            kind::STEP_FINISHED => {
+            kind::STEP_FINISHED | kind::STEP_FAILED => {
                 t.cost += e.data.get("cost").and_then(Value::as_f64).unwrap_or(0.0);
                 t.tokens.add(Tokens::from_usage(
                     e.data.get("usage").unwrap_or(&Value::Null),
