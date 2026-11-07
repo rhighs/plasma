@@ -83,13 +83,34 @@ These rows measured the deleted TypeScript client (`packages/client`). The Rust 
 
 The prefix is everything a session sends before the user's first message: the system prompt, environment, instructions and tool definitions. It is paid on every step and decides how much provider prompt caching saves. Tokens are bytes / 4.
 
-| Prefix, empty project | TypeScript server | Rust kernel |
-|---|---|---|
-| System prompt with environment, date and session ID | ~4.1 KB, ~1,020 tokens | 362 tokens |
-| Tool descriptions and schemas | ≥ 13.7 KB, ≥ 3,420 tokens (21 tools) | 466 tokens (7 tools) |
-| Total | ≥ 4,440 tokens | 828 tokens |
+| Prefix, empty project | TypeScript server | Rust kernel, before token diet | Rust kernel |
+|---|---|---|---|
+| System prompt with environment and date | ~4.1 KB, ~1,020 tokens | 362 tokens (with session ID) | 321 tokens |
+| Tool descriptions and schemas | ≥ 13.7 KB, ≥ 3,420 tokens (21 tools) | 642 tokens (7 tools + `agent`) | 630 tokens |
+| Total | ≥ 4,440 tokens | 1,004 tokens | 951 tokens |
 
-- Rust: `cargo test -p plasma-kernel --test prompt -- --nocapture` prints the numbers. The test serialises `prompt::build` plus every `plasma_tools::all()` spec and fails above 2,500 tokens (system prompt alone: 1,200).
+- Rust: `cargo test -p plasma-kernel --test prompt -- --nocapture` prints the numbers. The test serialises `prompt::build` plus every `plasma_tools::all()` spec and the `agent` tool, and fails above 1,150 tokens (system prompt alone: 390).
 - TypeScript system prompt: `SessionSystemPrompt.make(["shell", "write", "edit"])` from `packages/core/src/session/system-prompt.ts` (3,679 bytes) plus the environment, date and session blocks from `packages/core/src/instructions/builtins.ts` (~420 bytes).
 - TypeScript tools: the `description:` string literals in `packages/core/src/tool/plugin/*.ts` (12,591 bytes) plus `packages/core/src/tool/patch.txt` (1,092 bytes). This is a lower bound: it leaves out JSON schema structure, descriptions defined outside those files, and the skill, agent and workflow listings the server also inlines.
 - Instructions files (AGENTS.md and the global AGENTS.md) are the user's text and are excluded from both columns.
+
+## Request tokens per turn
+
+Every step resends the prefix and the history, so a turn costs the sum of its request bodies. `cargo test -p plasma-kernel --test kernel token_breakdown -- --nocapture` captures the Anthropic request bodies a fake provider receives and prints bytes / 4 per component, per request and summed. The four-step turn reads a file, greps, edits, runs a shell command and answers (5 requests, each step with signed thinking); the subagent turn delegates to `explore`, which greps and answers (2 parent and 2 child requests). The workspace has a two-line AGENTS.md.
+
+| Component, summed over the turn | Four-step, before | Four-step, after | Subagent, before | Subagent, after |
+|---|---|---|---|---|
+| System: base prompt | 1,695 | 1,510 | 1,356 | 1,208 |
+| System: env block (cwd, platform, git, date) | 180 | 160 | 144 | 128 |
+| System: instruction headers, session ID, separators | 140 | 20 | 112 | 16 |
+| System: AGENTS.md and agent prompt text (user's) | 75 | 75 | 94 | 94 |
+| Tools: read, write, edit, glob, grep, shell, question | 2,335 | 2,305 | 1,312 | 1,288 |
+| Tools: `agent` | 880 | 855 | 352 | 342 |
+| History: ids, roles, wrappers | 796 | 755 | 157 | 149 |
+| History: reasoning replay (thinking + signature) | 726 | 726 | 0 | 0 |
+| History: grep result | 429 | 363 | 120 | 104 |
+| History: other payload (prompt, text, call inputs, read/edit/shell/agent results) | 1,152 | 1,152 | 101 | 101 |
+| Total | 8,408 | 7,921 | 3,748 | 3,430 |
+
+- The Anthropic wire marks the system prompt (which the tools precede) and the last two user messages with `cache_control`, so from the second step on the whole previous request is a cache read once it passes the model's minimum cacheable length. Before, no breakpoint was set and nothing was cached.
+- Bytes / 4 over-counts JSON structure: wrapper and schema bytes are wire bytes, and providers bill their own rendering of them.
