@@ -349,6 +349,7 @@ fn request() -> ModelRequest {
         max_tokens: Some(1000),
         effort: None,
         budget: None,
+        clear: None,
     }
 }
 

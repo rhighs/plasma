@@ -16,14 +16,14 @@ use aclp::events::{
 };
 use futures_util::{StreamExt, stream};
 use plasma_provider::{Delta, Finish, ModelRequest, Tool, Usage};
-use plasma_store::NewEvent;
+use plasma_store::{NewEvent, Session};
 use plasma_tools::{Action, Change, Chunk, Ctx, Output, Reply, Request, Rule, Rules, Stream};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    Error, Job, Kernel, Lifecycle, Pending, Resolved, Result, agent, ev, history, id, kind,
+    Error, Job, Kernel, Lifecycle, Pending, Resolved, Result, agent, compact, ev, id, kind,
     model_ref, prompt,
 };
 
@@ -107,6 +107,9 @@ impl Kernel {
     async fn turn(&self, sid: &str, job: Job, cancel: &CancellationToken) -> Result<()> {
         if let Some(cmd) = &job.shell {
             return self.run_shell(sid, cmd, cancel).await;
+        }
+        if let Some(cid) = &job.compact {
+            return self.compact_turn(sid, cid, cancel).await;
         }
         let turn_id = id("turn");
         let (mut evs, denied) = self.user_message(sid, &turn_id, &job).await?;
@@ -273,13 +276,9 @@ impl Kernel {
         Ok((!jobs.is_empty(), denied))
     }
 
-    async fn steps(
-        &self,
-        sid: &str,
-        turn_id: &str,
-        cancel: &CancellationToken,
-    ) -> Result<&'static str> {
-        let s0 = self.session(sid)?;
+    /// The system prompt and tools of a session's requests, which every
+    /// step and its compaction share as the cached prefix.
+    pub(crate) fn prefix(&self, s0: &Session) -> (String, Vec<Tool>) {
         let defs = agent::defs(Path::new(&s0.directory));
         let def = s0
             .parent_id
@@ -315,6 +314,17 @@ impl Kernel {
                 p
             }
         };
+        (system, tools)
+    }
+
+    async fn steps(
+        &self,
+        sid: &str,
+        turn_id: &str,
+        cancel: &CancellationToken,
+    ) -> Result<&'static str> {
+        let s0 = self.session(sid)?;
+        let (system, tools) = self.prefix(&s0);
         let mut continued = 0;
         for step in 1..=self.inner.cfg.max_steps {
             let s = self.session(sid)?;
@@ -326,17 +336,15 @@ impl Kernel {
                     return Ok("failed");
                 }
             };
-            let owned = sid.to_owned();
             let mut req = ModelRequest {
                 model: m.id.clone(),
                 system: Some(system.clone()),
-                messages: self
-                    .query(move |r| Ok(history::request(&r.messages(&owned)?.val)))
-                    .await?,
+                messages: self.history(sid, &m).await?,
                 tools: tools.clone(),
                 max_tokens: None,
                 effort: None,
                 budget: None,
+                clear: compact::clear(&m),
             };
             m.cell.tune(&mut req, m.effort);
             let mid = id("msg");
@@ -589,6 +597,8 @@ impl Kernel {
                 }),
             )])
             .await?;
+            self.compact_after(sid, turn_id, step, &m, &req, &u, cancel)
+                .await?;
             let (steered, denied) = self.steer(sid, turn_id).await?;
             if denied {
                 return Ok("denied");
@@ -662,7 +672,7 @@ impl Kernel {
                 json!({ "message_id": mid, "part_id": part_id, "stream": stream, "delta": ch.data }),
             );
         };
-        let run = plasma_tools::run(&name, input, &ctx);
+        let run = plasma_tools::run(&name, input.clone(), &ctx);
         tokio::pin!(run);
         let res = loop {
             tokio::select! {
@@ -673,7 +683,7 @@ impl Kernel {
         while let Ok(ch) = rx.try_recv() {
             delta(ch);
         }
-        res
+        self.unchanged(&sid, &name, &input, res).await
     }
 
     /// Each permission or question becomes a durable request that stays open

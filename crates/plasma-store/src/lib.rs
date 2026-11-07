@@ -24,6 +24,9 @@ pub mod kind {
     /// An allow rule kept for the aggregate it is written to: a session, or
     /// `project:<directory>`.
     pub const PERMISSION_GRANTED: &str = "permission.granted";
+    /// A summary that replaces the history before it as model input. It
+    /// projects as a `compaction` message with one `summary` part.
+    pub const SESSION_COMPACTED: &str = "session.compacted";
 }
 
 const DB: &str = "kernel.db";

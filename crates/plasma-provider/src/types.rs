@@ -14,6 +14,18 @@ pub struct ModelRequest {
     /// A thinking token budget, for Anthropic models without adaptive
     /// thinking.
     pub budget: Option<u32>,
+    /// Server-side clearing of old tool results, sent only by the Anthropic
+    /// wire; the caller clears history itself for the others.
+    pub clear: Option<Clear>,
+}
+
+/// Keep the newest `keep` tool results and clear older ones once `batch`
+/// more have accumulated. Results of `exclude` tools are never cleared.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Clear {
+    pub keep: u32,
+    pub batch: u32,
+    pub exclude: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

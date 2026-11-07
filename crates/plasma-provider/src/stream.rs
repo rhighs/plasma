@@ -43,6 +43,9 @@ pub async fn stream(
         .json(&body);
     if cell.wire == Wire::Anthropic {
         rb = rb.header("anthropic-version", "2023-06-01");
+        if body.get("context_management").is_some() {
+            rb = rb.header("anthropic-beta", "context-management-2025-06-27");
+        }
     }
     if let Some(k) = key {
         rb = match &cell.auth {

@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use plasma_provider::{
-    Auth, Cell, Delta, Effort, Error, Finish, Key, Message, Model, ModelRequest, Part, Role, Tool,
-    Usage, Wire, http_client, stream,
+    Auth, Cell, Clear, Delta, Effort, Error, Finish, Key, Message, Model, ModelRequest, Part, Role,
+    Tool, Usage, Wire, http_client, stream,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -127,6 +127,7 @@ fn request() -> ModelRequest {
         max_tokens: Some(1000),
         effort: None,
         budget: None,
+        clear: None,
     }
 }
 
@@ -222,6 +223,51 @@ async fn anthropic_request_shape() -> Test {
     assert_eq!(msgs[2]["content"][1]["cache_control"], eph);
     assert_eq!(msgs[0]["content"][0]["cache_control"], eph);
     assert!(msgs[1]["content"][1].get("cache_control").is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn anthropic_clearing_is_a_context_management_edit() -> Test {
+    let (url, server) = serve(SSE_HEAD, fixture("anthropic.sse")?, Duration::ZERO).await?;
+    let req = ModelRequest {
+        clear: Some(Clear {
+            keep: 12,
+            batch: 8,
+            exclude: vec!["agent".into()],
+        }),
+        effort: Some(Effort::Low),
+        ..request()
+    };
+    let s = stream(
+        &http_client()?,
+        &cell(Wire::Anthropic, &url),
+        None,
+        &req,
+        IDLE,
+    )
+    .await?;
+    let _: Vec<_> = s.collect().await;
+    let raw = server.await??;
+    assert!(
+        raw.to_ascii_lowercase()
+            .contains("anthropic-beta: context-management-2025-06-27")
+    );
+    let body: serde_json::Value =
+        serde_json::from_str(raw.split("\r\n\r\n").nth(1).ok_or("no body")?)?;
+    assert_eq!(
+        body["context_management"],
+        json!({ "edits": [
+            { "type": "clear_thinking_20251015", "keep": "all" },
+            {
+                "type": "clear_tool_uses_20250919",
+                "trigger": { "type": "tool_uses", "value": 20 },
+                "keep": { "type": "tool_uses", "value": 12 },
+                "exclude_tools": ["agent"],
+            },
+        ] })
+    );
+    let (_, plain) = run(Wire::Anthropic, "anthropic.sse").await?;
+    assert!(!plain.contains("context_management") && !plain.contains("anthropic-beta"));
     Ok(())
 }
 

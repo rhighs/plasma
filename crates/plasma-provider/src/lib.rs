@@ -16,4 +16,4 @@ pub use auth::{
 pub use cell::{Auth, Cell, Key, Model, Price, Spec, Wire, builtins, catalog, parse_cell};
 pub use error::Error;
 pub use stream::{DeltaStream, http_client, stream};
-pub use types::{Delta, Effort, Finish, Message, ModelRequest, Part, Role, Tool, Usage};
+pub use types::{Clear, Delta, Effort, Finish, Message, ModelRequest, Part, Role, Tool, Usage};

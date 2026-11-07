@@ -66,6 +66,23 @@ pub(super) fn body(req: &ModelRequest) -> Value {
     if let Some(e) = req.effort {
         b.insert("output_config".into(), json!({ "effort": e.as_str() }));
     }
+    // Server-side edits never invalidate signed thinking; clearing an earlier
+    // tool result client-side would invalidate every later thinking block.
+    // clear_thinking must come first and only applies with thinking on; it
+    // keeps every block so the cached prefix stays byte-stable.
+    if let Some(c) = &req.clear {
+        let mut edits = Vec::new();
+        if b.contains_key("thinking") {
+            edits.push(json!({ "type": "clear_thinking_20251015", "keep": "all" }));
+        }
+        edits.push(json!({
+            "type": "clear_tool_uses_20250919",
+            "trigger": { "type": "tool_uses", "value": c.keep + c.batch },
+            "keep": { "type": "tool_uses", "value": c.keep },
+            "exclude_tools": c.exclude,
+        }));
+        b.insert("context_management".into(), json!({ "edits": edits }));
+    }
     Value::Object(b)
 }
 

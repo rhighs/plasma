@@ -35,6 +35,13 @@ struct MessageCreated {
 }
 
 #[derive(Deserialize)]
+struct Compacted {
+    id: String,
+    summary: String,
+    reason: String,
+}
+
+#[derive(Deserialize)]
 struct PartUpdated {
     message_id: String,
     id: String,
@@ -110,6 +117,29 @@ pub(crate) fn apply(tx: &Transaction<'_>, ev: &Event) -> Result<()> {
                  ON CONFLICT (message_id, id) DO UPDATE SET kind = excluded.kind, data = excluded.data",
             )?
             .execute(params![d.message_id, d.id, ev.stream_seq, d.kind, serde_json::to_string(&d.data)?])?;
+        }
+        kind::SESSION_COMPACTED => {
+            let d = Compacted::deserialize(&ev.data)?;
+            tx.prepare_cached(
+                "INSERT INTO messages (id, session_id, ord, role, data, created)
+                 VALUES (?1, ?2, ?3, 'compaction', ?4, ?5) ON CONFLICT (id) DO NOTHING",
+            )?
+            .execute(params![
+                d.id,
+                sid,
+                ev.stream_seq,
+                serde_json::json!({ "reason": d.reason }).to_string(),
+                ev.created
+            ])?;
+            tx.prepare_cached(
+                "INSERT INTO message_parts (message_id, id, ord, kind, data)
+                 VALUES (?1, 'summary', ?2, 'summary', ?3) ON CONFLICT (message_id, id) DO NOTHING",
+            )?
+            .execute(params![
+                d.id,
+                ev.stream_seq,
+                serde_json::json!({ "text": d.summary }).to_string()
+            ])?;
         }
         kind::PERMISSION_GRANTED => {
             let d = Granted::deserialize(&ev.data)?;
