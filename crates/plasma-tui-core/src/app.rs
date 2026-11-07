@@ -1215,6 +1215,32 @@ impl AppState {
         scope
     }
 
+    /// The sessions that keep a transcript: the request scope, whose children
+    /// show their newest activity from theirs, then the active session's
+    /// ancestors.
+    pub fn transcript_scope(&self) -> Vec<String> {
+        let mut scope = self.request_scope();
+        let mut current = self.active_session.clone();
+        while let Some(session_id) = current {
+            let parent = self
+                .sessions
+                .get(&session_id)
+                .and_then(|summary| summary.parent_id.clone())
+                .or_else(|| {
+                    self.workflow
+                        .tasks()
+                        .find(|task| task.session_id.as_deref() == Some(session_id.as_str()))
+                        .map(|task| task.parent_id.clone())
+                })
+                .filter(|parent| !scope.contains(parent));
+            if let Some(parent) = &parent {
+                scope.push(parent.clone());
+            }
+            current = parent;
+        }
+        scope
+    }
+
     /// Blocks for the active session with the current reasoning preference.
     pub fn blocks(&self) -> Vec<std::sync::Arc<Block>> {
         let Some(session_id) = self.active_session() else {

@@ -731,8 +731,15 @@ fn select_session(state: &mut AppState, session_id: &str) -> Vec<Effect> {
     if state.active_session.as_deref() != Some(session_id) {
         state.scroll.reset();
     }
+    // The session left keeps its scope until the next switch: going back
+    // shows its page at once, and a child's parent may not be known yet.
+    let mut scope = state.transcript_scope();
     state.active_session = Some(session_id.to_string());
     state.composer.select_session(session_id);
+    scope.extend(state.transcript_scope());
+    state
+        .transcript
+        .retain(|kept| scope.iter().any(|scoped| scoped == kept));
     state.transcript.ensure(session_id);
     state.overlays.close(Overlay::Sessions);
     state.overlays.close(Overlay::Agents);
@@ -2083,7 +2090,13 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
     }
 }
 
+/// Only a session in the transcript scope keeps a transcript: the stream
+/// carries every session on the server, and a session opened later reads its
+/// page.
 fn step_started(state: &mut AppState, event: &Event, data: &StepStarted) -> Vec<Effect> {
+    if !in_transcript_scope(state, &data.session_id) {
+        return Vec::new();
+    }
     state.transcript.close_active_assistant(
         &data.session_id,
         &data.assistant_message_id,
@@ -2107,6 +2120,14 @@ fn step_started(state: &mut AppState, event: &Event, data: &StepStarted) -> Vec<
     Vec::new()
 }
 
+fn in_transcript_scope(state: &AppState, session_id: &str) -> bool {
+    state.transcript.has_session(session_id)
+        || state
+            .transcript_scope()
+            .iter()
+            .any(|scoped| scoped == session_id)
+}
+
 /// Show a user or synthetic message admitted by another client (the GUI, a
 /// workflow, a resume) when it is delivered, so it sits before the reply it
 /// causes. This client's own prompts already have a row.
@@ -2123,6 +2144,9 @@ fn inbox_delivered(state: &mut AppState, created: f64, data: &InboxRef) -> Vec<E
             .message(session_id, &data.inbox_id)
             .is_some()
     {
+        return Vec::new();
+    }
+    if !in_transcript_scope(state, session_id) {
         return Vec::new();
     }
     let Some(item) = queued else {

@@ -738,6 +738,17 @@ impl Transcript {
         self.sessions.entry(session_id.to_string()).or_default();
     }
 
+    /// Drop every session transcript, and its cached blocks, that `keep`
+    /// rejects.
+    pub fn retain(&mut self, keep: impl Fn(&str) -> bool) {
+        self.sessions.retain(|session_id, _| keep(session_id));
+        let mut cache = match self.blocks.0.lock() {
+            Ok(cache) => cache,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        cache.retain(|session_id, _| keep(session_id));
+    }
+
     /// Whether live events for this session have a transcript to target.
     pub fn has_session(&self, session_id: &str) -> bool {
         self.sessions.contains_key(session_id)

@@ -85,6 +85,61 @@ fn begin_text(state: &mut plasma_tui_core::AppState, suffix: &str, created: f64)
 }
 
 #[test]
+fn events_of_an_unopened_session_keep_no_transcript() -> Test {
+    let mut state = ready();
+    send_json(
+        &mut state,
+        "evt_other_step",
+        "session.step.started",
+        1000.0,
+        serde_json::json!({
+            "sessionID": "ses_other",
+            "assistantMessageID": "msg_o",
+            "agent": "build",
+            "model": { "id": "m", "providerID": "p" },
+            "started": 1000.0
+        }),
+    )?;
+    send_json(
+        &mut state,
+        "evt_other_enqueued",
+        "session.inbox.enqueued",
+        1001.0,
+        serde_json::json!({
+            "sessionID": "ses_other",
+            "inboxID": "inb_o",
+            "item": { "type": "user", "payload": { "text": "hi" } }
+        }),
+    )?;
+    send_json(
+        &mut state,
+        "evt_other_delivered",
+        "session.inbox.delivered",
+        1002.0,
+        serde_json::json!({ "sessionID": "ses_other", "inboxID": "inb_o" }),
+    )?;
+    assert!(!state.transcript.has_session("ses_other"));
+    start_assistant(&mut state)?;
+    assert_eq!(state.transcript.len("ses_1"), 1);
+
+    for session_id in ["ses_other", "ses_third"] {
+        update(
+            &mut state,
+            Msg::SelectSession {
+                session_id: session_id.to_string(),
+            },
+        );
+    }
+    assert!(
+        !state.transcript.has_session("ses_1"),
+        "a session two switches back drops its transcript"
+    );
+    assert!(state.transcript.has_session("ses_other"));
+    assert!(state.transcript.has_session("ses_third"));
+    Ok(())
+}
+
+#[test]
 fn duplicate_events_are_idempotent() -> Test {
     let mut state = ready();
     start_assistant(&mut state)?;
