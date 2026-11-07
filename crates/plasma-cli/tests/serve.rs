@@ -13,12 +13,23 @@ use serde_json::Value;
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-const FAKE_TUI: &str = "#!/bin/sh\nIFS= read -r line\nprintf '%s\\n' \"$line\" > \"$TUI_OUT.tmp\"\nmv \"$TUI_OUT.tmp\" \"$TUI_OUT\"\nwhile [ ! -e \"$TUI_QUIT\" ]; do sleep 0.05; done\n";
+const FAKE_TUI: &str = "#!/bin/sh\nIFS= read -r line\nprintf '%s\\n' \"$line\" > \"$TUI_OUT.tmp\"\nmv \"$TUI_OUT.tmp\" \"$TUI_OUT\"\nwhile [ ! -e \"$TUI_QUIT\" ] && [ -d \"${TUI_QUIT%/*}\" ]; do sleep 0.05; done\n";
 
 struct Env {
     _tmp: tempfile::TempDir,
     root: PathBuf,
     tui: PathBuf,
+}
+
+/// Killed on drop, so a failing test leaves no server behind. `Child`
+/// knows when it was reaped, so this never signals a reused pid.
+struct Proc(Child);
+
+impl Drop for Proc {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
 }
 
 impl Env {
@@ -43,9 +54,9 @@ impl Env {
         self.root.join("home/.local/share/plasma/server.json")
     }
 
-    fn plasma(&self, cwd: &Path, name: &str, args: &[&str]) -> R<Child> {
+    fn plasma(&self, cwd: &Path, name: &str, args: &[&str]) -> R<Proc> {
         std::fs::create_dir_all(cwd)?;
-        Ok(Command::new(env!("CARGO_BIN_EXE_plasma"))
+        let child = Command::new(env!("CARGO_BIN_EXE_plasma"))
             .args(args)
             .current_dir(cwd)
             .env("HOME", self.root.join("home"))
@@ -58,7 +69,8 @@ impl Env {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .spawn()?)
+            .spawn()?;
+        Ok(Proc(child))
     }
 
     fn handshake(&self, name: &str) -> R<Value> {
@@ -83,8 +95,8 @@ fn until(mut f: impl FnMut() -> bool) -> R {
     Ok(())
 }
 
-fn exited(c: &mut Child) -> bool {
-    matches!(c.try_wait(), Ok(Some(_)))
+fn exited(p: &mut Proc) -> bool {
+    matches!(p.0.try_wait(), Ok(Some(_)))
 }
 
 fn connect(url: &str) -> R<TcpStream> {
@@ -164,7 +176,7 @@ fn sigterm_stops_serve_and_removes_the_registration() -> R {
     until(|| info_status(url, password).is_ok_and(|l| l.contains(" 200 ")))?;
     Command::new("kill")
         .arg("-TERM")
-        .arg(serve.id().to_string())
+        .arg(serve.0.id().to_string())
         .status()?;
     until(|| exited(&mut serve))?;
     assert!(!env.registration().exists());
@@ -174,25 +186,26 @@ fn sigterm_stops_serve_and_removes_the_registration() -> R {
 #[test]
 fn a_registration_that_does_not_answer_is_not_handed_to_the_tui() -> R {
     let env = Env::new()?;
-    let mut serve = env.plasma(&env.root.join("w"), "serve", &["serve"])?;
+    let serve = env.plasma(&env.root.join("w"), "serve", &["serve"])?;
     until(|| env.registration().exists())?;
     let mut reg: Value = serde_json::from_str(&std::fs::read_to_string(env.registration())?)?;
     reg["password"] = "stale".into();
     std::fs::write(env.registration(), reg.to_string())?;
     env.quit("client")?;
     let started = Instant::now();
-    let out = env
-        .plasma(&env.root.join("w"), "client", &[])?
-        .wait_with_output()?;
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success());
+    let mut client = env.plasma(&env.root.join("w"), "client", &[])?;
+    let status = client.0.wait()?;
+    let mut err = String::new();
+    if let Some(e) = client.0.stderr.as_mut() {
+        e.read_to_string(&mut err)?;
+    }
+    assert!(!status.success());
     assert!(err.contains("did not answer"), "{err}");
     assert!(
         started.elapsed() >= Duration::from_secs(4),
         "no retry: {err}"
     );
     assert!(!env.root.join("client.handshake").exists());
-    serve.kill()?;
-    serve.wait()?;
+    drop(serve);
     Ok(())
 }
