@@ -71,6 +71,11 @@ pub async fn stream(
         .map_err(|_| Error::Timeout(idle))??;
     if !res.status().is_success() {
         let status = res.status().as_u16();
+        let retry_after = res
+            .headers()
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok()?.trim().parse().ok())
+            .map(Duration::from_secs);
         let body = res
             .text()
             .await
@@ -78,7 +83,11 @@ pub async fn stream(
             .chars()
             .take(2000)
             .collect();
-        return Err(Error::Http { status, body });
+        return Err(Error::Http {
+            status,
+            body,
+            retry_after,
+        });
     }
     let run = Run {
         body: Box::pin(res.bytes_stream()),
