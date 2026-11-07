@@ -30,6 +30,7 @@ plasma
 - `plasma login chatgpt` uses a ChatGPT subscription instead of a key.
 - Any OpenAI-compatible endpoint is a cell: drop a `cell.toml` in `~/.config/plasma/cells/<name>/`. See [settings](docs/settings.md#cells).
 - `plasma doctor` prints paths, cells, credentials, the default model and the size of the first request.
+- Per project: `plasma init` creates `.plasma/config.toml` (model, rules). Add `.plasma/SYSTEM.md` to replace the system prompt or `.plasma/APPEND.md` to extend it; `plasma config` shows what is in effect and `plasma config --prompt` prints the prompt. See [settings](docs/settings.md#project-settings-plasma).
 - `ctrl+c` interrupts the running turn, `ctrl+w` opens workflows, `!cmd` runs a shell command.
 
 ## How it works

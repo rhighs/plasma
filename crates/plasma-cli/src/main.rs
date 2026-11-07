@@ -23,6 +23,8 @@ Usage:
   plasma serve [--port <n>]        run the server without the TUI
   plasma login chatgpt             log in with a ChatGPT subscription
   plasma logout chatgpt
+  plasma init                      create .plasma/config.toml in this directory
+  plasma config [--prompt]         show the project's effective settings, or its system prompt
   plasma doctor                    print paths, cells and the default model
   plasma --version";
 
@@ -50,6 +52,8 @@ fn main() -> ExitCode {
             Some("login") => login(args.get(1).map(String::as_str)).await,
             Some("logout") => logout(args.get(1).map(String::as_str)),
             Some("doctor") => doctor().await,
+            Some("init") => init(),
+            Some("config") => config(args.get(1).map(String::as_str)),
             _ => run(&args).await,
         }
     });
@@ -68,7 +72,6 @@ fn fail(msg: &str) -> ExitCode {
 #[serde(deny_unknown_fields)]
 struct FileCfg {
     model: Option<String>,
-    system: Option<String>,
     #[serde(default)]
     rule: Vec<RuleCfg>,
 }
@@ -119,50 +122,135 @@ struct Loaded {
     paths: Paths,
     cells: Vec<Cell>,
     model: Option<String>,
-    /// `None` uses the kernel's built-in prompt.
-    system: Option<String>,
     rules: Rules,
     rule_count: usize,
     dir: String,
+    /// The project's `.plasma/config.toml`, when it exists.
+    project: Option<PathBuf>,
 }
 
+/// The global `config.toml`, then the project's: the project's `model` wins
+/// and its rules are added after the global ones.
 fn load() -> Result<Loaded, String> {
     let paths = Paths::get()?;
-    let file = paths.file();
-    let cfg: FileCfg = match std::fs::read_to_string(&file) {
-        Ok(s) => toml::from_str(&s).map_err(|e| format!("{}: {e}", file.display()))?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => FileCfg::default(),
-        Err(e) => return Err(format!("{}: {e}", file.display())),
-    };
-    let cells = plasma_provider::catalog(&paths.cells()).map_err(|e| e.to_string())?;
+    let cwd =
+        std::env::current_dir().map_err(|e| format!("cannot read the working directory: {e}"))?;
+    let project =
+        Some(plasma_kernel::prompt::root(&cwd).join(".plasma/config.toml")).filter(|p| p.is_file());
+    let mut model = None;
     let mut rules = Rules::default();
-    for r in &cfg.rule {
-        let action = match r.action.as_str() {
-            "allow" => Action::Allow,
-            "ask" => Action::Ask,
-            "deny" => Action::Deny,
-            a => return Err(format!("{}: unknown rule action `{a}`", file.display())),
+    let mut rule_count = 0;
+    for file in std::iter::once(paths.file()).chain(project.clone()) {
+        let cfg: FileCfg = match std::fs::read_to_string(&file) {
+            Ok(s) => toml::from_str(&s).map_err(|e| format!("{}: {e}", file.display()))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => FileCfg::default(),
+            Err(e) => return Err(format!("{}: {e}", file.display())),
         };
-        rules.push(Rule::new(&r.tool, &r.pattern, action).map_err(|e| e.to_string())?);
+        for r in &cfg.rule {
+            let action = match r.action.as_str() {
+                "allow" => Action::Allow,
+                "ask" => Action::Ask,
+                "deny" => Action::Deny,
+                a => return Err(format!("{}: unknown rule action `{a}`", file.display())),
+            };
+            rules.push(Rule::new(&r.tool, &r.pattern, action).map_err(|e| e.to_string())?);
+        }
+        rule_count += cfg.rule.len();
+        model = cfg.model.or(model);
     }
-    let dir = std::env::current_dir()
-        .map_err(|e| format!("cannot read the working directory: {e}"))?
-        .to_string_lossy()
-        .into_owned();
+    let cells = plasma_provider::catalog(&paths.cells()).map_err(|e| e.to_string())?;
     let model = std::env::var("PLASMA_MODEL")
         .ok()
         .filter(|m| !m.is_empty())
-        .or(cfg.model);
-    let system = cfg.system;
+        .or(model);
     Ok(Loaded {
         paths,
         cells,
         model,
-        system,
         rules,
-        rule_count: cfg.rule.len(),
-        dir,
+        rule_count,
+        dir: cwd.to_string_lossy().into_owned(),
+        project,
     })
+}
+
+const INIT: &str = r#"# Project settings for plasma, merged over ~/.config/plasma/config.toml.
+# `model` here wins; rules are added after the global ones (deny > ask > allow).
+
+# model = "anthropic/claude-sonnet-4-5"
+
+# [[rule]]
+# tool = "shell"
+# pattern = "cargo test*"
+# action = "allow"
+
+# Other files plasma reads from this folder:
+#   SYSTEM.md        replaces the built-in system prompt
+#   APPEND.md        appended to the system prompt, after AGENTS.md
+#   agents/*.md      agent definitions (frontmatter: name, description, tools, model)
+#   workflows/*.js   workflow scripts
+# `plasma config` shows what is in effect; `plasma config --prompt` prints the prompt.
+"#;
+
+fn init() -> Result<u8, String> {
+    let file = Path::new(".plasma/config.toml");
+    if file.exists() {
+        return Err(format!("{} already exists", file.display()));
+    }
+    std::fs::create_dir_all(".plasma").map_err(|e| e.to_string())?;
+    std::fs::write(file, INIT).map_err(|e| format!("{}: {e}", file.display()))?;
+    println!("created {}", file.display());
+    println!("add SYSTEM.md or APPEND.md next to it to change the system prompt");
+    Ok(0)
+}
+
+fn config(arg: Option<&str>) -> Result<u8, String> {
+    let l = load()?;
+    let env = plasma_kernel::prompt::Env::detect(Path::new(&l.dir), "ses_preview");
+    let system = plasma_kernel::prompt::build(&env);
+    match arg {
+        Some("--prompt") => {
+            println!("{system}");
+            return Ok(0);
+        }
+        Some(a) => return Err(format!("unknown argument `{a}`; see plasma --help")),
+        None => {}
+    }
+    let root = plasma_kernel::prompt::root(Path::new(&l.dir));
+    let show = |p: &Path| {
+        let mark = if p.exists() { "+" } else { "-" };
+        println!("  {mark} {}", p.display());
+    };
+    println!("project    {}", root.display());
+    println!(
+        "model      {}",
+        l.model
+            .as_deref()
+            .unwrap_or("none (set `model` in config.toml)")
+    );
+    println!("rules      {}", l.rule_count);
+    println!(
+        "system     {}",
+        env.base
+            .as_ref()
+            .map_or("built-in".to_owned(), |(p, _)| p.display().to_string())
+    );
+    println!(
+        "prefix     ~{} tokens",
+        plasma_kernel::prompt::estimate(&plasma_kernel::prompt::prefix(&system))
+    );
+    println!("files (+ found, - absent):");
+    show(&l.paths.file());
+    for f in ["SYSTEM.md", "APPEND.md", "AGENTS.md"] {
+        show(&l.paths.config.join(f));
+    }
+    let dot = root.join(".plasma");
+    show(&dot.join("config.toml"));
+    for f in ["SYSTEM.md", "APPEND.md", "agents", "workflows"] {
+        show(&dot.join(f));
+    }
+    show(&root.join("AGENTS.md"));
+    Ok(0)
 }
 
 struct Running {
@@ -189,7 +277,6 @@ async fn start(l: &Loaded, port: u16) -> Result<Option<Running>, String> {
     std::fs::create_dir_all(&l.paths.data).map_err(|e| e.to_string())?;
     let mut cfg = plasma_kernel::Config::new(l.cells.clone(), l.paths.creds());
     cfg.model = l.model.clone();
-    cfg.system = l.system.clone();
     cfg.rules = l.rules.clone();
     let kernel = match Kernel::open(&l.paths.data, cfg) {
         Ok(k) => k,
@@ -433,20 +520,17 @@ async fn doctor() -> Result<u8, String> {
             .as_deref()
             .unwrap_or("none (set `model` in config.toml or PLASMA_MODEL)")
     );
+    if let Some(p) = &l.project {
+        println!("project    {}", p.display());
+    }
     println!("rules      {} from config.toml", l.rule_count);
-    let system = l.system.clone().unwrap_or_else(|| {
-        plasma_kernel::prompt::build(&plasma_kernel::prompt::Env::detect(
-            Path::new(&l.dir),
-            "ses_doctor",
-        ))
-    });
+    let env = plasma_kernel::prompt::Env::detect(Path::new(&l.dir), "ses_doctor");
+    let system = plasma_kernel::prompt::build(&env);
     println!(
         "system     {} ({} bytes)",
-        if l.system.is_some() {
-            "config.toml"
-        } else {
-            "built-in"
-        },
+        env.base
+            .as_ref()
+            .map_or("built-in".to_owned(), |(p, _)| p.display().to_string()),
         system.len()
     );
     println!(

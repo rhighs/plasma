@@ -18,7 +18,6 @@ Settings are files. `plasma` reads `config.toml` and the cells directory; the te
 
 ```toml
 model = "anthropic/claude-sonnet-4-5"   # default <cell>/<model>; PLASMA_MODEL wins
-# system = "..."                        # replaces the built-in system prompt
 
 [[rule]]
 tool = "shell"
@@ -33,7 +32,21 @@ action = "deny"
 
 Unknown keys are an error. Rules are evaluated deny > ask > allow; reads are allowed and everything else asks by default, and a path outside the project root always asks. "Allow always" in a permission prompt adds a grant for the session or the project; grants are stored in the database, not in this file.
 
-Project instructions are the project root's `AGENTS.md` (or `CLAUDE.md` when there is none) plus `~/.config/plasma/AGENTS.md`, appended to the system prompt verbatim.
+## Project settings: `.plasma/`
+
+A project is the nearest directory at or above the working directory that holds a `.plasma/` folder (the home directory never counts); without one, the working directory is the project. `plasma init` creates `.plasma/config.toml` with every option commented out.
+
+| File | Effect |
+|---|---|
+| `.plasma/config.toml` | Same keys as the global `config.toml`. Its `model` wins; its rules are added after the global ones. |
+| `.plasma/SYSTEM.md` | Replaces the built-in system prompt. `~/.config/plasma/SYSTEM.md` does the same for every project; the project's file wins. |
+| `.plasma/APPEND.md` | Appended to the system prompt. `~/.config/plasma/APPEND.md` is appended too, before the project's. |
+| `.plasma/agents/*.md` | Agent definitions, see below. |
+| `.plasma/workflows/*.js` | Workflow scripts, see below. |
+
+The system prompt is assembled in this order: `SYSTEM.md` or the built-in prompt, the environment block, `~/.config/plasma/AGENTS.md`, `~/.config/plasma/APPEND.md`, the project's `AGENTS.md` (or `CLAUDE.md` when there is none), `.plasma/APPEND.md`, then the session id. Files are inlined verbatim and re-read on every turn, so edits apply to the next prompt without a restart.
+
+`plasma config` lists the project root, the model, the rule count, which of these files exist and the first-request size. `plasma config --prompt` prints the exact system prompt a new session would get.
 
 ACLP bindings exist in the kernel (`plasma_kernel::Config::aclp`) but are not yet read from `config.toml`.
 

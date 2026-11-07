@@ -35,30 +35,56 @@ pub struct Env {
     pub date: String,
     pub git: bool,
     pub session: String,
+    /// `SYSTEM.md` text that replaces the built-in prompt.
+    pub base: Option<(PathBuf, String)>,
     pub instructions: Vec<(PathBuf, String)>,
 }
 
 impl Env {
+    /// Global files first, then the project's, so project text reads last.
     pub fn detect(cwd: &Path, session: &str) -> Self {
-        let project = ["AGENTS.md", "CLAUDE.md"]
+        let root = root(cwd);
+        let global = |f: &str| config_dir().map(|d| d.join(f)).and_then(read);
+        let local = |f: &str| read(root.join(".plasma").join(f));
+        let agents = ["AGENTS.md", "CLAUDE.md"]
             .iter()
-            .map(|f| cwd.join(f))
+            .map(|f| root.join(f))
             .find_map(read);
-        let global = config_dir().map(|d| d.join("AGENTS.md")).and_then(read);
         Self {
             cwd: cwd.to_owned(),
             platform: std::env::consts::OS.to_owned(),
             date: today(),
-            git: cwd.join(".git").exists(),
+            git: root.join(".git").exists(),
             session: session.to_owned(),
-            instructions: global.into_iter().chain(project).collect(),
+            base: local("SYSTEM.md").or_else(|| global("SYSTEM.md")),
+            instructions: [
+                global("AGENTS.md"),
+                global("APPEND.md"),
+                agents,
+                local("APPEND.md"),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
         }
     }
 }
 
+/// The nearest directory at or above `cwd` holding a `.plasma` folder, else
+/// `cwd`. The home directory is never a project root.
+pub fn root(cwd: &Path) -> PathBuf {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    cwd.ancestors()
+        .take_while(|d| Some(*d) != home.as_deref())
+        .find(|d| d.join(".plasma").is_dir())
+        .unwrap_or(cwd)
+        .to_owned()
+}
+
 pub fn build(env: &Env) -> String {
     let mut s = format!(
-        "{BASE}\n\n<env>\ncwd: {}\nplatform: {}\ndate: {}\ngit: {}\n</env>",
+        "{}\n\n<env>\ncwd: {}\nplatform: {}\ndate: {}\ngit: {}\n</env>",
+        env.base.as_ref().map_or(BASE, |(_, t)| t.trim_end()),
         env.cwd.display(),
         env.platform,
         env.date,

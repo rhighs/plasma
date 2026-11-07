@@ -11,6 +11,7 @@ fn empty(cwd: PathBuf) -> Env {
         date: "2026-11-06".into(),
         git: false,
         session: "ses_test".into(),
+        base: None,
         instructions: Vec::new(),
     }
 }
@@ -89,5 +90,29 @@ fn claude_md_is_read_when_there_is_no_agents_md() -> Test {
     let env = Env::detect(dir.path(), "ses_1");
     assert!(!env.git);
     assert!(build(&env).contains("Prefer small commits."));
+    Ok(())
+}
+
+#[test]
+fn a_project_plasma_folder_overrides_and_appends_from_a_subdirectory() -> Test {
+    let dir = tempfile::tempdir()?;
+    let sub = dir.path().join("src/deep");
+    std::fs::create_dir_all(&sub)?;
+    std::fs::create_dir(dir.path().join(".plasma"))?;
+    std::fs::write(dir.path().join("AGENTS.md"), "Root rules.\n")?;
+    std::fs::write(
+        dir.path().join(".plasma/SYSTEM.md"),
+        "You are a reviewer.\n",
+    )?;
+    std::fs::write(dir.path().join(".plasma/APPEND.md"), "Answer in Italian.\n")?;
+    let env = Env::detect(&sub, "ses_1");
+    assert_eq!(plasma_kernel::prompt::root(&sub), dir.path());
+    let s = build(&env);
+    assert!(s.starts_with("You are a reviewer."));
+    assert!(!s.contains("You are Plasma"));
+    assert!(s.contains(&format!("cwd: {}", sub.display())));
+    let rules = s.find("Root rules.").ok_or("AGENTS.md missing")?;
+    let append = s.find("Answer in Italian.").ok_or("APPEND.md missing")?;
+    assert!(rules < append);
     Ok(())
 }

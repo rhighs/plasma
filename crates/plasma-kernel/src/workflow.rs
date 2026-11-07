@@ -82,7 +82,7 @@ impl Kernel {
     /// plus one error per file that does not parse.
     pub fn workflow_defs(dir: &Path) -> (Vec<wf::Def>, Vec<String>) {
         let global = crate::prompt::config_dir().map(|d| d.join("workflows"));
-        wf::discover(dir, global.as_deref())
+        wf::discover(&crate::prompt::root(dir), global.as_deref())
     }
 
     pub async fn start_workflow(

@@ -39,7 +39,8 @@ pub fn builtins() -> Vec<Def> {
 
 /// Built-ins, then global, `.claude/agents` and `.plasma/agents`; a later
 /// definition replaces an earlier one with the same name.
-pub fn defs(project: &Path) -> Vec<Def> {
+pub fn defs(dir: &Path) -> Vec<Def> {
+    let project = crate::prompt::root(dir);
     let dirs = [
         crate::prompt::config_dir().map(|d| d.join("agents")),
         Some(project.join(".claude/agents")),
