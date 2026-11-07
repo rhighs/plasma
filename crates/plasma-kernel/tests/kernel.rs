@@ -1653,3 +1653,368 @@ async fn a_prompt_during_delete_is_rejected() -> Test {
     k.shutdown().await;
     Ok(())
 }
+
+const AGENTS_MD: &str = "Run `cargo test` before you report.\nKeep functions short.\n";
+
+const LIB_RS: &str = "use std::fmt;
+
+pub struct Config {
+    pub name: String,
+    pub retries: u32,
+}
+
+impl fmt::Display for Config {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, \"{} ({})\", self.name, self.retries)
+    }
+}
+
+/// Parses `name=retries`.
+pub fn parse(s: &str) -> Option<Config> {
+    let (name, n) = s.split_once('=')?;
+    Some(Config {
+        name: name.trim().to_owned(),
+        retries: n.trim().parse().ok()?,
+    })
+}
+
+pub fn parse_all(src: &str) -> Vec<Config> {
+    src.lines().filter_map(parse).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn parses() {
+        assert_eq!(super::parse(\"a=1\").map(|c| c.retries), Some(1));
+        assert!(super::parse(\"a\").is_none());
+        assert!(super::parse(\"a=x\").is_none());
+    }
+}
+";
+
+const SIG: &str = "EqQBCkgIARABGAIiQL3m5yWb3r0dQ9mGJ0x3Jx0Qv7oAq1k0n5p8wQyZ8k1d2Vb3R9sX4e7T6u5i4o3p2a1s0d9f8g7h6j5k4l3z2x1c0vBhIM0lB1Q2w3e4r5t6y7uGgwqI1o2p3a4s5d6f7g8h9j0k1l2z3x4c5v6b7n8m9==";
+
+fn workspace(e: &Env) -> std::io::Result<()> {
+    std::fs::create_dir_all(e.work.join("src"))?;
+    std::fs::create_dir_all(e.work.join(".git"))?;
+    std::fs::write(e.work.join("AGENTS.md"), AGENTS_MD)?;
+    std::fs::write(e.work.join("src/lib.rs"), LIB_RS)?;
+    std::fs::write(
+        e.work.join("src/main.rs"),
+        "fn main() {\n    let cfgs = demo::parse_all(\"a=1\\nb=2\");\n    let one = demo::parse(\"c=3\");\n    println!(\"{cfgs:?} {one:?}\");\n}\n",
+    )
+}
+
+/// One Anthropic step: optional thinking, optional text, optional tool call.
+fn step(thinking: &str, say: &str, call: Option<(&str, &str, Value)>) -> Script {
+    let mut frames = vec![
+        json!({"type":"message_start","message":{"usage":{"input_tokens":900,"output_tokens":1,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}),
+    ];
+    let mut i = 0;
+    if !thinking.is_empty() {
+        frames.extend([
+            json!({"type":"content_block_start","index":i,"content_block":{"type":"thinking","thinking":""}}),
+            json!({"type":"content_block_delta","index":i,"delta":{"type":"thinking_delta","thinking":thinking}}),
+            json!({"type":"content_block_delta","index":i,"delta":{"type":"signature_delta","signature":SIG}}),
+            json!({"type":"content_block_stop","index":i}),
+        ]);
+        i += 1;
+    }
+    if !say.is_empty() {
+        frames.extend([
+            json!({"type":"content_block_start","index":i,"content_block":{"type":"text","text":""}}),
+            json!({"type":"content_block_delta","index":i,"delta":{"type":"text_delta","text":say}}),
+            json!({"type":"content_block_stop","index":i}),
+        ]);
+        i += 1;
+    }
+    let stop = match &call {
+        Some((id, name, args)) => {
+            frames.extend([
+                json!({"type":"content_block_start","index":i,"content_block":{"type":"tool_use","id":id,"name":name,"input":{}}}),
+                json!({"type":"content_block_delta","index":i,"delta":{"type":"input_json_delta","partial_json":args.to_string()}}),
+                json!({"type":"content_block_stop","index":i}),
+            ]);
+            "tool_use"
+        }
+        None => "end_turn",
+    };
+    frames.extend([
+        json!({"type":"message_delta","delta":{"stop_reason":stop},"usage":{"output_tokens":40}}),
+        json!({"type":"message_stop"}),
+    ]);
+    anthropic(&frames, false)
+}
+
+fn anthropic_cfg(dir: &Path, url: &str) -> Result<Config, Box<dyn std::error::Error>> {
+    let mut c = cfg(dir, url);
+    c.cells[0].wire = Wire::Anthropic;
+    c.rules = plasma_kernel::Rules::new(vec![plasma_kernel::Rule::new(
+        "*",
+        "*",
+        plasma_kernel::Action::Allow,
+    )?]);
+    Ok(c)
+}
+
+fn len(v: &Value) -> usize {
+    v.to_string().len()
+}
+
+fn without_cache(v: &Value) -> Value {
+    let mut v = v.clone();
+    if let Some(o) = v.as_object_mut() {
+        o.remove("cache_control");
+    }
+    if let Some(c) = v.get_mut("content").and_then(Value::as_array_mut) {
+        for x in c.iter_mut().filter_map(Value::as_object_mut) {
+            x.remove("cache_control");
+        }
+    }
+    v
+}
+
+/// Bytes per prompt component of one Anthropic request body. `known` are
+/// texts inlined into the system prompt (instruction files, agent prompts)
+/// that are the user's, not the harness's.
+fn components(b: &Value, known: &[&str]) -> Vec<(String, usize)> {
+    let system = match &b["system"] {
+        Value::String(s) => s.clone(),
+        Value::Array(a) => a
+            .iter()
+            .filter_map(|x| x["text"].as_str())
+            .collect::<Vec<_>>()
+            .join(""),
+        _ => String::new(),
+    };
+    let base = system.find("<env>").unwrap_or(system.len());
+    let env = system[base..]
+        .find("</env>")
+        .map_or(0, |e| e + "</env>".len())
+        + system
+            .lines()
+            .find(|l| l.starts_with("date: "))
+            .map_or(0, |l| l.len() + 2);
+    let user: usize = known
+        .iter()
+        .filter(|k| system.contains(k.trim_end()))
+        .map(|k| k.trim_end().len())
+        .sum();
+    let mut out = vec![
+        ("system: base prompt".to_owned(), base),
+        ("system: env block".to_owned(), env),
+        ("system: instruction/agent text".to_owned(), user),
+        (
+            "system: headers, session, separators".to_owned(),
+            system.len() - base - env - user,
+        ),
+    ];
+    for t in b["tools"].as_array().into_iter().flatten() {
+        let name = t["name"].as_str().unwrap_or_default();
+        out.push((format!("tool: {name}"), len(&without_cache(t))));
+    }
+    let msgs = b["messages"].as_array().cloned().unwrap_or_default();
+    let mut payload = 0;
+    let mut add = |k: String, n: usize, out: &mut Vec<(String, usize)>| {
+        payload += n;
+        match out.iter_mut().find(|(x, _)| *x == k) {
+            Some(e) => e.1 += n,
+            None => out.push((k, n)),
+        }
+    };
+    let mut names = std::collections::HashMap::new();
+    for m in &msgs {
+        for c in m["content"].as_array().into_iter().flatten() {
+            match c["type"].as_str().unwrap_or_default() {
+                "text" => {
+                    let who = m["role"].as_str().unwrap_or_default();
+                    let n = c["text"].as_str().map_or(0, str::len);
+                    add(format!("history: {who} text"), n, &mut out);
+                }
+                "thinking" => {
+                    let n = c["thinking"].as_str().map_or(0, str::len)
+                        + c["signature"].as_str().map_or(0, str::len);
+                    add("history: reasoning replay".into(), n, &mut out);
+                }
+                "tool_use" => {
+                    names.insert(
+                        c["id"].as_str().unwrap_or_default().to_owned(),
+                        c["name"].as_str().unwrap_or_default().to_owned(),
+                    );
+                    add(
+                        "history: tool call input".into(),
+                        len(&c["input"]),
+                        &mut out,
+                    );
+                }
+                "tool_result" => {
+                    let name = names
+                        .get(c["tool_use_id"].as_str().unwrap_or_default())
+                        .cloned()
+                        .unwrap_or_default();
+                    let n = c["content"].as_str().map_or(0, str::len);
+                    add(format!("history: {name} result"), n, &mut out);
+                }
+                _ => {}
+            }
+        }
+    }
+    let wrapped = msgs.iter().map(|m| len(&without_cache(m))).sum::<usize>();
+    out.push((
+        "history: ids, roles, wrappers".to_owned(),
+        wrapped.saturating_sub(payload),
+    ));
+    out
+}
+
+/// Prints bytes / 4 per component and request, and returns the summed total.
+fn report(title: &str, bodies: &[Value], known: &[&str]) -> usize {
+    let per: Vec<Vec<(String, usize)>> = bodies.iter().map(|b| components(b, known)).collect();
+    let mut keys: Vec<String> = Vec::new();
+    for (k, _) in per.iter().flatten() {
+        if !keys.contains(k) {
+            keys.push(k.clone());
+        }
+    }
+    println!("\n{title} (tokens = bytes / 4, per request then summed)");
+    let mut total = 0;
+    for k in &keys {
+        let cells: Vec<usize> = per
+            .iter()
+            .map(|p| {
+                p.iter()
+                    .filter(|(x, _)| x == k)
+                    .map(|(_, n)| n.div_ceil(4))
+                    .sum()
+            })
+            .collect();
+        let sum: usize = cells.iter().sum();
+        total += sum;
+        println!("{k:<40} {cells:?} = {sum}");
+    }
+    let wire: Vec<usize> = bodies.iter().map(|b| len(b).div_ceil(4)).collect();
+    println!("{:<40} {wire:?}", "whole body");
+    println!("{:<40} {total}", "components total");
+    total
+}
+
+#[tokio::test]
+async fn token_breakdown_of_a_four_step_turn() -> Test {
+    let e = env()?;
+    workspace(&e)?;
+    let think = "The user wants the parse error fixed. I should read the file first, then find the callers, then edit and run the tests.";
+    let (url, bodies) = serve(vec![
+        step(
+            think,
+            "Reading the parser.",
+            Some(("toolu_1", "read", json!({"path": "src/lib.rs"}))),
+        ),
+        step(
+            think,
+            "",
+            Some((
+                "toolu_2",
+                "grep",
+                json!({"pattern": "parse", "path": "src"}),
+            )),
+        ),
+        step(
+            think,
+            "",
+            Some((
+                "toolu_3",
+                "edit",
+                json!({"path": "src/lib.rs", "old": "retries: n.trim().parse().ok()?,", "new": "retries: n.trim().parse().unwrap_or(0),"}),
+            )),
+        ),
+        step(
+            think,
+            "",
+            Some((
+                "toolu_4",
+                "shell",
+                json!({"command": "printf 'running 1 test\\ntest tests::parses ... ok\\n\\ntest result: ok. 1 passed; 0 failed\\n'"}),
+            )),
+        ),
+        step(
+            "",
+            "Fixed: `parse` now falls back to 0 retries (src/lib.rs:19). Tests pass.",
+            None,
+        ),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, anthropic_cfg(&e.data, &url)?)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(
+        &sid,
+        "r1",
+        "parse returns None on a bad retry count; default it to 0 and run the tests",
+    )
+    .await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    let b = bodies.lock().map_err(|_| "poisoned")?.clone();
+    assert_eq!(b.len(), 5);
+    assert!(report("four-step turn", &b, &[AGENTS_MD]) > 0);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn token_breakdown_of_a_subagent_turn() -> Test {
+    let e = env()?;
+    workspace(&e)?;
+    let (url, bodies) = serve(vec![
+        step(
+            "",
+            "",
+            Some((
+                "toolu_a",
+                "agent",
+                json!({"subagent_type": "explore", "description": "find parse callers", "prompt": "List every caller of parse and parse_all with path:line."}),
+            )),
+        ),
+        step(
+            "",
+            "",
+            Some((
+                "toolu_g",
+                "grep",
+                json!({"pattern": "parse(_all)?\\(", "path": "src"}),
+            )),
+        ),
+        step(
+            "",
+            "src/main.rs:2 parse_all, src/main.rs:3 parse, src/lib.rs:25 parse (via parse_all).",
+            None,
+        ),
+        step("", "parse has two callers in src/main.rs.", None),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, anthropic_cfg(&e.data, &url)?)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "who calls parse?").await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    let b = bodies.lock().map_err(|_| "poisoned")?.clone();
+    assert_eq!(b.len(), 4);
+    let explore = plasma_kernel::agent::builtins()
+        .into_iter()
+        .find(|d| d.name == "explore")
+        .map(|d| d.prompt)
+        .unwrap_or_default();
+    let parent = report(
+        "subagent turn: parent",
+        &[b[0].clone(), b[3].clone()],
+        &[AGENTS_MD],
+    );
+    let child = report(
+        "subagent turn: explore child",
+        &b[1..3],
+        &[AGENTS_MD, &explore],
+    );
+    assert!(parent > 0 && child > 0);
+    k.shutdown().await;
+    Ok(())
+}
