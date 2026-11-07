@@ -654,6 +654,7 @@ pub fn command_rows(state: &AppState) -> Vec<Row> {
     rows.extend(
         COMMANDS
             .iter()
+            .filter(|spec| commands::available(state.unsupported, spec.name))
             .map(|spec| Row::new(spec.name, format!("/{}", spec.name)).detail(spec.description)),
     );
     rows
@@ -676,7 +677,10 @@ pub fn help_rows(state: &AppState) -> Vec<Row> {
     let mut rows = Vec::new();
     for group in Group::ALL {
         rows.push(header(group.label()));
-        for spec in COMMANDS.iter().filter(|spec| spec.group == group) {
+        for spec in COMMANDS
+            .iter()
+            .filter(|spec| spec.group == group && commands::available(state.unsupported, spec.name))
+        {
             let usage = if spec.args.is_empty() {
                 format!("/{}", spec.name)
             } else {

@@ -18,7 +18,7 @@ pub use client::{
 };
 pub use client::{
     CommandRequest, Endpoint, PromptFile, PromptMention, PromptSkill, ResponseKind,
-    SessionCreateRequest, SessionUpdate, SyntheticRequest,
+    SessionCreateRequest, SessionUpdate, SyntheticRequest, UNSUPPORTED, supported,
 };
 pub use error::{Error, Result};
 pub use location::LocationQuery;

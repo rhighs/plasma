@@ -353,6 +353,13 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             vec![Effect::RestartTask { task_id }]
         }
         Msg::WorkflowSaveOpen => {
+            if state
+                .unsupported
+                .blocks(plasma_protocol::client::WORKFLOW_SAVE.id)
+            {
+                note(state, "saving a workflow is not available in this build");
+                return Vec::new();
+            }
             state.workflow.open_save();
             Vec::new()
         }
@@ -1061,6 +1068,13 @@ fn workflow_stop(state: &mut AppState, run_id: Option<String>) -> Vec<Effect> {
             .unwrap_or_default();
     };
     if view.level != crate::workflow::WorkflowLevel::Phases {
+        if state
+            .unsupported
+            .blocks(plasma_protocol::client::WORKFLOW_SKIP.id)
+        {
+            note(state, "skipping a step is not available in this build");
+            return Vec::new();
+        }
         return state
             .workflow
             .skip_target()

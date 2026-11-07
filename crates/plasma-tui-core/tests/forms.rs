@@ -407,7 +407,11 @@ fn a_running_child_task_reads_its_pending_requests() -> Test {
 #[test]
 fn a_finished_child_with_tasks_of_its_own_rereads_them() -> Test {
     let mut state = ready();
-    let task = |id: &str, parent: &str, child: &str, status: &str| -> Result<TaskInfo, serde_json::Error> {
+    let task = |id: &str,
+                parent: &str,
+                child: &str,
+                status: &str|
+     -> Result<TaskInfo, serde_json::Error> {
         serde_json::from_value(json!({
             "id": id,
             "title": id,

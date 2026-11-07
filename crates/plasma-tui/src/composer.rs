@@ -149,27 +149,32 @@ fn slash_items(state: &AppState, query: &str) -> Vec<PopupItem> {
             file: None,
         })
         .filter(|item| commands::find(&item.value).is_none())
-        .chain(COMMANDS.iter().flat_map(|spec| {
-            let usage = if spec.args.is_empty() {
-                spec.description.to_string()
-            } else {
-                format!("{} · {}", spec.args, spec.description)
-            };
-            std::iter::once(PopupItem {
-                value: spec.name.to_string(),
-                label: format!("/{}", spec.name),
-                detail: Some(usage),
-                known: true,
-                file: None,
-            })
-            .chain(spec.aliases.iter().map(move |alias| PopupItem {
-                value: (*alias).to_string(),
-                label: format!("/{alias}"),
-                detail: Some(format!("alias of /{}", spec.name)),
-                known: true,
-                file: None,
-            }))
-        }))
+        .chain(
+            COMMANDS
+                .iter()
+                .filter(|spec| commands::available(state.unsupported, spec.name))
+                .flat_map(|spec| {
+                    let usage = if spec.args.is_empty() {
+                        spec.description.to_string()
+                    } else {
+                        format!("{} · {}", spec.args, spec.description)
+                    };
+                    std::iter::once(PopupItem {
+                        value: spec.name.to_string(),
+                        label: format!("/{}", spec.name),
+                        detail: Some(usage),
+                        known: true,
+                        file: None,
+                    })
+                    .chain(spec.aliases.iter().map(move |alias| PopupItem {
+                        value: (*alias).to_string(),
+                        label: format!("/{alias}"),
+                        detail: Some(format!("alias of /{}", spec.name)),
+                        known: true,
+                        file: None,
+                    }))
+                }),
+        )
         .collect();
     let mut items = fuzzy::filter(listed, query, |item| item.value.as_str());
     let exact = items.iter().any(|item| item.value == query);

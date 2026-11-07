@@ -7,8 +7,8 @@ use common::{Test, load_messages, model, ready, session_info, submitted};
 use plasma_protocol::{AgentInfo, ModelRef, SessionInfo};
 use plasma_tui_core::goal::{self, GoalCommand};
 use plasma_tui_core::{
-    AppState, BlockKind, COMMANDS, Effect, ExportFormat, Msg, Overlay, RowKind, Scope, help_rows,
-    update,
+    AppState, BlockKind, COMMANDS, Effect, ExportFormat, Msg, Overlay, RowKind, Scope, Unsupported,
+    help_rows, update,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -22,6 +22,14 @@ fn notices(state: &AppState) -> Vec<String> {
             _ => None,
         })
         .collect()
+}
+
+/// A state whose server answers every operation, to reach the flows the
+/// unsupported list hides.
+fn full() -> AppState {
+    let mut state = ready();
+    state.unsupported = Unsupported(&[]);
+    state
 }
 
 fn last_notice(state: &AppState) -> String {
@@ -145,7 +153,7 @@ fn an_unknown_command_suggests_the_closest_name() {
 
 #[test]
 fn help_opens_the_grouped_sheet_generated_from_the_manifest() {
-    let mut state = ready();
+    let mut state = full();
     assert_eq!(
         submitted(&mut state, "/help"),
         vec![Effect::FetchCommands],
@@ -500,7 +508,7 @@ fn goal_commands_parse_like_the_schema() {
 
 #[test]
 fn goal_sets_shows_pauses_resumes_and_clears() -> Test {
-    let mut state = ready();
+    let mut state = full();
     update(
         &mut state,
         Msg::SessionLoaded(Box::new(with_metadata(
@@ -581,7 +589,7 @@ fn goal_is_refused_on_a_child_session() -> Test {
 
 #[test]
 fn btw_asks_and_shows_the_answer_without_a_prompt() {
-    let mut state = ready();
+    let mut state = full();
     let effects = submitted(&mut state, "/btw what is the test command?");
     assert_eq!(
         effects,
@@ -624,7 +632,7 @@ fn btw_asks_and_shows_the_answer_without_a_prompt() {
 
 #[test]
 fn fork_compact_redo_retry_and_rename_reach_the_server() {
-    let mut state = ready();
+    let mut state = full();
     let session_id = "ses_1".to_string();
     assert_eq!(
         submitted(&mut state, "/fork"),
@@ -680,7 +688,10 @@ fn a_forked_session_is_selected() -> Test {
 
 #[test]
 fn session_commands_without_a_session_say_so() {
-    let mut state = AppState::default();
+    let mut state = AppState {
+        unsupported: Unsupported(&[]),
+        ..AppState::default()
+    };
     for name in [
         "/fork", "/compact", "/undo", "/btw hi", "/export", "/review",
     ] {
@@ -699,7 +710,7 @@ fn session_commands_without_a_session_say_so() {
 
 #[test]
 fn undo_takes_back_the_newest_delivered_prompt_and_restores_its_text() -> Test {
-    let mut state = ready();
+    let mut state = full();
     load_messages(
         &mut state,
         "ses_1",
@@ -753,6 +764,63 @@ fn undo_takes_back_the_newest_delivered_prompt_and_restores_its_text() -> Test {
 }
 
 #[test]
+fn undo_without_a_revert_refuses_a_delivered_prompt_and_keeps_the_turn() -> Test {
+    let mut state = ready();
+    load_messages(
+        &mut state,
+        "ses_1",
+        vec![
+            common::user_message("msg_1", "first", 1.0)?,
+            common::assistant_message("msg_2", 2.0, "done")?,
+        ],
+    );
+    common::send_json(
+        &mut state,
+        "evt_running",
+        "session.execution.started",
+        3.0,
+        json!({ "sessionID": "ses_1" }),
+    )?;
+    assert!(state.sessions.is_running("ses_1"));
+    assert!(submitted(&mut state, "/undo").is_empty());
+    assert_eq!(last_notice(&state), "/undo is not available in this build");
+    Ok(())
+}
+
+#[test]
+fn undo_skips_a_background_agent_notification() -> Test {
+    let mut state = full();
+    load_messages(
+        &mut state,
+        "ses_1",
+        vec![
+            common::user_message("msg_1", "first", 1.0)?,
+            common::user_message(
+                "msg_2",
+                "<task-notification>\n<task-id>tsk_1</task-id>\n<summary>Agent \"map\" completed</summary>\n</task-notification>",
+                2.0,
+            )?,
+        ],
+    );
+    assert!(matches!(
+        submitted(&mut state, "/undo").as_slice(),
+        [Effect::Undo { message_id, .. }] if message_id == "msg_1"
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_command_the_server_cannot_answer_is_hidden_and_refused() {
+    let mut state = ready();
+    assert!(submitted(&mut state, "/fork").is_empty());
+    assert_eq!(last_notice(&state), "/fork is not available in this build");
+    let rows = plasma_tui_core::overlay::command_rows(&state);
+    assert!(!rows.iter().any(|row| row.id == "fork"));
+    assert!(rows.iter().any(|row| row.id == "undo"));
+    assert!(!help_rows(&state).iter().any(|row| row.id == "fork"));
+}
+
+#[test]
 fn undo_with_nothing_to_take_back_says_so() {
     let mut state = ready();
     assert!(submitted(&mut state, "/undo").is_empty());
@@ -761,7 +829,7 @@ fn undo_with_nothing_to_take_back_says_so() {
 
 #[test]
 fn review_and_init_run_on_the_server() {
-    let mut state = ready();
+    let mut state = full();
     assert_eq!(
         submitted(&mut state, "/review branch"),
         vec![Effect::RunCommand {
@@ -788,7 +856,7 @@ fn review_and_init_run_on_the_server() {
 
 #[test]
 fn export_writes_markdown_or_json() {
-    let mut state = ready();
+    let mut state = full();
     assert_eq!(
         submitted(&mut state, "/export"),
         vec![Effect::ExportSession {
@@ -808,7 +876,7 @@ fn export_writes_markdown_or_json() {
 
 #[test]
 fn connect_sends_a_key_that_never_enters_history() -> Test {
-    let mut state = ready();
+    let mut state = full();
     assert_eq!(
         submitted(&mut state, "/connect"),
         vec![Effect::FetchIntegrations]
@@ -859,7 +927,7 @@ fn connect_sends_a_key_that_never_enters_history() -> Test {
 
 #[test]
 fn mcp_lists_servers_and_enter_toggles_one() -> Test {
-    let mut state = ready();
+    let mut state = full();
     assert_eq!(submitted(&mut state, "/mcps"), vec![Effect::FetchMcp]);
     update(
         &mut state,
@@ -893,7 +961,7 @@ fn mcp_lists_servers_and_enter_toggles_one() -> Test {
 
 #[test]
 fn a_picked_skill_is_mentioned_and_attached_to_the_prompt() -> Test {
-    let mut state = ready();
+    let mut state = full();
     assert_eq!(submitted(&mut state, "/skills"), vec![Effect::FetchSkills]);
     update(
         &mut state,
@@ -991,7 +1059,7 @@ fn integration(
 
 #[test]
 fn context_diff_and_status_read_the_server() {
-    let mut state = ready();
+    let mut state = full();
     assert_eq!(
         submitted(&mut state, "/context"),
         vec![Effect::FetchContext {
@@ -1047,7 +1115,7 @@ fn effort_opens_a_picker_and_sets_the_session_models_effort() -> Test {
 
 #[test]
 fn connect_runs_oauth_and_a_code_finishes_it() -> Test {
-    let mut state = ready();
+    let mut state = full();
     submitted(&mut state, "/connect");
     update(
         &mut state,
@@ -1156,7 +1224,7 @@ fn a_key_is_never_sent_as_the_code_of_an_expired_or_spent_attempt() -> Test {
             key: "sk-test".to_string(),
         }]
     };
-    let mut state = ready();
+    let mut state = full();
     update(&mut state, started(4_000.0)?);
     update(&mut state, Msg::Tick { now: 5_000.0 });
     assert_eq!(
@@ -1295,7 +1363,7 @@ fn cd_moves_the_session_or_switches_the_location_before_one_exists() -> Test {
 
 #[test]
 fn save_agent_saves_the_session_agent_in_the_project_or_globally() -> Test {
-    let mut state = ready();
+    let mut state = full();
     assert_eq!(
         submitted(&mut state, "/save-agent reviewer"),
         vec![Effect::SaveAgent {

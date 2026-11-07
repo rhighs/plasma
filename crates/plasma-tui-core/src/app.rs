@@ -1068,10 +1068,28 @@ pub struct FileMatches {
     pub entries: Vec<FileEntry>,
 }
 
+/// The operations the server answers with 404, [`plasma_protocol::UNSUPPORTED`]
+/// by default. What only calls them is hidden or refused with one notice.
+#[derive(Debug, Clone, Copy)]
+pub struct Unsupported(pub &'static [&'static str]);
+
+impl Default for Unsupported {
+    fn default() -> Self {
+        Self(plasma_protocol::UNSUPPORTED)
+    }
+}
+
+impl Unsupported {
+    pub fn blocks(self, operation: &str) -> bool {
+        self.0.contains(&operation)
+    }
+}
+
 /// The whole client state.
 #[derive(Debug, Clone, Default)]
 pub struct AppState {
     pub connection: Connection,
+    pub unsupported: Unsupported,
     pub location: LocationState,
     pub sessions: Sessions,
     pub active_session: Option<String>,

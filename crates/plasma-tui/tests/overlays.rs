@@ -803,6 +803,7 @@ fn the_help_sheet_renders_groups_and_scrolls_to_the_keys() -> Test {
 #[test]
 fn the_btw_answer_wraps_and_the_settings_list_their_values() -> Test {
     let mut state = fixture::ready();
+    state.unsupported = plasma_tui_core::Unsupported(&[]);
     state.composer.set_draft("/btw why?");
     update(&mut state, Msg::SubmitPrompt);
     let asking = view(&state, 5_000.0, 40, theme()).ok_or("btw is open")?;

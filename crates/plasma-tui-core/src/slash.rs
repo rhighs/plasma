@@ -13,7 +13,7 @@ use crate::goal::{self, GoalCommand};
 use crate::msg::{Effect, ExportFormat};
 use crate::overlay::Overlay;
 use crate::settings::THEMES;
-use crate::transcript::MessageKind;
+use crate::transcript::{MessageKind, task_notification};
 use crate::update::{push_overlay, set_theme, switch_model};
 use serde_json::json;
 
@@ -29,6 +29,13 @@ pub(crate) fn dispatch(state: &mut AppState) -> Option<Vec<Effect>> {
             state.composer.take_for_command();
         }
         state.notice = None;
+        if !commands::available(state.unsupported, spec.name) {
+            tell(
+                state,
+                &format!("/{} is not available in this build", spec.name),
+            );
+            return Some(Vec::new());
+        }
         return Some(run(state, spec, &arguments));
     }
     if is_known_command(&state.catalog.commands.items, &name) {
@@ -260,7 +267,17 @@ fn goal(state: &mut AppState, arguments: &str) -> Vec<Effect> {
     }
     let metadata = summary.and_then(|summary| summary.metadata.clone());
     let current = goal::status(metadata.as_ref()).map(str::to_string);
-    let (next, synthetic, notice) = match goal::parse(arguments) {
+    let command = goal::parse(arguments);
+    // Setting or resuming a goal starts it with a synthetic prompt.
+    if matches!(command, GoalCommand::Set(_) | GoalCommand::Resume)
+        && state
+            .unsupported
+            .blocks(plasma_protocol::client::SESSION_SYNTHETIC.id)
+    {
+        tell(state, "starting a goal is not available in this build");
+        return Vec::new();
+    }
+    let (next, synthetic, notice) = match command {
         GoalCommand::Status => {
             tell(state, &goal::summary(metadata.as_ref()));
             return Vec::new();
@@ -361,7 +378,7 @@ fn undo(state: &mut AppState) -> Vec<Effect> {
         .iter()
         .rev()
         .find_map(|message| match &message.kind {
-            MessageKind::User { text } if !message.local => {
+            MessageKind::User { text } if !message.local && task_notification(text).is_none() => {
                 Some((message.id.clone(), text.clone()))
             }
             _ => None,
@@ -370,8 +387,19 @@ fn undo(state: &mut AppState) -> Vec<Effect> {
         tell(state, "nothing to undo");
         return Vec::new();
     };
+    let queued = state.queued.contains_key(&message_id);
+    // Without a revert only a queued prompt can be taken back; a delivered one
+    // is refused before its turn is interrupted.
+    if !queued
+        && state
+            .unsupported
+            .blocks(plasma_protocol::client::SESSION_REVERT_STAGE.id)
+    {
+        tell(state, "/undo is not available in this build");
+        return Vec::new();
+    }
     vec![Effect::Undo {
-        queued: state.queued.contains_key(&message_id),
+        queued,
         running: state.sessions.is_running(&session_id),
         session_id,
         message_id,
