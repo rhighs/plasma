@@ -396,6 +396,29 @@ impl Editor {
         self.anchor = None;
     }
 
+    /// Up recalls history on the first line of the draft; on any lower line it
+    /// moves the cursor. A single-line prompt is always the first line, so it
+    /// behaves like a shell prompt, and a multi-line draft keeps its cursor
+    /// movement until the caret reaches the top.
+    pub fn move_up_or_history(&mut self) {
+        if self.history_at.is_some() || self.line_bounds().0 == 0 {
+            self.history_previous();
+        } else {
+            self.move_up();
+        }
+    }
+
+    /// Down steps forward through history on the last line of the draft; on any
+    /// higher line it moves the cursor. Past the newest entry it restores the
+    /// draft that was being edited.
+    pub fn move_down_or_history(&mut self) {
+        if self.history_at.is_some() || self.line_bounds().1 >= self.char_len() {
+            self.history_next();
+        } else {
+            self.move_down();
+        }
+    }
+
     /// Step to the next submitted prompt.
     pub fn history_next(&mut self) {
         let Some(index) = self.history_at else {

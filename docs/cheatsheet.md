@@ -72,7 +72,7 @@ These keys are fixed. They apply when no popup, request, workflow surface or ove
 | `esc` | Leave shell mode when the draft is empty. Otherwise close the run detail, then the top overlay, then return to the parent session. |
 | `!` (empty draft) | Toggle shell mode. A submitted draft then runs as a shell command. |
 | `?` (empty draft), `f1` | Help sheet. |
-| `↑` `↓` `←` `→` `home` `end` | Move the cursor. |
+| `↑` `↓` `←` `→` `home` `end` | Move the cursor. `↑` on the first line and `↓` on the last line step through submitted prompts instead. |
 | `shift+` arrows, `shift+home`, `shift+end` | Extend the selection. |
 | `alt+↑` / `alt+↓` | Previous / next submitted prompt. |
 | `backspace`, `delete` | Delete backward / forward. |

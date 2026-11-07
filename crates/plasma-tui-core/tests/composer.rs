@@ -86,6 +86,39 @@ fn history_steps_through_submissions_and_restores_the_draft() {
 }
 
 #[test]
+fn arrows_recall_history_on_one_line_and_move_on_many() {
+    let mut composer = Composer::default();
+    composer.set_draft("first prompt");
+    composer.submit("ses_1");
+    composer.set_draft("second prompt");
+    composer.submit("ses_1");
+
+    composer.set_draft("draft");
+    composer.editor_mut().move_up_or_history();
+    assert_eq!(composer.draft(), "second prompt");
+    composer.editor_mut().move_up_or_history();
+    assert_eq!(composer.draft(), "first prompt");
+    composer.editor_mut().move_down_or_history();
+    assert_eq!(composer.draft(), "second prompt");
+    composer.editor_mut().move_down_or_history();
+    assert_eq!(composer.draft(), "draft");
+
+    composer.set_draft("one\ntwo");
+    composer.editor_mut().move_up_or_history();
+    assert_eq!(
+        composer.draft(),
+        "one\ntwo",
+        "a multi-line draft keeps the arrow key for the cursor until the first line"
+    );
+    composer.editor_mut().move_up_or_history();
+    assert_eq!(
+        composer.draft(),
+        "second prompt",
+        "the first line of a multi-line draft recalls history"
+    );
+}
+
+#[test]
 fn history_skips_an_immediate_duplicate() {
     let mut composer = Composer::default();
     composer.set_draft("same");

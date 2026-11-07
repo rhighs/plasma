@@ -1252,8 +1252,8 @@ impl Runtime {
             None if delta > 0 && panel.running() > 0 && self.state.composer.draft().is_empty() => {
                 Some(agents::window(&panel, None).start)
             }
-            None if delta < 0 => return self.edit(|editor| editor.move_up()),
-            None => return self.edit(|editor| editor.move_down()),
+            None if delta < 0 => return self.edit(|editor| editor.move_up_or_history()),
+            None => return self.edit(|editor| editor.move_down_or_history()),
         };
         self.view.agent_focus = focus;
         self.dirty = true;
