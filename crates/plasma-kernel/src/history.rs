@@ -1,8 +1,10 @@
 use plasma_provider::{Message, Part, Role};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// Projected history as model input. A tool call without a recorded result
-/// gets an `interrupted` error result, because every wire requires one.
+/// gets an `interrupted` error result, because every wire requires one. A
+/// call cut off mid-arguments keeps its partial JSON as a string, which wires
+/// reject, so it goes out as an empty object.
 pub(crate) fn request(msgs: &[plasma_store::Message]) -> Vec<Message> {
     let mut out = Vec::new();
     for m in msgs {
@@ -26,7 +28,12 @@ pub(crate) fn request(msgs: &[plasma_store::Message]) -> Vec<Message> {
                     parts.push(Part::ToolCall {
                         id: id.clone(),
                         name: s("name").unwrap_or_default(),
-                        input: p.data.get("input").cloned().unwrap_or(Value::Null),
+                        input: p
+                            .data
+                            .get("input")
+                            .filter(|v| v.is_object())
+                            .cloned()
+                            .unwrap_or_else(|| json!({})),
                     });
                     results.push(Part::ToolResult {
                         id,
