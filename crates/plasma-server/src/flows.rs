@@ -34,7 +34,8 @@ pub async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) 
             runs(all)
         }
         "workflow.definition.list" => {
-            let data: Vec<Value> = defs(app, first)?
+            let data: Vec<Value> = defs(app, first)
+                .await?
                 .iter()
                 .map(|d| {
                     json!({
@@ -50,7 +51,7 @@ pub async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) 
         }
         "workflow.definition.source" => {
             let name = p.get(1).map_or("", String::as_str);
-            let d = find(&defs(app, first)?, name)?;
+            let d = find(&defs(app, first).await?, name)?;
             Ok(json!({ "script": d.script.source, "digest": wf::digest(&d.script.source) }))
         }
         "workflow.start" => {
@@ -66,7 +67,7 @@ pub async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) 
                         .get("workflow")
                         .and_then(Value::as_str)
                         .ok_or_else(|| bad("workflow is required"))?;
-                    let d = find(&defs(app, first)?, name)?;
+                    let d = find(&defs(app, first).await?, name)?;
                     if let Some(want) = body.get("digest").and_then(Value::as_str)
                         && d.path.is_some()
                         && wf::digest(&d.script.source) != want
@@ -124,10 +125,7 @@ pub async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) 
 }
 
 /// The SSE frames for one durable workflow event: the run, and every step the event touched.
-pub fn updates(e: &Event, history: &[Event]) -> Vec<(&'static str, Value)> {
-    let Some(d) = wf::fold(history) else {
-        return Vec::new();
-    };
+pub fn updates(e: &Event, d: &Detail) -> Vec<(&'static str, Value)> {
     #[expect(clippy::cast_precision_loss, reason = "epoch milliseconds fit in f64")]
     let at = e.created as f64;
     let mut out = vec![("workflow.run.updated", json!({ "run": d.run }))];
@@ -140,13 +138,15 @@ pub fn updates(e: &Event, history: &[Event]) -> Vec<(&'static str, Value)> {
     out
 }
 
-fn defs(app: &App, sid: &str) -> Result<Vec<Def>, ApiErr> {
+async fn defs(app: &App, sid: &str) -> Result<Vec<Def>, ApiErr> {
     let dir = app
         .read()
         .session(sid)?
         .val
         .map_or_else(|| app.opts.dir.clone(), |s| s.directory);
-    Ok(Kernel::workflow_defs(Path::new(&dir)).0)
+    tokio::task::spawn_blocking(move || Kernel::workflow_defs(Path::new(&dir)).0)
+        .await
+        .map_err(|e| ApiErr(500, e.to_string()))
 }
 
 fn find(defs: &[Def], name: &str) -> Result<Def, ApiErr> {

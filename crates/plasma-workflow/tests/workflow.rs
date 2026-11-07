@@ -8,7 +8,7 @@ use futures_util::future::BoxFuture;
 use plasma_store::{Event, NewEvent, Store};
 use plasma_workflow::{
     AgentCall, AgentOut, Control, Def, End, RESTARTED, Runner, Source, Start, Status, StepKind,
-    StepState, builtins, discover, fold, parse, recover, run,
+    StepState, Usage, builtins, discover, fold, parse, recover, run,
 };
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -492,5 +492,245 @@ async fn ultra_runs_a_small_task_end_to_end() -> Test {
         labels,
         vec!["Plan", "Implement", "Verify", "Check acceptance criteria"]
     );
+    Ok(())
+}
+
+fn used(t: &str) -> Result<AgentOut, String> {
+    Ok(AgentOut {
+        text: t.to_owned(),
+        usage: Usage {
+            input: 10,
+            output: 3,
+            cost: 0.0,
+        },
+        ..AgentOut::default()
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn budget_spent_counts_input_and_output_as_calls_settle() -> Test {
+    let dir = tempfile::tempdir()?;
+    let fake = Fake::new(dir.path(), Box::new(|c, _| used(&c.prompt)))?;
+    let src = format!(
+        "{META}const s0 = budget.spent()\nawait agent('a')\nconst s1 = budget.spent()\nawait agent('b')\nreturn [s0, s1, budget.spent()]"
+    );
+    let end = run(&fake, start(&src, Value::Null)?, &[], Control::default()).await;
+    assert_eq!(end, End::Completed(json!([0, 13, 26])));
+    let d = fold(&fake.history("run_1")?).ok_or("no run")?;
+    assert_eq!(d.run.projection.tokens, 26);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_schema_correction_keeps_the_rejected_usage_and_leaves_the_schema_to_the_runner() -> Test
+{
+    let dir = tempfile::tempdir()?;
+    let fake = Fake::new(
+        dir.path(),
+        Box::new(|c, _| {
+            if c.prompt.contains("did not match") {
+                used("{\"n\": 3}")
+            } else {
+                used("{\"n\": \"three\"}")
+            }
+        }),
+    )?;
+    let src = format!(
+        "{META}const r = await agent('count', {{ schema: {{ type: 'object', required: ['n'], properties: {{ n: {{ type: 'integer' }} }} }} }})\nreturn [r.n, budget.spent()]"
+    );
+    let end = run(&fake, start(&src, Value::Null)?, &[], Control::default()).await;
+    assert_eq!(end, End::Completed(json!([3, 26])));
+    let d = fold(&fake.history("run_1")?).ok_or("no run")?;
+    assert_eq!(d.run.projection.tokens, 26);
+    let prompts: Vec<String> = fake
+        .per
+        .lock()
+        .map_err(|e| e.to_string())?
+        .keys()
+        .cloned()
+        .collect();
+    let fix = prompts
+        .iter()
+        .find(|p| p.contains("did not match"))
+        .ok_or("no correction")?;
+    assert!(!fix.contains("properties"), "{fix}");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_resume_does_not_repeat_phases_or_logs() -> Test {
+    let dir = tempfile::tempdir()?;
+    let pause = CancellationToken::new();
+    let p = pause.clone();
+    let fake = Fake::new(
+        dir.path(),
+        Box::new(move |c, _| {
+            if c.prompt == "a" {
+                p.cancel();
+            }
+            text(&format!("re:{}", c.prompt))
+        }),
+    )?;
+    let src = format!(
+        "{META}phase('A')\nlog('start')\nconst a = await agent('a')\nlog('got ' + a)\nconst b = await agent('b')\nlog('end')\nreturn [a, b]"
+    );
+    let s = start(&src, Value::Null)?;
+    let ctl = Control {
+        pause,
+        cancel: CancellationToken::new(),
+    };
+    let end = run(&fake, s.clone(), &[], ctl).await;
+    assert!(matches!(end, End::Paused(_)), "{end:?}");
+    let end = run(&fake, s, &fake.history("run_1")?, Control::default()).await;
+    assert_eq!(end, End::Completed(json!(["re:a", "re:b"])));
+    let d = fold(&fake.history("run_1")?).ok_or("no run")?;
+    let phases: Vec<_> = d
+        .steps
+        .iter()
+        .filter(|s| s.kind == StepKind::Phase)
+        .map(|s| s.title.as_str())
+        .collect();
+    assert_eq!(phases, ["A", "B"]);
+    let logs: Vec<_> = d
+        .steps
+        .iter()
+        .filter(|s| s.kind == StepKind::Log)
+        .map(|s| s.title.as_str())
+        .collect();
+    assert_eq!(logs, ["start", "got re:a", "end"]);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_result_that_is_not_json_fails_the_run() -> Test {
+    let dir = tempfile::tempdir()?;
+    let fake = Fake::new(dir.path(), echo())?;
+    let src = format!("{META}return '\\ud83d'");
+    let end = run(&fake, start(&src, Value::Null)?, &[], Control::default()).await;
+    assert!(
+        matches!(&end, End::Failed(e) if e.contains("not JSON")),
+        "{end:?}"
+    );
+    let d = fold(&fake.history("run_1")?).ok_or("no run")?;
+    assert_eq!(d.run.status, Status::Failed);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn logs_past_the_cap_end_in_one_truncation_entry() -> Test {
+    let dir = tempfile::tempdir()?;
+    let fake = Fake::new(dir.path(), echo())?;
+    let src = format!("{META}for (let i = 0; i < 1500; i++) log('line ' + i)\nreturn 1");
+    let end = run(&fake, start(&src, Value::Null)?, &[], Control::default()).await;
+    assert_eq!(end, End::Completed(json!(1)));
+    let d = fold(&fake.history("run_1")?).ok_or("no run")?;
+    let logs: Vec<_> = d.steps.iter().filter(|s| s.kind == StepKind::Log).collect();
+    assert_eq!(logs.len(), 1001);
+    assert!(
+        logs[1000].title.contains("truncated"),
+        "{}",
+        logs[1000].title
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_oversized_result_or_step_value_fails_with_the_limit() -> Test {
+    let dir = tempfile::tempdir()?;
+    let fake = Fake::new(
+        dir.path(),
+        Box::new(|c, _| {
+            if c.prompt == "big" {
+                text(&"x".repeat(2 << 20))
+            } else {
+                text("small")
+            }
+        }),
+    )?;
+    let src = format!(
+        "{META}const s = await agent('small')\ntry {{ await agent('big') }} catch (e) {{ return [s, e.message] }}\nreturn 'no'"
+    );
+    let end = run(&fake, start(&src, Value::Null)?, &[], Control::default()).await;
+    let End::Completed(v) = end else {
+        return Err(format!("expected completion, got {end:?}").into());
+    };
+    assert_eq!(v[0], "small");
+    assert!(v[1].as_str().is_some_and(|e| e.contains("1 MB")), "{v}");
+    let h = fake.history("run_1")?;
+    let fin = h
+        .iter()
+        .find(|e| e.kind == "workflow.step.finished")
+        .ok_or("no finished step")?;
+    assert!(fin.data.get("text").is_none(), "{}", fin.data);
+
+    let big = format!("{META}return 'y'.repeat(2 << 20)");
+    let end = run(
+        &fake,
+        Start {
+            run_id: "run_2".into(),
+            ..start(&big, Value::Null)?
+        },
+        &[],
+        Control::default(),
+    )
+    .await;
+    assert!(
+        matches!(&end, End::Failed(e) if e.contains("1 MB")),
+        "{end:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn meta_evaluation_is_bounded_in_time_and_memory() {
+    let t = std::time::Instant::now();
+    let spin = parse(
+        "export const meta = { name: (() => { while (true) {} })(), description: 'x' }\nreturn 1",
+    );
+    assert!(spin.is_err());
+    assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+    let big =
+        parse("export const meta = { name: 'a'.repeat(1 << 25), description: 'x' }\nreturn 1");
+    assert!(big.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_promise_that_never_resolves_fails_the_run() -> Test {
+    let dir = tempfile::tempdir()?;
+    let fake = Fake::new(dir.path(), echo())?;
+    let src = format!("{META}await agent('a')\nawait new Promise(() => {{}})\nreturn 1");
+    let end = tokio::time::timeout(
+        Duration::from_secs(10),
+        run(&fake, start(&src, Value::Null)?, &[], Control::default()),
+    )
+    .await?;
+    assert!(
+        matches!(&end, End::Failed(e) if e.contains("never resolves")),
+        "{end:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancelled_spinning_run_can_be_retried_and_cancelled_again() -> Test {
+    let dir = tempfile::tempdir()?;
+    let fake = Arc::new(Fake::new(dir.path(), echo())?);
+    let src = format!("{META}let done = false\nwhile (!done) await null\nreturn 1");
+    let s = start(&src, Value::Null)?;
+    for _ in 0..2 {
+        let history = fake.history("run_1")?;
+        let ctl = Control::default();
+        let (f, s, c) = (Arc::clone(&fake), s.clone(), ctl.clone());
+        let task = tokio::spawn(async move { run(&*f, s, &history, c).await });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        ctl.cancel.cancel();
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), task).await??,
+            End::Cancelled
+        );
+    }
+    let h = fake.history("run_1")?;
+    assert_eq!(h.iter().filter(|e| e.kind == "workflow.resumed").count(), 1);
+    assert_eq!(fold(&h).map(|d| d.run.status), Some(Status::Cancelled));
     Ok(())
 }

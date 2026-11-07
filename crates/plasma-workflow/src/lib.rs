@@ -70,7 +70,8 @@ pub struct AgentCall {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub isolation: Option<String>,
-    /// When set, the agent must reply with JSON matching it; `agent()` resolves to that JSON.
+    /// When set, the agent must reply with JSON matching it; `agent()` resolves to that JSON. The runner shows the
+    /// schema to the agent, including on a correction retry.
     pub schema: Option<Value>,
 }
 
