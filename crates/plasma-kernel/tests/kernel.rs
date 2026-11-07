@@ -494,6 +494,44 @@ async fn interrupt_while_asking_cancels_the_request() -> Test {
 }
 
 #[tokio::test]
+async fn a_step_interrupted_in_its_tools_keeps_its_usage_and_a_finished_one_its_first_token() -> Test
+{
+    let e = env()?;
+    let (url, _) = serve(vec![
+        tool(
+            "call_1",
+            "write",
+            json!({"path": "b.txt", "content": "new"}),
+        ),
+        text("done"),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "write it").await?;
+    opened(&mut rx).await?;
+    assert!(k.interrupt(&sid));
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    let evs = events(&k, &sid).await?;
+    let failed = of(&evs, kind::STEP_FAILED);
+    assert_eq!(failed[0].data["usage"]["input"], 10, "{:?}", failed[0].data);
+    assert_eq!(failed[0].data["usage"]["output"], 3);
+
+    k.prompt(&sid, "r2", "again").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    let evs = events(&k, &sid).await?;
+    let finished = of(&evs, kind::STEP_FINISHED);
+    assert!(
+        finished[0].data["first_token_ms"].is_u64(),
+        "{:?}",
+        finished[0].data
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn interrupt_keeps_partial_text_and_promotes_the_queued_prompt() -> Test {
     let e = env()?;
     let (url, _) = serve(vec![hang(&["Hel"]), text("second")]).await?;

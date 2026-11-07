@@ -2,7 +2,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use aclp::events::{
     ContentBlock, Failure, InputPayload, InputSubmittedParams, Interaction,
@@ -69,6 +69,8 @@ struct Acc {
     signature: String,
     calls: Vec<Call>,
     usage: Usage,
+    /// When the first text, reasoning or tool call arrived.
+    first: Option<Instant>,
 }
 
 struct Call {
@@ -270,7 +272,8 @@ impl Kernel {
             let m = match self.model_for(&s).await {
                 Ok(m) => m,
                 Err(e) => {
-                    self.fail(sid, turn_id, step, None, &e.to_string()).await?;
+                    self.fail(sid, turn_id, step, None, None, &e.to_string())
+                        .await?;
                     return Ok("failed");
                 }
             };
@@ -299,6 +302,7 @@ impl Kernel {
                 ),
             ])
             .await?;
+            let started = Instant::now();
             let d = self
                 .guard(
                     sid,
@@ -319,6 +323,7 @@ impl Kernel {
                     sid,
                     turn_id,
                     step,
+                    None,
                     None,
                     &format!("model request denied: {r}"),
                 )
@@ -384,12 +389,19 @@ impl Kernel {
             }
             let finish = match end {
                 End::Cancelled => {
-                    self.aborted(sid, turn_id, step, &mid).await?;
+                    self.aborted(sid, turn_id, step, &mid, &acc.usage).await?;
                     return Ok("interrupted");
                 }
                 End::Failed(e) => {
-                    self.fail(sid, turn_id, step, Some(&mid), &e.to_string())
-                        .await?;
+                    self.fail(
+                        sid,
+                        turn_id,
+                        step,
+                        Some(&mid),
+                        Some(&acc.usage),
+                        &e.to_string(),
+                    )
+                    .await?;
                     return Ok("failed");
                 }
                 End::Done(f) => f,
@@ -483,7 +495,7 @@ impl Kernel {
                                 &Err(plasma_tools::Error::Cancelled),
                             ),
                         );
-                        self.aborted(sid, turn_id, step, &mid).await?;
+                        self.aborted(sid, turn_id, step, &mid, &acc.usage).await?;
                         return Ok("interrupted");
                     }
                     let mut done = match &res {
@@ -507,15 +519,10 @@ impl Kernel {
                     "step": step,
                     "message_id": mid,
                     "model": m.full,
-                    "usage": {
-                        "input": u.input,
-                        "output": u.output,
-                        "cache_read": u.cache_read,
-                        "cache_write": u.cache_write,
-                        "reasoning": u.reasoning,
-                    },
+                    "usage": usage_json(&u),
                     "cost": m.cell.price(&m.id).map(|p| u.cost(&p)),
                     "finish": finish_str(&finish),
+                    "first_token_ms": acc.first.and_then(|t| u64::try_from(t.duration_since(started).as_millis()).ok()),
                 }),
             )])
             .await?;
@@ -851,30 +858,39 @@ impl Kernel {
         Ok(())
     }
 
+    /// `usage` is what the provider reported before the step failed, so
+    /// usage totals count the tokens a failed step spent.
     async fn fail(
         &self,
         sid: &str,
         turn_id: &str,
         step: u32,
         mid: Option<&str>,
+        usage: Option<&Usage>,
         err: &str,
     ) -> Result<()> {
-        self.append(vec![ev(
-            sid,
-            kind::STEP_FAILED,
-            json!({ "turn_id": turn_id, "step": step, "message_id": mid, "error": err, "retryable": true }),
-        )])
-        .await?;
+        let mut data = json!({ "turn_id": turn_id, "step": step, "message_id": mid, "error": err, "retryable": true });
+        if let Some(u) = usage {
+            data["usage"] = usage_json(u);
+        }
+        self.append(vec![ev(sid, kind::STEP_FAILED, data)]).await?;
         self.error(sid, err);
         Ok(())
     }
 
     /// The step an interrupt cut short ends as failed, so it never stays open.
-    async fn aborted(&self, sid: &str, turn_id: &str, step: u32, mid: &str) -> Result<()> {
+    async fn aborted(
+        &self,
+        sid: &str,
+        turn_id: &str,
+        step: u32,
+        mid: &str,
+        usage: &Usage,
+    ) -> Result<()> {
         self.append(vec![ev(
             sid,
             kind::STEP_FAILED,
-            json!({ "turn_id": turn_id, "step": step, "message_id": mid, "error": "Step interrupted", "aborted": true, "retryable": true }),
+            json!({ "turn_id": turn_id, "step": step, "message_id": mid, "error": "Step interrupted", "aborted": true, "retryable": true, "usage": usage_json(usage) }),
         )])
         .await?;
         Ok(())
@@ -921,6 +937,14 @@ impl Kernel {
                 Some(Err(e)) => return (acc, End::Failed(e)),
                 Some(Ok(d)) => d,
             };
+            if acc.first.is_none()
+                && matches!(
+                    d,
+                    Delta::Text(_) | Delta::Reasoning(_) | Delta::ToolStart { .. }
+                )
+            {
+                acc.first = Some(Instant::now());
+            }
             match d {
                 Delta::Text(t) => {
                     self.live(
@@ -1097,6 +1121,16 @@ fn finish_str(f: &Finish) -> &str {
         Finish::ToolUse => "tool_use",
         Finish::Other(s) => s,
     }
+}
+
+fn usage_json(u: &Usage) -> Value {
+    json!({
+        "input": u.input,
+        "output": u.output,
+        "cache_read": u.cache_read,
+        "cache_write": u.cache_write,
+        "reasoning": u.reasoning,
+    })
 }
 
 fn part(sid: &str, mid: &str, pid: &str, k: &str, data: Value) -> NewEvent {
