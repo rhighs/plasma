@@ -120,6 +120,10 @@ pub fn sessions(data: &Path, args: &[String]) -> Result<u8, String> {
     let limit = f.val("--limit").map_or(Ok(20), |n| {
         n.parse::<usize>().map_err(|_| format!("bad --limit `{n}`"))
     })?;
+    if !recorded(data) {
+        println!("{}", if f.json { "[]" } else { "no sessions" });
+        return Ok(0);
+    }
     let r = open(data)?;
     let all = newest(&r)?;
     let rows = all
@@ -187,6 +191,10 @@ pub fn insights(data: &Path, args: &[String]) -> Result<u8, String> {
         .val("--dir")
         .map(|d| std::fs::canonicalize(d).map_err(|e| format!("{d}: {e}")))
         .transpose()?;
+    if !recorded(data) {
+        println!("no sessions yet");
+        return Ok(0);
+    }
     let r = open(data)?;
     let picked: Vec<Session> = newest(&r)?
         .into_iter()
@@ -744,7 +752,14 @@ impl Flags {
 }
 
 fn open(data: &Path) -> Result<Reader, String> {
+    if !recorded(data) {
+        return Err("no sessions yet: run `plasma` in a project first".into());
+    }
     Reader::open_read_only(data).map_err(str_err)
+}
+
+fn recorded(data: &Path) -> bool {
+    data.join("kernel.db").is_file()
 }
 
 fn newest(r: &Reader) -> Result<Vec<Session>, String> {
