@@ -349,3 +349,42 @@ fn a_compaction_projects_a_checkpoint_message_in_order() -> R {
     assert_eq!(state(&store.reader()?)?, live);
     Ok(())
 }
+
+#[test]
+fn session_metadata_is_replaced_whole_and_survives_other_updates_and_a_rebuild() -> R {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    store.append(vec![
+        created("e1", "s1"),
+        ev(
+            "e2",
+            "s1",
+            kind::SESSION_UPDATED,
+            json!({ "metadata": { "goal": { "text": "ship", "status": "active" }, "pinned": true } }),
+        ),
+        ev(
+            "e3",
+            "s1",
+            kind::SESSION_UPDATED,
+            json!({ "title": "renamed" }),
+        ),
+    ])?;
+    let want = json!({ "goal": { "text": "ship", "status": "active" }, "pinned": true });
+    let got = store.reader()?.session("s1")?.val.ok_or("no session")?;
+    assert_eq!(got.metadata, Some(want.clone()));
+    assert_eq!(got.title, "renamed");
+
+    store.rebuild()?;
+    let got = store.reader()?.session("s1")?.val.ok_or("no session")?;
+    assert_eq!(got.metadata, Some(want));
+
+    store.append(vec![ev(
+        "e4",
+        "s1",
+        kind::SESSION_UPDATED,
+        json!({ "metadata": {} }),
+    )])?;
+    let got = store.reader()?.session("s1")?.val.ok_or("no session")?;
+    assert_eq!(got.metadata, Some(json!({})));
+    Ok(())
+}

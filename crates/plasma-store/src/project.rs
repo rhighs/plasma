@@ -20,6 +20,7 @@ struct SessionUpdated {
     model: Option<String>,
     agent: Option<String>,
     status: Option<String>,
+    metadata: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -69,7 +70,8 @@ pub(crate) fn apply(tx: &Transaction<'_>, ev: &Event) -> Result<()> {
             tx.prepare_cached(
                 "UPDATE sessions SET title = coalesce(?2, title), model = coalesce(?3, model),
                  agent = coalesce(?4, agent), status = coalesce(?5, status),
-                 directory = coalesce(?7, directory), updated = ?6 WHERE id = ?1",
+                 directory = coalesce(?7, directory), metadata = coalesce(?8, metadata),
+                 updated = ?6 WHERE id = ?1",
             )?
             .execute(params![
                 sid,
@@ -78,7 +80,8 @@ pub(crate) fn apply(tx: &Transaction<'_>, ev: &Event) -> Result<()> {
                 d.agent,
                 d.status,
                 ev.created,
-                d.directory
+                d.directory,
+                d.metadata.map(|m| m.to_string())
             ])?;
         }
         kind::SESSION_DELETED => {
