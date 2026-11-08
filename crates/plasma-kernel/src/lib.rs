@@ -373,6 +373,11 @@ impl Kernel {
         let mut cfg = self.inner.cfg.clone();
         cfg.aclp = bindings;
         let hooks = hooks(&cfg, &self.inner.drops)?;
+        for (name, s) in self.aclp_stats() {
+            if let Some(h) = hooks.iter().find(|h| h.actor() == name) {
+                h.restore(s);
+            }
+        }
         let notify = notifiers(
             &hooks,
             &cfg,

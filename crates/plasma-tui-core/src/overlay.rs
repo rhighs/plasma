@@ -968,7 +968,7 @@ pub fn aclp_rows(state: &AppState) -> Vec<Row> {
         .iter()
         .map(|server| {
             let row_state = match server.state.as_str() {
-                "enabled" => RowState::Completed,
+                "enabled" => RowState::Ready,
                 "untrusted" => RowState::Waiting,
                 _ => RowState::Idle,
             };

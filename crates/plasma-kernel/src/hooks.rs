@@ -157,6 +157,9 @@ pub trait Hook: Send + Sync + fmt::Debug {
     fn stats(&self) -> Option<Stats> {
         None
     }
+    /// Starts the counters from those of the hook of the same name that a
+    /// reload replaced.
+    fn restore(&self, _: Stats) {}
 }
 
 /// What one call to a hook came to.
@@ -373,6 +376,10 @@ impl Hook for Aclp {
                 .unwrap_or_else(PoisonError::into_inner)
                 .clone(),
         )
+    }
+
+    fn restore(&self, s: Stats) {
+        *self.stats.lock().unwrap_or_else(PoisonError::into_inner) = s;
     }
 }
 

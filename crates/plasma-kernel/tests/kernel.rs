@@ -1170,6 +1170,13 @@ async fn set_aclp_swaps_bindings_for_later_events() -> Test {
         .is_err()
     );
     assert_eq!(k.aclp_stats().len(), 1);
+    k.set_aclp(vec![Binding::new(
+        "late",
+        &["tool.requested"],
+        &endpoint,
+        Delivery::Request,
+    )])?;
+    assert_eq!(k.aclp_stats()[0].1.denies, 1, "a reload keeps the counters");
     k.set_aclp(Vec::new())?;
     assert!(k.aclp_stats().is_empty());
     k.shutdown().await;
