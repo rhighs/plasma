@@ -2876,9 +2876,10 @@ async fn an_mcp_tool_is_offered_asked_about_and_run() -> Test {
     let tool = tool_data(&k, &sid).await?;
     assert_eq!(tool["status"], "completed");
     assert_eq!(tool["output"], "echo:hi", "{tool}");
-    let sent = bodies.lock().map_err(|e| e.to_string())?;
-    assert!(tool_names(&sent[0]).contains(&"mcp__ping__echo".to_owned()));
-    drop(sent);
+    {
+        let sent = bodies.lock().map_err(|e| e.to_string())?;
+        assert!(tool_names(&sent[0]).contains(&"mcp__ping__echo".to_owned()));
+    }
     k.shutdown().await;
     Ok(())
 }
@@ -2961,9 +2962,10 @@ async fn an_mcp_server_that_cannot_start_is_reported_and_the_turn_still_runs() -
         "{data}"
     );
     until(&mut rx, kind::TURN_FINISHED).await?;
-    let sent = bodies.lock().map_err(|e| e.to_string())?;
-    assert!(!tool_names(&sent[0]).iter().any(|n| n.starts_with("mcp__")));
-    drop(sent);
+    {
+        let sent = bodies.lock().map_err(|e| e.to_string())?;
+        assert!(!tool_names(&sent[0]).iter().any(|n| n.starts_with("mcp__")));
+    }
     k.shutdown().await;
     Ok(())
 }

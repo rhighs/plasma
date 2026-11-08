@@ -348,7 +348,7 @@ impl Kernel {
                 .mcp
                 .tools()
                 .into_iter()
-                .filter(|t| allowed.is_none_or(|a| a.iter().any(|n| *n == t.name)))
+                .filter(|t| allowed.is_none_or(|a| a.contains(&t.name)))
                 .map(|t| Tool {
                     name: t.name,
                     description: t.description,
