@@ -145,7 +145,12 @@ impl Translator {
                 ]
             }
             kind::HOOK_DECISION => view::hook_message(e)
-                .map(|m| vec![("session.hook.decided", json!({ "sessionID": sid, "message": m }))])
+                .map(|m| {
+                    vec![(
+                        "session.hook.decided",
+                        json!({ "sessionID": sid, "message": m }),
+                    )]
+                })
                 .unwrap_or_default(),
             kind::TASK_UPDATED => d
                 .get("task")

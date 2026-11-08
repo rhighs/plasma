@@ -3,7 +3,9 @@
 
 use std::path::{Path, PathBuf};
 
-use aclp::events::{ClientInfo, ClientRegisteredParams, ClientUnregisteredParams, ClientUpdatedParams};
+use aclp::events::{
+    ClientInfo, ClientRegisteredParams, ClientUnregisteredParams, ClientUpdatedParams,
+};
 use aclp::{ClientError, DiscoverOptions, ResultSchema};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -99,7 +101,9 @@ fn check(e: &Entry) -> Result<(), String> {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
     {
-        return Err(format!("aclp name `{name}` may only use letters, digits, `-`, `_` and `.`"));
+        return Err(format!(
+            "aclp name `{name}` may only use letters, digits, `-`, `_` and `.`"
+        ));
     }
     let events = e.events();
     if events.is_empty() {
@@ -122,7 +126,9 @@ fn check(e: &Entry) -> Result<(), String> {
     if let Some(v) = &e.token_env
         && (v.is_empty() || !v.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
     {
-        return Err(format!("aclp `{name}`: token_env must be an environment variable name"));
+        return Err(format!(
+            "aclp `{name}`: token_env must be an environment variable name"
+        ));
     }
     Ok(())
 }
@@ -146,8 +152,8 @@ fn find_in(
         }
         let text =
             std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-        let ok = global == Some(dir)
-            || dir.parent().is_some_and(|p| trusted.iter().any(|t| t == p));
+        let ok =
+            global == Some(dir) || dir.parent().is_some_and(|p| trusted.iter().any(|t| t == p));
         for entry in parse(&file, &text)? {
             out.retain(|f| f.entry.name != entry.name);
             out.push(Found {
@@ -173,7 +179,10 @@ pub fn find_layers(
 /// their tokens read from the environment. A missing token is an error, not
 /// a skipped binding, because a request hook that silently goes away stops
 /// guarding.
-pub fn resolve(found: &[Found], env: impl Fn(&str) -> Option<String>) -> Result<Vec<Binding>, String> {
+pub fn resolve(
+    found: &[Found],
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<Vec<Binding>, String> {
     found
         .iter()
         .filter(|f| f.entry.enabled && f.trusted)
@@ -200,9 +209,7 @@ pub fn resolve(found: &[Found], env: impl Fn(&str) -> Option<String>) -> Result<
 
 /// `url` without a query string or credentials, for display.
 pub fn redact(url: &str) -> String {
-    let (rest, scheme) = url
-        .split_once("://")
-        .map_or((url, ""), |(s, r)| (r, s));
+    let (rest, scheme) = url.split_once("://").map_or((url, ""), |(s, r)| (r, s));
     let rest = rest.split(['?', '#']).next().unwrap_or(rest);
     let rest = rest.rsplit_once('@').map_or(rest, |(_, h)| h);
     if scheme.is_empty() {
@@ -271,7 +278,11 @@ pub fn append(file: &Path, e: &Entry) -> Result<(), String> {
     check(e)?;
     let mut text = read(file)?;
     if named(&text, &e.name)?.is_some() {
-        return Err(format!("{}: aclp `{}` already exists", file.display(), e.name));
+        return Err(format!(
+            "{}: aclp `{}` already exists",
+            file.display(),
+            e.name
+        ));
     }
     let list = e
         .events()
@@ -283,7 +294,11 @@ pub fn append(file: &Path, e: &Entry) -> Result<(), String> {
         "[[aclp]]\nname = \"{}\"\nurl = \"{}\"\nevents = [{list}]\ndelivery = \"{}\"\n",
         e.name,
         e.url.replace('\\', "\\\\").replace('"', "\\\""),
-        if e.delivery == Delivery::Request { "request" } else { "notification" },
+        if e.delivery == Delivery::Request {
+            "request"
+        } else {
+            "notification"
+        },
     );
     if e.deadline_ms != deadline() {
         block.push_str(&format!("deadline_ms = {}\n", e.deadline_ms));
@@ -310,7 +325,9 @@ pub fn remove(file: &Path, name: &str) -> Result<bool, String> {
     let lines: Vec<&str> = text.lines().collect();
     let mut keep: Vec<&str> = lines[..a].to_vec();
     keep.extend(&lines[b..]);
-    if keep.get(a.wrapping_sub(1)).is_some_and(|l| l.trim().is_empty())
+    if keep
+        .get(a.wrapping_sub(1))
+        .is_some_and(|l| l.trim().is_empty())
         && keep.get(a).is_none_or(|l| l.trim().is_empty())
     {
         keep.remove(a - 1);
@@ -373,8 +390,8 @@ fn info() -> ClientInfo {
 /// same, so a "method not found" reply is not a failure.
 pub async fn handshake(b: &Binding, how: Handshake) -> Result<u64, String> {
     let c = client_for(b, |_| {})?;
-    let schema = ResultSchema::<Value>::new(json!({ "type": "object" }))
-        .map_err(|e| e.to_string())?;
+    let schema =
+        ResultSchema::<Value>::new(json!({ "type": "object" })).map_err(|e| e.to_string())?;
     let t0 = std::time::Instant::now();
     let r = match how {
         Handshake::Registered => {

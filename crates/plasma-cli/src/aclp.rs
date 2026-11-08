@@ -79,7 +79,11 @@ fn list(args: &[String]) -> Result<u8, String> {
         println!("no ACLP servers; add one with plasma aclp add <name> <url>");
     }
     for f in &all {
-        let d = if f.entry.delivery == Delivery::Request { "request" } else { "notify" };
+        let d = if f.entry.delivery == Delivery::Request {
+            "request"
+        } else {
+            "notify"
+        };
         println!(
             "{:<16} {:<9} {:<8} {}  {}",
             f.entry.name,
@@ -89,7 +93,11 @@ fn list(args: &[String]) -> Result<u8, String> {
             bindings::redact(&f.entry.url)
         );
         if !f.trusted && f.entry.enabled {
-            println!("{:<16} in {}: run `plasma trust` to apply it", "", f.file.display());
+            println!(
+                "{:<16} in {}: run `plasma trust` to apply it",
+                "",
+                f.file.display()
+            );
         }
     }
     Ok(0)
@@ -134,7 +142,11 @@ async fn add(args: &[String]) -> Result<u8, String> {
             "found {} accepting {} ({})",
             title.as_deref().unwrap_or(url),
             ev.join(", "),
-            if d == Delivery::Request { "request" } else { "notification" }
+            if d == Delivery::Request {
+                "request"
+            } else {
+                "notification"
+            }
         );
         (ev, delivery.unwrap_or(d))
     } else {
@@ -146,9 +158,7 @@ async fn add(args: &[String]) -> Result<u8, String> {
     }
     entry.token_env = token_env;
     let file = if global {
-        prompt::global()
-            .ok_or("set HOME")?
-            .join("config.toml")
+        prompt::global().ok_or("set HOME")?.join("config.toml")
     } else {
         prompt::root(&cwd).join(".plasma").join("config.toml")
     };
@@ -162,7 +172,11 @@ async fn add(args: &[String]) -> Result<u8, String> {
     if !trusted {
         println!("this project is not trusted yet: run `plasma trust` so the server applies");
     }
-    let f = Found { entry, file, trusted };
+    let f = Found {
+        entry,
+        file,
+        trusted,
+    };
     match binding(&f) {
         Ok(b) => match bindings::handshake(&b, Handshake::Registered).await {
             Ok(ms) => println!("registered with the server ({ms} ms)"),
@@ -195,7 +209,11 @@ fn toggle(args: &[String], on: bool) -> Result<u8, String> {
     let (_, all) = found()?;
     let f = one(&all, name)?;
     bindings::set_enabled(&f.file, name, on)?;
-    println!("{} `{name}` in {}", if on { "enabled" } else { "disabled" }, f.file.display());
+    println!(
+        "{} `{name}` in {}",
+        if on { "enabled" } else { "disabled" },
+        f.file.display()
+    );
     Ok(0)
 }
 
@@ -209,12 +227,17 @@ async fn test(args: &[String]) -> Result<u8, String> {
     match &p.discovery {
         Ok(()) => println!(
             "discovery  ok{}",
-            p.name.as_deref().map_or(String::new(), |n| format!(" ({n})"))
+            p.name
+                .as_deref()
+                .map_or(String::new(), |n| format!(" ({n})"))
         ),
         Err(e) => println!("discovery  none ({e})"),
     }
     if !p.missing.is_empty() {
-        println!("warning    the server does not list: {}", p.missing.join(", "));
+        println!(
+            "warning    the server does not list: {}",
+            p.missing.join(", ")
+        );
     }
     match &p.handshake {
         Ok(()) => {

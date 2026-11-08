@@ -60,34 +60,66 @@ async fn add_finds_the_server_then_list_toggle_test_and_remove_keep_the_file() -
     std::fs::create_dir_all(repo.join(".plasma"))?;
     let file = repo.join(".plasma/config.toml");
     std::fs::write(&file, "# mine\nmodel = \"a/b\"\n")?;
-    let go = |args: &[&str]| run(home.path().into(), repo.clone(), args.iter().map(|a| (*a).to_owned()).collect());
+    let go = |args: &[&str]| {
+        run(
+            home.path().into(),
+            repo.clone(),
+            args.iter().map(|a| (*a).to_owned()).collect(),
+        )
+    };
 
     let out = go(&["aclp", "add", "style", &url]).await?;
     assert!(out.ok, "{}", out.text);
-    assert!(out.text.contains("found Style Server accepting input.submitted (request)"), "{}", out.text);
+    assert!(
+        out.text
+            .contains("found Style Server accepting input.submitted (request)"),
+        "{}",
+        out.text
+    );
     assert!(out.text.contains("added `style`"), "{}", out.text);
     assert!(out.text.contains("not trusted yet"), "{}", out.text);
-    assert!(out.text.contains("registered with the server"), "{}", out.text);
+    assert!(
+        out.text.contains("registered with the server"),
+        "{}",
+        out.text
+    );
     let text = std::fs::read_to_string(&file)?;
-    assert!(text.starts_with("# mine\nmodel = \"a/b\"\n\n[[aclp]]\nname = \"style\""), "{text}");
+    assert!(
+        text.starts_with("# mine\nmodel = \"a/b\"\n\n[[aclp]]\nname = \"style\""),
+        "{text}"
+    );
     assert!(text.contains("events = [\"input.submitted\"]"));
 
     let list = go(&["aclp", "list"]).await?;
     assert!(list.text.contains("untrusted"), "{}", list.text);
     go(&["trust"]).await?;
     let list = go(&["aclp", "list"]).await?;
-    assert!(list.text.contains("style") && list.text.contains("enabled") && list.text.contains("request"), "{}", list.text);
+    assert!(
+        list.text.contains("style")
+            && list.text.contains("enabled")
+            && list.text.contains("request"),
+        "{}",
+        list.text
+    );
     assert!(!list.text.contains("k=secret"));
 
     let test = go(&["aclp", "test", "style"]).await?;
     assert!(test.ok, "{}", test.text);
-    assert!(test.text.contains("discovery  ok (Style Server)"), "{}", test.text);
+    assert!(
+        test.text.contains("discovery  ok (Style Server)"),
+        "{}",
+        test.text
+    );
     assert!(test.text.contains("handshake  ok"), "{}", test.text);
 
     assert!(go(&["aclp", "disable", "style"]).await?.ok);
     assert!(std::fs::read_to_string(&file)?.contains("enabled = false"));
     let json = go(&["aclp", "list", "--json"]).await?;
-    assert!(json.text.contains("\"state\":\"disabled\""), "{}", json.text);
+    assert!(
+        json.text.contains("\"state\":\"disabled\""),
+        "{}",
+        json.text
+    );
     assert!(go(&["aclp", "enable", "style"]).await?.ok);
     assert!(std::fs::read_to_string(&file)?.contains("enabled = true"));
 
@@ -95,7 +127,11 @@ async fn add_finds_the_server_then_list_toggle_test_and_remove_keep_the_file() -
     let text = std::fs::read_to_string(&file)?;
     assert_eq!(text, "# mine\nmodel = \"a/b\"\n", "{text:?}");
     let gone = go(&["aclp", "remove", "style"]).await?;
-    assert!(!gone.ok && gone.text.contains("no ACLP server named `style`"), "{}", gone.text);
+    assert!(
+        !gone.ok && gone.text.contains("no ACLP server named `style`"),
+        "{}",
+        gone.text
+    );
     Ok(())
 }
 
@@ -110,7 +146,11 @@ async fn a_bad_entry_fails_startup_commands_naming_the_file() -> R {
     )?;
     let out = run(home.path().into(), repo.clone(), vec!["doctor".into()]).await?;
     assert!(!out.ok);
-    assert!(out.text.contains("config.toml") && out.text.contains("blocking boundary"), "{}", out.text);
+    assert!(
+        out.text.contains("config.toml") && out.text.contains("blocking boundary"),
+        "{}",
+        out.text
+    );
     Ok(())
 }
 
@@ -122,9 +162,20 @@ async fn a_token_comes_from_the_environment_never_the_file() -> R {
     let out = run(
         home.path().into(),
         repo.clone(),
-        ["aclp", "add", "audit", "http://127.0.0.1:9/e", "--event", "tool.finished", "--delivery", "notification", "--token-env", "AUDIT_TOKEN"]
-            .map(String::from)
-            .to_vec(),
+        [
+            "aclp",
+            "add",
+            "audit",
+            "http://127.0.0.1:9/e",
+            "--event",
+            "tool.finished",
+            "--delivery",
+            "notification",
+            "--token-env",
+            "AUDIT_TOKEN",
+        ]
+        .map(String::from)
+        .to_vec(),
     )
     .await?;
     assert!(out.ok, "{}", out.text);

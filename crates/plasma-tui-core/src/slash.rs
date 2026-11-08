@@ -802,7 +802,9 @@ fn aclp(state: &mut AppState, arguments: &str) -> Vec<Effect> {
         }
         ("test", n) if !n.is_empty() => {
             tell(state, &format!("testing {n}"));
-            vec![Effect::TestAclp { name: n.to_string() }]
+            vec![Effect::TestAclp {
+                name: n.to_string(),
+            }]
         }
         _ => {
             warn(

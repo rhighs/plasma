@@ -52,7 +52,11 @@ fn edits_keep_comments_and_unrelated_tables() -> Test {
     assert!(t.contains("name = \"style\"\nurl"), "{t}");
     assert_eq!(t.matches("enabled").count(), 2);
 
-    let mut e = entry("extra", &["tool.requested", "permission.requested"], Delivery::Request);
+    let mut e = entry(
+        "extra",
+        &["tool.requested", "permission.requested"],
+        Delivery::Request,
+    );
     e.token_env = Some("EXTRA_TOKEN".into());
     bindings::append(&f, &e)?;
     let t = std::fs::read_to_string(&f)?;
@@ -115,16 +119,21 @@ fn layers_override_by_name_and_untrusted_projects_do_not_apply() -> Test {
     assert_eq!(names, ["b", "a", "c"]);
     assert!(found[0].trusted && !found[1].trusted && !found[2].trusted);
     assert!(!found[1].entry.enabled);
-    assert!(bindings::resolve(&found, |_| None)?.iter().map(|b| b.name.as_str()).eq(["b"]));
+    assert!(
+        bindings::resolve(&found, |_| None)?
+            .iter()
+            .map(|b| b.name.as_str())
+            .eq(["b"])
+    );
 
     let found = find_layers(&layers, Some(&global), std::slice::from_ref(&project))?;
     assert!(found.iter().all(|f| f.trusted));
-    assert!(
-        bindings::resolve(&found, |_| None)
-            .is_err_and(|e| e.contains("C_TOKEN is not set"))
-    );
+    assert!(bindings::resolve(&found, |_| None).is_err_and(|e| e.contains("C_TOKEN is not set")));
     let on = bindings::resolve(&found, |v| (v == "C_TOKEN").then(|| "secret".to_owned()))?;
-    assert_eq!(on.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(), ["b", "c"]);
+    assert_eq!(
+        on.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(),
+        ["b", "c"]
+    );
     assert_eq!(on[1].token.as_deref(), Some("secret"));
     assert!(!format!("{:?}", on[1]).contains("secret"));
     Ok(())
@@ -139,13 +148,17 @@ fn a_malformed_entry_names_its_file() -> Test {
         dir.join("config.toml"),
         "[[aclp]]\nname = \"a\"\nurl = \"http://127.0.0.1:1/x\"\nbogus = 1\n",
     )?;
-    let err = find_layers(std::slice::from_ref(&dir), Some(&dir), &[]).err().ok_or("accepted")?;
+    let err = find_layers(std::slice::from_ref(&dir), Some(&dir), &[])
+        .err()
+        .ok_or("accepted")?;
     assert!(err.contains("config.toml"), "{err}");
     std::fs::write(
         dir.join("config.toml"),
         "[[aclp]]\nname = \"a\"\nurl = \"http://127.0.0.1:1/x\"\n",
     )?;
-    let err = find_layers(std::slice::from_ref(&dir), Some(&dir), &[]).err().ok_or("accepted")?;
+    let err = find_layers(std::slice::from_ref(&dir), Some(&dir), &[])
+        .err()
+        .ok_or("accepted")?;
     assert!(err.contains("names no event"), "{err}");
     Ok(())
 }
@@ -156,7 +169,10 @@ fn redact_drops_credentials_and_queries() {
         bindings::redact("https://u:p@host.example:8443/aclp?token=abc#x"),
         "https://host.example:8443/aclp"
     );
-    assert_eq!(bindings::redact("http://127.0.0.1:1/x"), "http://127.0.0.1:1/x");
+    assert_eq!(
+        bindings::redact("http://127.0.0.1:1/x"),
+        "http://127.0.0.1:1/x"
+    );
 }
 
 #[test]

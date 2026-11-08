@@ -8,11 +8,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use aclp::events::{
-    ClientInfo, ContentBlock, ErrorOccurredParams, InputSubmittedParams, InteractionRequestedParams,
-    InteractionResolvedParams, ModelChangedParams, ModelFinishedParams, ModelRequestedParams,
-    PermissionRequestedParams, PermissionResolvedParams, RunCancellationRequestedParams,
-    RunFinishedParams, RunStartedParams, SessionEndedParams, SessionStartedParams,
-    ToolFinishedParams, ToolRequestedParams, ToolStartedParams,
+    ClientInfo, ContentBlock, ErrorOccurredParams, InputSubmittedParams,
+    InteractionRequestedParams, InteractionResolvedParams, ModelChangedParams, ModelFinishedParams,
+    ModelRequestedParams, PermissionRequestedParams, PermissionResolvedParams,
+    RunCancellationRequestedParams, RunFinishedParams, RunStartedParams, SessionEndedParams,
+    SessionStartedParams, ToolFinishedParams, ToolRequestedParams, ToolStartedParams,
 };
 use aclp::{Client, ClientError, ClientOptions, ResultSchema};
 use futures_util::future::BoxFuture;
@@ -367,7 +367,12 @@ impl Hook for Aclp {
     }
 
     fn stats(&self) -> Option<Stats> {
-        Some(self.stats.lock().unwrap_or_else(PoisonError::into_inner).clone())
+        Some(
+            self.stats
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone(),
+        )
     }
 }
 
@@ -375,7 +380,9 @@ fn reply(v: &Value, name: &str) -> Outcome {
     let reason = v["reason"].as_str();
     match v["decision"].as_str() {
         Some("deny") => {
-            return Outcome::Deny(reason.map_or_else(|| format!("denied by {name}"), str::to_owned));
+            return Outcome::Deny(
+                reason.map_or_else(|| format!("denied by {name}"), str::to_owned),
+            );
         }
         Some("allow") => return Outcome::Allow,
         _ => {}

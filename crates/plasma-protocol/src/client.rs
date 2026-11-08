@@ -8,13 +8,13 @@
 use crate::error::{Error, Result};
 use crate::location::{LocationQuery, encode_component};
 use crate::types::{
-    AclpInfo, AclpProbe, AgentInfo, AttemptStatus, CommandAttempt, CommandInfo, ConfigEntry, ContextBreakdown,
-    DataEnvelope, FileDiff, FileEntry, FormAnswer, FormInfo, GenerateAnswer, InboxUser,
-    IntegrationInfo, InterruptResponse, LocationInfo, LocationList, McpServer, MermaidDiagram,
-    MermaidRequest, MessagePage, ModelInfo, ModelRef, OAuthAttempt, PermissionReply,
-    PermissionRequest, ReferenceInfo, RetryResponse, ServerInfo, SessionExport, SessionInfo,
-    SessionPage, SkillInfo, TaskInfo, VcsFileStatus, VcsInfo, VcsResponse, WorkflowDefinition,
-    WorkflowDetail, WorkflowRun, WorkflowScript, WorkflowStep,
+    AclpInfo, AclpProbe, AgentInfo, AttemptStatus, CommandAttempt, CommandInfo, ConfigEntry,
+    ContextBreakdown, DataEnvelope, FileDiff, FileEntry, FormAnswer, FormInfo, GenerateAnswer,
+    InboxUser, IntegrationInfo, InterruptResponse, LocationInfo, LocationList, McpServer,
+    MermaidDiagram, MermaidRequest, MessagePage, ModelInfo, ModelRef, OAuthAttempt,
+    PermissionReply, PermissionRequest, ReferenceInfo, RetryResponse, ServerInfo, SessionExport,
+    SessionInfo, SessionPage, SkillInfo, TaskInfo, VcsFileStatus, VcsInfo, VcsResponse,
+    WorkflowDefinition, WorkflowDetail, WorkflowRun, WorkflowScript, WorkflowStep,
 };
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -1660,9 +1660,13 @@ impl Client {
 
     /// `GET /api/aclp/server`.
     pub async fn aclp(&self, location: Option<&LocationQuery>) -> Result<Vec<AclpInfo>> {
-        self.get::<DataEnvelope<Vec<AclpInfo>>>(&ACLP_LIST, ACLP_LIST.path, location_query(location))
-            .await
-            .map(|e| e.data)
+        self.get::<DataEnvelope<Vec<AclpInfo>>>(
+            &ACLP_LIST,
+            ACLP_LIST.path,
+            location_query(location),
+        )
+        .await
+        .map(|e| e.data)
     }
 
     /// `PATCH /api/aclp/server/:name`: enable or disable one server.
@@ -1675,7 +1679,12 @@ impl Client {
         let path = render_path(ACLP_SET.path, &[name]);
         let query = location_query(location);
         let response = self
-            .send(&ACLP_SET, &path, query, Some(&serde_json::json!({ "enabled": enabled })))
+            .send(
+                &ACLP_SET,
+                &path,
+                query,
+                Some(&serde_json::json!({ "enabled": enabled })),
+            )
             .await?;
         decode_json::<DataEnvelope<AclpInfo>>(response)
             .await

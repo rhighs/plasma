@@ -12,9 +12,8 @@ use crate::session::Sessions;
 use crate::transcript::{Block, Emission, Transcript};
 use crate::workflow::WorkflowState;
 use plasma_protocol::{
-    AclpInfo,
-    AgentInfo, CommandInfo, FileEntry, FormAnswer, FormField, FormInfo, FormOption, FormValue,
-    IntegrationInfo, LocationInfo, McpServer, ModelInfo, ModelRef, PermissionReply,
+    AclpInfo, AgentInfo, CommandInfo, FileEntry, FormAnswer, FormField, FormInfo, FormOption,
+    FormValue, IntegrationInfo, LocationInfo, McpServer, ModelInfo, ModelRef, PermissionReply,
     PermissionRequest, ReferenceInfo, SkillInfo,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};

@@ -72,7 +72,13 @@ fn a_context_decision_shows_a_header_and_exactly_what_was_injected() {
 #[test]
 fn colour_marks_only_a_denial_and_mono_carries_none() {
     let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true);
-    let deny = render(theme, HookEffect::Deny { reason: "no".into() }, 80);
+    let deny = render(
+        theme,
+        HookEffect::Deny {
+            reason: "no".into(),
+        },
+        80,
+    );
     let last = deny[0].spans.last().map(|s| s.style);
     assert_eq!(last, Some(theme.style(TextRole::Failed)));
     let ok = render(theme, context(&["x"], 1), 80);
@@ -80,7 +86,9 @@ fn colour_marks_only_a_denial_and_mono_carries_none() {
 
     let mono = Theme::new(ColorTier::Mono, GlyphTier::Blocks, true);
     for effect in [
-        HookEffect::Deny { reason: "no".into() },
+        HookEffect::Deny {
+            reason: "no".into(),
+        },
         context(&["x"], 1),
         HookEffect::Rewrite {
             tool: Some("write".into()),
@@ -133,7 +141,10 @@ fn a_long_context_is_cut_to_a_bounded_body_with_a_pointer_to_the_rest() {
     let lines = render(theme, context(&refs, 300), 80);
     let all: Vec<String> = lines.iter().map(text).collect();
     assert_eq!(all.len(), 1 + 6 + 1, "{all:?}");
-    assert!(all.last().is_some_and(|l| l.contains("+24 more rows") && l.contains("/aclp recent")));
+    assert!(
+        all.last()
+            .is_some_and(|l| l.contains("+24 more rows") && l.contains("/aclp recent"))
+    );
 }
 
 #[test]
@@ -149,7 +160,10 @@ fn a_failure_burst_is_one_dim_line() {
     );
     assert_eq!(lines.len(), 1);
     let t = text(&lines[0]);
-    assert!(t.contains("aclp style: 3 failed deliveries at input.submitted: timed out"), "{t}");
+    assert!(
+        t.contains("aclp style: 3 failed deliveries at input.submitted: timed out"),
+        "{t}"
+    );
     assert_eq!(
         lines[0].spans.last().map(|s| s.style),
         Some(theme.style(TextRole::Faint))
@@ -168,7 +182,11 @@ fn a_failure_burst_is_one_dim_line() {
 #[test]
 fn a_narrow_terminal_wraps_instead_of_overflowing() {
     let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true);
-    let lines = render(theme, context(&["a long line of injected context that must wrap"], 46), 24);
+    let lines = render(
+        theme,
+        context(&["a long line of injected context that must wrap"], 46),
+        24,
+    );
     for l in &lines {
         assert!(measure(&text(l)) <= 24, "{}", text(l));
     }
@@ -177,11 +195,17 @@ fn a_narrow_terminal_wraps_instead_of_overflowing() {
 mod common;
 
 #[test]
-fn the_aclp_overlay_lists_servers_with_state_stats_and_a_hint() -> Result<(), Box<dyn std::error::Error>> {
+fn the_aclp_overlay_lists_servers_with_state_stats_and_a_hint()
+-> Result<(), Box<dyn std::error::Error>> {
     for tier in TIERS {
         let theme = Theme::new(tier, GlyphTier::Ascii, true);
         let mut state = common::ready();
-        update(&mut state, Msg::PushOverlay { overlay: Overlay::Aclp });
+        update(
+            &mut state,
+            Msg::PushOverlay {
+                overlay: Overlay::Aclp,
+            },
+        );
         let servers: Vec<plasma_protocol::AclpInfo> = serde_json::from_value(serde_json::json!([
             {
                 "name": "style", "url": "http://127.0.0.1:8787/aclp",
@@ -199,12 +223,7 @@ fn the_aclp_overlay_lists_servers_with_state_stats_and_a_hint() -> Result<(), Bo
         update(&mut state, Msg::AclpLoaded(servers));
         let shown = view(&state, 5_000.0, 120, theme).ok_or("the overlay is drawn")?;
         assert_eq!(shown.title, "aclp servers");
-        let body: String = shown
-            .lines
-            .iter()
-            .map(text)
-            .collect::<Vec<_>>()
-            .join("\n");
+        let body: String = shown.lines.iter().map(text).collect::<Vec<_>>().join("\n");
         assert!(body.contains("style"), "{body}");
         assert!(body.contains("1 denied, 2 injected, 1 failed"), "{body}");
         assert!(body.contains("1 failed"), "{body}");

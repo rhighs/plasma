@@ -333,7 +333,10 @@ impl HookNote {
                     .iter()
                     .filter_map(|l| l.as_str().map(str::to_string))
                     .collect(),
-                bytes: o.get("bytes").and_then(serde_json::Value::as_u64).unwrap_or(0),
+                bytes: o
+                    .get("bytes")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0),
                 truncated: o.get("truncated") == Some(&serde_json::Value::Bool(true)),
             },
             _ => return None,
@@ -390,7 +393,10 @@ impl TranscriptMessage {
                     .as_ref()
                     .is_some_and(|m| m.get("source") == Some(&serde_json::json!("aclp"))) =>
             {
-                let note = synthetic.metadata.as_ref().and_then(HookNote::from_metadata);
+                let note = synthetic
+                    .metadata
+                    .as_ref()
+                    .and_then(HookNote::from_metadata);
                 Self {
                     id: synthetic.id.clone(),
                     created: synthetic.time.created,

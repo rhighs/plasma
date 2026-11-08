@@ -3,9 +3,9 @@
 //! durable event is broadcast after it commits.
 
 pub mod agent;
+pub mod bindings;
 mod compact;
 mod history;
-pub mod bindings;
 mod hooks;
 pub mod prompt;
 mod task;
@@ -373,12 +373,26 @@ impl Kernel {
         let mut cfg = self.inner.cfg.clone();
         cfg.aclp = bindings;
         let hooks = hooks(&cfg, &self.inner.drops)?;
-        let notify = notifiers(&hooks, &cfg, &self.inner.drops, &self.inner.bus, &self.inner.head)?;
+        let notify = notifiers(
+            &hooks,
+            &cfg,
+            &self.inner.drops,
+            &self.inner.bus,
+            &self.inner.head,
+        )?;
         if self.inner.stopping.load(Ordering::Acquire) {
             return Err(Error::Stopped);
         }
-        *self.inner.hooks.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(hooks);
-        *self.inner.notify.lock().unwrap_or_else(PoisonError::into_inner) = notify;
+        *self
+            .inner
+            .hooks
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = Arc::new(hooks);
+        *self
+            .inner
+            .notify
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = notify;
         Ok(())
     }
 

@@ -1626,19 +1626,17 @@ async fn a_key_or_a_custom_provider_logs_in_and_lists_its_models() -> Test {
     Ok(())
 }
 
-async fn aclp_endpoint(
-    reply: Value,
-) -> Result<String, Box<dyn std::error::Error>> {
+async fn aclp_endpoint(reply: Value) -> Result<String, Box<dyn std::error::Error>> {
     let schema = plasma_kernel::result_schema()?;
-    let cbs = aclp::Callbacks::new().request(&schema, move |_: aclp::events::InputSubmittedParams| {
-        let reply = reply.clone();
-        async move { Ok::<_, std::convert::Infallible>(reply) }
-    });
+    let cbs =
+        aclp::Callbacks::new().request(&schema, move |_: aclp::events::InputSubmittedParams| {
+            let reply = reply.clone();
+            async move { Ok::<_, std::convert::Infallible>(reply) }
+        });
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("http://{}/events", listener.local_addr()?);
     tokio::spawn(
-        aclp::Server::new(cbs, aclp::ServerOptions::new())?
-            .serve(listener, std::future::pending()),
+        aclp::Server::new(cbs, aclp::ServerOptions::new())?.serve(listener, std::future::pending()),
     );
     Ok(url)
 }
@@ -1665,7 +1663,10 @@ async fn an_aclp_decision_shows_live_and_in_the_message_list() -> Test {
         .ok_or("no session.hook.decided")?;
     assert_eq!(hook.data["message"]["metadata"]["source"], "aclp");
     assert_eq!(hook.data["message"]["metadata"]["actor"], "style");
-    assert_eq!(hook.data["message"]["metadata"]["outcome"]["type"], "context");
+    assert_eq!(
+        hook.data["message"]["metadata"]["outcome"]["type"],
+        "context"
+    );
     assert_eq!(
         hook.data["message"]["metadata"]["outcome"]["context"],
         json!(["use tabs", "be brief"])
@@ -1703,7 +1704,10 @@ async fn aclp_servers_list_toggle_and_test_over_http() -> Test {
     )?;
 
     let all = h.client.aclp(None).await?;
-    let one = all.iter().find(|a| a.name == "fixture").ok_or("not listed")?;
+    let one = all
+        .iter()
+        .find(|a| a.name == "fixture")
+        .ok_or("not listed")?;
     assert_eq!(one.url, endpoint);
     assert_eq!(one.events, ["input.submitted"]);
     assert_eq!(one.delivery, "request");
@@ -1718,12 +1722,7 @@ async fn aclp_servers_list_toggle_and_test_over_http() -> Test {
     let p = h.client.aclp_test("fixture", None).await?;
     assert!(p.handshake.is_none(), "{p:?}");
     assert!(p.discovery.is_some());
-    assert!(
-        h.client
-            .aclp_set("nope", true, None)
-            .await
-            .is_err()
-    );
+    assert!(h.client.aclp_set("nope", true, None).await.is_err());
     h.shutdown().await;
     Ok(())
 }

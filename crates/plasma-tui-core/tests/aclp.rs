@@ -63,7 +63,11 @@ fn a_context_decision_becomes_a_hook_block_with_its_text() -> Test {
         }
     );
     let blocks = state.blocks();
-    assert!(blocks.iter().any(|b| matches!(&b.kind, BlockKind::Hook(n) if n.actor == "style")));
+    assert!(
+        blocks
+            .iter()
+            .any(|b| matches!(&b.kind, BlockKind::Hook(n) if n.actor == "style"))
+    );
     Ok(())
 }
 
@@ -85,7 +89,10 @@ fn rewrite_and_deny_keep_their_arguments_and_reason() -> Test {
         "e2",
         "session.hook.decided",
         1501.0,
-        decided(json!({ "type": "deny", "reason": "blocked by policy" }), "msg_aclp_2"),
+        decided(
+            json!({ "type": "deny", "reason": "blocked by policy" }),
+            "msg_aclp_2",
+        ),
     )?;
     let n = hooks(&state);
     assert_eq!(
@@ -197,7 +204,11 @@ fn a_decision_for_a_session_we_do_not_show_is_ignored() -> Test {
     Ok(())
 }
 
-fn server(name: &str, state: &str, stats: Option<serde_json::Value>) -> Result<AclpInfo, Box<dyn std::error::Error>> {
+fn server(
+    name: &str,
+    state: &str,
+    stats: Option<serde_json::Value>,
+) -> Result<AclpInfo, Box<dyn std::error::Error>> {
     Ok(serde_json::from_value(json!({
         "name": name, "url": "http://127.0.0.1:1/x", "events": ["input.submitted"],
         "delivery": "request", "state": state, "file": "/p/.plasma/config.toml",
@@ -215,10 +226,14 @@ fn slash_aclp_opens_the_list_and_enter_toggles() -> Test {
     update(
         &mut state,
         Msg::AclpLoaded(vec![
-            server("style", "enabled", Some(json!({
-                "allows": 0, "denies": 1, "contexts": 2, "rewrites": 0,
-                "delivered": 0, "failures": 1, "timeouts": 0, "lastMs": 12, "last": "context"
-            })))?,
+            server(
+                "style",
+                "enabled",
+                Some(json!({
+                    "allows": 0, "denies": 1, "contexts": 2, "rewrites": 0,
+                    "delivered": 0, "failures": 1, "timeouts": 0, "lastMs": 12, "last": "context"
+                })),
+            )?,
             server("audit", "disabled", None)?,
         ]),
     );
@@ -229,7 +244,10 @@ fn slash_aclp_opens_the_list_and_enter_toggles() -> Test {
     };
     assert_eq!(rows.len(), 2);
     let first = format!("{:?}", rows[0]);
-    assert!(first.contains("1 denied") && first.contains("2 injected") && first.contains("last 12 ms"), "{first}");
+    assert!(
+        first.contains("1 denied") && first.contains("2 injected") && first.contains("last 12 ms"),
+        "{first}"
+    );
     Ok(())
 }
 
@@ -238,15 +256,23 @@ fn slash_aclp_verbs_send_their_effects() -> Test {
     let mut state = ready();
     assert_eq!(
         submitted(&mut state, "/aclp disable style"),
-        vec![Effect::SetAclp { name: "style".into(), enabled: false }]
+        vec![Effect::SetAclp {
+            name: "style".into(),
+            enabled: false
+        }]
     );
     assert_eq!(
         submitted(&mut state, "/aclp enable style"),
-        vec![Effect::SetAclp { name: "style".into(), enabled: true }]
+        vec![Effect::SetAclp {
+            name: "style".into(),
+            enabled: true
+        }]
     );
     assert_eq!(
         submitted(&mut state, "/aclp test style"),
-        vec![Effect::TestAclp { name: "style".into() }]
+        vec![Effect::TestAclp {
+            name: "style".into()
+        }]
     );
     assert!(submitted(&mut state, "/aclp enable").is_empty());
     Ok(())
@@ -260,7 +286,10 @@ fn slash_aclp_recent_lists_the_latest_decisions() -> Test {
         "e1",
         "session.hook.decided",
         1500.0,
-        decided(json!({ "type": "context", "context": ["use tabs"], "bytes": 8 }), "msg_aclp_1"),
+        decided(
+            json!({ "type": "context", "context": ["use tabs"], "bytes": 8 }),
+            "msg_aclp_1",
+        ),
     )?;
     assert!(submitted(&mut state, "/aclp recent").is_empty());
     let text = state
@@ -272,6 +301,9 @@ fn slash_aclp_recent_lists_the_latest_decisions() -> Test {
             _ => None,
         })
         .ok_or("no notice")?;
-    assert!(text.contains("style: injected 1 line (8 bytes) at input.submitted: use tabs"), "{text}");
+    assert!(
+        text.contains("style: injected 1 line (8 bytes) at input.submitted: use tabs"),
+        "{text}"
+    );
     Ok(())
 }

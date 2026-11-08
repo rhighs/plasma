@@ -1116,7 +1116,10 @@ async fn an_aclp_context_decision_records_its_text_and_counts() -> Test {
         .ok_or("no decision")?;
     assert_eq!(d.data["method"], "input.submitted");
     assert_eq!(d.data["outcome"]["type"], "context");
-    assert_eq!(d.data["outcome"]["context"], json!(["use tabs", "be brief"]));
+    assert_eq!(
+        d.data["outcome"]["context"],
+        json!(["use tabs", "be brief"])
+    );
     assert_eq!(d.data["outcome"]["bytes"], 16);
     let stats = k.aclp_stats();
     let (name, s) = stats.first().ok_or("no stats")?;

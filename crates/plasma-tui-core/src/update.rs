@@ -607,7 +607,10 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                         Some(e) => format!("no discovery document ({e})"),
                     });
                     if !p.missing.is_empty() {
-                        lines.push(format!("the server does not list: {}", p.missing.join(", ")));
+                        lines.push(format!(
+                            "the server does not list: {}",
+                            p.missing.join(", ")
+                        ));
                     }
                     lines.join("\n")
                 }
@@ -2087,7 +2090,8 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         "session.hook.decided" => {
             if let Some(data) = decode::<HookDecided>(event)
                 && in_transcript_scope(state, &data.session_id)
-                && let Ok(message) = serde_json::from_value::<plasma_protocol::SessionMessage>(data.message)
+                && let Ok(message) =
+                    serde_json::from_value::<plasma_protocol::SessionMessage>(data.message)
             {
                 state
                     .transcript

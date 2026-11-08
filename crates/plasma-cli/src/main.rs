@@ -905,7 +905,11 @@ async fn doctor() -> Result<u8, String> {
         println!("layer      {} ({trust})", x.dir.display());
     }
     println!("rules      {} from config.toml", l.rule_count);
-    let applied = l.aclp.iter().filter(|f| f.entry.enabled && f.trusted).count();
+    let applied = l
+        .aclp
+        .iter()
+        .filter(|f| f.entry.enabled && f.trusted)
+        .count();
     println!("aclp       {} configured, {applied} apply", l.aclp.len());
     let env = plasma_kernel::prompt::Env::detect(Path::new(&l.dir));
     let system = plasma_kernel::prompt::build(&env);
