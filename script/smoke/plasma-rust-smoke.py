@@ -9,6 +9,7 @@ terminal restore and registration cleanup.
     PLASMA_BIN=target/release/plasma script/smoke/plasma-rust-smoke.py
 """
 
+import faulthandler
 import fcntl
 import http.server
 import json
@@ -64,6 +65,14 @@ class Mock(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("content-type", "text/event-stream")
         self.end_headers()
+        if "Session goal:" in user:
+            self.wfile.write(b"".join(text_chunks("Working on it.")))
+            self.wfile.flush()
+            return
+        if "Continue working toward the session goal" in user:
+            self.wfile.write(b"".join(text_chunks("All done.\n", "GOAL COMPLETE")))
+            self.wfile.flush()
+            return
         if "hang" in user and not tool_done:
             self.wfile.write(sse({"choices": [{"index": 0, "delta": {"content": "partial answer"}}]}))
             self.wfile.flush()
@@ -89,6 +98,23 @@ class Mock(http.server.BaseHTTPRequestHandler):
         for c in chunks:
             self.wfile.write(c)
             self.wfile.flush()
+
+
+def skipped_match(hay, want):
+    """Whether `want` occurs in `hay`, where NUL is a cell a repaint skipped:
+    it matches any one character and may also stand between two of them. One
+    pass, linear in `hay`; a regex for the same rule backtracks exponentially
+    when a long needle is absent."""
+    m = len(want)
+    masks = {}
+    for j, c in enumerate(want):
+        masks[c] = masks.get(c, 0) | (1 << j)
+    full, last, d = (1 << m) - 1, 1 << (m - 1), 0
+    for h in hay:
+        d = (d | ((d << 1) | 1)) & full if h == "\0" else ((d << 1) | 1) & masks.get(h, 0)
+        if d & last:
+            return True
+    return False
 
 
 class Pty:
@@ -138,10 +164,10 @@ class Pty:
     def wait_for(self, needle, timeout=15):
         """Repaints move the cursor between words, so whitespace is ignored,
         and a cell a repaint skipped matches any character."""
-        want = re.compile("\0*".join(f"(?:{re.escape(c)}|\0)" for c in "".join(needle.split())))
+        want = "".join(needle.split())
         end = time.time() + timeout
         while time.time() < end:
-            if want.search("".join(self.cells().split())):
+            if skipped_match("".join(self.cells().split()), want):
                 return True
             if self.child.poll() is not None:
                 break
@@ -161,6 +187,7 @@ class Pty:
 
 
 def main():
+    faulthandler.dump_traceback_later(int(os.environ.get("SMOKE_TIMEOUT", "600")), exit=True)
     plasma = os.environ.get("PLASMA_BIN") or os.path.join(REPO, "target/debug/plasma")
     if not os.access(plasma, os.X_OK):
         print(f"build first: cargo build -p plasma-cli -p plasma-tui ({plasma} missing)", file=sys.stderr)
@@ -233,6 +260,13 @@ def main():
     p.send("!")
     p.submit("printf 'shell-%s' ok")
     check("a ! command shows its output", p.wait_for("shell-ok"))
+
+    p.submit("/goal make a.txt say hello")
+    check("a goal shows its description, not its prompt", p.wait_for("Goal set: make a.txt say hello"))
+    check("a goal without the completion line continues", p.wait_for("Goal: continuing (1)"))
+    check("a goal ends on the completion line", p.wait_for("Goal completed"))
+    p.submit("/goal status")
+    check("goal status shows its progress", p.wait_for("Goal completed: make a.txt say hello (1 continuation)"))
 
     p.submit("spawn helper")
     check("a background agent reports back", p.wait_for("Agent \u201chelper job\u201d completed", 30))

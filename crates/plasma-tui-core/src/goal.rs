@@ -74,7 +74,10 @@ pub fn summary(metadata: Option<&Value>) -> String {
         .and_then(Value::as_u64)
         .unwrap_or(0);
     if used > 0 {
-        notes.push(format!("{used} continuations"));
+        notes.push(format!(
+            "{used} continuation{}",
+            if used == 1 { "" } else { "s" }
+        ));
     }
     if let Some(reason) = goal.get("reason").and_then(Value::as_str)
         && status == "paused"
