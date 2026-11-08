@@ -1267,6 +1267,7 @@ mod tests {
     fn every_operation_is_handled_or_listed_unsupported() {
         let src = [
             include_str!("lib.rs"),
+            include_str!("aclp.rs"),
             include_str!("flows.rs"),
             include_str!("login.rs"),
         ]
