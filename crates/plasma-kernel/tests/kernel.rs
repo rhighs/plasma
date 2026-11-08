@@ -2975,6 +2975,96 @@ async fn an_mcp_tool_is_offered_asked_about_and_run() -> Test {
         let sent = bodies.lock().map_err(|e| e.to_string())?;
         assert!(tool_names(&sent[0]).contains(&"mcp__ping__echo".to_owned()));
     }
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_rule_allows_or_denies_an_mcp_server_by_pattern() -> Test {
+    let e = env()?;
+    let mcp = mcp_server().await?;
+    let (url, _) = serve(vec![
+        tool("call_1", "mcp__ping__echo", json!({"text": "hi"})),
+        text("done"),
+    ])
+    .await?;
+    let mut c = with_mcp(cfg(&e.data, &url), &mcp);
+    c.rules
+        .push(Rule::new("mcp", "mcp__ping__*", Action::Allow)?);
+    let k = Kernel::open(&e.data, c)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "ping it").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    assert_eq!(tool_data(&k, &sid).await?["status"], "completed");
+    assert!(of(&events(&k, &sid).await?, kind::REQUEST_OPENED).is_empty());
+    k.shutdown().await;
+
+    let e = env()?;
+    let (url, _) = serve(vec![
+        tool("call_1", "mcp__ping__echo", json!({"text": "hi"})),
+        text("done"),
+    ])
+    .await?;
+    let mut c = with_mcp(cfg(&e.data, &url), &mcp);
+    c.rules
+        .push(Rule::new("mcp", "mcp__ping__*", Action::Deny)?);
+    let k = Kernel::open(&e.data, c)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "ping it").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    let tool = tool_data(&k, &sid).await?;
+    assert_eq!(tool["status"], "error");
+    assert!(
+        tool["output"]
+            .as_str()
+            .is_some_and(|o| o.contains("denied")),
+        "{tool}"
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_mcp_server_that_cannot_start_is_reported_and_the_turn_still_runs() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![text("hello")]).await?;
+    let mut c = cfg(&e.data, &url);
+    c.mcp.push(plasma_mcp::ServerCfg {
+        name: "gone".into(),
+        transport: plasma_mcp::Transport::Stdio {
+            command: "/nonexistent/mcp-server".into(),
+            args: Vec::new(),
+            env: Vec::new(),
+            cwd: None,
+        },
+        tools: None,
+        timeout: Duration::from_secs(10),
+    });
+    let k = Kernel::open(&e.data, c)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "hi").await?;
+    let Signal::Live { data, .. } = until(&mut rx, kind::MCP_FAILED).await? else {
+        return Err("expected a live event".into());
+    };
+    assert_eq!(data["server"], "gone");
+    assert!(
+        data["error"]
+            .as_str()
+            .is_some_and(|m| m.contains("cannot start")),
+        "{data}"
+    );
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    {
+        let sent = bodies.lock().map_err(|e| e.to_string())?;
+        assert!(!tool_names(&sent[0]).iter().any(|n| n.starts_with("mcp__")));
+    }
+    k.shutdown().await;
+    Ok(())
+}
+
 fn goal_of(evs: &[Event]) -> Option<Value> {
     of(evs, kind::SESSION_UPDATED)
         .iter()
@@ -3050,47 +3140,6 @@ async fn a_goal_keeps_working_until_the_model_claims_it_complete() -> Test {
 }
 
 #[tokio::test]
-async fn a_rule_allows_or_denies_an_mcp_server_by_pattern() -> Test {
-    let e = env()?;
-    let mcp = mcp_server().await?;
-    let (url, _) = serve(vec![
-        tool("call_1", "mcp__ping__echo", json!({"text": "hi"})),
-        text("done"),
-    ])
-    .await?;
-    let mut c = with_mcp(cfg(&e.data, &url), &mcp);
-    c.rules
-        .push(Rule::new("mcp", "mcp__ping__*", Action::Allow)?);
-    let k = Kernel::open(&e.data, c)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "ping it").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
-    assert_eq!(tool_data(&k, &sid).await?["status"], "completed");
-    assert!(of(&events(&k, &sid).await?, kind::REQUEST_OPENED).is_empty());
-    k.shutdown().await;
-
-    let e = env()?;
-    let (url, _) = serve(vec![
-        tool("call_1", "mcp__ping__echo", json!({"text": "hi"})),
-        text("done"),
-    ])
-    .await?;
-    let mut c = with_mcp(cfg(&e.data, &url), &mcp);
-    c.rules
-        .push(Rule::new("mcp", "mcp__ping__*", Action::Deny)?);
-    let k = Kernel::open(&e.data, c)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "ping it").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
-    let tool = tool_data(&k, &sid).await?;
-    assert_eq!(tool["status"], "error");
-    assert!(
-        tool["output"]
-            .as_str()
-            .is_some_and(|o| o.contains("denied")),
-        "{tool}"
 async fn a_goal_pauses_after_the_continuation_cap() -> Test {
     let e = env()?;
     std::fs::write(e.work.join("a.txt"), "hi")?;
@@ -3118,40 +3167,6 @@ async fn a_goal_pauses_after_the_continuation_cap() -> Test {
 }
 
 #[tokio::test]
-async fn an_mcp_server_that_cannot_start_is_reported_and_the_turn_still_runs() -> Test {
-    let e = env()?;
-    let (url, bodies) = serve(vec![text("hello")]).await?;
-    let mut c = cfg(&e.data, &url);
-    c.mcp.push(plasma_mcp::ServerCfg {
-        name: "gone".into(),
-        transport: plasma_mcp::Transport::Stdio {
-            command: "/nonexistent/mcp-server".into(),
-            args: Vec::new(),
-            env: Vec::new(),
-            cwd: None,
-        },
-        tools: None,
-        timeout: Duration::from_secs(10),
-    });
-    let k = Kernel::open(&e.data, c)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "hi").await?;
-    let Signal::Live { data, .. } = until(&mut rx, kind::MCP_FAILED).await? else {
-        return Err("expected a live event".into());
-    };
-    assert_eq!(data["server"], "gone");
-    assert!(
-        data["error"]
-            .as_str()
-            .is_some_and(|m| m.contains("cannot start")),
-        "{data}"
-    );
-    until(&mut rx, kind::TURN_FINISHED).await?;
-    {
-        let sent = bodies.lock().map_err(|e| e.to_string())?;
-        assert!(!tool_names(&sent[0]).iter().any(|n| n.starts_with("mcp__")));
-    }
 async fn a_goal_pauses_when_two_continuations_use_no_tools() -> Test {
     let e = env()?;
     let (url, bodies) = serve(vec![text("hmm"), text("hmm"), text("hmm")]).await?;

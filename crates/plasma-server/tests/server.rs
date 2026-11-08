@@ -1672,28 +1672,6 @@ async fn an_aclp_decision_shows_live_and_in_the_message_list() -> Test {
         hook.data["message"]["metadata"]["outcome"]["context"],
         json!(["use tabs", "be brief"])
     );
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_synthetic_message_runs_a_turn_and_reads_back_by_its_description() -> Test {
-    let h = Harness::start(vec![text(&["ok"])]).await?;
-    let mut ev = h.events().await?;
-    let sid = h.session().await?;
-    h.client
-        .synthetic(
-            &sid,
-            &SyntheticRequest {
-                text: "do the thing".into(),
-                description: Some("Thing".into()),
-                metadata: Some(json!({ "source": "test" })),
-            },
-        )
-        .await?;
-    let seen = until(&mut ev, "session.execution.succeeded").await?;
-    let queued = seen
-        .iter()
-        .find(|e| e.event_type == "session.inbox.enqueued")
-        .ok_or("no enqueue")?;
-    assert_eq!(queued.data["item"]["type"], "synthetic");
-    assert_eq!(queued.data["item"]["payload"]["description"], "Thing");
 
     let page = h
         .client
@@ -1708,12 +1686,6 @@ async fn a_synthetic_message_runs_a_turn_and_reads_back_by_its_description() -> 
         })
         .collect();
     assert_eq!(notes, ["aclp style: injected 16 bytes of context"]);
-    let SessionMessage::Synthetic(m) = &page.data[1] else {
-        return Err("oldest message is not synthetic".into());
-    };
-    assert_eq!(m.text, "do the thing");
-    assert_eq!(m.description.as_deref(), Some("Thing"));
-    assert_eq!(m.metadata, Some(json!({ "source": "test" })));
     h.shutdown().await;
     Ok(())
 }
@@ -1752,6 +1724,48 @@ async fn aclp_servers_list_toggle_and_test_over_http() -> Test {
     assert!(p.handshake.is_none(), "{p:?}");
     assert!(p.discovery.is_some());
     assert!(h.client.aclp_set("nope", true, None).await.is_err());
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_synthetic_message_runs_a_turn_and_reads_back_by_its_description() -> Test {
+    let h = Harness::start(vec![text(&["ok"])]).await?;
+    let mut ev = h.events().await?;
+    let sid = h.session().await?;
+    h.client
+        .synthetic(
+            &sid,
+            &SyntheticRequest {
+                text: "do the thing".into(),
+                description: Some("Thing".into()),
+                metadata: Some(json!({ "source": "test" })),
+            },
+        )
+        .await?;
+    let seen = until(&mut ev, "session.execution.succeeded").await?;
+    let queued = seen
+        .iter()
+        .find(|e| e.event_type == "session.inbox.enqueued")
+        .ok_or("no enqueue")?;
+    assert_eq!(queued.data["item"]["type"], "synthetic");
+    assert_eq!(queued.data["item"]["payload"]["description"], "Thing");
+
+    let page = h
+        .client
+        .messages(&sid, &MessageListQuery::default())
+        .await?;
+    let SessionMessage::Synthetic(m) = &page.data[1] else {
+        return Err("oldest message is not synthetic".into());
+    };
+    assert_eq!(m.text, "do the thing");
+    assert_eq!(m.description.as_deref(), Some("Thing"));
+    assert_eq!(m.metadata, Some(json!({ "source": "test" })));
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_goal_set_through_the_api_persists_runs_and_completes() -> Test {
     let h = Harness::start(vec![text(&["done\nGOAL COMPLETE"])]).await?;
     let sid = h.session().await?;
