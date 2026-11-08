@@ -891,14 +891,17 @@ impl Renderer {
                 ),
             ),
         };
-        let mut out = vec![Line::from(vec![
-            Span::styled(format!("{} ", theme.bullet()), theme.style(TextRole::Faint)),
-            Span::styled(
-                format!("aclp {}: ", sanitise(&note.actor)),
-                theme.style(TextRole::Faint),
-            ),
-            Span::styled(one_line(&head), theme.style(tone)),
-        ])];
+        let mut out = wrap_spans(
+            &[
+                Span::styled(format!("{} ", theme.bullet()), theme.style(TextRole::Faint)),
+                Span::styled(
+                    format!("aclp {}: ", sanitise(&note.actor)),
+                    theme.style(TextRole::Faint),
+                ),
+                Span::styled(one_line(&head), theme.style(tone)),
+            ],
+            width,
+        );
         let mut body: Vec<Line<'static>> = Vec::new();
         match &note.effect {
             HookEffect::Context {

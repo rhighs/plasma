@@ -978,17 +978,26 @@ pub fn aclp_rows(state: &AppState) -> Vec<Row> {
                 server.delivery,
                 server.events.join(", ")
             );
-            detail.push_str(&format!(" · {}", server.url));
             if let Some(s) = &server.stats {
-                let failed = s.failures + s.timeouts;
-                detail.push_str(&format!(
-                    " · {} allowed, {} denied, {} injected, {} rewritten, {failed} failed",
-                    s.allows, s.denies, s.contexts, s.rewrites
-                ));
+                let counts: Vec<String> = [
+                    (s.allows, "allowed"),
+                    (s.denies, "denied"),
+                    (s.contexts, "injected"),
+                    (s.rewrites, "rewritten"),
+                    (s.failures + s.timeouts, "failed"),
+                ]
+                .into_iter()
+                .filter(|(n, _)| *n > 0)
+                .map(|(n, w)| format!("{n} {w}"))
+                .collect();
+                if !counts.is_empty() {
+                    detail.push_str(&format!(" · {}", counts.join(", ")));
+                }
                 if let Some(ms) = s.last_ms {
                     detail.push_str(&format!(" · last {ms} ms"));
                 }
             }
+            detail.push_str(&format!(" · {}", server.url));
             Row::new(server.name.clone(), server.name.clone())
                 .detail(detail)
                 .state(row_state)
