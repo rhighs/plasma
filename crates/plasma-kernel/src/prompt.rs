@@ -65,6 +65,18 @@ pub fn global() -> Option<PathBuf> {
     std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".plasma"))
 }
 
+/// Project directories `plasma trust` listed, from `~/.plasma/trusted`.
+pub fn trusted() -> Vec<PathBuf> {
+    global()
+        .and_then(|g| std::fs::read_to_string(g.join("trusted")).ok())
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(PathBuf::from)
+        .collect()
+}
+
 /// Every `.plasma` folder that applies to `cwd`, outermost first: `~/.plasma`,
 /// then each one between the home directory and `cwd`.
 pub fn layers(cwd: &Path) -> Vec<PathBuf> {

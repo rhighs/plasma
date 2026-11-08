@@ -3,12 +3,12 @@
 //! `Hook` trait, keyed by the event's method.
 
 use std::fmt;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use aclp::events::{
-    ContentBlock, ErrorOccurredParams, InputSubmittedParams, InteractionRequestedParams,
+    ClientInfo, ContentBlock, ErrorOccurredParams, InputSubmittedParams, InteractionRequestedParams,
     InteractionResolvedParams, ModelChangedParams, ModelFinishedParams, ModelRequestedParams,
     PermissionRequestedParams, PermissionResolvedParams, RunCancellationRequestedParams,
     RunFinishedParams, RunStartedParams, SessionEndedParams, SessionStartedParams,
@@ -148,27 +148,103 @@ pub trait Hook: Send + Sync + fmt::Debug {
         false
     }
     fn call<'a>(&'a self, ev: &'a Lifecycle) -> BoxFuture<'a, Result<Outcome, String>>;
+    /// Called with every finished call so a hook can keep its own counters.
+    fn observe(&self, _: Seen, _: Duration) {}
+    fn stats(&self) -> Option<Stats> {
+        None
+    }
 }
 
-/// One ACLP endpoint bound to one event.
-#[derive(Debug, Clone, Deserialize)]
+/// What one call to a hook came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Seen {
+    Noop,
+    Allow,
+    Deny,
+    Context,
+    Rewrite,
+    Title,
+    Failed,
+    Timeout,
+    /// A notification the endpoint accepted.
+    Delivered,
+}
+
+/// An ACLP binding's counters for this process.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Stats {
+    pub allows: u64,
+    pub denies: u64,
+    pub contexts: u64,
+    pub rewrites: u64,
+    pub delivered: u64,
+    pub failures: u64,
+    pub timeouts: u64,
+    pub last_ms: Option<u64>,
+    pub last: Option<String>,
+}
+
+/// One ACLP endpoint bound to one or more events, all delivered the same way.
+#[derive(Clone)]
 pub struct Binding {
-    pub event: String,
+    pub name: String,
+    pub events: Vec<String>,
     pub url: String,
     pub delivery: Delivery,
-    #[serde(default = "default_deadline")]
     pub deadline_ms: u64,
     /// The endpoint's immutable contract version, recorded on decisions.
-    #[serde(default = "default_version")]
     pub version: String,
+    /// Sent as `Authorization: Bearer`; never logged.
+    pub token: Option<String>,
 }
 
-fn default_deadline() -> u64 {
-    2_000
+impl Binding {
+    pub fn new(name: &str, events: &[&str], url: &str, delivery: Delivery) -> Self {
+        Self {
+            name: name.to_owned(),
+            events: events.iter().map(|e| (*e).to_owned()).collect(),
+            url: url.to_owned(),
+            delivery,
+            deadline_ms: 2_000,
+            version: "1".into(),
+            token: None,
+        }
+    }
 }
 
-fn default_version() -> String {
-    "1".into()
+impl fmt::Debug for Binding {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Binding")
+            .field("name", &self.name)
+            .field("events", &self.events)
+            .field("url", &self.url)
+            .field("delivery", &self.delivery)
+            .field("deadline_ms", &self.deadline_ms)
+            .field("version", &self.version)
+            .field("token", &self.token.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
+}
+
+/// The ACLP client of one binding: its deadline, bearer token, identity and
+/// the events it consents to send.
+pub(crate) fn client_for(
+    b: &Binding,
+    on_error: impl Fn(&ClientError) + Send + Sync + 'static,
+) -> Result<Client, String> {
+    let mut opts = ClientOptions::new(&b.url)
+        .timeout(Duration::from_millis(b.deadline_ms))
+        .client(ClientInfo {
+            name: "plasma".into(),
+            version: Some(env!("CARGO_PKG_VERSION").into()),
+            harness: None,
+        })
+        .events(b.events.clone())
+        .on_error(on_error);
+    if let Some(t) = &b.token {
+        opts = opts.authorization(format!("Bearer {t}"));
+    }
+    Client::new(opts).map_err(|e| e.to_string())
 }
 
 /// Plasma's result contract for ACLP request callbacks; an empty object is a
@@ -192,34 +268,35 @@ pub(crate) struct Aclp {
     b: Binding,
     client: Client,
     schema: ResultSchema<Value>,
+    stats: Mutex<Stats>,
 }
 
 impl Aclp {
     pub(crate) fn new(b: Binding, drops: Arc<AtomicU64>) -> Result<Self, String> {
-        if !EMITTED.contains(&b.event.as_str()) {
-            return Err(format!(
-                "ACLP binding for `{}`: plasma does not emit this event",
-                b.event
-            ));
+        let name = b.name.clone();
+        let err = |m: String| format!("ACLP binding `{name}`: {m}");
+        if b.events.is_empty() {
+            return Err(err("no events".into()));
         }
-        if b.delivery == Delivery::Request && !GUARDED.contains(&b.event.as_str()) {
-            return Err(format!(
-                "ACLP binding for `{}`: request delivery needs a blocking boundary ({})",
-                b.event,
-                GUARDED.join(", ")
-            ));
+        for e in &b.events {
+            if !EMITTED.contains(&e.as_str()) {
+                return Err(err(format!("plasma does not emit `{e}`")));
+            }
+            if b.delivery == Delivery::Request && !GUARDED.contains(&e.as_str()) {
+                return Err(err(format!(
+                    "request delivery needs a blocking boundary ({}), not `{e}`",
+                    GUARDED.join(", ")
+                )));
+            }
         }
-        let client = Client::new(
-            ClientOptions::new(&b.url)
-                .timeout(Duration::from_millis(b.deadline_ms))
-                .on_error(move |_| {
-                    drops.fetch_add(1, Ordering::Relaxed);
-                }),
-        )
-        .map_err(|e| format!("ACLP binding for `{}`: {e}", b.event))?;
+        let client = client_for(&b, move |_| {
+            drops.fetch_add(1, Ordering::Relaxed);
+        })
+        .map_err(err)?;
         Ok(Self {
             client,
             schema: result_schema().map_err(|e| e.to_string())?,
+            stats: Mutex::new(Stats::default()),
             b,
         })
     }
@@ -227,7 +304,7 @@ impl Aclp {
 
 impl Hook for Aclp {
     fn actor(&self) -> &str {
-        &self.b.url
+        &self.b.name
     }
 
     fn revision(&self) -> &str {
@@ -235,7 +312,11 @@ impl Hook for Aclp {
     }
 
     fn delivery(&self, method: &str) -> Option<Delivery> {
-        (method == self.b.event).then_some(self.b.delivery)
+        self.b
+            .events
+            .iter()
+            .any(|e| e == method)
+            .then_some(self.b.delivery)
     }
 
     fn deadline(&self) -> Option<Duration> {
@@ -255,18 +336,38 @@ impl Hook for Aclp {
                     .map_err(|e| e.to_string());
             }
             Ok(match ev.request(&self.client, &self.schema).await {
-                Ok(v) => reply(&v, &self.b.url),
-                Err(e) => Outcome::Deny(format!("ACLP endpoint {} failed: {e}", self.b.url)),
+                Ok(v) => reply(&v, &self.b.name),
+                Err(e) => Outcome::Deny(format!("ACLP endpoint {} failed: {e}", self.b.name)),
             })
         })
     }
+
+    fn observe(&self, seen: Seen, took: Duration) {
+        let mut s = self.stats.lock().unwrap_or_else(PoisonError::into_inner);
+        match seen {
+            Seen::Allow => s.allows += 1,
+            Seen::Deny => s.denies += 1,
+            Seen::Context => s.contexts += 1,
+            Seen::Rewrite => s.rewrites += 1,
+            Seen::Delivered => s.delivered += 1,
+            Seen::Failed => s.failures += 1,
+            Seen::Timeout => s.timeouts += 1,
+            Seen::Noop | Seen::Title => {}
+        }
+        s.last_ms = Some(u64::try_from(took.as_millis()).unwrap_or(u64::MAX));
+        s.last = Some(format!("{seen:?}").to_lowercase());
+    }
+
+    fn stats(&self) -> Option<Stats> {
+        Some(self.stats.lock().unwrap_or_else(PoisonError::into_inner).clone())
+    }
 }
 
-fn reply(v: &Value, url: &str) -> Outcome {
+fn reply(v: &Value, name: &str) -> Outcome {
     let reason = v["reason"].as_str();
     match v["decision"].as_str() {
         Some("deny") => {
-            return Outcome::Deny(reason.map_or_else(|| format!("denied by {url}"), str::to_owned));
+            return Outcome::Deny(reason.map_or_else(|| format!("denied by {name}"), str::to_owned));
         }
         Some("allow") => return Outcome::Allow,
         _ => {}
@@ -340,17 +441,75 @@ pub(crate) struct Ruled {
     pub actor: String,
     pub revision: String,
     pub outcome: Outcome,
+    /// The tool call or permission request the decision is about.
+    pub subject: Option<Value>,
+    /// A rewrite's arguments before the hook changed them.
+    pub before: Option<Value>,
+}
+
+/// Longest injected context recorded on a decision, in bytes.
+const CONTEXT_CAP: usize = 16 * 1024;
+
+fn bounded(c: &[String]) -> (Vec<String>, bool) {
+    let mut left = CONTEXT_CAP;
+    let mut out = Vec::with_capacity(c.len());
+    for t in c {
+        if t.len() <= left {
+            left -= t.len();
+            out.push(t.clone());
+            continue;
+        }
+        let mut cut = left;
+        while !t.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        out.push(t[..cut].to_owned());
+        return (out, true);
+    }
+    (out, false)
 }
 
 impl Ruled {
     pub fn json(&self, method: &str, run_id: Option<&str>) -> Value {
+        let mut outcome = self.outcome.json();
+        if let Outcome::Context(c) = &self.outcome {
+            let (kept, cut) = bounded(c);
+            outcome["context"] = json!(kept);
+            outcome["bytes"] = json!(c.iter().map(String::len).sum::<usize>());
+            if cut {
+                outcome["truncated"] = json!(true);
+            }
+        }
+        if let Some(b) = &self.before {
+            outcome["before"] = b.clone();
+        }
         json!({
             "method": method,
             "run_id": run_id,
             "actor": self.actor,
             "revision": self.revision,
-            "outcome": self.outcome.json(),
+            "subject": self.subject,
+            "outcome": outcome,
         })
+    }
+}
+
+fn seen(o: &Outcome) -> Seen {
+    match o {
+        Outcome::Noop => Seen::Noop,
+        Outcome::Allow => Seen::Allow,
+        Outcome::Deny(_) => Seen::Deny,
+        Outcome::Rewrite(_) => Seen::Rewrite,
+        Outcome::Context(_) => Seen::Context,
+        Outcome::Title(_) => Seen::Title,
+    }
+}
+
+fn subject(ev: &Lifecycle) -> Option<Value> {
+    match ev {
+        Lifecycle::ToolRequested(p) => Some(json!({ "tool": p.call.name, "call_id": p.call.id })),
+        Lifecycle::PermissionRequested(p) => Some(json!({ "request_id": p.request_id })),
+        _ => None,
     }
 }
 
@@ -371,19 +530,31 @@ pub(crate) async fn decide(
         .filter(|h| h.delivery(method) == Some(Delivery::Request))
     {
         let wait = h.deadline().unwrap_or(deadline);
+        let t0 = Instant::now();
         let outcome = match tokio::time::timeout(wait, h.call(ev)).await {
-            Ok(Ok(o)) => o,
-            Ok(Err(e)) if h.fail_closed() => Outcome::Deny(format!("{} failed: {e}", h.actor())),
-            Err(_) if h.fail_closed() => Outcome::Deny(format!(
-                "{} missed its {}ms deadline",
-                h.actor(),
-                wait.as_millis()
-            )),
+            Ok(Ok(o)) => {
+                h.observe(seen(&o), t0.elapsed());
+                o
+            }
+            Ok(Err(e)) if h.fail_closed() => {
+                h.observe(Seen::Failed, t0.elapsed());
+                Outcome::Deny(format!("{} failed: {e}", h.actor()))
+            }
+            Err(_) if h.fail_closed() => {
+                h.observe(Seen::Timeout, t0.elapsed());
+                Outcome::Deny(format!(
+                    "{} missed its {}ms deadline",
+                    h.actor(),
+                    wait.as_millis()
+                ))
+            }
             Ok(Err(e)) => {
+                h.observe(Seen::Failed, t0.elapsed());
                 skipped(h.actor(), e);
                 continue;
             }
             Err(_) => {
+                h.observe(Seen::Timeout, t0.elapsed());
                 skipped(
                     h.actor(),
                     format!("missed its {}ms deadline", wait.as_millis()),
@@ -394,12 +565,13 @@ pub(crate) async fn decide(
         if outcome == Outcome::Noop || !outcome.permitted(method) {
             continue;
         }
+        let mut before = None;
         match &outcome {
             Outcome::Deny(r) => d.deny = Some(r.clone()),
             Outcome::Allow => d.allow = true,
             Outcome::Rewrite(v) => {
                 if let Lifecycle::ToolRequested(p) = ev {
-                    p.call.arguments = v.clone();
+                    before = Some(std::mem::replace(&mut p.call.arguments, v.clone()));
                 }
                 d.args = Some(v.clone());
             }
@@ -412,6 +584,8 @@ pub(crate) async fn decide(
             actor: h.actor().to_owned(),
             revision: h.revision().to_owned(),
             outcome,
+            subject: subject(ev),
+            before,
         });
         if stop {
             break;

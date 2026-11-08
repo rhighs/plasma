@@ -5,6 +5,7 @@
 pub mod agent;
 mod compact;
 mod history;
+pub mod bindings;
 mod hooks;
 pub mod prompt;
 mod task;
@@ -31,7 +32,8 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 pub use hooks::{
-    Binding, Delivery, EMITTED, GUARDED, Hook, Lifecycle, Outcome, Title, result_schema,
+    Binding, Delivery, EMITTED, GUARDED, Hook, Lifecycle, Outcome, Seen, Stats, Title,
+    result_schema,
 };
 pub use plasma_store::{Message, Part, Session, Snapshot, Tail};
 pub use plasma_tools::{Action, Provider, Reply, Rule, Rules, Search, Web};
@@ -207,7 +209,7 @@ struct Inner {
     asks: Mutex<HashMap<String, Pending>>,
     epoch: String,
     writer: Mutex<Option<thread::JoinHandle<()>>>,
-    hooks: Vec<Arc<dyn Hook>>,
+    hooks: std::sync::RwLock<Arc<Vec<Arc<dyn Hook>>>>,
     mcp: plasma_mcp::Servers,
     /// One queue per hook that takes notifications; cleared on shutdown.
     notify: Mutex<Vec<Notifier>>,
@@ -336,7 +338,7 @@ impl Kernel {
                 asks: Mutex::new(HashMap::new()),
                 epoch: id("epoch"),
                 writer: Mutex::new(Some(writer)),
-                hooks,
+                hooks: std::sync::RwLock::new(Arc::new(hooks)),
                 notify: Mutex::new(notify),
                 drops,
                 stopping: AtomicBool::new(false),
@@ -353,6 +355,39 @@ impl Kernel {
     /// Notifications dropped because a hook queue was full or delivery failed.
     pub fn hook_drops(&self) -> u64 {
         self.inner.drops.load(Ordering::Relaxed)
+    }
+
+    fn hook_list(&self) -> Arc<Vec<Arc<dyn Hook>>> {
+        Arc::clone(
+            &self
+                .inner
+                .hooks
+                .read()
+                .unwrap_or_else(PoisonError::into_inner),
+        )
+    }
+
+    /// Replaces the ACLP bindings for later events; native hooks stay. A
+    /// binding that does not build leaves the current ones in place.
+    pub fn set_aclp(&self, bindings: Vec<Binding>) -> Result<()> {
+        let mut cfg = self.inner.cfg.clone();
+        cfg.aclp = bindings;
+        let hooks = hooks(&cfg, &self.inner.drops)?;
+        let notify = notifiers(&hooks, &cfg, &self.inner.drops)?;
+        if self.inner.stopping.load(Ordering::Acquire) {
+            return Err(Error::Stopped);
+        }
+        *self.inner.hooks.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(hooks);
+        *self.inner.notify.lock().unwrap_or_else(PoisonError::into_inner) = notify;
+        Ok(())
+    }
+
+    /// Counters of every ACLP binding, by name, since it was loaded.
+    pub fn aclp_stats(&self) -> Vec<(String, Stats)> {
+        self.hook_list()
+            .iter()
+            .filter_map(|h| h.stats().map(|s| (h.actor().to_owned(), s)))
+            .collect()
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<Signal> {
@@ -789,8 +824,9 @@ impl Kernel {
         mut lc: Lifecycle,
     ) -> Result<hooks::Decision> {
         let method = lc.method();
+        let hooks = self.hook_list();
         let (mut d, mut ruled) = hooks::decide(
-            &self.inner.hooks,
+            &hooks,
             &mut lc,
             self.inner.cfg.hook_deadline,
             |actor, reason| {
@@ -1101,8 +1137,17 @@ fn notifiers(
             let wait = hook.deadline().unwrap_or(cfg.hook_deadline);
             rt.spawn(async move {
                 while let Some(ev) = rx.recv().await {
-                    if !matches!(tokio::time::timeout(wait, hook.call(&ev)).await, Ok(Ok(_))) {
-                        drops.fetch_add(1, Ordering::Relaxed);
+                    let t0 = std::time::Instant::now();
+                    match tokio::time::timeout(wait, hook.call(&ev)).await {
+                        Ok(Ok(_)) => hook.observe(Seen::Delivered, t0.elapsed()),
+                        Ok(Err(_)) => {
+                            hook.observe(Seen::Failed, t0.elapsed());
+                            drops.fetch_add(1, Ordering::Relaxed);
+                        }
+                        Err(_) => {
+                            hook.observe(Seen::Timeout, t0.elapsed());
+                            drops.fetch_add(1, Ordering::Relaxed);
+                        }
                     }
                 }
             });

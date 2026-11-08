@@ -18,6 +18,7 @@ use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
+mod aclp;
 mod insights;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -30,7 +31,9 @@ Usage:
   plasma logout chatgpt
   plasma init                      create .plasma/config.toml in this directory
   plasma config [--prompt]         show the project's effective settings, or its system prompt
-  plasma trust [--list]            let this project's .plasma allow rules apply, or list trusted projects
+  plasma trust [--list]            let this project's .plasma allow rules and ACLP servers apply, or list trusted projects
+  plasma aclp <list|add|remove|enable|disable|test>
+                                   manage ACLP servers; plasma aclp --help
   plasma doctor                    print paths, cells and the default model
   plasma sessions [--limit <n>]    past sessions with usage, newest first
   plasma trace <id|last>           one session's steps, tool calls and subagents
@@ -65,6 +68,11 @@ fn main() -> ExitCode {
             Some("init") => init(),
             Some("config") => config(args.get(1).map(String::as_str)),
             Some("trust") => trust(args.get(1).map(String::as_str)),
+            Some("aclp") if matches!(args.get(1).map(String::as_str), Some("--help" | "-h")) => {
+                println!("{}", aclp::USAGE);
+                Ok(0)
+            }
+            Some("aclp") => aclp::run(&args[1..]).await,
             Some("sessions") => insights::sessions(&Paths::get()?.data, &args[1..]),
             Some("trace") => insights::trace(&Paths::get()?.data, &args[1..]),
             Some("insights") => insights::insights(&Paths::get()?.data, &args[1..]),
@@ -92,6 +100,9 @@ struct FileCfg {
     web: Option<WebCfg>,
     #[serde(default)]
     mcp: std::collections::BTreeMap<String, plasma_mcp::File>,
+    /// Read and validated by `plasma_kernel::bindings`.
+    #[serde(default, rename = "aclp")]
+    _aclp: Vec<serde::de::IgnoredAny>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -163,6 +174,7 @@ struct Loaded {
     rule_count: usize,
     web: Arc<Web>,
     mcp: Vec<plasma_mcp::ServerCfg>,
+    aclp: Vec<plasma_kernel::bindings::Found>,
     dir: String,
     /// Every `.plasma` layer, outermost first.
     layers: Vec<Layer>,
@@ -269,6 +281,7 @@ fn load() -> Result<Loaded, String> {
         rule_count,
         web,
         mcp,
+        aclp: plasma_kernel::bindings::find(&cwd, &list)?,
         dir: cwd.to_string_lossy().into_owned(),
         layers,
     })
@@ -330,14 +343,7 @@ fn trust_file() -> Result<PathBuf, String> {
 }
 
 fn trusted() -> Vec<PathBuf> {
-    trust_file()
-        .and_then(|f| std::fs::read_to_string(f).map_err(|e| e.to_string()))
-        .unwrap_or_default()
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .map(PathBuf::from)
-        .collect()
+    plasma_kernel::prompt::trusted()
 }
 
 fn trust(arg: Option<&str>) -> Result<u8, String> {
@@ -548,6 +554,7 @@ async fn start(l: &Loaded, port: u16) -> Result<Option<Running>, String> {
     cfg.rules = l.rules.clone();
     cfg.web = Arc::clone(&l.web);
     cfg.mcp = l.mcp.clone();
+    cfg.aclp = plasma_kernel::bindings::resolve(&l.aclp, |v| std::env::var(v).ok())?;
     let kernel = match Kernel::open(&l.paths.data, cfg) {
         Ok(k) => k,
         Err(plasma_kernel::Error::Store(plasma_store::Error::Locked(_))) => return Ok(None),
@@ -898,6 +905,8 @@ async fn doctor() -> Result<u8, String> {
         println!("layer      {} ({trust})", x.dir.display());
     }
     println!("rules      {} from config.toml", l.rule_count);
+    let applied = l.aclp.iter().filter(|f| f.entry.enabled && f.trusted).count();
+    println!("aclp       {} configured, {applied} apply", l.aclp.len());
     let env = plasma_kernel::prompt::Env::detect(Path::new(&l.dir));
     let system = plasma_kernel::prompt::build(&env);
     println!(

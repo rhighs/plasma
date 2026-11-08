@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use aclp::events::ToolRequestedParams;
+use aclp::events::{InputSubmittedParams, ToolRequestedParams};
 use aclp::{Callbacks, Server, ServerOptions};
 use futures_util::future::BoxFuture;
 use plasma_kernel::{
@@ -828,6 +828,8 @@ async fn a_hook_rewrite_is_what_runs_and_is_recorded() -> Test {
     assert_eq!(d["revision"], "7");
     assert_eq!(d["outcome"]["type"], "rewrite");
     assert_eq!(d["outcome"]["arguments"]["path"], "b.txt");
+    assert_eq!(d["outcome"]["before"]["path"], "a.txt");
+    assert_eq!(d["subject"]["tool"], "read");
     assert_eq!(
         seen.lock().map_err(|_| "poisoned")?.clone(),
         ["tool.requested"]
@@ -1010,11 +1012,8 @@ async fn an_aclp_endpoint_deny_blocks_the_tool() -> Test {
 
     let mut c = cfg(&e.data, &url);
     c.aclp.push(Binding {
-        event: "tool.requested".into(),
-        url: endpoint.clone(),
-        delivery: Delivery::Request,
-        deadline_ms: 2_000,
         version: "v1".into(),
+        ..Binding::new("policy", &["tool.requested"], &endpoint, Delivery::Request)
     });
     let k = Kernel::open(&e.data, c)?;
     let sid = session(&k, &e).await?;
@@ -1033,8 +1032,10 @@ async fn an_aclp_endpoint_deny_blocks_the_tool() -> Test {
     );
     let evs = events(&k, &sid).await?;
     let d = &of(&evs, kind::HOOK_DECISION)[0].data;
-    assert_eq!(d["actor"], endpoint);
+    assert_eq!(d["actor"], "policy");
     assert_eq!(d["revision"], "v1");
+    assert_eq!(d["subject"]["tool"], "write");
+    assert_eq!(d["outcome"]["reason"], "blocked by policy");
     k.shutdown().await;
     Ok(())
 }
@@ -1052,11 +1053,8 @@ async fn an_unreachable_aclp_request_endpoint_fails_closed() -> Test {
     drop(dead);
     let mut c = cfg(&e.data, &url);
     c.aclp.push(Binding {
-        event: "tool.requested".into(),
-        url: endpoint,
-        delivery: Delivery::Request,
         deadline_ms: 500,
-        version: "1".into(),
+        ..Binding::new("dead", &["tool.requested"], &endpoint, Delivery::Request)
     });
     let k = Kernel::open(&e.data, c)?;
     let sid = session(&k, &e).await?;
@@ -1077,14 +1075,101 @@ async fn an_unreachable_aclp_request_endpoint_fails_closed() -> Test {
 async fn a_request_binding_on_a_non_blocking_event_is_rejected() -> Test {
     let e = env()?;
     let mut c = cfg(&e.data, "http://127.0.0.1:9/v1");
-    c.aclp.push(Binding {
-        event: "tool.finished".into(),
-        url: "http://127.0.0.1:9/events".into(),
-        delivery: Delivery::Request,
-        deadline_ms: 100,
-        version: "1".into(),
-    });
+    c.aclp.push(Binding::new(
+        "late",
+        &["tool.finished"],
+        "http://127.0.0.1:9/events",
+        Delivery::Request,
+    ));
     assert!(matches!(Kernel::open(&e.data, c), Err(Error::Config(_))));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_aclp_context_decision_records_its_text_and_counts() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![text("ok")]).await?;
+    let schema = result_schema()?;
+    let cbs = Callbacks::new().request(&schema, |_: InputSubmittedParams| async {
+        Ok::<_, std::convert::Infallible>(json!({ "context": ["use tabs", "be brief"] }))
+    });
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}/events", listener.local_addr()?);
+    tokio::spawn(Server::new(cbs, ServerOptions::new())?.serve(listener, std::future::pending()));
+    let mut c = cfg(&e.data, &url);
+    c.aclp.push(Binding::new(
+        "style",
+        &["input.submitted"],
+        &endpoint,
+        Delivery::Request,
+    ));
+    let k = Kernel::open(&e.data, c)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "hello").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+
+    let evs = events(&k, &sid).await?;
+    let d = of(&evs, kind::HOOK_DECISION)
+        .into_iter()
+        .find(|d| d.data["actor"] == "style")
+        .ok_or("no decision")?;
+    assert_eq!(d.data["method"], "input.submitted");
+    assert_eq!(d.data["outcome"]["type"], "context");
+    assert_eq!(d.data["outcome"]["context"], json!(["use tabs", "be brief"]));
+    assert_eq!(d.data["outcome"]["bytes"], 16);
+    let stats = k.aclp_stats();
+    let (name, s) = stats.first().ok_or("no stats")?;
+    assert_eq!(name, "style");
+    assert_eq!((s.contexts, s.denies, s.failures), (1, 0, 0));
+    assert!(s.last_ms.is_some());
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn set_aclp_swaps_bindings_for_later_events() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![
+        tool("call_1", "write", json!({"path": "b.txt", "content": "x"})),
+        text("ok"),
+    ])
+    .await?;
+    let schema = result_schema()?;
+    let cbs = Callbacks::new().request(&schema, |_: ToolRequestedParams| async {
+        Ok::<_, std::convert::Infallible>(json!({ "decision": "deny", "reason": "no" }))
+    });
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}/events", listener.local_addr()?);
+    tokio::spawn(Server::new(cbs, ServerOptions::new())?.serve(listener, std::future::pending()));
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    assert!(k.aclp_stats().is_empty());
+    k.set_aclp(vec![Binding::new(
+        "late",
+        &["tool.requested"],
+        &endpoint,
+        Delivery::Request,
+    )])?;
+    assert_eq!(k.aclp_stats().len(), 1);
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "write").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    assert!(!e.work.join("b.txt").exists());
+    assert_eq!(k.aclp_stats()[0].1.denies, 1);
+    assert!(
+        k.set_aclp(vec![Binding::new(
+            "bad",
+            &["tool.finished"],
+            &endpoint,
+            Delivery::Request
+        )])
+        .is_err()
+    );
+    assert_eq!(k.aclp_stats().len(), 1);
+    k.set_aclp(Vec::new())?;
+    assert!(k.aclp_stats().is_empty());
+    k.shutdown().await;
     Ok(())
 }
 
