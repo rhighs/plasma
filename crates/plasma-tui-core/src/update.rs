@@ -448,6 +448,7 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 CatalogPart::References => state.catalog.references.fail(error.clone()),
                 CatalogPart::Skills => state.catalog.skills.fail(error.clone()),
                 CatalogPart::Mcp => state.catalog.mcp.fail(error.clone()),
+                CatalogPart::Aclp => state.catalog.aclp.fail(error.clone()),
                 CatalogPart::Integrations => state.catalog.integrations.fail(error.clone()),
                 CatalogPart::Workflows => {}
             }
@@ -576,6 +577,43 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         Msg::SkillsLoaded(skills) => {
             state.catalog.skills.succeed(skills);
             settle(state, Overlay::Skills);
+            Vec::new()
+        }
+        Msg::AclpLoaded(servers) => {
+            state.catalog.aclp.succeed(servers);
+            settle(state, Overlay::Aclp);
+            Vec::new()
+        }
+        Msg::AclpChanged => {
+            if let Some(surface) = state.overlays.surface_mut(Overlay::Aclp) {
+                surface.begin();
+            }
+            state.catalog.aclp.begin();
+            vec![Effect::FetchAclp]
+        }
+        Msg::AclpTested { name, result } => {
+            let text = match result {
+                Ok(p) => {
+                    let mut lines = vec![format!(
+                        "{name}: handshake {}",
+                        p.handshake
+                            .map_or_else(|| format!("ok, {} ms", p.ms), |e| format!("failed: {e}"))
+                    )];
+                    lines.push(match p.discovery {
+                        None => format!(
+                            "discovery ok{}",
+                            p.name.map_or(String::new(), |n| format!(" ({n})"))
+                        ),
+                        Some(e) => format!("no discovery document ({e})"),
+                    });
+                    if !p.missing.is_empty() {
+                        lines.push(format!("the server does not list: {}", p.missing.join(", ")));
+                    }
+                    lines.join("\n")
+                }
+                Err(e) => format!("{name}: {e}"),
+            };
+            tell(state, &text);
             Vec::new()
         }
         Msg::McpLoaded(servers) => {
@@ -841,6 +879,13 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
             }
             effects.push(Effect::FetchMcp);
         }
+        Overlay::Aclp => {
+            state.catalog.aclp.begin();
+            if let Some(surface) = state.overlays.surface_mut(overlay) {
+                surface.begin();
+            }
+            effects.push(Effect::FetchAclp);
+        }
         Overlay::Connect => {
             state.catalog.integrations.begin();
             if let Some(surface) = state.overlays.surface_mut(overlay) {
@@ -946,6 +991,24 @@ fn overlay_accept(state: &mut AppState) -> Vec<Effect> {
                 ),
             );
             vec![Effect::ToggleMcp { name, connect }]
+        }
+        Overlay::Aclp => {
+            let Some(server) = state
+                .catalog
+                .aclp
+                .items
+                .iter()
+                .find(|server| server.name == row.id)
+            else {
+                return Vec::new();
+            };
+            let enabled = server.state == "disabled";
+            let name = server.name.clone();
+            tell(
+                state,
+                &format!("{} {name}", if enabled { "enabling" } else { "disabling" }),
+            );
+            vec![Effect::SetAclp { name, enabled }]
         }
         Overlay::Connect => {
             state.overlays.pop();
@@ -2021,6 +2084,31 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             Some(data) => inbox_delivered(state, event.created, &data),
             None => Vec::new(),
         },
+        "session.hook.decided" => {
+            if let Some(data) = decode::<HookDecided>(event)
+                && in_transcript_scope(state, &data.session_id)
+                && let Ok(message) = serde_json::from_value::<plasma_protocol::SessionMessage>(data.message)
+            {
+                state
+                    .transcript
+                    .upsert(&data.session_id, TranscriptMessage::from_wire(&message));
+            }
+            Vec::new()
+        }
+        "session.hook.skipped" => {
+            if let Some(data) = decode::<HookSkipped>(event)
+                && in_transcript_scope(state, &data.session_id)
+            {
+                state.transcript.hook_failed(
+                    &data.session_id,
+                    event.created,
+                    &data.actor,
+                    &data.method,
+                    &data.reason,
+                );
+            }
+            Vec::new()
+        }
         "session.idle" => match decode::<SessionRef>(event) {
             Some(data) => {
                 live_status(state, &data.session_id, SessionStatus::Idle);
@@ -2226,6 +2314,22 @@ struct InboxItem {
 struct SessionRef {
     #[serde(rename = "sessionID")]
     session_id: String,
+}
+
+#[derive(Deserialize)]
+struct HookDecided {
+    #[serde(rename = "sessionID")]
+    session_id: String,
+    message: Value,
+}
+
+#[derive(Deserialize)]
+struct HookSkipped {
+    #[serde(rename = "sessionID")]
+    session_id: String,
+    actor: String,
+    method: String,
+    reason: String,
 }
 
 #[derive(Deserialize)]

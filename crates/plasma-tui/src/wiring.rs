@@ -7,7 +7,7 @@
 
 use plasma_protocol::PromptMention;
 use plasma_protocol::client::{
-    AgentSaveRequest, COMMAND_LIST, Client, CommandRequest, INTEGRATION_LIST, MCP_LIST,
+    ACLP_LIST, AgentSaveRequest, COMMAND_LIST, Client, CommandRequest, INTEGRATION_LIST, MCP_LIST,
     MERMAID_RENDER, MessageListQuery, Order, PromptFile, PromptRequest, PromptSkill, SKILL_LIST,
     SessionCreateRequest, SessionListQuery, SessionUpdate, SyntheticRequest, WorkflowRecentQuery,
     WorkflowSaveRequest, WorkflowStartRequest,
@@ -830,6 +830,22 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             |error| catalog_failed(CatalogPart::Mcp, error),
             Msg::McpLoaded,
         ),
+        Effect::FetchAclp if !supported(ACLP_LIST.id) => Msg::AclpLoaded(Vec::new()),
+        Effect::FetchAclp => client.aclp(location).await.map_or_else(
+            |error| catalog_failed(CatalogPart::Aclp, error),
+            Msg::AclpLoaded,
+        ),
+        Effect::SetAclp { name, enabled } => client
+            .aclp_set(&name, enabled, location)
+            .await
+            .map_or_else(|error| failed(error.to_string()), |_| Msg::AclpChanged),
+        Effect::TestAclp { name } => {
+            let result = client
+                .aclp_test(&name, location)
+                .await
+                .map_err(|error| error.to_string());
+            Msg::AclpTested { name, result }
+        }
         Effect::FetchIntegrations if !supported(INTEGRATION_LIST.id) => {
             Msg::IntegrationsLoaded(Vec::new())
         }
@@ -1099,6 +1115,9 @@ pub fn is_ordered(effect: &Effect) -> bool {
             | Effect::ExportSession { .. }
             | Effect::FetchSkills
             | Effect::FetchMcp
+            | Effect::FetchAclp
+            | Effect::SetAclp { .. }
+            | Effect::TestAclp { .. }
             | Effect::FetchIntegrations
             | Effect::AwaitOAuth { .. }
             | Effect::ConnectCommand { .. }

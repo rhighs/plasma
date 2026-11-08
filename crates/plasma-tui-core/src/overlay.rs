@@ -26,6 +26,7 @@ pub enum Overlay {
     AgentPicker,
     Skills,
     Mcp,
+    Aclp,
     /// Integrations `/connect` can add a key to.
     Connect,
     Themes,
@@ -50,6 +51,7 @@ impl Overlay {
             Self::AgentPicker => "agents",
             Self::Skills => "skills",
             Self::Mcp => "mcp servers",
+            Self::Aclp => "aclp servers",
             Self::Connect => "integrations",
             Self::Themes => "theme",
             Self::Settings => "settings",
@@ -76,6 +78,7 @@ impl Overlay {
             Self::AgentPicker => "no agents",
             Self::Skills => "no skills installed",
             Self::Mcp => "no mcp servers configured",
+            Self::Aclp => "no aclp servers; plasma aclp add <name> <url>",
             Self::Connect => "no integrations",
             Self::Themes => "no themes",
             Self::Settings => "no settings",
@@ -97,6 +100,7 @@ impl Overlay {
             Self::AgentPicker => "no matching agents",
             Self::Skills => "no matching skills",
             Self::Mcp => "no matching mcp servers",
+            Self::Aclp => "no matching aclp servers",
             Self::Connect => "no matching integrations",
             Self::Themes => "no matching themes",
             Self::Settings => "no matching settings",
@@ -394,6 +398,7 @@ pub fn rows(state: &AppState, overlay: Overlay, filter: &str) -> Rows {
         Overlay::AgentPicker => agent_picker_rows(state),
         Overlay::Skills => skill_rows(state),
         Overlay::Mcp => mcp_rows(state),
+        Overlay::Aclp => aclp_rows(state),
         Overlay::Connect => integration_rows(state),
         Overlay::Themes => theme_rows(state),
         Overlay::Settings => settings_rows(state),
@@ -946,6 +951,43 @@ pub fn mcp_rows(state: &AppState) -> Vec<Row> {
             let mut detail = server.status.status.replace('_', " ");
             if let Some(error) = &server.status.error {
                 detail.push_str(&format!(" · {error}"));
+            }
+            Row::new(server.name.clone(), server.name.clone())
+                .detail(detail)
+                .state(row_state)
+        })
+        .collect()
+}
+
+/// Every configured ACLP server, its state and what it did this session.
+pub fn aclp_rows(state: &AppState) -> Vec<Row> {
+    state
+        .catalog
+        .aclp
+        .items
+        .iter()
+        .map(|server| {
+            let row_state = match server.state.as_str() {
+                "enabled" => RowState::Completed,
+                "untrusted" => RowState::Waiting,
+                _ => RowState::Idle,
+            };
+            let mut detail = format!(
+                "{} · {} · {}",
+                server.state,
+                server.delivery,
+                server.events.join(", ")
+            );
+            detail.push_str(&format!(" · {}", server.url));
+            if let Some(s) = &server.stats {
+                let failed = s.failures + s.timeouts;
+                detail.push_str(&format!(
+                    " · {} allowed, {} denied, {} injected, {} rewritten, {failed} failed",
+                    s.allows, s.denies, s.contexts, s.rewrites
+                ));
+                if let Some(ms) = s.last_ms {
+                    detail.push_str(&format!(" · last {ms} ms"));
+                }
             }
             Row::new(server.name.clone(), server.name.clone())
                 .detail(detail)

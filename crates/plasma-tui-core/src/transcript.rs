@@ -270,9 +270,80 @@ pub enum MessageKind {
         reason: CompactionReason,
         summary: Option<String>,
     },
+    Hook(HookNote),
     Other {
         kind: String,
     },
+}
+
+/// What a configured ACLP server changed at one boundary.
+#[derive(Debug, Clone, PartialEq)]
+pub enum HookEffect {
+    Deny {
+        reason: String,
+    },
+    Allow,
+    Rewrite {
+        tool: Option<String>,
+        before: Option<String>,
+        after: String,
+    },
+    Context {
+        lines: Vec<String>,
+        bytes: u64,
+        truncated: bool,
+    },
+    /// Deliveries that failed in a row, with the last reason.
+    Failed {
+        reason: String,
+        count: u32,
+    },
+}
+
+/// One ACLP decision or failure burst, as the transcript shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HookNote {
+    pub actor: String,
+    pub method: String,
+    pub effect: HookEffect,
+}
+
+impl HookNote {
+    /// Reads the `metadata` of the server's `synthetic` message for a decision;
+    /// `None` when it is not one the client shows.
+    pub fn from_metadata(m: &serde_json::Value) -> Option<Self> {
+        let o = m.get("outcome")?;
+        fn text(v: Option<&serde_json::Value>) -> Option<&str> {
+            v.and_then(serde_json::Value::as_str)
+        }
+        let effect = match text(o.get("type"))? {
+            "deny" => HookEffect::Deny {
+                reason: text(o.get("reason")).unwrap_or_default().to_string(),
+            },
+            "allow" => HookEffect::Allow,
+            "rewrite" => HookEffect::Rewrite {
+                tool: text(m.pointer("/subject/tool")).map(str::to_string),
+                before: o.get("before").map(ToString::to_string),
+                after: o.get("arguments")?.to_string(),
+            },
+            "context" => HookEffect::Context {
+                lines: o
+                    .get("context")?
+                    .as_array()?
+                    .iter()
+                    .filter_map(|l| l.as_str().map(str::to_string))
+                    .collect(),
+                bytes: o.get("bytes").and_then(serde_json::Value::as_u64).unwrap_or(0),
+                truncated: o.get("truncated") == Some(&serde_json::Value::Bool(true)),
+            },
+            _ => return None,
+        };
+        Some(Self {
+            actor: text(m.get("actor"))?.to_string(),
+            method: text(m.get("method"))?.to_string(),
+            effect,
+        })
+    }
 }
 
 /// One retained message.
@@ -313,6 +384,28 @@ impl TranscriptMessage {
                 local: false,
                 revision: 0,
             },
+            SessionMessage::Synthetic(synthetic)
+                if synthetic
+                    .metadata
+                    .as_ref()
+                    .is_some_and(|m| m.get("source") == Some(&serde_json::json!("aclp"))) =>
+            {
+                let note = synthetic.metadata.as_ref().and_then(HookNote::from_metadata);
+                Self {
+                    id: synthetic.id.clone(),
+                    created: synthetic.time.created,
+                    kind: note.map_or_else(
+                        || MessageKind::Synthetic {
+                            text: synthetic.text.clone(),
+                            description: synthetic.description.clone(),
+                            source: Some("aclp".to_string()),
+                        },
+                        MessageKind::Hook,
+                    ),
+                    local: false,
+                    revision: 0,
+                }
+            }
             SessionMessage::Synthetic(synthetic) => Self {
                 id: synthetic.id.clone(),
                 created: synthetic.time.created,
@@ -637,6 +730,7 @@ pub enum BlockKind {
         status: CompactionState,
         summary: Option<String>,
     },
+    Hook(HookNote),
     Other {
         kind: String,
     },
@@ -976,6 +1070,61 @@ impl Transcript {
         id
     }
 
+    /// Records a failed ACLP delivery. Failures with no other message between
+    /// them from the same server grow one line instead of adding one each.
+    pub fn hook_failed(
+        &mut self,
+        session_id: &str,
+        created: f64,
+        actor: &str,
+        method: &str,
+        reason: &str,
+    ) {
+        let next = self.bump();
+        let session = self.sessions.entry(session_id.to_string()).or_default();
+        if let Some(last) = session.messages.last_mut()
+            && let MessageKind::Hook(note) = &mut last.kind
+            && let HookEffect::Failed { reason: r, count } = &mut note.effect
+            && note.actor == actor
+        {
+            *count += 1;
+            *r = reason.to_string();
+            last.revision = next;
+            return;
+        }
+        let id = self.local_id("hookfail");
+        self.upsert(
+            session_id,
+            TranscriptMessage {
+                id,
+                created,
+                kind: MessageKind::Hook(HookNote {
+                    actor: actor.to_string(),
+                    method: method.to_string(),
+                    effect: HookEffect::Failed {
+                        reason: reason.to_string(),
+                        count: 1,
+                    },
+                }),
+                local: true,
+                revision: 0,
+            },
+        );
+    }
+
+    /// The ACLP decisions and failure bursts of a session, oldest first.
+    pub fn hooks(&self, session_id: &str) -> Vec<&HookNote> {
+        self.sessions.get(session_id).map_or_else(Vec::new, |s| {
+            s.messages
+                .iter()
+                .filter_map(|m| match &m.kind {
+                    MessageKind::Hook(note) => Some(note),
+                    _ => None,
+                })
+                .collect()
+        })
+    }
+
     /// Append a rejection line and return its stable local ID.
     pub fn append_rejection(
         &mut self,
@@ -1279,6 +1428,12 @@ fn message_blocks(message: &TranscriptMessage, reasoning_visible: bool) -> Vec<B
                 summary: summary.clone(),
             },
             complete: !matches!(status, CompactionState::Running),
+            version: message.revision,
+        }),
+        MessageKind::Hook(note) => blocks.push(Block {
+            id: BlockId::new(message.id.clone(), 0),
+            kind: BlockKind::Hook(note.clone()),
+            complete: true,
             version: message.revision,
         }),
         MessageKind::Other { kind } => blocks.push(Block {

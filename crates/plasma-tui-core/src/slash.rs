@@ -114,6 +114,7 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
         "agents" => agents(state, arguments),
         "skills" => push_overlay(state, Overlay::Skills),
         "mcp" => push_overlay(state, Overlay::Mcp),
+        "aclp" => aclp(state, arguments),
         "connect" => connect(state, arguments),
         "status" => vec![Effect::FetchStatus],
         "context" => session(state, "context")
@@ -761,4 +762,78 @@ fn save_agent(state: &mut AppState, name: &str, id: &str) -> Vec<Effect> {
         id: id.to_string(),
         global: name == "save-agent-global",
     }]
+}
+
+fn aclp(state: &mut AppState, arguments: &str) -> Vec<Effect> {
+    let (verb, name) = arguments
+        .split_once(char::is_whitespace)
+        .map_or((arguments, ""), |(v, n)| (v, n.trim()));
+    match (verb, name) {
+        ("", "") => push_overlay(state, Overlay::Aclp),
+        ("recent", "") => {
+            let lines: Vec<String> = state
+                .active_session
+                .as_deref()
+                .map(|sid| state.transcript.hooks(sid))
+                .unwrap_or_default()
+                .iter()
+                .rev()
+                .take(12)
+                .map(|note| hook_line(note))
+                .collect();
+            let text = if lines.is_empty() {
+                "no ACLP decisions in this session".to_string()
+            } else {
+                lines.join("\n")
+            };
+            tell(state, &text);
+            Vec::new()
+        }
+        ("enable" | "disable", n) if !n.is_empty() => {
+            let enabled = verb == "enable";
+            tell(
+                state,
+                &format!("{} {n}", if enabled { "enabling" } else { "disabling" }),
+            );
+            vec![Effect::SetAclp {
+                name: n.to_string(),
+                enabled,
+            }]
+        }
+        ("test", n) if !n.is_empty() => {
+            tell(state, &format!("testing {n}"));
+            vec![Effect::TestAclp { name: n.to_string() }]
+        }
+        _ => {
+            warn(
+                state,
+                "usage: /aclp [enable <name>|disable <name>|test <name>|recent]",
+            );
+            Vec::new()
+        }
+    }
+}
+
+/// One line per decision, for `/aclp recent`; the transcript shows the body.
+pub(crate) fn hook_line(note: &crate::transcript::HookNote) -> String {
+    use crate::transcript::HookEffect;
+    let what = match &note.effect {
+        HookEffect::Deny { reason } => format!("denied {}: {reason}", note.method),
+        HookEffect::Allow => format!("allowed {}", note.method),
+        HookEffect::Rewrite { tool, .. } => format!(
+            "rewrote {} arguments",
+            tool.as_deref().unwrap_or("the tool")
+        ),
+        HookEffect::Context { lines, bytes, .. } => format!(
+            "injected {} line{} ({bytes} bytes) at {}: {}",
+            lines.len(),
+            if lines.len() == 1 { "" } else { "s" },
+            note.method,
+            lines.join(" / ")
+        ),
+        HookEffect::Failed { reason, count } => {
+            format!("{count} failed deliveries at {}: {reason}", note.method)
+        }
+    };
+    format!("{}: {what}", note.actor)
 }

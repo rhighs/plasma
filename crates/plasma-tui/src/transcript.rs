@@ -21,7 +21,8 @@ use crate::sanitise::sanitise;
 use crate::theme::{Role, TextRole, Theme};
 use plasma_protocol::{TaskInfo, TaskStatus};
 use plasma_tui_core::{
-    AppState, Block, BlockId, BlockKind, ToolCall, ToolRunBlock, ToolStatus, WorkflowState,
+    AppState, Block, BlockId, BlockKind, HookEffect, HookNote, ToolCall, ToolRunBlock, ToolStatus,
+    WorkflowState,
 };
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
@@ -845,11 +846,100 @@ impl Renderer {
                 }
                 lines
             }
+            BlockKind::Hook(note) => self.render_hook(note, width),
             BlockKind::Other { kind } => vec![Line::from(Span::styled(
                 sanitise(kind),
                 self.theme.style(TextRole::Faint),
             ))],
         }
+    }
+
+    /// An ACLP server's decision: one header row, then what it injected or
+    /// changed, bounded so a long context never swamps the conversation.
+    fn render_hook(&self, note: &HookNote, width: u16) -> Vec<Line<'static>> {
+        let theme = self.theme;
+        let inner = width.saturating_sub(INDENT).min(PROSE_WIDTH);
+        let plural = |n: usize| if n == 1 { "" } else { "s" };
+        let (tone, head) = match &note.effect {
+            HookEffect::Deny { reason } => (
+                TextRole::Failed,
+                format!("denied {}: {reason}", note.method),
+            ),
+            HookEffect::Allow => (TextRole::Dim, format!("allowed {}", note.method)),
+            HookEffect::Rewrite { tool, .. } => (
+                TextRole::Dim,
+                format!(
+                    "rewrote {} arguments",
+                    tool.as_deref().unwrap_or("the tool")
+                ),
+            ),
+            HookEffect::Context { lines, bytes, .. } => (
+                TextRole::Dim,
+                format!(
+                    "injected {} line{} ({bytes} bytes) at {}",
+                    lines.len(),
+                    plural(lines.len()),
+                    note.method
+                ),
+            ),
+            HookEffect::Failed { reason, count } => (
+                TextRole::Faint,
+                format!(
+                    "{count} failed deliver{} at {}: {reason}",
+                    if *count == 1 { "y" } else { "ies" },
+                    note.method
+                ),
+            ),
+        };
+        let mut out = vec![Line::from(vec![
+            Span::styled(format!("{} ", theme.bullet()), theme.style(TextRole::Faint)),
+            Span::styled(
+                format!("aclp {}: ", sanitise(&note.actor)),
+                theme.style(TextRole::Faint),
+            ),
+            Span::styled(one_line(&head), theme.style(tone)),
+        ])];
+        let mut body: Vec<Line<'static>> = Vec::new();
+        match &note.effect {
+            HookEffect::Context {
+                lines, truncated, ..
+            } => {
+                for text in lines {
+                    body.extend(wrap_text(text, inner, theme.style(TextRole::Dim)));
+                }
+                if *truncated {
+                    body.push(Line::from(Span::styled(
+                        "… cut at 16 KiB",
+                        theme.style(TextRole::Faint),
+                    )));
+                }
+            }
+            HookEffect::Rewrite { before, after, .. } => {
+                if let Some(before) = before {
+                    body.extend(wrap_text(
+                        &format!("- {before}"),
+                        inner,
+                        theme.style(TextRole::DiffRemoved),
+                    ));
+                }
+                body.extend(wrap_text(
+                    &format!("+ {after}"),
+                    inner,
+                    theme.style(TextRole::DiffAdded),
+                ));
+            }
+            _ => {}
+        }
+        if body.len() > HOOK_BODY_ROWS {
+            let more = body.len() - HOOK_BODY_ROWS;
+            body.truncate(HOOK_BODY_ROWS);
+            body.push(Line::from(Span::styled(
+                format!("… +{more} more rows; /aclp recent lists them whole"),
+                theme.style(TextRole::Faint),
+            )));
+        }
+        out.extend(indent(body, INDENT));
+        out
     }
 
     fn render_user(&mut self, text: &str, width: u16) -> Vec<Line<'static>> {
@@ -1065,6 +1155,9 @@ const GUTTER: u16 = 1;
 /// Columns prose keeps inside the gutter, so it lines up with the text after a
 /// two-cell mark such as the prompt's or a tool row's.
 const INDENT: u16 = 2;
+
+/// Rows of injected text or rewritten arguments an ACLP line shows.
+const HOOK_BODY_ROWS: usize = 6;
 /// Prose and previews wrap here, like an editor ruler.
 const PROSE_WIDTH: u16 = 80;
 /// Tool and subagent rows end where prose ends.

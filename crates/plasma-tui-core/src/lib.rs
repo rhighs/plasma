@@ -56,8 +56,8 @@ pub use scroll::TranscriptScroll;
 pub use session::{SessionStatus, SessionSummary, Sessions};
 pub use settings::{Setting, Settings, THEMES};
 pub use transcript::{
-    Assistant, AssistantPart, Block, BlockId, BlockKind, Emission, FileChange, MESSAGE_WINDOW,
-    MessageKind, OMITTED_LINE, PAGE_SIZE, RECENT_MESSAGES, ReasoningPart, TextPart, ToolCall,
+    Assistant, AssistantPart, Block, BlockId, BlockKind, Emission, FileChange, HookEffect,
+    HookNote, MESSAGE_WINDOW, MessageKind, OMITTED_LINE, PAGE_SIZE, RECENT_MESSAGES, ReasoningPart, TextPart, ToolCall,
     ToolInput, ToolPart, ToolRunBlock, ToolStatus, Transcript, TranscriptMessage,
 };
 pub use update::{CONNECTION_LOST, update};

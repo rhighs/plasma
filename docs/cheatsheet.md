@@ -227,6 +227,7 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 |---|---|---|---|---|
 | `/skills` |  |  | client | Browse installed skills; enter mentions one in the draft. |
 | `/mcp` | `/mcps` |  | client | MCP servers; enter connects or disconnects one. |
+| `/aclp [enable\|disable\|test <name>\|recent]` |  |  | client | ACLP servers: what is configured, what each did this session and what it injected. |
 | `/connect [provider [key\|code]]` | `/login` |  | client | Log in to a provider: ChatGPT, an API key or a custom OpenAI-compatible URL. |
 | `/status` |  |  | client | Show the server version and the MCP servers' state. |
 

@@ -73,6 +73,7 @@ pub fn view_in(
                 plasma_tui_core::Overlay::AgentPicker
                 | plasma_tui_core::Overlay::Skills
                 | plasma_tui_core::Overlay::Mcp
+                | plasma_tui_core::Overlay::Aclp
                 | plasma_tui_core::Overlay::Connect
                 | plasma_tui_core::Overlay::Themes
                 | plasma_tui_core::Overlay::Effort => {
@@ -111,6 +112,7 @@ pub fn footer(kind: plasma_tui_core::Overlay, theme: Theme) -> Line<'static> {
         Overlay::Help => Some("use"),
         Overlay::Skills => Some("mention"),
         Overlay::Mcp => Some("connect or disconnect"),
+        Overlay::Aclp => Some("enable or disable"),
         Overlay::Connect => Some("connect"),
         Overlay::Themes => Some("apply"),
         Overlay::Effort => Some("set effort"),

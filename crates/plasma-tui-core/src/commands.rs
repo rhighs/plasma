@@ -336,6 +336,13 @@ pub const COMMANDS: &[CommandSpec] = &[
         "MCP servers; enter connects or disconnects one",
     ),
     client(
+        "aclp",
+        &[],
+        Group::Tools,
+        "[enable|disable|test <name>|recent]",
+        "ACLP servers: what is configured, what each did this session and what it injected",
+    ),
+    client(
         "connect",
         &["login"],
         Group::Tools,
@@ -396,6 +403,7 @@ pub fn available(unsupported: Unsupported, name: &str) -> bool {
         "context" => &[&client::SESSION_CONTEXT],
         "skills" => &[&client::SKILL_LIST],
         "mcp" => &[&client::MCP_LIST],
+        "aclp" => &[&client::ACLP_LIST],
         "connect" => &[&client::INTEGRATION_LIST],
         "save-agent" | "save-agent-global" => &[&client::AGENT_SAVE],
         "review" | "init" => &[&client::SESSION_COMMAND],

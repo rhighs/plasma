@@ -76,8 +76,11 @@ Guidelines applied: `general/rust` (`GEN-RS-001`–`GEN-RS-020`),
 | `integration.oauth.connect` | POST | `/api/integration/{integrationID}/connect/oauth` |
 | `integration.oauth.status` | GET | `/api/integration/{integrationID}/connect/oauth/{attemptID}` |
 | `integration.oauth.complete` | POST | `/api/integration/{integrationID}/connect/oauth/{attemptID}/complete` |
+| `aclp.server.list` | GET | `/api/aclp/server` |
+| `aclp.server.set` | PATCH | `/api/aclp/server/{name}` |
+| `aclp.server.test` | POST | `/api/aclp/server/{name}/test` |
 
-Kept: 56 of 74 operations.
+Kept: 59 of 77 operations.
 
 ## Deferred HTTP operations
 
@@ -102,7 +105,7 @@ Kept: 56 of 74 operations.
 | `session.contextBreakdown` | GET | `/api/session/{sessionID}/context/breakdown` |
 | `mermaid.render` | POST | `/api/mermaid` |
 
-Deferred: 18 of 74 operations.
+Deferred: 18 of 77 operations.
 
 ## Kept events
 
@@ -118,6 +121,8 @@ Deferred: 18 of 74 operations.
 | `session.execution.interrupted` | SSE live or durable |
 | `session.execution.started` | SSE live or durable |
 | `session.execution.succeeded` | SSE live or durable |
+| `session.hook.decided` | SSE live or durable |
+| `session.hook.skipped` | SSE live or durable |
 | `session.idle` | SSE live or durable |
 | `session.inbox.cancelled` | SSE live or durable |
 | `session.inbox.delivered` | SSE live or durable |
@@ -143,7 +148,7 @@ Deferred: 18 of 74 operations.
 | `workflow.run.updated` | SSE live or durable |
 | `workflow.step.updated` | SSE live or durable |
 
-Kept: 34 events. There are no deferred events: every event the TUI reducer
+Kept: 36 events. There are no deferred events: every event the TUI reducer
 handles belongs to the conversation loop or orchestration.
 
 ## Deferred events
@@ -176,12 +181,13 @@ None. A deferred surface emits no events because its emitters are deleted with i
 | `agents` | client |
 | `connect` | client |
 | `status` | client |
+| `aclp` | client |
 | `workflows` | client |
 | `approvals` | client |
 | `ultracode` | client |
 | `compact` | client |
 
-Kept: 26 commands.
+Kept: 27 commands.
 
 ## Deferred TUI commands
 

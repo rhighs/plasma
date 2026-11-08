@@ -330,6 +330,15 @@ pub enum Msg {
     SkillsLoaded(Vec<SkillInfo>),
     /// An `mcp.list` response.
     McpLoaded(Vec<McpServer>),
+    /// An `aclp.server.list` response.
+    AclpLoaded(Vec<plasma_protocol::AclpInfo>),
+    /// An ACLP server was enabled or disabled; reread the list.
+    AclpChanged,
+    /// An `aclp.server.test` answer, or why it failed.
+    AclpTested {
+        name: String,
+        result: Result<plasma_protocol::AclpProbe, String>,
+    },
     /// An `integration.list` response.
     IntegrationsLoaded(Vec<IntegrationInfo>),
     /// A `session.generate` answer for `/btw`, or why it failed.
@@ -585,6 +594,14 @@ pub enum Effect {
     },
     FetchSkills,
     FetchMcp,
+    FetchAclp,
+    SetAclp {
+        name: String,
+        enabled: bool,
+    },
+    TestAclp {
+        name: String,
+    },
     FetchIntegrations,
     ToggleMcp {
         name: String,
