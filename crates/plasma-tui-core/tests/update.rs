@@ -1077,3 +1077,45 @@ fn a_failed_step_renders_the_provider_error() -> Test {
     assert!(blocks[0].complete);
     Ok(())
 }
+
+#[test]
+fn a_goal_line_shows_its_description_and_refreshes_the_session() -> Test {
+    let mut state = ready();
+    common::send_json(
+        &mut state,
+        "evt_goal_enqueued",
+        "session.inbox.enqueued",
+        2000.0,
+        serde_json::json!({
+            "sessionID": "ses_1",
+            "inboxID": "msg_goal",
+            "item": {
+                "type": "synthetic",
+                "payload": {
+                    "text": "Session goal: ship\n\nWork toward it until done.",
+                    "description": "Goal set: ship",
+                    "metadata": { "goal": "start", "source": "goal" }
+                }
+            }
+        }),
+    )?;
+    let effects = common::send_json(
+        &mut state,
+        "evt_goal_delivered",
+        "session.inbox.delivered",
+        2001.0,
+        serde_json::json!({ "sessionID": "ses_1", "inboxID": "msg_goal" }),
+    )?;
+    assert!(
+        effects.contains(&Effect::FetchSession {
+            session_id: "ses_1".to_string()
+        }),
+        "{effects:?}"
+    );
+    let blocks = state.blocks();
+    assert!(
+        matches!(&blocks[..], [b] if matches!(&b.kind, plasma_tui_core::BlockKind::System { text } if text == "Goal set: ship")),
+        "{blocks:?}"
+    );
+    Ok(())
+}

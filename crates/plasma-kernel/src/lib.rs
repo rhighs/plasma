@@ -5,6 +5,7 @@
 pub mod agent;
 pub mod bindings;
 mod compact;
+mod goal;
 mod history;
 mod hooks;
 pub mod prompt;
@@ -260,7 +261,15 @@ struct Job {
     steer: bool,
     /// `/compact`: the id of the summary it writes, instead of a model turn.
     compact: Option<String>,
+    /// A message a client or the kernel wrote, shown by its description.
+    synthetic: Option<Synthetic>,
     done: Option<oneshot::Sender<()>>,
+}
+
+#[derive(Clone)]
+struct Synthetic {
+    description: Option<String>,
+    metadata: Option<Value>,
 }
 
 /// A file attached to a prompt, already read and size-capped.
@@ -504,8 +513,34 @@ impl Kernel {
         files: Vec<Attachment>,
         steer: bool,
     ) -> Result<Admission> {
-        self.enqueue(sid, request_id, text, files, true, steer)
-            .await
+        let job = Job {
+            files,
+            steer,
+            ..Job::default()
+        };
+        self.enqueue(sid, request_id, text, job, true).await
+    }
+
+    /// Admits a message the model reads like a prompt but the transcript
+    /// shows by its `description`.
+    pub async fn synthetic(
+        &self,
+        sid: &str,
+        request_id: &str,
+        text: &str,
+        description: Option<String>,
+        metadata: Option<Value>,
+        steer: bool,
+    ) -> Result<Admission> {
+        let job = Job {
+            steer,
+            synthetic: Some(Synthetic {
+                description,
+                metadata,
+            }),
+            ..Job::default()
+        };
+        self.enqueue(sid, request_id, text, job, true).await
     }
 
     /// `bounded` false skips the queue limit, for task notifications that
@@ -515,9 +550,8 @@ impl Kernel {
         sid: &str,
         request_id: &str,
         text: &str,
-        files: Vec<Attachment>,
+        mut job: Job,
         bounded: bool,
-        steer: bool,
     ) -> Result<Admission> {
         let s = self.session(sid)?;
         self.model_for(&s).await?;
@@ -529,12 +563,18 @@ impl Kernel {
         {
             return Err(Error::QueueFull(sid.to_owned()));
         }
+        let mut data = json!({ "request_id": request_id, "text": text });
+        if let Some(s) = &job.synthetic {
+            data["synthetic"] = json!(true);
+            data["description"] = json!(s.description);
+            data["metadata"] = json!(s.metadata);
+        }
         let queued = NewEvent {
             id: format!("prompt:{sid}:{request_id}"),
             aggregate_id: sid.to_owned(),
             kind: kind::PROMPT_QUEUED.to_owned(),
             version: 1,
-            data: json!({ "request_id": request_id, "text": text }),
+            data,
         };
         match self.append(vec![queued]).await {
             Err(Error::Store(plasma_store::Error::Duplicate(_))) => {
@@ -542,16 +582,9 @@ impl Kernel {
             }
             r => r?,
         };
-        self.admit(
-            sid,
-            Job {
-                request_id: Some(request_id.to_owned()),
-                text: Some(text.to_owned()),
-                files,
-                steer,
-                ..Job::default()
-            },
-        )
+        job.request_id = Some(request_id.to_owned());
+        job.text = Some(text.to_owned());
+        self.admit(sid, job)
     }
 
     /// Runs a user command in the session's directory as a turn of its own,
@@ -1113,6 +1146,16 @@ fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
                         Job {
                             request_id: Some(r),
                             text: Some(e.data.get("text")?.as_str()?.to_owned()),
+                            synthetic: (e.data.get("synthetic") == Some(&json!(true))).then(|| {
+                                Synthetic {
+                                    description: e
+                                        .data
+                                        .get("description")
+                                        .and_then(Value::as_str)
+                                        .map(str::to_owned),
+                                    metadata: e.data.get("metadata").cloned(),
+                                }
+                            }),
                             ..Job::default()
                         },
                     ))

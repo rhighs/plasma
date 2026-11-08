@@ -65,13 +65,41 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
             (job, cancel)
         };
         let done = job.done.take();
-        if let Err(e) = k.turn(&sid, job, &cancel).await {
+        let cont = job
+            .synthetic
+            .as_ref()
+            .and_then(|s| s.metadata.as_ref()?.get("goal")?.as_str())
+            == Some("continue");
+        let mut out = match k.turn(&sid, job, &cancel).await {
+            Ok(o) => o,
+            Err(e) => {
+                k.error(&sid, &e.to_string());
+                Outcome {
+                    reason: "failed",
+                    ..Outcome::default()
+                }
+            }
+        };
+        out.cont = cont;
+        if !out.reason.is_empty()
+            && let Err(e) = k.goal_step(&sid, &out).await
+        {
             k.error(&sid, &e.to_string());
         }
         if let Some(d) = done {
             let _ = d.send(());
         }
     }
+}
+
+/// How a model turn ended, for the goal loop. `reason` is empty for turns
+/// that ran no model, such as a shell command.
+#[derive(Default)]
+pub(crate) struct Outcome {
+    pub reason: &'static str,
+    pub text: String,
+    pub calls: usize,
+    pub cont: bool,
 }
 
 #[derive(Default)]
@@ -107,12 +135,18 @@ struct Owner {
 }
 
 impl Kernel {
-    async fn turn(&self, sid: &str, job: Job, cancel: &CancellationToken) -> Result<()> {
+    async fn turn(&self, sid: &str, job: Job, cancel: &CancellationToken) -> Result<Outcome> {
         if let Some(cmd) = &job.shell {
-            return self.run_shell(sid, cmd, cancel).await;
+            return self
+                .run_shell(sid, cmd, cancel)
+                .await
+                .map(|()| Outcome::default());
         }
         if let Some(cid) = &job.compact {
-            return self.compact_turn(sid, cid, cancel).await;
+            return self
+                .compact_turn(sid, cid, cancel)
+                .await
+                .map(|()| Outcome::default());
         }
         let turn_id = id("turn");
         let (mut evs, denied) = self.user_message(sid, &turn_id, &job).await?;
@@ -128,7 +162,10 @@ impl Kernel {
                 json!({ "turn_id": turn_id, "reason": "denied", "message": r }),
             ));
             self.append(evs).await?;
-            return Ok(());
+            return Ok(Outcome {
+                reason: "denied",
+                ..Outcome::default()
+            });
         }
         evs.push(ev(
             sid,
@@ -149,7 +186,8 @@ impl Kernel {
                 resumes_run_id: None,
             }),
         );
-        let (reason, err) = match self.steps(sid, &turn_id, cancel).await {
+        let mut out = Outcome::default();
+        let (reason, err) = match self.steps(sid, &turn_id, cancel, &mut out).await {
             Ok(r) => (r, None),
             Err(e) => ("failed", Some(e)),
         };
@@ -197,7 +235,11 @@ impl Kernel {
                 outcome,
             }),
         );
-        err.map_or(Ok(()), Err)
+        if let Some(e) = err {
+            return Err(e);
+        }
+        out.reason = reason;
+        Ok(out)
     }
 
     /// The events of the user message a prompt becomes, and the reason a
@@ -226,12 +268,16 @@ impl Kernel {
             )
             .await?;
         let mid = id("msg");
-        evs.push(ev(
-            sid,
-            kind::MESSAGE_CREATED,
-            json!({ "id": mid, "role": "user", "request_id": job.request_id }),
-        ));
-        evs.push(part(sid, &mid, "text", "text", json!({ "text": text })));
+        let mut created = json!({ "id": mid, "role": "user", "request_id": job.request_id });
+        let mut body = json!({ "text": text });
+        if let Some(s) = &job.synthetic {
+            created["synthetic"] = json!(true);
+            created["description"] = json!(s.description);
+            created["metadata"] = json!(s.metadata);
+            body["synthetic"] = json!(true);
+        }
+        evs.push(ev(sid, kind::MESSAGE_CREATED, created));
+        evs.push(part(sid, &mid, "text", "text", body));
         evs.extend(job.files.iter().enumerate().map(|(i, f)| {
             part(
                 sid,
@@ -382,6 +428,7 @@ impl Kernel {
         sid: &str,
         turn_id: &str,
         cancel: &CancellationToken,
+        out: &mut Outcome,
     ) -> Result<&'static str> {
         let s0 = self.session(sid)?;
         self.inner.mcp.settled(MCP_WAIT).await;
@@ -496,6 +543,8 @@ impl Kernel {
             self.emit(sid, model_finished(sid, turn_id, &mid, &m.full, &acc, &end));
             let calls: Vec<(&Call, Value)> =
                 acc.calls.iter().map(|c| (c, input(&c.args))).collect();
+            out.text.clone_from(&acc.text);
+            out.calls += calls.len();
             let mut parts = Vec::new();
             if !acc.reasoning.is_empty() || !acc.signature.is_empty() {
                 parts.push(part(
@@ -1331,7 +1380,7 @@ fn usage_json(u: &Usage) -> Value {
     })
 }
 
-fn part(sid: &str, mid: &str, pid: &str, k: &str, data: Value) -> NewEvent {
+pub(crate) fn part(sid: &str, mid: &str, pid: &str, k: &str, data: Value) -> NewEvent {
     ev(
         sid,
         kind::MESSAGE_PART_UPDATED,

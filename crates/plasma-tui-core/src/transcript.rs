@@ -1395,10 +1395,22 @@ fn message_blocks(message: &TranscriptMessage, reasoning_visible: bool) -> Vec<B
             source: Some(source),
             ..
         } if source == "subagent" => {}
-        MessageKind::System { text, .. } | MessageKind::Synthetic { text, .. } => {
+        MessageKind::System { text, .. } => {
             blocks.push(Block {
                 id: BlockId::new(message.id.clone(), 0),
                 kind: BlockKind::System { text: text.clone() },
+                complete: !message.local,
+                version: message.revision,
+            });
+        }
+        MessageKind::Synthetic {
+            text, description, ..
+        } => {
+            blocks.push(Block {
+                id: BlockId::new(message.id.clone(), 0),
+                kind: BlockKind::System {
+                    text: description.as_ref().unwrap_or(text).clone(),
+                },
                 complete: !message.local,
                 version: message.revision,
             });

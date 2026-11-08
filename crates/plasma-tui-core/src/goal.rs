@@ -1,19 +1,13 @@
 //! The `/goal` command, ported from `packages/schema/src/session-goal.ts`.
 //!
 //! A goal lives under the session metadata key `goal` as
-//! `{ text, status, acceptance?, evidence? }`. Setting or resuming one also
-//! admits a synthetic message marked `metadata.goal`, which starts the turn.
+//! `{ text, status, acceptance?, evidence? }`. This crate only edits it; the
+//! kernel starts, continues and ends the work when the metadata changes.
 
 use serde_json::{Map, Value, json};
 
 /// The metadata key.
 pub const KEY: &str = "goal";
-
-/// The synthetic text that starts work on a new goal.
-pub const START: &str = "The user set the session goal. Start working toward it.";
-
-/// The completion claim `packages/core/src/plugin/goal.ts` looks for.
-pub const COMPLETE: &str = "GOAL COMPLETE";
 
 /// One parsed `/goal` invocation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,22 +55,36 @@ pub fn summary(metadata: Option<&Value>) -> String {
         .get("status")
         .and_then(Value::as_str)
         .unwrap_or_default();
+    let mut notes = Vec::new();
     let criteria: Vec<&str> = goal
         .get("acceptance")
         .and_then(Value::as_array)
         .map(|items| items.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
-    if criteria.is_empty() {
+    if !criteria.is_empty() {
+        let met = criteria
+            .iter()
+            .filter(|criterion| criterion_met(goal, criterion))
+            .count();
+        notes.push(format!("{met}/{} criteria met", criteria.len()));
+    }
+    let used = goal
+        .get("loop")
+        .and_then(|l| l.get("n"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    if used > 0 {
+        notes.push(format!("{used} continuations"));
+    }
+    if let Some(reason) = goal.get("reason").and_then(Value::as_str)
+        && status == "paused"
+    {
+        notes.push(reason.to_string());
+    }
+    if notes.is_empty() {
         return format!("Goal {status}: {text}");
     }
-    let met = criteria
-        .iter()
-        .filter(|criterion| criterion_met(goal, criterion))
-        .count();
-    format!(
-        "Goal {status}: {text} ({met}/{} criteria met)",
-        criteria.len()
-    )
+    format!("Goal {status}: {text} ({})", notes.join(", "))
 }
 
 /// The metadata with `goal` replaced, or removed when `goal` is `None`. Every
@@ -103,39 +111,6 @@ pub fn with_status(metadata: Option<&Value>, status: &str) -> Option<Value> {
     let mut goal = goal(metadata)?.clone();
     goal.insert("status".to_string(), Value::String(status.to_string()));
     Some(Value::Object(goal))
-}
-
-/// The synthetic description shown when a goal is set.
-pub fn start_description(text: &str) -> String {
-    format!("Goal set: {text}")
-}
-
-/// The synthetic text that continues a resumed goal, naming the criteria that
-/// still lack met evidence.
-pub fn continue_text(metadata: Option<&Value>) -> String {
-    let pending: Vec<&str> = goal(metadata)
-        .map(|goal| {
-            goal.get("acceptance")
-                .and_then(Value::as_array)
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .filter(|criterion| !criterion_met(goal, criterion))
-                        .collect()
-                })
-                .unwrap_or_default()
-        })
-        .unwrap_or_default();
-    if pending.is_empty() {
-        return format!(
-            "Continue working toward the session goal. If it is achieved and verified, say so and end your reply with a line containing only {COMPLETE}."
-        );
-    }
-    format!(
-        "Continue working toward the session goal. Acceptance criteria still without met evidence: {}. If it is achieved and verified, say so and end your reply with a line containing only {COMPLETE}.",
-        pending.join("; ")
-    )
 }
 
 fn criterion_met(goal: &Map<String, Value>, criterion: &str) -> bool {

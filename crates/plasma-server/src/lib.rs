@@ -43,7 +43,6 @@ const UNSUPPORTED: &[&str] = &[
     "session.command",
     "command.list",
     "agent.save",
-    "session.synthetic",
     "session.fork",
     "session.generate",
     "session.revert.stage",
@@ -525,6 +524,25 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
             if let Some(t) = body.get("title").and_then(Value::as_str) {
                 app.k.set_title(sid(), t).await?;
             }
+            if let Some(m) = body.get("metadata").filter(|m| m.is_object()) {
+                app.k.set_metadata(sid(), m.clone()).await?;
+            }
+            Ok(Value::Null)
+        }
+        "session.synthetic" => {
+            let text = body
+                .get("text")
+                .and_then(Value::as_str)
+                .ok_or_else(|| bad("text is required"))?;
+            let rid = id("inbox");
+            let description = body
+                .get("description")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            let metadata = body.get("metadata").cloned();
+            app.k
+                .synthetic(sid(), &rid, text, description, metadata, true)
+                .await?;
             Ok(Value::Null)
         }
         "session.interrupt" => {

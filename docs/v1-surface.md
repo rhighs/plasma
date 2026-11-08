@@ -63,6 +63,7 @@ Guidelines applied: `general/rust` (`GEN-RS-001`–`GEN-RS-020`),
 | `fs.find` | GET | `/api/fs/find` |
 | `event.subscribe` | GET | `/api/event` |
 | `session.update` | PATCH | `/api/session/{sessionID}` |
+| `session.synthetic` | POST | `/api/session/{sessionID}/synthetic` |
 | `session.switchAgent` | POST | `/api/session/{sessionID}/agent` |
 | `session.move` | POST | `/api/session/{sessionID}/move` |
 | `session.retry` | POST | `/api/session/{sessionID}/retry` |
@@ -80,7 +81,7 @@ Guidelines applied: `general/rust` (`GEN-RS-001`–`GEN-RS-020`),
 | `aclp.server.set` | PATCH | `/api/aclp/server/{name}` |
 | `aclp.server.test` | POST | `/api/aclp/server/{name}/test` |
 
-Kept: 59 of 77 operations.
+Kept: 60 of 77 operations.
 
 ## Deferred HTTP operations
 
@@ -90,7 +91,6 @@ Kept: 59 of 77 operations.
 | `command.list` | GET | `/api/command` |
 | `workflow.save` | POST | `/api/workflow/{runID}/save` |
 | `agent.save` | POST | `/api/agent` |
-| `session.synthetic` | POST | `/api/session/{sessionID}/synthetic` |
 | `session.fork` | POST | `/api/session/{sessionID}/fork` |
 | `session.generate` | POST | `/api/session/{sessionID}/generate` |
 | `session.revert.stage` | POST | `/api/session/{sessionID}/revert/stage` |
@@ -105,7 +105,7 @@ Kept: 59 of 77 operations.
 | `session.contextBreakdown` | GET | `/api/session/{sessionID}/context/breakdown` |
 | `mermaid.render` | POST | `/api/mermaid` |
 
-Deferred: 18 of 77 operations.
+Deferred: 17 of 77 operations.
 
 ## Kept events
 

@@ -15,7 +15,6 @@ use crate::overlay::Overlay;
 use crate::settings::THEMES;
 use crate::transcript::{MessageKind, task_notification};
 use crate::update::{push_overlay, set_theme, switch_model};
-use serde_json::json;
 
 /// Run the slash command in the draft. `None` when the draft is not one.
 pub(crate) fn dispatch(state: &mut AppState) -> Option<Vec<Effect>> {
@@ -269,16 +268,7 @@ fn goal(state: &mut AppState, arguments: &str) -> Vec<Effect> {
     let metadata = summary.and_then(|summary| summary.metadata.clone());
     let current = goal::status(metadata.as_ref()).map(str::to_string);
     let command = goal::parse(arguments);
-    // Setting or resuming a goal starts it with a synthetic prompt.
-    if matches!(command, GoalCommand::Set(_) | GoalCommand::Resume)
-        && state
-            .unsupported
-            .blocks(plasma_protocol::client::SESSION_SYNTHETIC.id)
-    {
-        tell(state, "starting a goal is not available in this build");
-        return Vec::new();
-    }
-    let (next, synthetic, notice) = match command {
+    let (next, notice) = match command {
         GoalCommand::Status => {
             tell(state, &goal::summary(metadata.as_ref()));
             return Vec::new();
@@ -289,7 +279,6 @@ fn goal(state: &mut AppState, arguments: &str) -> Vec<Effect> {
         }
         GoalCommand::Clear => (
             goal::with_goal(metadata.as_ref(), None),
-            None,
             "Goal cleared".to_string(),
         ),
         GoalCommand::Pause if current.as_deref() != Some("active") => {
@@ -301,7 +290,6 @@ fn goal(state: &mut AppState, arguments: &str) -> Vec<Effect> {
                 metadata.as_ref(),
                 goal::with_status(metadata.as_ref(), "paused"),
             ),
-            None,
             "Goal paused".to_string(),
         ),
         GoalCommand::Resume if current.as_deref() != Some("paused") => {
@@ -313,39 +301,20 @@ fn goal(state: &mut AppState, arguments: &str) -> Vec<Effect> {
                 metadata.as_ref(),
                 goal::with_status(metadata.as_ref(), "active"),
             ),
-            Some((
-                goal::continue_text(metadata.as_ref()),
-                "Goal: resumed".to_string(),
-                "continue",
-            )),
             "Goal resumed".to_string(),
         ),
         GoalCommand::Set(text) => (
             goal::with_goal(metadata.as_ref(), Some(goal::new_goal(&text))),
-            Some((
-                goal::START.to_string(),
-                goal::start_description(&text),
-                "start",
-            )),
             format!("Goal active: {text}"),
         ),
     };
     state.sessions.set_metadata(&session_id, next.clone());
     tell(state, &notice);
-    let mut effects = vec![Effect::UpdateSession {
-        session_id: session_id.clone(),
+    vec![Effect::UpdateSession {
+        session_id,
         title: None,
         metadata: Some(next),
-    }];
-    if let Some((text, description, mark)) = synthetic {
-        effects.push(Effect::Synthetic {
-            session_id,
-            text,
-            description: Some(description),
-            metadata: json!({ goal::KEY: mark }),
-        });
-    }
-    effects
+    }]
 }
 
 fn btw(state: &mut AppState, question: &str) -> Vec<Effect> {

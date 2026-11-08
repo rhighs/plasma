@@ -2975,6 +2975,76 @@ async fn an_mcp_tool_is_offered_asked_about_and_run() -> Test {
         let sent = bodies.lock().map_err(|e| e.to_string())?;
         assert!(tool_names(&sent[0]).contains(&"mcp__ping__echo".to_owned()));
     }
+fn goal_of(evs: &[Event]) -> Option<Value> {
+    of(evs, kind::SESSION_UPDATED)
+        .iter()
+        .rev()
+        .find_map(|e| e.data.get("metadata")?.get("goal").cloned())
+}
+
+async fn goal_is(k: &Kernel, sid: &str, status: &str) -> Result<Value, Box<dyn std::error::Error>> {
+    for _ in 0..200 {
+        if let Some(g) = goal_of(&events(k, sid).await?)
+            && g["status"] == status
+        {
+            return Ok(g);
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    Err(format!("goal never became {status}").into())
+}
+
+fn goal(text: &str) -> Value {
+    json!({ "goal": { "text": text, "status": "active" } })
+}
+
+fn descriptions(evs: &[Event]) -> Vec<String> {
+    of(evs, kind::MESSAGE_CREATED)
+        .iter()
+        .filter(|e| e.data["synthetic"] == true)
+        .filter_map(|e| Some(e.data["description"].as_str()?.to_owned()))
+        .collect()
+}
+
+fn last_user(body: &Value) -> String {
+    body["messages"]
+        .as_array()
+        .and_then(|m| m.iter().rev().find(|m| m["role"] == "user"))
+        .map(|m| m["content"].to_string())
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn a_goal_keeps_working_until_the_model_claims_it_complete() -> Test {
+    let e = env()?;
+    std::fs::write(e.work.join("a.txt"), "hi")?;
+    let (url, bodies) = serve(vec![
+        tool("c1", "read", json!({"path": "a.txt"})),
+        text("read it"),
+        text("verified\nGOAL COMPLETE"),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = session(&k, &e).await?;
+    k.set_metadata(&sid, goal("read a.txt")).await?;
+    let g = goal_is(&k, &sid, "completed").await?;
+
+    assert_eq!(g["loop"]["n"], 1);
+    let b = bodies.lock().map_err(|_| "poisoned")?.clone();
+    assert_eq!(b.len(), 3);
+    assert!(last_user(&b[0]).contains("Session goal: read a.txt"));
+    assert!(last_user(&b[0]).contains("GOAL COMPLETE"));
+    assert!(last_user(&b[2]).contains("Continue working toward the session goal: read a.txt"));
+    let evs = events(&k, &sid).await?;
+    assert_eq!(
+        descriptions(&evs),
+        [
+            "Goal set: read a.txt",
+            "Goal: continuing (1)",
+            "Goal completed"
+        ]
+    );
+    assert_eq!(of(&evs, kind::TURN_FINISHED).len(), 2);
     k.shutdown().await;
     Ok(())
 }
@@ -3021,6 +3091,27 @@ async fn a_rule_allows_or_denies_an_mcp_server_by_pattern() -> Test {
             .as_str()
             .is_some_and(|o| o.contains("denied")),
         "{tool}"
+async fn a_goal_pauses_after_the_continuation_cap() -> Test {
+    let e = env()?;
+    std::fs::write(e.work.join("a.txt"), "hi")?;
+    let mut scripts = Vec::new();
+    for i in 0..26 {
+        scripts.push(tool(&format!("c{i}"), "read", json!({"path": "a.txt"})));
+        scripts.push(text("more to do"));
+    }
+    let (url, _) = serve(scripts).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = session(&k, &e).await?;
+    k.set_metadata(&sid, goal("never done")).await?;
+    let g = goal_is(&k, &sid, "paused").await?;
+
+    assert_eq!(g["reason"], "25 continuations used");
+    assert_eq!(g["loop"]["n"], 25);
+    let evs = events(&k, &sid).await?;
+    assert_eq!(of(&evs, kind::TURN_FINISHED).len(), 26);
+    assert_eq!(
+        descriptions(&evs).last().map(String::as_str),
+        Some("Goal paused: 25 continuations used")
     );
     k.shutdown().await;
     Ok(())
@@ -3061,6 +3152,136 @@ async fn an_mcp_server_that_cannot_start_is_reported_and_the_turn_still_runs() -
         let sent = bodies.lock().map_err(|e| e.to_string())?;
         assert!(!tool_names(&sent[0]).iter().any(|n| n.starts_with("mcp__")));
     }
+async fn a_goal_pauses_when_two_continuations_use_no_tools() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![text("hmm"), text("hmm"), text("hmm")]).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = session(&k, &e).await?;
+    k.set_metadata(&sid, goal("think")).await?;
+    let g = goal_is(&k, &sid, "paused").await?;
+
+    assert_eq!(g["reason"], "two continuations made no tool calls");
+    assert_eq!(bodies.lock().map_err(|_| "poisoned")?.len(), 3);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn interrupting_a_goal_turn_pauses_the_goal() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![hang(&["Hel"])]).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.set_metadata(&sid, goal("long")).await?;
+    until(&mut rx, kind::PART_DELTA).await?;
+    assert!(k.interrupt(&sid));
+    let g = goal_is(&k, &sid, "paused").await?;
+
+    assert_eq!(g["reason"], "interrupted");
+    assert!(!k.running(&sid));
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_paused_goal_starts_nothing_and_resuming_it_does() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![text("ok\nGOAL COMPLETE")]).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = session(&k, &e).await?;
+    k.set_metadata(
+        &sid,
+        json!({ "goal": { "text": "ship", "status": "paused", "reason": "interrupted" } }),
+    )
+    .await?;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!k.running(&sid));
+    assert!(bodies.lock().map_err(|_| "poisoned")?.is_empty());
+
+    k.set_metadata(&sid, goal("ship")).await?;
+    let g = goal_is(&k, &sid, "completed").await?;
+    assert!(g.get("reason").is_none());
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_finished_goal_does_not_restart_after_a_restart() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![text("done\nGOAL COMPLETE")]).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = session(&k, &e).await?;
+    k.set_metadata(&sid, goal("ship")).await?;
+    goal_is(&k, &sid, "completed").await?;
+    k.shutdown().await;
+
+    let (url, bodies) = serve(vec![text("unexpected")]).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(bodies.lock().map_err(|_| "poisoned")?.is_empty());
+    assert!(!k.running(&sid));
+    assert_eq!(
+        goal_of(&events(&k, &sid).await?).map(|g| g["status"].clone()),
+        Some(json!("completed"))
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_goal_on_a_child_session_is_ignored() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![text("unexpected")]).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let parent = session(&k, &e).await?;
+    let child = k
+        .create(NewSession {
+            title: "c".into(),
+            directory: e.work.display().to_string(),
+            parent_id: Some(parent),
+            ..NewSession::default()
+        })
+        .await?;
+    k.set_metadata(&child, goal("nope")).await?;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!k.running(&child));
+    assert!(bodies.lock().map_err(|_| "poisoned")?.is_empty());
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_synthetic_message_is_read_by_the_model_and_shown_by_its_description() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![text("done")]).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    let adm = k
+        .synthetic(
+            &sid,
+            "s1",
+            "do the thing",
+            Some("Thing".into()),
+            Some(json!({ "source": "test" })),
+            true,
+        )
+        .await?;
+    assert_eq!(adm, Admission::Started);
+    until(&mut rx, kind::TURN_FINISHED).await?;
+
+    assert!(last_user(&bodies.lock().map_err(|_| "poisoned")?[0]).contains("do the thing"));
+    let evs = events(&k, &sid).await?;
+    let made = of(&evs, kind::MESSAGE_CREATED)[0];
+    assert_eq!(made.data["synthetic"], true);
+    assert_eq!(made.data["description"], "Thing");
+    assert_eq!(made.data["metadata"], json!({ "source": "test" }));
+    assert_eq!(
+        k.synthetic(&sid, "s1", "do the thing", None, None, true)
+            .await?,
+        Admission::Duplicate
+    );
     k.shutdown().await;
     Ok(())
 }

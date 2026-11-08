@@ -683,7 +683,7 @@ async fn background_posts_to_the_session_route_without_waiting_in_order() -> Tes
 
 #[tokio::test]
 async fn goal_and_rename_patch_the_session_then_reread_it() -> Test {
-    let (url, handle) = serve(vec![Value::Null, json!({ "data": { "id": "msg_1" } })])?;
+    let (url, handle) = serve(vec![Value::Null])?;
     let client = Client::new(Endpoint::parse(&url)?)?;
     let msg = execute(
         &client,
@@ -699,18 +699,6 @@ async fn goal_and_rename_patch_the_session_then_reread_it() -> Test {
         matches!(&msg, Msg::SessionPatched { session_id } if session_id == "ses_1"),
         "{msg:?}"
     );
-    let msg = execute(
-        &client,
-        None,
-        Effect::Synthetic {
-            session_id: "ses_1".to_string(),
-            text: "start".to_string(),
-            description: Some("Goal set: ship".to_string()),
-            metadata: json!({ "goal": "start" }),
-        },
-    )
-    .await;
-    assert!(matches!(msg, Msg::ActionCompleted), "{msg:?}");
     let requests = recorded(handle)?;
     assert_eq!(requests[0].line, "PATCH /api/session/ses_1 HTTP/1.1");
     assert_eq!(
@@ -718,11 +706,6 @@ async fn goal_and_rename_patch_the_session_then_reread_it() -> Test {
         json!({ "metadata": { "goal": { "text": "ship", "status": "active" } } }),
         "an unchanged title is not sent"
     );
-    assert_eq!(
-        requests[1].line,
-        "POST /api/session/ses_1/synthetic HTTP/1.1"
-    );
-    assert_eq!(requests[1].body["metadata"], json!({ "goal": "start" }));
     Ok(())
 }
 

@@ -2262,6 +2262,7 @@ fn inbox_delivered(state: &mut AppState, created: f64, data: &InboxRef) -> Vec<E
         }
         return Vec::new();
     };
+    let goal = item.source.as_deref() == Some("goal");
     let kind = if item.synthetic {
         MessageKind::Synthetic {
             text: item.text,
@@ -2281,6 +2282,11 @@ fn inbox_delivered(state: &mut AppState, created: f64, data: &InboxRef) -> Vec<E
             revision: 0,
         },
     );
+    if goal {
+        return vec![Effect::FetchSession {
+            session_id: session_id.clone(),
+        }];
+    }
     Vec::new()
 }
 

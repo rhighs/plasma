@@ -554,12 +554,6 @@ pub enum Effect {
         title: Option<String>,
         metadata: Option<Value>,
     },
-    Synthetic {
-        session_id: String,
-        text: String,
-        description: Option<String>,
-        metadata: Value,
-    },
     ForkSession {
         session_id: String,
     },

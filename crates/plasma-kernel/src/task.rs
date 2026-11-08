@@ -12,7 +12,7 @@ use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use crate::{Error, Kernel, NewSession, Result, Signal, agent, ev, id, kind, now};
+use crate::{Error, Job, Kernel, NewSession, Result, Signal, agent, ev, id, kind, now};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Task {
@@ -416,7 +416,7 @@ impl Kernel {
             );
             let rid = format!("notify:{}:{}", t.id, t.attempt);
             if let Err(e) = k
-                .enqueue(&t.parent_id, &rid, &text, Vec::new(), false, false)
+                .enqueue(&t.parent_id, &rid, &text, Job::default(), false)
                 .await
             {
                 k.error(&t.parent_id, &e.to_string());

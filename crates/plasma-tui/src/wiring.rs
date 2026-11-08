@@ -9,7 +9,7 @@ use plasma_protocol::PromptMention;
 use plasma_protocol::client::{
     ACLP_LIST, AgentSaveRequest, COMMAND_LIST, Client, CommandRequest, INTEGRATION_LIST, MCP_LIST,
     MERMAID_RENDER, MessageListQuery, Order, PromptFile, PromptRequest, PromptSkill, SKILL_LIST,
-    SessionCreateRequest, SessionListQuery, SessionUpdate, SyntheticRequest, WorkflowRecentQuery,
+    SessionCreateRequest, SessionListQuery, SessionUpdate, WorkflowRecentQuery,
     WorkflowSaveRequest, WorkflowStartRequest,
 };
 use plasma_protocol::sse::{EventClient, EventSource};
@@ -737,22 +737,6 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 |error| failed(error.to_string()),
                 |()| Msg::SessionPatched { session_id },
             ),
-        Effect::Synthetic {
-            session_id,
-            text,
-            description,
-            metadata,
-        } => client
-            .synthetic(
-                &session_id,
-                &SyntheticRequest {
-                    text,
-                    description,
-                    metadata: Some(metadata),
-                },
-            )
-            .await
-            .map_or_else(|error| failed(error.to_string()), |()| Msg::ActionCompleted),
         Effect::ForkSession { session_id } => client.fork_session(&session_id).await.map_or_else(
             |error| failed(error.to_string()),
             |info| Msg::SessionForked(Box::new(info)),

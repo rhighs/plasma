@@ -512,8 +512,18 @@ fn goal_commands_parse_like_the_schema() {
         goal::with_goal(Some(&metadata), None),
         json!({ "pinned": true })
     );
-    assert!(goal::continue_text(Some(&metadata)).contains("docs updated"));
-    assert!(!goal::continue_text(Some(&metadata)).contains("tests pass;"));
+    let running =
+        json!({ "goal": { "text": "ship", "status": "active", "loop": { "n": 3, "idle": 0 } } });
+    assert_eq!(
+        goal::summary(Some(&running)),
+        "Goal active: ship (3 continuations)"
+    );
+    let stopped =
+        json!({ "goal": { "text": "ship", "status": "paused", "reason": "interrupted" } });
+    assert_eq!(
+        goal::summary(Some(&stopped)),
+        "Goal paused: ship (interrupted)"
+    );
 }
 
 #[test]
@@ -533,22 +543,14 @@ fn goal_sets_shows_pauses_resumes_and_clears() -> Test {
     let effects = submitted(&mut state, "/goal ship the release");
     assert_eq!(
         effects,
-        vec![
-            Effect::UpdateSession {
-                session_id: "ses_1".to_string(),
-                title: None,
-                metadata: Some(json!({
-                    "pinned": true,
-                    "goal": { "text": "ship the release", "status": "active" }
-                })),
-            },
-            Effect::Synthetic {
-                session_id: "ses_1".to_string(),
-                text: goal::START.to_string(),
-                description: Some("Goal set: ship the release".to_string()),
-                metadata: json!({ "goal": "start" }),
-            },
-        ]
+        vec![Effect::UpdateSession {
+            session_id: "ses_1".to_string(),
+            title: None,
+            metadata: Some(json!({
+                "pinned": true,
+                "goal": { "text": "ship the release", "status": "active" }
+            })),
+        }]
     );
     assert!(submitted(&mut state, "/goal status").is_empty());
     assert_eq!(last_notice(&state), "Goal active: ship the release");
@@ -565,10 +567,8 @@ fn goal_sets_shows_pauses_resumes_and_clears() -> Test {
     let effects = submitted(&mut state, "/goal resume");
     assert!(matches!(
         effects.as_slice(),
-        [
-            Effect::UpdateSession { metadata: Some(metadata), .. },
-            Effect::Synthetic { metadata: mark, .. },
-        ] if metadata["goal"]["status"] == "active" && mark == &json!({ "goal": "continue" })
+        [Effect::UpdateSession { metadata: Some(metadata), .. }]
+            if metadata["goal"]["status"] == "active"
     ));
 
     let effects = submitted(&mut state, "/goal clear");

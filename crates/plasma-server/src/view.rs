@@ -134,6 +134,7 @@ pub fn session(s: &Session, t: &Totals) -> Value {
         "time": { "created": s.created, "updated": s.updated, "idle": t.idle },
         "title": (!s.title.is_empty()).then_some(&s.title),
         "location": { "directory": s.directory },
+        "metadata": s.metadata,
     })
 }
 
@@ -218,6 +219,16 @@ fn user(m: &Message) -> Value {
         .iter()
         .filter_map(|p| p.data.get("text").and_then(Value::as_str))
         .collect();
+    if m.data.get("synthetic") == Some(&json!(true)) {
+        return json!({
+            "type": "synthetic",
+            "id": message_id(m),
+            "time": { "created": m.created },
+            "text": text,
+            "description": m.data.get("description"),
+            "metadata": m.data.get("metadata"),
+        });
+    }
     json!({
         "type": "user",
         "id": message_id(m),

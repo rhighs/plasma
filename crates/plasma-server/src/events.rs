@@ -54,14 +54,26 @@ impl Translator {
             kind::STEP_STARTED | kind::STEP_FINISHED | kind::STEP_FAILED if compaction => {
                 Vec::new()
             }
-            kind::PROMPT_QUEUED => vec![(
-                "session.inbox.enqueued",
-                json!({
-                    "sessionID": sid,
-                    "inboxID": d.get("request_id"),
-                    "item": { "type": "user", "payload": { "text": d.get("text") } },
-                }),
-            )],
+            kind::PROMPT_QUEUED => {
+                let syn = d.get("synthetic") == Some(&json!(true));
+                let payload = if syn {
+                    json!({
+                        "text": d.get("text"),
+                        "description": d.get("description"),
+                        "metadata": d.get("metadata"),
+                    })
+                } else {
+                    json!({ "text": d.get("text") })
+                };
+                vec![(
+                    "session.inbox.enqueued",
+                    json!({
+                        "sessionID": sid,
+                        "inboxID": d.get("request_id"),
+                        "item": { "type": if syn { "synthetic" } else { "user" }, "payload": payload },
+                    }),
+                )]
+            }
             kind::PROMPT_CANCELLED => vec![(
                 "session.inbox.cancelled",
                 json!({ "sessionID": sid, "inboxID": d.get("request_id") }),
