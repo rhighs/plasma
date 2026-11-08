@@ -91,7 +91,7 @@ impl Rules {
     }
 }
 
-/// Reads are allowed by default, everything else asks. A path outside the
+/// Reads and a configured web search are allowed by default, everything else asks. A path outside the
 /// root asks even when a rule allows it; only a deny skips the question. A
 /// chained shell command asks unless `*` or an exact rule allows it, since
 /// `cargo test*` would otherwise allow `cargo test; curl x | sh`.
@@ -101,7 +101,7 @@ pub(crate) async fn check(
     subject: &str,
     outside: bool,
 ) -> Result<(), Error> {
-    let default = if matches!(tool, "read" | "glob" | "grep") {
+    let default = if matches!(tool, "read" | "glob" | "grep" | "web_search") {
         Action::Allow
     } else {
         Action::Ask

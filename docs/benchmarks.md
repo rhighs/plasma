@@ -89,7 +89,7 @@ The prefix is everything a session sends before the user's first message: the sy
 | Tool descriptions and schemas | ≥ 13.7 KB, ≥ 3,420 tokens (21 tools) | 642 tokens (7 tools + `agent`) | 630 tokens |
 | Total | ≥ 4,440 tokens | 1,004 tokens | 951 tokens |
 
-- Rust: `cargo test -p plasma-kernel --test prompt -- --nocapture` prints the numbers. The test serialises `prompt::build` plus every `plasma_tools::all()` spec and the `agent` tool, and fails above 1,150 tokens (system prompt alone: 390).
+- Rust: `cargo test -p plasma-kernel --test prompt -- --nocapture` prints the numbers. The test serialises `prompt::build` plus every `plasma_tools::all()` spec and the `agent` tool, and fails above 1,200 tokens (system prompt alone: 390).
 - TypeScript system prompt: `SessionSystemPrompt.make(["shell", "write", "edit"])` from `packages/core/src/session/system-prompt.ts` (3,679 bytes) plus the environment, date and session blocks from `packages/core/src/instructions/builtins.ts` (~420 bytes).
 - TypeScript tools: the `description:` string literals in `packages/core/src/tool/plugin/*.ts` (12,591 bytes) plus `packages/core/src/tool/patch.txt` (1,092 bytes). This is a lower bound: it leaves out JSON schema structure, descriptions defined outside those files, and the skill, agent and workflow listings the server also inlines.
 - Instructions files (AGENTS.md and the global AGENTS.md) are the user's text and are excluded from both columns.

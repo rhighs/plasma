@@ -34,7 +34,7 @@ pub use hooks::{
     Binding, Delivery, EMITTED, GUARDED, Hook, Lifecycle, Outcome, Title, result_schema,
 };
 pub use plasma_store::{Message, Part, Session, Snapshot, Tail};
-pub use plasma_tools::{Action, Reply, Rule, Rules};
+pub use plasma_tools::{Action, Provider, Reply, Rule, Rules, Search, Web};
 pub use task::{AgentResult, AgentSpec, Task, fold as fold_tasks};
 
 pub mod kind {
@@ -123,6 +123,7 @@ pub struct Config {
     pub hook_deadline: Duration,
     /// Bounded notification queue per hook; overflow is counted and dropped.
     pub hook_queue: usize,
+    pub web: Arc<plasma_tools::Web>,
 }
 
 impl Config {
@@ -142,6 +143,7 @@ impl Config {
             aclp: Vec::new(),
             hook_deadline: Duration::from_millis(50),
             hook_queue: 256,
+            web: Arc::default(),
         }
     }
 }

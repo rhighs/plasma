@@ -3,11 +3,12 @@
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use plasma_kernel::{Action, Kernel, Rule, Rules};
+use plasma_kernel::{Action, Kernel, Provider, Rule, Rules, Search, Web};
 use plasma_provider::{Cell, Effort};
 use plasma_server::Opts;
 use serde::Deserialize;
@@ -88,6 +89,22 @@ struct FileCfg {
     effort: Option<Effort>,
     #[serde(default)]
     rule: Vec<RuleCfg>,
+    web: Option<WebCfg>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WebCfg {
+    allow_private: Option<bool>,
+    search: Option<SearchCfg>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SearchCfg {
+    provider: String,
+    key_env: Option<String>,
+    url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -142,6 +159,7 @@ struct Loaded {
     effort: Option<Effort>,
     rules: Rules,
     rule_count: usize,
+    web: Arc<Web>,
     dir: String,
     /// Every `.plasma` layer, outermost first.
     layers: Vec<Layer>,
@@ -169,6 +187,10 @@ fn load() -> Result<Loaded, String> {
     let mut effort = None;
     let mut rules = Rules::default();
     let mut rule_count = 0;
+    let mut web = WebCfg {
+        allow_private: None,
+        search: None,
+    };
     for dir in plasma_kernel::prompt::layers(&cwd) {
         let trusted = global.as_ref() == Some(&dir)
             || dir.parent().is_some_and(|p| list.iter().any(|t| t == p));
@@ -193,6 +215,10 @@ fn load() -> Result<Loaded, String> {
                 rules.push(Rule::new(&r.tool, &r.pattern, action).map_err(|e| e.to_string())?);
                 rule_count += 1;
             }
+            if let (true, Some(w)) = (trusted, cfg.web) {
+                web.allow_private = w.allow_private.or(web.allow_private);
+                web.search = w.search.or(web.search);
+            }
             model = cfg.model.or(model);
             effort = cfg.effort.or(effort);
         }
@@ -203,6 +229,8 @@ fn load() -> Result<Loaded, String> {
         });
     }
     let cells = plasma_provider::catalog(&paths.cells()).map_err(|e| e.to_string())?;
+    let search = web.search.map(|s| search(s, &paths.creds())).transpose()?;
+    let web = Arc::new(Web::new(web.allow_private.unwrap_or(false), search));
     let model = std::env::var("PLASMA_MODEL")
         .ok()
         .filter(|m| !m.is_empty())
@@ -214,8 +242,57 @@ fn load() -> Result<Loaded, String> {
         effort,
         rules,
         rule_count,
+        web,
         dir: cwd.to_string_lossy().into_owned(),
         layers,
+    })
+}
+
+/// `[web.search]`: the key is read once here, from `key_env` or
+/// `<creds>/web-search`, so a missing key fails at startup and not mid-turn.
+fn search(s: SearchCfg, creds: &Path) -> Result<Search, String> {
+    let provider = match s.provider.as_str() {
+        "brave" => Provider::Brave,
+        "tavily" => Provider::Tavily,
+        "searxng" => Provider::Searxng,
+        p => {
+            return Err(format!(
+                "web.search: unknown provider `{p}`; use brave, tavily or searxng"
+            ));
+        }
+    };
+    if let Some(u) = &s.url
+        && !(u.starts_with("http://") || u.starts_with("https://"))
+    {
+        return Err(format!(
+            "web.search: url `{u}` must start with http:// or https://"
+        ));
+    }
+    let key = if provider == Provider::Searxng {
+        if s.url.is_none() {
+            return Err("web.search: searxng needs `url`".to_owned());
+        }
+        None
+    } else {
+        let env = s.key_env.as_deref().and_then(|n| std::env::var(n).ok());
+        let file = std::fs::read_to_string(creds.join("web-search")).ok();
+        let key = [env, file]
+            .into_iter()
+            .flatten()
+            .map(|k| k.trim().to_owned())
+            .find(|k| !k.is_empty());
+        Some(key.ok_or_else(|| {
+            format!(
+                "web.search: {} needs a key in the env var named by `key_env` or in {}",
+                s.provider,
+                creds.join("web-search").display()
+            )
+        })?)
+    };
+    Ok(Search {
+        provider,
+        key,
+        url: s.url,
     })
 }
 
@@ -284,6 +361,14 @@ const INIT: &str = r#"# Settings for plasma in this directory and below. Every .
 # pattern = "cargo test*"
 # action = "allow"
 
+# Web access applies only from ~/.plasma and trusted layers.
+# [web]
+# allow_private = false               # let web_fetch reach localhost and private networks
+# [web.search]                        # adds the web_search tool
+# provider = "brave"                  # brave, tavily or searxng
+# key_env = "BRAVE_API_KEY"           # env var holding the key, else credentials/web-search
+# url = "http://localhost:8080"       # searxng instance; optional endpoint override otherwise
+
 # Other files plasma reads from this folder:
 #   SYSTEM.md        replaces the built-in system prompt (innermost wins)
 #   APPEND.md        appended to the system prompt (every layer, outermost first)
@@ -325,6 +410,15 @@ fn config(arg: Option<&str>) -> Result<u8, String> {
             .unwrap_or("none (set `model` in config.toml)")
     );
     println!("rules      {}", l.rule_count);
+    println!(
+        "web        fetch, search {}{}",
+        l.web.search.as_ref().map_or("off", |s| s.provider.name()),
+        if l.web.allow_private {
+            ", private hosts allowed"
+        } else {
+            ""
+        }
+    );
     println!(
         "system     {}",
         env.base
@@ -407,6 +501,7 @@ async fn start(l: &Loaded, port: u16) -> Result<Option<Running>, String> {
         cfg.effort = e;
     }
     cfg.rules = l.rules.clone();
+    cfg.web = Arc::clone(&l.web);
     let kernel = match Kernel::open(&l.paths.data, cfg) {
         Ok(k) => k,
         Err(plasma_kernel::Error::Store(plasma_store::Error::Locked(_))) => return Ok(None),

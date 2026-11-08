@@ -14,7 +14,7 @@ plasma-tui ──HTTP + SSE──▶ plasma-server ──▶ plasma-kernel ─�
 |---|---|
 | `plasma-store` | SQLite schema and migrations, the append-only event log (global `stream_seq`, per-session `seq`), projections, snapshot watermarks, the data-dir lock. |
 | `plasma-provider` | Provider cells: OpenAI Chat, OpenAI Responses and Anthropic wires, built-in presets, installable `cell.toml`, API keys and the ChatGPT subscription login. |
-| `plasma-tools` | read, write, edit, glob, grep, shell and question tools; permission rules (deny > ask > allow); read-only VCS status and diff. |
+| `plasma-tools` | read, write, edit, glob, grep, shell, question, `web_fetch` and (when configured) `web_search` tools; permission rules (deny > ask > allow); read-only VCS status and diff. |
 | `plasma-kernel` | Sessions, admission, the step loop, restart recovery, hooks on ACLP events, the system prompt, subagents and tasks, the workflow runner. |
 | `plasma-workflow` | Workflow scripts on embedded QuickJS with a durable journal. |
 | `plasma-server` | The HTTP operations in `plasma_protocol::OPERATIONS` and the SSE stream with cursor resume. |

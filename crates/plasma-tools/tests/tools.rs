@@ -19,6 +19,7 @@ fn ctx(root: &Path, rules: Rules, ask: Ask) -> Ctx {
         ask,
         out: None,
         read: None,
+        web: Arc::default(),
     }
 }
 

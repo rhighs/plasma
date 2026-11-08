@@ -331,7 +331,7 @@ impl Kernel {
             .and(s0.agent.as_deref())
             .and_then(|a| agent::find(&defs, a));
         let allowed = def.and_then(|d| d.tools.as_ref());
-        let mut tools: Vec<Tool> = plasma_tools::all()
+        let mut tools: Vec<Tool> = plasma_tools::all_with(&self.inner.cfg.web)
             .into_iter()
             .filter(|t| allowed.is_none_or(|a| a.iter().any(|n| n == t.name)))
             .map(|t| Tool {
@@ -719,6 +719,7 @@ impl Kernel {
             }),
             out: Some(tx),
             read,
+            web: Arc::clone(&self.inner.cfg.web),
         };
         let delta = |ch: Chunk| {
             let stream = if ch.stream == Stream::Stderr {

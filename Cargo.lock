@@ -1886,6 +1886,8 @@ dependencies = [
  "ignore",
  "nix 0.31.3",
  "regex",
+ "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "similar",

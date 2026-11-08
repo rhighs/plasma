@@ -1421,8 +1421,8 @@ fn detail_key(name: &str) -> &'static str {
         "bash" | "shell" => "command",
         "grep" | "glob" | "search" => "pattern",
         "agent" | "subagent" | "task" => "description",
-        "webfetch" | "fetch" => "url",
-        "websearch" => "query",
+        "webfetch" | "web_fetch" | "fetch" => "url",
+        "websearch" | "web_search" => "query",
         "skill" => "id",
         "execute" => "code",
         _ => "path",
@@ -1699,6 +1699,12 @@ mod tests {
                 "https://example.com",
             ),
             ("websearch", json!({ "query": "ratatui" }), "ratatui"),
+            (
+                "web_fetch",
+                json!({ "url": "https://docs.rs" }),
+                "https://docs.rs",
+            ),
+            ("web_search", json!({ "query": "ratatui" }), "ratatui"),
             (
                 "subagent",
                 json!({ "agent": "explore", "description": "map auth", "prompt": "…" }),

@@ -3,10 +3,13 @@
 
 mod form;
 mod fs;
+mod html;
 mod permission;
 mod search;
 mod shell;
 pub mod vcs;
+mod web;
+mod websearch;
 
 use std::collections::HashSet;
 use std::fmt;
@@ -23,6 +26,8 @@ use tokio_util::sync::CancellationToken;
 
 pub use fs::{Change, restore};
 pub use permission::{Action, Rule, Rules};
+pub use web::Web;
+pub use websearch::{Provider, Search};
 
 /// What a tool needs from its caller. `ask` turns a permission check or a
 /// question into an inline request; the caller resolves it.
@@ -37,6 +42,7 @@ pub struct Ctx {
     /// Resolved paths the session has read or written. When set, edit and
     /// write refuse an existing file outside it.
     pub read: Option<HashSet<PathBuf>>,
+    pub web: Arc<Web>,
 }
 
 pub type Ask = Arc<dyn Fn(Request) -> Pin<Box<dyn Future<Output = Reply> + Send>> + Send + Sync>;
@@ -169,6 +175,14 @@ pub fn all() -> Vec<ToolSpec> {
             schema: obj(json!({ "command": s, "timeout": i }), &["command"]),
         },
         ToolSpec {
+            name: "web_fetch",
+            description: "Fetch a URL as markdown (untrusted text). selector or grep reads part of a page; offset continues.",
+            schema: obj(
+                json!({ "url": s, "offset": i, "max_chars": i, "selector": s, "grep": s }),
+                &["url"],
+            ),
+        },
+        ToolSpec {
             name: "question",
             description: "Ask the user questions, each optionally with options to pick from.",
             schema: obj(
@@ -182,6 +196,15 @@ pub fn all() -> Vec<ToolSpec> {
     ]
 }
 
+/// `all`, plus `web_search` when a search backend is configured.
+pub fn all_with(web: &Web) -> Vec<ToolSpec> {
+    let mut tools = all();
+    if web.search.is_some() {
+        tools.push(websearch::spec());
+    }
+    tools
+}
+
 pub async fn run(name: &str, args: Value, ctx: &Ctx) -> Result<Output, Error> {
     match name {
         "read" => fs::read(parse(args)?, ctx).await,
@@ -190,6 +213,8 @@ pub async fn run(name: &str, args: Value, ctx: &Ctx) -> Result<Output, Error> {
         "glob" => search::glob(parse(args)?, ctx).await,
         "grep" => search::grep(parse(args)?, ctx).await,
         "shell" => shell::run(parse(args)?, ctx).await,
+        "web_fetch" => web::fetch(parse(args)?, ctx).await,
+        "web_search" => websearch::run(parse(args)?, ctx).await,
         "question" => form::ask_user(args, ctx).await,
         _ => Err(Error::Unknown(name.to_string())),
     }

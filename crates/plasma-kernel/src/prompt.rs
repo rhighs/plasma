@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const BUDGET: usize = 1_150;
+pub const BUDGET: usize = 1_200;
 
 const BASE: &str = "\
 You are Plasma, a coding agent working in the user's terminal. Complete the user's request with the tools available, then stop.

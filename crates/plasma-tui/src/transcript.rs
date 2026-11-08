@@ -1415,8 +1415,8 @@ pub fn tool_verb(name: &str) -> &'static str {
         "edit" | "patch" => "Editing",
         "grep" | "glob" | "search" => "Searching",
         "bash" | "shell" => "Running",
-        "webfetch" | "fetch" => "Fetching",
-        "websearch" => "Searching the web",
+        "webfetch" | "web_fetch" | "fetch" => "Fetching",
+        "websearch" | "web_search" => "Searching the web",
         "agent" | "subagent" | "task" => "Starting",
         "question" => "Asking",
         "list" => "Listing",
@@ -1428,8 +1428,8 @@ pub fn tool_verb(name: &str) -> &'static str {
 fn tool_label(name: &str) -> String {
     match name {
         "bash" | "shell" => "Shell".to_string(),
-        "webfetch" | "fetch" => "Fetch".to_string(),
-        "websearch" => "Web search".to_string(),
+        "webfetch" | "web_fetch" | "fetch" => "Fetch".to_string(),
+        "websearch" | "web_search" => "Web search".to_string(),
         "agent" | "subagent" | "task" => "Agent".to_string(),
         "question" => "Asked".to_string(),
         other => {
@@ -1445,9 +1445,9 @@ fn tool_kind(name: &str) -> &str {
     match name {
         "read" => "read",
         "write" | "edit" | "patch" => "write",
-        "grep" | "glob" | "search" | "websearch" => "search",
+        "grep" | "glob" | "search" | "websearch" | "web_search" => "search",
         "bash" | "shell" => "command",
-        "webfetch" | "fetch" => "fetch",
+        "webfetch" | "web_fetch" | "fetch" => "fetch",
         "agent" | "subagent" | "task" => "agent",
         "list" => "list",
         other => other,

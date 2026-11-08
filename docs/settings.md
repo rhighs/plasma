@@ -33,6 +33,24 @@ action = "deny"
 
 `effort` is the reasoning effort of every model call, clamped to the highest level the model takes; a model that takes none gets none. `/effort` in the TUI overrides it for one session (the session model becomes `<cell>/<model>#<effort>`). Unknown keys are an error. Rules are evaluated deny > ask > allow; reads are allowed and everything else asks by default, and a path outside the project root always asks. "Allow always" in a permission prompt adds a grant for the session or the project; grants are stored in the database, not in this file.
 
+### Web
+
+`web_fetch` is always available and asks once per host (the rule subject is the host, for example `tool = "web_fetch"`, `pattern = "docs.rs"`). It sends `Accept: text/markdown`, converts HTML to markdown, returns at most `max_chars` (default 20,000) of the page and wraps it as untrusted content. `selector` (tag, `.class`, `#id`, descendants, commas), `grep` (regex, case-insensitive, 2 lines of context) and `offset` read part of a page; pages are cached for 15 minutes. `github.com` blob, issue, pull request and repository URLs are read through `raw.githubusercontent.com` and the GitHub API (`GITHUB_TOKEN` is used when set). Loopback, private, link-local and metadata addresses are refused after DNS resolution on every redirect hop, redirects are followed by hand (10 at most), and the download stops at 5 MB.
+
+`web_search` exists only when a backend is configured, and a configured search is allowed without asking. It returns a title, URL and short snippet per result and never fetches pages.
+
+```toml
+[web]
+allow_private = false        # true lets web_fetch reach localhost and private networks
+
+[web.search]
+provider = "brave"           # brave, tavily or searxng
+key_env = "BRAVE_API_KEY"    # env var holding the key; else the file credentials/web-search
+url = "http://localhost:8080"   # required for searxng; overrides the endpoint of the others
+```
+
+`[web]` is read only from `~/.plasma` and trusted layers, so a cloned repository cannot point search at its own server or open the private network. The innermost layer's `allow_private` and `[web.search]` win. A missing key, an unknown provider or a searxng without `url` is an error at startup.
+
 ## Project settings: `.plasma/`
 
 Every `.plasma/` folder from `~/.plasma` down to the working directory is a layer, read outermost first. `~/.plasma` applies everywhere; a `.plasma/` in `~/code`, then in `~/code/app`, then in `~/code/app/web` each stack on top. `plasma init` creates `.plasma/config.toml` in the current directory with every option commented out (run it in `~` for the global layer). The project root is the innermost directory below `~` that holds a `.plasma/`, else the working directory; its `AGENTS.md` (or `CLAUDE.md`) and `.git` are the ones used. A `.plasma/` owned by another user (for example `/tmp/.plasma`) is skipped.
