@@ -15,7 +15,7 @@ mod logic;
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 fn client() -> R<reqwest::Client> {
-    Ok(reqwest::Client::builder().build()?)
+    Ok(plasma_provider::http_client()?)
 }
 
 fn stdio(name: &str, env: &Value) -> ServerCfg {

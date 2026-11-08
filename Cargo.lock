@@ -1821,6 +1821,7 @@ version = "0.1.0"
 dependencies = [
  "futures-util",
  "nix 0.31.3",
+ "plasma-provider",
  "reqwest",
  "serde",
  "serde_json",
