@@ -1111,8 +1111,11 @@ async fn cd_and_save_agent_reach_the_move_location_and_agent_routes() -> Test {
 
 #[test]
 fn shell_word_leaves_plain_ids_and_quotes_the_rest() {
-    assert_eq!(wiring::shell_word("ses_01HZX-a.b:c"), "ses_01HZX-a.b:c");
-    assert_eq!(wiring::shell_word("a b"), "'a b'");
-    assert_eq!(wiring::shell_word("it's"), "'it'\\''s'");
-    assert_eq!(wiring::shell_word(""), "''");
+    assert_eq!(
+        plasma_tui::wiring::shell_word("ses_01HZX-a.b:c"),
+        "ses_01HZX-a.b:c"
+    );
+    assert_eq!(plasma_tui::wiring::shell_word("a b"), "'a b'");
+    assert_eq!(plasma_tui::wiring::shell_word("it's"), "'it'\\''s'");
+    assert_eq!(plasma_tui::wiring::shell_word(""), "''");
 }
