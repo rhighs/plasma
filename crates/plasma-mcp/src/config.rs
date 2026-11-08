@@ -1,0 +1,197 @@
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use serde::Deserialize;
+
+const DEFAULT_TIMEOUT_S: u64 = 60;
+const NAME_MAX: usize = 24;
+
+/// One `[mcp.<name>]` table of a `config.toml`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct File {
+    pub command: Option<String>,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    pub cwd: Option<PathBuf>,
+    pub url: Option<String>,
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
+    pub enabled: Option<bool>,
+    pub tools: Option<Vec<String>>,
+    pub timeout_s: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Transport {
+    Stdio {
+        command: String,
+        args: Vec<String>,
+        env: Vec<(String, String)>,
+        cwd: Option<PathBuf>,
+    },
+    Http {
+        url: String,
+        headers: Vec<(String, String)>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Server {
+    pub name: String,
+    pub transport: Transport,
+    pub tools: Option<Vec<String>>,
+    pub timeout: Duration,
+}
+
+/// Validates one table. `None` means the server is disabled. `env` resolves
+/// the `${NAME}` references in `env` and `headers` values.
+pub fn parse(
+    name: &str,
+    f: File,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<Option<Server>, String> {
+    let at = |msg: &str| format!("mcp.{name}: {msg}");
+    if name.is_empty()
+        || name.len() > NAME_MAX
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(at(&format!(
+            "the name must be 1 to {NAME_MAX} letters, digits, `-` or `_`"
+        )));
+    }
+    if f.enabled == Some(false) {
+        return Ok(None);
+    }
+    let subst = |what: &str, v: &str| -> Result<String, String> {
+        let mut out = String::new();
+        let mut rest = v;
+        while let Some(i) = rest.find("${") {
+            out.push_str(&rest[..i]);
+            let tail = &rest[i + 2..];
+            let end = tail
+                .find('}')
+                .ok_or_else(|| at(&format!("{what} has an unclosed `${{`")))?;
+            let var = &tail[..end];
+            out.push_str(&env(var).ok_or_else(|| {
+                at(&format!(
+                    "{what} needs the environment variable {var}, which is not set"
+                ))
+            })?);
+            rest = &tail[end + 1..];
+        }
+        out.push_str(rest);
+        Ok(out)
+    };
+    let transport = match (&f.command, &f.url) {
+        (Some(_), Some(_)) => return Err(at("set either `command` or `url`, not both")),
+        (None, None) => return Err(at("set `command` (stdio) or `url` (HTTP)")),
+        (Some(command), None) => {
+            if !f.headers.is_empty() {
+                return Err(at("`headers` applies only to a `url` server"));
+            }
+            let mut vars = Vec::new();
+            for (k, v) in &f.env {
+                vars.push((k.clone(), subst(&format!("env.{k}"), v)?));
+            }
+            Transport::Stdio {
+                command: command.clone(),
+                args: f.args,
+                env: vars,
+                cwd: f.cwd,
+            }
+        }
+        (None, Some(url)) => {
+            if !(url.starts_with("http://") || url.starts_with("https://")) {
+                return Err(at("`url` must start with http:// or https://"));
+            }
+            if !f.args.is_empty() || !f.env.is_empty() || f.cwd.is_some() {
+                return Err(at(
+                    "`args`, `env` and `cwd` apply only to a `command` server",
+                ));
+            }
+            let mut headers = Vec::new();
+            for (k, v) in &f.headers {
+                headers.push((k.clone(), subst(&format!("headers.{k}"), v)?));
+            }
+            Transport::Http {
+                url: url.clone(),
+                headers,
+            }
+        }
+    };
+    Ok(Some(Server {
+        name: name.to_owned(),
+        transport,
+        tools: f.tools,
+        timeout: Duration::from_secs(f.timeout_s.unwrap_or(DEFAULT_TIMEOUT_S).max(1)),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env(k: &str) -> Option<String> {
+        (k == "TOKEN").then(|| "s3".to_owned())
+    }
+
+    fn http(headers: &[(&str, &str)]) -> File {
+        File {
+            url: Some("https://x.test/mcp".into()),
+            headers: headers
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect(),
+            ..File::default()
+        }
+    }
+
+    #[test]
+    fn header_values_resolve_environment_references() -> Result<(), String> {
+        let s =
+            parse("gh", http(&[("Authorization", "Bearer ${TOKEN}")]), &env)?.ok_or("disabled")?;
+        assert_eq!(
+            s.transport,
+            Transport::Http {
+                url: "https://x.test/mcp".into(),
+                headers: vec![("Authorization".into(), "Bearer s3".into())],
+            }
+        );
+        assert_eq!(s.timeout, Duration::from_secs(60));
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_variable_is_an_error_naming_the_server_and_the_variable() {
+        let err = parse("gh", http(&[("Authorization", "${NOPE}")]), &env)
+            .err()
+            .unwrap_or_default();
+        assert!(err.starts_with("mcp.gh: "), "{err}");
+        assert!(
+            err.contains("headers.Authorization") && err.contains("NOPE"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn the_transport_and_the_name_are_validated() {
+        let both = File {
+            command: Some("x".into()),
+            ..http(&[])
+        };
+        assert!(parse("a", both, &env).is_err());
+        assert!(parse("a", File::default(), &env).is_err());
+        assert!(parse("bad name", http(&[]), &env).is_err());
+        let off = File {
+            enabled: Some(false),
+            ..http(&[])
+        };
+        assert_eq!(parse("a", off, &env), Ok(None));
+    }
+}

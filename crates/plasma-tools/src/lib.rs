@@ -1,5 +1,6 @@
 //! The v1 tool surface: files, search, shell and questions, behind one
-//! execution path with deterministic permissions. No kernel, store, PTY or MCP.
+//! execution path with deterministic permissions. No kernel, store or PTY; MCP
+//! tools live in `plasma-mcp` and only borrow `permit`.
 
 mod form;
 mod fs;
@@ -218,6 +219,12 @@ pub async fn run(name: &str, args: Value, ctx: &Ctx) -> Result<Output, Error> {
         "question" => form::ask_user(args, ctx).await,
         _ => Err(Error::Unknown(name.to_string())),
     }
+}
+
+/// Applies the permission rules to a tool this crate does not run, such as an
+/// MCP tool: `tool` is the rule's tool name and `subject` what the glob matches.
+pub async fn permit(ctx: &Ctx, tool: &str, subject: &str) -> Result<(), Error> {
+    permission::check(ctx, tool, subject, false).await
 }
 
 /// Modification time in nanoseconds since the epoch.

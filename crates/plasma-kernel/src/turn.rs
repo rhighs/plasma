@@ -38,6 +38,9 @@ const BACKOFF: [Duration; 3] = [
 /// Read-only calls and foreground agents running at once within one step.
 const PARALLEL: usize = 10;
 
+/// How long the first turn waits for MCP servers still connecting.
+const MCP_WAIT: Duration = Duration::from_secs(10);
+
 /// Model calls that may continue a response cut off by the output limit.
 const CONTINUATIONS: u32 = 3;
 
@@ -340,6 +343,18 @@ impl Kernel {
                 schema: t.schema,
             })
             .collect();
+        tools.extend(
+            self.inner
+                .mcp
+                .tools()
+                .into_iter()
+                .filter(|t| allowed.is_none_or(|a| a.iter().any(|n| *n == t.name)))
+                .map(|t| Tool {
+                    name: t.name,
+                    description: t.description,
+                    schema: t.schema,
+                }),
+        );
         if s0.parent_id.is_none() {
             let (description, schema) = agent::spec(&defs);
             tools.push(Tool {
@@ -369,6 +384,14 @@ impl Kernel {
         cancel: &CancellationToken,
     ) -> Result<&'static str> {
         let s0 = self.session(sid)?;
+        self.inner.mcp.settled(MCP_WAIT).await;
+        for (server, error) in self.inner.mcp.take_failures() {
+            self.live(
+                sid,
+                kind::MCP_FAILED,
+                json!({ "server": server, "error": error }),
+            );
+        }
         let (system, tools) = self.prefix(&s0);
         let shown =
             std::fs::canonicalize(&s0.directory).unwrap_or_else(|_| PathBuf::from(&s0.directory));
@@ -733,7 +756,7 @@ impl Kernel {
                 json!({ "message_id": mid, "part_id": part_id, "stream": stream, "delta": ch.data }),
             );
         };
-        let run = plasma_tools::run(&name, input.clone(), &ctx);
+        let run = self.dispatch(&name, input.clone(), &ctx);
         tokio::pin!(run);
         let res = loop {
             tokio::select! {
@@ -745,6 +768,24 @@ impl Kernel {
             delta(ch);
         }
         self.unchanged(&sid, &name, &input, res).await
+    }
+
+    /// MCP tools ask under the tool name `mcp` with the full tool name as the
+    /// subject, so `pattern = "mcp__github__*"` covers one server.
+    async fn dispatch(&self, name: &str, input: Value, ctx: &Ctx) -> ToolRes {
+        if !name.starts_with(plasma_mcp::PREFIX) {
+            return plasma_tools::run(name, input, ctx).await;
+        }
+        plasma_tools::permit(ctx, "mcp", name).await?;
+        match self.inner.mcp.call(name, input, &ctx.cancel).await {
+            Ok(text) => Ok(Output {
+                text,
+                ..Output::default()
+            }),
+            Err(plasma_mcp::CallError::Cancelled) => Err(plasma_tools::Error::Cancelled),
+            Err(plasma_mcp::CallError::Unknown(n)) => Err(plasma_tools::Error::Unknown(n)),
+            Err(e) => Err(plasma_tools::Error::Failed(e.to_string())),
+        }
     }
 
     /// Each permission or question becomes a durable request that stays open

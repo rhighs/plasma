@@ -6,8 +6,8 @@ use aclp::events::ToolRequestedParams;
 use aclp::{Callbacks, Server, ServerOptions};
 use futures_util::future::BoxFuture;
 use plasma_kernel::{
-    Admission, Binding, Config, Delivery, Error, Hook, Kernel, Lifecycle, NewSession, Outcome,
-    Reply, Signal, kind, result_schema,
+    Action, Admission, Binding, Config, Delivery, Error, Hook, Kernel, Lifecycle, NewSession,
+    Outcome, Reply, Rule, Signal, kind, result_schema,
 };
 use plasma_provider::{Auth, Cell, Effort, Model, Price, Wire};
 use plasma_store::Event;
@@ -2765,6 +2765,205 @@ async fn an_external_change_to_a_read_file_gets_one_reminder() -> Test {
         .collect();
     assert_eq!(parts.len(), 1);
     assert_eq!(parts[0]["synthetic"], true);
+    k.shutdown().await;
+    Ok(())
+}
+
+/// A one-tool MCP server over streamable HTTP: `echo` answers `echo:<text>`.
+async fn mcp_server() -> std::io::Result<String> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}/mcp", listener.local_addr()?);
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                return;
+            };
+            tokio::spawn(async move {
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 4096];
+                let (head_end, len) = loop {
+                    let Ok(n @ 1..) = sock.read(&mut tmp).await else {
+                        return;
+                    };
+                    buf.extend_from_slice(&tmp[..n]);
+                    let text = String::from_utf8_lossy(&buf).to_string();
+                    if let Some(end) = text.find("\r\n\r\n") {
+                        let len = text[..end]
+                            .to_ascii_lowercase()
+                            .lines()
+                            .find_map(|l| {
+                                l.strip_prefix("content-length:")
+                                    .map(|v| v.trim().to_owned())
+                            })
+                            .and_then(|v| v.parse::<usize>().ok())
+                            .unwrap_or(0);
+                        if buf.len() >= end + 4 + len {
+                            break (end + 4, len);
+                        }
+                    }
+                };
+                let req: Value =
+                    serde_json::from_slice(&buf[head_end..head_end + len]).unwrap_or_default();
+                let id = req.get("id").cloned();
+                let result = match req["method"].as_str().unwrap_or("") {
+                    "initialize" => Some(json!({
+                        "protocolVersion": "2025-11-25",
+                        "capabilities": { "tools": {} },
+                        "serverInfo": { "name": "ping", "version": "0" }
+                    })),
+                    "tools/list" => Some(json!({ "tools": [{
+                        "name": "echo",
+                        "description": "Echo the text.",
+                        "inputSchema": { "type": "object", "properties": { "text": { "type": "string" } } }
+                    }] })),
+                    "tools/call" => Some(json!({ "content": [{
+                        "type": "text",
+                        "text": format!("echo:{}", req["params"]["arguments"]["text"].as_str().unwrap_or(""))
+                    }] })),
+                    _ => None,
+                };
+                let (status, body) = match (id, result) {
+                    (Some(id), Some(r)) => (
+                        "200 OK",
+                        json!({ "jsonrpc": "2.0", "id": id, "result": r }).to_string(),
+                    ),
+                    _ => ("202 Accepted", String::new()),
+                };
+                let out = format!(
+                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\nmcp-session-id: s1\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(out.as_bytes()).await;
+            });
+        }
+    });
+    Ok(url)
+}
+
+fn with_mcp(mut c: Config, url: &str) -> Config {
+    c.mcp.push(plasma_mcp::ServerCfg {
+        name: "ping".into(),
+        transport: plasma_mcp::Transport::Http {
+            url: url.to_owned(),
+            headers: Vec::new(),
+        },
+        tools: None,
+        timeout: Duration::from_secs(10),
+    });
+    c
+}
+
+#[tokio::test]
+async fn an_mcp_tool_is_offered_asked_about_and_run() -> Test {
+    let e = env()?;
+    let mcp = mcp_server().await?;
+    let (url, bodies) = serve(vec![
+        tool("call_1", "mcp__ping__echo", json!({"text": "hi"})),
+        text("done"),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, with_mcp(cfg(&e.data, &url), &mcp))?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "ping it").await?;
+    let req = opened(&mut rx).await?;
+    assert_eq!(req["type"], "permission");
+    assert_eq!(req["tool"], "mcp");
+    assert_eq!(req["subject"], "mcp__ping__echo");
+    assert!(k.reply(&request_id(&req)?, Reply::Allow));
+    until(&mut rx, kind::TURN_FINISHED).await?;
+
+    let tool = tool_data(&k, &sid).await?;
+    assert_eq!(tool["status"], "completed");
+    assert_eq!(tool["output"], "echo:hi", "{tool}");
+    let sent = bodies.lock().map_err(|e| e.to_string())?;
+    assert!(tool_names(&sent[0]).contains(&"mcp__ping__echo".to_owned()));
+    drop(sent);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_rule_allows_or_denies_an_mcp_server_by_pattern() -> Test {
+    let e = env()?;
+    let mcp = mcp_server().await?;
+    let (url, _) = serve(vec![
+        tool("call_1", "mcp__ping__echo", json!({"text": "hi"})),
+        text("done"),
+    ])
+    .await?;
+    let mut c = with_mcp(cfg(&e.data, &url), &mcp);
+    c.rules
+        .push(Rule::new("mcp", "mcp__ping__*", Action::Allow)?);
+    let k = Kernel::open(&e.data, c)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "ping it").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    assert_eq!(tool_data(&k, &sid).await?["status"], "completed");
+    assert!(of(&events(&k, &sid).await?, kind::REQUEST_OPENED).is_empty());
+    k.shutdown().await;
+
+    let e = env()?;
+    let (url, _) = serve(vec![
+        tool("call_1", "mcp__ping__echo", json!({"text": "hi"})),
+        text("done"),
+    ])
+    .await?;
+    let mut c = with_mcp(cfg(&e.data, &url), &mcp);
+    c.rules
+        .push(Rule::new("mcp", "mcp__ping__*", Action::Deny)?);
+    let k = Kernel::open(&e.data, c)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "ping it").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    let tool = tool_data(&k, &sid).await?;
+    assert_eq!(tool["status"], "error");
+    assert!(
+        tool["output"]
+            .as_str()
+            .is_some_and(|o| o.contains("denied")),
+        "{tool}"
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_mcp_server_that_cannot_start_is_reported_and_the_turn_still_runs() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![text("hello")]).await?;
+    let mut c = cfg(&e.data, &url);
+    c.mcp.push(plasma_mcp::ServerCfg {
+        name: "gone".into(),
+        transport: plasma_mcp::Transport::Stdio {
+            command: "/nonexistent/mcp-server".into(),
+            args: Vec::new(),
+            env: Vec::new(),
+            cwd: None,
+        },
+        tools: None,
+        timeout: Duration::from_secs(10),
+    });
+    let k = Kernel::open(&e.data, c)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "hi").await?;
+    let Signal::Live { data, .. } = until(&mut rx, kind::MCP_FAILED).await? else {
+        return Err("expected a live event".into());
+    };
+    assert_eq!(data["server"], "gone");
+    assert!(
+        data["error"]
+            .as_str()
+            .is_some_and(|m| m.contains("cannot start")),
+        "{data}"
+    );
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    let sent = bodies.lock().map_err(|e| e.to_string())?;
+    assert!(!tool_names(&sent[0]).iter().any(|n| n.starts_with("mcp__")));
+    drop(sent);
     k.shutdown().await;
     Ok(())
 }

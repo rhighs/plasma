@@ -1495,6 +1495,34 @@ fn command_output_collapses_to_its_first_lines_with_an_expand_hint() -> Test {
 }
 
 #[test]
+fn an_mcp_call_shows_its_server_and_tool_name() -> Test {
+    let mut state = fixture::ready();
+    fixture::load(
+        &mut state,
+        vec![fixture::assistant(
+            "msg_a",
+            1_000.0,
+            2_000.0,
+            vec![fixture::tool_completed(
+                "call_m",
+                "mcp__github__create_issue",
+                json!({ "path": "x" }),
+                "ok",
+                1_000.0,
+                1_050.0,
+            )],
+        )],
+    );
+    let text: Vec<String> = render_all(&state).iter().map(line_text).collect();
+    assert!(
+        text.iter()
+            .any(|l| l.starts_with(" ✓ github › create_issue")),
+        "{text:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn the_working_line_spins_above_the_composer_while_the_session_runs() -> Test {
     let open = |content: Vec<plasma_protocol::AssistantPart>| {
         let mut message = fixture::assistant("msg_a", 1_000.0, 2_000.0, content);

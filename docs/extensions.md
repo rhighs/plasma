@@ -1,6 +1,6 @@
 # Extensions
 
-Plasma has two extension points: cells and ACLP hooks. Neither loads code into the process.
+Plasma has two extension points: cells and ACLP hooks. Neither loads code into the process. MCP is native for now and moves into a cell later.
 
 ## Cells
 
@@ -13,3 +13,7 @@ Planned, not built: tool and hook cells as executables that speak JSON-RPC over 
 The kernel emits its lifecycle as [ACLP](https://github.com/superaligned-to/aclp) standard events through `aclp-rs`. At the boundaries where the kernel waits (input, model request, tool call, permission), request hooks run in order: a deny stops the action, a rewrite of tool arguments is what runs, and appended context reaches the model. An ACLP endpoint that fails or times out denies. Notification hooks run through a bounded queue and count drops. Only real decisions are stored, as `hook.decision` events with their actor.
 
 Native policies (the session title) use the same hook interface. Bindings to ACLP endpoints are a kernel setting (`plasma_kernel::Config::aclp`) and are not yet read from `config.toml`. [Architecture](architecture.md#kernel-hooks-and-aclp-rust) lists which ACLP events the kernel emits.
+
+## MCP servers
+
+`[mcp.<name>]` tables in `config.toml` start MCP servers, over stdio (`command`, `args`, `env`, `cwd`) or streamable HTTP (`url`, `headers`). Their tools reach the model as `mcp__<server>__<tool>`, ask before each call, and add their schemas to every request, which `plasma doctor` totals. It is built into the kernel today; the plan is to lift it into a cell that brings its own `/mcp` command, which is why there is none yet. See [settings](settings.md#mcp-servers) and [architecture](architecture.md#mcp-rust).

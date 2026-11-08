@@ -1139,7 +1139,7 @@ fn call_line(
             one_line(&if running {
                 tool_verb(&call.name).to_string()
             } else {
-                tool_label(&call.name)
+                tool_label(&call.name, theme)
             }),
             theme
                 .style(if running {
@@ -1425,7 +1425,13 @@ pub fn tool_verb(name: &str) -> &'static str {
 }
 
 /// The name a settled call row shows: `read` → `Read`.
-fn tool_label(name: &str) -> String {
+fn tool_label(name: &str, theme: Theme) -> String {
+    if let Some(rest) = name.strip_prefix("mcp__") {
+        return rest.split_once("__").map_or_else(
+            || rest.to_string(),
+            |(server, tool)| format!("{server} {} {tool}", theme.arrow()),
+        );
+    }
     match name {
         "bash" | "shell" => "Shell".to_string(),
         "webfetch" | "web_fetch" | "fetch" => "Fetch".to_string(),

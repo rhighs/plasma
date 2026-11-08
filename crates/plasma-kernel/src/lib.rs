@@ -55,6 +55,7 @@ pub mod kind {
     pub const PART_DELTA: &str = "part.delta";
     pub const HOOK_DECISION: &str = "hook.decision";
     pub const HOOK_SKIPPED: &str = "hook.skipped";
+    pub const MCP_FAILED: &str = "mcp.failed";
     pub const TASK_UPDATED: &str = "task.updated";
     pub const WORKFLOW_LINKED: &str = "session.workflow.linked";
 }
@@ -119,6 +120,8 @@ pub struct Config {
     /// Native hooks, run before ACLP bindings, in order.
     pub hooks: Vec<Arc<dyn Hook>>,
     pub aclp: Vec<Binding>,
+    /// MCP servers, connected in the background when the kernel opens.
+    pub mcp: Vec<plasma_mcp::ServerCfg>,
     /// Deadline for a native request hook; ACLP bindings carry their own.
     pub hook_deadline: Duration,
     /// Bounded notification queue per hook; overflow is counted and dropped.
@@ -141,6 +144,7 @@ impl Config {
             bus: 1024,
             hooks: vec![Arc::new(Title)],
             aclp: Vec::new(),
+            mcp: Vec::new(),
             hook_deadline: Duration::from_millis(50),
             hook_queue: 256,
             web: Arc::default(),
@@ -204,6 +208,7 @@ struct Inner {
     epoch: String,
     writer: Mutex<Option<thread::JoinHandle<()>>>,
     hooks: Vec<Arc<dyn Hook>>,
+    mcp: plasma_mcp::Servers,
     /// One queue per hook that takes notifications; cleared on shutdown.
     notify: Mutex<Vec<Notifier>>,
     drops: Arc<AtomicU64>,
@@ -310,9 +315,16 @@ impl Kernel {
                 .spawn(move || write_loop(store, &rx, &bus, &head))
                 .map_err(|e| Error::Store(e.into()))?
         };
+        let http = plasma_provider::http_client().map_err(Error::Provider)?;
+        let mcp = plasma_mcp::Servers::start(
+            cfg.mcp.clone(),
+            &http,
+            std::env::current_dir().unwrap_or_else(|_| dir.to_owned()),
+        );
         let k = Self {
             inner: Arc::new(Inner {
-                http: plasma_provider::http_client().map_err(Error::Provider)?,
+                http,
+                mcp,
                 cells: std::sync::RwLock::new(cfg.cells.clone()),
                 cfg,
                 dir: dir.to_owned(),
@@ -697,6 +709,7 @@ impl Kernel {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clear();
+        self.inner.mcp.shutdown().await;
         let _ = self.inner.tx.send(Cmd::Stop);
         let writer = self
             .inner

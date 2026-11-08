@@ -90,6 +90,8 @@ struct FileCfg {
     #[serde(default)]
     rule: Vec<RuleCfg>,
     web: Option<WebCfg>,
+    #[serde(default)]
+    mcp: std::collections::BTreeMap<String, plasma_mcp::File>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -160,6 +162,7 @@ struct Loaded {
     rules: Rules,
     rule_count: usize,
     web: Arc<Web>,
+    mcp: Vec<plasma_mcp::ServerCfg>,
     dir: String,
     /// Every `.plasma` layer, outermost first.
     layers: Vec<Layer>,
@@ -170,6 +173,8 @@ struct Layer {
     trusted: bool,
     /// Allow rules skipped because the layer is untrusted.
     ignored: usize,
+    /// MCP servers skipped for the same reason: a server is a command to run.
+    mcp_ignored: usize,
 }
 
 /// `config.toml` from every `.plasma` layer, outermost first: the innermost
@@ -191,10 +196,12 @@ fn load() -> Result<Loaded, String> {
         allow_private: None,
         search: None,
     };
+    let mut mcp: Vec<plasma_mcp::ServerCfg> = Vec::new();
     for dir in plasma_kernel::prompt::layers(&cwd) {
         let trusted = global.as_ref() == Some(&dir)
             || dir.parent().is_some_and(|p| list.iter().any(|t| t == p));
         let mut ignored = 0;
+        let mut mcp_ignored = 0;
         let file = dir.join("config.toml");
         if file.is_file() {
             let text =
@@ -219,6 +226,23 @@ fn load() -> Result<Loaded, String> {
                 web.allow_private = w.allow_private.or(web.allow_private);
                 web.search = w.search.or(web.search);
             }
+            let env = |k: &str| {
+                if trusted {
+                    std::env::var(k).ok()
+                } else {
+                    Some(String::new())
+                }
+            };
+            for (name, f) in cfg.mcp {
+                let server = plasma_mcp::parse(&name, f, &env)
+                    .map_err(|e| format!("{}: {e}", file.display()))?;
+                mcp.retain(|s| s.name != name);
+                match server {
+                    Some(_) if !trusted => mcp_ignored += 1,
+                    Some(s) => mcp.push(s),
+                    None => {}
+                }
+            }
             model = cfg.model.or(model);
             effort = cfg.effort.or(effort);
         }
@@ -226,6 +250,7 @@ fn load() -> Result<Loaded, String> {
             dir,
             trusted,
             ignored,
+            mcp_ignored,
         });
     }
     let cells = plasma_provider::catalog(&paths.cells()).map_err(|e| e.to_string())?;
@@ -243,6 +268,7 @@ fn load() -> Result<Loaded, String> {
         rules,
         rule_count,
         web,
+        mcp,
         dir: cwd.to_string_lossy().into_owned(),
         layers,
     })
@@ -368,6 +394,16 @@ const INIT: &str = r#"# Settings for plasma in this directory and below. Every .
 # provider = "brave"                  # brave, tavily or searxng
 # key_env = "BRAVE_API_KEY"           # env var holding the key, else credentials/web-search
 # url = "http://localhost:8080"       # searxng instance; optional endpoint override otherwise
+# MCP servers, from ~/.plasma and trusted projects only (a server is a command
+# to run). Their tools are named mcp__<server>__<tool> and ask by default; allow
+# a server with a rule: tool = "mcp", pattern = "mcp__github__*".
+# [mcp.github]
+# url = "https://api.githubcopilot.com/mcp/"
+# headers = { Authorization = "Bearer ${GITHUB_TOKEN}" }
+# [mcp.files]
+# command = "npx"
+# args = ["-y", "@modelcontextprotocol/server-filesystem", "."]
+# tools = ["read_text_file"]         # optional allowlist; timeout_s = 60
 
 # Other files plasma reads from this folder:
 #   SYSTEM.md        replaces the built-in system prompt (innermost wins)
@@ -410,6 +446,10 @@ fn config(arg: Option<&str>) -> Result<u8, String> {
             .unwrap_or("none (set `model` in config.toml)")
     );
     println!("rules      {}", l.rule_count);
+    if !l.mcp.is_empty() {
+        let names: Vec<&str> = l.mcp.iter().map(|s| s.name.as_str()).collect();
+        println!("mcp        {}", names.join(", "));
+    }
     println!(
         "web        fetch, search {}{}",
         l.web.search.as_ref().map_or("off", |s| s.provider.name()),
@@ -445,12 +485,17 @@ fn config(arg: Option<&str>) -> Result<u8, String> {
         .into_iter()
         .filter(|f| d.join(f).exists())
         .collect();
-        let trust = match (x.trusted, x.ignored) {
+        let mut trust = match (x.trusted, x.ignored) {
             (true, _) => "trusted".to_owned(),
             (false, 0) => "untrusted".to_owned(),
             (false, 1) => "untrusted, 1 allow rule ignored".to_owned(),
             (false, n) => format!("untrusted, {n} allow rules ignored"),
         };
+        match x.mcp_ignored {
+            0 => {}
+            1 => trust.push_str(", 1 mcp server ignored"),
+            n => trust.push_str(&format!(", {n} mcp servers ignored")),
+        }
         println!("  {}  {}  ({trust})", d.display(), found.join(" "));
     }
     let agents = ["AGENTS.md", "CLAUDE.md"]
@@ -502,6 +547,7 @@ async fn start(l: &Loaded, port: u16) -> Result<Option<Running>, String> {
     }
     cfg.rules = l.rules.clone();
     cfg.web = Arc::clone(&l.web);
+    cfg.mcp = l.mcp.clone();
     let kernel = match Kernel::open(&l.paths.data, cfg) {
         Ok(k) => k,
         Err(plasma_kernel::Error::Store(plasma_store::Error::Locked(_))) => return Ok(None),
@@ -868,6 +914,7 @@ async fn doctor() -> Result<u8, String> {
     if let Some(hint) = legacy_model_hint(&l) {
         println!("hint       {hint}");
     }
+    mcp_status(&l).await?;
     println!("cells:");
     let http = plasma_provider::http_client().map_err(|e| e.to_string())?;
     for c in &l.cells {
@@ -879,6 +926,32 @@ async fn doctor() -> Result<u8, String> {
         println!("  {:<18} {:<40} {auth}", c.name, c.base_url);
     }
     Ok(0)
+}
+
+/// Connects each configured MCP server and prints what its tools add to
+/// every request, next to the first-request estimate.
+async fn mcp_status(l: &Loaded) -> Result<(), String> {
+    if l.mcp.is_empty() {
+        return Ok(());
+    }
+    let http = plasma_provider::http_client().map_err(|e| e.to_string())?;
+    let servers = plasma_mcp::Servers::start(l.mcp.clone(), &http, PathBuf::from(&l.dir));
+    servers.settled(Duration::from_secs(30)).await;
+    println!("mcp:");
+    let mut total = 0;
+    for s in servers.status() {
+        total += s.tokens;
+        match s.error {
+            Some(e) => println!("  {:<18} failed: {e}", s.name),
+            None => println!(
+                "  {:<18} {} tools, ~{} tokens in every request",
+                s.name, s.tools, s.tokens
+            ),
+        }
+    }
+    println!("  total              ~{total} tokens added to the prefix");
+    servers.shutdown().await;
+    Ok(())
 }
 
 /// The TypeScript build's `plasma.jsonc` default model, when no cell serves

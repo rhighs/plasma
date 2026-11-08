@@ -14,6 +14,7 @@ plasma-tui ──HTTP + SSE──▶ plasma-server ──▶ plasma-kernel ─�
 |---|---|
 | `plasma-store` | SQLite schema and migrations, the append-only event log (global `stream_seq`, per-session `seq`), projections, snapshot watermarks, the data-dir lock. |
 | `plasma-provider` | Provider cells: OpenAI Chat, OpenAI Responses and Anthropic wires, built-in presets, installable `cell.toml`, API keys and the ChatGPT subscription login. |
+| `plasma-mcp` | The native MCP client: `[mcp.<name>]` servers over stdio and streamable HTTP (handshake revisions 2025-11-25 to 2025-03-26), their tools as `mcp__<server>__<tool>`, `call` and per-server status. The kernel sees only `Servers`, so it can become a cell. |
 | `plasma-tools` | read, write, edit, glob, grep, shell, question, `web_fetch` and (when configured) `web_search` tools; permission rules (deny > ask > allow); read-only VCS status and diff. |
 | `plasma-kernel` | Sessions, admission, the step loop, restart recovery, hooks on ACLP events, the system prompt, subagents and tasks, the workflow runner. |
 | `plasma-workflow` | Workflow scripts on embedded QuickJS with a durable journal. |
@@ -23,7 +24,7 @@ plasma-tui ──HTTP + SSE──▶ plasma-server ──▶ plasma-kernel ─�
 | `plasma-tui-core` | The pure `AppState` reducer (`Msg`, `Effect`), no I/O. |
 | `plasma-tui` | Terminal, keys, rendering, files and logs. |
 
-Dependency direction: `plasma-protocol → plasma-tui-core → plasma-tui`, with no dependency on the server crates. `plasma-store`, `plasma-provider`, `plasma-tools` and `plasma-protocol` depend on no workspace crate; `plasma-workflow` depends on the store; `plasma-kernel` on store, provider, tools and workflow; `plasma-server` on the kernel and the protocol types; `plasma-cli` on kernel, server, provider and store. The TUI is a separate process.
+Dependency direction: `plasma-protocol → plasma-tui-core → plasma-tui`, with no dependency on the server crates. `plasma-store`, `plasma-provider`, `plasma-tools` and `plasma-protocol` depend on no workspace crate; `plasma-workflow` depends on the store; `plasma-mcp` on no workspace crate; `plasma-kernel` on store, provider, tools, mcp and workflow; `plasma-server` on the kernel and the protocol types; `plasma-cli` on kernel, server, mcp, provider and store. The TUI is a separate process.
 
 Configuration is every `.plasma/` layer from `~/.plasma` down to the working directory, cells under `~/.config/plasma/cells/`, data under `~/.local/share/plasma`. The TUI reads `cli.json` for client settings and never writes it. See [settings](settings.md).
 
@@ -72,6 +73,16 @@ A turn runs steps until the model stops; one step is one model call (`crates/pla
 - Notification hooks drain a bounded queue each (`hook_queue`); overflow and failed deliveries count in `Kernel::hook_drops`.
 - ACLP bindings come from `Config::aclp`: `{ event, url, delivery = "request" | "notification", deadline_ms, version }`. Request delivery is accepted only for guarded events. Result contract (`result_schema`): `{ decision?: "allow" | "deny", reason?, arguments?, context? }`; `{}` is a no-op.
 - Native policy `title` titles an untitled session from its first prompt line, with no model call. Permission rules stay in `plasma-tools`, where subjects are resolved.
+
+## MCP (Rust)
+
+`plasma-mcp` connects every configured server in the background when the kernel opens. The first turn waits up to 10 s for servers still connecting; a server that fails is reported once as a live `mcp.failed` event and `plasma doctor`, and its tools are absent. Tools are listed per turn into the cached prefix, so a `tools/list_changed` notification takes effect on the next turn.
+
+- A tool is `mcp__<server>__<tool>`, sanitised to letters, digits, `_` and `-` and cut to 64 characters with a hash suffix. A collision fails that server. Descriptions are cut to 400 characters and `$schema` is dropped.
+- A call asks under the tool name `mcp` with the full tool name as the subject (`plasma-tools::permit`), so `tool = "mcp"`, `pattern = "mcp__github__*"` covers one server. Default is ask. `readOnlyHint` is kept on the tool but never allows a call.
+- A result is its text blocks; an image, audio or embedded binary resource becomes a one-line placeholder with its type and size; `structuredContent` is used as compact JSON when there is no text. `isError` is a tool error. A result is cut at 25,000 characters with a note.
+- Timeouts and cancels send `notifications/cancelled`. A stdio server runs in its own process group and dies with the kernel; a crash fails the call in flight and the server.
+- Not implemented: the stateless 2026-07-28 revision, resources, prompts, sampling, roots, elicitation, OAuth, and reconnecting a server that died.
 
 | ACLP event | Emitted at |
 | --- | --- |

@@ -59,7 +59,7 @@ A cloned repository can ship a `.plasma/`, so allow rules apply only from `~/.pl
 
 | File in a layer | Effect |
 |---|---|
-| `config.toml` | `model` and `effort`: the innermost wins (`PLASMA_MODEL` beats all). `[[rule]]`: rules from every layer add up. |
+| `config.toml` | `model` and `effort`: the innermost wins (`PLASMA_MODEL` beats all). `[[rule]]`: rules from every layer add up. `[mcp.<name>]`: servers from `~/.plasma` and trusted layers; an inner table replaces an outer one of the same name. |
 | `SYSTEM.md` | Replaces the built-in system prompt; the innermost wins. |
 | `APPEND.md` | Appended to the system prompt; every layer's, outermost first. |
 | `agents/*.md` | Agent definitions; an inner file replaces an outer one with the same name. |
@@ -70,6 +70,30 @@ The system prompt is the innermost `SYSTEM.md` or the built-in prompt, the envir
 `plasma config` lists the project root, the model, the rule count, every layer with the files it holds and whether it is trusted (with the number of allow rules ignored), and the first-request size. `plasma config --prompt` prints the exact system prompt a new session would get.
 
 ACLP bindings exist in the kernel (`plasma_kernel::Config::aclp`) but are not yet read from `config.toml`.
+
+## MCP servers
+
+```toml
+[mcp.github]                                   # streamable HTTP
+url = "https://api.githubcopilot.com/mcp/"
+headers = { Authorization = "Bearer ${GITHUB_TOKEN}" }
+
+[mcp.files]                                    # stdio
+command = "npx"
+args = ["-y", "@modelcontextprotocol/server-filesystem", "."]
+env = { LOG = "off" }
+cwd = "."                                      # default: where plasma started
+tools = ["read_text_file", "list_directory"]   # optional allowlist
+timeout_s = 60                                 # per call; default 60
+enabled = true                                 # false removes an outer layer's server
+
+[[rule]]
+tool = "mcp"
+pattern = "mcp__github__*"
+action = "allow"
+```
+
+A server has either `command` or `url`. `${NAME}` in `env` and `headers` values reads the environment, and an unset variable is an error that names the server. A server is a command to run, so tables apply only from `~/.plasma` and from trusted layers; `plasma config` counts the ones it ignored. Servers connect in the background; `plasma doctor` lists each with its tool count and the prompt tokens its tools add to every request. MCP tools ask by default; rules match `tool = "mcp"` and the pattern runs over `mcp__<server>__<tool>`.
 
 ## Cells
 

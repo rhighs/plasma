@@ -9,6 +9,7 @@ license.workspace = true
 [dependencies]
 aclp = { git = "https://github.com/superaligned-to/aclp-rs", rev = "ab61e7ab3bdab9dbbf8f28a0dc65c69477c7ca0b" }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
+plasma-mcp = { path = "../plasma-mcp" }
 plasma-provider = { path = "../plasma-provider" }
 plasma-store = { path = "../plasma-store" }
 plasma-tools = { path = "../plasma-tools" }
