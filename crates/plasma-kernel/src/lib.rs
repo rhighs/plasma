@@ -300,7 +300,6 @@ impl Kernel {
     pub fn open(dir: &Path, cfg: Config) -> Result<Self> {
         let drops = Arc::new(AtomicU64::new(0));
         let hooks = hooks(&cfg, &drops)?;
-        let notify = notifiers(&hooks, &cfg, &drops)?;
         let mut store = Store::open(dir)?;
         let queued = recover(&mut store)?;
         task::recover(&mut store)?;
@@ -308,6 +307,7 @@ impl Kernel {
         let read = store.reader()?;
         let head = Arc::new(AtomicI64::new(read.head()?));
         let (bus, _) = broadcast::channel(cfg.bus.max(1));
+        let notify = notifiers(&hooks, &cfg, &drops, &bus, &head)?;
         let (tx, rx) = mpsc::channel();
         let writer = {
             let bus = bus.clone();
@@ -373,7 +373,7 @@ impl Kernel {
         let mut cfg = self.inner.cfg.clone();
         cfg.aclp = bindings;
         let hooks = hooks(&cfg, &self.inner.drops)?;
-        let notify = notifiers(&hooks, &cfg, &self.inner.drops)?;
+        let notify = notifiers(&hooks, &cfg, &self.inner.drops, &self.inner.bus, &self.inner.head)?;
         if self.inner.stopping.load(Ordering::Acquire) {
             return Err(Error::Stopped);
         }
@@ -1120,6 +1120,8 @@ fn notifiers(
     hooks: &[Arc<dyn Hook>],
     cfg: &Config,
     drops: &Arc<AtomicU64>,
+    bus: &broadcast::Sender<Signal>,
+    head: &Arc<AtomicI64>,
 ) -> Result<Vec<Notifier>> {
     let rt = tokio::runtime::Handle::try_current()
         .map_err(|_| Error::Config("open the kernel inside a tokio runtime".into()))?;
@@ -1134,20 +1136,34 @@ fn notifiers(
             let (tx, mut rx) = queue::channel::<Lifecycle>(cfg.hook_queue.max(1));
             let hook = Arc::clone(h);
             let drops = Arc::clone(drops);
+            let bus = bus.clone();
+            let head = Arc::clone(head);
             let wait = hook.deadline().unwrap_or(cfg.hook_deadline);
             rt.spawn(async move {
                 while let Some(ev) = rx.recv().await {
                     let t0 = std::time::Instant::now();
-                    match tokio::time::timeout(wait, hook.call(&ev)).await {
-                        Ok(Ok(_)) => hook.observe(Seen::Delivered, t0.elapsed()),
-                        Ok(Err(_)) => {
+                    let why = match tokio::time::timeout(wait, hook.call(&ev)).await {
+                        Ok(Ok(_)) => {
+                            hook.observe(Seen::Delivered, t0.elapsed());
+                            continue;
+                        }
+                        Ok(Err(e)) => {
                             hook.observe(Seen::Failed, t0.elapsed());
-                            drops.fetch_add(1, Ordering::Relaxed);
+                            e
                         }
                         Err(_) => {
                             hook.observe(Seen::Timeout, t0.elapsed());
-                            drops.fetch_add(1, Ordering::Relaxed);
+                            format!("missed its {}ms deadline", wait.as_millis())
                         }
+                    };
+                    drops.fetch_add(1, Ordering::Relaxed);
+                    if let Some(sid) = ev.params()["sessionId"].as_str() {
+                        let _ = bus.send(Signal::Live {
+                            after: head.load(Ordering::Acquire),
+                            session_id: sid.to_owned(),
+                            kind: kind::HOOK_SKIPPED,
+                            data: json!({ "method": ev.method(), "actor": hook.actor(), "reason": why }),
+                        });
                     }
                 }
             });

@@ -1625,3 +1625,105 @@ async fn a_key_or_a_custom_provider_logs_in_and_lists_its_models() -> Test {
     kernel.shutdown().await;
     Ok(())
 }
+
+async fn aclp_endpoint(
+    reply: Value,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let schema = plasma_kernel::result_schema()?;
+    let cbs = aclp::Callbacks::new().request(&schema, move |_: aclp::events::InputSubmittedParams| {
+        let reply = reply.clone();
+        async move { Ok::<_, std::convert::Infallible>(reply) }
+    });
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}/events", listener.local_addr()?);
+    tokio::spawn(
+        aclp::Server::new(cbs, aclp::ServerOptions::new())?
+            .serve(listener, std::future::pending()),
+    );
+    Ok(url)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_aclp_decision_shows_live_and_in_the_message_list() -> Test {
+    let endpoint = aclp_endpoint(json!({ "context": ["use tabs", "be brief"] })).await?;
+    let h = Harness::start_with(vec![text(&["ok"])], |c| {
+        c.aclp.push(plasma_kernel::Binding::new(
+            "style",
+            &["input.submitted"],
+            &endpoint,
+            plasma_kernel::Delivery::Request,
+        ));
+    })
+    .await?;
+    let mut ev = h.events().await?;
+    let sid = h.session().await?;
+    h.prompt(&sid, "p1", "hi").await?;
+    let seen = until(&mut ev, "session.execution.succeeded").await?;
+    let hook = seen
+        .iter()
+        .find(|e| e.event_type == "session.hook.decided")
+        .ok_or("no session.hook.decided")?;
+    assert_eq!(hook.data["message"]["metadata"]["source"], "aclp");
+    assert_eq!(hook.data["message"]["metadata"]["actor"], "style");
+    assert_eq!(hook.data["message"]["metadata"]["outcome"]["type"], "context");
+    assert_eq!(
+        hook.data["message"]["metadata"]["outcome"]["context"],
+        json!(["use tabs", "be brief"])
+    );
+
+    let page = h
+        .client
+        .messages(&sid, &MessageListQuery::default())
+        .await?;
+    let notes: Vec<_> = page
+        .data
+        .iter()
+        .filter_map(|m| match m {
+            SessionMessage::Synthetic(s) => Some(s.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(notes, ["aclp style: injected 16 bytes of context"]);
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn aclp_servers_list_toggle_and_test_over_http() -> Test {
+    let endpoint = aclp_endpoint(json!({})).await?;
+    let h = Harness::start(vec![]).await?;
+    let dir = h.work.join(".plasma");
+    std::fs::create_dir_all(&dir)?;
+    let file = dir.join("config.toml");
+    std::fs::write(
+        &file,
+        format!(
+            "# mine\n[[aclp]]\nname = \"fixture\"\nurl = \"{endpoint}?k=secret\"\nevents = [\"input.submitted\"]\n"
+        ),
+    )?;
+
+    let all = h.client.aclp(None).await?;
+    let one = all.iter().find(|a| a.name == "fixture").ok_or("not listed")?;
+    assert_eq!(one.url, endpoint);
+    assert_eq!(one.events, ["input.submitted"]);
+    assert_eq!(one.delivery, "request");
+    assert_eq!(one.state, "untrusted");
+    assert!(one.stats.is_none());
+
+    let off = h.client.aclp_set("fixture", false, None).await?;
+    assert_eq!(off.state, "disabled");
+    assert!(std::fs::read_to_string(&file)?.contains("enabled = false"));
+    assert!(std::fs::read_to_string(&file)?.starts_with("# mine"));
+
+    let p = h.client.aclp_test("fixture", None).await?;
+    assert!(p.handshake.is_none(), "{p:?}");
+    assert!(p.discovery.is_some());
+    assert!(
+        h.client
+            .aclp_set("nope", true, None)
+            .await
+            .is_err()
+    );
+    h.shutdown().await;
+    Ok(())
+}

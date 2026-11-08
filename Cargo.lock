@@ -1872,6 +1872,7 @@ dependencies = [
 name = "plasma-server"
 version = "0.1.0"
 dependencies = [
+ "aclp",
  "bytes",
  "futures-util",
  "http-body-util",

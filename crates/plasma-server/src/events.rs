@@ -144,6 +144,9 @@ impl Translator {
                     ),
                 ]
             }
+            kind::HOOK_DECISION => view::hook_message(e)
+                .map(|m| vec![("session.hook.decided", json!({ "sessionID": sid, "message": m }))])
+                .unwrap_or_default(),
             kind::TASK_UPDATED => d
                 .get("task")
                 .and_then(|t| serde_json::from_value::<plasma_kernel::Task>(t.clone()).ok())
@@ -231,6 +234,18 @@ impl Translator {
     }
 
     fn live(&mut self, sid: &str, k: &str, d: &Value) -> Vec<Out> {
+        if k == kind::HOOK_SKIPPED {
+            let data = json!({
+                "sessionID": sid,
+                "method": d.get("method"),
+                "actor": d.get("actor"),
+                "reason": d.get("reason"),
+            });
+            return vec![Out {
+                seq: None,
+                json: envelope(&unique("live"), "session.hook.skipped", now(), data, None),
+            }];
+        }
         if k != kind::PART_DELTA {
             return Vec::new();
         }

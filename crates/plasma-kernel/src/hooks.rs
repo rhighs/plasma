@@ -126,7 +126,7 @@ impl Outcome {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Delivery {
     Request,
@@ -148,6 +148,10 @@ pub trait Hook: Send + Sync + fmt::Debug {
         false
     }
     fn call<'a>(&'a self, ev: &'a Lifecycle) -> BoxFuture<'a, Result<Outcome, String>>;
+    /// `aclp` for a configured endpoint, `native` for a policy built in.
+    fn source(&self) -> &'static str {
+        "native"
+    }
     /// Called with every finished call so a hook can keep its own counters.
     fn observe(&self, _: Seen, _: Duration) {}
     fn stats(&self) -> Option<Stats> {
@@ -311,6 +315,10 @@ impl Hook for Aclp {
         &self.b.version
     }
 
+    fn source(&self) -> &'static str {
+        "aclp"
+    }
+
     fn delivery(&self, method: &str) -> Option<Delivery> {
         self.b
             .events
@@ -439,6 +447,7 @@ pub(crate) struct Decision {
 
 pub(crate) struct Ruled {
     pub actor: String,
+    pub source: &'static str,
     pub revision: String,
     pub outcome: Outcome,
     /// The tool call or permission request the decision is about.
@@ -487,6 +496,7 @@ impl Ruled {
             "method": method,
             "run_id": run_id,
             "actor": self.actor,
+            "source": self.source,
             "revision": self.revision,
             "subject": self.subject,
             "outcome": outcome,
@@ -582,6 +592,7 @@ pub(crate) async fn decide(
         let stop = matches!(outcome, Outcome::Deny(_));
         ruled.push(Ruled {
             actor: h.actor().to_owned(),
+            source: h.source(),
             revision: h.revision().to_owned(),
             outcome,
             subject: subject(ev),

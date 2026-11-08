@@ -2,6 +2,7 @@
 //! `plasma_protocol::OPERATIONS`, so the paths and status codes the server
 //! answers are the ones the client was built against.
 
+mod aclp;
 mod events;
 mod flows;
 mod login;
@@ -307,7 +308,11 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
             "info": { "model": app.opts.model },
         }])),
         "location.get" => Ok(view::location(&dir())),
-        "location.reload" | "session.background" => Ok(Value::Null),
+        "location.reload" => {
+            aclp::reload(app, &dir())?;
+            Ok(Value::Null)
+        }
+        "session.background" => Ok(Value::Null),
         "vcs.get" => Ok(json!({ "data": {
             "provider": "git",
             "branch": { "current": git(&dir(), &["rev-parse", "--abbrev-ref", "HEAD"]).await.map(|s| s.trim().to_owned()) },
@@ -374,6 +379,7 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
             Err(missing(&format!("{o} is not available in this build")))
         }
         o if o.starts_with("workflow.") => flows::handle(app, o, p, q, body).await,
+        o if o.starts_with("aclp.") => aclp::handle(app, o, p, &dir(), body).await,
         o if o.starts_with("integration.") => login::handle(app, o, p, &dir(), body).await,
         "session.list" => {
             let asc = asc(q)?;

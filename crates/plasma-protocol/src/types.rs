@@ -1309,6 +1309,45 @@ pub enum VcsFileState {
     Modified,
 }
 
+/// One configured ACLP server and what it did this session.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct AclpInfo {
+    pub name: String,
+    pub url: String,
+    pub events: Vec<String>,
+    pub delivery: String,
+    /// `enabled`, `disabled`, or `untrusted` for a project layer
+    /// `plasma trust` has not listed.
+    pub state: String,
+    pub file: String,
+    #[serde(default)]
+    pub stats: Option<AclpStats>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AclpStats {
+    pub allows: u64,
+    pub denies: u64,
+    pub contexts: u64,
+    pub rewrites: u64,
+    pub delivered: u64,
+    pub failures: u64,
+    pub timeouts: u64,
+    pub last_ms: Option<u64>,
+    pub last: Option<String>,
+}
+
+/// The result of `aclp.test`; an error string is a failed step.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct AclpProbe {
+    pub name: Option<String>,
+    pub ms: u64,
+    pub missing: Vec<String>,
+    pub discovery: Option<String>,
+    pub handshake: Option<String>,
+}
+
 /// A generic `{ data }` envelope.
 #[derive(Debug, Clone, Deserialize)]
 pub struct DataEnvelope<T> {

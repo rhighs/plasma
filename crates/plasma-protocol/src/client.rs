@@ -8,7 +8,7 @@
 use crate::error::{Error, Result};
 use crate::location::{LocationQuery, encode_component};
 use crate::types::{
-    AgentInfo, AttemptStatus, CommandAttempt, CommandInfo, ConfigEntry, ContextBreakdown,
+    AclpInfo, AclpProbe, AgentInfo, AttemptStatus, CommandAttempt, CommandInfo, ConfigEntry, ContextBreakdown,
     DataEnvelope, FileDiff, FileEntry, FormAnswer, FormInfo, GenerateAnswer, InboxUser,
     IntegrationInfo, InterruptResponse, LocationInfo, LocationList, McpServer, MermaidDiagram,
     MermaidRequest, MessagePage, ModelInfo, ModelRef, OAuthAttempt, PermissionReply,
@@ -451,6 +451,42 @@ operation!(
     200,
     SchemaCheck::PropertyItems("data", "Model.Info"),
     &["id", "name"],
+    QUERY_LOCATION,
+    &[]
+);
+operation!(
+    ACLP_LIST,
+    "aclp.server.list",
+    Get,
+    "/api/aclp/server",
+    Envelope,
+    200,
+    SchemaCheck::EnvelopeItems("Aclp.Server"),
+    &["name", "state"],
+    QUERY_LOCATION,
+    &[]
+);
+operation!(
+    ACLP_SET,
+    "aclp.server.set",
+    Patch,
+    "/api/aclp/server/{name}",
+    Envelope,
+    200,
+    SchemaCheck::EnvelopeRef("Aclp.Server"),
+    &["name", "state"],
+    QUERY_LOCATION,
+    &["enabled"]
+);
+operation!(
+    ACLP_TEST,
+    "aclp.server.test",
+    Post,
+    "/api/aclp/server/{name}/test",
+    Envelope,
+    200,
+    SchemaCheck::EnvelopeRef("Aclp.ServerProbe"),
+    &["ms"],
     QUERY_LOCATION,
     &[]
 );
@@ -1073,6 +1109,9 @@ pub const OPERATIONS: &[&OperationSpec] = &[
     &COMMAND_LIST,
     &REFERENCE_LIST,
     &MODEL_LIST,
+    &ACLP_LIST,
+    &ACLP_SET,
+    &ACLP_TEST,
     &AGENT_LIST,
     &TASK_LIST,
     &TASK_GET,
@@ -1617,6 +1656,45 @@ impl Client {
         self.get::<LocationList<ModelInfo>>(&MODEL_LIST, MODEL_LIST.path, location_query(location))
             .await
             .map(|list| list.data)
+    }
+
+    /// `GET /api/aclp/server`.
+    pub async fn aclp(&self, location: Option<&LocationQuery>) -> Result<Vec<AclpInfo>> {
+        self.get::<DataEnvelope<Vec<AclpInfo>>>(&ACLP_LIST, ACLP_LIST.path, location_query(location))
+            .await
+            .map(|e| e.data)
+    }
+
+    /// `PATCH /api/aclp/server/:name`: enable or disable one server.
+    pub async fn aclp_set(
+        &self,
+        name: &str,
+        enabled: bool,
+        location: Option<&LocationQuery>,
+    ) -> Result<AclpInfo> {
+        let path = render_path(ACLP_SET.path, &[name]);
+        let query = location_query(location);
+        let response = self
+            .send(&ACLP_SET, &path, query, Some(&serde_json::json!({ "enabled": enabled })))
+            .await?;
+        decode_json::<DataEnvelope<AclpInfo>>(response)
+            .await
+            .map(|e| e.data)
+    }
+
+    /// `POST /api/aclp/server/:name/test`.
+    pub async fn aclp_test(
+        &self,
+        name: &str,
+        location: Option<&LocationQuery>,
+    ) -> Result<AclpProbe> {
+        let path = render_path(ACLP_TEST.path, &[name]);
+        let response = self
+            .send::<Value>(&ACLP_TEST, &path, location_query(location), None)
+            .await?;
+        decode_json::<DataEnvelope<AclpProbe>>(response)
+            .await
+            .map(|e| e.data)
     }
 
     /// `GET /api/agent`.
