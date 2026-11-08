@@ -29,6 +29,12 @@ action = "allow"                        # allow, ask or deny
 tool = "write"
 pattern = "secrets/**"
 action = "deny"
+
+[[aclp]]                                # an ACLP server; see below
+name = "style"
+url = "http://127.0.0.1:8787/events"
+events = ["input.submitted"]
+delivery = "request"                    # request (blocks, may inject or deny) or notification
 ```
 
 `effort` is the reasoning effort of every model call, clamped to the highest level the model takes; a model that takes none gets none. `/effort` in the TUI overrides it for one session (the session model becomes `<cell>/<model>#<effort>`). Unknown keys are an error. Rules are evaluated deny > ask > allow; reads are allowed and everything else asks by default, and a path outside the project root always asks. "Allow always" in a permission prompt adds a grant for the session or the project; grants are stored in the database, not in this file.
@@ -55,11 +61,11 @@ url = "http://localhost:8080"   # required for searxng; overrides the endpoint o
 
 Every `.plasma/` folder from `~/.plasma` down to the working directory is a layer, read outermost first. `~/.plasma` applies everywhere; a `.plasma/` in `~/code`, then in `~/code/app`, then in `~/code/app/web` each stack on top. `plasma init` creates `.plasma/config.toml` in the current directory with every option commented out (run it in `~` for the global layer). The project root is the innermost directory below `~` that holds a `.plasma/`, else the working directory; its `AGENTS.md` (or `CLAUDE.md`) and `.git` are the ones used. A `.plasma/` owned by another user (for example `/tmp/.plasma`) is skipped.
 
-A cloned repository can ship a `.plasma/`, so allow rules apply only from `~/.plasma` and from trusted layers; deny and ask rules always apply. `plasma trust` adds the project root to `~/.plasma/trusted` (one absolute directory per line), which trusts the `.plasma/` in that directory; `plasma trust --list` prints the list.
+A cloned repository can ship a `.plasma/`, so allow rules and `[[aclp]]` servers apply only from `~/.plasma` and from trusted layers (an ACLP server sees every prompt and tool call); deny and ask rules always apply. `plasma trust` adds the project root to `~/.plasma/trusted` (one absolute directory per line), which trusts the `.plasma/` in that directory; `plasma trust --list` prints the list.
 
 | File in a layer | Effect |
 |---|---|
-| `config.toml` | `model` and `effort`: the innermost wins (`PLASMA_MODEL` beats all). `[[rule]]`: rules from every layer add up. `[mcp.<name>]`: servers from `~/.plasma` and trusted layers; an inner table replaces an outer one of the same name. |
+| `config.toml` | `model` and `effort`: the innermost wins (`PLASMA_MODEL` beats all). `[[rule]]`: rules from every layer add up. `[mcp.<name>]`: servers from `~/.plasma` and trusted layers; an inner table replaces an outer one of the same name. `[[aclp]]`: servers from `~/.plasma` and trusted layers; an inner one replaces an outer one of the same `name`. |
 | `SYSTEM.md` | Replaces the built-in system prompt; the innermost wins. |
 | `APPEND.md` | Appended to the system prompt; every layer's, outermost first. |
 | `agents/*.md` | Agent definitions; an inner file replaces an outer one with the same name. |
@@ -69,7 +75,22 @@ The system prompt is the innermost `SYSTEM.md` or the built-in prompt, the envir
 
 `plasma config` lists the project root, the model, the rule count, every layer with the files it holds and whether it is trusted (with the number of allow rules ignored), and the first-request size. `plasma config --prompt` prints the exact system prompt a new session would get.
 
-ACLP bindings exist in the kernel (`plasma_kernel::Config::aclp`) but are not yet read from `config.toml`.
+## ACLP servers
+
+An `[[aclp]]` entry binds one [ACLP](https://github.com/superaligned-to/aclp) server to the kernel's lifecycle events. Keys:
+
+| Key | Meaning |
+|---|---|
+| `name` | Required. Letters, digits, `-`, `_`, `.`; names the server in the transcript, `/aclp` and decisions. |
+| `url` | Required. `http://` on loopback, or `https://`. No credentials in the URL. |
+| `event` / `events` | The events it takes: `input.submitted`, `model.requested`, `tool.requested`, `permission.requested` (guarded), plus any other event plasma emits (`tool.finished`, `run.finished`, `session.started`, ...). |
+| `delivery` | `request` (default): the kernel waits, up to `deadline_ms`, and the reply may deny, rewrite tool arguments, append context or answer a permission. Only guarded events. `notification`: fire and forget. |
+| `deadline_ms` | Default `2000`. A request that fails or misses it denies, as the protocol requires. |
+| `version` | The endpoint's contract version, recorded on decisions. Default `"1"`. |
+| `enabled` | Default `true`. |
+| `token_env` | Name of an environment variable holding the bearer token. ACLP forbids keeping credentials in configuration, so there is no token key. A missing variable is a startup error: a request hook that silently went away would stop guarding. |
+
+A malformed entry is an error naming the file. `plasma aclp` edits the file without touching other text, and `/reload` (or `/aclp enable|disable`) applies changes to a running server. See [extensions](extensions.md#aclp-servers) and the [CLI reference](cli.md).
 
 ## MCP servers
 

@@ -8,11 +8,13 @@ A cell is the plugin unit. Today every cell is a provider: a built-in preset com
 
 Planned, not built: tool and hook cells as executables that speak JSON-RPC over stdio, so a cell can be written in any language without linking into `plasma`.
 
-## ACLP hooks
+## ACLP servers
 
 The kernel emits its lifecycle as [ACLP](https://github.com/superaligned-to/aclp) standard events through `aclp-rs`. At the boundaries where the kernel waits (input, model request, tool call, permission), request hooks run in order: a deny stops the action, a rewrite of tool arguments is what runs, and appended context reaches the model. An ACLP endpoint that fails or times out denies. Notification hooks run through a bounded queue and count drops. Only real decisions are stored, as `hook.decision` events with their actor.
 
-Native policies (the session title) use the same hook interface. Bindings to ACLP endpoints are a kernel setting (`plasma_kernel::Config::aclp`) and are not yet read from `config.toml`. [Architecture](architecture.md#kernel-hooks-and-aclp-rust) lists which ACLP events the kernel emits.
+Native policies (the session title) use the same hook interface. ACLP servers are `[[aclp]]` entries in the `.plasma/config.toml` layers ([settings](settings.md#aclp-servers)); `plasma aclp add <name> <url>` discovers the server's events through `/.well-known/aclp` and registers plasma with it, and `/aclp` lists them live. The transcript shows what a server changed: a denial, appended context (the injected text is shown), rewritten tool arguments (before and after) and permission answers, each as one `aclp <name>: ...` line; notification-only servers and no-ops stay hidden, and failed deliveries show as one dim line per burst. `/aclp recent` prints the session's decisions whole. [Architecture](architecture.md#kernel-hooks-and-aclp-rust) lists which ACLP events the kernel emits.
+
+Not supported: the ACLP stdio binding (a server run as a child process) and OAuth login. Servers use the HTTP binding, loopback or `https://`, with an optional bearer token from the environment.
 
 ## MCP servers
 
