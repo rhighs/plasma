@@ -26,6 +26,7 @@ tokio-util = { version = "0.7", default-features = false }
 toml = { version = "1", default-features = false, features = ["parse", "serde"] }
 
 [dev-dependencies]
+aclp = "0.1"
 tempfile = "3"
 
 [lints]
