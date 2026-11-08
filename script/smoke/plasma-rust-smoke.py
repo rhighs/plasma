@@ -251,8 +251,41 @@ def main():
     check("/exit quits cleanly", p.child.poll() == 0)
     check("the terminal is restored", b"\x1b[?25h" in p.raw[-4096:] or b"\x1b[?1049l" in p.raw[-4096:])
     check("the registration is removed", not os.path.exists(reg))
+    left = re.sub(rb"\x1b\[[0-9;?<>]*[ -/]*[@-~]", b"", p.raw.rsplit(b"\x1b[?1049l", 1)[-1]).decode(errors="replace")
+    check("a used session leaves exactly its resume command", re.fullmatch(r"plasma -s \S+\r?\n", left) is not None)
+    check("the transcript is not replayed into the shell", "Hello from mock." not in left)
     if p.child.poll() is None:
         os.killpg(p.child.pid, signal.SIGTERM)
+    q = Pty([plasma], f"{root}/project", env)
+    q.pump(2)
+    check("an unused session starts", q.child.poll() is None)
+    q.submit("/exit")
+    if q.child.poll() is None:
+        q.send("\r")
+    end = time.time() + 10
+    while time.time() < end and q.child.poll() is None:
+        q.pump(0.1)
+    check("an unused session quits cleanly", q.child.poll() == 0)
+    unused = re.sub(rb"\x1b\[[0-9;?<>]*[ -/]*[@-~]", b"", q.raw.rsplit(b"\x1b[?1049l", 1)[-1]).decode(errors="replace")
+    check("an unused session prints no resume command", unused.strip() == "")
+    if q.child.poll() is None:
+        os.killpg(q.child.pid, signal.SIGTERM)
+    i = Pty([plasma, "--inline"], f"{root}/project", env)
+    i.pump(2)
+    i.submit("say hi")
+    check("an inline prompt streams an answer", i.wait_for("Hello from mock."))
+    i.submit("/exit")
+    if i.child.poll() is None:
+        i.send("\r")
+    end = time.time() + 10
+    while time.time() < end and i.child.poll() is None:
+        i.pump(0.1)
+    check("an inline session quits cleanly", i.child.poll() == 0)
+    inline_left = re.sub(rb"\x1b\[[0-9;?<>]*[ -/]*[@-~]", b"", i.raw.rsplit(b"\x1b[J", 1)[-1]).decode(errors="replace")
+    check("an inline session erases its rows and leaves only the resume command",
+          re.fullmatch(r"plasma -s \S+\r?\n", inline_left) is not None)
+    if i.child.poll() is None:
+        os.killpg(i.child.pid, signal.SIGTERM)
     server.shutdown()
     print(f"first answer after {first:.2f}s; {len(failures)} failure(s)")
     if failures:

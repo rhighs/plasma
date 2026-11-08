@@ -1118,3 +1118,16 @@ fn catalog_failed(part: CatalogPart, error: plasma_protocol::Error) -> Msg {
         error: error.to_string(),
     }
 }
+
+/// A word that is safe to paste into a POSIX shell: plain when every
+/// character is, single-quoted otherwise.
+pub fn shell_word(word: &str) -> String {
+    let plain = !word.is_empty()
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_.:/@%+=,-".contains(c));
+    if plain {
+        return word.to_string();
+    }
+    format!("'{}'", word.replace('\'', "'\\''"))
+}

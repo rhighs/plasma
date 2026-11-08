@@ -676,16 +676,11 @@ impl Runtime {
         }
         update(&mut self.state, Msg::Shutdown);
         self.terminal.restore();
-        // A stop signal is a relaunch or a kill, not the operator leaving:
-        // printing the transcript would stack a copy in scrollback per reload.
-        if self.mode == ScreenMode::Fullscreen && !terminal::stop_requested() {
-            terminal::print_lines(&self.transcript_rows())
-                .map_err(|error| format!("could not print the transcript: {error}"))?;
-        }
+        // A stop signal is a relaunch or a kill, not the operator leaving.
         if !terminal::stop_requested()
             && let Some(session_id) = self.resumable_session()
         {
-            println!("\n Resume this session with: plasma --session {session_id}\n");
+            println!("plasma -s {}", wiring::shell_word(&session_id));
         }
         Ok(())
     }
@@ -703,18 +698,6 @@ impl Runtime {
             id = parent;
         }
         (!self.state.transcript.messages(&id).is_empty()).then_some(id)
-    }
-
-    /// The whole retained transcript as the fullscreen view joins it.
-    fn transcript_rows(&mut self) -> Vec<Line<'static>> {
-        let now = self.state.connection.now();
-        let blocks = self.state.blocks();
-        let subagents = transcript::subagents(&self.state.workflow, self.state.active_session());
-        let items = transcript::sequence(&blocks, &subagents);
-        let mut rows = transcript_head(&self.state, self.last_width, self.theme);
-        let total = self.renderer.measure(&items, now, self.last_width);
-        rows.extend(self.renderer.rows(&items, 0..total));
-        rows
     }
 
     fn on_input(&mut self, input: Input) {

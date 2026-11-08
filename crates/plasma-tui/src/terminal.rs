@@ -16,20 +16,15 @@ use base64::engine::general_purpose::STANDARD;
 use plasma_tui_core::ScreenMode;
 use ratatui::backend::{Backend, ClearType, CrosstermBackend, WindowSize};
 use ratatui::buffer::Cell;
-use ratatui::crossterm::style::{
-    Attribute, Print, PrintStyledContent, SetAttribute, StyledContent,
-};
 use ratatui::crossterm::terminal::{
     BeginSynchronizedUpdate, EndSynchronizedUpdate, disable_raw_mode, enable_raw_mode,
 };
 use ratatui::layout::{Position, Size};
-use ratatui::prelude::IntoCrossterm;
 use ratatui::text::Line;
 use ratatui::{Terminal, TerminalOptions, Viewport};
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, Once};
-use unicode_segmentation::UnicodeSegmentation;
 
 /// Cursor-position queries and key reads share one input parser. Holding this
 /// lock keeps the input thread from consuming a `CSI 6 n` reply before the
@@ -252,6 +247,9 @@ const NO_VIEWPORT: u32 = u32::MAX;
 /// The top row of the inline viewport the last frame drew, so every exit
 /// path can erase it.
 static VIEWPORT_TOP: AtomicU32 = AtomicU32::new(NO_VIEWPORT);
+/// The history rows written above the inline viewport since the screen was
+/// last cleared, so an exit can erase the ones still on screen.
+static INSERTED: AtomicU32 = AtomicU32::new(0);
 /// The capabilities currently on, for the panic and signal restores.
 static ACTIVE: Mutex<Option<Setup>> = Mutex::new(None);
 /// Set by a stop signal; the runtime loop quits through its normal path.
@@ -268,18 +266,25 @@ pub fn record_viewport(top: Option<u16>) {
     VIEWPORT_TOP.store(top.map_or(NO_VIEWPORT, u32::from), Ordering::Relaxed);
 }
 
+fn record_inserted(rows: u32) {
+    INSERTED.store(rows, Ordering::Relaxed);
+}
+
 /// Whether a stop signal asked the client to quit.
 pub fn stop_requested() -> bool {
     STOP.load(Ordering::Relaxed)
 }
 
-/// Everything a restore writes: the inline viewport is erased from its top
-/// row first, so the next writer starts on a clean row instead of after the
-/// stale prompt, and then the capabilities are turned off.
-pub fn restore_sequence(setup: Setup, viewport_top: Option<u16>) -> String {
+/// Everything a restore writes: the inline viewport and the `inserted` history
+/// rows above it that are still on screen are erased from the first of them,
+/// so the shell's prompt continues where plasma started, and then the
+/// capabilities are turned off. Rows that scrolled into the terminal's
+/// scrollback stay there.
+pub fn restore_sequence(setup: Setup, viewport_top: Option<u16>, inserted: u16) -> String {
     let mut sequence = String::new();
     if let Some(top) = viewport_top.filter(|_| !setup.fullscreen) {
-        sequence.push_str(&format!("\x1b[{};1H\x1b[J", u32::from(top) + 1));
+        let first = top - inserted.min(top);
+        sequence.push_str(&format!("\x1b[{};1H\x1b[J", u32::from(first) + 1));
     }
     sequence.push_str(&setup.restore());
     sequence
@@ -290,8 +295,9 @@ pub fn restore_sequence(setup: Setup, viewport_top: Option<u16>) -> String {
 pub fn restore_now(setup: Setup) {
     let top = VIEWPORT_TOP.swap(NO_VIEWPORT, Ordering::Relaxed);
     let top = u16::try_from(top).ok();
+    let inserted = u16::try_from(INSERTED.swap(0, Ordering::Relaxed)).unwrap_or(u16::MAX);
     let mut stdout = io::stdout();
-    let _ = stdout.write_all(restore_sequence(setup, top).as_bytes());
+    let _ = stdout.write_all(restore_sequence(setup, top, inserted).as_bytes());
     let _ = stdout.flush();
     let _ = disable_raw_mode();
 }
@@ -579,6 +585,7 @@ impl TerminalSession {
     pub fn start_with(kitty_keyboard: bool, title: bool, mode: ScreenMode) -> io::Result<Self> {
         let (_, height) = ratatui::crossterm::terminal::size()?;
         record_viewport(None);
+        record_inserted(0);
         let viewport = match mode {
             ScreenMode::Fullscreen => Viewport::Fullscreen,
             ScreenMode::Inline => {
@@ -664,6 +671,7 @@ impl TerminalSession {
         let mut stdout = io::stdout();
         stdout.write_all(CLEAR_ALL.as_bytes())?;
         stdout.flush()?;
+        record_inserted(0);
         let _guard = lock_io();
         let size = self.terminal.size()?;
         self.place_bottom(ratatui::layout::Rect::new(0, 0, size.width, size.height))
@@ -675,6 +683,7 @@ impl TerminalSession {
             return Ok(());
         }
         let height = u16::try_from(lines.len()).unwrap_or(u16::MAX);
+        INSERTED.fetch_add(u32::from(height), Ordering::Relaxed);
         self.terminal.insert_before(height, |buffer| {
             for (index, line) in lines.iter().enumerate() {
                 let Ok(offset) = u16::try_from(index) else {
@@ -689,8 +698,9 @@ impl TerminalSession {
         })
     }
 
-    /// Restore once. Drop also calls this. The inline viewport is erased and
-    /// the cursor left on its top row.
+    /// Restore once. Drop also calls this. The inline viewport and the history
+    /// rows above it that are still on screen are erased and the cursor left
+    /// on the first of them.
     pub fn restore(&mut self) {
         if self.restored {
             return;
@@ -710,44 +720,6 @@ impl TerminalSession {
 /// Move the cursor to the first column of the last row.
 fn bottom_row(height: u16) -> String {
     format!("\x1b[{};1H", height.max(1))
-}
-
-/// Write styled rows to the main screen, once the client left the alternate
-/// screen, so the conversation stays in the operator's scrollback.
-pub fn print_lines(lines: &[Line<'static>]) -> io::Result<()> {
-    let mut stdout = io::stdout();
-    for line in lines {
-        let mut open: Option<String> = None;
-        for span in &line.spans {
-            let style = line.style.patch(span.style).into_crossterm();
-            if !link::marked(&span.content) {
-                ratatui::crossterm::queue!(
-                    stdout,
-                    PrintStyledContent(StyledContent::new(style, span.content.as_ref())),
-                    SetAttribute(Attribute::Reset)
-                )?;
-                continue;
-            }
-            for grapheme in span.content.graphemes(true) {
-                let (text, url) = link::split(grapheme);
-                if url != open {
-                    let target = url.as_deref().unwrap_or("");
-                    ratatui::crossterm::queue!(stdout, Print(format!("\x1b]8;;{target}\x1b\\")))?;
-                    open = url;
-                }
-                ratatui::crossterm::queue!(
-                    stdout,
-                    PrintStyledContent(StyledContent::new(style, text))
-                )?;
-            }
-            ratatui::crossterm::queue!(stdout, SetAttribute(Attribute::Reset))?;
-        }
-        if open.is_some() {
-            ratatui::crossterm::queue!(stdout, Print("\x1b]8;;\x1b\\"))?;
-        }
-        ratatui::crossterm::queue!(stdout, Print("\r\n"))?;
-    }
-    stdout.flush()
 }
 
 impl Drop for TerminalSession {

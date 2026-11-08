@@ -677,14 +677,24 @@ fn fullscreen_owns_the_alternate_screen_and_the_wheel() {
 #[test]
 fn every_restore_erases_the_inline_viewport_first() {
     let inline = terminal::Setup::new(false);
-    let sequence = terminal::restore_sequence(inline, Some(17));
+    let sequence = terminal::restore_sequence(inline, Some(17), 0);
     assert!(sequence.starts_with("\x1b[18;1H\x1b[J"), "{sequence:?}");
     assert!(sequence.ends_with(&inline.restore()));
-    assert_eq!(terminal::restore_sequence(inline, None), inline.restore());
+    assert_eq!(
+        terminal::restore_sequence(inline, None, 4),
+        inline.restore()
+    );
+    let with_history = terminal::restore_sequence(inline, Some(17), 4);
+    assert!(
+        with_history.starts_with("\x1b[14;1H\x1b[J"),
+        "{with_history:?}"
+    );
+    let scrolled = terminal::restore_sequence(inline, Some(3), 40);
+    assert!(scrolled.starts_with("\x1b[1;1H\x1b[J"), "{scrolled:?}");
     // The alternate screen is left whole; there is no viewport to erase.
     let fullscreen = inline.with_fullscreen(true);
     assert_eq!(
-        terminal::restore_sequence(fullscreen, Some(17)),
+        terminal::restore_sequence(fullscreen, Some(17), 4),
         fullscreen.restore()
     );
 }

@@ -175,7 +175,7 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 | Command | Aliases | Key | Source | What it does |
 |---|---|---|---|---|
 | `/help` |  | `ctrl+g` | client | Show every command and key. |
-| `/exit` | `/quit`, `/q` |  | client | Quit the client. |
+| `/exit` | `/quit`, `/q` |  | client | Quit the client, restore the terminal and print `plasma -s <id>` to resume. |
 | `/settings` |  |  | client | Client settings, saved to state.json. |
 | `/theme [auto\|truecolor\|256\|16\|mono]` | `/themes` |  | client | Pick the colour tier. |
 | `/mode [fullscreen\|inline]` |  |  | client | Switch between the fullscreen and the inline screen. |
