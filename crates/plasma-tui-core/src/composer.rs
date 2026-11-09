@@ -516,6 +516,7 @@ impl Draft {
 pub struct Composer {
     editor: Editor,
     drafts: BTreeMap<String, Draft>,
+    histories: BTreeMap<String, Vec<String>>,
     session: Option<String>,
     outbox: Outbox,
     /// Files picked from the `@` popup: relative and absolute path. Only the
@@ -561,14 +562,9 @@ impl Composer {
         if self.session.as_deref() == Some(session_id) {
             return;
         }
-        if let Some(current) = self.session.replace(session_id.to_string()) {
-            let draft = self.editor.draft();
-            if draft.is_empty() {
-                self.drafts.remove(&current);
-            } else {
-                self.drafts.insert(current, draft);
-            }
-        }
+        self.deselect();
+        self.session = Some(session_id.to_string());
+        self.editor.history = self.histories.remove(session_id).unwrap_or_default();
         match self.drafts.remove(session_id) {
             Some(draft) => self.editor.restore(draft),
             None => self.editor.clear(),
@@ -585,7 +581,11 @@ impl Composer {
         if draft.is_empty() {
             self.drafts.remove(&current);
         } else {
-            self.drafts.insert(current, draft);
+            self.drafts.insert(current.clone(), draft);
+        }
+        let history = std::mem::take(&mut self.editor.history);
+        if !history.is_empty() {
+            self.histories.insert(current, history);
         }
         self.editor.clear();
     }
@@ -646,7 +646,17 @@ impl Composer {
     /// Submit text that is not in the draft: the first prompt of a created
     /// session and the rejection retry. Picked files it mentions go with it.
     pub fn submit_text(&mut self, session_id: &str, text: String) -> Submitted {
-        self.editor.record_history(&text);
+        if self.session.as_deref() == Some(session_id) {
+            self.editor.record_history(&text);
+        } else {
+            let mut editor = Editor {
+                history: self.histories.remove(session_id).unwrap_or_default(),
+                ..Editor::default()
+            };
+            editor.record_history(&text);
+            self.histories
+                .insert(session_id.to_string(), editor.history);
+        }
         let files = mentioned(&self.picked, &text);
         let skills = skills_in(&self.picked_skills, &text);
         self.picked_skills
@@ -681,8 +691,18 @@ impl Composer {
     /// typed after submission.
     pub fn reject(&mut self, client_id: &str) -> Option<crate::prompt::OutboxEntry> {
         let entry = self.outbox.reject(client_id)?;
-        if self.editor.is_empty() {
-            self.editor.set_text(entry.text.clone());
+        if self.session.as_deref() == Some(&entry.session_id) {
+            if self.editor.is_empty() {
+                self.editor.set_text(entry.text.clone());
+            }
+        } else {
+            self.drafts
+                .entry(entry.session_id.clone())
+                .or_insert_with(|| Draft {
+                    text: entry.text.clone(),
+                    cursor: entry.text.chars().count(),
+                    mode: Mode::Prompt,
+                });
         }
         Some(entry)
     }

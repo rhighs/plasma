@@ -12,6 +12,23 @@ use plasma_tui_core::{
 };
 use serde_json::json;
 
+#[test]
+fn session_total_counts_cached_input_without_double_counting_reasoning() {
+    let usage = plasma_tui_core::SessionUsage {
+        tokens: plasma_protocol::TokenUsage {
+            input: 100.0,
+            output: 40.0,
+            reasoning: 30.0,
+            cache: plasma_protocol::TokenCache {
+                read: 200.0,
+                write: 50.0,
+            },
+        },
+        ..Default::default()
+    };
+    assert_eq!(usage.total_tokens(), 390);
+}
+
 fn with_location(state: &mut AppState, directory: &str) -> Test {
     let location: LocationInfo = serde_json::from_value(json!({
         "directory": directory,

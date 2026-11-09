@@ -45,6 +45,27 @@ fn asked(log: &Log) -> Vec<Request> {
 }
 
 #[tokio::test]
+async fn yolo_bypasses_prompts_but_not_denies() -> R {
+    let root = tempfile::tempdir()?;
+    let outside = tempfile::tempdir()?;
+    let path = outside.path().join("file");
+    std::fs::write(&path, "outside")?;
+    let (ask, log) = answer(Reply::Deny(None));
+    let mut rules = Rules::new(vec![Rule::new("read", "*", Action::Ask)?]);
+    rules.set_yolo(true);
+    let mut c = ctx(root.path(), rules, ask);
+    run("read", json!({ "path": path }), &c).await?;
+    run("shell", json!({ "command": "true; true" }), &c).await?;
+    assert!(asked(&log).is_empty());
+    c.rules.push(Rule::new("read", "*", Action::Deny)?);
+    assert!(matches!(
+        run("read", json!({ "path": path }), &c).await,
+        Err(Error::Denied(_))
+    ));
+    Ok(())
+}
+
+#[tokio::test]
 async fn read_edit_diff_and_restore() -> R {
     let dir = tempfile::tempdir()?;
     std::fs::write(dir.path().join("a.txt"), "one\ntwo\nthree\n")?;

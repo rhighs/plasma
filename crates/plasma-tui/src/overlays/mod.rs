@@ -261,7 +261,7 @@ pub fn request_zone_in(
             rows
         }
         _ => {
-            let scroll = requests.scroll().min(lines.len().saturating_sub(1));
+            let scroll = requests.scroll().min(lines.len().saturating_sub(max_rows));
             lines.skip_lines(scroll, max_rows)
         }
     };

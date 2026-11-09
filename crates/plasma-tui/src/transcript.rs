@@ -979,8 +979,9 @@ impl Renderer {
 
     fn render_user(&mut self, text: &str, width: u16) -> Vec<Line<'static>> {
         let mark = format!("{} ", self.theme.user_mark());
-        let available =
-            width.saturating_sub(u16::try_from(crate::layout::measure(&mark)).unwrap_or(2));
+        let available = width
+            .min(PROSE_WIDTH)
+            .saturating_sub(u16::try_from(crate::layout::measure(&mark)).unwrap_or(2));
         let mut lines = wrap_text(text, available, self.theme.user_style());
         if let Some(first) = lines.first_mut() {
             let mut spans = vec![Span::styled(mark, self.theme.style(TextRole::Faint))];

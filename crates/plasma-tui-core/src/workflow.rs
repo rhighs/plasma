@@ -177,14 +177,9 @@ pub struct SessionUsage {
 }
 
 impl SessionUsage {
-    /// Input plus output plus reasoning tokens; cache reads are not spend.
+    /// Total tokens processed, including cached input and excluding duplicate reasoning.
     pub fn total_tokens(&self) -> u64 {
-        let total = self.tokens.input + self.tokens.output + self.tokens.reasoning;
-        if total.is_finite() && total > 0.0 {
-            total as u64
-        } else {
-            0
-        }
+        crate::footer::context_tokens(&self.tokens)
     }
 }
 

@@ -57,6 +57,10 @@ url = "http://localhost:8080"   # required for searxng; overrides the endpoint o
 
 `[web]` is read only from `~/.plasma` and trusted layers, so a cloned repository cannot point search at its own server or open the private network. The innermost layer's `allow_private` and `[web.search]` win. A missing key (brave, tavily), an unknown provider or a searxng without `url` is an error at startup. `plasma config` and `plasma doctor` print a `web` line with the active search.
 
+## YOLO mode
+
+Launch `plasma --yolo` or `plasma serve --yolo` to bypass tool permission prompts, including access outside the project root and ask rules. This allows the agent to execute commands and change files without confirmation; use it only in an environment you trust. Deny rules, tool safety checks, and interactive questions still apply. YOLO can also be enabled with `yolo = true` in `~/.plasma/config.toml`; it is rejected in project settings. The launch flag enables it for one launch. It applies to the whole server and all its clients. A client refuses to attach if its requested mode differs from the existing server; stop that server to change modes.
+
 ## Project settings: `.plasma/`
 
 Every `.plasma/` folder from `~/.plasma` down to the working directory is a layer, read outermost first. `~/.plasma` applies everywhere; a `.plasma/` in `~/code`, then in `~/code/app`, then in `~/code/app/web` each stack on top. `plasma init` creates `.plasma/config.toml` in the current directory with every option commented out (run it in `~` for the global layer). The project root is the innermost directory below `~` that holds a `.plasma/`, else the working directory; its `AGENTS.md` (or `CLAUDE.md`) and `.git` are the ones used. A `.plasma/` owned by another user (for example `/tmp/.plasma`) is skipped.

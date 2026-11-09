@@ -495,6 +495,42 @@ async fn ultra_runs_a_small_task_end_to_end() -> Test {
     Ok(())
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn ultra_exploration_uses_the_default_agent() -> Test {
+    let dir = tempfile::tempdir()?;
+    let fake = Fake::new(
+        dir.path(),
+        Box::new(|c, _| {
+            if c.label.starts_with("Explore:") {
+                assert_eq!(c.subagent_type, None);
+                return text("found files");
+            }
+            let json = match c.label.as_str() {
+                "Plan" => json!({
+                    "size": "medium", "summary": "a fix", "steps": [], "explore": ["find files"],
+                    "verify": [], "criteria": [],
+                }),
+                "Review" => json!({ "findings": [] }),
+                _ => return text("done"),
+            };
+            Ok(AgentOut {
+                json: Some(json),
+                ..AgentOut::default()
+            })
+        }),
+    )?;
+    let ultra = builtins().into_iter().next().ok_or("no ultra")?;
+    let s = Start {
+        def: ultra,
+        ..start(&format!("{META}return 1"), json!("fix the bug"))?
+    };
+    let end = run(&fake, s, &[], Control::default()).await;
+    assert!(matches!(end, End::Completed(_)), "{end:?}");
+    let labels = fake.log.lock().map_err(|e| e.to_string())?;
+    assert!(labels.iter().any(|label| label == "Explore: find files"));
+    Ok(())
+}
+
 fn used(t: &str) -> Result<AgentOut, String> {
     Ok(AgentOut {
         text: t.to_owned(),

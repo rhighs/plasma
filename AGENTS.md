@@ -1,60 +1,30 @@
-Plasma is an all-Rust, TUI-first coding agent harness. It started as a fork of OpenCode v2; the TypeScript tree was deleted at the cutover (see `docs/upstream.md`). The desktop GUI lives in its own repository, `superaligned-to/plasma-gui`. Do not reintroduce web, desktop, remote-control, hosted or npm/Homebrew/Nix surfaces.
+# Plasma
 
-Principles: fast and light on the machine, a minimal system prompt and tool surface, native ACLP hooks, minimal Rust with few dependencies, providers as cells, and subagents and workflows that behave like Claude Code's.
+Plasma is an all-Rust, TUI-first coding agent. Keep it fast, lightweight and minimal; avoid unnecessary dependencies, tools and system-prompt growth. Do not add web, desktop, remote-control, hosted or npm/Homebrew/Nix surfaces. See `docs/architecture.md` and `docs/upstream.md`.
 
-## Crates
+## Architecture
 
-One Cargo workspace; see `docs/architecture.md` for the full map.
+- The TUI uses `plasma-protocol` → `plasma-tui-core` → `plasma-tui` and has no server-crate dependencies. Core is a pure reducer without I/O.
+- Change protocol operations, server routes and `crates/plasma-protocol/openapi.json` together; run `cargo test -p plasma-protocol --test contract`. Keep `docs/v1-surface.md` aligned with operations, events and commands.
+- Keep tool descriptions short; `crates/plasma-kernel/tests/prompt.rs` checks the prompt budget.
+- Do not call Anomaly/OpenCode-operated services at runtime. Provider integrations require user configuration, except the one default hosted call: `web_search` to Exa (`mcp.exa.ai`), disabled with `[web.search] provider = "none"`. Retain upstream spelling for external identifiers.
+- Persist irreducible facts and derive projections from events. A step is one logical model call; a turn lasts from prompt promotion until the session is idle.
 
-- `plasma-store` → `plasma-workflow`; `plasma-provider`, `plasma-tools`, `plasma-store`, `plasma-workflow` → `plasma-kernel` → `plasma-server` → `plasma-cli` (the `plasma` binary).
-- The TUI is three crates with one direction: `plasma-protocol` → `plasma-tui-core` → `plasma-tui`. They depend on no server crate. The TUI talks to the server only through `plasma-protocol`; `crates/plasma-protocol/openapi.json` is the contract document and `crates/plasma-protocol/tests/contract.rs` fails when an operation it calls drifts. `plasma-tui-core` is a pure reducer (`AppState`, `Msg`, `Effect`) with no I/O.
-- The server routes from `plasma_protocol::OPERATIONS`, so a path cannot drift from the client. When you change an operation, change the protocol crate, the server and `openapi.json` together and run `cargo test -p plasma-protocol --test contract`.
-- Keep `docs/v1-surface.md` in step with the operations, events and TUI commands; `crates/plasma-tui-core/tests/surface.rs` checks it.
-- The first-request prefix (system prompt plus tool schemas) has a token budget checked by `crates/plasma-kernel/tests/prompt.rs`. Keep tool descriptions short.
-- Never add runtime calls to Anomaly/OpenCode-operated services (opencode.ai, models.opencode.ai, console, update endpoints). Provider integrations run only when the user configures them; the one default hosted call is `web_search` to Exa (`mcp.exa.ai`, queries only), disabled by `[web.search] provider = "none"` and never an Anomaly/OpenCode-operated service. Outside-service identifiers (models.dev IDs, OAuth client IDs, the Codex `originator`) keep their upstream spelling.
+## Development
 
-## Running
-
-- `./install.sh` runs `cargo build --release --locked -p plasma-cli -p plasma-tui`, copies both binaries to `~/.local/share/plasma/bin` and links `plasma` into `~/.local/bin`.
-- From source: `cargo build -p plasma-cli -p plasma-tui`, then `target/debug/plasma`. `plasma` finds `plasma-tui` next to itself, or uses `PLASMA_TUI_BIN`. No hot reload: rebuild and relaunch.
-- Config is `.plasma/` layers (`~/.plasma`, then each `.plasma/` down to the working directory: `config.toml`, `SYSTEM.md`, `APPEND.md`, `agents/`, `workflows/`), cells are `~/.config/plasma/cells/<name>/cell.toml`, data is under `~/.local/share/plasma`. The TUI reads `cli.json` for client settings and never writes it; its own state is `state.json` under the XDG state directory and its log is `~/.local/share/plasma/log/tui.log`. See `docs/settings.md`.
-
-## TUI Theme Tokens
-
-- The Rust TUI has one palette, Console, in `crates/plasma-tui/src/theme.rs`. Style text through a semantic `TextRole` (`Theme::style`, `Theme::fg`), never with a literal `Color`, RGB value or ANSI index in a component.
-- Colour carries state only: `Running`, `Waiting`, `Done`, `Failed`, `Queued`. Use `Primary`, `Dim`, `Faint`, `User` and `Code` for text weight, `Rule`, `BarFill` and `BarTrack` for structure, and `Phase(n)` only for workflow phases. Role identity (planner, reviewer, …) is a `Role` mark, never a colour. Do not borrow a state role because its colour looks right.
-- If no role fits, add one to `TextRole` with its Console RGB value and its role-based 16-colour fallback (`TextRole::ansi16`), then use it. Do not repurpose the nearest-looking role.
-- Glyphs come from `Theme` helpers (`check`, `cross`, `bullet`, `arrow`, `rule`, `hbar`, …), so the ASCII tier has a fallback for every glyph. A tier must never change layout: emoji marks keep their two cells.
-- When changing the palette, roles or glyphs, verify every colour tier (`truecolor`, `256`, `16`, `mono`, including `NO_COLOR`, which keeps bold and italic) and both glyph tiers (`PLASMA_GLYPHS=blocks|ascii`), and run `cargo test -p plasma-tui`, which includes `tests/theme.rs` and `tests/tiers.rs`. See `docs/themes.md`.
-
-## Branch Names
-
-Use a short branch name of at most three words, separated by hyphens. Do not use slashes or type prefixes such as `feat/` or `fix/`.
-
-Examples: `session-recovery`, `fix-scroll-state`, `provider-cells`.
-
-## Commits and PR Titles
-
-Use conventional commit-style messages and PR titles: `type(scope): summary`. The commit hook accepts exactly one title line.
-
-Valid types are `feat`, `fix`, `docs`, `chore`, `refactor`, and `test`. Scopes are optional; use the affected crate or area, e.g. `kernel`, `server`, `tui`, `cli`, `provider`, `tools`, `store`, `workflow`.
-
-## Style
-
-- Keep things in one function unless composable or reusable. Do not extract single-use helpers preemptively.
-- Validate unknown values once at the boundary that owns them (HTTP input, config files, provider streams, cell files) and pass typed values inward.
+- Build with `cargo build -p plasma-cli -p plasma-tui`, then run `target/debug/plasma`. Rebuild and relaunch after changes. `./install.sh` installs release binaries.
+- See `docs/settings.md` for configuration and state locations.
+- Use semantic `TextRole` styles and `Theme` glyph helpers, not literal colors or glyphs in TUI components. State colors represent state, not agent identity. Add a role when needed rather than repurposing one.
+- For theme changes, verify all color tiers (including `NO_COLOR`) and both glyph tiers; run `cargo test -p plasma-tui`. See `docs/themes.md`.
+- Prefer simple, local code. Validate external input at its boundary, return typed errors, and add comments only for non-obvious constraints. Workspace lints forbid `unsafe` and deny `unwrap`, `expect` and `panic` outside tests.
 - Before adding complexity for a speculative race or security edge case, explain the failure mode, likelihood and cost and get buy-in.
-- Workspace lints forbid `unsafe` and deny `unwrap`, `expect` and `panic` outside tests. Return typed errors and translate them once at the edge (the server maps kernel errors to status codes).
-- Keep dependencies few; justify a new one by what it replaces. Prefer what is already in `Cargo.lock`.
-- Keep durable events minimal: record irreducible facts and derive the rest by folding the ordered history into projections.
-- One step is one logical model call. "Turn" is everything from prompt promotion until the session goes idle.
-- Comments only for non-obvious constraints and surprising behaviour.
-
-## Testing
-
-- Test the real implementation, not copies of its logic: the real reducer and renderer (`crates/plasma-tui-core/tests`, `crates/plasma-tui/tests` with a ratatui `TestBackend`), the real store on a temp dir, the real server over a socket with a fake provider cell.
-- Avoid mocks; a local TCP server replaying recorded provider streams is the provider fake.
 
 ## Checks
 
-- There is no local full-workspace gate. Verify what you changed: `cargo fmt --all -- --check`, `cargo clippy -p <crate> --all-targets -- -D warnings` and `cargo test -p <crate>` for each touched crate, plus `cargo test -p plasma-protocol --test contract` for protocol changes. CI (`.github/workflows/rust.yml`) runs the whole workspace (fmt, clippy, build, tests), the release replay budget, and an install check.
+- Test real implementations rather than copies; use a local provider replay server instead of mocks where possible.
+- Run checks appropriate to the change, preferring focused crate tests and clippy over the full workspace. CI runs workspace checks, release replay and install checks.
+
+## Git
+
+- Branch names: at most three hyphen-separated words, without slashes or type prefixes.
+- Commit and PR titles: `type(scope): summary`, with optional scope and type `feat`, `fix`, `docs`, `chore`, `refactor` or `test`. Commit titles must be one line.

@@ -702,24 +702,21 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             integration,
             attempt,
         } => {
-            tell(
-                state,
-                &format!("open {} to connect {integration}", attempt.url),
-            );
+            let mut message = format!("open {} to connect {integration}", attempt.url);
             if !attempt.instructions.trim().is_empty() {
-                tell(state, &attempt.instructions);
+                message.push_str(&format!("; {}", attempt.instructions));
             }
             if attempt.mode == "code" {
-                tell(
-                    state,
-                    &format!("or paste the code or redirect URL: /login {integration} <code>"),
-                );
+                message.push_str(&format!(
+                    "; or paste the code or redirect URL: /login {integration} <code>"
+                ));
                 state.oauth = Some(crate::app::OAuthCode {
                     integration: integration.clone(),
                     attempt: attempt.attempt_id.clone(),
                     expires: attempt.time.expires,
                 });
             }
+            tell(state, &message);
             vec![Effect::AwaitOAuth {
                 integration,
                 attempt: attempt.attempt_id,
@@ -1336,11 +1333,13 @@ fn reply_permission(
         return Vec::new();
     };
     state.requests.reset_scroll();
-    let now = state.connection.now();
-    let record = permission_record(&request, AnswerKind::from(decision));
-    state
-        .transcript
-        .append_notice(&request.session_id, now, &record);
+    if state.active_session.as_deref() == Some(request.session_id.as_str()) {
+        let now = state.connection.now();
+        let record = permission_record(&request, AnswerKind::from(decision));
+        state
+            .transcript
+            .append_notice(&request.session_id, now, &record);
+    }
     vec![Effect::ReplyPermission {
         session_id: request.session_id,
         request_id: request.id,

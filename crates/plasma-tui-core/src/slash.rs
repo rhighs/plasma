@@ -144,14 +144,7 @@ pub(crate) fn warn(state: &mut AppState, text: &str) {
 }
 
 fn notify(state: &mut AppState, notice: Notice) {
-    let Some(session_id) = state.active_session.clone() else {
-        state.notice = Some(notice);
-        return;
-    };
-    let now = state.connection.now();
-    state
-        .transcript
-        .append_notice(&session_id, now, &notice.text);
+    state.notice = Some(notice);
 }
 
 /// The active session, or a notice that the command needs one.
@@ -779,7 +772,13 @@ fn aclp(state: &mut AppState, arguments: &str) -> Vec<Effect> {
             } else {
                 lines.join("\n")
             };
-            tell(state, &text);
+            match state.active_session.clone() {
+                Some(sid) => {
+                    let now = state.connection.now();
+                    state.transcript.append_notice(&sid, now, &text);
+                }
+                None => tell(state, &text),
+            }
             Vec::new()
         }
         ("enable" | "disable", n) if !n.is_empty() => {

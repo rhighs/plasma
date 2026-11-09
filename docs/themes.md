@@ -92,3 +92,9 @@ On a light background every state and feedback role (`Running`, `Waiting`, `Done
 ## Changing the palette
 
 Add a semantic role to `TextRole` with its RGB value and its 16-colour fallback, then use the role in a component. Do not reuse a role because its colour looks right. `crates/plasma-tui/tests/theme.rs` and `crates/plasma-tui/tests/tiers.rs` cover the roles, the fallbacks and the tier detection; run `cargo test -p plasma-tui` after a change.
+
+Set `PLASMA_THEME_BACKGROUND=opaque` to paint the TUI viewport with an opaque
+Console background; by default it uses the terminal background. The background
+follows the light/dark setting and the selected colour tier. Mono and `NO_COLOR`
+retain the terminal background. Inline transcript rows already written to the
+terminal scrollback retain the terminal background.

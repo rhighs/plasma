@@ -1286,7 +1286,7 @@ async fn a_foreground_agent_returns_the_child_answer() -> Test {
 async fn a_background_agent_notifies_the_parent() -> Test {
     let e = env()?;
     let (url, _) = serve(vec![
-        agent_call("explore", true),
+        agent_call("general-purpose", true),
         text("same"),
         text("same"),
         text("noted"),
@@ -1324,16 +1324,65 @@ async fn a_background_agent_notifies_the_parent() -> Test {
 }
 
 #[tokio::test]
+async fn a_background_agent_does_not_block_and_resumes_an_idle_parent() -> Test {
+    let e = env()?;
+    let (parent_url, _) = serve(vec![
+        tool(
+            "call_a",
+            "agent",
+            json!({"subagent_type": "general-purpose", "description": "slow", "prompt": "work", "model": "child/m1", "run_in_background": true}),
+        ),
+        text("parent finished"),
+        text("notification received"),
+    ])
+    .await?;
+    let (child_url, _) = serve(vec![hang(&[])]).await?;
+    let mut config = cfg(&e.data, &parent_url);
+    let mut child = config.cells[0].clone();
+    child.name = "child".into();
+    child.base_url = child_url;
+    config.cells.push(child);
+    let k = Kernel::open(&e.data, config)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "delegate").await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    let task = k.tasks(&sid)?.into_iter().next().ok_or("no task")?;
+    assert_eq!(task.status, "running");
+    assert!(task.background);
+    assert!(k.cancel_task(&task.id));
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    let task = k.task(&task.id).await?.ok_or("no task")?;
+    assert_eq!(task.status, "cancelled");
+    let msgs = k.reader().await?.messages(&sid)?.val;
+    let texts = texts(&msgs);
+    assert!(
+        texts
+            .iter()
+            .any(|(role, text)| role == "assistant" && text == "parent finished")
+    );
+    assert!(texts.iter().any(|(role, text)| role == "user"
+        && text.contains("<summary>Agent \"slow\" cancelled</summary>")));
+    assert!(
+        texts
+            .iter()
+            .any(|(role, text)| role == "assistant" && text == "notification received")
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_agent_definition_restricts_the_child_tools() -> Test {
     let e = env()?;
     let dir = e.work.join(".plasma/agents");
     std::fs::create_dir_all(&dir)?;
     std::fs::write(
-        dir.join("reader.md"),
-        "---\nname: reader\ndescription: Reads code\ntools: Read, Grep\n---\nOnly read files.\n",
+        dir.join("explore.md"),
+        "---\nname: explore\ndescription: Reads code\ntools: Read, Grep\n---\nOnly read files.\n",
     )?;
     let (url, bodies) = serve(vec![
-        agent_call("reader", false),
+        agent_call("explore", false),
         tool("call_w", "write", json!({"path": "x.txt", "content": "no"})),
         text("read only"),
         text("ok"),
@@ -1362,7 +1411,7 @@ async fn an_agent_definition_restricts_the_child_tools() -> Test {
     assert!(
         plasma_kernel::agent::defs(&e.work)
             .iter()
-            .any(|d| d.name == "reader")
+            .any(|d| d.name == "explore")
     );
     k.shutdown().await;
     Ok(())
@@ -2423,7 +2472,7 @@ async fn token_breakdown_of_a_subagent_turn() -> Test {
             Some((
                 "toolu_a",
                 "agent",
-                json!({"subagent_type": "explore", "description": "find parse callers", "prompt": "List every caller of parse and parse_all with path:line."}),
+                json!({"subagent_type": "general-purpose", "description": "find parse callers", "prompt": "List every caller of parse and parse_all with path:line."}),
             )),
         ),
         step(
@@ -2450,20 +2499,15 @@ async fn token_breakdown_of_a_subagent_turn() -> Test {
     until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
     let b = bodies.lock().map_err(|_| "poisoned")?.clone();
     assert_eq!(b.len(), 4);
-    let explore = plasma_kernel::agent::builtins()
-        .into_iter()
-        .find(|d| d.name == "explore")
-        .map(|d| d.prompt)
-        .unwrap_or_default();
     let parent = report(
         "subagent turn: parent",
         &[b[0].clone(), b[3].clone()],
         &[AGENTS_MD],
     );
     let child = report(
-        "subagent turn: explore child",
+        "subagent turn: general-purpose child",
         &b[1..3],
-        &[AGENTS_MD, &explore],
+        &[AGENTS_MD],
     );
     assert!(parent > 0 && child > 0);
     k.shutdown().await;

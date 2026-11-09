@@ -46,9 +46,8 @@ impl ContextUsage {
 /// One footer's worth of session facts.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Footer {
-    /// The model the active or next session runs on, suffixed with
-    /// `(fallback)` when the catalog picked it because the configuration names
-    /// none, so the line never hides which model a first send will use.
+    /// The root agent and the active or next session's model, suffixed with
+    /// `(fallback)` when the catalog picked it because the configuration names none.
     pub model: Option<String>,
     pub context: ContextUsage,
     pub input: u64,
@@ -92,6 +91,24 @@ impl AppState {
             .flatten();
         let slug = selected
             .or_else(|| fallback.map(|model| format!("{}/{}", model.provider_id, model.model_id)));
+        let mut ancestor = session_id;
+        let mut visited = Vec::new();
+        let mut agent = None;
+        while let Some(id) = ancestor.filter(|id| !visited.contains(id)) {
+            visited.push(id);
+            let summary = self.sessions.get(id);
+            agent = summary
+                .and_then(|summary| summary.agent.as_deref())
+                .or(agent);
+            ancestor = summary
+                .and_then(|summary| summary.parent_id.as_deref())
+                .or_else(|| {
+                    self.workflow
+                        .tasks()
+                        .find(|task| task.session_id.as_deref() == Some(id))
+                        .map(|task| task.parent_id.as_str())
+                });
+        }
         let model = slug.as_ref().map(|slug| {
             if fallback.is_some() {
                 format!("{slug} (fallback)")
@@ -99,6 +116,11 @@ impl AppState {
                 slug.clone()
             }
         });
+        let model = match (agent, model) {
+            (Some(agent), Some(model)) => Some(format!("{agent} · {model}")),
+            (Some(agent), None) => Some(agent.to_string()),
+            (None, model) => model,
+        };
         let used = newest
             .and_then(|assistant| assistant.tokens.as_ref())
             .map_or(0, context_tokens);

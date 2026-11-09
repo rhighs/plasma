@@ -95,7 +95,7 @@ The prefix is everything a session sends before the user's first message: the sy
 
 ## Request tokens per turn
 
-Every step resends the prefix and the history, so a turn costs the sum of its request bodies. `cargo test -p plasma-kernel --test kernel token_breakdown -- --nocapture` captures the Anthropic request bodies a fake provider receives and prints bytes / 4 per component, per request and summed. The four-step turn reads a file, greps, edits, runs a shell command and answers (5 requests, each step with signed thinking); the subagent turn delegates to `explore`, which greps and answers (2 parent and 2 child requests). The workspace has a two-line AGENTS.md.
+Every step resends the prefix and the history, so a turn costs the sum of its request bodies. `cargo test -p plasma-kernel --test kernel token_breakdown -- --nocapture` captures the Anthropic request bodies a fake provider receives and prints bytes / 4 per component, per request and summed. The four-step turn reads a file, greps, edits, runs a shell command and answers (5 requests, each step with signed thinking); the subagent turn delegated to the then-built-in `explore`, which greps and answers (2 parent and 2 child requests). The workspace has a two-line AGENTS.md.
 
 | Component, summed over the turn | Four-step, before | Four-step, after | Subagent, before | Subagent, after |
 |---|---|---|---|---|

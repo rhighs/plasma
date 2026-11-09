@@ -56,8 +56,8 @@ pub const ALT_SCREEN_ON: &str = "\x1b[?1049h";
 pub const ALT_SCREEN_OFF: &str = "\x1b[?1049l";
 /// Button and drag reporting with SGR coordinates, for the wheel, clicks and
 /// mouse selection in fullscreen mode.
-pub const MOUSE_ON: &str = "\x1b[?1000h\x1b[?1002h\x1b[?1006h";
-pub const MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1002l\x1b[?1000l";
+pub const MOUSE_ON: &str = "\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h";
+pub const MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l";
 pub const CURSOR_ON: &str = "\x1b[?25h";
 pub const CURSOR_OFF: &str = "\x1b[?25l";
 /// Clear the terminal's scrollback. Only sent when the transcript switches

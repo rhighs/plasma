@@ -28,13 +28,6 @@ pub fn builtins() -> Vec<Def> {
             prompt: String::new(),
         },
         Def {
-            name: "explore".into(),
-            description: "Fast read-only search: find files, grep code, read and summarise.".into(),
-            tools: Some(vec!["read".into(), "glob".into(), "grep".into()]),
-            model: None,
-            prompt: "You only read and search. Report findings concisely with file paths.".into(),
-        },
-        Def {
             name: "harness-optimizer".into(),
             description: "Find wasted tokens in past sessions; propose prompt and harness edits."
                 .into(),

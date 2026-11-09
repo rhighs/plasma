@@ -530,3 +530,38 @@ fn the_workflow_selection_and_title_roles_resolve_in_every_tier() {
         "without colour the selection is bold"
     );
 }
+
+#[test]
+fn opaque_background_respects_tiers_and_polarity() {
+    for (tier, dark, light) in [
+        (
+            "truecolor",
+            Color::Rgb(30, 30, 30),
+            Color::Rgb(255, 255, 255),
+        ),
+        (
+            "256",
+            Color::Indexed(nearest_256(30, 30, 30)),
+            Color::Indexed(nearest_256(255, 255, 255)),
+        ),
+        ("16", Color::Black, Color::White),
+    ] {
+        for (polarity, expected, foreground) in
+            [("dark", dark, Color::White), ("light", light, Color::Black)]
+        {
+            let theme = detect(&[
+                ("PLASMA_COLOR", tier),
+                ("PLASMA_THEME_BACKGROUND", "opaque"),
+                ("PLASMA_BACKGROUND", polarity),
+            ]);
+            assert_eq!(theme.background(), Some(expected));
+            assert_eq!(theme.fg(TextRole::Primary), Some(foreground));
+            assert_eq!(theme.with_color_tier(ColorTier::Mono).background(), None);
+        }
+    }
+    assert_eq!(detect(&[]).background(), None);
+    assert_eq!(
+        detect(&[("NO_COLOR", "1"), ("PLASMA_THEME_BACKGROUND", "opaque")]).background(),
+        None
+    );
+}

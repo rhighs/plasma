@@ -21,6 +21,7 @@ fn notices(state: &AppState) -> Vec<String> {
             BlockKind::Notice { text } => Some(text.clone()),
             _ => None,
         })
+        .chain(state.notice.iter().map(|notice| notice.text.clone()))
         .collect()
 }
 
@@ -134,6 +135,16 @@ fn a_word_without_a_slash_stays_a_prompt() {
         "a sentence gets no hint: {:?}",
         notices(&state)
     );
+}
+
+#[test]
+fn slash_results_stay_out_of_the_transcript() {
+    let mut state = ready();
+    submitted(&mut state, "/theme mono");
+    submitted(&mut state, "/theme mono");
+    submitted(&mut state, "/claer");
+    assert!(state.blocks().is_empty());
+    assert!(last_notice(&state).contains("did you mean /clear?"));
 }
 
 #[test]

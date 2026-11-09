@@ -121,6 +121,54 @@ fn history_steps_through_submissions_and_restores_the_draft() {
 }
 
 #[test]
+fn history_is_isolated_by_session_and_restored_after_switching() {
+    let mut composer = Composer::default();
+    composer.select_session("parent");
+    composer.set_draft("parent prompt");
+    composer.submit("parent");
+    composer.select_session("agent");
+    composer.editor_mut().history_previous();
+    assert_eq!(composer.draft(), "");
+    composer.set_draft("agent prompt");
+    composer.submit("agent");
+    composer.deselect();
+    composer.editor_mut().history_previous();
+    assert_eq!(composer.draft(), "");
+    composer.select_session("parent");
+    composer.editor_mut().history_previous();
+    assert_eq!(composer.draft(), "parent prompt");
+    composer.select_session("agent");
+    composer.editor_mut().history_previous();
+    assert_eq!(composer.draft(), "agent prompt");
+}
+
+#[test]
+fn submit_text_records_history_for_its_target_session() {
+    let mut composer = Composer::default();
+    composer.select_session("agent");
+    composer.submit_text("parent", "first prompt".into());
+    composer.editor_mut().history_previous();
+    assert_eq!(composer.draft(), "");
+    composer.select_session("parent");
+    composer.editor_mut().history_previous();
+    assert_eq!(composer.draft(), "first prompt");
+}
+
+#[test]
+fn rejection_after_switch_restores_only_the_original_session() -> Test {
+    let mut composer = Composer::default();
+    composer.select_session("parent");
+    composer.set_draft("parent prompt");
+    let submitted = composer.submit("parent").ok_or("submitted")?;
+    composer.select_session("agent");
+    composer.reject(&submitted.client_id);
+    assert_eq!(composer.draft(), "");
+    composer.select_session("parent");
+    assert_eq!(composer.draft(), "parent prompt");
+    Ok(())
+}
+
+#[test]
 fn arrows_recall_history_on_one_line_and_move_on_many() {
     let mut composer = Composer::default();
     composer.set_draft("first prompt");
@@ -223,15 +271,8 @@ fn a_known_slash_command_runs_and_an_unknown_one_is_marked() -> Test {
         "/nope with args",
         "the operator keeps the text to fix it"
     );
-    let notice = state
-        .blocks()
-        .into_iter()
-        .find_map(|block| match &block.kind {
-            plasma_tui_core::BlockKind::Notice { text } => Some(text.clone()),
-            _ => None,
-        })
-        .ok_or("unknown commands are marked in the transcript")?;
-    assert!(notice.contains("unknown command /nope"));
+    let notice = state.notice.as_ref().ok_or("unknown commands are marked")?;
+    assert!(notice.text.contains("unknown command /nope"));
     Ok(())
 }
 
@@ -289,6 +330,7 @@ fn drafts_survive_session_switching_and_keep_shell_mode() -> Test {
 #[test]
 fn a_rejection_restores_the_draft_only_when_nothing_new_was_typed() -> Test {
     let mut composer = Composer::default();
+    composer.select_session("ses_1");
     composer.set_draft("send me");
     let submitted = composer.submit("ses_1").ok_or("submitted")?;
     let entry = composer.reject(&submitted.client_id).ok_or("rejected")?;

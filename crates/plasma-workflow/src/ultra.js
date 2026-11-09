@@ -65,7 +65,7 @@ if (planned.size !== "small" && strings(planned.explore).length) {
     questions.map((question) => () =>
       agent(
         `${question}\n\nContext: this informs the task "${objective}". Report concrete file paths and facts. Do not change any files.`,
-        { label: `Explore: ${question.slice(0, 60)}`, model: "fast", agentType: "explore" },
+        { label: `Explore: ${question.slice(0, 60)}`, model: "fast" },
       ),
     ),
   )

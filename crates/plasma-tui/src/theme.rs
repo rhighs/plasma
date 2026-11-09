@@ -192,6 +192,7 @@ pub enum TextRole {
     Title,
     /// A structural phase colour, used only by the workflow progress table.
     Phase(usize),
+    Effort(u8),
 }
 
 /// The structural phase ramp. These hues never encode state; they only tell
@@ -245,6 +246,14 @@ impl TextRole {
             Self::OverlayBorder => (0x8b, 0x90, 0x9c),
             Self::Selected | Self::Title => (0x7a, 0xa7, 0xff),
             Self::Phase(index) => PHASE_RAMP[index % PHASE_RAMP.len()],
+            Self::Effort(level) => match level {
+                0 => (0x8b, 0x90, 0x9c),
+                1 => (0x6f, 0xd3, 0x9a),
+                2 => (0x7a, 0xa7, 0xff),
+                3 => (0xb3, 0x9d, 0xf2),
+                4 => (0xe9, 0xa1, 0x3b),
+                _ => (0xef, 0x6f, 0x6b),
+            },
         }
     }
 
@@ -316,6 +325,14 @@ impl TextRole {
             Self::DiffRemovedEmphasis => Color::LightRed,
             Self::DiffHunk => Color::Cyan,
             Self::Thinking => Color::LightMagenta,
+            Self::Effort(level) => match level {
+                0 => Color::Gray,
+                1 => Color::LightGreen,
+                2 => Color::LightBlue,
+                3 => Color::LightMagenta,
+                4 => Color::Yellow,
+                _ => Color::LightRed,
+            },
             Self::Phase(index) => match index % PHASE_RAMP.len() {
                 0 => Color::Blue,
                 1 => Color::Cyan,
@@ -407,6 +424,7 @@ pub struct Theme {
     /// The terminal background is light, so state colours take their
     /// darker values.
     light: bool,
+    opaque: bool,
 }
 
 impl Default for Theme {
@@ -417,6 +435,7 @@ impl Default for Theme {
             emoji: true,
             links: false,
             light: false,
+            opaque: false,
         }
     }
 }
@@ -462,6 +481,7 @@ impl Theme {
             emoji,
             links: false,
             light: false,
+            opaque: false,
         }
     }
 
@@ -517,7 +537,35 @@ impl Theme {
             emoji,
             links: hyperlinks(&get),
             light: light_background(&get),
+            opaque: get("PLASMA_THEME_BACKGROUND").as_deref() == Some("opaque"),
         }
+    }
+
+    pub fn with_color_tier(self, color: ColorTier) -> Self {
+        Self { color, ..self }
+    }
+
+    pub fn background(self) -> Option<Color> {
+        if !self.opaque || self.color == ColorTier::Mono {
+            return None;
+        }
+        let (r, g, b) = if self.light {
+            (255, 255, 255)
+        } else {
+            (30, 30, 30)
+        };
+        Some(match self.color {
+            ColorTier::TrueColor => Color::Rgb(r, g, b),
+            ColorTier::Ansi256 => Color::Indexed(nearest_256(r, g, b)),
+            ColorTier::Ansi16 => {
+                if self.light {
+                    Color::White
+                } else {
+                    Color::Black
+                }
+            }
+            ColorTier::Mono => unreachable!(),
+        })
     }
 
     pub fn color_tier(self) -> ColorTier {
@@ -557,7 +605,15 @@ impl Theme {
                     | TextRole::DiagramText
             ) =>
             {
-                Some(Color::Reset)
+                Some(if self.background().is_some() {
+                    if self.light {
+                        Color::Black
+                    } else {
+                        Color::White
+                    }
+                } else {
+                    Color::Reset
+                })
             }
             ColorTier::TrueColor => Some(Color::Rgb(red, green, blue)),
             ColorTier::Ansi256 => Some(Color::Indexed(nearest_256(red, green, blue))),

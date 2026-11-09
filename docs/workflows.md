@@ -104,7 +104,6 @@ phase("Map")
 const found = await pipeline(args.routes ?? ["login", "logout"], (route) =>
   agent(`Audit ${route} for missing authentication. Cite file:line.`, {
     label: `audit ${route}`,
-    subagent_type: "explore",
     schema: {
       type: "object",
       required: ["findings"],
@@ -138,6 +137,6 @@ A task is a subagent run in a child session: from the `agent` tool, from a workf
 
 - **Foreground.** The `agent` tool waits for the child and returns its answer. Interrupting the parent cancels the child.
 - **Background.** `run_in_background: true` returns at once; when the task finishes, a notification is queued on the parent session.
-- **Agent types.** Built-ins `general-purpose` and `explore` (read-only tools), plus markdown definitions in `.claude/agents/` and `agents/` of every `.plasma` layer. A definition's `tools` limits what the child may call.
+- **Agent types.** Built-ins `general-purpose` and `harness-optimizer`, plus markdown definitions in `.claude/agents/` and `agents/` of every `.plasma` layer. A definition's `tools` limits what the child may call.
 - **Permissions.** A child's permission request opens in the child session; its task shows `waiting` until you answer there.
 - **Restart.** Tasks running when `plasma` stopped are marked cancelled; restart one from the task list.

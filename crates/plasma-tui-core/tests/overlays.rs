@@ -296,6 +296,36 @@ fn permissions_queue_and_a_record_appears_only_after_the_answer() -> Test {
 }
 
 #[test]
+fn subagent_permission_answers_do_not_enter_the_transcript() -> Test {
+    let mut state = ready();
+    update(
+        &mut state,
+        Msg::PermissionsLoaded {
+            session_id: "ses_child".to_string(),
+            requests: vec![permission(
+                "per_child",
+                "ses_child",
+                "shell",
+                &["secret command"],
+            )?],
+        },
+    );
+    let effects = update(
+        &mut state,
+        Msg::ReplyPermission {
+            request_id: "per_child".to_string(),
+            decision: PermissionReply::Once,
+        },
+    );
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::ReplyPermission { .. }]
+    ));
+    assert!(state.transcript.blocks("ses_child", false).is_empty());
+    Ok(())
+}
+
+#[test]
 fn a_form_rejects_an_empty_required_field_then_answers() -> Test {
     let mut state = ready();
     let pending = form(

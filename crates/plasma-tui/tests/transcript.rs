@@ -104,6 +104,25 @@ fn a_finished_turn_commits_once_and_the_newest_run_stays_live() -> Test {
 }
 
 #[test]
+fn user_prompts_wrap_at_eighty_columns_on_wide_terminals() {
+    let mut state = fixture::ready();
+    let prompt = "long prompt ".repeat(25);
+    fixture::load(&mut state, vec![fixture::user("msg_u", &prompt, 1_000.0)]);
+    let mut renderer = Renderer::new(theme());
+    let plan = renderer.plan(&state.blocks(), &[], false, 5_000.0, 200);
+    let lines = transcript::commit_lines(&plan)
+        .into_iter()
+        .chain(transcript::tail_lines(&plan))
+        .collect::<Vec<_>>();
+    assert!(lines.len() > 1);
+    assert!(
+        lines.iter().all(|line| measured(line) <= 80),
+        "{:?}",
+        all_text(&lines)
+    );
+}
+
+#[test]
 fn a_pending_request_holds_every_commit() -> Test {
     let mut state = fixture::ready();
     fixture::load(

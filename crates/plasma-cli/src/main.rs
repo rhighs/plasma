@@ -26,8 +26,8 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 const HELP: &str = "plasma {v}
 
 Usage:
-  plasma [-c|--continue] [-s|--session <id>] [--inline]
-  plasma serve [--port <n>]        run the server without the TUI
+  plasma [-c|--continue] [-s|--session <id>] [--inline] [--yolo]
+  plasma serve [--port <n>] [--yolo]        run the server without the TUI
   plasma login chatgpt             log in with a ChatGPT subscription
   plasma logout chatgpt
   plasma init                      create .plasma/config.toml in this directory
@@ -95,7 +95,9 @@ fn fail(msg: &str) -> ExitCode {
 #[serde(deny_unknown_fields)]
 struct FileCfg {
     model: Option<String>,
+    #[serde(alias = "reasoning")]
     effort: Option<Effort>,
+    yolo: Option<bool>,
     #[serde(default)]
     rule: Vec<RuleCfg>,
     web: Option<WebCfg>,
@@ -171,6 +173,7 @@ struct Loaded {
     cells: Vec<Cell>,
     model: Option<String>,
     effort: Option<Effort>,
+    yolo: bool,
     rules: Rules,
     rule_count: usize,
     web: Arc<Web>,
@@ -204,6 +207,7 @@ fn load() -> Result<Loaded, String> {
     let mut layers = Vec::new();
     let mut model = None;
     let mut effort = None;
+    let mut yolo = false;
     let mut rules = Rules::default();
     let mut rule_count = 0;
     let mut web = WebCfg {
@@ -264,6 +268,14 @@ fn load() -> Result<Loaded, String> {
             }
             model = cfg.model.or(model);
             effort = cfg.effort.or(effort);
+            if global.as_ref() == Some(&dir) {
+                yolo = cfg.yolo.unwrap_or(false);
+            } else if cfg.yolo.is_some() {
+                return Err(format!(
+                    "{}: yolo is only allowed in ~/.plasma/config.toml",
+                    file.display()
+                ));
+            }
         }
         layers.push(Layer {
             dir,
@@ -292,6 +304,7 @@ fn load() -> Result<Loaded, String> {
         cells,
         model,
         effort,
+        yolo,
         rules,
         rule_count,
         web,
@@ -574,7 +587,7 @@ impl Running {
 
 /// Opens the store and serves it. `None` when another process holds the
 /// store; its registration names the server to use instead.
-async fn start(l: &Loaded, port: u16) -> Result<Option<Running>, String> {
+async fn start(l: &Loaded, port: u16, yolo: bool) -> Result<Option<Running>, String> {
     std::fs::create_dir_all(&l.paths.data).map_err(|e| e.to_string())?;
     let mut cfg = plasma_kernel::Config::new(l.cells.clone(), l.paths.creds());
     cfg.model = l.model.clone();
@@ -587,6 +600,7 @@ async fn start(l: &Loaded, port: u16) -> Result<Option<Running>, String> {
     cfg.mcp = l.mcp.clone();
     cfg.mcp_off = l.mcp_off.clone();
     cfg.aclp = plasma_kernel::bindings::resolve(&l.aclp, |v| std::env::var(v).ok())?;
+    cfg.rules.set_yolo(yolo);
     let kernel = match Kernel::open(&l.paths.data, cfg) {
         Ok(k) => k,
         Err(plasma_kernel::Error::Store(plasma_store::Error::Locked(_))) => return Ok(None),
@@ -603,7 +617,7 @@ async fn start(l: &Loaded, port: u16) -> Result<Option<Running>, String> {
     let registration = l.paths.registration();
     write_private(
         &registration,
-        &json!({ "version": VERSION, "url": url, "pid": std::process::id(), "password": password })
+        &json!({ "version": VERSION, "url": url, "pid": std::process::id(), "password": password, "yolo": yolo })
             .to_string(),
     )?;
     let stop = CancellationToken::new();
@@ -637,6 +651,7 @@ async fn start(l: &Loaded, port: u16) -> Result<Option<Running>, String> {
 
 async fn run(args: &[String]) -> Result<u8, String> {
     let mut launch = json!({});
+    let mut yolo = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -645,16 +660,23 @@ async fn run(args: &[String]) -> Result<u8, String> {
                 launch["sessionID"] = json!(it.next().ok_or("--session needs an id")?);
             }
             "--inline" => launch["screen"] = json!("inline"),
+            "--yolo" => yolo = true,
             other => return Err(format!("unknown argument `{other}`; see plasma --help")),
         }
     }
     let l = load()?;
+    yolo |= l.yolo;
     let tui = tui_bin()?;
-    let running = start(&l, 0).await?;
+    let running = start(&l, 0, yolo).await?;
     let (url, password) = match &running {
         Some(r) => (r.url.clone(), r.password.clone()),
-        None => discover(&l.paths.registration()).await?,
+        None => discover(&l.paths.registration(), yolo).await?,
     };
+    if yolo {
+        eprintln!(
+            "plasma: YOLO mode: permission prompts bypassed, including outside the project; deny rules and safety checks still apply"
+        );
+    }
     tokio::spawn(async { while tokio::signal::ctrl_c().await.is_ok() {} });
     launch["directory"] = json!(l.dir);
     let handshake = json!({
@@ -789,11 +811,16 @@ fn tui_bin() -> Result<PathBuf, String> {
 /// registered credentials. The file can lag behind the store lock (a server
 /// still starting, or one killed before it removed the file), so it is read
 /// again until the deadline.
-async fn discover(path: &Path) -> Result<(String, String), String> {
+async fn discover(path: &Path, yolo: bool) -> Result<(String, String), String> {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let err = match registered(path) {
-            Ok((u, p)) => match probe(&u, &p).await {
+            Ok((u, p, active)) => match probe(&u, &p).await {
+                Ok(()) if active != yolo => {
+                    return Err(
+                        "existing server YOLO mode differs; stop it before changing modes".into(),
+                    );
+                }
                 Ok(()) => return Ok((u, p)),
                 Err(e) => format!("another plasma holds the store, but its server at {u} {e}"),
             },
@@ -806,7 +833,7 @@ async fn discover(path: &Path) -> Result<(String, String), String> {
     }
 }
 
-fn registered(path: &Path) -> Result<(String, String), String> {
+fn registered(path: &Path) -> Result<(String, String, bool), String> {
     let text = std::fs::read_to_string(path).map_err(|e| {
         format!(
             "another plasma holds the store but {} is unreadable: {e}",
@@ -815,7 +842,11 @@ fn registered(path: &Path) -> Result<(String, String), String> {
     })?;
     let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     match (v["url"].as_str(), v["password"].as_str()) {
-        (Some(u), Some(p)) => Ok((u.to_owned(), p.to_owned())),
+        (Some(u), Some(p)) => Ok((
+            u.to_owned(),
+            p.to_owned(),
+            v["yolo"].as_bool().unwrap_or(false),
+        )),
         _ => Err(format!("{} has no url or password", path.display())),
     }
 }
@@ -835,13 +866,27 @@ async fn probe(url: &str, password: &str) -> Result<(), String> {
 }
 
 async fn serve(args: &[String]) -> Result<u8, String> {
-    let port = match args {
-        [] => 0,
-        [flag, n] if flag == "--port" => n.parse().map_err(|_| format!("bad port `{n}`"))?,
-        _ => return Err("usage: plasma serve [--port <n>]".into()),
-    };
+    let mut port = 0;
+    let mut yolo = false;
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--yolo" => yolo = true,
+            "--port" => {
+                let n = it.next().ok_or("--port needs a number")?;
+                port = n.parse().map_err(|_| format!("bad port `{n}`"))?;
+            }
+            _ => return Err("usage: plasma serve [--port <n>] [--yolo]".into()),
+        }
+    }
     let l = load()?;
-    let r = start(&l, port)
+    yolo |= l.yolo;
+    if yolo {
+        eprintln!(
+            "plasma: YOLO mode: permission prompts bypassed, including outside the project; deny rules and safety checks still apply"
+        );
+    }
+    let r = start(&l, port, yolo)
         .await?
         .ok_or("another plasma already serves this store")?;
     println!(
@@ -1176,6 +1221,21 @@ fn write_private(p: &Path, text: &str) -> Result<(), String> {
     f.write_all(text.as_bytes())
         .map_err(|e| format!("{}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, p).map_err(|e| format!("{}: {e}", p.display()))
+}
+
+#[cfg(test)]
+mod config_tests {
+    use super::FileCfg;
+
+    #[test]
+    fn reasoning_and_yolo_defaults_parse() -> Result<(), toml::de::Error> {
+        let cfg: FileCfg = toml::from_str("reasoning = \"high\"\nyolo = true")?;
+        assert!(cfg.effort.is_some());
+        assert_eq!(cfg.yolo, Some(true));
+        assert!(toml::from_str::<FileCfg>("reasoning = \"Not Valid!\"").is_err());
+        assert!(toml::from_str::<FileCfg>("reasoning = \"high\"\neffort = \"low\"").is_err());
+        Ok(())
+    }
 }
 
 #[cfg(not(unix))]

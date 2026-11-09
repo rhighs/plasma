@@ -150,6 +150,11 @@ pub fn key_context(state: &AppState, popup: bool, workflow: WorkflowInput) -> Ke
 /// Draw a prepared screen. Commits are written before this runs.
 pub fn render_screen(frame: &mut Frame<'_>, screen: &Screen, theme: Theme) {
     let area = frame.area();
+    if let Some(background) = theme.background() {
+        frame
+            .buffer_mut()
+            .set_style(area, ratatui::style::Style::default().bg(background));
+    }
     let view = layout::viewport_layout(
         area,
         u16::try_from(screen.prompt.len()).unwrap_or(1),
@@ -225,6 +230,11 @@ pub fn render_screen(frame: &mut Frame<'_>, screen: &Screen, theme: Theme) {
         let y = view.rule.y.saturating_sub(height).max(area.y);
         let rect = Rect::new(area.x, y, area.width, height);
         frame.render_widget(Clear, rect);
+        if let Some(background) = theme.background() {
+            frame
+                .buffer_mut()
+                .set_style(rect, ratatui::style::Style::default().bg(background));
+        }
         frame.render_widget(Paragraph::new(screen.popup.clone()), rect);
     }
 }
@@ -450,6 +460,8 @@ pub struct Runtime {
     /// toggles, from the screen row `click_top` down.
     click_rows: Vec<Option<Fold>>,
     click_top: u16,
+    agent_hits: Vec<(u16, String)>,
+    breadcrumb_row: Option<u16>,
     quit: bool,
     dirty: bool,
     focused: bool,
@@ -602,6 +614,8 @@ impl Runtime {
             page_rows: 0,
             click_rows: Vec::new(),
             click_top: 0,
+            agent_hits: Vec::new(),
+            breadcrumb_row: None,
             quit: false,
             dirty: true,
             focused: true,
@@ -742,11 +756,11 @@ impl Runtime {
                     // on chrome is only ever a click.
                     if let Some(origin) = self.chrome_press.take() {
                         if origin == (column, row) {
-                            self.click(row);
+                            self.click(column, row);
                         }
                     } else if self.selection.is_some_and(|selection| selection.is_empty()) {
                         self.selection = None;
-                        self.click(row);
+                        self.click(column, row);
                     } else if self.selection.is_some() {
                         self.copy_selection = true;
                     }
@@ -1305,8 +1319,24 @@ impl Runtime {
     /// Toggle the tool call, run or subagent drawn on screen `row`. Only the
     /// fullscreen view captures the mouse; a completion popup covers the
     /// transcript rows under it.
-    fn click(&mut self, row: u16) {
-        if self.mode != ScreenMode::Fullscreen || self.view.popup.is_some() {
+    fn click(&mut self, column: u16, row: u16) {
+        if self.mode != ScreenMode::Fullscreen
+            || self.view.popup.is_some()
+            || !self.state.overlays.is_empty()
+        {
+            return;
+        }
+        if column >= self.last_width {
+            return;
+        }
+        if let Some((_, session)) = self.agent_hits.iter().find(|(y, _)| *y == row) {
+            self.open_session(session.clone());
+            return;
+        }
+        if self.breadcrumb_row == Some(row) {
+            if let Some(parent) = self.view.trail.back() {
+                self.switch_session(parent);
+            }
             return;
         }
         let Some(fold) = row
@@ -1763,6 +1793,15 @@ impl Runtime {
         self.page_rows = height;
         self.click_top = view.tail.y + u16::from(screen.breadcrumb.is_some());
         self.click_rows = tail.targets;
+        self.breadcrumb_row =
+            (screen.breadcrumb.is_some() && view.tail.height > 0).then_some(view.tail.y);
+        let panel = agents::panel(&self.state);
+        self.agent_hits = agent_hits(
+            &panel,
+            self.view.agent_focus,
+            view.agents,
+            screen.agents.len(),
+        );
         screen.tail = tail.lines;
         if !self.state.scroll.following() {
             screen.rule = Some(layout::latest_rule(
@@ -2362,6 +2401,30 @@ fn spawn_events(
     });
 }
 
+fn agent_hits(
+    panel: &agents::AgentPanel,
+    focus: Option<usize>,
+    area: Rect,
+    rendered_rows: usize,
+) -> Vec<(u16, String)> {
+    if rendered_rows == 0 {
+        return Vec::new();
+    }
+    agents::window(panel, focus)
+        .enumerate()
+        .filter_map(|(offset, index)| {
+            let row = area
+                .y
+                .saturating_add(1)
+                .saturating_add(u16::try_from(offset).ok()?);
+            if row >= area.y.saturating_add(area.height) {
+                return None;
+            }
+            panel.agents[index].session_id.clone().map(|id| (row, id))
+        })
+        .collect()
+}
+
 fn now_ms() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -2381,5 +2444,38 @@ fn themed(theme: Theme, settings: &plasma_tui_core::Settings) -> Theme {
         "auto" => detected.color_tier(),
         name => crate::theme::ColorTier::parse(name).unwrap_or(detected.color_tier()),
     };
-    Theme::new(color, theme.glyph_tier(), theme.emoji_enabled())
+    theme.with_color_tier(color)
+}
+
+#[cfg(test)]
+mod mouse_tests {
+    use super::*;
+    use plasma_protocol::TaskStatus;
+
+    #[test]
+    fn agent_hit_rows_follow_window_and_clipping() {
+        let panel = agents::AgentPanel {
+            agents: (0..7)
+                .map(|i| agents::AgentRow {
+                    name: String::new(),
+                    title: String::new(),
+                    status: TaskStatus::Running,
+                    started: 0.0,
+                    completed: None,
+                    activity: None,
+                    session_id: (i != 3).then(|| i.to_string()),
+                    branch: String::new(),
+                })
+                .collect(),
+        };
+        assert_eq!(
+            agent_hits(&panel, None, Rect::new(0, 10, 80, 4), 7),
+            vec![(11, "2".into()), (13, "4".into())]
+        );
+        assert!(agent_hits(&panel, None, Rect::new(0, 10, 80, 0), 0).is_empty());
+        assert_eq!(
+            agent_hits(&panel, Some(0), Rect::new(0, 10, 80, 2), 7),
+            vec![(11, "0".into())]
+        );
+    }
 }

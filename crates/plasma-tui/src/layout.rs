@@ -347,6 +347,7 @@ fn push_line(lines: &mut Vec<Line<'static>>, clusters: Vec<Cluster<'_>>) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SegmentKind {
     Model,
+    Reasoning,
     Context,
     Cost,
     Goal,
@@ -378,6 +379,7 @@ impl SegmentKind {
             Self::Place => 1,
             Self::Cost => 2,
             Self::Keyword => 5,
+            Self::Reasoning => 4,
             Self::Model
             | Self::Context
             | Self::Goal
@@ -447,11 +449,30 @@ impl Segment {
 pub fn status_segments(input: &StatusInput<'_>) -> Vec<Segment> {
     let mut segments = Vec::new();
     if let Some(model) = input.model {
+        let (name, effort) = model
+            .split_once('#')
+            .map_or((model, None), |(name, effort)| (name, Some(effort)));
         segments.push(Segment::plain(
             SegmentKind::Model,
-            sanitise(model),
+            sanitise(name),
             TextRole::Primary,
         ));
+        if let Some(effort) = effort.filter(|effort| !effort.is_empty()) {
+            let role = match effort.to_ascii_lowercase().as_str() {
+                "none" | "off" => TextRole::Effort(0),
+                "minimal" => TextRole::Effort(1),
+                "low" => TextRole::Effort(2),
+                "medium" => TextRole::Effort(3),
+                "high" => TextRole::Effort(4),
+                "xhigh" | "max" => TextRole::Effort(5),
+                _ => TextRole::Dim,
+            };
+            segments.push(Segment::plain(
+                SegmentKind::Reasoning,
+                sanitise(effort),
+                role,
+            ));
+        }
     }
     if let Some(context) = input.context {
         let percent = context.percent();

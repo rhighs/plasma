@@ -65,11 +65,15 @@ impl Rule {
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct Rules(Vec<Rule>);
+pub struct Rules(Vec<Rule>, bool);
 
 impl Rules {
     pub fn new(rules: Vec<Rule>) -> Self {
-        Self(rules)
+        Self(rules, false)
+    }
+
+    pub fn set_yolo(&mut self, enabled: bool) {
+        self.1 = enabled;
     }
 
     pub fn push(&mut self, rule: Rule) {
@@ -106,7 +110,11 @@ pub(crate) async fn check(
     } else {
         Action::Ask
     };
-    let action = match ctx.rules.evaluate(tool, subject).unwrap_or(default) {
+    let evaluated = ctx.rules.evaluate(tool, subject);
+    if ctx.rules.1 && evaluated != Some(Action::Deny) {
+        return Ok(());
+    }
+    let action = match evaluated.unwrap_or(default) {
         Action::Allow if outside => Action::Ask,
         Action::Allow
             if tool == "shell" && chained(subject) && !ctx.rules.closed_allow(tool, subject) =>

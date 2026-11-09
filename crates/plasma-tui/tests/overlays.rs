@@ -302,6 +302,21 @@ fn the_request_zone_is_six_rows_and_scrolls() -> Test {
 }
 
 #[test]
+fn scrolling_a_short_permission_keeps_the_whole_prompt_visible() {
+    let mut requests = plasma_tui_core::Requests::default();
+    requests.queue_permission(fixture::permission("per_1", "shell", "cargo test"));
+    let scope = ["ses_1".to_string()];
+    let before = text(&request_zone(&requests, &scope, 80, theme()));
+    for _ in 0..10 {
+        requests.scroll_by(1, 10);
+    }
+    let after = text(&request_zone(&requests, &scope, 80, theme()));
+    assert_eq!(before, after);
+    assert!(after.contains("Allow once"), "{after}");
+    assert!(after.contains("Reject"), "{after}");
+}
+
+#[test]
 fn the_waiting_count_excludes_only_the_requests_shown() -> Test {
     let mut requests = plasma_tui_core::Requests::default();
     requests.queue_form(fixture::form("frm_1", "Release name", "name"));

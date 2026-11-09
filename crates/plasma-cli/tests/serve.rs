@@ -122,6 +122,30 @@ fn info_status(url: &str, password: &str) -> R<String> {
 }
 
 #[test]
+fn clients_refuse_a_server_with_a_different_yolo_mode() -> R {
+    for first_yolo in [false, true] {
+        let env = Env::new()?;
+        let cwd = env.root.join("project");
+        let first_args = if first_yolo { vec!["--yolo"] } else { vec![] };
+        let second_args = if first_yolo { vec![] } else { vec!["--yolo"] };
+        let _first = env.plasma(&cwd, "first", &first_args)?;
+        env.handshake("first")?;
+        let mut second = env.plasma(&cwd, "second", &second_args)?;
+        until(|| exited(&mut second))?;
+        let mut stderr = String::new();
+        second
+            .0
+            .stderr
+            .take()
+            .ok_or("no stderr")?
+            .read_to_string(&mut stderr)?;
+        assert!(stderr.contains("YOLO mode differs"), "{stderr}");
+        assert!(!env.root.join("second.handshake").exists());
+    }
+    Ok(())
+}
+
+#[test]
 fn a_second_plasma_works_in_its_own_directory_and_keeps_the_first_server_up() -> R {
     let env = Env::new()?;
     let (one, two) = (env.root.join("one"), env.root.join("two"));
