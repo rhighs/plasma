@@ -395,6 +395,8 @@ pub struct StatusInput<'a> {
     /// never observed, so a pending request never claims the reader sees it.
     pub attention: bool,
     pub focused: bool,
+    /// Every tool call is shown expanded.
+    pub expanded: bool,
 }
 
 /// One piece of a segment. A measured bar needs two roles.
@@ -499,6 +501,13 @@ pub fn status_segments(input: &StatusInput<'_>) -> Vec<Segment> {
             SegmentKind::Connection,
             "new output",
             TextRole::Attention,
+        ));
+    }
+    if input.expanded {
+        segments.push(Segment::plain(
+            SegmentKind::Keyword,
+            "calls expanded",
+            TextRole::Dim,
         ));
     }
     if let Some(notice) = input.notice {

@@ -1702,19 +1702,72 @@ pub struct FileChange {
     pub deletions: u64,
     #[serde(default)]
     pub patch: Option<String>,
+    /// The patch's size when it is too large to keep and show.
+    #[serde(default)]
+    pub omitted: Option<u64>,
 }
 
-/// The file changes a call's metadata reports. Metadata of any other shape
-/// carries none.
+const PATCH_CAP: usize = 1 << 20;
+
+/// The file changes a call's metadata reports: its `files`, else the unified
+/// `patch` the server stores for every write and edit. Metadata of any other
+/// shape carries none.
 pub fn file_changes(tool: &ToolPart) -> Vec<FileChange> {
     #[derive(serde::Deserialize)]
     struct Files {
         files: Vec<FileChange>,
     }
-    tool.metadata
-        .as_ref()
-        .and_then(|metadata| serde_json::from_value::<Files>(metadata.clone()).ok())
-        .map_or_else(Vec::new, |files| files.files)
+    let Some(metadata) = tool.metadata.as_ref() else {
+        return Vec::new();
+    };
+    if let Ok(files) = serde_json::from_value::<Files>(metadata.clone()) {
+        return files.files;
+    }
+    let Some(patch) = metadata
+        .get("patch")
+        .and_then(serde_json::Value::as_str)
+        .filter(|patch| !patch.trim().is_empty())
+    else {
+        return Vec::new();
+    };
+    let file = tool_detail(tool)
+        .or_else(|| {
+            patch
+                .lines()
+                .find_map(|line| line.strip_prefix("+++ "))
+                .map(str::to_string)
+        })
+        .unwrap_or_default();
+    let status = patch
+        .lines()
+        .find(|line| line.starts_with("@@"))
+        .map(|hunk| {
+            if hunk.starts_with("@@ -0,0 ") {
+                "added"
+            } else {
+                "modified"
+            }
+        })
+        .map(str::to_string);
+    let (mut additions, mut deletions) = (0, 0);
+    let mut hunks = false;
+    for line in patch.lines() {
+        hunks = hunks || line.starts_with("@@");
+        match (hunks, line.as_bytes().first()) {
+            (true, Some(b'+')) => additions += 1,
+            (true, Some(b'-')) => deletions += 1,
+            _ => {}
+        }
+    }
+    let big = patch.len() > PATCH_CAP;
+    vec![FileChange {
+        file,
+        status,
+        additions,
+        deletions,
+        patch: (!big).then(|| patch.to_string()),
+        omitted: big.then_some(patch.len() as u64),
+    }]
 }
 
 /// The call's text output joined, or `None` when it returned no text.
@@ -1964,6 +2017,49 @@ mod tests {
             tool_detail(&tool("write", ToolInput::Streaming(r#"{"pa"#.to_string()))),
             None
         );
+    }
+
+    fn written(input: serde_json::Value, patch: serde_json::Value) -> ToolPart {
+        let mut part = tool("write", ToolInput::Ready(input));
+        part.metadata = Some(json!({ "exit": null, "patch": patch }));
+        part
+    }
+
+    #[test]
+    fn file_changes_read_a_new_files_patch() {
+        let patch = "--- /w/a.rs\n+++ /w/a.rs\n@@ -0,0 +1,3 @@\n+a\n+b\n+c\n";
+        let files = file_changes(&written(json!({ "path": "src/a.rs" }), json!(patch)));
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].file, "src/a.rs");
+        assert_eq!(files[0].status.as_deref(), Some("added"));
+        assert_eq!((files[0].additions, files[0].deletions), (3, 0));
+        assert_eq!(files[0].patch.as_deref(), Some(patch));
+    }
+
+    #[test]
+    fn file_changes_read_an_overwrites_patch_and_count_only_hunk_lines() {
+        let patch = "--- /w/a.rs\n+++ /w/a.rs\n@@ -1,3 +1,3 @@\n keep\n-old\n+new\n tail\n";
+        let files = file_changes(&written(json!({ "path": "src/a.rs" }), json!(patch)));
+        assert_eq!(files[0].status.as_deref(), Some("modified"));
+        assert_eq!((files[0].additions, files[0].deletions), (1, 1));
+    }
+
+    #[test]
+    fn file_changes_ignore_an_empty_or_missing_patch() {
+        assert!(file_changes(&written(json!({ "path": "a" }), json!(null))).is_empty());
+        assert!(file_changes(&written(json!({ "path": "a" }), json!(""))).is_empty());
+        assert!(file_changes(&tool("write", ToolInput::Ready(json!({})))).is_empty());
+    }
+
+    #[test]
+    fn file_changes_keep_only_the_size_of_a_huge_patch() {
+        let patch = format!(
+            "--- a\n+++ a\n@@ -0,0 +1,1 @@\n+{}\n",
+            "x".repeat(super::PATCH_CAP)
+        );
+        let files = file_changes(&written(json!({ "path": "a" }), json!(patch)));
+        assert_eq!(files[0].patch, None);
+        assert_eq!(files[0].omitted, Some(patch.len() as u64));
     }
 
     #[test]

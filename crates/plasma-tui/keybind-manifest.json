@@ -399,6 +399,11 @@
       "description": "Retry now instead of waiting out retry backoff"
     },
     {
+      "id": "transcript.expand",
+      "default": "none",
+      "description": "Expand every tool call in the transcript, or fold them back"
+    },
+    {
       "id": "session.compact",
       "default": "<leader>c",
       "description": "Compact the session"

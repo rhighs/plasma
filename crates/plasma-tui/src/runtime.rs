@@ -900,6 +900,32 @@ impl Runtime {
                     self.send(Msg::RetryPrompt { rejection_id });
                 }
             }
+            Action::ToggleExpand => {
+                if self.mode == ScreenMode::Fullscreen {
+                    let now = self.state.connection.now();
+                    toggle_expand_all(
+                        &mut self.renderer,
+                        &mut self.state,
+                        now,
+                        self.last_width,
+                        self.page_rows,
+                        self.theme,
+                    );
+                } else {
+                    let on = !self.renderer.expand_all();
+                    self.renderer.set_expand_all(on);
+                    self.send(Msg::Notice {
+                        text: if on {
+                            "tool calls expand from now on; what is printed stays as it is"
+                        } else {
+                            "tool calls fold again"
+                        }
+                        .to_string(),
+                        error: false,
+                    });
+                }
+                self.dirty = true;
+            }
             Action::ToggleShell => {
                 self.state.composer.editor_mut().toggle_shell();
                 self.dirty = true;
@@ -1978,6 +2004,7 @@ impl Runtime {
             notice: self.state.notice.as_ref(),
             attention: self.attention,
             focused: self.focused,
+            expanded: self.renderer.expand_all(),
         };
         layout::status_line(&input, width, self.theme)
     }
@@ -2090,12 +2117,41 @@ pub fn toggle_fold(
     height: usize,
     theme: Theme,
 ) {
+    refold(renderer, state, now, width, height, theme, |renderer| {
+        renderer.toggle(fold);
+    });
+}
+
+/// Expand every tool call in the fullscreen view, or fold them back, keeping
+/// the rows above where they were.
+pub fn toggle_expand_all(
+    renderer: &mut Renderer,
+    state: &mut AppState,
+    now: f64,
+    width: u16,
+    height: usize,
+    theme: Theme,
+) {
+    refold(renderer, state, now, width, height, theme, |renderer| {
+        renderer.set_expand_all(!renderer.expand_all());
+    });
+}
+
+fn refold(
+    renderer: &mut Renderer,
+    state: &mut AppState,
+    now: f64,
+    width: u16,
+    height: usize,
+    theme: Theme,
+    apply: impl FnOnce(&mut Renderer),
+) {
     let head = transcript_head(state, width, theme).len();
     let blocks = state.blocks();
     let subagents = transcript::subagents(&state.workflow, state.active_session());
     let items = transcript::sequence(&blocks, &subagents);
     let before = renderer.measure(&items, now, width);
-    renderer.toggle(fold);
+    apply(renderer);
     let after = renderer.measure(&items, now, width);
     let following = state.scroll.following();
     // A scrolled view already keeps its top row when the transcript grows.

@@ -66,6 +66,8 @@ pub struct KeyMap {
     pub workflows: Chord,
     pub help: Chord,
     pub retry: Chord,
+    /// Expand every tool call of the transcript, or fold them back.
+    pub expand: Chord,
     /// Progress-view pause or resume.
     pub workflow_pause: Chord,
     /// Stop the selected run.
@@ -100,6 +102,7 @@ impl Default for KeyMap {
             workflows: Chord::Ctrl(KeyCode::Char('w')),
             help: Chord::Ctrl(KeyCode::Char('g')),
             retry: Chord::Ctrl(KeyCode::Char('r')),
+            expand: Chord::Ctrl(KeyCode::Char('o')),
             workflow_pause: Chord::Plain(KeyCode::Char('p')),
             workflow_stop: Chord::Plain(KeyCode::Char('x')),
             workflow_restart: Chord::Plain(KeyCode::Char('r')),
@@ -128,6 +131,7 @@ const BINDINGS: &[(&str, Field)] = &[
     ("workflow.list", |map| &mut map.workflows),
     ("help.show", |map| &mut map.help),
     ("session.retry", |map| &mut map.retry),
+    ("transcript.expand", |map| &mut map.expand),
     ("workflow.pause", |map| &mut map.workflow_pause),
     ("workflow.stop", |map| &mut map.workflow_stop),
     ("workflow.restart", |map| &mut map.workflow_restart),
@@ -273,6 +277,7 @@ pub enum Action {
     ToggleReasoning,
     Reemit,
     RetryRejected,
+    ToggleExpand,
     ToggleShell,
     OpenChild,
     OpenAgents,
@@ -715,6 +720,9 @@ fn control_key(key: KeyEvent, map: &KeyMap) -> Option<Action> {
     }
     if map.retry.completes(key) {
         return Some(Action::RetryRejected);
+    }
+    if map.expand.completes(key) {
+        return Some(Action::ToggleExpand);
     }
     if is_ctrl(key, KeyCode::Char('u')) {
         return Some(Action::ClearDraft);

@@ -45,6 +45,7 @@ The manifest lists 257 ids, because `cli.json` files written for earlier clients
 | `ctrl+w` | Workflows overlay: runs across sessions | `workflow.list` | `ctrl+w` |
 | `ctrl+g` | Help sheet | `help.show` | `f1` |
 | `ctrl+r` | Retry the newest rejected prompt | `session.retry` | `<leader>shift+r` |
+| `ctrl+o` | Expand every tool call in the transcript; again to fold them back. Fullscreen re-renders in place; in `--inline` it applies to calls not yet printed | `transcript.expand` | `none` |
 | `pageup` | Scroll the fullscreen transcript one page toward older output | `session.page.up` | `pageup,ctrl+alt+b` |
 | `pagedown` | Scroll the fullscreen transcript one page toward newer output | `session.page.down` | `pagedown,ctrl+alt+f` |
 | `p` | Pause or resume the run (progress view) | `workflow.pause` | `p` |
@@ -82,7 +83,7 @@ A bracketed paste is inserted as text. Its control bytes are removed, so a paste
 
 ## Mouse
 
-Only the fullscreen screen reports the mouse. Inline mode leaves the wheel, selection and copy to the terminal, so it has no click-to-expand and cannot keep borders out of a copy: the terminal selects raw cells. Fullscreen, the default, selects content only.
+Only the fullscreen screen reports the mouse. Inline mode leaves the wheel, selection and copy to the terminal, so it has no click-to-expand and cannot keep borders out of a copy: the terminal selects raw cells. Fullscreen, the default, selects content only. In inline mode `ctrl+o` expands the calls that are not printed yet and says so, because a call already printed to the scrollback cannot be redrawn.
 
 | Input | Action |
 |---|---|

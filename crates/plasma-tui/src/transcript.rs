@@ -397,6 +397,7 @@ pub struct Renderer {
     wraps: u64,
     open_items: BTreeSet<BlockId>,
     open_calls: BTreeSet<String>,
+    expand_all: bool,
     /// Bumped on every toggle, so only foldable items are drawn again.
     folds: u64,
     /// Whether a click reaches the transcript, so hints may offer one.
@@ -423,6 +424,7 @@ impl Renderer {
             wraps: 0,
             open_items: BTreeSet::new(),
             open_calls: BTreeSet::new(),
+            expand_all: false,
             folds: 0,
             clickable: false,
         }
@@ -453,6 +455,19 @@ impl Renderer {
             }
         }
         self.folds = self.folds.wrapping_add(1);
+    }
+
+    /// Show every tool call expanded, or fold them back to what each click
+    /// chose.
+    pub fn set_expand_all(&mut self, on: bool) {
+        if self.expand_all != on {
+            self.expand_all = on;
+            self.folds = self.folds.wrapping_add(1);
+        }
+    }
+
+    pub fn expand_all(&self) -> bool {
+        self.expand_all
     }
 
     pub fn is_open(&self, fold: &Fold) -> bool {
@@ -986,7 +1001,7 @@ impl Renderer {
     ) -> (Vec<Line<'static>>, Vec<(Range<usize>, Fold)>) {
         let theme = self.theme;
         let width = width.min(ROW_WIDTH);
-        let open = self.open_items.contains(id);
+        let open = self.expand_all || self.open_items.contains(id);
         let fold = || Fold::Item(id.clone());
         let kinds: Vec<&str> = run.calls.iter().map(|call| tool_kind(&call.name)).collect();
         let homogeneous = kinds.windows(2).all(|pair| pair[0] == pair[1]);
@@ -1025,7 +1040,7 @@ impl Renderer {
                 lines.push(Line::default());
             }
             let start = lines.len();
-            let expanded = self.open_calls.contains(&call.id);
+            let expanded = self.expand_all || self.open_calls.contains(&call.id);
             lines.extend(call_line(call, expanded, now, width, theme));
             lines.extend(call_body(call, expanded, self.clickable, width, theme));
             targets.push((start..lines.len(), Fold::Call(call.id.clone())));
@@ -1388,9 +1403,26 @@ fn call_body(
                     theme,
                 ));
             }
+            let write = call.name == "write";
+            if write && expanded && file.status.as_deref() == Some("added") {
+                lines.push(clip_line(
+                    Line::from(Span::styled("  new file", theme.style(TextRole::Dim))),
+                    width,
+                    theme,
+                ));
+            }
             if let Some(patch) = &file.patch {
                 let limit = if expanded { EXPANDED_LINES } else { DIFF_LINES };
                 lines.extend(diff::render(patch, !expanded, limit, hint, width, theme));
+            } else if let Some(size) = file.omitted.filter(|_| expanded) {
+                lines.push(clip_line(
+                    Line::from(Span::styled(
+                        format!("  {} KB, too large to show", size.div_ceil(1024)),
+                        theme.style(TextRole::Dim),
+                    )),
+                    width,
+                    theme,
+                ));
             }
         }
         return lines;

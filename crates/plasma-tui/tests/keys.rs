@@ -57,8 +57,7 @@ fn the_fixed_keys_map_to_their_actions() {
     );
     assert_eq!(
         state.handle(ctrl(KeyCode::Char('o')), &map),
-        None,
-        "ctrl+o is free: a click expands a tool call in place"
+        Some(Action::ToggleExpand)
     );
     assert_eq!(
         state.handle(ctrl(KeyCode::Char('c')), &map),
