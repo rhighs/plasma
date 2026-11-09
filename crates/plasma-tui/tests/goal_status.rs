@@ -73,18 +73,18 @@ fn the_goal_shows_at_every_width_and_tier_without_overflowing() {
 }
 
 #[test]
-fn the_place_drops_before_the_goal_text_shortens() {
+fn the_place_drops_before_the_goal_text_shortens() -> Result<(), Box<dyn std::error::Error>> {
     let g = goal(GoalState::Active, 3, None);
     let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true);
     let bare = input(Some(&g), false);
     let full = measured(&layout::status_line(&bare, 500, theme));
     let with_place = input(Some(&g), true);
 
-    let at_full = text(&with_place, u16::try_from(full).expect("width"), theme);
+    let at_full = text(&with_place, u16::try_from(full)?, theme);
     assert!(at_full.contains(TEXT), "{at_full}");
     assert!(!at_full.contains("dithered"), "{at_full}");
 
-    let cut = text(&with_place, u16::try_from(full - 6).expect("width"), theme);
+    let cut = text(&with_place, u16::try_from(full - 6)?, theme);
     assert!(!cut.contains(TEXT), "{cut}");
     assert!(cut.contains(theme.overflow()), "{cut}");
     assert!(cut.contains("make a.txt"), "{cut}");
@@ -92,6 +92,7 @@ fn the_place_drops_before_the_goal_text_shortens() {
         cut.contains("varco/claude-5") && cut.contains("ctx"),
         "{cut}"
     );
+    Ok(())
 }
 
 #[test]
@@ -111,7 +112,7 @@ fn a_goal_that_cannot_fit_gives_way_and_the_model_and_context_stay() {
 }
 
 #[test]
-fn each_state_has_its_own_role_and_wording() {
+fn each_state_has_its_own_role_and_wording() -> Result<(), Box<dyn std::error::Error>> {
     let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true);
     let cases = [
         (goal(GoalState::Active, 0, None), "goal", TextRole::Running),
@@ -132,7 +133,7 @@ fn each_state_has_its_own_role_and_wording() {
         let segment = segments
             .iter()
             .find(|segment| segment.kind == SegmentKind::Goal)
-            .expect("goal segment");
+            .ok_or("goal segment")?;
         assert_eq!(segment.parts[0].text, label);
         assert_eq!(segment.parts[0].role, role);
         assert!(
@@ -141,6 +142,7 @@ fn each_state_has_its_own_role_and_wording() {
                 .all(|part| part.role == TextRole::Dim)
         );
     }
+    Ok(())
 }
 
 #[test]

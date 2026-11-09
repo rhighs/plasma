@@ -201,7 +201,7 @@ fn session(
     id: &str,
     parent: Option<&str>,
     metadata: serde_json::Value,
-) -> plasma_protocol::SessionInfo {
+) -> Result<plasma_protocol::SessionInfo, Box<dyn std::error::Error>> {
     let mut info = json!({
         "id": id,
         "parentID": parent,
@@ -214,7 +214,7 @@ fn session(
         "location": { "directory": "/tmp/app" }
     });
     info["metadata"] = metadata;
-    serde_json::from_value(info).expect("session info")
+    Ok(serde_json::from_value(info)?)
 }
 
 fn goal_event(state: &mut AppState, sid: &str, goal: serde_json::Value) -> Test {
@@ -234,7 +234,7 @@ fn the_footer_follows_the_goal_through_its_whole_life() -> Test {
     let mut state = ready();
     update(
         &mut state,
-        Msg::SessionLoaded(Box::new(session("ses_1", None, json!({})))),
+        Msg::SessionLoaded(Box::new(session("ses_1", None, json!({}))?)),
     );
     update(
         &mut state,
@@ -249,7 +249,7 @@ fn the_footer_follows_the_goal_through_its_whole_life() -> Test {
         "ses_1",
         json!({ "text": "make a.txt  contain\nhello", "status": "active" }),
     )?;
-    let goal = state.footer().goal.expect("active goal");
+    let goal = state.footer().goal.ok_or("active goal")?;
     assert_eq!(
         (goal.state, goal.used, goal.text.as_str(), goal.reason),
         (GoalState::Active, 0, "make a.txt contain hello", None)
@@ -260,14 +260,14 @@ fn the_footer_follows_the_goal_through_its_whole_life() -> Test {
         "ses_1",
         json!({ "text": "make a.txt contain hello", "status": "active", "loop": { "n": 3, "idle": 0 } }),
     )?;
-    assert_eq!(state.footer().goal.expect("counted").used, 3);
+    assert_eq!(state.footer().goal.ok_or("counted")?.used, 3);
 
     goal_event(
         &mut state,
         "ses_1",
         json!({ "text": "g", "status": "paused", "reason": "25 continuations used", "loop": { "n": 25, "idle": 0 } }),
     )?;
-    let goal = state.footer().goal.expect("paused");
+    let goal = state.footer().goal.ok_or("paused")?;
     assert_eq!(goal.state, GoalState::Paused);
     assert_eq!(goal.reason.as_deref(), Some("25 continuations used"));
 
@@ -276,7 +276,7 @@ fn the_footer_follows_the_goal_through_its_whole_life() -> Test {
         "ses_1",
         json!({ "text": "g", "status": "completed", "loop": { "n": 4, "idle": 0 } }),
     )?;
-    let goal = state.footer().goal.expect("done");
+    let goal = state.footer().goal.ok_or("done")?;
     assert_eq!((goal.state, goal.reason), (GoalState::Done, None));
 
     send_json(
@@ -291,20 +291,20 @@ fn the_footer_follows_the_goal_through_its_whole_life() -> Test {
 }
 
 #[test]
-fn each_session_shows_its_own_goal_and_a_child_shows_none() {
+fn each_session_shows_its_own_goal_and_a_child_shows_none() -> Test {
     let mut state = ready();
     let active = json!({ "goal": { "text": "ship it", "status": "active" } });
     update(
         &mut state,
-        Msg::SessionLoaded(Box::new(session("ses_1", None, active.clone()))),
+        Msg::SessionLoaded(Box::new(session("ses_1", None, active.clone())?)),
     );
     update(
         &mut state,
-        Msg::SessionLoaded(Box::new(session("ses_2", None, json!({})))),
+        Msg::SessionLoaded(Box::new(session("ses_2", None, json!({}))?)),
     );
     update(
         &mut state,
-        Msg::SessionLoaded(Box::new(session("ses_3", Some("ses_1"), active))),
+        Msg::SessionLoaded(Box::new(session("ses_3", Some("ses_1"), active)?)),
     );
 
     update(
@@ -313,7 +313,7 @@ fn each_session_shows_its_own_goal_and_a_child_shows_none() {
             session_id: "ses_1".into(),
         },
     );
-    assert_eq!(state.footer().goal.expect("parent").text, "ship it");
+    assert_eq!(state.footer().goal.ok_or("parent")?.text, "ship it");
     update(
         &mut state,
         Msg::SelectSession {
@@ -328,6 +328,7 @@ fn each_session_shows_its_own_goal_and_a_child_shows_none() {
         },
     );
     assert_eq!(state.footer().goal, None);
+    Ok(())
 }
 
 #[test]
