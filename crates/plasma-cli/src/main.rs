@@ -1009,11 +1009,18 @@ async fn mcp_status(l: &Loaded) -> Result<(), String> {
         let name = p.bold(&format!("{:<18}", s.name));
         match s.error {
             Some(e) => println!("  {name} {}", p.red(&format!("failed: {e}"))),
-            None => println!(
-                "  {name} {} tools, {}",
-                s.tools,
-                p.dim(&format!("~{} tokens in every request", s.tokens))
-            ),
+            None => {
+                let rev = if s.protocol.is_empty() {
+                    String::new()
+                } else {
+                    format!(", MCP {}", s.protocol)
+                };
+                println!(
+                    "  {name} {} tools, {}",
+                    s.tools,
+                    p.dim(&format!("~{} tokens in every request{rev}", s.tokens))
+                );
+            }
         }
     }
     println!(

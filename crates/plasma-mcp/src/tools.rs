@@ -7,6 +7,13 @@ const NAME_MAX: usize = 64;
 const DESC_MAX: usize = 400;
 pub const RESULT_MAX: usize = 25_000;
 
+/// A parameter a Streamable HTTP request mirrors into `Mcp-Param-<name>`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Mirror {
+    pub(crate) name: String,
+    pub(crate) path: Vec<String>,
+}
+
 /// A server tool as the model sees it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tool {
@@ -16,9 +23,31 @@ pub struct Tool {
     pub read_only: bool,
     pub(crate) server: String,
     pub(crate) tool: String,
+    pub(crate) mirrors: Vec<Mirror>,
 }
 
 impl Tool {
+    /// The `Mcp-Param-*` headers of a call: each annotated argument that is
+    /// present and a string, integer or boolean.
+    pub(crate) fn param_headers(&self, args: &Value) -> Vec<(String, String)> {
+        self.mirrors
+            .iter()
+            .filter_map(|m| {
+                let v = m.path.iter().try_fold(args, |v, k| v.get(k))?;
+                let text = match v {
+                    Value::String(s) => s.clone(),
+                    Value::Bool(b) => b.to_string(),
+                    Value::Number(n) if !n.is_f64() => n.to_string(),
+                    _ => return None,
+                };
+                Some((
+                    format!("Mcp-Param-{}", m.name),
+                    crate::http::header_value(&text),
+                ))
+            })
+            .collect()
+    }
+
     /// A rough prompt cost, counted like the rest of the first request.
     pub fn tokens(&self) -> usize {
         let json = json!({
@@ -69,11 +98,82 @@ fn cap(s: &str, max: usize) -> String {
     out
 }
 
-/// Builds the model-facing tools of one server's `tools/list` entries.
+fn tchar(c: char) -> bool {
+    c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c)
+}
+
+fn annotations(v: &Value) -> usize {
+    match v {
+        Value::Object(o) => o
+            .iter()
+            .map(|(k, v)| usize::from(k == "x-mcp-header") + annotations(v))
+            .sum(),
+        Value::Array(a) => a.iter().map(annotations).sum(),
+        _ => 0,
+    }
+}
+
+fn walk(node: &Value, path: &mut Vec<String>, out: &mut Vec<Mirror>, stray: &mut usize) -> bool {
+    let Some(o) = node.as_object() else {
+        return true;
+    };
+    let mut ok = true;
+    if !path.is_empty()
+        && let Some(h) = o.get("x-mcp-header")
+    {
+        let name = h.as_str().unwrap_or("");
+        let primitive = matches!(
+            o.get("type").and_then(Value::as_str),
+            Some("string" | "integer" | "boolean")
+        );
+        ok = primitive
+            && !name.is_empty()
+            && name.chars().all(tchar)
+            && !out.iter().any(|m| m.name.eq_ignore_ascii_case(name));
+        out.push(Mirror {
+            name: name.to_owned(),
+            path: path.clone(),
+        });
+    }
+    for (k, v) in o {
+        match (k.as_str(), v.as_object()) {
+            ("properties", Some(props)) => {
+                for (pk, pv) in props {
+                    path.push(pk.clone());
+                    ok &= walk(pv, path, out, stray);
+                    path.pop();
+                }
+            }
+            ("x-mcp-header", _) => {}
+            _ => *stray += annotations(v),
+        }
+    }
+    if path.is_empty() && o.contains_key("x-mcp-header") {
+        *stray += 1;
+    }
+    ok
+}
+
+/// The `x-mcp-header` parameters of an input schema, or why the tool is invalid:
+/// a header name that is empty, not a token, repeated, on a parameter that is
+/// not a string, integer or boolean, or on one not reached through `properties`.
+fn mirrors(schema: &Value) -> Result<Vec<Mirror>, ()> {
+    let (mut out, mut stray) = (Vec::new(), 0);
+    if walk(schema, &mut Vec::new(), &mut out, &mut stray) && stray == 0 {
+        Ok(out)
+    } else {
+        Err(())
+    }
+}
+
+/// Builds the model-facing tools of one server's `tools/list` entries. With
+/// `mirror` (Streamable HTTP, 2026-07-28) a tool whose `x-mcp-header`
+/// annotations are invalid is left out.
 pub(crate) fn build(
     server: &str,
     raw: &[Value],
     allow: Option<&[String]>,
+    mirror: bool,
 ) -> Result<Vec<Tool>, String> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
@@ -84,6 +184,14 @@ pub(crate) fn build(
         if allow.is_some_and(|a| !a.iter().any(|n| n == name)) {
             continue;
         }
+        let tool_mirrors = if mirror {
+            let Ok(m) = mirrors(t.get("inputSchema").unwrap_or(&Value::Null)) else {
+                continue;
+            };
+            m
+        } else {
+            Vec::new()
+        };
         let full = full_name(server, name);
         if !seen.insert(full.clone()) {
             return Err(format!("two tools are named {full} after sanitising"));
@@ -109,13 +217,41 @@ pub(crate) fn build(
                 .unwrap_or(false),
             server: server.to_owned(),
             tool: name.to_owned(),
+            mirrors: tool_mirrors,
         });
     }
     Ok(out)
 }
 
+/// What an `input_required` result asks for, as the model reads it.
+fn input_wanted(res: &Value) -> String {
+    let mut kinds: Vec<&str> = res
+        .get("inputRequests")
+        .and_then(Value::as_object)
+        .map(|o| {
+            o.values()
+                .filter_map(|r| r.get("method").and_then(Value::as_str))
+                .map(|m| m.split('/').next().unwrap_or(m))
+                .collect()
+        })
+        .unwrap_or_default();
+    kinds.sort_unstable();
+    kinds.dedup();
+    if kinds.is_empty() {
+        "server asked for more input, which plasma does not support".to_owned()
+    } else {
+        format!(
+            "server asked for {} input, which plasma does not support",
+            kinds.join(" and ")
+        )
+    }
+}
+
 /// A `tools/call` result as text. `Err` is an `isError` result.
 pub(crate) fn render(res: &Value) -> Result<String, String> {
+    if res.get("resultType").and_then(Value::as_str) == Some("input_required") {
+        return Err(input_wanted(res));
+    }
     let mut parts: Vec<String> = Vec::new();
     for b in res
         .get("content")
@@ -208,5 +344,100 @@ mod tests {
         let bad = json!({ "content": [], "isError": true });
         assert_eq!(render(&bad), Err("the tool reported an error".to_owned()));
         Ok(())
+    }
+
+    fn props(p: Value) -> Value {
+        json!({ "type": "object", "properties": p })
+    }
+
+    #[test]
+    fn x_mcp_header_parameters_are_found_through_properties_only() {
+        let ok = props(json!({
+            "region": { "type": "string", "x-mcp-header": "Region" },
+            "opts": { "type": "object", "properties": {
+                "n": { "type": "integer", "x-mcp-header": "N" },
+                "on": { "type": "boolean", "x-mcp-header": "On" }
+            } },
+            "plain": { "type": "string" }
+        }));
+        let mut found: Vec<(String, Vec<String>)> = mirrors(&ok)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|m| (m.name, m.path))
+            .collect();
+        found.sort();
+        assert_eq!(
+            found,
+            [
+                ("N".to_owned(), vec!["opts".to_owned(), "n".to_owned()]),
+                ("On".to_owned(), vec!["opts".to_owned(), "on".to_owned()]),
+                ("Region".to_owned(), vec!["region".to_owned()]),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_invalid_x_mcp_header_makes_the_tool_invalid() {
+        let bad = [
+            props(json!({ "a": { "type": "string", "x-mcp-header": "" } })),
+            props(json!({ "a": { "type": "string", "x-mcp-header": "Bad Name" } })),
+            props(json!({ "a": { "type": "string", "x-mcp-header": "bad\nname" } })),
+            props(json!({ "a": { "type": "string", "x-mcp-header": 7 } })),
+            props(json!({ "a": { "type": "number", "x-mcp-header": "A" } })),
+            props(json!({ "a": { "x-mcp-header": "A" } })),
+            props(json!({
+                "a": { "type": "string", "x-mcp-header": "Dup" },
+                "b": { "type": "string", "x-mcp-header": "dup" }
+            })),
+            props(
+                json!({ "a": { "type": "array", "items": { "type": "string", "x-mcp-header": "A" } } }),
+            ),
+            props(json!({ "a": { "oneOf": [{ "type": "string", "x-mcp-header": "A" }] } })),
+            props(json!({ "a": { "$ref": "#/$defs/x", "x-mcp-header": "A" } })),
+            json!({ "type": "object", "x-mcp-header": "Root" }),
+            json!({ "type": "object", "$defs": { "x": { "type": "string", "x-mcp-header": "D" } } }),
+        ];
+        for (i, schema) in bad.iter().enumerate() {
+            assert!(mirrors(schema).is_err(), "case {i}: {schema}");
+        }
+    }
+
+    #[test]
+    fn a_tool_with_an_invalid_annotation_is_left_out_only_when_mirroring() -> Result<(), String> {
+        let raw = [
+            json!({ "name": "good", "inputSchema": props(json!({ "a": { "type": "string", "x-mcp-header": "A" } })) }),
+            json!({ "name": "bad", "inputSchema": props(json!({ "a": { "type": "number", "x-mcp-header": "A" } })) }),
+        ];
+        assert_eq!(build("s", &raw, None, true)?.len(), 1);
+        assert_eq!(build("s", &raw, None, false)?.len(), 2);
+        let good = &build("s", &raw, None, true)?[0];
+        assert_eq!(
+            good.param_headers(&json!({ "a": " pad " })),
+            [("Mcp-Param-A".to_owned(), "=?base64?IHBhZCA=?=".to_owned())]
+        );
+        assert!(good.param_headers(&json!({ "a": null })).is_empty());
+        assert!(good.param_headers(&json!({})).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn an_input_required_result_names_what_it_asks_for() {
+        let res = json!({ "resultType": "input_required", "inputRequests": {
+            "a": { "method": "roots/list" },
+            "b": { "method": "sampling/createMessage" },
+            "c": { "method": "sampling/createMessage" }
+        } });
+        assert_eq!(
+            render(&res),
+            Err(
+                "server asked for roots and sampling input, which plasma does not support"
+                    .to_owned()
+            )
+        );
+        let state_only = json!({ "resultType": "input_required", "requestState": "x" });
+        assert_eq!(
+            render(&state_only),
+            Err("server asked for more input, which plasma does not support".to_owned())
+        );
     }
 }

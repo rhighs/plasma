@@ -83,13 +83,18 @@ impl Link {
         self.gone.notify_waiters();
     }
 
-    async fn post(&self, body: &Value) -> Result<Response, Fail> {
-        let rb = self
+    async fn post(&self, body: &Value, extra: &[(String, String)]) -> Result<Response, Fail> {
+        let mut rb = self
             .http
             .post(&self.url)
             .header(ACCEPT, "application/json, text/event-stream")
             .header(CONTENT_TYPE, "application/json")
             .body(body.to_string());
+        for (k, v) in extra {
+            if let (Ok(k), Ok(v)) = (HeaderName::try_from(k.as_str()), HeaderValue::try_from(v)) {
+                rb = rb.header(k, v);
+            }
+        }
         let res = self
             .decorate(rb)
             .send()
@@ -111,16 +116,27 @@ impl Link {
         }
         if !status.is_success() {
             let text = res.text().await.unwrap_or_default();
-            let text: String = text.chars().take(300).collect();
-            return Err(Fail::Proto(format!("HTTP {status}: {text}")));
+            let err = serde_json::from_str::<Value>(&text)
+                .ok()
+                .and_then(|v| rpc::error_of(&v));
+            return Err(Fail::Status {
+                status: status.as_u16(),
+                text: text.chars().take(300).collect(),
+                code: err.as_ref().map(|e| e.0),
+                data: err.and_then(|e| e.2),
+            });
         }
         Ok(res)
     }
 
+    /// `modern` is the 2026-07-28 revision, where closing the response stream
+    /// is itself the cancellation and no `notifications/cancelled` is sent.
     pub(crate) async fn call(
         &self,
         method: &str,
         params: Value,
+        extra: &[(String, String)],
+        modern: bool,
         cancel: &CancellationToken,
         limit: Duration,
     ) -> Result<Value, Fail> {
@@ -130,15 +146,17 @@ impl Link {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let body = rpc::request(id, method, &params);
         let run = async {
-            let res = self.post(&body).await?;
+            let res = self.post(&body, extra).await?;
             self.response(res, id).await
         };
         let stop = |why: &str, fail: Fail| {
-            let note = rpc::notification(
-                "notifications/cancelled",
-                &json!({ "requestId": id, "reason": why }),
-            );
-            self.notify_value(note);
+            if !modern {
+                let note = rpc::notification(
+                    "notifications/cancelled",
+                    &json!({ "requestId": id, "reason": why }),
+                );
+                self.notify_value(note);
+            }
             fail
         };
         tokio::select! {
@@ -277,6 +295,41 @@ impl Link {
     }
 }
 
+const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+fn base64(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for c in bytes.chunks(3) {
+        let n = (u32::from(c[0]) << 16)
+            | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*c.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            if i <= c.len() {
+                out.push(B64[((n >> (18 - 6 * i)) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+/// A value as an `Mcp-Name` or `Mcp-Param-*` header: plain when it is visible
+/// ASCII with no edge whitespace and is not itself shaped like the sentinel,
+/// else `=?base64?<UTF-8 in base64>?=`.
+pub(crate) fn header_value(v: &str) -> String {
+    let plain = v
+        .bytes()
+        .all(|b| b == b' ' || b == b'\t' || (0x21..=0x7e).contains(&b))
+        && v == v.trim_matches([' ', '\t'])
+        && !(v.starts_with("=?base64?") && v.ends_with("?="));
+    if plain {
+        v.to_owned()
+    } else {
+        format!("=?base64?{}?=", base64(v.as_bytes()))
+    }
+}
+
 /// Server-sent events: yields each event's `data` once its blank line arrives.
 #[derive(Default)]
 pub(crate) struct Sse {
@@ -303,5 +356,25 @@ impl Sse {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn header_values_follow_the_spec_examples() {
+        assert_eq!(header_value("us-west1"), "us-west1");
+        assert_eq!(
+            header_value("Hello, 世界"),
+            "=?base64?SGVsbG8sIOS4lueVjA==?="
+        );
+        assert_eq!(header_value(" padded "), "=?base64?IHBhZGRlZCA=?=");
+        assert_eq!(header_value("line1\nline2"), "=?base64?bGluZTEKbGluZTI=?=");
+        assert_eq!(
+            header_value("=?base64?literal?="),
+            "=?base64?PT9iYXNlNjQ/bGl0ZXJhbD89?="
+        );
     }
 }

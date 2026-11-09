@@ -1,5 +1,8 @@
 //! A scripted MCP server over stdio for the tests: `FAKE_MCP` is a JSON
-//! object with `version`, `page`, `roots_probe` and `no_tools_cap`.
+//! object with `version`, `page`, `roots_probe`, `no_tools_cap`, `modern`,
+//! `dual`, `versions`, `no_result_type`, `ask`, `mirror`, `bad_mirror`,
+//! `silent`, `count` and `dup`; `log` and `reqlog` name files that record the
+//! client's responses and every request.
 use std::io::{BufRead, Write};
 
 use serde_json::Value;
@@ -17,9 +20,30 @@ fn main() {
         page: env["page"].as_u64().map_or(0, |n| n as usize),
         roots_probe: env["roots_probe"].as_bool().unwrap_or(false),
         no_tools_cap: env["no_tools_cap"].as_bool().unwrap_or(false),
-        count: 0,
+        count: env["count"].as_u64().map_or(0, |n| n as usize),
         dup: env["dup"].as_bool().unwrap_or(false),
+        modern: env["modern"].as_bool().unwrap_or(false),
+        dual: env["dual"].as_bool().unwrap_or(false),
+        versions: env["versions"].as_array().map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect()
+        }),
+        no_result_type: env["no_result_type"].as_bool().unwrap_or(false),
+        ask: env["ask"].as_bool().unwrap_or(false),
+        mirror: env["mirror"].as_bool().unwrap_or(false),
+        bad_mirror: env["bad_mirror"].as_bool().unwrap_or(false),
+        silent: env["silent"].as_bool().unwrap_or(false),
+        listen_id: None,
     };
+    if let Some(path) = env["reqlog"].as_str()
+        && let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+    {
+        let _ = writeln!(f, "{{\"started\":{}}}", std::process::id());
+    }
     let stdout = std::io::stdout();
     for line in std::io::stdin().lock().lines().map_while(Result::ok) {
         let Ok(msg) = serde_json::from_str::<Value>(&line) else {
@@ -35,6 +59,14 @@ fn main() {
                 let _ = writeln!(f, "{line}");
             }
             continue;
+        }
+        if let Some(path) = env["reqlog"].as_str()
+            && let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+        {
+            let _ = writeln!(f, "{line}");
         }
         let out = logic::handle(&mut sc, &msg);
         if out.delay_ms > 0 {

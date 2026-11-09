@@ -1,12 +1,16 @@
 //! A native MCP client: the servers of `[mcp.<name>]` config tables, their
-//! tools as `mcp__<server>__<tool>`, and one `call`. It speaks the
-//! `initialize` handshake revisions (2025-11-25 down to 2025-03-26) over stdio
-//! and streamable HTTP. The kernel sees only `Servers`, so the whole crate can
-//! move into a cell later.
+//! tools as `mcp__<server>__<tool>`, and one `call`. It speaks the stateless
+//! 2026-07-28 revision (per-request `_meta`, `server/discover`,
+//! `subscriptions/listen`) and the `initialize` handshake revisions
+//! (2025-11-25 down to 2025-03-26) over stdio and streamable HTTP. A server is
+//! probed with `server/discover` first and falls back to `initialize` when it
+//! does not answer like a 2026-07-28 server. The kernel sees only `Servers`,
+//! so the whole crate can move into a cell later.
 //!
-//! Not implemented: the stateless 2026-07-28 revision, resources, prompts,
-//! sampling, roots, elicitation, OAuth and tasks. A server request other than
-//! `ping` is answered with JSON-RPC error -32601.
+//! Not implemented: resources, prompts, sampling, roots, elicitation, OAuth
+//! and tasks. A legacy server request other than `ping` is answered with
+//! JSON-RPC error -32601, and a 2026-07-28 `input_required` result becomes a
+//! tool error.
 
 mod config;
 mod http;
@@ -29,17 +33,54 @@ pub use config::{File, Server as ServerCfg, Transport, parse};
 pub use rpc::Fail;
 pub use tools::{PREFIX, RESULT_MAX, Tool};
 
-const LATEST: &str = "2025-11-25";
-const SUPPORTED: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
+const MODERN: &str = "2026-07-28";
+const LEGACY: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(60);
+const PROBE_MAX: Duration = Duration::from_secs(30);
+const FOREVER: Duration = Duration::from_secs(365 * 24 * 3600);
 const PAGES: usize = 100;
+const HEADER_MISMATCH: i64 = -32020;
 
-enum Link {
+fn speaks() -> String {
+    std::iter::once(MODERN)
+        .chain(LEGACY)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+enum Wire {
     Stdio(stdio::Link),
     Http(Arc<http::Link>),
 }
 
+/// One server connection. `modern` is the era it settled on: with it every
+/// request carries the 2026-07-28 `_meta` and, over HTTP, its headers.
+struct Link {
+    wire: Wire,
+    modern: AtomicBool,
+}
+
 impl Link {
+    fn new(wire: Wire) -> Self {
+        Self {
+            wire,
+            modern: AtomicBool::new(false),
+        }
+    }
+
+    fn modern(&self) -> bool {
+        self.modern.load(Ordering::Acquire)
+    }
+
+    fn set_modern(&self, v: bool) {
+        self.modern.store(v, Ordering::Release);
+    }
+
+    /// Whether tool definitions carry `x-mcp-header` parameters to mirror.
+    fn mirrors(&self) -> bool {
+        self.modern() && matches!(self.wire, Wire::Http(_))
+    }
+
     async fn call(
         &self,
         method: &str,
@@ -47,23 +88,53 @@ impl Link {
         cancel: &CancellationToken,
         limit: Duration,
     ) -> Result<Value, Fail> {
-        match self {
-            Self::Stdio(l) => l.call(method, params, cancel, limit).await,
-            Self::Http(l) => l.call(method, params, cancel, limit).await,
+        self.call_with(method, params, &[], cancel, limit).await
+    }
+
+    async fn call_with(
+        &self,
+        method: &str,
+        params: Value,
+        extra: &[(String, String)],
+        cancel: &CancellationToken,
+        limit: Duration,
+    ) -> Result<Value, Fail> {
+        let modern = self.modern();
+        let params = if modern {
+            rpc::with_meta(params)
+        } else {
+            params
+        };
+        match &self.wire {
+            Wire::Stdio(l) => l.call(method, params, cancel, limit).await,
+            Wire::Http(l) if modern => {
+                let mut h = vec![
+                    ("MCP-Protocol-Version".to_owned(), MODERN.to_owned()),
+                    ("Mcp-Method".to_owned(), method.to_owned()),
+                ];
+                if method == "tools/call"
+                    && let Some(n) = params.get("name").and_then(Value::as_str)
+                {
+                    h.push(("Mcp-Name".to_owned(), http::header_value(n)));
+                }
+                h.extend_from_slice(extra);
+                l.call(method, params, &h, true, cancel, limit).await
+            }
+            Wire::Http(l) => l.call(method, params, &[], false, cancel, limit).await,
         }
     }
 
     async fn notify(&self, method: &str, params: &Value) {
-        match self {
-            Self::Stdio(l) => l.notify(method, params).await,
-            Self::Http(l) => l.notify(method, params).await,
+        match &self.wire {
+            Wire::Stdio(l) => l.notify(method, params).await,
+            Wire::Http(l) => l.notify(method, params).await,
         }
     }
 
     async fn closed(&self) -> String {
-        match self {
-            Self::Stdio(l) => l.closed().await,
-            Self::Http(l) => l.closed().await,
+        match &self.wire {
+            Wire::Stdio(l) => l.closed().await,
+            Wire::Http(l) => l.closed().await,
         }
     }
 }
@@ -79,6 +150,7 @@ struct Entry {
     cfg: ServerCfg,
     state: Mutex<State>,
     link: Mutex<Option<Arc<Link>>>,
+    protocol: Mutex<String>,
     reported: AtomicBool,
     task: Mutex<Option<JoinHandle<()>>>,
 }
@@ -86,6 +158,13 @@ struct Entry {
 impl Entry {
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn protocol(&self) -> String {
+        self.protocol
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 }
 
@@ -99,6 +178,8 @@ pub struct Status {
     pub tools: usize,
     pub tokens: usize,
     pub tool_names: Vec<String>,
+    /// The protocol revision negotiated, empty until the server connected.
+    pub protocol: String,
 }
 
 /// Why a call failed. `Display` is what the model sees.
@@ -144,6 +225,7 @@ impl Servers {
                         cfg,
                         state: Mutex::new(State::Connecting),
                         link: Mutex::new(None),
+                        protocol: Mutex::new(String::new()),
                         reported: AtomicBool::new(false),
                         task: Mutex::new(None),
                     })
@@ -204,10 +286,14 @@ impl Servers {
         }
         let link = e.link.lock().unwrap_or_else(PoisonError::into_inner).take();
         if let Some(l) = link
-            && let Link::Http(h) = &*l
+            && let Wire::Http(h) = &l.wire
         {
             h.close().await;
         }
+        e.protocol
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
         *e.state() = State::Off;
         self.changed.notify_waiters();
         true
@@ -273,6 +359,7 @@ impl Servers {
                     tools,
                     tokens,
                     tool_names,
+                    protocol: e.protocol(),
                 }
             })
             .collect()
@@ -291,39 +378,59 @@ impl Servers {
             .collect()
     }
 
+    fn find(&self, name: &str) -> Option<(Arc<Entry>, Tool)> {
+        self.entries.iter().find_map(|e| match &*e.state() {
+            State::Ready(t) => t
+                .iter()
+                .find(|t| t.name == name)
+                .map(|t| (Arc::clone(e), t.clone())),
+            _ => None,
+        })
+    }
+
     pub async fn call(
         &self,
         name: &str,
         args: Value,
         cancel: &CancellationToken,
     ) -> Result<String, CallError> {
-        let found = self.entries.iter().find_map(|e| match &*e.state() {
-            State::Ready(t) => t
-                .iter()
-                .find(|t| t.name == name)
-                .map(|t| (Arc::clone(e), t.tool.clone())),
-            _ => None,
-        });
-        let (e, tool) = found.ok_or_else(|| CallError::Unknown(name.to_owned()))?;
-        let link = e
-            .link
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-            .ok_or_else(|| CallError::Failed("the server is not connected".into()))?;
-        let res = link
-            .call(
-                "tools/call",
-                json!({ "name": tool, "arguments": args }),
-                cancel,
-                e.cfg.timeout,
-            )
-            .await
-            .map_err(|f| match f {
-                Fail::Timeout(d) => CallError::Timeout(d),
-                Fail::Cancelled => CallError::Cancelled,
-                other => CallError::Failed(other.to_string()),
-            })?;
+        let (mut e, mut tool) = self
+            .find(name)
+            .ok_or_else(|| CallError::Unknown(name.to_owned()))?;
+        let mut retried = false;
+        let res = loop {
+            let link = e
+                .link
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+                .ok_or_else(|| CallError::Failed("the server is not connected".into()))?;
+            let res = link
+                .call_with(
+                    "tools/call",
+                    json!({ "name": tool.tool, "arguments": args }),
+                    &tool.param_headers(&args),
+                    cancel,
+                    e.cfg.timeout,
+                )
+                .await;
+            let stale = matches!(&res, Err(f) if f.modern_code() == Some(HEADER_MISMATCH));
+            if stale && link.mirrors() && !retried {
+                retried = true;
+                if relist(&e, &link, &self.changed).await.is_ok()
+                    && let Some(found) = self.find(name)
+                {
+                    (e, tool) = found;
+                    continue;
+                }
+            }
+            break res;
+        };
+        let res = res.map_err(|f| match f {
+            Fail::Timeout(d) => CallError::Timeout(d),
+            Fail::Cancelled => CallError::Cancelled,
+            other => CallError::Failed(other.to_string()),
+        })?;
         tools::render(&res).map_err(CallError::Failed)
     }
 
@@ -336,7 +443,7 @@ impl Servers {
                 .unwrap_or_else(PoisonError::into_inner)
                 .clone();
             if let Some(l) = link
-                && let Link::Http(h) = &*l
+                && let Wire::Http(h) = &l.wire
             {
                 h.close().await;
             }
@@ -361,60 +468,156 @@ fn fail(e: &Entry, changed: &Notify, why: String) {
 
 async fn connect(e: Arc<Entry>, http: reqwest::Client, cwd: PathBuf, changed: Arc<Notify>) {
     let (tx, mut rx) = mpsc::unbounded_channel();
-    let link = match &e.cfg.transport {
+    let wire = match &e.cfg.transport {
         Transport::Stdio {
             command,
             args,
             env,
             cwd: own,
-        } => stdio::Link::open(command, args, env, own.as_deref().unwrap_or(&cwd), tx)
-            .map(Link::Stdio),
-        Transport::Http { url, headers } => Ok(Link::Http(Arc::new(http::Link::open(
-            http, url, headers, tx,
+        } => stdio::Link::open(
+            command,
+            args,
+            env,
+            own.as_deref().unwrap_or(&cwd),
+            tx.clone(),
+        )
+        .map(Wire::Stdio),
+        Transport::Http { url, headers } => Ok(Wire::Http(Arc::new(http::Link::open(
+            http,
+            url,
+            headers,
+            tx.clone(),
         )))),
     };
-    let link = match link {
-        Ok(l) => Arc::new(l),
+    let link = match wire {
+        Ok(w) => Arc::new(Link::new(w)),
         Err(f) => return fail(&e, &changed, f.to_string()),
     };
     *e.link.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&link));
-    let listed = match handshake(&link).await {
-        Ok(()) => list(&link, e.cfg.timeout).await,
-        Err(f) => Err(f),
+    let era = match negotiate(&link, e.cfg.timeout.min(PROBE_MAX)).await {
+        Ok(era) => era,
+        Err(f) => return fail(&e, &changed, f.to_string()),
     };
-    let tools = match listed
+    *e.protocol.lock().unwrap_or_else(PoisonError::into_inner) = era.version().to_owned();
+    let tools = match list(&link, e.cfg.timeout)
+        .await
         .map_err(|f| f.to_string())
-        .and_then(|raw| tools::build(&e.cfg.name, &raw, e.cfg.tools.as_deref()))
+        .and_then(|raw| tools::build(&e.cfg.name, &raw, e.cfg.tools.as_deref(), link.mirrors()))
     {
         Ok(t) => t,
         Err(why) => return fail(&e, &changed, why),
     };
     *e.state() = State::Ready(tools);
     changed.notify_waiters();
+    let listen = matches!(era, Era::Modern { listen: true });
+    let sub = async {
+        if listen {
+            subscribe(&link, &tx).await;
+        } else {
+            std::future::pending::<()>().await;
+        }
+    };
+    tokio::pin!(sub);
     loop {
         tokio::select! {
             Some(()) = rx.recv() => {
                 while rx.try_recv().is_ok() {}
-                let again = list(&link, e.cfg.timeout)
-                    .await
-                    .map_err(|f| f.to_string())
-                    .and_then(|raw| tools::build(&e.cfg.name, &raw, e.cfg.tools.as_deref()));
-                if let Ok(t) = again {
-                    *e.state() = State::Ready(t);
-                    changed.notify_waiters();
-                }
+                let _ = relist(&e, &link, &changed).await;
             }
             why = link.closed() => return fail(&e, &changed, format!("server closed: {why}")),
+            () = &mut sub => {}
         }
     }
 }
 
-async fn handshake(link: &Link) -> Result<(), Fail> {
+async fn relist(e: &Entry, link: &Link, changed: &Notify) -> Result<(), String> {
+    let raw = list(link, e.cfg.timeout).await.map_err(|f| f.to_string())?;
+    let t = tools::build(&e.cfg.name, &raw, e.cfg.tools.as_deref(), link.mirrors())?;
+    *e.state() = State::Ready(t);
+    changed.notify_waiters();
+    Ok(())
+}
+
+/// What a server turned out to speak.
+enum Era {
+    Modern { listen: bool },
+    Legacy(String),
+}
+
+impl Era {
+    fn version(&self) -> &str {
+        match self {
+            Self::Modern { .. } => MODERN,
+            Self::Legacy(v) => v,
+        }
+    }
+}
+
+fn pick_legacy(supported: &[String]) -> Result<(), Fail> {
+    if supported.iter().any(|v| LEGACY.contains(&v.as_str())) {
+        return Ok(());
+    }
+    Err(Fail::Proto(format!(
+        "it supports MCP {}; plasma speaks {}",
+        supported.join(", "),
+        speaks()
+    )))
+}
+
+/// Probes with `server/discover`, as the 2026-07-28 backward-compatibility
+/// rules say. A discover result, or a 2026-07-28 protocol error, is a modern
+/// server. Any other answer, or silence, is a legacy server, which gets the
+/// `initialize` handshake on the same connection; only a failed connection or
+/// refused credentials end it here.
+async fn negotiate(link: &Link, probe: Duration) -> Result<Era, Fail> {
+    link.set_modern(true);
+    let found = link
+        .call(
+            "server/discover",
+            json!({}),
+            &CancellationToken::new(),
+            probe,
+        )
+        .await;
+    match found {
+        Ok(r) if r.get("supportedVersions").is_some_and(Value::is_array) => {
+            let versions = rpc::strings(r.get("supportedVersions"));
+            if versions.iter().any(|v| v == MODERN) {
+                let listen = r
+                    .pointer("/capabilities/tools/listChanged")
+                    .and_then(Value::as_bool)
+                    == Some(true);
+                return Ok(Era::Modern { listen });
+            }
+            pick_legacy(&versions)?;
+        }
+        Ok(_) => {}
+        Err(f) => match f.modern_code() {
+            Some(rpc::UNSUPPORTED_VERSION) => pick_legacy(&f.supported())?,
+            Some(_) => return Err(f),
+            None => match f {
+                Fail::Closed(_)
+                | Fail::Cancelled
+                | Fail::Status {
+                    status: 401 | 403 | 407 | 429,
+                    ..
+                } => return Err(f),
+                _ => {}
+            },
+        },
+    }
+    link.set_modern(false);
+    handshake(link).await.map(Era::Legacy)
+}
+
+/// The `initialize` handshake of 2025-11-25 and earlier; the negotiated
+/// revision.
+async fn handshake(link: &Link) -> Result<String, Fail> {
     let init = link
         .call(
             "initialize",
             json!({
-                "protocolVersion": LATEST,
+                "protocolVersion": LEGACY[0],
                 "capabilities": {},
                 "clientInfo": { "name": "plasma", "version": env!("CARGO_PKG_VERSION") },
             }),
@@ -423,12 +626,14 @@ async fn handshake(link: &Link) -> Result<(), Fail> {
         )
         .await
         .map_err(|f| match f {
-            Fail::Rpc { code, message } => Fail::Rpc {
+            Fail::Rpc {
                 code,
-                message: format!(
-                    "{message}; plasma speaks MCP {} and not the stateless 2026-07-28 revision",
-                    SUPPORTED.join(", ")
-                ),
+                message,
+                data,
+            } => Fail::Rpc {
+                code,
+                message: format!("{message}; plasma speaks MCP {}", speaks()),
+                data,
             },
             other => other,
         })?;
@@ -436,20 +641,49 @@ async fn handshake(link: &Link) -> Result<(), Fail> {
         .get("protocolVersion")
         .and_then(Value::as_str)
         .unwrap_or("");
-    if !SUPPORTED.contains(&v) {
+    if !LEGACY.contains(&v) {
         return Err(Fail::Proto(format!(
             "it speaks MCP {v:?}; plasma speaks {}",
-            SUPPORTED.join(", ")
+            speaks()
         )));
     }
-    if let Link::Http(h) = link {
+    if let Wire::Http(h) = &link.wire {
         h.set_version(v);
     }
     link.notify("notifications/initialized", &json!({})).await;
-    if let Link::Http(h) = link {
+    if let Wire::Http(h) = &link.wire {
         h.listen();
     }
-    Ok(())
+    Ok(v.to_owned())
+}
+
+/// Holds a `subscriptions/listen` stream open for tool list changes, which
+/// reach the connection's change channel as they arrive. A dropped stream is
+/// reopened after a growing pause, with a re-list to catch what it missed.
+async fn subscribe(link: &Link, changed: &mpsc::UnboundedSender<()>) {
+    let mut wait = Duration::from_secs(1);
+    let mut again = false;
+    loop {
+        if again {
+            let _ = changed.send(());
+        }
+        again = true;
+        let started = tokio::time::Instant::now();
+        let _ = link
+            .call(
+                "subscriptions/listen",
+                json!({ "notifications": { "toolsListChanged": true } }),
+                &CancellationToken::new(),
+                FOREVER,
+            )
+            .await;
+        wait = if started.elapsed() > Duration::from_secs(30) {
+            Duration::from_secs(1)
+        } else {
+            (wait * 2).min(Duration::from_secs(60))
+        };
+        tokio::time::sleep(wait).await;
+    }
 }
 
 async fn list(link: &Link, limit: Duration) -> Result<Vec<Value>, Fail> {

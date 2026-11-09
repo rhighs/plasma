@@ -644,3 +644,32 @@ async fn http_list_changed_arrives_on_the_get_stream() -> R {
     call(&s, "mcp__web__echo", json!({ "text": "shrink" })).await?;
     until("the tool list to shrink", || s.tools().len() == 2).await
 }
+
+#[tokio::test]
+async fn a_legacy_http_server_is_probed_with_discover_then_initialised() -> R {
+    let h = serve(Mode::default()).await?;
+    let s = start(vec![http_cfg(&h.url, None)]).await?;
+    assert_eq!(s.tools().len(), 8);
+    assert_eq!(s.status()[0].protocol, "2025-11-25");
+    let seen = h.seen.lock().map_err(|e| e.to_string())?;
+    let first = seen.first().ok_or("no request")?;
+    assert_eq!(first.body["method"], "server/discover");
+    assert_eq!(
+        first.headers.get("mcp-method").map(String::as_str),
+        Some("server/discover")
+    );
+    assert_eq!(
+        first
+            .headers
+            .get("mcp-protocol-version")
+            .map(String::as_str),
+        Some("2026-07-28")
+    );
+    let init = seen
+        .iter()
+        .find(|r| r.body["method"] == "initialize")
+        .ok_or("no initialize")?;
+    assert!(init.body["params"].get("_meta").is_none());
+    assert!(!init.headers.contains_key("mcp-method"));
+    Ok(())
+}
