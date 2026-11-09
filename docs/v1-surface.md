@@ -187,6 +187,7 @@ None. A deferred surface emits no events because its emitters are deleted with i
 | `retry` | client |
 | `models` | client |
 | `effort` | client |
+| `fast` | client |
 | `agents` | client |
 | `connect` | client |
 | `status` | client |

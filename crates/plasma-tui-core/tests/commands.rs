@@ -1433,6 +1433,41 @@ fn ultracode_toggles_the_session_metadata_and_keeps_the_rest() -> Test {
 }
 
 #[test]
+fn fast_toggles_the_session_metadata_and_shows_in_the_footer() -> Test {
+    let mut state = ready();
+    update(
+        &mut state,
+        Msg::SessionLoaded(Box::new(with_metadata(
+            "ses_1",
+            None,
+            json!({ "pinned": true }),
+        )?)),
+    );
+    assert!(!state.footer().fast);
+    let patch = |metadata: Value| {
+        vec![Effect::UpdateSession {
+            session_id: "ses_1".to_string(),
+            title: None,
+            metadata: Some(metadata),
+        }]
+    };
+    assert_eq!(
+        submitted(&mut state, "/fast"),
+        patch(json!({ "pinned": true, "fast": true }))
+    );
+    assert!(last_notice(&state).starts_with("fast on"));
+    assert!(state.footer().fast);
+    assert_eq!(
+        submitted(&mut state, "/fast off"),
+        patch(json!({ "pinned": true, "fast": false }))
+    );
+    assert!(!state.footer().fast);
+    assert!(submitted(&mut state, "/fast max").is_empty());
+    assert_eq!(last_notice(&state), "/fast takes on or off, not max");
+    Ok(())
+}
+
+#[test]
 fn cd_moves_the_session_or_switches_the_location_before_one_exists() -> Test {
     let mut state = ready();
     assert_eq!(

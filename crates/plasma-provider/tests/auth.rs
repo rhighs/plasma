@@ -339,6 +339,7 @@ async fn the_loopback_callback_returns_the_redirect() -> Test {
 
 fn request() -> ModelRequest {
     ModelRequest {
+        fast: false,
         model: "m".into(),
         system: Some("be brief".into()),
         messages: vec![Message {

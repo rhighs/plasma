@@ -58,6 +58,7 @@ pub struct Footer {
     pub branch: Option<String>,
     /// The session's goal; child sessions have none.
     pub goal: Option<GoalFooter>,
+    pub fast: bool,
 }
 
 impl AppState {
@@ -140,6 +141,9 @@ impl AppState {
             goal: summary
                 .filter(|summary| summary.parent_id.is_none())
                 .and_then(|summary| goal::footer(summary.metadata.as_ref())),
+            fast: summary
+                .and_then(|summary| summary.metadata.as_ref()?.get("fast")?.as_bool())
+                .unwrap_or(false),
         }
     }
 }

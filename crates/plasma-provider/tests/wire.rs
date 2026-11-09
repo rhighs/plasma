@@ -90,6 +90,7 @@ fn cell(wire: Wire, base_url: &str) -> Cell {
 
 fn request() -> ModelRequest {
     ModelRequest {
+        fast: false,
         model: "m".into(),
         system: Some("be brief".into()),
         messages: vec![
@@ -595,6 +596,65 @@ async fn reasoning_is_requested_only_when_an_effort_is_set() -> Test {
         }
     }
     Ok(())
+}
+
+#[tokio::test]
+async fn the_priority_tier_is_sent_only_when_fast_and_only_on_openai_wires() -> Test {
+    for (wire, file, model, fast, sent) in [
+        (
+            Wire::OpenaiResponses,
+            "openai_responses.sse",
+            "gpt-6-astra",
+            true,
+            true,
+        ),
+        (
+            Wire::OpenaiResponses,
+            "openai_responses.sse",
+            "gpt-6-astra",
+            false,
+            false,
+        ),
+        (
+            Wire::OpenaiChat,
+            "openai_chat.sse",
+            "gpt-6-astra",
+            true,
+            true,
+        ),
+        (
+            Wire::Anthropic,
+            "anthropic.sse",
+            "claude-opus-5-5",
+            false,
+            false,
+        ),
+    ] {
+        let (url, server) = serve(SSE_HEAD, fixture(file)?, Duration::ZERO).await?;
+        let req = ModelRequest {
+            fast,
+            model: model.into(),
+            ..request()
+        };
+        let s = stream(&http_client()?, &cell(wire, &url), None, &req, IDLE).await?;
+        let _: Vec<_> = s.collect().await;
+        let raw = server.await??;
+        let body: Value = serde_json::from_str(raw.split("\r\n\r\n").nth(1).ok_or("no body")?)?;
+        let want = sent.then(|| json!("priority"));
+        assert_eq!(body.get("service_tier"), want.as_ref(), "{wire:?}: {body}");
+    }
+    Ok(())
+}
+
+#[test]
+fn only_openai_wires_and_gpt_chat_models_take_the_priority_tier() {
+    let chat = cell(Wire::OpenaiChat, "http://localhost:1");
+    assert!(chat.takes_fast("gpt-6-luna"));
+    assert!(chat.takes_fast("openai/gpt-5.6-terra"));
+    assert!(!chat.takes_fast("glm-5.3"));
+    assert!(!chat.takes_fast("claude-opus-5-5"));
+    assert!(cell(Wire::OpenaiResponses, "http://localhost:1").takes_fast("anything"));
+    assert!(!cell(Wire::Anthropic, "http://localhost:1").takes_fast("claude-opus-5-5"));
 }
 
 #[test]

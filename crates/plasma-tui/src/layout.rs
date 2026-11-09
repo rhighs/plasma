@@ -400,6 +400,7 @@ pub struct StatusInput<'a> {
     pub directory: Option<&'a str>,
     pub branch: Option<&'a str>,
     pub goal: Option<&'a GoalFooter>,
+    pub fast: bool,
     pub waiting: u32,
     /// The event stream's state while it is not connected.
     pub connection: Option<plasma_tui_core::ConnectionStatus>,
@@ -473,6 +474,9 @@ pub fn status_segments(input: &StatusInput<'_>) -> Vec<Segment> {
                 role,
             ));
         }
+    }
+    if input.fast {
+        segments.push(Segment::plain(SegmentKind::Keyword, "fast", TextRole::Info));
     }
     if let Some(context) = input.context {
         let percent = context.percent();

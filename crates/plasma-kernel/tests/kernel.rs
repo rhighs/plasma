@@ -341,6 +341,45 @@ async fn a_prompt_runs_one_turn_and_counts_usage_once() -> Test {
 }
 
 #[tokio::test]
+async fn fast_sessions_send_the_priority_tier_to_gpt_models_only() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![text("a"), text("b"), text("c")]).await?;
+    let mut c = cfg(&e.data, &url);
+    c.fast = true;
+    c.cells[0].models.push(Model {
+        id: "gpt-6-fake".into(),
+        ..Model::default()
+    });
+    c.model = Some("fake/gpt-6-fake".into());
+    let k = Kernel::open(&e.data, c)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    let r = k.reader().await?;
+    assert_eq!(
+        r.session(&sid)?.val.and_then(|s| s.metadata),
+        Some(json!({ "fast": true }))
+    );
+    k.prompt(&sid, "r1", "hi").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    k.set_metadata(&sid, json!({ "fast": false })).await?;
+    k.prompt(&sid, "r2", "again").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    k.set_metadata(&sid, json!({ "fast": true })).await?;
+    k.set_model(&sid, "fake/m1").await?;
+    k.prompt(&sid, "r3", "third").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    let b = bodies.lock().map_err(|_| "poisoned")?.clone();
+    assert_eq!(b[0]["service_tier"], "priority");
+    assert!(b[1].get("service_tier").is_none(), "an explicit off wins");
+    assert!(
+        b[2].get("service_tier").is_none(),
+        "a non-gpt model never gets it"
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn tool_calls_loop_until_the_model_stops() -> Test {
     let e = env()?;
     std::fs::write(e.work.join("a.txt"), "hello file\n")?;

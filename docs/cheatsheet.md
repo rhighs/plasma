@@ -221,6 +221,7 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 |---|---|---|---|---|
 | `/models [provider/model]` | `/model` | `ctrl+t` | client | Switch the session's model. |
 | `/effort [level]` |  |  | client | Pick the reasoning effort for the session's model. |
+| `/fast [on\|off]` |  |  | client | Use the GPT priority tier for the session: faster, costs more; toggles without an argument. |
 | `/agents [name]` | `/agent` |  | client | Switch the session's primary agent. |
 
 ### Tools and integrations

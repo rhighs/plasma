@@ -120,6 +120,7 @@ struct FileCfg {
     model: Option<String>,
     #[serde(alias = "reasoning")]
     effort: Option<Effort>,
+    fast: Option<bool>,
     yolo: Option<bool>,
     #[serde(default)]
     rule: Vec<RuleCfg>,
@@ -197,6 +198,7 @@ struct Loaded {
     cells: Vec<Cell>,
     model: Option<String>,
     effort: Option<Effort>,
+    fast: bool,
     yolo: bool,
     rules: Rules,
     rule_count: usize,
@@ -231,6 +233,7 @@ fn load() -> Result<Loaded, String> {
     let mut layers = Vec::new();
     let mut model = None;
     let mut effort = None;
+    let mut fast = false;
     let mut yolo = false;
     let mut rules = Rules::default();
     let mut rule_count = 0;
@@ -273,6 +276,7 @@ fn load() -> Result<Loaded, String> {
             }
             model = cfg.model.or(model);
             effort = cfg.effort.or(effort);
+            fast = cfg.fast.unwrap_or(fast);
             if global.as_ref() == Some(&dir) {
                 yolo = cfg.yolo.unwrap_or(false);
             } else if cfg.yolo.is_some() {
@@ -313,6 +317,7 @@ fn load() -> Result<Loaded, String> {
         cells,
         model,
         effort,
+        fast,
         yolo,
         rules,
         rule_count,
@@ -447,6 +452,7 @@ const INIT: &str = r#"# Settings for plasma in this directory and below. Every .
 
 # model = "anthropic/claude-sonnet-4-5"
 # effort = "high"                    # a level of your model; /effort lists them
+# fast = false                       # GPT priority tier: faster, costs more; /fast toggles a session
 
 # [[rule]]
 # tool = "shell"
@@ -604,6 +610,7 @@ async fn start(l: &Loaded, port: u16, yolo: bool) -> Result<Option<Running>, Str
     if let Some(e) = &l.effort {
         cfg.effort = e.clone();
     }
+    cfg.fast = l.fast;
     cfg.rules = l.rules.clone();
     cfg.discover = true;
     cfg.web = Arc::clone(&l.web);
@@ -1304,6 +1311,8 @@ mod config_tests {
         assert_eq!(cfg.yolo, Some(true));
         assert!(toml::from_str::<FileCfg>("reasoning = \"Not Valid!\"").is_err());
         assert!(toml::from_str::<FileCfg>("reasoning = \"high\"\neffort = \"low\"").is_err());
+        assert_eq!(toml::from_str::<FileCfg>("fast = true")?.fast, Some(true));
+        assert!(toml::from_str::<FileCfg>("fast = \"yes\"").is_err());
         Ok(())
     }
 }

@@ -126,6 +126,7 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
         "workflows" => push_overlay(state, Overlay::Workflows),
         "approvals" => push_overlay(state, Overlay::Approvals),
         "ultracode" => ultracode(state, arguments),
+        "fast" => fast(state, arguments),
         "cd" => change_directory(state, arguments),
         "save-agent" | "save-agent-global" => save_agent(state, spec.name, arguments),
         _ => Vec::new(),
@@ -641,10 +642,28 @@ pub(crate) fn effort(state: &mut AppState, name: &str) -> Vec<Effect> {
     switch_model(state, &current.provider_id, &current.id, variant)
 }
 
-/// `/ultracode` toggles the session's `ultracode` metadata; `on` and `off`
-/// set it.
+/// `/ultracode` and `/fast` toggle a boolean in the session's metadata; `on`
+/// and `off` set it.
 fn ultracode(state: &mut AppState, arguments: &str) -> Vec<Effect> {
-    let Some(session_id) = session(state, "ultracode") else {
+    flag(
+        state,
+        "ultracode",
+        arguments,
+        "ultracode on: each substantive task is planned as a dynamic workflow",
+    )
+}
+
+fn fast(state: &mut AppState, arguments: &str) -> Vec<Effect> {
+    flag(
+        state,
+        "fast",
+        arguments,
+        "fast on: GPT models use the priority tier, which is faster and costs more",
+    )
+}
+
+fn flag(state: &mut AppState, key: &str, arguments: &str, on_text: &str) -> Vec<Effect> {
+    let Some(session_id) = session(state, key) else {
         return Vec::new();
     };
     let metadata = state
@@ -653,7 +672,7 @@ fn ultracode(state: &mut AppState, arguments: &str) -> Vec<Effect> {
         .and_then(|summary| summary.metadata.clone());
     let current = metadata
         .as_ref()
-        .and_then(|metadata| metadata.get("ultracode"))
+        .and_then(|metadata| metadata.get(key))
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false);
     let on = match arguments.to_lowercase().as_str() {
@@ -661,7 +680,7 @@ fn ultracode(state: &mut AppState, arguments: &str) -> Vec<Effect> {
         "on" => true,
         "off" => false,
         other => {
-            warn(state, &format!("/ultracode takes on or off, not {other}"));
+            warn(state, &format!("/{key} takes on or off, not {other}"));
             return Vec::new();
         }
     };
@@ -669,15 +688,15 @@ fn ultracode(state: &mut AppState, arguments: &str) -> Vec<Effect> {
         Some(serde_json::Value::Object(map)) => map,
         _ => serde_json::Map::new(),
     };
-    next.insert("ultracode".to_string(), serde_json::Value::Bool(on));
+    next.insert(key.to_string(), serde_json::Value::Bool(on));
     let next = serde_json::Value::Object(next);
     state.sessions.set_metadata(&session_id, next.clone());
     tell(
         state,
-        if on {
-            "ultracode on: each substantive task is planned as a dynamic workflow"
+        &if on {
+            on_text.to_string()
         } else {
-            "ultracode off"
+            format!("{key} off")
         },
     );
     vec![Effect::UpdateSession {

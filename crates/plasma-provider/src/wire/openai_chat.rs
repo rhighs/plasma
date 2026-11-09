@@ -75,6 +75,9 @@ pub(super) fn body(req: &ModelRequest, style: Style) -> Value {
             .collect();
         b.insert("tools".into(), tools);
     }
+    if req.fast {
+        b.insert("service_tier".into(), json!("priority"));
+    }
     if let Some(e) = &req.effort {
         match style {
             Style::Default => {

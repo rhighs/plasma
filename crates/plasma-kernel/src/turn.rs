@@ -455,6 +455,7 @@ impl Kernel {
                 }
             };
             let mut req = ModelRequest {
+                fast: self.fast(&s) && m.cell.takes_fast(&m.id),
                 model: m.id.clone(),
                 system: Some(system.clone()),
                 messages: self.history(sid, &m).await?,

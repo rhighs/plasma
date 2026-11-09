@@ -252,6 +252,20 @@ impl Cell {
         l
     }
 
+    /// Whether `model` takes the priority service tier: the Responses wire,
+    /// and `gpt-*` models on a chat wire.
+    pub fn takes_fast(&self, model: &str) -> bool {
+        match self.wire {
+            Wire::OpenaiResponses => true,
+            Wire::OpenaiChat => model
+                .rsplit('/')
+                .next()
+                .unwrap_or(model)
+                .starts_with("gpt-"),
+            Wire::Anthropic => false,
+        }
+    }
+
     /// Sets the output cap and reasoning for `req.model` at `want`, clamped
     /// to what the model takes.
     pub fn tune(&self, req: &mut ModelRequest, want: &Effort) {

@@ -540,6 +540,7 @@ mod tests {
 
     fn body(c: &Cell, model: &str, want: &str) -> Value {
         let mut req = ModelRequest {
+            fast: false,
             model: model.into(),
             system: None,
             messages: Vec::new(),

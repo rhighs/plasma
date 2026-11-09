@@ -155,6 +155,7 @@ fn status_input<'a>(model: &'a str) -> StatusInput<'a> {
         directory: Some("/home/operator/code/app"),
         branch: Some("main"),
         goal: None,
+        fast: false,
         waiting: 1,
         connection: None,
         notice: None,

@@ -122,6 +122,8 @@ pub struct Config {
     /// Reasoning effort, clamped to what each model takes; a session model
     /// written `<cell>/<model>#<effort>` overrides it.
     pub effort: Effort,
+    /// New sessions start with the GPT priority tier on; `fast` session metadata overrides it.
+    pub fast: bool,
     pub queue: usize,
     pub idle: Duration,
     pub bus: usize,
@@ -153,6 +155,7 @@ impl Config {
             rules: Rules::default(),
             max_steps: 50,
             effort: Effort::HIGH,
+            fast: false,
             queue: 32,
             idle: Duration::from_secs(600),
             bus: 1024,
@@ -575,6 +578,9 @@ impl Kernel {
                 parent_session_id: s.parent_id,
             }),
         );
+        if self.inner.cfg.fast {
+            self.set_metadata(&sid, json!({ "fast": true })).await?;
+        }
         Ok(sid)
     }
 
@@ -1094,6 +1100,14 @@ impl Kernel {
             .session(sid)?
             .val
             .ok_or_else(|| Error::UnknownSession(sid.to_owned()))
+    }
+
+    fn fast(&self, s: &Session) -> bool {
+        s.metadata
+            .as_ref()
+            .and_then(|m| m.get("fast"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
     }
 
     async fn model_for(&self, s: &Session) -> Result<Resolved> {
