@@ -2126,6 +2126,13 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             Vec::new()
         }
+        "session.updated" => match decode::<SessionMetadata>(event) {
+            Some(data) => {
+                state.sessions.set_metadata(&data.session_id, data.metadata);
+                Vec::new()
+            }
+            None => Vec::new(),
+        },
         "session.idle" => match decode::<SessionRef>(event) {
             Some(data) => {
                 live_status(state, &data.session_id, SessionStatus::Idle);
@@ -2337,6 +2344,13 @@ struct InboxItem {
 struct SessionRef {
     #[serde(rename = "sessionID")]
     session_id: String,
+}
+
+#[derive(Deserialize)]
+struct SessionMetadata {
+    #[serde(rename = "sessionID")]
+    session_id: String,
+    metadata: serde_json::Value,
 }
 
 #[derive(Deserialize)]

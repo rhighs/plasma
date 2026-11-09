@@ -145,6 +145,7 @@ Deferred: 14 of 77 operations.
 | `session.tool.input.started` | SSE live or durable |
 | `session.tool.progress` | SSE live or durable |
 | `session.tool.success` | SSE live or durable |
+| `session.updated` | SSE live or durable |
 | `task.updated` | SSE live or durable |
 | `workflow.run.updated` | SSE live or durable |
 | `workflow.step.updated` | SSE live or durable |

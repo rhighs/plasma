@@ -164,6 +164,10 @@ impl Translator {
                     )]
                 })
                 .unwrap_or_default(),
+            kind::SESSION_UPDATED if d.get("metadata").is_some() => vec![(
+                "session.updated",
+                json!({ "sessionID": sid, "metadata": d["metadata"] }),
+            )],
             kind::TASK_UPDATED => d
                 .get("task")
                 .and_then(|t| serde_json::from_value::<plasma_kernel::Task>(t.clone()).ok())

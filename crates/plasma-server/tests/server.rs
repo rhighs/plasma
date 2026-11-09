@@ -1984,3 +1984,26 @@ async fn mcp_connect_and_disconnect_toggle_one_server_and_explain_what_cannot_be
     h.shutdown().await;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_metadata_change_streams_as_session_updated() -> Test {
+    let h = Harness::start(vec![]).await?;
+    let mut ev = h.events().await?;
+    let sid = h.session().await?;
+    let goal =
+        json!({ "goal": { "text": "ship it", "status": "paused", "reason": "interrupted" } });
+    h.client
+        .update_session(
+            &sid,
+            &plasma_protocol::SessionUpdate {
+                title: None,
+                metadata: Some(goal.clone()),
+            },
+        )
+        .await?;
+    let seen = until(&mut ev, "session.updated").await?;
+    let hit = seen.last().ok_or("no event")?;
+    assert_eq!(hit.data["sessionID"], json!(sid));
+    assert_eq!(hit.data["metadata"], goal);
+    Ok(())
+}
