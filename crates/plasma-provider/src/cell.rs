@@ -86,6 +86,18 @@ const OPENAI: &[Known] = &[
     Known("gpt-5", 128_000, 400_000, Some(Effort::High), false),
 ];
 
+/// A chat-wire cell is often a gateway in front of Claude or OpenAI models
+/// and declares no models, so these families take reasoning effort by name,
+/// with the vendor prefix of `vendor/model` ids ignored. The cap is `high`:
+/// gateways map `reasoning_effort` onto their own scale.
+fn gateway_effort(model: &str) -> Option<Effort> {
+    let id = model.rsplit('/').next().unwrap_or(model);
+    ["claude-", "gpt-5", "gpt-6"]
+        .iter()
+        .any(|p| id.starts_with(p))
+        .then_some(Effort::High)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cell {
     pub name: String,
@@ -152,7 +164,12 @@ impl Cell {
                 effort: k.3,
                 budget: k.4,
             })
-            .unwrap_or_default();
+            .unwrap_or_else(|| Spec {
+                effort: (self.wire == Wire::OpenaiChat)
+                    .then(|| gateway_effort(model))
+                    .flatten(),
+                ..Spec::default()
+            });
         let Some(m) = self.models.iter().find(|m| m.id == model) else {
             return known;
         };

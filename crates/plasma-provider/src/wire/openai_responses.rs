@@ -116,7 +116,10 @@ impl State {
                 }
             }
             "response.output_text.delta" => emit(out, text(&v, "/delta"), Delta::Text),
-            "response.reasoning_summary_text.delta" => {
+            "response.reasoning_summary_part.added" if num(&v, "/summary_index") > 0 => {
+                out.push_back(Delta::Reasoning("\n\n".to_owned()));
+            }
+            "response.reasoning_summary_text.delta" | "response.reasoning_text.delta" => {
                 emit(out, text(&v, "/delta"), Delta::Reasoning)
             }
             kind @ ("response.completed" | "response.incomplete") => {

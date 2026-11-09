@@ -524,3 +524,126 @@ async fn a_rate_limit_is_retryable_after_its_delay() -> Test {
     }
     Ok(())
 }
+
+fn reasoning_text(out: &[Result<Delta, Error>]) -> String {
+    out.iter()
+        .filter_map(|d| match d {
+            Ok(Delta::Reasoning(t)) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn responses_reasoning_summaries_stream_as_reasoning_with_parts_apart() -> Test {
+    let (out, _) = run(Wire::OpenaiResponses, "openai_responses_reasoning.sse").await?;
+    assert_eq!(
+        reasoning_text(&out),
+        "**Weighing the retry policy**\n\nBackoff doubles each attempt."
+    );
+    let text: String = out
+        .iter()
+        .filter_map(|d| match d {
+            Ok(Delta::Text(t)) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(text, "Use exponential backoff.");
+    Ok(())
+}
+
+#[tokio::test]
+async fn reasoning_is_requested_only_when_an_effort_is_set() -> Test {
+    for (wire, file, on, off) in [
+        (
+            Wire::OpenaiResponses,
+            "openai_responses.sse",
+            json!({ "effort": "high", "summary": "auto" }),
+            "reasoning",
+        ),
+        (
+            Wire::OpenaiChat,
+            "openai_chat.sse",
+            json!("high"),
+            "reasoning_effort",
+        ),
+    ] {
+        for effort in [Some(Effort::High), None] {
+            let (url, server) = serve(SSE_HEAD, fixture(file)?, Duration::ZERO).await?;
+            let req = ModelRequest {
+                effort,
+                ..request()
+            };
+            let s = stream(&http_client()?, &cell(wire, &url), None, &req, IDLE).await?;
+            let _: Vec<_> = s.collect().await;
+            let raw = server.await??;
+            let body: Value = serde_json::from_str(raw.split("\r\n\r\n").nth(1).ok_or("no body")?)?;
+            if effort.is_some() {
+                let got = body
+                    .get("reasoning")
+                    .or_else(|| body.get("reasoning_effort"));
+                assert_eq!(got, Some(&on), "{wire:?}: {body}");
+            } else {
+                assert!(
+                    body.get(off).is_none(),
+                    "{wire:?} sent {off} with no effort"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_chat_gateway_takes_reasoning_effort_for_claude_and_gpt_by_name() {
+    let gateway = cell(Wire::OpenaiChat, "http://localhost:1");
+    for (model, want) in [
+        ("claude-sonnet-5-5", Some(Effort::High)),
+        ("anthropic/claude-opus-4-5", Some(Effort::High)),
+        ("gpt-6-luna", Some(Effort::High)),
+        ("openai/gpt-5.6-terra", Some(Effort::High)),
+        ("llama-3.3-70b", None),
+        ("gpt-oss-120b", None),
+        ("deepseek-v4.1-flash", None),
+    ] {
+        let mut req = ModelRequest {
+            model: model.into(),
+            ..request()
+        };
+        gateway.tune(&mut req, Effort::Max);
+        assert_eq!(req.effort, want, "{model}");
+        assert_eq!(req.max_tokens, None, "{model} keeps no output cap");
+        assert_eq!(req.budget, None, "{model} sends no thinking budget");
+    }
+    let mut low = ModelRequest {
+        model: "claude-sonnet-5-5".into(),
+        ..request()
+    };
+    gateway.tune(&mut low, Effort::Low);
+    assert_eq!(
+        low.effort,
+        Some(Effort::Low),
+        "the session effort still lowers it"
+    );
+
+    let declared = Cell {
+        models: vec![Model {
+            id: "claude-sonnet-5-5".into(),
+            price: None,
+            max_output: None,
+            context: None,
+            effort: Some(Effort::Max),
+        }],
+        ..gateway.clone()
+    };
+    let mut req = ModelRequest {
+        model: "claude-sonnet-5-5".into(),
+        ..request()
+    };
+    declared.tune(&mut req, Effort::Max);
+    assert_eq!(
+        req.effort,
+        Some(Effort::Max),
+        "a declared model wins over the family cap"
+    );
+}
