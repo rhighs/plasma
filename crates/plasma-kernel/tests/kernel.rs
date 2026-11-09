@@ -647,7 +647,7 @@ async fn no_usable_model_is_an_actionable_error() -> Test {
     let sid = session(&k, &e).await?;
     let err = k.prompt(&sid, "r1", "hi").await.err().ok_or("admitted")?;
     assert!(
-        matches!(&err, Error::NoModel(m) if m.contains("connect a provider")),
+        matches!(&err, Error::NoModel(m) if m.contains("run /models")),
         "{err}"
     );
     let err = k.set_model(&sid, "nope/x").await.err().ok_or("accepted")?;

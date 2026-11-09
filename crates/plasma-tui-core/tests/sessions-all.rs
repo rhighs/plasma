@@ -8,7 +8,13 @@ use plasma_protocol::SessionInfo;
 use plasma_tui_core::{Effect, Msg, Overlay, parse_model_slug, surface_rows, update};
 use serde_json::json;
 
-fn session_in(id: &str, title: &str, updated: f64, dir: &str, missing: bool) -> SessionInfo {
+fn session_in(
+    id: &str,
+    title: &str,
+    updated: f64,
+    dir: &str,
+    missing: bool,
+) -> Result<SessionInfo, serde_json::Error> {
     serde_json::from_value(json!({
         "id": id,
         "projectID": "proj_1",
@@ -19,31 +25,26 @@ fn session_in(id: &str, title: &str, updated: f64, dir: &str, missing: bool) -> 
         "location": { "directory": dir },
         "missing": missing,
     }))
-    .expect("a valid session")
 }
 
-fn at(state: &mut plasma_tui_core::AppState, dir: &str) {
-    update(
-        state,
-        Msg::LocationLoaded(Box::new(
-            serde_json::from_value(json!({
-                "directory": dir,
-                "project": { "id": "prj_1", "directory": dir, "canonical": dir }
-            }))
-            .expect("a valid location"),
-        )),
-    );
+fn at(state: &mut plasma_tui_core::AppState, dir: &str) -> Test {
+    let info = serde_json::from_value(json!({
+        "directory": dir,
+        "project": { "id": "prj_1", "directory": dir, "canonical": dir }
+    }))?;
+    update(state, Msg::LocationLoaded(Box::new(info)));
+    Ok(())
 }
 
-fn loaded() -> plasma_tui_core::AppState {
+fn loaded() -> Result<plasma_tui_core::AppState, Box<dyn std::error::Error>> {
     let mut state = ready();
-    at(&mut state, "/work/a");
+    at(&mut state, "/work/a")?;
     update(
         &mut state,
         Msg::SessionsLoaded(vec![
-            session_in("ses_a", "in a", 3_000.0, "/work/a", false),
-            session_in("ses_b", "in b", 2_000.0, "/work/b", false),
-            session_in("ses_gone", "gone", 1_000.0, "/work/gone", true),
+            session_in("ses_a", "in a", 3_000.0, "/work/a", false)?,
+            session_in("ses_b", "in b", 2_000.0, "/work/b", false)?,
+            session_in("ses_gone", "gone", 1_000.0, "/work/gone", true)?,
         ]),
     );
     update(
@@ -52,12 +53,12 @@ fn loaded() -> plasma_tui_core::AppState {
             overlay: Overlay::Sessions,
         },
     );
-    state
+    Ok(state)
 }
 
 #[test]
-fn the_switcher_lists_every_directory_with_its_directory() {
-    let state = loaded();
+fn the_switcher_lists_every_directory_with_its_directory() -> Test {
+    let state = loaded()?;
     let rows = plasma_tui_core::overlay::session_rows(&state);
     let seen: Vec<(&str, Option<&str>)> = rows
         .iter()
@@ -72,11 +73,12 @@ fn the_switcher_lists_every_directory_with_its_directory() {
         ]
     );
     assert!(rows[2].missing && !rows[0].missing);
+    Ok(())
 }
 
 #[test]
 fn tab_limits_the_list_to_this_directory_and_back() -> Test {
-    let mut state = loaded();
+    let mut state = loaded()?;
     update(&mut state, Msg::SessionsScope);
     let rows = plasma_tui_core::overlay::session_rows(&state);
     assert_eq!(rows.len(), 1);
@@ -88,7 +90,7 @@ fn tab_limits_the_list_to_this_directory_and_back() -> Test {
 
 #[test]
 fn the_filter_matches_the_directory_text() -> Test {
-    let mut state = loaded();
+    let mut state = loaded()?;
     state
         .overlays
         .surface_mut(Overlay::Sessions)
@@ -103,7 +105,7 @@ fn the_filter_matches_the_directory_text() -> Test {
 
 #[test]
 fn a_session_whose_directory_is_gone_is_refused_with_one_notice() -> Test {
-    let mut state = loaded();
+    let mut state = loaded()?;
     state
         .overlays
         .surface_mut(Overlay::Sessions)
@@ -122,15 +124,15 @@ fn a_session_whose_directory_is_gone_is_refused_with_one_notice() -> Test {
 }
 
 #[test]
-fn the_location_follows_the_session_in_another_directory() {
-    let mut state = loaded();
+fn the_location_follows_the_session_in_another_directory() -> Test {
+    let mut state = loaded()?;
     update(
         &mut state,
         Msg::SelectSession {
             session_id: "ses_b".to_string(),
         },
     );
-    let info = session_in("ses_b", "in b", 2_000.0, "/work/b", false);
+    let info = session_in("ses_b", "in b", 2_000.0, "/work/b", false)?;
     assert_eq!(
         update(&mut state, Msg::SessionLoaded(Box::new(info.clone()))),
         vec![Effect::ChangeLocation {
@@ -141,14 +143,15 @@ fn the_location_follows_the_session_in_another_directory() {
         update(&mut state, Msg::SessionLoaded(Box::new(info))).is_empty(),
         "a directory already asked for is not asked again"
     );
-    at(&mut state, "/work/b");
-    let again = session_in("ses_b", "in b", 2_100.0, "/work/b", false);
+    at(&mut state, "/work/b")?;
+    let again = session_in("ses_b", "in b", 2_100.0, "/work/b", false)?;
     assert!(update(&mut state, Msg::SessionLoaded(Box::new(again))).is_empty());
+    Ok(())
 }
 
 #[test]
-fn cd_mid_session_moves_the_location_when_the_session_reports_it() {
-    let mut state = loaded();
+fn cd_mid_session_moves_the_location_when_the_session_reports_it() -> Test {
+    let mut state = loaded()?;
     update(
         &mut state,
         Msg::SelectSession {
@@ -169,13 +172,14 @@ fn cd_mid_session_moves_the_location_when_the_session_reports_it() {
             session_id: "ses_a".to_string(),
         },
     );
-    let info = session_in("ses_a", "in a", 3_100.0, "/work/c", false);
+    let info = session_in("ses_a", "in a", 3_100.0, "/work/c", false)?;
     assert_eq!(
         update(&mut state, Msg::SessionLoaded(Box::new(info))),
         vec![Effect::ChangeLocation {
             directory: "/work/c".to_string()
         }]
     );
+    Ok(())
 }
 
 fn no_model_state() -> Result<plasma_tui_core::AppState, Box<dyn std::error::Error>> {
@@ -266,8 +270,10 @@ fn without_a_connected_provider_the_rejection_says_how_to_connect() -> Test {
 
 #[test]
 fn a_picked_model_is_the_default_for_the_next_session() -> Test {
-    let mut state = plasma_tui_core::AppState::default();
-    state.preferred_model = parse_model_slug("chatgpt/gpt-x#high");
+    let mut state = plasma_tui_core::AppState {
+        preferred_model: parse_model_slug("chatgpt/gpt-x#high"),
+        ..Default::default()
+    };
     let effects = submitted(&mut state, "first prompt");
     let [Effect::CreateSession { model, .. }] = effects.as_slice() else {
         return Err("a session is created".into());
