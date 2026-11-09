@@ -18,7 +18,7 @@ Settings are files. `plasma` reads `config.toml` and the cells directory; the te
 
 ```toml
 model = "anthropic/claude-sonnet-4-5"   # default <cell>/<model>; PLASMA_MODEL wins
-effort = "high"                         # low, medium, high (default) or max
+effort = "high"                         # a level of your model (default high); /effort lists them
 
 [[rule]]
 tool = "shell"
@@ -37,7 +37,7 @@ events = ["input.submitted"]
 delivery = "request"                    # request (blocks, may inject or deny) or notification
 ```
 
-`effort` is the reasoning effort of every model call, clamped to the highest level the model takes; a model that takes none gets none. `/effort` in the TUI overrides it for one session (the session model becomes `<cell>/<model>#<effort>`). Unknown keys are an error. Rules are evaluated deny > ask > allow; reads are allowed and everything else asks by default, and a path outside the project root always asks. "Allow always" in a permission prompt adds a grant for the session or the project; grants are stored in the database, not in this file.
+`effort` is the reasoning effort of every model call. It is a label, not a fixed set: each model has its own levels (see Cells), and a label the model lacks is clamped to the nearest lower one it has; a model with no levels gets none. `/effort` in the TUI overrides it for one session (the session model becomes `<cell>/<model>#<effort>`). Unknown keys are an error. Rules are evaluated deny > ask > allow; reads are allowed and everything else asks by default, and a path outside the project root always asks. "Allow always" in a permission prompt adds a grant for the session or the project; grants are stored in the database, not in this file.
 
 ### Web
 
@@ -134,10 +134,25 @@ id = "meta-llama/Llama-3.3-70B-Instruct-Turbo"
 price = { input = 0.88, output = 0.88 } # USD per million tokens
 max_output = 16384                      # optional: sent as max_tokens
 context = 131072                        # optional: context window
-effort = "high"                         # optional: highest effort it takes; opts it into reasoning effort
+efforts = ["none", "low", "high", "xhigh"]  # optional: the levels this model takes, any labels
+default = "high"                        # optional: level used when none is chosen; must be in efforts
+mandatory = false                       # optional: the model always reasons (no "none")
+reasoning = false                       # optional: this model takes no effort at all
+thinking = "budget"                     # optional, anthropic wire: "adaptive", "budget" or "both"
+effort = "high"                         # legacy: the ladder low..max up to this level
 ```
 
-Built-in limits cover current Anthropic models (128K output, adaptive thinking; 64K and a thinking budget for the 4.5 models) and OpenAI `gpt-5*` and `gpt-6*` on the Responses wire. An unknown Anthropic model gets `max_tokens` 32000 and no thinking; an unknown OpenAI model gets neither an output cap nor reasoning effort. A chat-wire cell (a gateway such as LiteLLM) sends `reasoning_effort` for models named `claude-*`, `gpt-5*` or `gpt-6*` (a leading `vendor/` is ignored), capped at `high`, so the gateway returns reasoning; every other chat model gets no output cap and no effort, and a `[[models]]` entry with `effort` overrides this. Reasoning shows in the transcript only when the provider returns it: the Responses wire asks for `summary = "auto"` summaries, the chat wire reads `reasoning_content` and `reasoning`, and the `reasoning` setting in `/settings` shows or hides it.
+Also per cell: `discovery = "litellm"` (or `"none"`) and `style = "openrouter"` or `"deepseek"` for chat cells.
+
+Reasoning levels. A level is an opaque label (`[a-z0-9_-]`, up to 32; `off` is `none`). A model's levels come from the first source that knows them:
+
+1. `[[models]]` in the cell file (`efforts`, `default`, `reasoning = false`, legacy `effort`).
+2. What the provider reports, fetched in the background and cached for 24 hours under `~/.local/share/plasma/discovery/<cell>.json`: OpenRouter (`reasoning.supported_efforts`), Anthropic (`/v1/models` capabilities), ChatGPT (`supported_reasoning_levels`), Ollama (`/api/show` thinking values), LM Studio (reasoning capability), and LiteLLM gateways (`GET <base>/model/info`, then `/v1/model/info`, 5 s timeout, auto-detected on hosts that are not a known provider). `/reload` drops the cache. Discovery never blocks a request.
+3. A built-in table by model-name prefix (Claude, GPT-5/6, o-series, gpt-oss, Gemini 2.5/3, Grok 4.6/4.7, DeepSeek V4). An unknown model has no levels.
+
+`plasma doctor` shows the source and the levels of the selected model. `/effort` lists them with the default marked; `/effort <label>` sets one and `/effort default` clears it. A request spells the label per wire: `reasoning_effort` on chat cells, `reasoning.effort` on OpenRouter and the Responses wire, `thinking` plus `output_config.effort` on Anthropic (a token budget on the 4.5 models), and `thinking` enabled or disabled with `reasoning_effort` on DeepSeek. A label the model lacks is rejected when you pick it explicitly (`#<label>`) and clamped when it comes from `effort`.
+
+Built-in limits cover current Anthropic models (128K output, adaptive thinking; 64K and a thinking budget for the 4.5 models) and OpenAI `gpt-5*` and `gpt-6*` on the Responses wire. An unknown Anthropic model gets `max_tokens` 32000 and no thinking; an unknown OpenAI model, and every OpenAI-compatible chat model the table and the provider do not know, gets neither an output cap nor reasoning effort. On a chat-wire gateway the built-in levels of `claude-*` and `gpt-*` models stop at `high` until the gateway reports its own. Reasoning shows in the transcript only when the provider returns it: the Responses wire asks for `summary = "auto"` summaries, the chat wire reads `reasoning_content` and `reasoning`, and the `reasoning` setting in `/settings` shows or hides it.
 
 A cell's key comes from its environment variable, else from `~/.local/share/plasma/credentials/<cell name>`. Keys are never logged. `plasma login chatgpt` or `/login chatgpt` writes `credentials/chatgpt.json` (mode 0600) and refreshes it on demand. `/login <cell> <key>` writes `credentials/<cell>` (mode 0600); `/login custom <name> <base-url> [key]` also writes `cells/<name>/cell.toml`. Anthropic is API-key only. `plasma doctor` shows which cells have a credential.
 
