@@ -146,22 +146,9 @@ impl Kernel {
 
     /// A line in the transcript that no turn follows.
     async fn goal_note(&self, sid: &str, text: &str) -> Result<()> {
-        let (rid, mid) = (id("inbox"), id("msg"));
         let meta = json!({ KEY: "end", "source": KEY });
-        self.append(vec![
-            ev(
-                sid,
-                kind::PROMPT_QUEUED,
-                json!({ "request_id": rid, "text": text, "synthetic": true, "description": text, "metadata": meta }),
-            ),
-            ev(
-                sid,
-                kind::MESSAGE_CREATED,
-                json!({ "id": mid, "role": "user", "request_id": rid, "synthetic": true, "description": text, "metadata": meta }),
-            ),
-            crate::turn::part(sid, &mid, "text", "text", json!({ "text": text, "synthetic": true })),
-        ])
-        .await?;
+        self.append(crate::notify::note_events(sid, text, text, &meta))
+            .await?;
         Ok(())
     }
 

@@ -12,7 +12,8 @@ use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use crate::{Error, Job, Kernel, NewSession, Result, Signal, agent, ev, id, kind, now};
+use crate::notify::Note;
+use crate::{Error, Kernel, NewSession, Result, Signal, agent, ev, id, kind, now};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Task {
@@ -20,6 +21,9 @@ pub struct Task {
     pub parent_id: String,
     pub session_id: String,
     pub agent: String,
+    /// `agent` or `shell`.
+    #[serde(default = "agent_kind")]
+    pub kind: String,
     pub title: String,
     pub prompt: String,
     pub model: Option<String>,
@@ -29,10 +33,17 @@ pub struct Task {
     pub attempt: u32,
     pub result: Option<String>,
     pub error: Option<String>,
+    /// The output file of a `shell` task.
+    #[serde(default)]
+    pub log: Option<String>,
     pub created: i64,
     pub updated: i64,
     pub started: Option<i64>,
     pub completed: Option<i64>,
+}
+
+fn agent_kind() -> String {
+    "agent".into()
 }
 
 impl Task {
@@ -62,9 +73,9 @@ pub struct AgentResult {
 }
 
 pub(crate) struct Live {
-    task: Task,
+    pub(crate) task: Task,
     cancel: CancellationToken,
-    bg: Option<JoinHandle<()>>,
+    pub(crate) bg: Option<JoinHandle<()>>,
 }
 
 /// The newest snapshot of each task in `evs`, oldest task first.
@@ -110,15 +121,7 @@ impl Kernel {
         }
         let task_id = task_id.to_owned();
         self.query(move |r| {
-            let mut parents: Vec<String> = r
-                .sessions()?
-                .val
-                .into_iter()
-                .filter_map(|s| s.parent_id)
-                .collect();
-            parents.sort();
-            parents.dedup();
-            for p in parents {
+            for p in r.aggregates_with(kind::TASK_UPDATED)? {
                 if let Some(t) = fold(&r.aggregate(&p)?)
                     .into_iter()
                     .find(|t| t.id == task_id)
@@ -145,6 +148,9 @@ impl Kernel {
             .task(task_id)
             .await?
             .ok_or_else(|| Error::Agent(format!("unknown task {task_id}")))?;
+        if t.kind == "shell" {
+            return Err(Error::Agent("a shell task cannot be restarted".into()));
+        }
         if !t.done() {
             return Err(Error::Busy(t.session_id));
         }
@@ -285,6 +291,7 @@ impl Kernel {
             parent_id: parent.to_owned(),
             session_id: child,
             agent: def.name.clone(),
+            kind: agent_kind(),
             title: spec.description,
             prompt: spec.prompt,
             model,
@@ -293,6 +300,7 @@ impl Kernel {
             attempt: 1,
             result: None,
             error: None,
+            log: None,
             created: now,
             updated: now,
             started: Some(now),
@@ -402,25 +410,20 @@ impl Kernel {
         let h = tokio::spawn(async move {
             let res = k.finish_task(t.clone(), token).await;
             let (status, body) = match res {
-                Ok(r) => {
-                    let body = r.error.unwrap_or(r.text);
-                    (r.status, body)
-                }
+                Ok(r) if r.status == "completed" => (r.status, r.text),
+                Ok(r) => (r.status, r.error.unwrap_or(r.text)),
                 Err(e) => ("failed".into(), e.to_string()),
             };
-            // The model has no tool that takes a task or session ID, so the
-            // notification carries only what it can act on.
-            let text = format!(
-                "<task-notification>\n<summary>Agent \"{}\" {status}</summary>\n<result>{body}</result>\n</task-notification>",
-                t.title
+            k.notify(
+                &t.parent_id,
+                Note {
+                    id: t.id.clone(),
+                    attempt: t.attempt,
+                    title: t.title.clone(),
+                    status,
+                    body,
+                },
             );
-            let rid = format!("notify:{}:{}", t.id, t.attempt);
-            if let Err(e) = k
-                .enqueue(&t.parent_id, &rid, &text, Job::default(), false)
-                .await
-            {
-                k.error(&t.parent_id, &e.to_string());
-            }
         });
         match self.live_tasks().get_mut(&id) {
             Some(l) => l.bg = Some(h),
@@ -428,7 +431,13 @@ impl Kernel {
         }
     }
 
-    fn track(&self, t: &Task, token: &CancellationToken) {
+    pub(crate) fn has_bg(&self, sid: &str) -> bool {
+        self.live_tasks()
+            .values()
+            .any(|l| l.task.parent_id == sid && l.task.background && !l.task.done())
+    }
+
+    pub(crate) fn track(&self, t: &Task, token: &CancellationToken) {
         self.live_tasks().insert(
             t.id.clone(),
             Live {
@@ -440,7 +449,7 @@ impl Kernel {
     }
 
     /// Appends the snapshot; a finished task leaves the running set.
-    async fn save(&self, t: &Task) -> Result<()> {
+    pub(crate) async fn save(&self, t: &Task) -> Result<()> {
         {
             let mut live = self.live_tasks();
             if t.done() {
@@ -521,17 +530,9 @@ fn reason(e: &Event) -> String {
 /// Tasks a previous process left running end as cancelled; nothing resumes.
 pub(crate) fn recover(store: &mut plasma_store::Store) -> Result<()> {
     let read = store.reader()?;
-    let mut parents: Vec<String> = read
-        .sessions()?
-        .val
-        .into_iter()
-        .filter_map(|s| s.parent_id)
-        .collect();
-    parents.sort();
-    parents.dedup();
     let now = now();
     let mut evs = Vec::new();
-    for p in parents {
+    for p in read.aggregates_with(kind::TASK_UPDATED)? {
         for mut t in fold(&read.aggregate(&p)?).into_iter().filter(|t| !t.done()) {
             t.status = "cancelled".into();
             t.error = Some("The server restarted while the task ran".into());

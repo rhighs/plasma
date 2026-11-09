@@ -713,6 +713,9 @@ impl App {
     }
 
     async fn task(&self, t: plasma_kernel::Task) -> Res {
+        if t.session_id.is_empty() {
+            return Ok(view::task(&t, None));
+        }
         let child = t.session_id.clone();
         let usage = self
             .blocking(move |r| Ok(view::totals(&r.aggregate(&child)?)))

@@ -1006,6 +1006,9 @@ pub struct TaskInfo {
     #[serde(default)]
     pub model: Option<String>,
     pub background: bool,
+    /// `agent` or `shell`; absent from older servers, which only ran agents.
+    #[serde(default)]
+    pub kind: Option<String>,
     #[serde(default)]
     pub isolation: Option<TaskIsolation>,
     #[serde(default)]

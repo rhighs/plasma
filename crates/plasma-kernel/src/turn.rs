@@ -805,7 +805,7 @@ impl Kernel {
                 json!({ "message_id": mid, "part_id": part_id, "stream": stream, "delta": ch.data }),
             );
         };
-        let run = self.dispatch(&name, input.clone(), &ctx);
+        let run = self.dispatch(&sid, &name, input.clone(), &ctx);
         tokio::pin!(run);
         let res = loop {
             tokio::select! {
@@ -821,7 +821,15 @@ impl Kernel {
 
     /// MCP tools ask under the tool name `mcp` with the full tool name as the
     /// subject, so `pattern = "mcp__github__*"` covers one server.
-    async fn dispatch(&self, name: &str, input: Value, ctx: &Ctx) -> ToolRes {
+    async fn dispatch(&self, sid: &str, name: &str, input: Value, ctx: &Ctx) -> ToolRes {
+        if name == "shell" {
+            if plasma_tools::shell_is_background(&input) {
+                return self.shell_bg(sid, input, ctx).await;
+            }
+            if let Some(e) = self.shell_guard(sid, &input) {
+                return Err(e);
+            }
+        }
         if !name.starts_with(plasma_mcp::PREFIX) {
             return plasma_tools::run(name, input, ctx).await;
         }

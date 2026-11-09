@@ -13,6 +13,7 @@ use plasma_workflow::{self as wf, AgentCall, AgentOut, Detail};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+use crate::notify::Note;
 use crate::{AgentSpec, Kernel, Result, ev, id, kind};
 
 const PARALLEL: usize = 4;
@@ -206,10 +207,36 @@ impl Kernel {
             k: self.clone(),
             sid: start.session_id.clone(),
         };
+        let attempt = u32::try_from(
+            history
+                .iter()
+                .filter(|e| e.kind == wf::kind::STARTED || e.kind == wf::kind::RESUMED)
+                .count(),
+        )
+        .unwrap_or(u32::MAX)
+        .max(1);
         tokio::spawn(async move {
             let run_id = start.run_id.clone();
-            wf::run(&flow, start, &history, ctl).await;
+            let title = start.def.script.meta.name.clone();
+            let end = wf::run(&flow, start, &history, ctl).await;
             flow.k.live_workflows().remove(&run_id);
+            let (status, body) = match end {
+                wf::End::Completed(Value::String(s)) => ("completed", s),
+                wf::End::Completed(v) => ("completed", v.to_string()),
+                wf::End::Failed(e) => ("failed", e),
+                wf::End::Cancelled => ("cancelled", String::new()),
+                wf::End::Paused(_) => return,
+            };
+            flow.k.notify(
+                &flow.sid,
+                Note {
+                    id: run_id,
+                    attempt,
+                    title,
+                    status: status.into(),
+                    body,
+                },
+            );
         });
     }
 

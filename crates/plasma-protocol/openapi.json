@@ -31402,6 +31402,10 @@
           "background": {
             "type": "boolean"
           },
+          "kind": {
+            "type": "string",
+            "enum": ["agent", "shell"]
+          },
           "isolation": {
             "type": "string",
             "enum": ["worktree"]

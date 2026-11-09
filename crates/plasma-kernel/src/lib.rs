@@ -3,11 +3,13 @@
 //! durable event is broadcast after it commits.
 
 pub mod agent;
+mod bgshell;
 pub mod bindings;
 mod compact;
 mod goal;
 mod history;
 mod hooks;
+mod notify;
 pub mod prompt;
 mod task;
 mod turn;
@@ -229,6 +231,7 @@ struct Inner {
     /// Set by `shutdown`; nothing is admitted after it.
     stopping: AtomicBool,
     tasks: Mutex<HashMap<String, task::Live>>,
+    notes: Mutex<HashMap<String, notify::Notes>>,
     workflows: Mutex<HashMap<String, plasma_workflow::Control>>,
 }
 
@@ -326,9 +329,10 @@ impl Kernel {
         let drops = Arc::new(AtomicU64::new(0));
         let hooks = hooks(&cfg, &drops)?;
         let mut store = Store::open(dir)?;
-        let queued = recover(&mut store)?;
+        let mut queued = recover(&mut store)?;
         task::recover(&mut store)?;
         workflow::recover(&mut store)?;
+        queued.extend(notify::recover(&mut store)?);
         let read = store.reader()?;
         let head = Arc::new(AtomicI64::new(read.head()?));
         let (bus, _) = broadcast::channel(cfg.bus.max(1));
@@ -374,6 +378,7 @@ impl Kernel {
                 drops,
                 stopping: AtomicBool::new(false),
                 tasks: Mutex::new(HashMap::new()),
+                notes: Mutex::new(HashMap::new()),
                 workflows: Mutex::new(HashMap::new()),
             }),
         };

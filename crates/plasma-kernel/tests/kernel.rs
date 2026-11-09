@@ -1285,7 +1285,7 @@ async fn a_foreground_agent_returns_the_child_answer() -> Test {
 #[tokio::test]
 async fn a_background_agent_notifies_the_parent() -> Test {
     let e = env()?;
-    let (url, _) = serve(vec![
+    let (url, bodies) = serve(vec![
         agent_call("general-purpose", true),
         text("same"),
         text("same"),
@@ -1315,10 +1315,26 @@ async fn a_background_agent_notifies_the_parent() -> Test {
         .map(|(_, t)| t)
         .collect();
     assert_eq!(user.len(), 2);
-    assert!(user[1].starts_with("<task-notification>"), "{}", user[1]);
-    assert!(!user[1].contains(&t.id));
-    assert!(user[1].contains("<summary>Agent \"look around\" completed</summary>"));
-    assert!(user[1].contains("<result>same</result>"));
+    assert_eq!(
+        user[1],
+        format!(
+            "<task-notification>task {} \"look around\" completed\nsame</task-notification>",
+            t.id
+        )
+    );
+    let q = of(&events(&k, &sid).await?, kind::PROMPT_QUEUED)
+        .into_iter()
+        .find(|e| e.data["metadata"]["source"] == "task")
+        .ok_or("no notification")?
+        .data
+        .clone();
+    assert_eq!(q["synthetic"], true);
+    assert_eq!(q["description"], "task look around finished");
+    assert_eq!(q["metadata"]["task_id"], t.id.as_str());
+    assert_eq!(q["metadata"]["status"], "completed");
+    let b = bodies.lock().map_err(|_| "poisoned")?.clone();
+    let last = b.last().ok_or("no request")?.to_string();
+    assert!(last.contains(&t.id), "{last}");
     k.shutdown().await;
     Ok(())
 }
@@ -1333,7 +1349,7 @@ async fn a_background_agent_does_not_block_and_resumes_an_idle_parent() -> Test 
             json!({"subagent_type": "general-purpose", "description": "slow", "prompt": "work", "model": "child/m1", "run_in_background": true}),
         ),
         text("parent finished"),
-        text("notification received"),
+        text("unused"),
     ])
     .await?;
     let (child_url, _) = serve(vec![hang(&[])]).await?;
@@ -1351,9 +1367,21 @@ async fn a_background_agent_does_not_block_and_resumes_an_idle_parent() -> Test 
     assert_eq!(task.status, "running");
     assert!(task.background);
     assert!(k.cancel_task(&task.id));
-    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    let wait = async {
+        loop {
+            let t = texts(&k.reader().await?.messages(&sid)?.val);
+            if t.iter()
+                .any(|(r, x)| r == "user" && x.contains("cancelled"))
+            {
+                return Ok::<_, Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), wait).await??;
     let task = k.task(&task.id).await?.ok_or("no task")?;
     assert_eq!(task.status, "cancelled");
+    tokio::time::sleep(Duration::from_millis(300)).await;
     let msgs = k.reader().await?.messages(&sid)?.val;
     let texts = texts(&msgs);
     assert!(
@@ -1362,12 +1390,9 @@ async fn a_background_agent_does_not_block_and_resumes_an_idle_parent() -> Test 
             .any(|(role, text)| role == "assistant" && text == "parent finished")
     );
     assert!(texts.iter().any(|(role, text)| role == "user"
-        && text.contains("<summary>Agent \"slow\" cancelled</summary>")));
-    assert!(
-        texts
-            .iter()
-            .any(|(role, text)| role == "assistant" && text == "notification received")
-    );
+        && text.contains(&format!("task {} \"slow\" cancelled", task.id))));
+    assert!(!texts.iter().any(|(_, text)| text == "unused"));
+    assert_eq!(of(&events(&k, &sid).await?, kind::TURN_STARTED).len(), 1);
     k.shutdown().await;
     Ok(())
 }
@@ -1685,10 +1710,7 @@ async fn notified(
 ) -> Result<Event, Box<dyn std::error::Error>> {
     loop {
         let e = until_in(rx, sid, kind::PROMPT_QUEUED).await?;
-        if e.data["request_id"]
-            .as_str()
-            .is_some_and(|r| r.starts_with("notify:"))
-        {
+        if e.data["request_id"].as_str().is_some() && e.data["metadata"]["source"] == "task" {
             return Ok(e);
         }
     }
@@ -3415,6 +3437,442 @@ async fn a_new_session_has_a_uuid_and_an_old_ses_id_keeps_working() -> Test {
 
     k.set_title("ses_0001", "renamed").await?;
     k.prompt("ses_0001", "r1", "hello").await?;
+    k.shutdown().await;
+    Ok(())
+}
+
+fn shell_cfg(e: &Env, url: &str, action: Action) -> Result<Config, Box<dyn std::error::Error>> {
+    let mut c = cfg(&e.data, url);
+    c.rules.push(Rule::new("shell", "*", action)?);
+    Ok(c)
+}
+
+fn bg_agent(d: &str) -> (&'static str, &'static str, Value) {
+    let spec = json!({"subagent_type": "general-purpose", "description": d, "prompt": "work", "run_in_background": true});
+    (if d == "a" { "call_a" } else { "call_b" }, "agent", spec)
+}
+
+async fn user_texts(k: &Kernel, sid: &str) -> Result<Vec<String>, Error> {
+    Ok(texts(&k.reader().await?.messages(sid)?.val)
+        .into_iter()
+        .filter(|(r, _)| r == "user")
+        .map(|(_, t)| t)
+        .collect())
+}
+
+async fn wait_user(
+    k: &Kernel,
+    sid: &str,
+    f: impl Fn(&[String]) -> bool,
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let wait = async {
+        loop {
+            let t = user_texts(k, sid).await?;
+            if f(&t) {
+                return Ok::<_, Error>(t);
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    Ok(tokio::time::timeout(Duration::from_secs(10), wait).await??)
+}
+
+async fn tool_results(k: &Kernel, sid: &str) -> Result<Vec<(String, String)>, Error> {
+    Ok(k.reader()
+        .await?
+        .messages(sid)?
+        .val
+        .iter()
+        .flat_map(|m| &m.parts)
+        .filter(|p| p.kind == "tool")
+        .map(|p| {
+            (
+                p.data["status"].as_str().unwrap_or_default().to_owned(),
+                p.data["output"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect())
+}
+
+#[tokio::test]
+async fn a_task_that_ends_during_a_turn_joins_it_at_the_step_boundary() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![
+        calls(&[
+            bg_agent("a"),
+            ("call_s", "shell", json!({"command": "sleep 1"})),
+        ]),
+        text("same"),
+        text("done"),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, shell_cfg(&e, &url, Action::Allow)?)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "go").await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    let t = &k.tasks(&sid)?[0];
+    let b = bodies.lock().map_err(|_| "poisoned")?.clone();
+    assert_eq!(b.len(), 3);
+    assert!(b[2].to_string().contains(&t.id), "{}", b[2]);
+    assert_eq!(of(&events(&k, &sid).await?, kind::TURN_STARTED).len(), 1);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn tasks_that_end_together_are_one_message() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![
+        calls(&[
+            bg_agent("a"),
+            bg_agent("b"),
+            ("call_s", "shell", json!({"command": "sleep 1"})),
+        ]),
+        text("same"),
+        text("same"),
+        text("done"),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, shell_cfg(&e, &url, Action::Allow)?)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "go").await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    let user = user_texts(&k, &sid).await?;
+    assert_eq!(user.len(), 2, "{user:?}");
+    assert_eq!(user[1].matches("<task-notification>task ").count(), 2);
+    let b = bodies.lock().map_err(|_| "poisoned")?.clone();
+    assert!(
+        b.iter()
+            .any(|x| x.to_string().contains("<task-notification>"))
+    );
+    let q = of(&events(&k, &sid).await?, kind::PROMPT_QUEUED)
+        .into_iter()
+        .filter(|e| e.data["metadata"]["source"] == "task")
+        .count();
+    assert_eq!(q, 1);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_task_notifies_with_its_error() -> Test {
+    let e = env()?;
+    let bad = Script {
+        head: "HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n",
+        chunks: vec!["{}".into()],
+        hang: false,
+    };
+    let (url, _) = serve(vec![
+        calls(&[
+            bg_agent("a"),
+            ("call_s", "shell", json!({"command": "sleep 1"})),
+        ]),
+        bad,
+        text("done"),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, shell_cfg(&e, &url, Action::Allow)?)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "go").await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    let t = &k.tasks(&sid)?[0];
+    assert_eq!(t.status, "failed");
+    let user = user_texts(&k, &sid).await?;
+    assert!(
+        user[1].starts_with(&format!("<task-notification>task {} \"look around\"", t.id))
+            || user[1].contains(" \"a\" failed\n"),
+        "{}",
+        user[1]
+    );
+    let q = of(&events(&k, &sid).await?, kind::PROMPT_QUEUED)
+        .into_iter()
+        .find(|e| e.data["metadata"]["source"] == "task")
+        .ok_or("no notification")?
+        .data["metadata"]["status"]
+        .clone();
+    assert_eq!(q, "failed");
+    k.shutdown().await;
+    Ok(())
+}
+
+fn task_json(sid: &str) -> Value {
+    json!({
+        "id": "task_old", "parent_id": sid, "session_id": "child", "agent": "general-purpose",
+        "title": "old", "prompt": "p", "model": null, "background": true, "status": "completed",
+        "attempt": 1, "result": "late", "error": null, "created": 1, "updated": 2,
+        "started": 1, "completed": 2
+    })
+}
+
+#[tokio::test]
+async fn a_finished_task_the_parent_never_heard_of_is_notified_once_after_a_restart() -> Test {
+    let e = env()?;
+    let (url, _) = serve(Vec::new()).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = session(&k, &e).await?;
+    k.shutdown().await;
+    drop(k);
+    Store::open(&e.data)?.append(vec![NewEvent {
+        id: "ev_task_old".into(),
+        aggregate_id: sid.clone(),
+        kind: kind::TASK_UPDATED.into(),
+        version: 1,
+        data: json!({ "task": task_json(&sid) }),
+    }])?;
+
+    let (url, _) = serve(vec![text("noted")]).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let user = wait_user(&k, &sid, |u| !u.is_empty()).await?;
+    assert_eq!(
+        user,
+        ["<task-notification>task task_old \"old\" completed\nlate</task-notification>"]
+    );
+    wait_user(&k, &sid, |_| true).await?;
+    until_idle(&k, &sid).await?;
+    k.shutdown().await;
+    drop(k);
+
+    let (url, bodies) = serve(vec![text("again")]).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(user_texts(&k, &sid).await?.len(), 1);
+    assert!(bodies.lock().map_err(|_| "poisoned")?.is_empty());
+    k.shutdown().await;
+    Ok(())
+}
+
+async fn until_idle(k: &Kernel, sid: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let wait = async {
+        loop {
+            let evs = events(k, sid).await?;
+            let started = of(&evs, kind::TURN_STARTED).len();
+            let finished = of(&evs, kind::TURN_FINISHED).len();
+            if started > 0 && started == finished {
+                return Ok::<_, Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    Ok(tokio::time::timeout(Duration::from_secs(10), wait).await??)
+}
+
+fn alive(pid: &str) -> bool {
+    std::process::Command::new("kill")
+        .args(["-0", pid])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+#[tokio::test]
+async fn a_background_shell_returns_at_once_logs_and_notifies_with_the_exit_code() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![
+        tool(
+            "call_s",
+            "shell",
+            json!({"command": "echo hi; echo oops >&2; exit 3", "run_in_background": true}),
+        ),
+        text("started"),
+        text("noted"),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, shell_cfg(&e, &url, Action::Allow)?)?;
+    let sid = session(&k, &e).await?;
+    k.prompt(&sid, "r1", "go").await?;
+    let user = wait_user(&k, &sid, |u| u.len() > 1).await?;
+    let out = tool_results(&k, &sid).await?;
+    assert_eq!(out[0].0, "completed");
+    assert!(out[0].1.starts_with("started task task_"), "{}", out[0].1);
+    assert!(out[0].1.ends_with("; you will be notified when it exits"));
+    let t = k.tasks(&sid)?.into_iter().next().ok_or("no task")?;
+    assert_eq!(
+        (t.kind.as_str(), t.status.as_str(), t.background),
+        ("shell", "failed", true)
+    );
+    assert_eq!(t.error.as_deref(), Some("exit 3"));
+    let log = t.log.clone().ok_or("no log")?;
+    assert!(log.contains(&format!("tasks/{}.log", t.id)));
+    let body = std::fs::read_to_string(&log)?;
+    assert!(body.contains("hi") && body.contains("oops"), "{body}");
+    assert!(user[1].starts_with(&format!("<task-notification>task {} \"echo hi", t.id)));
+    assert!(user[1].contains(" failed\nexit 3\n"), "{}", user[1]);
+    assert!(user[1].contains("hi"));
+    assert!(user[1].contains(&format!("full log: {log}")));
+    assert_eq!(k.task(&t.id).await?.as_ref(), Some(&t));
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancelling_a_background_shell_kills_its_process_group() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![
+        tool(
+            "call_s",
+            "shell",
+            json!({"command": "sleep 300 & echo $! > pid.txt; wait", "run_in_background": true}),
+        ),
+        text("started"),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, shell_cfg(&e, &url, Action::Allow)?)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "go").await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    let read_pid = async {
+        loop {
+            if let Ok(p) = std::fs::read_to_string(e.work.join("pid.txt"))
+                && p.ends_with('\n')
+            {
+                return p.trim().to_owned();
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    let pid = tokio::time::timeout(Duration::from_secs(10), read_pid).await?;
+    assert!(alive(&pid));
+    let t = k.tasks(&sid)?.into_iter().next().ok_or("no task")?;
+    assert_eq!(t.status, "running");
+    assert!(k.cancel_task(&t.id));
+    task_status(&k, &sid, "cancelled").await?;
+    let wait = async {
+        while alive(&pid) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), wait).await?;
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_background_shell_follows_the_shell_permission_rules() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![
+        tool(
+            "call_s",
+            "shell",
+            json!({"command": "true", "run_in_background": true}),
+        ),
+        text("denied"),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, shell_cfg(&e, &url, Action::Deny)?)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "go").await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    assert!(k.tasks(&sid)?.is_empty());
+    assert_eq!(tool_results(&k, &sid).await?[0].0, "error");
+    k.shutdown().await;
+
+    let e = env()?;
+    let (url, _) = serve(vec![
+        tool(
+            "call_s",
+            "shell",
+            json!({"command": "true", "run_in_background": true}),
+        ),
+        text("started"),
+        text("noted"),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "go").await?;
+    let req = opened(&mut rx).await?;
+    assert!(k.tasks(&sid)?.is_empty());
+    assert!(k.reply(&request_id(&req)?, Reply::Allow));
+    task_status(&k, &sid, "completed").await?;
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lone_sleep_is_refused_only_while_a_background_task_runs() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![
+        tool(
+            "call_s",
+            "shell",
+            json!({"command": "sleep 300", "run_in_background": true}),
+        ),
+        tool("call_w", "shell", json!({"command": "sleep 60"})),
+        text("ok"),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, shell_cfg(&e, &url, Action::Allow)?)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    let start = std::time::Instant::now();
+    k.prompt(&sid, "r1", "go").await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    assert!(start.elapsed() < Duration::from_secs(10));
+    let out = tool_results(&k, &sid).await?;
+    assert_eq!(out[1].0, "error");
+    assert!(out[1].1.contains("not run"), "{}", out[1].1);
+    let t = k.tasks(&sid)?.into_iter().next().ok_or("no task")?;
+    assert!(k.cancel_task(&t.id));
+    task_status(&k, &sid, "cancelled").await?;
+    k.shutdown().await;
+
+    let e = env()?;
+    let (url, _) = serve(vec![
+        tool(
+            "call_w",
+            "shell",
+            json!({"command": "sleep 31", "timeout": 200}),
+        ),
+        text("ok"),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, shell_cfg(&e, &url, Action::Allow)?)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "go").await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    let out = tool_results(&k, &sid).await?;
+    assert!(!out[0].1.contains("not run"), "{}", out[0].1);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_storm_of_notifications_collapses_into_one_summary_line() -> Test {
+    let e = env()?;
+    let ids: Vec<String> = (0..25).map(|i| format!("call_{i}")).collect();
+    let cs: Vec<(&str, &str, Value)> = ids
+        .iter()
+        .map(|i| {
+            (
+                i.as_str(),
+                "shell",
+                json!({"command": "true", "run_in_background": true}),
+            )
+        })
+        .collect();
+    let mut scripts = vec![calls(&cs)];
+    scripts.extend((0..30).map(|_| text("ok")));
+    let (url, _) = serve(scripts).await?;
+    let k = Kernel::open(&e.data, shell_cfg(&e, &url, Action::Allow)?)?;
+    let sid = session(&k, &e).await?;
+    k.prompt(&sid, "r1", "go").await?;
+    let count = |u: &[String]| {
+        let all = u.join("\n");
+        (
+            all.matches("<task-notification>task ").count(),
+            all.matches("5 more tasks finished").count(),
+        )
+    };
+    wait_user(&k, &sid, |u| count(u) == (20, 1)).await?;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(count(&user_texts(&k, &sid).await?), (20, 1));
     k.shutdown().await;
     Ok(())
 }
