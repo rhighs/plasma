@@ -172,8 +172,11 @@ pub fn all() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "shell",
-            description: "Run a command with sh -c in the project directory; cd and exports do not persist between calls. Quote paths with spaces. No stdin: never run interactive commands (editors, pagers, prompts). Only the last 30KB of output is kept; filter long output. timeout is in ms (default 120000, max 600000).",
-            schema: obj(json!({ "command": s, "timeout": i }), &["command"]),
+            description: "Run sh -c in the project directory, or in cwd; cd and exports do not persist. Quote paths with spaces. No stdin: never run interactive commands. Only the last 30KB of output is kept; filter long output. timeout is in ms (default 120000, max 600000).",
+            schema: obj(
+                json!({ "command": s, "timeout": i, "cwd": s }),
+                &["command"],
+            ),
         },
         ToolSpec {
             name: "web_fetch",

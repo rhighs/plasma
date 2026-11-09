@@ -18,18 +18,29 @@ const KEEP: usize = 30 * 1024;
 pub(crate) struct ShellArgs {
     command: String,
     timeout: Option<u64>,
+    cwd: Option<String>,
 }
 
 /// Runs `sh -c` in its own process group. Timeout, cancellation, dropping the
 /// call and a normal exit all kill the whole group, so a background child
 /// never outlives the call. Output beyond the kept tail is drained and dropped.
 pub(crate) async fn run(args: ShellArgs, ctx: &Ctx) -> Result<Output, Error> {
-    check(ctx, "shell", &args.command, false).await?;
+    let (dir, outside) = match &args.cwd {
+        Some(cwd) => {
+            let t = crate::fs::resolve(ctx, cwd);
+            if !t.path.is_dir() {
+                return Err(Error::Failed(format!("{} is not a directory", t.subject)));
+            }
+            (t.path, t.outside)
+        }
+        None => (ctx.cwd.clone(), false),
+    };
+    check(ctx, "shell", &args.command, outside).await?;
     let timeout = Duration::from_millis(args.timeout.unwrap_or(DEFAULT_TIMEOUT).min(MAX_TIMEOUT));
     let mut cmd = Command::new("sh");
     cmd.arg("-c")
         .arg(&args.command)
-        .current_dir(&ctx.cwd)
+        .current_dir(&dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

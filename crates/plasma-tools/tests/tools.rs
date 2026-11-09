@@ -328,6 +328,62 @@ async fn shell_streams_output_and_reports_the_exit_code() -> R {
 }
 
 #[tokio::test]
+async fn shell_cwd_inside_the_root_runs_there_without_asking() -> R {
+    let dir = tempfile::tempdir()?;
+    std::fs::create_dir(dir.path().join("sub"))?;
+    let (ask, log) = answer(Reply::Deny(None));
+    let c = ctx(dir.path(), allow_shell()?, ask);
+    let out = run("shell", json!({ "command": "pwd", "cwd": "sub" }), &c).await?;
+    assert!(out.text.trim_end().ends_with("/sub"), "{}", out.text);
+    assert!(asked(&log).is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn shell_cwd_outside_the_root_asks_even_when_shell_is_allowed() -> R {
+    let base = tempfile::tempdir()?;
+    let root = base.path().join("root");
+    let other = base.path().join("other");
+    std::fs::create_dir(&root)?;
+    std::fs::create_dir(&other)?;
+    let (ask, log) = answer(Reply::Allow);
+    let c = ctx(&root, allow_shell()?, ask);
+    let cwd = other.display().to_string();
+    let out = run("shell", json!({ "command": "pwd", "cwd": cwd }), &c).await?;
+    assert!(out.text.trim_end().ends_with("/other"), "{}", out.text);
+    assert!(matches!(
+        asked(&log).first(),
+        Some(Request::Permission { outside: true, .. })
+    ));
+    let (ask, _) = answer(Reply::Deny(None));
+    let c = ctx(&root, allow_shell()?, ask);
+    let err = run(
+        "shell",
+        json!({ "command": "pwd", "cwd": other.display().to_string() }),
+        &c,
+    )
+    .await
+    .err()
+    .ok_or("a refused outside cwd must fail")?;
+    assert!(matches!(err, Error::Denied(_)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn shell_cwd_must_be_a_directory() -> R {
+    let dir = tempfile::tempdir()?;
+    std::fs::write(dir.path().join("f"), "x")?;
+    let (ask, _) = answer(Reply::Allow);
+    let c = ctx(dir.path(), allow_shell()?, ask);
+    let err = run("shell", json!({ "command": "pwd", "cwd": "f" }), &c)
+        .await
+        .err()
+        .ok_or("a file is not a cwd")?;
+    assert!(err.to_string().contains("is not a directory"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn shell_timeout_kills_the_process() -> R {
     let dir = tempfile::tempdir()?;
     let (ask, _) = answer(Reply::Deny(None));
