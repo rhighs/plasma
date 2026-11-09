@@ -472,7 +472,7 @@ pub struct Runtime {
     reasoning_touched: BTreeSet<String>,
     log: Logger,
     /// When the handshake arrived (the server is ready); cleared by the first
-    /// frame, which logs the cold-start time the smoke gates on.
+    /// frame, which logs the cold-start time.
     handshake_at: Option<std::time::Instant>,
     /// The launch arguments: a connect that finds no active session resumes
     /// the newest one only for `--continue`.
@@ -1465,9 +1465,8 @@ impl Runtime {
         if let Msg::Connection { status, .. } = &msg {
             self.log.event(&format!("connection {status:?}"));
         }
-        // The PTY smoke (script/smoke/plasma-rust-smoke.py) waits on these
-        // lines to see a turn settle. They carry the event type and session
-        // id only, never a transcript body.
+        // These lines carry the event type and session id only, never a
+        // transcript body.
         if let Msg::Event(event) = &msg
             && (event.event_type.starts_with("session.execution")
                 || event.event_type == "session.status")

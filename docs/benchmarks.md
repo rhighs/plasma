@@ -5,7 +5,6 @@ Repeatable measurements. Run them again before and after a change to a measured 
 | Command | Measures |
 |---|---|
 | `cargo test --release -p plasma-tui --test replay_bench -- --nocapture` | Rust TUI: frame time during a recorded 200-delta/s stream into a 10,000-line transcript, resident memory, render-queue bounds, and idle repaints |
-| `python3 -I script/smoke/plasma-rust-smoke.py` | The all-Rust `plasma` end to end in a real PTY against a mock OpenAI-compatible cell: launch, stream, approve, allow-always, `!shell`, interrupt, quit, terminal restore, registration cleanup. It prints the time to the first answer. |
 
 ## Rust TUI
 
