@@ -36,6 +36,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_init.sql"),
     include_str!("../migrations/0002_grants.sql"),
     include_str!("../migrations/0003_session_metadata.sql"),
+    include_str!("../migrations/0004_event_type.sql"),
 ];
 const EVENT_SELECT: &str =
     "SELECT stream_seq, id, aggregate_id, aggregate_seq, type, version, data, created FROM events";
@@ -383,6 +384,15 @@ impl Reader {
             "{EVENT_SELECT} WHERE aggregate_id = ?1 ORDER BY aggregate_seq"
         ))?;
         collect(stmt.query([id])?)
+    }
+
+    /// The aggregates that have at least one event of `kind`.
+    pub fn aggregates_with(&self, kind: &str) -> Result<Vec<String>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT DISTINCT aggregate_id FROM events WHERE type = ?1")?;
+        let rows = stmt.query_map([kind], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// The aggregate of an event whose id is `{prefix}{aggregate}{suffix}`.

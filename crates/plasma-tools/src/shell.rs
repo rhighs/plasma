@@ -1,11 +1,15 @@
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::process::Stdio;
 use std::time::Duration;
 
 use serde::Deserialize;
-use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep_until};
+use tokio_util::sync::CancellationToken;
 
 use crate::permission::check;
 use crate::{Chunk, Ctx, Error, Output, Stream};
@@ -13,6 +17,8 @@ use crate::{Chunk, Ctx, Error, Output, Stream};
 const DEFAULT_TIMEOUT: u64 = 120_000;
 const MAX_TIMEOUT: u64 = 600_000;
 const KEEP: usize = 30 * 1024;
+const LOG_CAP: usize = 5 * 1024 * 1024;
+const TAIL_LINES: usize = 40;
 
 #[derive(Deserialize)]
 pub(crate) struct ShellArgs {
@@ -21,26 +27,36 @@ pub(crate) struct ShellArgs {
     cwd: Option<String>,
 }
 
-/// Runs `sh -c` in its own process group. Timeout, cancellation, dropping the
-/// call and a normal exit all kill the whole group, so a background child
-/// never outlives the call. Output beyond the kept tail is drained and dropped.
-pub(crate) async fn run(args: ShellArgs, ctx: &Ctx) -> Result<Output, Error> {
-    let (dir, outside) = match &args.cwd {
+pub struct BgEnd {
+    pub exit: Option<i32>,
+    pub cancelled: bool,
+    pub timed_out: bool,
+    pub tail: String,
+}
+
+pub type Bg = Pin<Box<dyn Future<Output = BgEnd> + Send>>;
+
+fn workdir(args: &ShellArgs, ctx: &Ctx) -> Result<(PathBuf, bool), Error> {
+    match &args.cwd {
         Some(cwd) => {
             let t = crate::fs::resolve(ctx, cwd);
             if !t.path.is_dir() {
                 return Err(Error::Failed(format!("{} is not a directory", t.subject)));
             }
-            (t.path, t.outside)
+            Ok((t.path, t.outside))
         }
-        None => (ctx.cwd.clone(), false),
-    };
-    check(ctx, "shell", &args.command, outside).await?;
-    let timeout = Duration::from_millis(args.timeout.unwrap_or(DEFAULT_TIMEOUT).min(MAX_TIMEOUT));
+        None => Ok((ctx.cwd.clone(), false)),
+    }
+}
+
+fn launch(
+    command: &str,
+    dir: &Path,
+) -> Result<(tokio::process::Child, Group, mpsc::Receiver<Chunk>), Error> {
     let mut cmd = Command::new("sh");
     cmd.arg("-c")
-        .arg(&args.command)
-        .current_dir(&dir)
+        .arg(command)
+        .current_dir(dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -50,15 +66,121 @@ pub(crate) async fn run(args: ShellArgs, ctx: &Ctx) -> Result<Output, Error> {
     let mut child = cmd
         .spawn()
         .map_err(|err| Error::Failed(format!("cannot start sh: {err}")))?;
-    let mut group = Group(child.id());
-    let (tx, mut rx) = mpsc::channel(64);
+    let group = Group(child.id());
+    let (tx, rx) = mpsc::channel(64);
     if let Some(out) = child.stdout.take() {
         tokio::spawn(pump(out, Stream::Stdout, tx.clone()));
     }
     if let Some(err) = child.stderr.take() {
         tokio::spawn(pump(err, Stream::Stderr, tx.clone()));
     }
-    drop(tx);
+    Ok((child, group, rx))
+}
+
+pub(crate) fn is_background(args: &serde_json::Value) -> bool {
+    args.get("run_in_background")
+        .and_then(serde_json::Value::as_bool)
+        == Some(true)
+}
+
+/// Checks permission and starts the command exactly as a foreground call
+/// would, then returns its completion. The command writes `log` (capped) and
+/// ends on exit, `cancel`, or the call's own `timeout`; dropping the returned
+/// future kills the process group. The call's cancellation does not apply.
+pub(crate) async fn start_bg(
+    args: ShellArgs,
+    ctx: &Ctx,
+    log: &Path,
+    cancel: CancellationToken,
+) -> Result<Bg, Error> {
+    let (dir, outside) = workdir(&args, ctx)?;
+    check(ctx, "shell", &args.command, outside).await?;
+    if let Some(parent) = log.parent() {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|err| Error::Failed(format!("cannot create {}: {err}", parent.display())))?;
+    }
+    let mut file = tokio::fs::File::create(log)
+        .await
+        .map_err(|err| Error::Failed(format!("cannot create {}: {err}", log.display())))?;
+    let (child, group, rx) = launch(&args.command, &dir)?;
+    let deadline = args
+        .timeout
+        .map(|ms| Instant::now() + Duration::from_millis(ms));
+    Ok(Box::pin(async move {
+        let (mut child, mut group, mut rx) = (child, group, rx);
+        let mut kept = String::new();
+        let mut written = 0;
+        let mut capped = false;
+        let mut status = None;
+        let mut closed = false;
+        let mut end = BgEnd {
+            exit: None,
+            cancelled: false,
+            timed_out: false,
+            tail: String::new(),
+        };
+        loop {
+            if closed && status.is_some() {
+                break;
+            }
+            tokio::select! {
+                chunk = rx.recv(), if !closed => match chunk {
+                    Some(chunk) => {
+                        keep(&mut kept, &chunk.data);
+                        let room = LOG_CAP.saturating_sub(written);
+                        if room == 0 {
+                            capped = true;
+                        } else {
+                            let mut n = chunk.data.len().min(room);
+                            while !chunk.data.is_char_boundary(n) {
+                                n -= 1;
+                            }
+                            let _ = file.write_all(&chunk.data.as_bytes()[..n]).await;
+                            written += n;
+                            capped |= n < chunk.data.len();
+                        }
+                    }
+                    None => closed = true,
+                },
+                exit = child.wait(), if status.is_none() => {
+                    status = Some(exit.ok().and_then(|s| s.code()));
+                    kill_group(group.0.take());
+                }
+                () = cancel.cancelled() => {
+                    end.cancelled = true;
+                    break;
+                }
+                () = async { match deadline {
+                    Some(d) => sleep_until(d).await,
+                    None => std::future::pending().await,
+                } } => {
+                    end.timed_out = true;
+                    break;
+                }
+            }
+        }
+        kill_group(group.0.take());
+        let _ = child.kill().await;
+        if capped {
+            let _ = file.write_all(b"\n(log truncated at 5 MB)\n").await;
+        }
+        let _ = file.flush().await;
+        end.exit = status.flatten();
+        let lines: Vec<&str> = kept.lines().collect();
+        end.tail = lines[lines.len().saturating_sub(TAIL_LINES)..].join("\n");
+        end
+    }))
+}
+
+/// Runs `sh -c` in its own process group. Timeout, cancellation, dropping the
+/// call and a normal exit all kill the whole group, so a background child
+/// never outlives the call. Output beyond the kept tail is drained and dropped.
+pub(crate) async fn run(args: ShellArgs, ctx: &Ctx) -> Result<Output, Error> {
+    let (dir, outside) = workdir(&args, ctx)?;
+    check(ctx, "shell", &args.command, outside).await?;
+    let timeout = Duration::from_millis(args.timeout.unwrap_or(DEFAULT_TIMEOUT).min(MAX_TIMEOUT));
+    let (mut child, mut group, mut rx) = launch(&args.command, &dir)?;
 
     let deadline = Instant::now() + timeout;
     let mut kept = String::new();
@@ -112,6 +234,40 @@ pub(crate) async fn run(args: ShellArgs, ctx: &Ctx) -> Result<Output, Error> {
         exit,
         ..Output::default()
     })
+}
+
+pub(crate) fn long_sleep(command: &str) -> bool {
+    let c = command.trim();
+    let Some(rest) = c
+        .strip_prefix("sleep")
+        .filter(|r| r.starts_with(char::is_whitespace))
+    else {
+        return false;
+    };
+    let rest = rest.trim_start();
+    let end = rest
+        .find(|ch: char| !ch.is_ascii_digit() && ch != '.')
+        .unwrap_or(rest.len());
+    let Ok(n) = rest[..end].parse::<f64>() else {
+        return false;
+    };
+    let mut tail = &rest[end..];
+    let mut unit = 1.0;
+    if let Some(u) = tail.chars().next().filter(|u| matches!(u, 's' | 'm' | 'h')) {
+        unit = match u {
+            'm' => 60.0,
+            'h' => 3600.0,
+            _ => 1.0,
+        };
+        tail = &tail[1..];
+    }
+    let tail = tail.trim_start();
+    let ok = tail.is_empty()
+        || tail
+            .strip_prefix("&&")
+            .or_else(|| tail.strip_prefix(';'))
+            .is_some_and(|r| !r.trim().is_empty());
+    ok && n * unit >= 30.0
 }
 
 async fn pump(mut src: impl AsyncRead + Unpin, stream: Stream, tx: mpsc::Sender<Chunk>) {

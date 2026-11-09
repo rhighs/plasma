@@ -172,9 +172,9 @@ pub fn all() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "shell",
-            description: "Run sh -c in the project directory, or in cwd; cd and exports do not persist. Quote paths with spaces. No stdin: never run interactive commands. Only the last 30KB of output is kept; filter long output. timeout is in ms (default 120000, max 600000).",
+            description: "Run sh -c in the project directory, or cwd; cd and exports do not persist. No stdin. Only the last 30KB of output is kept. timeout in ms (default 120000, max 600000). Never sleep or poll: run_in_background returns at once and notifies you on exit.",
             schema: obj(
-                json!({ "command": s, "timeout": i, "cwd": s }),
+                json!({ "command": s, "timeout": i, "cwd": s, "run_in_background": b }),
                 &["command"],
             ),
         },
@@ -222,6 +222,28 @@ pub async fn run(name: &str, args: Value, ctx: &Ctx) -> Result<Output, Error> {
         "question" => form::ask_user(args, ctx).await,
         _ => Err(Error::Unknown(name.to_string())),
     }
+}
+
+pub use shell::{Bg, BgEnd};
+
+pub fn shell_is_background(args: &Value) -> bool {
+    shell::is_background(args)
+}
+
+/// Starts a shell command in the background; see `shell::start_bg`.
+pub async fn shell_start_bg(
+    args: Value,
+    ctx: &Ctx,
+    log: &Path,
+    cancel: CancellationToken,
+) -> Result<Bg, Error> {
+    shell::start_bg(parse(args)?, ctx, log, cancel).await
+}
+
+/// True when `command` only sleeps for 30 seconds or more, alone or ahead of
+/// `&&` or `;` and another command.
+pub fn is_long_sleep(command: &str) -> bool {
+    shell::long_sleep(command)
 }
 
 /// Applies the permission rules to a tool this crate does not run, such as an

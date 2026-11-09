@@ -718,3 +718,22 @@ fn an_exact_rule_matches_backslashes_and_glob_characters_literally() -> R {
     assert_eq!(rules.evaluate("shell", r"printf 'an' > out1x.txt "), None);
     Ok(())
 }
+
+#[test]
+fn only_a_lone_sleep_of_thirty_seconds_or_more_counts() {
+    use plasma_tools::is_long_sleep as long;
+    assert!(long("sleep 60"));
+    assert!(long("  sleep 30s  "));
+    assert!(long("sleep 1m"));
+    assert!(long("sleep 0.5h"));
+    assert!(long("sleep 60; git diff --stat"));
+    assert!(long("sleep 45 && echo done"));
+    assert!(!long("sleep 29"));
+    assert!(!long("sleep 1"));
+    assert!(!long("sleep 60;"));
+    assert!(!long("sleep"));
+    assert!(!long("sleep 60 | cat"));
+    assert!(!long("echo x; sleep 60"));
+    assert!(!long("sleepy 60"));
+    assert!(!long("sleep 60d"));
+}
