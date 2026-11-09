@@ -1039,8 +1039,7 @@ impl Kernel {
             .or(self.inner.cfg.model.as_deref())
             .ok_or_else(|| {
                 Error::NoModel(
-                    "no model selected: connect a provider and pick a model such as anthropic/claude-sonnet-4-5"
-                        .into(),
+                    "no model selected: run /models, or set model in ~/.plasma/config.toml".into(),
                 )
             })?;
         self.resolve(model).await

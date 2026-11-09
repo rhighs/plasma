@@ -191,7 +191,7 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 |---|---|---|---|---|
 | `/new` |  |  | client | Start a new session with the next prompt, keeping the model and agent. |
 | `/clear` |  |  | client | Like /new, and clear the screen. |
-| `/sessions` | `/resume`, `/continue` | `ctrl+s` | client | Switch to another session. |
+| `/sessions` | `/resume`, `/continue` | `ctrl+s` | client | Switch to a session in any directory; tab limits the list to this one. |
 | `/rename [title]` |  |  | client | Rename the session; without a title the server writes one. |
 | `/fork` |  |  | client | Copy the session into a new one and switch to it. |
 | `/export [md\|json]` |  |  | client | Write the transcript to a file in the temporary directory. |
@@ -247,6 +247,9 @@ Notes:
 
 - `/new` and `/clear` leave the session; the next prompt creates a new one with the agent and model of the session you left. `/clear` also clears the screen and its scrollback. Server data is never deleted.
 - `/settings` and `/theme` write the `settings` object under `preferences` in the Rust-owned `state.json` (`$XDG_STATE_HOME/plasma/state.json`); `cli.json` stays read-only. A `--screen` flag still wins over the stored screen.
+- `/sessions` lists every session of every directory, newest first, with its directory (`~` for home, cut in the middle when long); `tab` limits the list to the current directory and back, and the filter matches directory text too. Picking a session from another directory moves the client to that directory (the footer, file mentions and tool calls follow the session); a session whose directory no longer exists is dimmed with `(missing)` and refuses with a notice.
+- `/cd <directory>` works at any time, mid-session too: the session moves, and the client's location follows it once the server reports the new directory. The model can run one command elsewhere with the `shell` tool's optional `cwd`; a `cwd` outside the project root asks even where `shell` is allowed.
+- A prompt rejected with "no model selected" opens the `/models` picker with the prompt kept, and sends it after the pick; with no connected provider it names `/connect chatgpt` and `/login <cell> <key>`. The pick is remembered in `state.json` and new sessions start on it.
 - `/goal <text>` sets an active goal under the session metadata `goal`; `/goal pause` and `/goal resume` change its status; `/goal clear` removes it; `/goal status` shows it with the continuations used and, when paused, why. The status line shows the goal while it exists: `goal 3/25`, `goal paused` or `goal done` in the state's colour, then the text. A child session refuses `/goal`.
 - The kernel runs the goal, so any client gets the same loop. When a goal becomes active it admits a synthetic message that carries the goal text and its acceptance criteria and asks the model to end its reply with a line containing only `GOAL COMPLETE` once the goal is achieved and verified. When a turn ends normally with an active goal and no such line, the kernel admits one more synthetic continuation, shown as `Goal: continuing (n)`. A line `GOAL COMPLETE` sets the status to `completed`. The goal pauses, with the reason kept on the goal, after 25 continuations, after two continuations that called no tools, or when a turn is interrupted, fails or is denied; `/goal resume` starts it again. A prompt you queue runs before the next continuation.
 - `/undo` cancels the newest prompt while it is still queued; otherwise it interrupts a running turn, waits for idle and stages a revert at that prompt. The prompt text returns to the draft. `/redo` drops the staged revert; the next prompt commits it.

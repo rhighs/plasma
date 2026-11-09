@@ -29546,6 +29546,9 @@
           },
           "location": {
             "$ref": "#/components/schemas/Location.PublicRef"
+          },
+          "missing": {
+            "type": "boolean"
           }
         },
         "required": ["id", "projectID", "cost", "tokens", "time", "location"],

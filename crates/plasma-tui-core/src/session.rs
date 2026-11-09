@@ -30,6 +30,10 @@ pub struct SessionSummary {
     pub metadata: Option<serde_json::Value>,
     /// The model the session runs, as the server reported it.
     pub model_ref: Option<ModelRef>,
+    /// The directory the session works in.
+    pub directory: Option<String>,
+    /// That directory no longer exists.
+    pub missing: bool,
 }
 
 impl SessionSummary {
@@ -46,6 +50,8 @@ impl SessionSummary {
             status: SessionStatus::Idle,
             metadata: None,
             model_ref: None,
+            directory: None,
+            missing: false,
         }
     }
 
@@ -62,6 +68,8 @@ impl SessionSummary {
             status: SessionStatus::Idle,
             metadata: info.metadata.clone(),
             model_ref: info.model.clone(),
+            directory: Some(info.location.directory.clone()),
+            missing: info.missing,
         }
     }
 }
@@ -70,6 +78,8 @@ impl SessionSummary {
 #[derive(Debug, Clone, Default)]
 pub struct Sessions {
     entries: BTreeMap<String, SessionSummary>,
+    /// The switcher lists only the current directory's sessions.
+    pub here_only: bool,
     loaded: bool,
     loading: bool,
     error: Option<String>,
@@ -225,7 +235,21 @@ impl Sessions {
     }
 }
 
-pub(crate) fn model_slug(model: &ModelRef) -> String {
+/// `provider/model#variant` back into a model reference.
+pub fn parse_model_slug(slug: &str) -> Option<ModelRef> {
+    let (provider, rest) = slug.split_once('/')?;
+    let (id, variant) = match rest.rsplit_once('#') {
+        Some((id, variant)) if !variant.is_empty() => (id, Some(variant.to_string())),
+        _ => (rest, None),
+    };
+    (!provider.is_empty() && !id.is_empty()).then(|| ModelRef {
+        id: id.to_string(),
+        provider_id: provider.to_string(),
+        variant,
+    })
+}
+
+pub fn model_slug(model: &ModelRef) -> String {
     match &model.variant {
         Some(variant) => format!("{}/{}#{variant}", model.provider_id, model.id),
         None => format!("{}/{}", model.provider_id, model.id),

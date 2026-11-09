@@ -90,8 +90,21 @@ pub fn view_in(
         }
     };
     pad(&mut lines);
+    let title = match surface.kind() {
+        plasma_tui_core::Overlay::Sessions => format!(
+            "{} {} {}",
+            surface.kind().title(),
+            theme.separator(),
+            if state.sessions.here_only {
+                "this directory"
+            } else {
+                "all directories"
+            }
+        ),
+        kind => kind.title().to_string(),
+    };
     Some(OverlayView {
-        title: surface.kind().title().to_string(),
+        title,
         lines,
         footer: Some(footer(surface.kind(), theme)),
     })
@@ -125,6 +138,9 @@ pub fn footer(kind: plasma_tui_core::Overlay, theme: Theme) -> Line<'static> {
         parts.push(format!("enter {accept}"));
         parts.push(format!("{}{} move", theme.up(), theme.down()));
         parts.push("type to filter".to_string());
+        if kind == Overlay::Sessions {
+            parts.push("tab all or this directory".to_string());
+        }
     }
     if kind == Overlay::Approvals {
         parts.push(format!("{}{} move", theme.up(), theme.down()));
@@ -299,6 +315,8 @@ pub fn row_line(
             theme
                 .style(if selected {
                     TextRole::Primary
+                } else if row.missing {
+                    TextRole::Faint
                 } else {
                     TextRole::Dim
                 })

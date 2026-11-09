@@ -379,7 +379,10 @@ fn a_model_picked_before_a_session_exists_starts_the_next_session() -> Test {
     );
     update(&mut state, Msg::OverlayMove { delta: 1 });
     let effects = update(&mut state, Msg::OverlayAccept);
-    assert!(effects.is_empty(), "{effects:?}");
+    assert_eq!(
+        effects,
+        vec![Effect::PersistModel("openai/gpt".to_string())]
+    );
     assert_eq!(state.overlays.top(), None);
     let carried = state.carry.model.clone().ok_or("the pick is carried")?;
     assert_eq!(

@@ -302,6 +302,12 @@ pub enum Msg {
     },
     /// Activate the selected row of the top overlay.
     OverlayAccept,
+    /// Switch the session switcher between every directory and this one.
+    SessionsScope,
+    /// The server accepted a model switch for a session.
+    ModelSwitched {
+        session_id: String,
+    },
     /// Scroll the request zone without changing the answer target.
     ScrollRequests {
         delta: isize,
@@ -544,6 +550,8 @@ pub enum Effect {
     /// Store the settings in `state.json` and apply the theme. The runtime
     /// performs it.
     PersistSettings(Settings),
+    /// Remember the model last picked, as `provider/model#variant`.
+    PersistModel(String),
     SwitchAgent {
         session_id: String,
         agent: String,

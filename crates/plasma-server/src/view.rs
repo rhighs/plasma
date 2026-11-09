@@ -122,7 +122,7 @@ pub fn outcome(reason: Option<&str>) -> &'static str {
 }
 
 pub fn session(s: &Session, t: &Totals) -> Value {
-    json!({
+    let mut v = json!({
         "id": s.id,
         "parentID": s.parent_id,
         "projectID": project_id(&s.directory),
@@ -135,7 +135,11 @@ pub fn session(s: &Session, t: &Totals) -> Value {
         "title": (!s.title.is_empty()).then_some(&s.title),
         "location": { "directory": s.directory },
         "metadata": s.metadata,
-    })
+    });
+    if !std::path::Path::new(&s.directory).is_dir() {
+        v["missing"] = json!(true);
+    }
+    v
 }
 
 /// Messages newest first, with step results joined from the event log.

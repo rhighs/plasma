@@ -127,6 +127,22 @@ pub fn save_settings_to(path: &Path, settings: &Settings) -> Result<(), String> 
     write_document(path, &document)
 }
 
+/// Remember the model last picked and keep a short history, newest first.
+pub fn save_model(slug: &str) -> Result<(), String> {
+    let path = path().ok_or_else(|| "no state directory".to_string())?;
+    save_model_to(&path, slug)
+}
+
+pub fn save_model_to(path: &Path, slug: &str) -> Result<(), String> {
+    let mut document = read_document(path).unwrap_or_default();
+    let prefs = &mut document.preferences;
+    prefs.model = Some(slug.to_string());
+    prefs.recent_models.retain(|m| m != slug);
+    prefs.recent_models.insert(0, slug.to_string());
+    prefs.recent_models.truncate(10);
+    write_document(path, &document)
+}
+
 fn read_document(path: &Path) -> Result<StateFile, String> {
     match std::fs::read_to_string(path) {
         Ok(text) => serde_json::from_str::<StateFile>(&text)

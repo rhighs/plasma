@@ -328,6 +328,7 @@ pub enum Action {
     /// dismisses a choice, and free text types the digit.
     FormChoose(u8),
     OverlayAccept,
+    OverlayScope,
     HistoryPrevious,
     HistoryNext,
     /// Move the progress view selection.
@@ -593,6 +594,7 @@ fn overlay_key(key: KeyEvent) -> Option<Action> {
     match key.code {
         KeyCode::Esc => Some(Action::Back),
         KeyCode::Enter => Some(Action::OverlayAccept),
+        KeyCode::Tab => Some(Action::OverlayScope),
         KeyCode::Up => Some(Action::Up),
         KeyCode::Down => Some(Action::Down),
         KeyCode::PageUp => Some(Action::ScrollUp),

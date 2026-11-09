@@ -185,7 +185,7 @@ The Rust client keeps its own state in `state.json` (`crates/plasma-tui/src/stat
 - **Permissions.** Each write creates a new temporary file with mode 0600, sets 0600 again, then renames it over `state.json`. The write never follows a symlink at the temporary path.
 - **Contents.** A versioned envelope (`"version": 1`) with:
   - `approvals`: workflow launch consent, as project directory → workflow name → script digest. An `always` answer in the launch dialog adds an entry. If the script changes, its digest changes, and the client asks again. `/approvals` lists the entries for the current project, and `x` revokes one. See [workflows](workflows.md#launch-approval).
-  - `preferences`: `model` and `recent_models`, which the format reserves and v1 does not read or write (the models overlay switches the session's model on the server), and `settings`, which `/settings` and `/theme` write:
+  - `preferences`: `model`, the model last picked in `/models` as `provider/model#variant`, and `recent_models`, the last ten, newest first; a session created without a model starts on `model`, and `model` in `config.toml` is the server's fallback. And `settings`, which `/settings` and `/theme` write:
     - `screen`: `fullscreen` or `inline`. It wins over `terminal.screen` in `cli.json`; a `--screen` flag wins over it.
     - `thinking`: whether reasoning shows in a newly opened session. It wins over `session.thinking`.
     - `theme`: `auto`, `truecolor`, `256`, `16` or `mono`, the colour tier. `auto` keeps the detection in [themes](themes.md#colour-tier).

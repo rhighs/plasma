@@ -897,6 +897,39 @@ async fn a_session_moves_to_a_directory_relative_to_its_own() -> Test {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_session_list_spans_directories_and_flags_a_missing_one() -> Test {
+    let h = Harness::start(Vec::new()).await?;
+    std::fs::create_dir_all(h.work.join("other"))?;
+    let here = h.session().await?;
+    let there = h.session().await?;
+    h.client.move_session(&there, "other").await?;
+    let page = h.client.sessions(&Default::default()).await?;
+    let find = |id: &str| page.data.iter().find(|s| s.id == id);
+    let (a, b) = (
+        find(&here).ok_or("here is listed")?,
+        find(&there).ok_or("there is listed")?,
+    );
+    assert_ne!(a.location.directory, b.location.directory);
+    assert!(!a.missing && !b.missing);
+    std::fs::remove_dir_all(h.work.join("other"))?;
+    let page = h.client.sessions(&Default::default()).await?;
+    let b = page
+        .data
+        .iter()
+        .find(|s| s.id == there)
+        .ok_or("still listed")?;
+    assert!(b.missing, "a directory that is gone is flagged");
+    let a = page
+        .data
+        .iter()
+        .find(|s| s.id == here)
+        .ok_or("still listed")?;
+    assert!(!a.missing);
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_queued_prompt_can_be_cancelled_before_it_runs() -> Test {
     let h = Harness::start(vec![hang("partial")]).await?;
     let mut ev = h.events().await?;

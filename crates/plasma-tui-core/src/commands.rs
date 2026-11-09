@@ -168,7 +168,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             &["resume", "continue"],
             Group::Session,
             "",
-            "Switch to another session",
+            "Switch to a session in any directory; tab limits the list to this one",
         ),
         "session.list",
         "ctrl+s",

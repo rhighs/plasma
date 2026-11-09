@@ -118,7 +118,7 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state
                 .workflow
                 .apply_usage(&info.id, info.cost, &info.tokens);
-            Vec::new()
+            follow_directory(state, &info)
         }
         Msg::MessagesLoaded {
             session_id,
@@ -499,6 +499,10 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             Vec::new()
         }
         Msg::ActionCompleted => Vec::new(),
+        Msg::ModelSwitched { .. } => match state.model_retry.take() {
+            Some(rejection_id) => retry_prompt(state, &rejection_id),
+            None => Vec::new(),
+        },
         Msg::ActionFailed { message } => {
             let Some(session_id) = state.active_session.clone() else {
                 return Vec::new();
@@ -558,6 +562,20 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             Vec::new()
         }
         Msg::OverlayAccept => overlay_accept(state),
+        Msg::SessionsScope => {
+            if state
+                .overlays
+                .top_surface()
+                .is_some_and(|surface| surface.kind() == Overlay::Sessions)
+            {
+                state.sessions.here_only = !state.sessions.here_only;
+                if let Some(surface) = state.overlays.surface_mut(Overlay::Sessions) {
+                    let filter = surface.filter().to_string();
+                    surface.set_filter(filter);
+                }
+            }
+            Vec::new()
+        }
         Msg::ScrollRequests { delta, total_rows } => {
             state.requests.scroll_by(delta, total_rows);
             Vec::new()
@@ -774,6 +792,23 @@ fn change_setting(state: &mut AppState, setting: Setting) -> Vec<Effect> {
     }
 }
 
+/// The location follows the active session: a session picked from another
+/// directory, or moved with `/cd`, brings the client with it.
+fn follow_directory(state: &mut AppState, info: &SessionInfo) -> Vec<Effect> {
+    let dir = &info.location.directory;
+    if state.active_session.as_deref() != Some(info.id.as_str())
+        || info.missing
+        || state.location.directory() == Some(dir.as_str())
+        || state.location.synced.as_deref() == Some(dir.as_str())
+    {
+        return Vec::new();
+    }
+    state.location.synced = Some(dir.clone());
+    vec![Effect::ChangeLocation {
+        directory: dir.clone(),
+    }]
+}
+
 fn select_session(state: &mut AppState, session_id: &str) -> Vec<Effect> {
     if state.active_session.as_deref() != Some(session_id) {
         state.scroll.reset();
@@ -924,6 +959,13 @@ fn overlay_accept(state: &mut AppState) -> Vec<Effect> {
         return Vec::new();
     };
     match kind {
+        Overlay::Sessions if row.missing => {
+            state.notice = Some(Notice::error(
+                "that session's directory no longer exists; /cd to another directory first"
+                    .to_string(),
+            ));
+            Vec::new()
+        }
         Overlay::Sessions | Overlay::Agents => select_session(state, &row.id),
         Overlay::Models => {
             let Some(model) = state
@@ -937,7 +979,16 @@ fn overlay_accept(state: &mut AppState) -> Vec<Effect> {
                 return Vec::new();
             };
             state.overlays.pop();
-            switch_model(state, &model.provider_id, &model.model_id, None)
+            let picked = ModelRef {
+                id: model.model_id.clone(),
+                provider_id: model.provider_id.clone(),
+                variant: None,
+            };
+            let persist = Effect::PersistModel(crate::session::model_slug(&picked));
+            state.preferred_model = Some(picked);
+            let mut effects = switch_model(state, &model.provider_id, &model.model_id, None);
+            effects.push(persist);
+            effects
         }
         Overlay::Palette => {
             state.composer.set_draft(format!("/{} ", row.id));
@@ -1593,7 +1644,11 @@ fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
         return vec![Effect::CreateSession {
             text: draft,
             agent: state.carry.agent.clone(),
-            model: state.carry.model.clone(),
+            model: state
+                .carry
+                .model
+                .clone()
+                .or_else(|| state.preferred_model.clone()),
         }];
     };
     if state.composer.mode() == Mode::Shell {
@@ -1718,10 +1773,22 @@ fn reject_prompt(state: &mut AppState, client_id: &str, reason: &str) -> Vec<Eff
     };
     state.transcript.remove(&entry.session_id, &entry.client_id);
     let now = state.connection.now();
-    state
+    let rejection = state
         .transcript
         .append_rejection(&entry.session_id, now, &entry.text, reason);
-    Vec::new()
+    if !reason.contains("no model selected") {
+        return Vec::new();
+    }
+    if state.catalog.models.loaded && !state.catalog.models.items.iter().any(|m| m.enabled) {
+        state.notice = Some(Notice::error(
+            "no provider is connected: /connect chatgpt, or /login <cell> <key>, then retry"
+                .to_string(),
+        ));
+        return Vec::new();
+    }
+    state.model_retry = Some(rejection);
+    state.notice = Some(Notice::info("pick a model to send this prompt".to_string()));
+    push_overlay(state, Overlay::Models)
 }
 
 fn retry_prompt(state: &mut AppState, rejection_id: &str) -> Vec<Effect> {

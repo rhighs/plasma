@@ -124,6 +124,66 @@ fn the_session_switcher_shows_state_cost_and_last_activity() -> Test {
 }
 
 #[test]
+fn the_session_switcher_shows_the_directory_scope_and_missing_rows() -> Test {
+    let mut state = fixture::ready();
+    let mut here = fixture::session("ses_here", None, 3_000.0);
+    here.title = Some("here".to_string());
+    here.location.directory = "/tmp/app".to_string();
+    let mut far = fixture::session("ses_far", None, 2_000.0);
+    far.title = Some("far".to_string());
+    far.location.directory =
+        "/very/long/path/that/keeps/going/and/going/until/it/must/be/cut/in/the/middle".to_string();
+    let mut gone = fixture::session("ses_gone", None, 1_000.0);
+    gone.title = Some("gone".to_string());
+    gone.location.directory = "/tmp/gone".to_string();
+    gone.missing = true;
+    update(&mut state, Msg::SessionsLoaded(vec![here, far, gone]));
+    update(
+        &mut state,
+        Msg::PushOverlay {
+            overlay: Overlay::Sessions,
+        },
+    );
+    for (color, glyph) in [
+        (ColorTier::TrueColor, GlyphTier::Blocks),
+        (ColorTier::Ansi256, GlyphTier::Blocks),
+        (ColorTier::Ansi16, GlyphTier::Blocks),
+        (ColorTier::Mono, GlyphTier::Blocks),
+        (ColorTier::TrueColor, GlyphTier::Ascii),
+    ] {
+        let theme = Theme::new(color, glyph, true);
+        let overlay = view(&state, 121_000.0, 80, theme).ok_or("sessions is open")?;
+        let rendered = text(&overlay.lines);
+        assert!(rendered.contains("/tmp/app"), "{rendered}");
+        assert!(rendered.contains("/tmp/gone (missing)"), "{rendered}");
+        assert!(!rendered.contains("keeps/going/and/going"), "{rendered}");
+        assert!(rendered.contains(theme.ellipsis()), "{rendered}");
+        assert!(
+            overlay.title.contains("all directories"),
+            "{}",
+            overlay.title
+        );
+        assert_eq!(overlay.lines.len(), usize::from(OVERLAY_ROWS));
+    }
+    update(&mut state, Msg::SessionsScope);
+    let overlay = view(&state, 121_000.0, 80, theme()).ok_or("sessions is open")?;
+    assert!(
+        overlay.title.contains("this directory"),
+        "{}",
+        overlay.title
+    );
+    let hint: String = overlay
+        .footer
+        .ok_or("a footer")?
+        .spans
+        .iter()
+        .map(|span| span.content.as_ref())
+        .collect();
+    assert!(hint.contains("tab all or this directory"), "{hint}");
+    Ok(())
+}
+
+#[test]
 fn the_agents_help_and_palette_overlays_render() -> Test {
     let mut state = fixture::ready();
     update(

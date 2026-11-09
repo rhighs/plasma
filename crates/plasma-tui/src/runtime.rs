@@ -565,6 +565,10 @@ impl Runtime {
             .or(config.session.thinking)
             .unwrap_or(true);
         update(&mut state, Msg::SettingsLoaded(settings));
+        state.preferred_model = crate::state::load_preferences()
+            .model
+            .as_deref()
+            .and_then(plasma_tui_core::parse_model_slug);
         if let Some(session_id) = session_id {
             update(&mut state, Msg::SelectSession { session_id });
         }
@@ -1102,6 +1106,7 @@ impl Runtime {
                 }
                 self.send(Msg::OverlayAccept);
             }
+            Action::OverlayScope => self.send(Msg::SessionsScope),
             Action::HistoryPrevious => self.edit(|editor| editor.history_previous()),
             Action::HistoryNext => self.edit(|editor| editor.history_next()),
             Action::WorkflowUp => self.send(Msg::WorkflowMove { delta: -1 }),
@@ -1602,6 +1607,12 @@ impl Runtime {
                 }
                 Effect::ClearScreen => {
                     self.clear_screen();
+                    continue;
+                }
+                Effect::PersistModel(slug) => {
+                    if let Err(error) = crate::state::save_model(&slug) {
+                        self.log.event(&format!("model not saved: {error}"));
+                    }
                     continue;
                 }
                 Effect::PersistSettings(settings) => {

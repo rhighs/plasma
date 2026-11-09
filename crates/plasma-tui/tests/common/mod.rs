@@ -251,6 +251,7 @@ pub fn session(id: &str, parent: Option<&str>, updated: f64) -> SessionInfo {
         location: LocationRef {
             directory: "/tmp/app".to_string(),
         },
+        missing: false,
     }
 }
 

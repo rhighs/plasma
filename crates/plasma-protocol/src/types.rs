@@ -173,6 +173,9 @@ pub struct SessionInfo {
     #[serde(default)]
     pub permissions: Option<Vec<PermissionRule>>,
     pub location: LocationRef,
+    /// The session's directory no longer exists.
+    #[serde(default)]
+    pub missing: bool,
 }
 
 /// How a session finished.

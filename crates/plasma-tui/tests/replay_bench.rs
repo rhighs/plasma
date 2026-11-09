@@ -84,6 +84,7 @@ fn session() -> SessionInfo {
         location: LocationRef {
             directory: "/tmp/replay".to_string(),
         },
+        missing: false,
     }
 }
 

@@ -53,7 +53,7 @@ pub use overlay::{
 };
 pub use prompt::OutboxEntry;
 pub use scroll::TranscriptScroll;
-pub use session::{SessionStatus, SessionSummary, Sessions};
+pub use session::{SessionStatus, SessionSummary, Sessions, model_slug, parse_model_slug};
 pub use settings::{Setting, Settings, THEMES};
 pub use transcript::{
     Assistant, AssistantPart, Block, BlockId, BlockKind, Emission, FileChange, HookEffect,

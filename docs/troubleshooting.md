@@ -4,7 +4,7 @@
 `plasma` launches the client next to its own executable. Build both (`cargo build -p plasma-cli -p plasma-tui`), run `./install.sh`, or set `PLASMA_TUI_BIN`.
 
 **A prompt fails with "no model selected" or "unknown provider".**
-Set `model = "<cell>/<model>"` in `~/.plasma/config.toml` (or a project's `.plasma/config.toml`) or `PLASMA_MODEL`, and make sure the cell exists and has a credential. `plasma doctor` lists every cell and whether it has one.
+The client opens the `/models` picker with your prompt kept, and sends it after you pick; the pick is remembered in `state.json` for new sessions. With no connected provider it says so: `/connect chatgpt`, or `/login <cell> <key>`. To set a default for every client, put `model = "<cell>/<model>"` in `~/.plasma/config.toml` (or a project's `.plasma/config.toml`) or set `PLASMA_MODEL`, and make sure the cell exists and has a credential. `plasma doctor` lists every cell and whether it has one.
 
 **My old `plasma.jsonc` model is not used.**
 The Rust build reads `config.toml` only. `plasma doctor` names a `plasma.jsonc` default model that no cell provides; add a cell for that provider.

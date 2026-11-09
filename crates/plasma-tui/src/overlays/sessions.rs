@@ -14,9 +14,13 @@ pub fn lines(
     width: u16,
     theme: Theme,
 ) -> Vec<Line<'static>> {
+    let max = usize::from(width / 2).max(16);
     rows.iter()
         .enumerate()
         .map(|(index, row)| {
+            let mut row = row.clone();
+            row.detail = row.detail.map(|dir| short_dir(&dir, max, theme.ellipsis()));
+            let row = &row;
             let cost = row
                 .cost
                 .filter(|cost| *cost > 0.0)
@@ -48,4 +52,24 @@ pub fn summary(row: &Row, theme: Theme) -> Line<'static> {
         Span::styled(row.title.clone(), theme.style(TextRole::Primary)),
         Span::styled(format!(" {label}"), theme.style(role)),
     ])
+}
+
+/// A directory with `$HOME` written as `~`, cut in the middle past `max` cells.
+fn short_dir(dir: &str, max: usize, ellipsis: &str) -> String {
+    let home = std::env::var("HOME").ok().filter(|home| !home.is_empty());
+    let dir = match home.as_deref().and_then(|home| dir.strip_prefix(home)) {
+        Some("") => "~".to_string(),
+        Some(rest) if rest.starts_with('/') => format!("~{rest}"),
+        _ => dir.to_string(),
+    };
+    let chars: Vec<char> = dir.chars().collect();
+    if chars.len() <= max {
+        return dir;
+    }
+    let keep = max.saturating_sub(1);
+    let head = keep.div_ceil(2);
+    let tail = keep - head;
+    let start: String = chars[..head].iter().collect();
+    let end: String = chars[chars.len() - tail..].iter().collect();
+    format!("{start}{ellipsis}{end}")
 }

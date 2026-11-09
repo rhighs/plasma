@@ -156,6 +156,32 @@ fn cli_json_is_never_modified_and_state_writes_are_owner_only()
 }
 
 #[test]
+fn a_picked_model_survives_a_restart_and_keeps_approvals_and_settings() -> Result<(), String> {
+    let directory = std::env::temp_dir().join(format!("plasma-model-{}", std::process::id()));
+    let state_file = directory.join("state.json");
+    let mut approvals = plasma_tui_core::Approvals::default();
+    approvals.grant("/work/proj", "review", "digest");
+    state::save_to(&state_file, &approvals)?;
+    for slug in ["a/one", "b/two#high", "a/one"] {
+        state::save_model_to(&state_file, slug)?;
+    }
+    let prefs = state::load_preferences_from(&state_file)?;
+    assert_eq!(prefs.model.as_deref(), Some("a/one"));
+    assert_eq!(prefs.recent_models, ["a/one", "b/two#high"]);
+    assert_eq!(state::load_from(&state_file)?, approvals);
+    assert_eq!(
+        prefs
+            .model
+            .as_deref()
+            .and_then(plasma_tui_core::parse_model_slug)
+            .map(|m| m.id),
+        Some("one".to_string())
+    );
+    let _ = std::fs::remove_dir_all(directory);
+    Ok(())
+}
+
+#[test]
 fn a_config_directory_path_is_resolved_without_touching_the_environment() {
     // The resolver is pure enough to exercise through the public path: absent
     // HOME means no path rather than a panic.

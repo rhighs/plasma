@@ -688,10 +688,12 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             .background(&session_id)
             .await
             .map_or_else(|error| failed(error.to_string()), |()| Msg::ActionCompleted),
-        Effect::SwitchModel { session_id, model } => client
-            .switch_model(&session_id, &model)
-            .await
-            .map_or_else(|error| failed(error.to_string()), |()| Msg::ActionCompleted),
+        Effect::SwitchModel { session_id, model } => {
+            client.switch_model(&session_id, &model).await.map_or_else(
+                |error| failed(error.to_string()),
+                |()| Msg::ModelSwitched { session_id },
+            )
+        }
         Effect::ReplyPermission {
             session_id,
             request_id,
@@ -719,7 +721,8 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
         Effect::SetScreen { .. }
         | Effect::Quit
         | Effect::ClearScreen
-        | Effect::PersistSettings(_) => Msg::ActionCompleted,
+        | Effect::PersistSettings(_)
+        | Effect::PersistModel(_) => Msg::ActionCompleted,
         Effect::SwitchAgent { session_id, agent } => {
             client.switch_agent(&session_id, &agent).await.map_or_else(
                 |error| failed(error.to_string()),
@@ -1095,6 +1098,7 @@ pub fn is_ordered(effect: &Effect) -> bool {
             | Effect::Quit
             | Effect::ClearScreen
             | Effect::PersistSettings(_)
+            | Effect::PersistModel(_)
             | Effect::Generate { .. }
             | Effect::ExportSession { .. }
             | Effect::FetchSkills

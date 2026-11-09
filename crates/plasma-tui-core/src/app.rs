@@ -171,6 +171,9 @@ pub struct LocationState {
     pub config: Config,
     /// The checked-out branch from `vcs.get`, when the location has one.
     pub branch: Option<String>,
+    /// The directory last requested to follow the active session, so a
+    /// server that reports it differently is not asked again.
+    pub synced: Option<String>,
 }
 
 impl LocationState {
@@ -1140,6 +1143,11 @@ pub struct AppState {
     /// The agent and model the next created session starts with, carried
     /// from the session `/new` or `/clear` left, or picked before any exists.
     pub carry: Carry,
+    /// The model picked last, in this or an earlier run; a session created
+    /// without a carried model starts on it.
+    pub preferred_model: Option<ModelRef>,
+    /// The rejected prompt to resend once a model is picked.
+    pub model_retry: Option<String>,
     /// An OAuth attempt waiting for the code the provider showed;
     /// `/connect <integration> <code>` finishes it until it expires.
     pub oauth: Option<OAuthCode>,

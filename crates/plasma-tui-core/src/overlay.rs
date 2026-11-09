@@ -134,6 +134,8 @@ pub struct Row {
     pub cost: Option<f64>,
     pub updated: Option<f64>,
     pub kind: RowKind,
+    /// The row's subject is gone; it renders dim.
+    pub missing: bool,
 }
 
 impl Row {
@@ -146,6 +148,7 @@ impl Row {
             cost: None,
             updated: None,
             kind: RowKind::Item,
+            missing: false,
         }
     }
 
@@ -440,28 +443,32 @@ pub fn surface_rows(state: &AppState, surface: &Surface) -> Rows {
     rows(state, surface.kind(), surface.filter())
 }
 
-/// Every session, newest first, with its state, cost and last activity.
+/// Every session, newest first, with its directory, state, cost and last
+/// activity. `here_only` keeps the sessions of the current directory.
 pub fn session_rows(state: &AppState) -> Vec<Row> {
+    let here = state.location.directory();
     state
         .sessions
         .summaries()
         .into_iter()
+        .filter(|summary| !state.sessions.here_only || summary.directory.as_deref() == here)
         .map(|summary| {
-            Row::new(
+            let mut row = Row::new(
                 summary.id.clone(),
                 summary.title.clone().unwrap_or_else(|| summary.id.clone()),
-            )
-            .detail(
-                summary
-                    .agent
-                    .clone()
-                    .unwrap_or_else(|| "session".to_string()),
             )
             .state(match summary.status {
                 crate::session::SessionStatus::Running => RowState::Running,
                 crate::session::SessionStatus::Idle => RowState::Idle,
             })
-            .usage(summary.cost, summary.updated)
+            .usage(summary.cost, summary.updated);
+            row.missing = summary.missing;
+            match (&summary.directory, summary.missing) {
+                (Some(dir), true) => row = row.detail(format!("{dir} (missing)")),
+                (Some(dir), false) => row = row.detail(dir.clone()),
+                (None, _) => {}
+            }
+            row
         })
         .collect()
 }
