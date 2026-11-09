@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use crate::paint::Paint;
 use plasma_kernel::bindings::{self, Entry, Found, Handshake};
 use plasma_kernel::{Binding, Delivery, prompt};
 
@@ -30,6 +31,14 @@ fn binding(f: &Found) -> Result<Binding, String> {
     bindings::resolve(&[one], |v| std::env::var(v).ok())?
         .pop()
         .ok_or_else(|| "no binding".to_owned())
+}
+
+fn tint(p: Paint, f: &Found, shown: &str) -> String {
+    match state(f) {
+        "enabled" => p.green(shown),
+        "untrusted" => p.yellow(shown),
+        _ => p.dim(shown),
+    }
 }
 
 fn state(f: &Found) -> &'static str {
@@ -78,6 +87,7 @@ fn list(args: &[String]) -> Result<u8, String> {
     if all.is_empty() {
         println!("no ACLP servers; add one with plasma aclp add <name> <url>");
     }
+    let p = Paint::stdout();
     for f in &all {
         let d = if f.entry.delivery == Delivery::Request {
             "request"
@@ -85,18 +95,21 @@ fn list(args: &[String]) -> Result<u8, String> {
             "notify"
         };
         println!(
-            "{:<16} {:<9} {:<8} {}  {}",
-            f.entry.name,
-            state(f),
+            "{} {} {:<8} {}  {}",
+            p.bold(&format!("{:<16}", f.entry.name)),
+            tint(p, f, &format!("{:<9}", state(f))),
             d,
             f.entry.events().join(","),
-            bindings::redact(&f.entry.url)
+            p.dim(&bindings::redact(&f.entry.url))
         );
         if !f.trusted && f.entry.enabled {
             println!(
-                "{:<16} in {}: run `plasma trust` to apply it",
+                "{:<16} {}",
                 "",
-                f.file.display()
+                p.yellow(&format!(
+                    "in {}: run `plasma trust` to apply it",
+                    f.file.display()
+                ))
             );
         }
     }
@@ -170,7 +183,12 @@ async fn add(args: &[String]) -> Result<u8, String> {
             .and_then(std::path::Path::parent)
             .is_some_and(|p| prompt::trusted().iter().any(|t| t == p));
     if !trusted {
-        println!("this project is not trusted yet: run `plasma trust` so the server applies");
+        println!(
+            "{}",
+            Paint::stdout().yellow(
+                "this project is not trusted yet: run `plasma trust` so the server applies"
+            )
+        );
     }
     let f = Found {
         entry,
@@ -179,10 +197,19 @@ async fn add(args: &[String]) -> Result<u8, String> {
     };
     match binding(&f) {
         Ok(b) => match bindings::handshake(&b, Handshake::Registered).await {
-            Ok(ms) => println!("registered with the server ({ms} ms)"),
-            Err(e) => println!("could not register yet: {e}"),
+            Ok(ms) => println!(
+                "{}",
+                Paint::stdout().green(&format!("registered with the server ({ms} ms)"))
+            ),
+            Err(e) => println!(
+                "{}",
+                Paint::stdout().yellow(&format!("could not register yet: {e}"))
+            ),
         },
-        Err(e) => println!("could not register yet: {e}"),
+        Err(e) => println!(
+            "{}",
+            Paint::stdout().yellow(&format!("could not register yet: {e}"))
+        ),
     }
     let _ = all;
     Ok(0)
@@ -224,28 +251,41 @@ async fn test(args: &[String]) -> Result<u8, String> {
     let (_, all) = found()?;
     let b = binding(one(&all, name)?)?;
     let p = bindings::probe(&b).await;
+    let c = Paint::stdout();
+    let (disc, hand, warn) = (
+        c.bold("discovery "),
+        c.bold("handshake "),
+        c.bold("warning   "),
+    );
     match &p.discovery {
         Ok(()) => println!(
-            "discovery  ok{}",
+            "{disc} {}{}",
+            c.green("ok"),
             p.name
                 .as_deref()
                 .map_or(String::new(), |n| format!(" ({n})"))
         ),
-        Err(e) => println!("discovery  none ({e})"),
+        Err(e) => println!("{disc} {}", c.yellow(&format!("none ({e})"))),
     }
     if !p.missing.is_empty() {
         println!(
-            "warning    the server does not list: {}",
-            p.missing.join(", ")
+            "{warn} {}",
+            c.yellow(&format!(
+                "the server does not list: {}",
+                p.missing.join(", ")
+            ))
         );
     }
     match &p.handshake {
         Ok(()) => {
-            println!("handshake  ok, {} ms", p.ms);
+            println!("{hand} {}", c.green(&format!("ok, {} ms", p.ms)));
             Ok(0)
         }
         Err(e) => {
-            println!("handshake  failed after {} ms: {e}", p.ms);
+            println!(
+                "{hand} {}",
+                c.red(&format!("failed after {} ms: {e}", p.ms))
+            );
             Ok(1)
         }
     }

@@ -1098,7 +1098,24 @@ fn shell_word_leaves_plain_ids_and_quotes_the_rest() {
         plasma_tui::wiring::shell_word("ses_01HZX-a.b:c"),
         "ses_01HZX-a.b:c"
     );
+    assert_eq!(
+        plasma_tui::wiring::shell_word("3f2b8c1e-5d4a-4b6c-9e7f-0a1b2c3d4e5f"),
+        "3f2b8c1e-5d4a-4b6c-9e7f-0a1b2c3d4e5f"
+    );
     assert_eq!(plasma_tui::wiring::shell_word("a b"), "'a b'");
     assert_eq!(plasma_tui::wiring::shell_word("it's"), "'it'\\''s'");
     assert_eq!(plasma_tui::wiring::shell_word(""), "''");
+}
+
+#[test]
+fn the_resume_line_is_cyan_only_when_asked_and_always_the_plain_command_otherwise() {
+    let id = "3f2b8c1e-5d4a-4b6c-9e7f-0a1b2c3d4e5f";
+    assert_eq!(
+        plasma_tui::wiring::resume_line(id, false),
+        "plasma -s 3f2b8c1e-5d4a-4b6c-9e7f-0a1b2c3d4e5f"
+    );
+    assert_eq!(
+        plasma_tui::wiring::resume_line(id, true),
+        "\x1b[36mplasma -s 3f2b8c1e-5d4a-4b6c-9e7f-0a1b2c3d4e5f\x1b[0m"
+    );
 }

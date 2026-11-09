@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
+use crate::paint::Paint;
 use plasma_kernel::prompt;
 use plasma_store::{Event, Reader, Session};
 use serde::Serialize;
@@ -137,25 +138,31 @@ pub fn sessions(data: &Path, args: &[String]) -> Result<u8, String> {
     if rows.is_empty() {
         println!("no sessions");
     }
+    let p = Paint::stdout();
     for s in &rows {
         println!(
-            "{}  {:>4}  {:<11} {:>3} steps {:>4} calls  in {} out {} cached {}  {}  {}{}  {}",
-            s.id,
-            age(s.updated),
-            s.outcome,
+            "{}  {}  {} {:>3} steps {:>4} calls  {}  {}  {}{}  {}",
+            p.cyan(&s.id),
+            p.dim(&format!("{:>4}", age(s.updated))),
+            state(p, &format!("{:<11}", s.outcome), &s.outcome),
             s.steps,
             s.tool_calls,
-            tokens(s.usage.input),
-            tokens(s.usage.output),
-            tokens(s.usage.cache_read),
+            p.dim(&format!(
+                "in {} out {} cached {}",
+                tokens(s.usage.input),
+                tokens(s.usage.output),
+                tokens(s.usage.cache_read)
+            )),
             dollars(s.cost),
             dur(s.ms),
-            s.parent_id
-                .as_ref()
-                .map_or(String::new(), |p| format!("  child of {p}")),
+            s.parent_id.as_ref().map_or(String::new(), |id| format!(
+                "  {} {}",
+                p.dim("child of"),
+                p.cyan(id)
+            )),
             clip(&s.title, 60),
         );
-        println!("    {}", s.directory);
+        println!("    {}", p.dim(&s.directory));
     }
     Ok(0)
 }
@@ -179,7 +186,7 @@ pub fn trace(data: &Path, args: &[String]) -> Result<u8, String> {
     if f.json {
         return print_json(&t);
     }
-    show(&t, 0);
+    show(Paint::stdout(), &t, 0);
     Ok(0)
 }
 
@@ -429,50 +436,75 @@ fn build(r: &Reader, all: &[Session], s: &Session) -> Result<Trace, String> {
     })
 }
 
-fn show(t: &Trace, depth: usize) {
+fn state(p: Paint, shown: &str, kind: &str) -> String {
+    match kind {
+        "stop" | "completed" | "done" => p.green(shown),
+        "error" | "failed" | "denied" => p.red(shown),
+        "running" | "waiting" | "interrupted" | "length" | "pending" => p.yellow(shown),
+        _ => shown.to_owned(),
+    }
+}
+
+fn show(p: Paint, t: &Trace, depth: usize) {
     let pad = "  ".repeat(depth);
     let s = &t.session;
     println!(
-        "{pad}{}  {}  {}  {} turns {} steps {} calls  in {} out {} cached {}  {}  {}",
-        s.id,
+        "{pad}{}  {}  {}  {} turns {} steps {} calls  {}  {}  {}",
+        p.cyan(&s.id),
         clip(&s.title, 60),
-        s.outcome,
+        state(p, &s.outcome, &s.outcome),
         s.turns,
         s.steps,
         s.tool_calls,
-        tokens(s.usage.input),
-        tokens(s.usage.output),
-        tokens(s.usage.cache_read),
+        p.dim(&format!(
+            "in {} out {} cached {}",
+            tokens(s.usage.input),
+            tokens(s.usage.output),
+            tokens(s.usage.cache_read)
+        )),
         dollars(s.cost),
         dur(s.ms),
     );
-    println!("{pad}  {}", s.directory);
+    println!("{pad}  {}", p.dim(&s.directory));
     for (i, tu) in t.turns.iter().enumerate() {
+        let reason = tu.reason.as_deref().unwrap_or("running");
         println!(
-            "{pad}turn {}  {}  {}",
-            i + 1,
-            tu.reason.as_deref().unwrap_or("running"),
-            tu.ms.map_or("-".into(), dur)
+            "{pad}{}  {}  {}",
+            p.bold(&format!("turn {}", i + 1)),
+            state(p, reason, reason),
+            p.dim(&tu.ms.map_or("-".into(), dur))
         );
         if let Some(p) = &tu.prompt {
             println!("{pad}  > {}", clip(p, CLIP));
         }
         for st in &tu.steps {
+            let end = st
+                .error
+                .as_deref()
+                .or(st.finish.as_deref())
+                .unwrap_or("running");
             println!(
-                "{pad}  step {}  {}  in {} out {} cached {}  {}  {} (model {}, first token {})  {}",
+                "{pad}  step {}  {}  {}  {}  {}",
                 st.step,
                 st.model,
-                tokens(st.usage.input),
-                tokens(st.usage.output),
-                tokens(st.usage.cache_read),
-                st.cost.map_or("-".into(), dollars),
-                st.ms.map_or("-".into(), dur),
-                st.model_ms.map_or("-".into(), dur),
-                st.first_token_ms.map_or("-".into(), dur),
-                st.error
-                    .as_deref()
-                    .or(st.finish.as_deref())
-                    .unwrap_or("running"),
+                p.dim(&format!(
+                    "in {} out {} cached {}",
+                    tokens(st.usage.input),
+                    tokens(st.usage.output),
+                    tokens(st.usage.cache_read)
+                )),
+                p.dim(&format!(
+                    "{}  {} (model {}, first token {})",
+                    st.cost.map_or("-".into(), dollars),
+                    st.ms.map_or("-".into(), dur),
+                    st.model_ms.map_or("-".into(), dur),
+                    st.first_token_ms.map_or("-".into(), dur),
+                )),
+                if st.error.is_some() {
+                    p.red(end)
+                } else {
+                    state(p, end, end)
+                },
             );
             for c in &st.calls {
                 println!(
@@ -481,7 +513,11 @@ fn show(t: &Trace, depth: usize) {
                     clip(&args(c), 80),
                     c.arg_bytes,
                     c.out_bytes,
-                    c.status,
+                    if c.status == "error" || c.exit.is_some_and(|x| x != 0) {
+                        p.red(&c.status)
+                    } else {
+                        c.status.clone()
+                    },
                     c.exit.map_or(String::new(), |x| format!(" exit {x}")),
                     c.ms.map_or("-".into(), dur),
                 );
@@ -500,7 +536,7 @@ fn show(t: &Trace, depth: usize) {
         }
     }
     for c in &t.children {
-        show(c, depth + 1);
+        show(p, c, depth + 1);
     }
 }
 
@@ -623,6 +659,7 @@ fn report(folded: &[(&Session, Vec<Turn>)], prefix: usize, since: &str) -> Repor
 }
 
 fn brief(r: &Report) {
+    let p = Paint::stdout();
     println!(
         "{} sessions, {} turns, {} steps since {}: prompt {} out {}  {}",
         r.sessions,
@@ -634,24 +671,26 @@ fn brief(r: &Report) {
         dollars(r.cost)
     );
     println!(
-        "prefix      ~{} tokens x {} steps = {:.0}% of prompt tokens",
+        "{} ~{} tokens x {} steps = {:.0}% of prompt tokens",
+        p.bold("prefix     "),
         r.prefix_tokens,
         r.steps,
         r.prefix_share * 100.0
     );
     println!(
-        "cache hit   {}",
+        "{} {}",
+        p.bold("cache hit  "),
         r.cache_hit.map_or("none recorded".into(), |c| format!(
             "{:.0}% of prompt tokens",
             c * 100.0
         ))
     );
-    println!("steps/turn  {:.1}", r.steps_per_turn);
+    println!("{} {:.1}", p.bold("steps/turn "), r.steps_per_turn);
     let list = |title: &str, rows: &[Value], f: &dyn Fn(&Value) -> String| {
         if rows.is_empty() {
             return;
         }
-        println!("{title}");
+        println!("{}", p.bold(title));
         for v in rows.iter().take(5) {
             println!("  {}", f(v));
         }

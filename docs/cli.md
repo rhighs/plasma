@@ -35,6 +35,10 @@ plasma --version
 | `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` | Base directories for config, data and client state. |
 | `<CELL>_API_KEY` | The key a cell reads, for example `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`. |
 
-On exit `plasma` restores the terminal (screen, cursor, mouse, paste, focus, keyboard mode and title) and prints one line, `plasma -s <session id>`, the command that resumes the session. A session with no messages prints nothing, and neither does a relaunch or a kill by signal. Fullscreen leaves the shell's screen untouched; `--inline` erases what it drew that is still on screen.
+On exit `plasma` restores the terminal (screen, cursor, mouse, paste, focus, keyboard mode and title) and prints one line, `plasma -s <session id>`, the command that resumes the session. New session ids are UUIDs; sessions created earlier keep their `ses_` ids. `plasma trace` also takes a unique prefix of an id; `-s` takes the whole id. A session with no messages prints nothing, and neither does a relaunch or a kill by signal. Fullscreen leaves the shell's screen untouched; `--inline` erases what it drew that is still on screen.
+
+## Colour in command output
+
+`doctor`, `sessions`, `trace`, `insights`, `aclp list|test`, error lines and the exit line use plain 16-colour SGR codes, and only when the stream is a terminal, `NO_COLOR` is unset or empty, `TERM` is not `dumb` and `PLASMA_COLOR` is not `mono`, `none` or `off`. Piped output and `--json` carry no escape bytes. Colour carries state only, as in the TUI: green is ok, ready or enabled; yellow is a warning, a hint or a state still moving (running, untrusted, no credential); red is a failure or an error. Cyan marks what you copy (session ids and the resume command), bold marks headings and the first column, and dim marks detail such as paths, URLs, ages and token counts.
 
 Inside tmux, `plasma` names its window `plasma` while it runs.

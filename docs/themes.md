@@ -54,6 +54,8 @@ Role marks reserve two cells: 🧭 planner, 🔎 explore, 🛠️ build, 🔍 re
 
 Under tmux, set `COLORTERM=truecolor` (or `PLASMA_COLOR=truecolor`) if the outer terminal supports it.
 
+The command-line outputs (`plasma doctor`, `sessions`, `trace`, `insights`, `aclp`) follow the same rule with plain 16-colour codes and no palette; see [CLI colour](cli.md#colour-in-command-output).
+
 ## Glyph tier
 
 | Tier | Rule, bar | Check, cross | Bullet, arrow, cursor | Separator, ellipsis, overflow |

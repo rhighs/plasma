@@ -10,7 +10,7 @@ use plasma_kernel::{
     Outcome, Reply, Rule, Signal, kind, result_schema,
 };
 use plasma_provider::{Auth, Cell, Effort, Model, Price, Wire};
-use plasma_store::Event;
+use plasma_store::{Event, NewEvent, Store};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -3297,6 +3297,53 @@ async fn a_synthetic_message_is_read_by_the_model_and_shown_by_its_description()
             .await?,
         Admission::Duplicate
     );
+    k.shutdown().await;
+    Ok(())
+}
+
+fn is_v4(id: &str) -> bool {
+    let p: Vec<&str> = id.split('-').collect();
+    p.len() == 5
+        && [8, 4, 4, 4, 12].iter().zip(&p).all(|(n, x)| {
+            x.len() == *n
+                && x.bytes()
+                    .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+        })
+        && p[2].starts_with('4')
+        && p[3].starts_with(['8', '9', 'a', 'b'])
+}
+
+#[test]
+fn session_ids_are_unique_v4_uuids() -> Test {
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..2000 {
+        let id = plasma_kernel::session_id()?;
+        assert!(is_v4(&id), "{id}");
+        assert!(seen.insert(id));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_new_session_has_a_uuid_and_an_old_ses_id_keeps_working() -> Test {
+    let e = env()?;
+    let mut st = Store::open(&e.data)?;
+    st.append(vec![NewEvent {
+        id: "ev_old".into(),
+        aggregate_id: "ses_0001".into(),
+        kind: "session.created".into(),
+        version: 1,
+        data: json!({ "title": "old", "directory": e.work.display().to_string() }),
+    }])?;
+    drop(st);
+    let (url, _) = serve(vec![text("ok")]).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+
+    let fresh = session(&k, &e).await?;
+    assert!(is_v4(&fresh), "{fresh}");
+
+    k.set_title("ses_0001", "renamed").await?;
+    k.prompt("ses_0001", "r1", "hello").await?;
     k.shutdown().await;
     Ok(())
 }

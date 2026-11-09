@@ -436,7 +436,7 @@ impl Kernel {
         if let Some(m) = &s.model {
             self.resolve(m).await?;
         }
-        let sid = id("ses");
+        let sid = session_id()?;
         self.append(vec![ev(
             &sid,
             kind::SESSION_CREATED,
@@ -1262,6 +1262,23 @@ fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+/// A random version 4 UUID. Sessions created before this carry `ses_` ids; both stay opaque strings.
+pub fn session_id() -> Result<String> {
+    let mut b = [0u8; 16];
+    getrandom::fill(&mut b).map_err(|e| Error::Config(format!("no system randomness: {e}")))?;
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let h = |r: std::ops::Range<usize>| b[r].iter().map(|x| format!("{x:02x}")).collect::<String>();
+    Ok(format!(
+        "{}-{}-{}-{}-{}",
+        h(0..4),
+        h(4..6),
+        h(6..8),
+        h(8..10),
+        h(10..16)
+    ))
 }
 
 /// Unique within a process and ordered by creation; a store has one process.

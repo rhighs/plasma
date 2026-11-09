@@ -1807,6 +1807,7 @@ version = "0.1.0"
 dependencies = [
  "aclp",
  "futures-util",
+ "getrandom 0.3.4",
  "plasma-mcp",
  "plasma-provider",
  "plasma-store",

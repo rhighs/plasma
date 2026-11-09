@@ -9,6 +9,7 @@ license.workspace = true
 [dependencies]
 aclp = "0.1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
+getrandom = "0.3"
 plasma-mcp = { path = "../plasma-mcp" }
 plasma-provider = { path = "../plasma-provider" }
 plasma-store = { path = "../plasma-store" }

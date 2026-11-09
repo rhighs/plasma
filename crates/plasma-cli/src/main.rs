@@ -20,6 +20,7 @@ use tokio_util::sync::CancellationToken;
 
 mod aclp;
 mod insights;
+mod paint;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const HELP: &str = "plasma {v}
@@ -86,7 +87,7 @@ fn main() -> ExitCode {
 }
 
 fn fail(msg: &str) -> ExitCode {
-    eprintln!("plasma: {msg}");
+    eprintln!("{} {msg}", paint::Paint::stderr().red("plasma:"));
     ExitCode::FAILURE
 }
 
@@ -889,54 +890,73 @@ async fn doctor() -> Result<u8, String> {
             .unwrap_or_else(|e| format!("cannot run: {e}")),
         Err(e) => e.clone(),
     };
-    println!("plasma     {VERSION}");
-    println!("tui        {tui_version}");
-    println!("data       {}", l.paths.data.display());
-    println!("config     {}", l.paths.file().display());
-    println!("cells dir  {}", l.paths.cells().display());
-    println!(
-        "model      {}",
+    let p = paint::Paint::stdout();
+    let row = |label: &str, val: String| println!("{} {val}", p.bold(&format!("{label:<10}")));
+    row("plasma", VERSION.to_owned());
+    row("tui", tui_version);
+    row("data", l.paths.data.display().to_string());
+    row("config", l.paths.file().display().to_string());
+    row("cells dir", l.paths.cells().display().to_string());
+    row(
+        "model",
         l.model
-            .as_deref()
-            .unwrap_or("none (set `model` in config.toml or PLASMA_MODEL)")
+            .clone()
+            .unwrap_or_else(|| p.yellow("none (set `model` in config.toml or PLASMA_MODEL)")),
     );
     for x in &l.layers {
-        let trust = if x.trusted { "trusted" } else { "untrusted" };
-        println!("layer      {} ({trust})", x.dir.display());
+        let trust = if x.trusted {
+            p.green("trusted")
+        } else {
+            p.yellow("untrusted")
+        };
+        row("layer", format!("{} ({trust})", x.dir.display()));
     }
-    println!("rules      {} from config.toml", l.rule_count);
+    row("rules", format!("{} from config.toml", l.rule_count));
     let applied = l
         .aclp
         .iter()
         .filter(|f| f.entry.enabled && f.trusted)
         .count();
-    println!("aclp       {} configured, {applied} apply", l.aclp.len());
+    row(
+        "aclp",
+        format!("{} configured, {applied} apply", l.aclp.len()),
+    );
     let env = plasma_kernel::prompt::Env::detect(Path::new(&l.dir));
     let system = plasma_kernel::prompt::build(&env);
-    println!(
-        "system     {} ({} bytes)",
-        env.base
-            .as_ref()
-            .map_or("built-in".to_owned(), |(p, _)| p.display().to_string()),
-        system.len()
+    row(
+        "system",
+        format!(
+            "{} ({} bytes)",
+            env.base
+                .as_ref()
+                .map_or("built-in".to_owned(), |(f, _)| f.display().to_string()),
+            system.len()
+        ),
     );
-    println!(
-        "prefix     ~{} tokens (system prompt and tool specs, first request)",
-        plasma_kernel::prompt::estimate(&plasma_kernel::prompt::prefix(&system))
+    row(
+        "prefix",
+        format!(
+            "~{} tokens (system prompt and tool specs, first request)",
+            plasma_kernel::prompt::estimate(&plasma_kernel::prompt::prefix(&system))
+        ),
     );
     if let Some(hint) = legacy_model_hint(&l) {
-        println!("hint       {hint}");
+        row("hint", p.yellow(&hint));
     }
     mcp_status(&l).await?;
-    println!("cells:");
+    println!("{}", p.bold("cells:"));
     let http = plasma_provider::http_client().map_err(|e| e.to_string())?;
     for c in &l.cells {
         let auth = match plasma_provider::key(&http, c, &l.paths.creds()).await {
-            Ok(Some(_)) => "ready",
-            Ok(None) => "no credential needed",
-            Err(_) => "no credential",
+            Ok(Some(_)) => p.green("ready"),
+            Ok(None) => p.dim("no credential needed"),
+            Err(_) => p.yellow("no credential"),
         };
-        println!("  {:<18} {:<40} {auth}", c.name, c.base_url);
+        println!(
+            "  {} {} {auth}",
+            p.bold(&format!("{:<18}", c.name)),
+            p.dim(&format!("{:<40}", c.base_url))
+        );
     }
     Ok(0)
 }
@@ -950,19 +970,26 @@ async fn mcp_status(l: &Loaded) -> Result<(), String> {
     let http = plasma_provider::http_client().map_err(|e| e.to_string())?;
     let servers = plasma_mcp::Servers::start(l.mcp.clone(), &http, PathBuf::from(&l.dir));
     servers.settled(Duration::from_secs(30)).await;
-    println!("mcp:");
+    let p = paint::Paint::stdout();
+    println!("{}", p.bold("mcp:"));
     let mut total = 0;
     for s in servers.status() {
         total += s.tokens;
+        let name = p.bold(&format!("{:<18}", s.name));
         match s.error {
-            Some(e) => println!("  {:<18} failed: {e}", s.name),
+            Some(e) => println!("  {name} {}", p.red(&format!("failed: {e}"))),
             None => println!(
-                "  {:<18} {} tools, ~{} tokens in every request",
-                s.name, s.tools, s.tokens
+                "  {name} {} tools, {}",
+                s.tools,
+                p.dim(&format!("~{} tokens in every request", s.tokens))
             ),
         }
     }
-    println!("  total              ~{total} tokens added to the prefix");
+    println!(
+        "  {} {}",
+        p.bold(&format!("{:<18}", "total")),
+        p.dim(&format!("~{total} tokens added to the prefix"))
+    );
     servers.shutdown().await;
     Ok(())
 }

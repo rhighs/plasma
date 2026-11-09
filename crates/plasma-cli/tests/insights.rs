@@ -149,3 +149,76 @@ fn sessions_trace_and_insights_read_a_held_store() -> R {
     assert_eq!(ins["cache_hit"], 0.9);
     Ok(())
 }
+
+#[test]
+fn trace_resolves_uuid_ids_and_old_ses_ids_by_exact_id_or_prefix() -> R {
+    let home = tempfile::tempdir()?;
+    let mut s = Store::open(&home.path().join(".local/share/plasma"))?;
+    let uid = "3f2b8c1e-5d4a-4b6c-9e7f-0a1b2c3d4e5f";
+    for (sid, title) in [("ses_old", "old"), (uid, "new")] {
+        let mut evs = vec![(
+            "session.created".into(),
+            json!({ "title": title, "directory": "/work/app" }),
+        )];
+        evs.extend(turn(sid, title, &[&[]]));
+        append(&mut s, sid, evs)?;
+    }
+    for want in [uid, "3f2b8c1e", "3f2b8c1e-5d4a"] {
+        let t = plasma(home.path(), &["trace", want, "--json"])?;
+        assert_eq!(t["session"]["id"], uid, "{want}");
+    }
+    for want in ["ses_old", "ses_"] {
+        let t = plasma(home.path(), &["trace", want, "--json"])?;
+        assert_eq!(t["session"]["id"], "ses_old", "{want}");
+    }
+    let ids: Vec<String> = plasma(home.path(), &["sessions", "--json"])?
+        .as_array()
+        .ok_or("not a list")?
+        .iter()
+        .filter_map(|x| x["id"].as_str().map(str::to_owned))
+        .collect();
+    assert!(ids.contains(&uid.to_string()) && ids.contains(&"ses_old".to_string()));
+    Ok(())
+}
+
+fn text(home: &Path, args: &[&str]) -> R<String> {
+    let out = Command::new(env!("CARGO_BIN_EXE_plasma"))
+        .args(args)
+        .current_dir(home)
+        .env("HOME", home)
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("XDG_DATA_HOME")
+        .env_remove("NO_COLOR")
+        .env("PLASMA_COLOR", "truecolor")
+        .env("TERM", "xterm-256color")
+        .output()?;
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    Ok(String::from_utf8(out.stdout)?)
+}
+
+#[test]
+fn piped_output_has_no_escape_bytes() -> R {
+    let home = tempfile::tempdir()?;
+    let mut s = Store::open(&home.path().join(".local/share/plasma"))?;
+    let mut evs = vec![(
+        "session.created".into(),
+        json!({ "title": "t", "directory": "/work/app" }),
+    )];
+    evs.extend(turn("ses_x", "go", &[&[]]));
+    append(&mut s, "ses_x", evs)?;
+    for args in [
+        &["sessions"][..],
+        &["trace", "ses_x"],
+        &["insights"],
+        &["aclp", "list"],
+    ] {
+        let out = text(home.path(), args)?;
+        assert!(!out.contains('\x1b'), "{args:?}: {out:?}");
+    }
+    assert!(text(home.path(), &["sessions"])?.contains("ses_x"));
+    Ok(())
+}

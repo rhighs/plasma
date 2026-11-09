@@ -21,7 +21,7 @@ use crate::logging::Logger;
 use crate::overlays;
 pub use crate::overlays::OverlayView;
 use crate::terminal::{self, TerminalSession};
-use crate::theme::{TextRole, Theme};
+use crate::theme::{ColorTier, TextRole, Theme};
 use crate::transcript::{self, Fold, Renderer};
 use crate::wiring::{self, Handshake, HandshakeArgs, Session};
 use plasma_protocol::LocationQuery;
@@ -36,6 +36,7 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use std::collections::BTreeSet;
+use std::io::IsTerminal;
 use std::io::{self, Write};
 use std::sync::Arc;
 use std::time::Duration;
@@ -680,7 +681,10 @@ impl Runtime {
         if !terminal::stop_requested()
             && let Some(session_id) = self.resumable_session()
         {
-            println!("plasma -s {}", wiring::shell_word(&session_id));
+            let color = std::io::stdout().is_terminal()
+                && self.theme.color_tier() != ColorTier::Mono
+                && std::env::var("TERM").is_ok_and(|t| t != "dumb");
+            println!("{}", wiring::resume_line(&session_id, color));
         }
         Ok(())
     }

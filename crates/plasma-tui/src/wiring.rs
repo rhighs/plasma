@@ -1122,6 +1122,16 @@ fn catalog_failed(part: CatalogPart, error: plasma_protocol::Error) -> Msg {
     }
 }
 
+/// The command that resumes a session, cyan when `color` since it is meant to be copied.
+pub fn resume_line(id: &str, color: bool) -> String {
+    let line = format!("plasma -s {}", shell_word(id));
+    if color {
+        format!("\x1b[36m{line}\x1b[0m")
+    } else {
+        line
+    }
+}
+
 /// A word that is safe to paste into a POSIX shell: plain when every
 /// character is, single-quoted otherwise.
 pub fn shell_word(word: &str) -> String {
