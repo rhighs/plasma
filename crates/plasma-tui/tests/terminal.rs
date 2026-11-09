@@ -519,7 +519,8 @@ fn marked_cells_are_written_inside_an_osc_8_hyperlink() -> Result<(), Box<dyn st
 }
 
 #[test]
-fn a_drag_selects_text_in_reading_order_and_reverses_it() {
+fn a_drag_selects_text_in_reading_order_and_reverses_it() -> Result<(), Box<dyn std::error::Error>>
+{
     use plasma_tui::link;
     use plasma_tui::runtime::Screen;
     use plasma_tui::select::{Prompt, Selection, selectable};
@@ -543,7 +544,7 @@ fn a_drag_selects_text_in_reading_order_and_reverses_it() {
         ..Screen::default()
     };
     let map = selectable(&screen, &Prompt::Chrome, Rect::new(0, 0, 12, 7));
-    let mut selection = Selection::start(&map, 6, 2).expect("text cell");
+    let mut selection = Selection::start(&map, 6, 2).ok_or("a text cell")?;
     selection.drag(&map, 6, 0);
     assert_eq!(selection.text(&map, &buffer), "row\nlinked\nlast ro");
     selection.paint(&map, &mut buffer);
@@ -572,4 +573,5 @@ fn a_drag_selects_text_in_reading_order_and_reverses_it() {
             .contains(Modifier::REVERSED)
     );
     assert!(Selection::start(&map, 3, 1).is_some_and(|selection| selection.is_empty()));
+    Ok(())
 }
