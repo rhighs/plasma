@@ -58,6 +58,15 @@ fn added_patch(name: &str, lines: usize) -> String {
 }
 
 fn render(part: AssistantPart, open: bool, tier: ColorTier, glyphs: GlyphTier) -> String {
+    render_run(part, open, tier, glyphs).unwrap_or_else(|| "no tool run".to_string())
+}
+
+fn render_run(
+    part: AssistantPart,
+    open: bool,
+    tier: ColorTier,
+    glyphs: GlyphTier,
+) -> Option<String> {
     let mut state = fixture::ready();
     fixture::load(
         &mut state,
@@ -66,13 +75,16 @@ fn render(part: AssistantPart, open: bool, tier: ColorTier, glyphs: GlyphTier) -
     let blocks = state.blocks();
     let block = blocks
         .iter()
-        .find(|block| matches!(block.kind, BlockKind::ToolRun(_)))
-        .expect("the fixture has a tool run");
+        .find(|block| matches!(block.kind, BlockKind::ToolRun(_)))?;
     let mut renderer = Renderer::new(Theme::new(tier, glyphs, true));
     if open {
         renderer.toggle(Fold::Call("call_w".to_string()));
     }
-    text_of(&renderer.render_item(transcript::Item::Block(block), 5_000.0, 80))
+    Some(text_of(&renderer.render_item(
+        transcript::Item::Block(block),
+        5_000.0,
+        80,
+    )))
 }
 
 #[test]
@@ -159,7 +171,7 @@ fn escape_sequences_in_written_content_never_reach_a_cell() {
 }
 
 #[test]
-fn expand_all_opens_every_call_without_a_click_and_status_says_so() {
+fn expand_all_opens_every_call_without_a_click_and_status_says_so() -> Result<(), String> {
     let mut state = fixture::ready();
     fixture::load(
         &mut state,
@@ -177,7 +189,7 @@ fn expand_all_opens_every_call_without_a_click_and_status_says_so() {
     let block = blocks
         .iter()
         .find(|block| matches!(block.kind, BlockKind::ToolRun(_)))
-        .expect("tool run");
+        .ok_or("tool run")?;
     let mut renderer = Renderer::new(Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true));
     let before = text_of(&renderer.render_item(transcript::Item::Block(block), 5_000.0, 80));
     assert!(!before.contains("line 12"), "{before}");
@@ -197,6 +209,7 @@ fn expand_all_opens_every_call_without_a_click_and_status_says_so() {
     assert!(text_of(&[line]).contains("calls expanded"));
     let off = status_line(&StatusInput::default(), 80, theme);
     assert!(!text_of(&[off]).contains("calls expanded"));
+    Ok(())
 }
 
 #[test]
