@@ -465,3 +465,72 @@ fn file_completion_requires_every_token_and_ranks_by_score() -> Test {
     assert_eq!(labels, vec!["@src/model.rs", "@docs/source/model-notes.md"]);
     Ok(())
 }
+
+#[test]
+fn a_slash_mid_prompt_completes_only_its_token() -> Test {
+    let mut state = ready();
+    state.composer.set_draft("run /comp now");
+    state.composer.editor_mut().set_cursor(9);
+    let popup = composer::popup(&state, 0).ok_or("a slash popup opens mid-prompt")?;
+    assert_eq!(popup.kind, PopupKind::Slash);
+    assert_eq!(
+        popup.selected_item().map(|item| item.label.as_str()),
+        Some("/compact")
+    );
+    assert!(composer::accept(&mut state, &popup));
+    assert_eq!(state.composer.editor().text(), "run /compact now");
+    assert_eq!(state.composer.editor().cursor(), 12);
+    Ok(())
+}
+
+#[test]
+fn paths_urls_and_unknown_words_do_not_open_a_mid_prompt_popup() -> Test {
+    let mut state = ready();
+    for draft in [
+        "see src/a/b",
+        "open https://example.com/x",
+        "look in /usr/bin",
+        "try /zzzzqq",
+        "a //b",
+    ] {
+        state.composer.set_draft(draft);
+        assert!(composer::popup(&state, 0).is_none(), "{draft}");
+    }
+    state.composer.set_draft("/zzzzqq");
+    assert!(
+        composer::popup(&state, 0).is_some(),
+        "a leading unknown command still shows its marker"
+    );
+    Ok(())
+}
+
+#[test]
+fn recognized_commands_are_drawn_in_the_command_role_anywhere() -> Test {
+    let mut state = ready();
+    state
+        .composer
+        .set_draft("/effort high and /mcp but /nope src/a");
+    let lines = composer::prompt_lines(&state, 80, theme());
+    let cmd = theme().style(TextRole::ComposerCommand).fg;
+    let text = theme().style(TextRole::ComposerText).fg;
+    assert_ne!(cmd, text);
+    let cells: Vec<(char, Option<ratatui::style::Color>)> = lines
+        .iter()
+        .flat_map(|line| line.spans.iter().skip(1))
+        .flat_map(|span| span.content.chars().map(|c| (c, span.style.fg)))
+        .collect();
+    let at = |word: &str| {
+        let line: String = cells.iter().map(|(c, _)| *c).collect();
+        let from = line.find(word).map(|n| line[..n].chars().count());
+        from.map(|n| cells[n..n + word.chars().count()].to_vec())
+    };
+    for word in ["/effort", "/mcp"] {
+        let run = at(word).ok_or("word is drawn")?;
+        assert!(run.iter().all(|(_, fg)| *fg == cmd), "{word}");
+    }
+    for word in ["high", "/nope", "src/a"] {
+        let run = at(word).ok_or("word is drawn")?;
+        assert!(run.iter().all(|(_, fg)| *fg == text), "{word}");
+    }
+    Ok(())
+}

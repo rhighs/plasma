@@ -95,7 +95,7 @@ Only the fullscreen screen reports the mouse. Inline mode leaves the wheel, sele
 
 ## Popups
 
-`/` at the start of the draft opens the slash-command popup. `@` at the start of a word opens the mention popup: agents, configured references and files in the location. A picked file is attached to the prompt while its `@path` stays in the text.
+`/` at the start of a word opens the slash-command popup, also in the middle of a draft; a recognized command is drawn in its own colour, but only a draft that starts with it runs. `@` at the start of a word opens the mention popup: agents, configured references and files in the location. A picked file is attached to the prompt while its `@path` stays in the text.
 
 | Key | Action |
 |---|---|
@@ -166,7 +166,7 @@ Saved approvals: `↑` `↓` or `k` `j` move, `x` or `d` revokes, `esc` goes bac
 
 ## Slash commands
 
-Only a draft that starts with `/` is a command; `clear` typed as a word is a prompt. `/` at the start of the draft opens fuzzy completion over every name and alias below plus the server's own commands, and `/help` (or `f1`, `ctrl+g`, `?` on an empty draft) opens the same list grouped, with the live chord of each command. An unknown `/name` sends nothing, keeps the draft and adds a notice naming the closest command (`unknown command /claer; did you mean /clear?`). Server commands that are not listed here (MCP prompts, commands from `command(s)/` directories and plugin commands, as `GET /api/command` lists them) run on the server.
+Only a draft that starts with `/` is a command; `clear` typed as a word is a prompt. `/` at the start of a word opens fuzzy completion over every name and alias below plus the server's own commands, and `/help` (or `f1`, `ctrl+g`, `?` on an empty draft) opens the same list grouped, with the live chord of each command. An unknown `/name` sends nothing, keeps the draft and adds a notice naming the closest command (`unknown command /claer; did you mean /clear?`). Server commands that are not listed here (MCP prompts, commands from `command(s)/` directories and plugin commands, as `GET /api/command` lists them) run on the server.
 
 The tables below are generated from the command manifest in `crates/plasma-tui-core/src/commands.rs`. Regenerate them with `PLASMA_UPDATE_CHEATSHEET=1 cargo test -p plasma-tui-core --test commands`; the same test fails when they drift.
 

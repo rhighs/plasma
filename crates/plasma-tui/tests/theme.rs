@@ -512,7 +512,11 @@ fn the_workflow_selection_and_title_roles_resolve_in_every_tier() {
     let truecolor = detect(&[("COLORTERM", "truecolor")]);
     let ansi16 = detect(&[("TERM", "xterm")]);
     let mono = detect(&[("PLASMA_COLOR", "mono")]);
-    for role in [TextRole::Selected, TextRole::Title] {
+    for role in [
+        TextRole::Selected,
+        TextRole::Title,
+        TextRole::ComposerCommand,
+    ] {
         assert_eq!(truecolor.fg(role), Some(Color::Rgb(0x7a, 0xa7, 0xff)));
         assert_eq!(ansi16.fg(role), Some(Color::LightBlue));
         assert_eq!(mono.fg(role), None);

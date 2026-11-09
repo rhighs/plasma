@@ -27,6 +27,7 @@ Colour carries state only. Role identity, for example planner or reviewer, is an
 | `FeedbackWarning` | `#e5c07b` | light yellow | A warning outcome: a workflow warning, a stream that is reconnecting |
 | `FeedbackError` | `#ef6f6b` | light red | A failure outcome: a failed command notice, a rejected prompt, a lost (`offline`) stream |
 | `Attention` | `#5fc8d8` | light cyan | The footer's `new output` marker while the view is scrolled or unfocused |
+| `ComposerCommand` | `#7aa7ff` | light blue | A recognized slash command in the draft; bold in mono |
 | `FormSelected` | `#7aa7ff` | light blue | The highlighted or picked choice and its marker, in forms, the palette and completion popups |
 | `Phase(n)` | 6-step ramp | blue, cyan, magenta, … | Workflow phases only. Tells adjacent phases apart; never encodes state |
 

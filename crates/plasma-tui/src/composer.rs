@@ -77,12 +77,13 @@ impl Popup {
 
 /// Derive the popup for the current editor position.
 ///
-/// A slash trigger only opens at the start of the prompt. An `@` trigger opens
-/// at a token boundary and closes once whitespace separates it from the cursor.
+/// A slash or `@` trigger opens at a token boundary and closes once whitespace
+/// separates it from the cursor. A slash in the middle of a prompt only lists
+/// matching commands: it never offers an unknown one, so a path stays text.
 pub fn popup(state: &AppState, selected: usize) -> Option<Popup> {
     let (kind, start, cursor, query) = trigger(state)?;
     let items = match kind {
-        PopupKind::Slash => slash_items(state, &query),
+        PopupKind::Slash => slash_items(state, &query, !mid_prompt(state, start)),
         PopupKind::Mention => mention_items(state, &query),
     };
     if items.is_empty() {
@@ -122,9 +123,6 @@ fn trigger(state: &AppState) -> Option<(PopupKind, usize, usize, String)> {
         '@' => PopupKind::Mention,
         _ => return None,
     };
-    if kind == PopupKind::Slash && chars[..start].iter().any(|value| !value.is_whitespace()) {
-        return None;
-    }
     if kind == PopupKind::Slash && chars.get(start + 1) == Some(&'/') {
         return None;
     }
@@ -136,7 +134,17 @@ fn trigger(state: &AppState) -> Option<(PopupKind, usize, usize, String)> {
     ))
 }
 
-fn slash_items(state: &AppState, query: &str) -> Vec<PopupItem> {
+fn mid_prompt(state: &AppState, start: usize) -> bool {
+    state
+        .composer
+        .editor()
+        .text()
+        .chars()
+        .take(start)
+        .any(|value| !value.is_whitespace())
+}
+
+fn slash_items(state: &AppState, query: &str, unknown: bool) -> Vec<PopupItem> {
     let listed = state
         .catalog
         .commands
@@ -179,7 +187,7 @@ fn slash_items(state: &AppState, query: &str) -> Vec<PopupItem> {
         .collect();
     let mut items = fuzzy::filter(listed, query, |item| item.value.as_str());
     let exact = items.iter().any(|item| item.value == query);
-    if items.is_empty() && !query.is_empty() && !exact {
+    if unknown && items.is_empty() && !query.is_empty() && !exact {
         items.push(PopupItem {
             value: query.to_string(),
             label: format!("/{query}"),
@@ -291,6 +299,7 @@ fn groups(
     let chars: Vec<char> = editor.text().chars().collect();
     let cursor = editor.cursor().min(chars.len());
     let selection = editor.selection();
+    let cmds = command_ranges(state, &chars);
     let mut out = Vec::new();
     let mut line_start = 0usize;
     while line_start <= chars.len() {
@@ -303,6 +312,7 @@ fn groups(
             line_start,
             cursor,
             selection,
+            &cmds,
             theme,
         );
         let mut wrapped = wrap_spans(&spans, available);
@@ -316,6 +326,42 @@ fn groups(
         line_start = line_end + 1;
     }
     (chars, out)
+}
+
+fn known_command(state: &AppState, name: &str) -> bool {
+    state
+        .catalog
+        .commands
+        .items
+        .iter()
+        .any(|command| command.name == name)
+        || commands::find(name)
+            .is_some_and(|spec| commands::available(state.unsupported, spec.name))
+}
+
+fn command_ranges(state: &AppState, chars: &[char]) -> Vec<(usize, usize)> {
+    if state.composer.editor().mode() == Mode::Shell {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let boundary = i == 0 || chars[i - 1].is_whitespace();
+        if boundary && chars[i] == '/' {
+            let end = chars[i..]
+                .iter()
+                .position(|value| value.is_whitespace())
+                .map_or(chars.len(), |n| i + n);
+            let name: String = chars[i + 1..end].iter().collect();
+            if !name.starts_with('/') && known_command(state, &name) {
+                out.push((i, end));
+            }
+            i = end;
+        } else {
+            i += 1;
+        }
+    }
+    out
 }
 
 fn marker_of(state: &AppState, theme: Theme) -> String {
@@ -426,6 +472,7 @@ fn line_spans(
     offset: usize,
     cursor: usize,
     selection: Option<(usize, usize)>,
+    cmds: &[(usize, usize)],
     theme: Theme,
 ) -> Vec<Span<'static>> {
     let text: String = line.iter().collect();
@@ -436,7 +483,12 @@ fn line_spans(
         let end = start + grapheme.chars().count();
         let under_cursor = cursor >= start && cursor < end;
         let selected = selection.is_some_and(|(from, to)| start < to && end > from);
-        let mut style = theme.style(TextRole::ComposerText);
+        let role = if cmds.iter().any(|&(from, to)| start >= from && start < to) {
+            TextRole::ComposerCommand
+        } else {
+            TextRole::ComposerText
+        };
+        let mut style = theme.style(role);
         if selected {
             style = style.add_modifier(Modifier::REVERSED);
         }

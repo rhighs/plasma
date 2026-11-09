@@ -146,6 +146,8 @@ pub enum TextRole {
     ComposerText,
     /// The rule that frames the composer.
     ComposerBorder,
+    /// A recognized slash command in the draft.
+    ComposerCommand,
     /// The value typed into a form field, in the terminal's own foreground
     /// like the draft it replaces.
     FormText,
@@ -244,7 +246,7 @@ impl TextRole {
             Self::FeedbackError => (0xef, 0x6f, 0x6b),
             Self::Attention => (0x5f, 0xc8, 0xd8),
             Self::OverlayBorder => (0x8b, 0x90, 0x9c),
-            Self::Selected | Self::Title => (0x7a, 0xa7, 0xff),
+            Self::Selected | Self::Title | Self::ComposerCommand => (0x7a, 0xa7, 0xff),
             Self::Phase(index) => PHASE_RAMP[index % PHASE_RAMP.len()],
             Self::Effort(level) => match level {
                 0 => (0x8b, 0x90, 0x9c),
@@ -270,7 +272,11 @@ impl TextRole {
             | Self::DiagramLine => (0x5f, 0x66, 0x72),
             Self::DiagramEdge => (0x0f, 0x76, 0x6e),
             Self::Running | Self::BarFill => (0xa3, 0x5c, 0x00),
-            Self::Waiting | Self::FormSelected | Self::Selected | Self::Title => (0x2f, 0x62, 0xc9),
+            Self::Waiting
+            | Self::FormSelected
+            | Self::Selected
+            | Self::Title
+            | Self::ComposerCommand => (0x2f, 0x62, 0xc9),
             Self::Done | Self::DiffAdded => (0x1a, 0x7f, 0x4b),
             Self::Failed | Self::Error | Self::DiffRemoved | Self::FeedbackError => {
                 (0xc0, 0x36, 0x2f)
@@ -318,7 +324,9 @@ impl TextRole {
             Self::Failed => Color::LightRed,
             Self::FormText | Self::FormOption => Color::Reset,
             Self::FormOrdinal => Color::Gray,
-            Self::FormSelected | Self::Selected | Self::Title => Color::LightBlue,
+            Self::FormSelected | Self::Selected | Self::Title | Self::ComposerCommand => {
+                Color::LightBlue
+            }
             Self::DiffAdded => Color::Green,
             Self::DiffRemoved => Color::Red,
             Self::DiffAddedEmphasis => Color::LightGreen,
@@ -634,7 +642,7 @@ impl Theme {
             }
             TextRole::Thinking => style.add_modifier(Modifier::ITALIC),
             // Without colour the selection still stands out.
-            TextRole::Selected if self.color == ColorTier::Mono => {
+            TextRole::Selected | TextRole::ComposerCommand if self.color == ColorTier::Mono => {
                 style.add_modifier(Modifier::BOLD)
             }
             TextRole::InlineCode => match self.code_background() {
