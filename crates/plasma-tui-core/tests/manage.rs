@@ -335,6 +335,7 @@ fn the_aclp_list_adds_deletes_tests_toggles_and_shows_details() -> Test {
     next(&mut state);
     type_in(&mut state, "https://a.test/events");
     next(&mut state);
+    type_in(&mut state, " ");
     next(&mut state);
     type_in(&mut state, "input.submitted, tool.finished");
     next(&mut state);
