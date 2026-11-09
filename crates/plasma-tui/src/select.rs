@@ -94,7 +94,7 @@ impl Map {
             .filter(|(_, cells)| cells.is_some_and(|cells| cells.region == region))
             .map(|(row, _)| u16::try_from(row).unwrap_or(u16::MAX));
         let first = rows.next()?;
-        Some((first, rows.last().unwrap_or(first)))
+        Some((first, rows.next_back().unwrap_or(first)))
     }
 }
 
