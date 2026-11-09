@@ -2,7 +2,7 @@ use std::path::Path;
 
 use plasma_kernel::Delivery;
 use plasma_kernel::bindings::{self, Entry, Found, Handshake};
-use plasma_kernel::prompt;
+use plasma_kernel::{mcpimport, prompt};
 use serde_json::{Value, json};
 
 use crate::{ApiErr, App, Res, bad, missing};
@@ -67,7 +67,17 @@ pub async fn handle(app: &App, op: &str, p: &[String], dir: &str, body: &Value) 
                     .filter(|s| !s.is_empty())
             };
             let name = text("name").ok_or_else(|| bad("name is required"))?;
-            let url = text("url").ok_or_else(|| bad("url is required"))?;
+            let preset = text("preset");
+            let endurance = match preset {
+                None => None,
+                Some("endurance") => Some(mcpimport::endurance_aclp(false).map_err(|e| bad(&e))?),
+                Some(p) => return Err(bad(&format!("preset is endurance, not {p}"))),
+            };
+            let url = match (&endurance, text("url")) {
+                (Some((u, _)), _) => u.as_str(),
+                (None, Some(u)) => u,
+                (None, None) => return Err(bad("url is required")),
+            };
             let mut events: Vec<String> = body
                 .get("events")
                 .and_then(Value::as_array)
@@ -96,6 +106,9 @@ pub async fn handle(app: &App, op: &str, p: &[String], dir: &str, body: &Value) 
             if let Some(n) = body.get("deadlineMs").and_then(Value::as_u64) {
                 entry.deadline_ms = n;
             }
+            if let Some((_, tok)) = &endurance {
+                entry.token_file = Some(tok.clone());
+            }
             match text("token") {
                 None => {}
                 Some(t) => match t.strip_prefix("@file:").or_else(|| t.strip_prefix('@')) {
@@ -103,7 +116,8 @@ pub async fn handle(app: &App, op: &str, p: &[String], dir: &str, body: &Value) 
                     None => entry.token_env = Some(t.to_owned()),
                 },
             }
-            let global = body.get("global").and_then(Value::as_bool).unwrap_or(false);
+            let global =
+                endurance.is_some() || body.get("global").and_then(Value::as_bool).unwrap_or(false);
             let file = if global {
                 prompt::global()
                     .ok_or_else(|| bad("set HOME"))?

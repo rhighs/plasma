@@ -7,8 +7,16 @@ plasma stop [--force]
 plasma login chatgpt
 plasma logout chatgpt
 plasma aclp list [--json]
-plasma aclp add <name> <url> [--event <e>]... [--delivery request|notification] [--deadline-ms <n>] [--token-env <VAR>] [--global]
+plasma aclp add <name> <url> [--event <e>]... [--delivery request|notification] [--deadline-ms <n>] [--token-env <VAR> | --token-file <path>] [--global]
+plasma aclp endurance [--person]
 plasma aclp remove|enable|disable|test <name>
+plasma mcp list [--json]
+plasma mcp add <name> (--url <url> [--header 'Name: value']... | --command <cmd> [--arg <a>]... [--env K=V]...) [--global|--project] [--tools a,b] [--timeout-s <n>]
+plasma mcp remove|enable|disable|test <name>
+plasma mcp import [--from claude|codex|opencode|endurance|all] [--yes]
+plasma mcp endurance [--person]
+plasma config [--prompt]
+plasma config get <key> | set <key> <value> | path
 plasma doctor
 plasma sessions [--limit <n>] [--json]
 plasma trace <id|last> [--json]
@@ -26,7 +34,9 @@ plasma --version
 | `plasma stop [--force]` | SIGTERM the background server and wait up to 15 s for it to end, which stops every session it runs. `--force` sends SIGKILL. Says `no server running` and exits 0 when there is none. |
 | `plasma login chatgpt` | Log in with a ChatGPT subscription (browser and localhost callback, or paste the redirect URL). `/login chatgpt` does the same inside the TUI. |
 | `plasma logout chatgpt` | Remove the ChatGPT token. |
-| `plasma aclp ...` | Manage ACLP servers in `config.toml`. `add` writes a `[[aclp]]` block into the project's `.plasma/config.toml` (`--global`: `~/.plasma`) without touching other text. Without `--event` it reads the server's `/.well-known/aclp` discovery document and binds the guarded events it answers as requests, else the events it accepts as notifications. It then sends the protocol's `client.registered`; `remove` sends `client.unregistered`. `test` reads the discovery document and runs the handshake, printing latency. A project's servers apply after `plasma trust`. |
+| `plasma aclp ...` | Manage ACLP servers in `config.toml`. `endurance` adds this machine's Endurance (`<url>/api/aclp`, its `/.well-known/aclp` events, the agent credential as `token_file`). `--token-file <path>` reads the bearer token from a mode 0600 file instead of an environment variable. `add` writes a `[[aclp]]` block into the project's `.plasma/config.toml` (`--global`: `~/.plasma`) without touching other text. Without `--event` it reads the server's `/.well-known/aclp` discovery document and binds the guarded events it answers as requests, else the events it accepts as notifications. It then sends the protocol's `client.registered`; `remove` sends `client.unregistered`. `test` reads the discovery document and runs the handshake, printing latency. A project's servers apply after `plasma trust`. |
+| `plasma mcp ...` | Manage MCP servers in `config.toml`, edit-preserving, default layer `~/.plasma` (`--project`: this project's `.plasma`, which applies after `plasma trust`). A header or `--env` value is a `${VAR}` reference, `@file:PATH`, or a literal: a literal is kept in `<data>/credentials/mcp-<server>-<name>` (mode 0600) and `config.toml` holds `${file:PATH}`, so `--header 'Authorization: Bearer ...'` never lands in the config (it does land in your shell history; prefer `@file:` or `${VAR}`). `import` lists the servers Claude Code (`~/.claude.json`, this directory's entry, `.mcp.json`), Codex (`[mcp_servers]`), opencode (`opencode.json`) and Endurance configure, skipping names already set, SSE or OAuth-only entries and unreadable ones with the reason, and writes them with `--yes`. `endurance` writes `[mcp.endurance]` from `~/.config/endurance/config.json` with the agent credential (`--person`: the person token) as a `${file:}` reference, then connects and prints the tool count. `test` connects one server and prints its tool count. A running server applies every change at once. |
+| `plasma config get\|set\|path` | Read or change `model`, `effort`, `yolo`, `web.allow_private`, `web.search.provider`, `web.search.key_env` or `web.search.url` in `~/.plasma/config.toml`, in place. `set` runs the startup parser and puts the file back when it refuses. `plasma config` alone still shows the effective settings. |
 | `plasma doctor` | Print versions, the server (pid, URL, uptime, yolo, sessions running), paths, cells and their credential state, the default model, rule count and the first-request token estimate. |
 | `plasma sessions`, `trace`, `insights` | Past sessions, one session's steps and tool calls, and where tokens were wasted; read-only, safe while `plasma` runs. See [insights](insights.md). |
 
@@ -37,7 +47,7 @@ plasma --version
 | `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` | Base directories for config, data and client state. |
 | `<CELL>_API_KEY` | The key a cell reads, for example `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`. |
 
-The server reads its configuration (`config.toml`, MCP servers, web search, ACLP servers, cells, environment variables such as API keys) once, when it starts. After changing any of them, or reinstalling `plasma`, run `plasma stop` and then `plasma`; `/reload` in the TUI is unchanged. A `plasma` newer than the running server prints `plasma: the running server is older than this binary; run plasma stop to restart it` on stderr and keeps using the server. `--yolo` is a server property: a launch whose mode differs from the running server's is refused until `plasma stop`. Without unix signals (non-unix builds) `plasma` keeps the old behaviour: the server runs inside the process and ends with it.
+The server reads its configuration (`config.toml`, MCP servers, web search, ACLP servers, cells, environment variables such as API keys) once, when it starts. `plasma mcp` and `plasma aclp` changes, and the `/mcp` and `/aclp` lists, apply to the running server at once. After changing anything else, or reinstalling `plasma`, run `plasma stop` and then `plasma`; `/reload` in the TUI is unchanged. A `plasma` newer than the running server prints `plasma: the running server is older than this binary; run plasma stop to restart it` on stderr and keeps using the server. `--yolo` is a server property: a launch whose mode differs from the running server's is refused until `plasma stop`. Without unix signals (non-unix builds) `plasma` keeps the old behaviour: the server runs inside the process and ends with it.
 
 On exit `plasma` restores the terminal (screen, cursor, mouse, paste, focus, keyboard mode and title) and prints one line, `plasma -s <session id>`, the command that resumes the session. New session ids are UUIDs; sessions created earlier keep their `ses_` ids. `plasma trace` also takes a unique prefix of an id; `-s` takes the whole id. A session with no messages prints nothing, and neither does a relaunch or a kill by signal. Fullscreen leaves the shell's screen untouched; `--inline` erases what it drew that is still on screen.
 

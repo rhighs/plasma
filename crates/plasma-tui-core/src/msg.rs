@@ -370,6 +370,34 @@ pub enum Msg {
     },
     /// An MCP server connected or disconnected; reread the list.
     McpChanged,
+    /// An `mcp.server.get` answer: open the edit form.
+    McpConfigLoaded(plasma_protocol::McpConfig),
+    /// An `mcp.import.list` answer.
+    McpCandidates(Vec<plasma_protocol::McpCandidate>),
+    /// An `mcp.import.run` answer, one result per server.
+    McpImported(Vec<plasma_protocol::McpImported>),
+    /// `mcp.server.set` wrote the server and started it.
+    McpSaved {
+        name: String,
+        edit: bool,
+    },
+    /// `aclp.server.add` wrote the server and started it.
+    AclpAdded {
+        name: String,
+    },
+    /// An add, edit, remove or import the server refused, in one line.
+    ManageFailed {
+        message: String,
+    },
+    /// A character typed into the focused field of the open form.
+    FormInsert {
+        value: char,
+    },
+    FormBackspace,
+    /// A key pressed on a list that has its own actions.
+    OverlayKey {
+        key: char,
+    },
     /// An integration accepted a key; reread integrations and models.
     IntegrationConnected {
         integration: String,
@@ -597,6 +625,25 @@ pub enum Effect {
     FetchSkills,
     FetchMcp,
     FetchAclp,
+    FetchMcpConfig {
+        name: String,
+    },
+    FetchMcpCandidates,
+    SaveMcp {
+        save: crate::manage::McpSave,
+    },
+    RemoveMcp {
+        name: String,
+    },
+    ImportMcp {
+        ids: Vec<String>,
+    },
+    AddAclp {
+        save: crate::manage::AclpSave,
+    },
+    RemoveAclp {
+        name: String,
+    },
     SetAclp {
         name: String,
         enabled: bool,

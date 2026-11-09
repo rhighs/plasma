@@ -81,13 +81,14 @@ fn the_mcp_overlay_lists_state_transport_tools_tokens_and_the_failure()
 }
 
 #[test]
-fn an_empty_mcp_overlay_says_how_to_add_a_server() -> Result<(), Box<dyn std::error::Error>> {
+fn an_empty_mcp_overlay_offers_to_add_or_import_a_server() -> Result<(), Box<dyn std::error::Error>>
+{
     let theme = Theme::new(ColorTier::Mono, GlyphTier::Ascii, true);
     let state = open(serde_json::json!([]))?;
     let shown = view(&state, 5_000.0, 120, theme).ok_or("the overlay is drawn")?;
     let body: String = shown.lines.iter().map(text).collect::<Vec<_>>().join("\n");
     assert!(
-        body.contains("add [mcp.<name>] to ~/.plasma/config.toml and restart"),
+        body.contains("add a server") && body.contains("import"),
         "{body}"
     );
     Ok(())

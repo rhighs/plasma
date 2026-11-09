@@ -920,7 +920,6 @@ fn list_overlays_pin_a_key_hint_naming_what_enter_does() -> Test {
     for (overlay, accept) in [
         (Overlay::Models, "enter switch model"),
         (Overlay::Sessions, "enter switch"),
-        (Overlay::Mcp, "enter connect or disconnect"),
         (Overlay::Skills, "enter mention"),
         (Overlay::Help, "enter use"),
     ] {

@@ -236,7 +236,8 @@ fn the_aclp_overlay_lists_servers_with_state_stats_and_a_hint()
             .iter()
             .map(|s| s.content.as_ref())
             .collect();
-        assert!(hint.starts_with("enter enable or disable"), "{hint}");
+        assert!(hint.starts_with("enter details"), "{hint}");
+        assert!(hint.contains("a add") && hint.contains("t test"), "{hint}");
     }
     Ok(())
 }

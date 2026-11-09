@@ -16,6 +16,7 @@ pub mod config;
 pub mod footer;
 pub mod fuzzy;
 pub mod goal;
+pub mod manage;
 pub mod msg;
 pub mod overlay;
 pub mod prompt;

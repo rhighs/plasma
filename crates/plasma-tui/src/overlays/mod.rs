@@ -8,6 +8,7 @@ pub mod agents;
 pub mod answer;
 pub mod form;
 pub mod help;
+pub mod manage;
 pub mod models;
 pub mod permission;
 pub mod sessions;
@@ -79,6 +80,12 @@ pub fn view_in(
                 | plasma_tui_core::Overlay::Effort => {
                     models::lines(visible, selected, width, theme)
                 }
+                plasma_tui_core::Overlay::Form => {
+                    manage::form_lines(visible, selected, width, theme)
+                }
+                plasma_tui_core::Overlay::Import => {
+                    manage::import_lines(visible, selected, width, theme)
+                }
                 plasma_tui_core::Overlay::Palette => palette_lines(visible, selected, width, theme),
                 plasma_tui_core::Overlay::Workflows => {
                     crate::workflow::list::lines(visible, selected, now, width, theme)
@@ -101,6 +108,12 @@ pub fn view_in(
                 "all directories"
             }
         ),
+        plasma_tui_core::Overlay::Form => match state.manage.form.as_ref().map(|f| f.kind) {
+            Some(plasma_tui_core::manage::Kind::McpAdd) => "add mcp server".to_string(),
+            Some(plasma_tui_core::manage::Kind::McpEdit) => "edit mcp server".to_string(),
+            Some(plasma_tui_core::manage::Kind::AclpAdd) => "add aclp server".to_string(),
+            None => "server".to_string(),
+        },
         kind => kind.title().to_string(),
     };
     Some(OverlayView {
@@ -125,7 +138,9 @@ pub fn footer(kind: plasma_tui_core::Overlay, theme: Theme) -> Line<'static> {
         Overlay::Help => Some("use"),
         Overlay::Skills => Some("mention"),
         Overlay::Mcp => Some("connect or disconnect"),
-        Overlay::Aclp => Some("enable or disable"),
+        Overlay::Aclp => Some("details"),
+        Overlay::Form => Some("next or confirm"),
+        Overlay::Import => Some("import"),
         Overlay::Connect => Some("connect"),
         Overlay::Themes => Some("apply"),
         Overlay::Effort => Some("set effort"),
@@ -137,7 +152,14 @@ pub fn footer(kind: plasma_tui_core::Overlay, theme: Theme) -> Line<'static> {
     if let Some(accept) = accept {
         parts.push(format!("enter {accept}"));
         parts.push(format!("{}{} move", theme.up(), theme.down()));
-        parts.push("type to filter".to_string());
+        let keys = match kind {
+            Overlay::Mcp => Some("a add, e edit, d delete, i import, r reload"),
+            Overlay::Aclp => Some("a add, d delete, t test, e toggle, r reload"),
+            Overlay::Form => Some("type to fill, space changes a choice"),
+            Overlay::Import => Some("space marks, a marks all"),
+            _ => None,
+        };
+        parts.push(keys.unwrap_or("type to filter").to_string());
         if kind == Overlay::Sessions {
             parts.push("tab all or this directory".to_string());
         }

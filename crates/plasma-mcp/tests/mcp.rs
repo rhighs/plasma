@@ -673,3 +673,24 @@ async fn a_legacy_http_server_is_probed_with_discover_then_initialised() -> R {
     assert!(!init.headers.contains_key("mcp-method"));
     Ok(())
 }
+
+#[tokio::test]
+async fn apply_starts_replaces_and_stops_only_what_changed() -> R {
+    let s = start(vec![stdio("a", &json!({}))]).await?;
+    assert_eq!(s.tools().len(), 8);
+    s.apply(vec![stdio("a", &json!({})), stdio("b", &json!({}))])
+        .await;
+    s.settled(Duration::from_secs(30)).await;
+    let names: Vec<String> = s.status().into_iter().map(|x| x.name).collect();
+    assert_eq!(names, ["a", "b"]);
+    assert_eq!(s.tools().len(), 16);
+    s.apply(vec![stdio("b", &json!({ "page": 3 }))]).await;
+    s.settled(Duration::from_secs(30)).await;
+    let st = s.status();
+    assert_eq!(st.len(), 1);
+    assert_eq!((st[0].name.as_str(), st[0].state), ("b", "ready"));
+    assert!(s.tools().iter().all(|t| t.name.starts_with("mcp__b__")));
+    assert!(!s.remove("nope").await);
+    assert!(s.remove("b").await && s.is_empty());
+    Ok(())
+}

@@ -179,3 +179,40 @@ fn redact_drops_credentials_and_queries() {
 fn seen_has_a_name_per_outcome_for_the_status_line() {
     assert_eq!(format!("{:?}", Seen::Timeout).to_lowercase(), "timeout");
 }
+
+#[test]
+fn a_token_file_is_read_only_when_private_and_never_both_with_an_env_name() -> Test {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir()?;
+    let tok = dir.path().join("tok");
+    std::fs::write(&tok, "fake-token-1\n")?;
+    std::fs::set_permissions(&tok, std::fs::Permissions::from_mode(0o600))?;
+    let file = dir.path().join("config.toml");
+    let mut e = Entry::new(
+        "style",
+        "http://127.0.0.1:1/a",
+        &["input.submitted".to_owned()],
+        Delivery::Request,
+    );
+    e.token_file = Some(tok.display().to_string());
+    bindings::append(&file, &e)?;
+    let text = std::fs::read_to_string(&file)?;
+    assert!(text.contains("token_file = "), "{text}");
+    let layer = dir.path().to_owned();
+    let found = find_layers(std::slice::from_ref(&layer), Some(&layer), &[])?;
+    let b = bindings::resolve(&found, |_| None)?;
+    assert_eq!(b[0].token.as_deref(), Some("fake-token-1"));
+    std::fs::set_permissions(&tok, std::fs::Permissions::from_mode(0o644))?;
+    let err = bindings::resolve(&found, |_| None)
+        .err()
+        .unwrap_or_default();
+    assert!(
+        err.contains("token_file") && err.contains("chmod 600") && !err.contains("fake-token-1"),
+        "{err}"
+    );
+    let mut both = e.clone();
+    both.name = "both".into();
+    both.token_env = Some("TOK".into());
+    assert!(bindings::append(&file, &both).is_err());
+    Ok(())
+}

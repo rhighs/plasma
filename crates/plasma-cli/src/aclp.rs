@@ -10,6 +10,7 @@ pub const USAGE: &str = "usage: plasma aclp list [--json]
        plasma aclp add <name> <url> [--event <e>]... [--delivery request|notification]
                        [--deadline-ms <n>] [--token-env <VAR> | --token-file <path>]
                        [--global]
+       plasma aclp endurance [--person]
        plasma aclp remove|enable|disable|test <name>";
 
 fn found() -> Result<(PathBuf, Vec<Found>), String> {
@@ -57,6 +58,19 @@ pub async fn run(args: &[String]) -> Result<u8, String> {
         Some("remove") => remove(&args[1..]).await,
         Some(v @ ("enable" | "disable")) => toggle(&args[1..], v == "enable"),
         Some("test") => test(&args[1..]).await,
+        Some("endurance") => {
+            let (url, tok) = plasma_kernel::mcpimport::endurance_aclp(
+                args.get(1).is_some_and(|a| a == "--person"),
+            )?;
+            add(&[
+                "endurance".to_owned(),
+                url,
+                "--token-file".to_owned(),
+                tok,
+                "--global".to_owned(),
+            ])
+            .await
+        }
         _ => Err(USAGE.to_owned()),
     }
 }

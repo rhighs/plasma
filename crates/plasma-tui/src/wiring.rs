@@ -7,10 +7,10 @@
 
 use plasma_protocol::PromptMention;
 use plasma_protocol::client::{
-    ACLP_LIST, AgentSaveRequest, COMMAND_LIST, Client, CommandRequest, INTEGRATION_LIST, MCP_LIST,
-    MERMAID_RENDER, MessageListQuery, Order, PromptFile, PromptRequest, PromptSkill, SKILL_LIST,
-    SessionCreateRequest, SessionListQuery, SessionUpdate, WorkflowRecentQuery,
-    WorkflowSaveRequest, WorkflowStartRequest,
+    ACLP_LIST, AgentSaveRequest, COMMAND_LIST, Client, CommandRequest, INTEGRATION_LIST,
+    MCP_IMPORT_LIST, MCP_LIST, MERMAID_RENDER, MessageListQuery, Order, PromptFile, PromptRequest,
+    PromptSkill, SKILL_LIST, SessionCreateRequest, SessionListQuery, SessionUpdate,
+    WorkflowRecentQuery, WorkflowSaveRequest, WorkflowStartRequest,
 };
 use plasma_protocol::sse::{EventClient, EventSource};
 use plasma_protocol::{AttemptStatus, Endpoint, LocationQuery, USERNAME, supported};
@@ -840,6 +840,86 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             |error| catalog_failed(CatalogPart::Integrations, error),
             Msg::IntegrationsLoaded,
         ),
+        Effect::FetchMcpConfig { name } => client.mcp_config(&name, location).await.map_or_else(
+            |error| Msg::ManageFailed {
+                message: error.to_string(),
+            },
+            Msg::McpConfigLoaded,
+        ),
+        Effect::FetchMcpCandidates if !supported(MCP_IMPORT_LIST.id) => {
+            Msg::McpCandidates(Vec::new())
+        }
+        Effect::FetchMcpCandidates => client
+            .mcp_candidates(location)
+            .await
+            .map_or_else(|_| Msg::McpCandidates(Vec::new()), Msg::McpCandidates),
+        Effect::SaveMcp { save } => {
+            let secrets = |v: &[(String, Option<plasma_tui_core::manage::Secret>)]| {
+                v.iter()
+                    .map(|(k, s)| (k.clone(), s.as_ref().map(|s| s.0.clone())))
+                    .collect()
+            };
+            let draft = plasma_protocol::McpDraft {
+                layer: save.layer.clone(),
+                replace: save.edit,
+                url: save.url.clone(),
+                command: save.command.clone(),
+                args: save.args.clone(),
+                env: secrets(&save.env),
+                headers: secrets(&save.headers),
+                ..plasma_protocol::McpDraft::default()
+            };
+            client
+                .mcp_set(&save.name, &draft, location)
+                .await
+                .map_or_else(
+                    |error| Msg::ManageFailed {
+                        message: error.to_string(),
+                    },
+                    |_| Msg::McpSaved {
+                        name: save.name.clone(),
+                        edit: save.edit,
+                    },
+                )
+        }
+        Effect::RemoveMcp { name } => client.mcp_remove(&name, location).await.map_or_else(
+            |error| Msg::ManageFailed {
+                message: error.to_string(),
+            },
+            |()| Msg::McpChanged,
+        ),
+        Effect::ImportMcp { ids } => client.mcp_import(&ids, location).await.map_or_else(
+            |error| Msg::ManageFailed {
+                message: error.to_string(),
+            },
+            Msg::McpImported,
+        ),
+        Effect::AddAclp { save } => {
+            let draft = plasma_protocol::AclpDraft {
+                name: save.name.clone(),
+                url: save.url.clone(),
+                events: save.events.clone(),
+                preset: save.preset.clone(),
+                delivery: Some(save.delivery.clone()).filter(|d| !d.is_empty()),
+                deadline_ms: None,
+                token: save.token.clone(),
+                global: save.global,
+            };
+            client.aclp_add(&draft, location).await.map_or_else(
+                |error| Msg::ManageFailed {
+                    message: error.to_string(),
+                },
+                |_| Msg::AclpAdded {
+                    name: save.name.clone(),
+                },
+            )
+        }
+        Effect::RemoveAclp { name } => client.aclp_remove(&name, location).await.map_or_else(
+            |error| Msg::ManageFailed {
+                message: error.to_string(),
+            },
+            |()| Msg::AclpChanged,
+        ),
         Effect::ToggleMcp { name, connect } => client
             .mcp_connect(location, &name, connect)
             .await
@@ -1104,6 +1184,8 @@ pub fn is_ordered(effect: &Effect) -> bool {
             | Effect::FetchSkills
             | Effect::FetchMcp
             | Effect::FetchAclp
+            | Effect::FetchMcpConfig { .. }
+            | Effect::FetchMcpCandidates
             | Effect::SetAclp { .. }
             | Effect::TestAclp { .. }
             | Effect::FetchIntegrations

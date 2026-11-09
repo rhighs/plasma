@@ -1368,11 +1368,13 @@
                   },
                   "global": {
                     "type": "boolean"
+                  },
+                  "preset": {
+                    "type": "string"
                   }
                 },
                 "required": [
-                  "name",
-                  "url"
+                  "name"
                 ],
                 "additionalProperties": false
               }

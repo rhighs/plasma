@@ -1250,6 +1250,14 @@ impl Runtime {
     }
 
     fn filter_push(&mut self, value: char) {
+        use plasma_tui_core::Overlay;
+        match self.state.overlays.top() {
+            Some(Overlay::Form) => return self.send(Msg::FormInsert { value }),
+            Some(Overlay::Mcp | Overlay::Aclp | Overlay::Import) => {
+                return self.send(Msg::OverlayKey { key: value });
+            }
+            _ => {}
+        }
         let filter = format!(
             "{}{value}",
             self.state
@@ -1261,6 +1269,15 @@ impl Runtime {
     }
 
     fn filter_pop(&mut self) {
+        match self.state.overlays.top() {
+            Some(plasma_tui_core::Overlay::Form) => return self.send(Msg::FormBackspace),
+            Some(
+                plasma_tui_core::Overlay::Mcp
+                | plasma_tui_core::Overlay::Aclp
+                | plasma_tui_core::Overlay::Import,
+            ) => return,
+            _ => {}
+        }
         let mut filter = self
             .state
             .overlays

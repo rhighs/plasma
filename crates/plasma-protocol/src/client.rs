@@ -489,7 +489,7 @@ operation!(
     SchemaCheck::EnvelopeRef("Aclp.Server"),
     &["name", "state"],
     QUERY_LOCATION,
-    &["name", "url"]
+    &["name"]
 );
 operation!(
     ACLP_REMOVE,

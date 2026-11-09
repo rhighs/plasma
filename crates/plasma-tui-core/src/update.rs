@@ -691,6 +691,82 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             tell(state, "undo dropped; the history is back");
             vec![fetch_newest(state, session_id, MESSAGE_WINDOW)]
         }
+        Msg::McpConfigLoaded(cfg) => crate::manage::open_mcp(state, Some(&cfg)),
+        Msg::McpCandidates(cands) => {
+            state.manage.cands = cands;
+            settle(state, Overlay::Import);
+            Vec::new()
+        }
+        Msg::McpImported(done) => {
+            let ok = done.iter().filter(|d| d.error.is_none()).count();
+            let mut text = format!("imported {ok} server{}", if ok == 1 { "" } else { "s" });
+            for d in done.iter().filter(|d| d.error.is_some()) {
+                text.push_str(&format!(
+                    "; {}: {}",
+                    d.id,
+                    d.error.clone().unwrap_or_default()
+                ));
+            }
+            tell(state, &text);
+            state.overlays.close(Overlay::Import);
+            state.manage.picks.clear();
+            if let Some(surface) = state.overlays.surface_mut(Overlay::Mcp) {
+                surface.begin();
+            }
+            state.catalog.mcp.begin();
+            vec![Effect::FetchMcp, Effect::FetchMcpCandidates]
+        }
+        Msg::McpSaved { name, edit } => {
+            state.overlays.close(Overlay::Form);
+            state.manage.form = None;
+            tell(
+                state,
+                &format!("{} {name}", if edit { "updated" } else { "added" }),
+            );
+            if let Some(surface) = state.overlays.surface_mut(Overlay::Mcp) {
+                surface.begin();
+            }
+            state.catalog.mcp.begin();
+            vec![Effect::FetchMcp]
+        }
+        Msg::AclpAdded { name } => {
+            state.overlays.close(Overlay::Form);
+            state.manage.form = None;
+            tell(state, &format!("added {name}"));
+            if let Some(surface) = state.overlays.surface_mut(Overlay::Aclp) {
+                surface.begin();
+            }
+            state.catalog.aclp.begin();
+            vec![Effect::FetchAclp]
+        }
+        Msg::ManageFailed { message } => {
+            settle(state, Overlay::Import);
+            crate::manage::failed(state, message)
+        }
+        Msg::FormInsert { value } => {
+            let row = state
+                .overlays
+                .top_surface()
+                .map_or(0, crate::overlay::Surface::selected);
+            if let Some(form) = state.manage.form.as_mut() {
+                form.insert(row, value);
+            }
+            Vec::new()
+        }
+        Msg::FormBackspace => {
+            let row = state
+                .overlays
+                .top_surface()
+                .map_or(0, crate::overlay::Surface::selected);
+            if let Some(form) = state.manage.form.as_mut() {
+                form.backspace(row);
+            }
+            Vec::new()
+        }
+        Msg::OverlayKey { key } => match state.overlays.top() {
+            Some(overlay) => crate::manage::key(state, overlay, key),
+            None => Vec::new(),
+        },
         Msg::McpChanged => {
             if let Some(surface) = state.overlays.surface_mut(Overlay::Mcp) {
                 surface.begin();
@@ -831,6 +907,7 @@ fn select_session(state: &mut AppState, session_id: &str) -> Vec<Effect> {
 }
 
 pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect> {
+    state.manage.confirm = None;
     state.overlays.push(overlay);
     let mut effects = Vec::new();
     match overlay {
@@ -913,6 +990,7 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
                 surface.begin();
             }
             effects.push(Effect::FetchMcp);
+            effects.push(Effect::FetchMcpCandidates);
         }
         Overlay::Aclp => {
             state.catalog.aclp.begin();
@@ -920,6 +998,7 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
                 surface.begin();
             }
             effects.push(Effect::FetchAclp);
+            effects.push(Effect::FetchMcpCandidates);
         }
         Overlay::Connect => {
             state.catalog.integrations.begin();
@@ -934,7 +1013,8 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
                 effects.push(Effect::FetchCommands);
             }
         }
-        Overlay::Themes | Overlay::Settings | Overlay::Answer => {}
+        Overlay::Themes | Overlay::Settings | Overlay::Answer | Overlay::Form | Overlay::Import => {
+        }
     }
     effects
 }
@@ -1009,6 +1089,33 @@ fn overlay_accept(state: &mut AppState) -> Vec<Effect> {
             state.composer.attach_skill(skill.name, skill.id);
             Vec::new()
         }
+        Overlay::Form => crate::manage::accept_form(state, selected),
+        Overlay::Import => crate::manage::import_accept(state),
+        Overlay::Mcp if row.id.starts_with('@') => match row.id.as_str() {
+            "@add" => crate::manage::open_mcp(state, None),
+            "@import" => crate::manage::open_import(state),
+            _ => {
+                tell(state, "connecting Endurance");
+                vec![Effect::ImportMcp {
+                    ids: vec!["endurance:endurance".to_owned()],
+                }]
+            }
+        },
+        Overlay::Aclp if row.id == "@endurance" => {
+            tell(state, "connecting Endurance");
+            vec![Effect::AddAclp {
+                save: crate::manage::AclpSave {
+                    name: "endurance".to_owned(),
+                    url: String::new(),
+                    events: Vec::new(),
+                    delivery: String::new(),
+                    token: None,
+                    global: true,
+                    preset: Some("endurance".to_owned()),
+                },
+            }]
+        }
+        Overlay::Aclp if row.id.starts_with('@') => crate::manage::open_aclp(state),
         Overlay::Mcp => {
             let Some(server) = state
                 .catalog
@@ -1044,13 +1151,15 @@ fn overlay_accept(state: &mut AppState) -> Vec<Effect> {
             else {
                 return Vec::new();
             };
-            let enabled = server.state == "disabled";
             let name = server.name.clone();
-            tell(
-                state,
-                &format!("{} {name}", if enabled { "enabling" } else { "disabling" }),
+            let head = format!(
+                "{name}: {} {} {}",
+                server.state,
+                server.delivery,
+                server.events.join(", ")
             );
-            vec![Effect::SetAclp { name, enabled }]
+            crate::slash::aclp_recent(state, Some(&name), &head);
+            Vec::new()
         }
         Overlay::Connect => {
             state.overlays.pop();

@@ -1363,7 +1363,11 @@ pub struct AclpProbe {
 #[serde(rename_all = "camelCase")]
 pub struct AclpDraft {
     pub name: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub url: String,
+    /// `endurance` fills the url and token from this machine's Endurance login.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
     pub events: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delivery: Option<String>,

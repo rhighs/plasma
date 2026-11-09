@@ -27,6 +27,10 @@ pub enum Overlay {
     Skills,
     Mcp,
     Aclp,
+    /// The form `/mcp` and `/aclp` open to add or edit a server.
+    Form,
+    /// The servers other harnesses configure, to import.
+    Import,
     /// Integrations `/connect` can add a key to.
     Connect,
     Themes,
@@ -52,6 +56,8 @@ impl Overlay {
             Self::Skills => "skills",
             Self::Mcp => "mcp servers",
             Self::Aclp => "aclp servers",
+            Self::Form => "server",
+            Self::Import => "import mcp servers",
             Self::Connect => "integrations",
             Self::Themes => "theme",
             Self::Settings => "settings",
@@ -77,8 +83,12 @@ impl Overlay {
             Self::Palette => "no commands",
             Self::AgentPicker => "no agents",
             Self::Skills => "no skills installed",
-            Self::Mcp => "no mcp servers; add [mcp.<name>] to ~/.plasma/config.toml and restart",
-            Self::Aclp => "no aclp servers; plasma aclp add <name> <url>",
+            Self::Mcp => {
+                "no mcp servers; a adds one, i imports from Claude Code, Codex or opencode"
+            }
+            Self::Aclp => "no aclp servers; a adds one",
+            Self::Form => "no form",
+            Self::Import => "no servers found in Claude Code, Codex, opencode or Endurance",
             Self::Connect => "no integrations",
             Self::Themes => "no themes",
             Self::Settings => "no settings",
@@ -103,6 +113,8 @@ impl Overlay {
             Self::Skills => "no matching skills",
             Self::Mcp => "no matching mcp servers",
             Self::Aclp => "no matching aclp servers",
+            Self::Form => "no matching fields",
+            Self::Import => "no matching servers",
             Self::Connect => "no matching integrations",
             Self::Themes => "no matching themes",
             Self::Settings => "no matching settings",
@@ -404,6 +416,8 @@ pub fn rows(state: &AppState, overlay: Overlay, filter: &str) -> Rows {
         Overlay::Skills => skill_rows(state),
         Overlay::Mcp => mcp_rows(state),
         Overlay::Aclp => aclp_rows(state),
+        Overlay::Form => form_rows(state),
+        Overlay::Import => import_rows(state),
         Overlay::Connect => integration_rows(state),
         Overlay::Themes => theme_rows(state),
         Overlay::Settings => settings_rows(state),
@@ -947,6 +961,19 @@ pub fn skill_rows(state: &AppState) -> Vec<Row> {
 
 /// Every configured MCP server and its connection state.
 pub fn mcp_rows(state: &AppState) -> Vec<Row> {
+    if state.catalog.mcp.items.is_empty() {
+        let mut rows = vec![
+            Row::new("@add", "add a server").detail("a: a URL or a command"),
+            Row::new("@import", "import").detail("i: from Claude Code, Codex or opencode"),
+        ];
+        if state.manage.endurance() {
+            rows.push(
+                Row::new("@endurance", "connect Endurance")
+                    .detail("enter: uses this machine's Endurance login"),
+            );
+        }
+        return rows;
+    }
     state
         .catalog
         .mcp
@@ -1001,6 +1028,18 @@ pub fn mcp_rows(state: &AppState) -> Vec<Row> {
 
 /// Every configured ACLP server, its state and what it did this session.
 pub fn aclp_rows(state: &AppState) -> Vec<Row> {
+    if state.catalog.aclp.items.is_empty() {
+        let mut rows = vec![
+            Row::new("@add", "add a server").detail("a: its URL; events are read from the server"),
+        ];
+        if state.manage.endurance() {
+            rows.push(
+                Row::new("@endurance", "connect Endurance")
+                    .detail("enter: sends session and tool events to Endurance"),
+            );
+        }
+        return rows;
+    }
     state
         .catalog
         .aclp
@@ -1041,6 +1080,66 @@ pub fn aclp_rows(state: &AppState) -> Vec<Row> {
             Row::new(server.name.clone(), server.name.clone())
                 .detail(detail)
                 .state(row_state)
+        })
+        .collect()
+}
+
+/// One row per field of the open form, then the confirmation. An empty field
+/// shows its hint and is `Pending`; the confirmation is `Failed` with the
+/// server's reason after a refusal.
+pub fn form_rows(state: &AppState) -> Vec<Row> {
+    let Some(form) = &state.manage.form else {
+        return Vec::new();
+    };
+    let mut rows: Vec<Row> = form
+        .visible()
+        .into_iter()
+        .map(|i| {
+            let f = &form.fields[i];
+            let shown = form.show(f);
+            if shown.is_empty() {
+                Row::new(f.key.clone(), f.label.clone())
+                    .detail(f.hint)
+                    .state(RowState::Pending)
+            } else if f.choices.is_empty() {
+                Row::new(f.key.clone(), f.label.clone())
+                    .detail(shown)
+                    .state(RowState::Idle)
+            } else {
+                Row::new(f.key.clone(), f.label.clone())
+                    .detail(format!("{shown} (space changes)"))
+                    .state(RowState::Idle)
+            }
+        })
+        .collect();
+    let (detail, st) = match (&form.error, form.busy) {
+        (Some(e), _) => (e.clone(), RowState::Failed),
+        (None, true) => ("saving".to_owned(), RowState::Running),
+        (None, false) => ("enter to confirm".to_owned(), RowState::Ready),
+    };
+    rows.push(Row::new("confirm", form.summary()).detail(detail).state(st));
+    rows
+}
+
+/// One row per server another harness configures; `Completed` when marked.
+pub fn import_rows(state: &AppState) -> Vec<Row> {
+    state
+        .manage
+        .cands
+        .iter()
+        .map(|c| {
+            let st = if c.skip {
+                RowState::Blocked
+            } else if state.manage.picks.contains(&c.id) {
+                RowState::Completed
+            } else {
+                RowState::Idle
+            };
+            let row = Row::new(c.id.clone(), format!("{} {}", c.source, c.name)).state(st);
+            match &c.note {
+                Some(n) => row.detail(n.clone()),
+                None => row,
+            }
         })
         .collect()
 }

@@ -1151,6 +1151,8 @@ pub struct AppState {
     /// An OAuth attempt waiting for the code the provider showed;
     /// `/connect <integration> <code>` finishes it until it expires.
     pub oauth: Option<OAuthCode>,
+    /// The `/mcp` and `/aclp` forms, the delete question and the import picks.
+    pub manage: crate::manage::Manage,
 }
 
 /// An OAuth attempt that completes with a pasted code.

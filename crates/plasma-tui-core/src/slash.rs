@@ -112,7 +112,7 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
         "models" => models(state, arguments),
         "agents" => agents(state, arguments),
         "skills" => push_overlay(state, Overlay::Skills),
-        "mcp" => push_overlay(state, Overlay::Mcp),
+        "mcp" => mcp(state, arguments),
         "aclp" => aclp(state, arguments),
         "connect" => connect(state, arguments),
         "status" => vec![Effect::FetchStatus],
@@ -750,35 +750,42 @@ fn save_agent(state: &mut AppState, name: &str, id: &str) -> Vec<Effect> {
     }]
 }
 
+fn mcp(state: &mut AppState, arguments: &str) -> Vec<Effect> {
+    let (verb, name) = arguments
+        .split_once(char::is_whitespace)
+        .map_or((arguments, ""), |(v, n)| (v, n.trim()));
+    match (verb, name) {
+        ("", "") => push_overlay(state, Overlay::Mcp),
+        ("add", "") => crate::manage::open_mcp(state, None),
+        ("import", "") => crate::manage::open_import(state),
+        ("remove", n) if !n.is_empty() => {
+            tell(state, &format!("removing {n}"));
+            vec![Effect::RemoveMcp {
+                name: n.to_string(),
+            }]
+        }
+        _ => {
+            warn(state, "usage: /mcp [add|import|remove <name>]");
+            Vec::new()
+        }
+    }
+}
+
 fn aclp(state: &mut AppState, arguments: &str) -> Vec<Effect> {
     let (verb, name) = arguments
         .split_once(char::is_whitespace)
         .map_or((arguments, ""), |(v, n)| (v, n.trim()));
     match (verb, name) {
         ("", "") => push_overlay(state, Overlay::Aclp),
+        ("add", "") => crate::manage::open_aclp(state),
+        ("remove", n) if !n.is_empty() => {
+            tell(state, &format!("removing {n}"));
+            vec![Effect::RemoveAclp {
+                name: n.to_string(),
+            }]
+        }
         ("recent", "") => {
-            let lines: Vec<String> = state
-                .active_session
-                .as_deref()
-                .map(|sid| state.transcript.hooks(sid))
-                .unwrap_or_default()
-                .iter()
-                .rev()
-                .take(12)
-                .map(|note| hook_line(note))
-                .collect();
-            let text = if lines.is_empty() {
-                "no ACLP decisions in this session".to_string()
-            } else {
-                lines.join("\n")
-            };
-            match state.active_session.clone() {
-                Some(sid) => {
-                    let now = state.connection.now();
-                    state.transcript.append_notice(&sid, now, &text);
-                }
-                None => tell(state, &text),
-            }
+            aclp_recent(state, None, "");
             Vec::new()
         }
         ("enable" | "disable", n) if !n.is_empty() => {
@@ -801,10 +808,43 @@ fn aclp(state: &mut AppState, arguments: &str) -> Vec<Effect> {
         _ => {
             warn(
                 state,
-                "usage: /aclp [enable <name>|disable <name>|test <name>|recent]",
+                "usage: /aclp [add|remove <name>|enable <name>|disable <name>|test <name>|recent]",
             );
             Vec::new()
         }
+    }
+}
+
+/// The newest decisions of this session, of one server or of all, under
+/// `head` when it is not empty.
+pub(crate) fn aclp_recent(state: &mut AppState, only: Option<&str>, head: &str) {
+    let lines: Vec<String> = state
+        .active_session
+        .as_deref()
+        .map(|sid| state.transcript.hooks(sid))
+        .unwrap_or_default()
+        .iter()
+        .rev()
+        .filter(|note| only.is_none_or(|n| note.actor == n))
+        .take(12)
+        .map(|note| hook_line(note))
+        .collect();
+    let body = if lines.is_empty() {
+        "no ACLP decisions in this session".to_string()
+    } else {
+        lines.join("\n")
+    };
+    let text = if head.is_empty() {
+        body
+    } else {
+        format!("{head}\n{body}")
+    };
+    match state.active_session.clone() {
+        Some(sid) => {
+            let now = state.connection.now();
+            state.transcript.append_notice(&sid, now, &text);
+        }
+        None => tell(state, &text),
     }
 }
 

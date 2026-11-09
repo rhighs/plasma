@@ -308,6 +308,27 @@ fn endurance(person: bool) -> Option<Cand> {
     Some(cand("endurance", "endurance", res))
 }
 
+/// The URL and token file of this machine's Endurance ACLP endpoint, whose
+/// discovery document is `<base>/.well-known/aclp`.
+pub fn endurance_aclp(person: bool) -> Result<(String, String), String> {
+    let dir = xdg().ok_or("set HOME")?.join("endurance");
+    let cfg = json(&dir.join("config.json"))
+        .ok_or("no Endurance login on this machine; run endurance login")?;
+    let url = cfg
+        .get("url")
+        .and_then(Value::as_str)
+        .ok_or("the Endurance config has no url")?
+        .trim_end_matches('/');
+    let tok = if person { "person" } else { "credential" };
+    if !dir.join(tok).is_file() {
+        return Err("no Endurance credential; run endurance login".into());
+    }
+    Ok((
+        format!("{url}/api/aclp"),
+        format!("~/.config/endurance/{tok}"),
+    ))
+}
+
 /// The Endurance entry for `plasma mcp endurance`; `person` selects the
 /// admin token over the agent credential.
 pub fn endurance_draft(person: bool) -> Result<Draft, String> {

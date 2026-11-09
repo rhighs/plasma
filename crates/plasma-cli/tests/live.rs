@@ -525,3 +525,40 @@ async fn aclp_servers_add_and_remove_over_http() -> R {
     assert!(s.client.aclp_remove("style", None).await.is_err());
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_endurance_aclp_preset_uses_the_login_and_keeps_the_token_in_its_file() -> R {
+    use std::os::unix::fs::PermissionsExt;
+    let s = start().await?;
+    let url = aclp_endpoint().await?;
+    let base = url.trim_end_matches("/events");
+    let d = AclpDraft {
+        name: "endurance".into(),
+        preset: Some("endurance".into()),
+        ..AclpDraft::default()
+    };
+    let e = s.client.aclp_add(&d, None).await.err();
+    assert!(e.is_some_and(|e| e.to_string().contains("endurance login")));
+
+    let dir = s.home.join(".config/endurance");
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("config.json"), json!({ "url": base }).to_string())?;
+    std::fs::write(dir.join("credential"), "fake-endurance-token\n")?;
+    std::fs::set_permissions(
+        dir.join("credential"),
+        std::fs::Permissions::from_mode(0o600),
+    )?;
+    let added = s.client.aclp_add(&d, None).await?;
+    assert_eq!(
+        (added.name.as_str(), added.state.as_str()),
+        ("endurance", "enabled")
+    );
+    assert_eq!(added.url, format!("{base}/api/aclp"));
+    let cfg = std::fs::read_to_string(s.home.join(".plasma/config.toml"))?;
+    assert!(
+        cfg.contains("token_file = \"~/.config/endurance/credential\""),
+        "{cfg}"
+    );
+    assert!(!cfg.contains("fake-endurance-token"), "{cfg}");
+    Ok(())
+}

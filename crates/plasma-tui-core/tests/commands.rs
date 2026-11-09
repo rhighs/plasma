@@ -990,7 +990,10 @@ fn connect_sends_a_key_that_never_enters_history() -> Test {
 #[test]
 fn mcp_lists_servers_and_enter_toggles_one() -> Test {
     let mut state = full();
-    assert_eq!(submitted(&mut state, "/mcps"), vec![Effect::FetchMcp]);
+    assert_eq!(
+        submitted(&mut state, "/mcps"),
+        vec![Effect::FetchMcp, Effect::FetchMcpCandidates]
+    );
     update(
         &mut state,
         Msg::McpLoaded(vec![
