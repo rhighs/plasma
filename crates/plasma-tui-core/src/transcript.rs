@@ -1538,6 +1538,38 @@ pub fn tool_detail(tool: &ToolPart) -> Option<String> {
     Some(value)
 }
 
+fn span_detail(tool: &ToolPart) -> Option<String> {
+    let path = tool_detail(tool)?;
+    let ToolInput::Ready(input) = &tool.input else {
+        return Some(path);
+    };
+    match tool.name.as_str() {
+        "read" => {
+            let nums = tool_output(tool)
+                .map(|out| {
+                    out.lines()
+                        .filter_map(|l| l.split_once('\t')?.0.parse::<usize>().ok())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            match (nums.first(), nums.last()) {
+                (Some(a), Some(b)) if a == b => Some(format!("{path}:{a}")),
+                (Some(a), Some(b)) => Some(format!("{path}:{a}-{b}")),
+                _ => Some(path),
+            }
+        }
+        "write" => {
+            let n = input
+                .get("content")
+                .and_then(serde_json::Value::as_str)?
+                .lines()
+                .count();
+            Some(format!("{path} ({n} lines)"))
+        }
+        _ => Some(path),
+    }
+}
+
 /// A question call's answers by header, such as `Plan: Large; Scope: All`;
 /// the questions it asks while no answer has arrived.
 fn question_detail(tool: &ToolPart) -> Option<String> {
@@ -1835,7 +1867,7 @@ fn assistant_blocks(
                         executed: tool.executed,
                         started: tool.started.or(Some(tool.created)),
                         completed: tool.completed,
-                        detail: tool_detail(tool),
+                        detail: span_detail(tool),
                         files: file_changes(tool),
                         output: tool_output(tool),
                         error: tool.error.as_ref().map(|error| error.message.clone()),
@@ -1893,7 +1925,9 @@ fn assistant_blocks(
 
 #[cfg(test)]
 mod tests {
-    use super::{ToolInput, ToolPart, ToolStatus, file_changes, tool_detail};
+    use super::{
+        ToolContent, ToolInput, ToolPart, ToolStatus, file_changes, span_detail, tool_detail,
+    };
     use serde_json::json;
 
     fn tool(name: &str, input: ToolInput) -> ToolPart {
@@ -1910,6 +1944,21 @@ mod tests {
             started: None,
             completed: None,
         }
+    }
+
+    #[test]
+    fn read_and_write_rows_show_the_lines_they_span() {
+        let mut read = tool("read", ToolInput::Ready(json!({ "path": "src/a.rs" })));
+        assert_eq!(span_detail(&read).as_deref(), Some("src/a.rs"));
+        read.content = vec![ToolContent::Text {
+            text: "10\tfn a() {}\n11\t\n12\tfn b() {}\n".to_string(),
+        }];
+        assert_eq!(span_detail(&read).as_deref(), Some("src/a.rs:10-12"));
+        let write = tool(
+            "write",
+            ToolInput::Ready(json!({ "path": "b.txt", "content": "x\ny\nz\n" })),
+        );
+        assert_eq!(span_detail(&write).as_deref(), Some("b.txt (3 lines)"));
     }
 
     #[test]
