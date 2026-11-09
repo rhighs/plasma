@@ -1,6 +1,7 @@
 //! The facts the always-visible footer shows for the active session.
 
 use crate::app::AppState;
+use crate::goal::{self, GoalFooter};
 use crate::session::model_slug;
 use crate::transcript::MessageKind;
 use plasma_protocol::{ModelInfo, TokenUsage};
@@ -56,6 +57,8 @@ pub struct Footer {
     pub cost: Option<f64>,
     pub directory: Option<String>,
     pub branch: Option<String>,
+    /// The session's goal; child sessions have none.
+    pub goal: Option<GoalFooter>,
 }
 
 impl AppState {
@@ -112,6 +115,9 @@ impl AppState {
                 .filter(|cost| *cost > 0.0),
             directory: self.location.directory().map(str::to_string),
             branch: self.location.branch.clone(),
+            goal: summary
+                .filter(|summary| summary.parent_id.is_none())
+                .and_then(|summary| goal::footer(summary.metadata.as_ref())),
         }
     }
 }

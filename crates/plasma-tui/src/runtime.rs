@@ -1999,6 +1999,7 @@ impl Runtime {
             cost: footer.cost,
             directory: footer.directory.as_deref(),
             branch: footer.branch.as_deref(),
+            goal: footer.goal.as_ref(),
             waiting: pending_requests,
             connection,
             notice: self.state.notice.as_ref(),

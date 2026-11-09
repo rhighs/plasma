@@ -154,6 +154,7 @@ fn status_input<'a>(model: &'a str) -> StatusInput<'a> {
         cost: Some(1.84),
         directory: Some("/home/operator/code/app"),
         branch: Some("main"),
+        goal: None,
         waiting: 1,
         connection: None,
         notice: None,

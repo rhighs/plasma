@@ -45,6 +45,60 @@ pub fn status(metadata: Option<&Value>) -> Option<&str> {
     goal(metadata)?.get("status")?.as_str()
 }
 
+/// The continuation cap the kernel enforces before it pauses a goal.
+pub const LOOP_CAP: u64 = 25;
+
+/// Where a goal stands, as the footer shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GoalState {
+    Active,
+    Paused,
+    Done,
+}
+
+/// What the footer shows of a session's goal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GoalFooter {
+    pub text: String,
+    pub state: GoalState,
+    pub used: u64,
+    pub reason: Option<String>,
+}
+
+/// The goal for the footer: one line of text, its state, the continuations
+/// used and, while paused, the reason.
+pub fn footer(metadata: Option<&Value>) -> Option<GoalFooter> {
+    let goal = goal(metadata)?;
+    let state = match goal.get("status")?.as_str()? {
+        "active" => GoalState::Active,
+        "paused" => GoalState::Paused,
+        "completed" => GoalState::Done,
+        _ => return None,
+    };
+    let text = goal
+        .get("text")?
+        .as_str()?
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let used = goal
+        .get("loop")
+        .and_then(|l| l.get("n"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let reason = goal
+        .get("reason")
+        .and_then(Value::as_str)
+        .filter(|_| state == GoalState::Paused)
+        .map(str::to_string);
+    Some(GoalFooter {
+        text,
+        state,
+        used,
+        reason,
+    })
+}
+
 /// One line describing the goal, or that none is set.
 pub fn summary(metadata: Option<&Value>) -> String {
     let Some(goal) = goal(metadata) else {

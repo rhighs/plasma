@@ -196,3 +196,150 @@ fn submitting_follows_and_a_switch_resets_the_position() {
     );
     assert!(state.scroll.following());
 }
+
+fn session(
+    id: &str,
+    parent: Option<&str>,
+    metadata: serde_json::Value,
+) -> plasma_protocol::SessionInfo {
+    let mut info = json!({
+        "id": id,
+        "parentID": parent,
+        "projectID": "proj_1",
+        "agent": "build",
+        "model": { "id": "m", "providerID": "p" },
+        "cost": 0.0,
+        "tokens": { "input": 0.0, "output": 0.0, "reasoning": 0.0, "cache": { "read": 0.0, "write": 0.0 } },
+        "time": { "created": 1.0, "updated": 1.0 },
+        "location": { "directory": "/tmp/app" }
+    });
+    info["metadata"] = metadata;
+    serde_json::from_value(info).expect("session info")
+}
+
+fn goal_event(state: &mut AppState, sid: &str, goal: serde_json::Value) -> Test {
+    send_json(
+        state,
+        &format!("evt_goal_{}", goal),
+        "session.updated",
+        10.0,
+        json!({ "sessionID": sid, "metadata": { "goal": goal } }),
+    )?;
+    Ok(())
+}
+
+#[test]
+fn the_footer_follows_the_goal_through_its_whole_life() -> Test {
+    use plasma_tui_core::goal::GoalState;
+    let mut state = ready();
+    update(
+        &mut state,
+        Msg::SessionLoaded(Box::new(session("ses_1", None, json!({})))),
+    );
+    update(
+        &mut state,
+        Msg::SelectSession {
+            session_id: "ses_1".into(),
+        },
+    );
+    assert_eq!(state.footer().goal, None);
+
+    goal_event(
+        &mut state,
+        "ses_1",
+        json!({ "text": "make a.txt  contain\nhello", "status": "active" }),
+    )?;
+    let goal = state.footer().goal.expect("active goal");
+    assert_eq!(
+        (goal.state, goal.used, goal.text.as_str(), goal.reason),
+        (GoalState::Active, 0, "make a.txt contain hello", None)
+    );
+
+    goal_event(
+        &mut state,
+        "ses_1",
+        json!({ "text": "make a.txt contain hello", "status": "active", "loop": { "n": 3, "idle": 0 } }),
+    )?;
+    assert_eq!(state.footer().goal.expect("counted").used, 3);
+
+    goal_event(
+        &mut state,
+        "ses_1",
+        json!({ "text": "g", "status": "paused", "reason": "25 continuations used", "loop": { "n": 25, "idle": 0 } }),
+    )?;
+    let goal = state.footer().goal.expect("paused");
+    assert_eq!(goal.state, GoalState::Paused);
+    assert_eq!(goal.reason.as_deref(), Some("25 continuations used"));
+
+    goal_event(
+        &mut state,
+        "ses_1",
+        json!({ "text": "g", "status": "completed", "loop": { "n": 4, "idle": 0 } }),
+    )?;
+    let goal = state.footer().goal.expect("done");
+    assert_eq!((goal.state, goal.reason), (GoalState::Done, None));
+
+    send_json(
+        &mut state,
+        "evt_goal_cleared",
+        "session.updated",
+        11.0,
+        json!({ "sessionID": "ses_1", "metadata": {} }),
+    )?;
+    assert_eq!(state.footer().goal, None);
+    Ok(())
+}
+
+#[test]
+fn each_session_shows_its_own_goal_and_a_child_shows_none() {
+    let mut state = ready();
+    let active = json!({ "goal": { "text": "ship it", "status": "active" } });
+    update(
+        &mut state,
+        Msg::SessionLoaded(Box::new(session("ses_1", None, active.clone()))),
+    );
+    update(
+        &mut state,
+        Msg::SessionLoaded(Box::new(session("ses_2", None, json!({})))),
+    );
+    update(
+        &mut state,
+        Msg::SessionLoaded(Box::new(session("ses_3", Some("ses_1"), active))),
+    );
+
+    update(
+        &mut state,
+        Msg::SelectSession {
+            session_id: "ses_1".into(),
+        },
+    );
+    assert_eq!(state.footer().goal.expect("parent").text, "ship it");
+    update(
+        &mut state,
+        Msg::SelectSession {
+            session_id: "ses_2".into(),
+        },
+    );
+    assert_eq!(state.footer().goal, None);
+    update(
+        &mut state,
+        Msg::SelectSession {
+            session_id: "ses_3".into(),
+        },
+    );
+    assert_eq!(state.footer().goal, None);
+}
+
+#[test]
+fn a_goal_with_an_unknown_status_or_no_text_is_not_shown() {
+    use plasma_tui_core::goal;
+    assert_eq!(
+        goal::footer(Some(&json!({ "goal": { "text": "t", "status": "weird" } }))),
+        None
+    );
+    assert_eq!(
+        goal::footer(Some(&json!({ "goal": { "status": "active" } }))),
+        None
+    );
+    assert_eq!(goal::footer(None), None);
+}

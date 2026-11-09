@@ -7,6 +7,7 @@
 
 use crate::sanitise::{is_clean, sanitise};
 use crate::theme::{TextRole, Theme};
+use plasma_tui_core::goal::{self, GoalFooter, GoalState};
 use plasma_tui_core::{ContextUsage, UsageLevel};
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -348,6 +349,7 @@ pub enum SegmentKind {
     Model,
     Context,
     Cost,
+    Goal,
     Place,
     Waiting,
     Keyword,
@@ -361,7 +363,12 @@ impl SegmentKind {
     pub fn is_primary(self) -> bool {
         matches!(
             self,
-            Self::Model | Self::Context | Self::Waiting | Self::Connection | Self::Notice
+            Self::Model
+                | Self::Context
+                | Self::Goal
+                | Self::Waiting
+                | Self::Connection
+                | Self::Notice
         )
     }
 
@@ -371,7 +378,12 @@ impl SegmentKind {
             Self::Place => 1,
             Self::Cost => 2,
             Self::Keyword => 5,
-            Self::Model | Self::Context | Self::Waiting | Self::Connection | Self::Notice => 6,
+            Self::Model
+            | Self::Context
+            | Self::Goal
+            | Self::Waiting
+            | Self::Connection
+            | Self::Notice => 6,
         }
     }
 }
@@ -385,6 +397,7 @@ pub struct StatusInput<'a> {
     pub cost: Option<f64>,
     pub directory: Option<&'a str>,
     pub branch: Option<&'a str>,
+    pub goal: Option<&'a GoalFooter>,
     pub waiting: u32,
     /// The event stream's state while it is not connected.
     pub connection: Option<plasma_tui_core::ConnectionStatus>,
@@ -466,6 +479,11 @@ pub fn status_segments(input: &StatusInput<'_>) -> Vec<Segment> {
             TextRole::Dim,
         ));
     }
+    if let Some(goal) = input.goal
+        && let Some(segment) = goal_segment(goal, usize::MAX, "")
+    {
+        segments.push(segment);
+    }
     if let Some(directory) = input.directory {
         let place = match input.branch {
             Some(branch) => format!("{} {branch}", shorten(directory, 32)),
@@ -543,10 +561,109 @@ pub fn fitted_segments(input: &StatusInput<'_>, width: u16, theme: Theme) -> Vec
             .min_by_key(|segment| segment.kind.drop_rank())
             .map(|segment| segment.kind)
         else {
+            if let Some(goal) = input.goal {
+                shrink_goal(&mut segments, goal, width, theme);
+            }
             return segments;
         };
         segments.retain(|segment| segment.kind != next);
     }
+}
+
+/// Refit the goal segment into the room the other segments leave, so the
+/// goal text shortens before anything else is clipped.
+fn shrink_goal(segments: &mut Vec<Segment>, goal: &GoalFooter, width: u16, theme: Theme) {
+    let Some(at) = segments
+        .iter()
+        .position(|segment| segment.kind == SegmentKind::Goal)
+    else {
+        return;
+    };
+    let rest: Vec<Segment> = segments
+        .iter()
+        .filter(|segment| segment.kind != SegmentKind::Goal)
+        .cloned()
+        .collect();
+    let used = if rest.is_empty() {
+        0
+    } else {
+        measured(&render_segments(&rest, theme)) + measure(&format!(" {} ", theme.separator()))
+    };
+    let room = usize::from(width).saturating_sub(used);
+    match goal_segment(goal, room, theme.overflow()) {
+        Some(segment) => segments[at] = segment,
+        None => {
+            segments.remove(at);
+        }
+    }
+}
+
+const GOAL_TEXT_MIN: usize = 8;
+
+/// The goal segment within `room` cells: its state, then the pause reason,
+/// then as much of the text as fits. `None` when not even the state fits.
+fn goal_segment(goal: &GoalFooter, room: usize, overflow: &str) -> Option<Segment> {
+    let (label, role) = match goal.state {
+        GoalState::Active if goal.used > 0 => (
+            format!("goal {}/{}", goal.used, goal::LOOP_CAP),
+            TextRole::Running,
+        ),
+        GoalState::Active => ("goal".to_string(), TextRole::Running),
+        GoalState::Paused => ("goal paused".to_string(), TextRole::Waiting),
+        GoalState::Done => ("goal done".to_string(), TextRole::Done),
+    };
+    let mut used = measure(&label);
+    if used > room {
+        return None;
+    }
+    let mut parts = vec![SegmentPart { text: label, role }];
+    let text = sanitise(&goal.text);
+    let reason = goal
+        .reason
+        .as_deref()
+        .map(|r| format!(" ({})", sanitise(r)));
+    if let Some(reason) = reason {
+        let width = measure(&reason);
+        if used + width + GOAL_TEXT_MIN <= room {
+            used += width;
+            parts.push(SegmentPart {
+                text: reason,
+                role: TextRole::Dim,
+            });
+        }
+    }
+    if !text.is_empty() && room.saturating_sub(used) > GOAL_TEXT_MIN {
+        let text = fit_end(&text, room - used - 1, overflow);
+        parts.push(SegmentPart {
+            text: format!(" {text}"),
+            role: TextRole::Dim,
+        });
+    }
+    Some(Segment {
+        kind: SegmentKind::Goal,
+        parts,
+    })
+}
+
+/// `text` cut at a grapheme boundary to `room` cells, ending in `overflow`
+/// when it had to be cut.
+fn fit_end(text: &str, room: usize, overflow: &str) -> String {
+    if measure(text) <= room {
+        return text.to_string();
+    }
+    let keep = room.saturating_sub(grapheme_width(overflow));
+    let mut out = String::new();
+    let mut used = 0;
+    for grapheme in text.graphemes(true) {
+        let width = grapheme_width(grapheme);
+        if used + width > keep {
+            break;
+        }
+        out.push_str(grapheme);
+        used += width;
+    }
+    out.push_str(overflow);
+    out
 }
 
 /// The status line for one width.
