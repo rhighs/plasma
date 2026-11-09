@@ -1,0 +1,12 @@
+data: {"id":"c1","choices":[{"index":0,"delta":{"role":"assistant","content":""}}]}
+
+data: {"id":"c1","choices":[{"index":0,"delta":{"reasoning_details":[{"type":"reasoning.text","text":"Look "}]}}]}
+
+data: {"id":"c1","choices":[{"index":0,"delta":{"reasoning_details":[{"type":"reasoning.summary","summary":"closer."}]}}]}
+
+data: {"id":"c1","choices":[{"index":0,"delta":{"content":"<think>kept"}}]}
+
+data: {"id":"c1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: [DONE]
+

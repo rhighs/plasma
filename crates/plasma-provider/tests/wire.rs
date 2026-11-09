@@ -648,3 +648,28 @@ fn a_chat_gateway_takes_the_built_in_levels_of_known_families_capped_at_high() {
         "a declared model wins over the family cap"
     );
 }
+
+fn plain_text(out: &[Result<Delta, Error>]) -> String {
+    out.iter()
+        .filter_map(|d| match d {
+            Ok(Delta::Text(t)) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn chat_inline_think_tags_split_across_frames_become_reasoning() -> Test {
+    let (out, _) = run(Wire::OpenaiChat, "openai_chat_think.sse").await?;
+    assert_eq!(reasoning_text(&out), "Check 17*23.");
+    assert_eq!(plain_text(&out), "It is 391.");
+    Ok(())
+}
+
+#[tokio::test]
+async fn chat_reasoning_details_stream_and_end_inline_think_parsing() -> Test {
+    let (out, _) = run(Wire::OpenaiChat, "openai_chat_details.sse").await?;
+    assert_eq!(reasoning_text(&out), "Look closer.");
+    assert_eq!(plain_text(&out), "<think>kept");
+    Ok(())
+}

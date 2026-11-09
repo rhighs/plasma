@@ -103,6 +103,33 @@ pub(crate) struct State {
     next: u32,
     usage: Usage,
     finish: Option<Finish>,
+    past: bool,
+    inside: bool,
+    trim: bool,
+    hold: String,
+}
+
+const OPEN: &str = "<think>";
+const CLOSE: &str = "</think>";
+
+fn partial(s: &str, tag: &str) -> usize {
+    (1..tag.len().min(s.len() + 1))
+        .rev()
+        .find(|n| s.is_char_boundary(s.len() - n) && s.ends_with(&tag[..*n]))
+        .unwrap_or(0)
+}
+
+fn details(choice: &Value) -> String {
+    choice
+        .pointer("/delta/reasoning_details")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|d| {
+            let t = text(d, "/text");
+            if t.is_empty() { text(d, "/summary") } else { t }
+        })
+        .collect()
 }
 
 impl State {
@@ -132,14 +159,16 @@ impl State {
         let Some(choice) = v.pointer("/choices/0") else {
             return Ok(false);
         };
-        let reasoning = text(choice, "/delta/reasoning_content");
-        let reasoning = if reasoning.is_empty() {
-            text(choice, "/delta/reasoning")
-        } else {
-            reasoning
-        };
-        emit(out, reasoning, Delta::Reasoning);
-        emit(out, text(choice, "/delta/content"), Delta::Text);
+        let reasoning = ["reasoning_content", "reasoning", "reasoning_text"]
+            .iter()
+            .map(|k| text(choice, &format!("/delta/{k}")))
+            .find(|t| !t.is_empty())
+            .map_or_else(|| details(choice), str::to_owned);
+        if !reasoning.is_empty() {
+            self.past = true;
+        }
+        emit(out, &reasoning, Delta::Reasoning);
+        self.content(text(choice, "/delta/content"), out);
         for tc in choice
             .pointer("/delta/tool_calls")
             .and_then(Value::as_array)
@@ -169,6 +198,7 @@ impl State {
             }
         }
         if let Some(r) = choice.get("finish_reason").and_then(Value::as_str) {
+            self.flush(out);
             self.close(out);
             self.finish = Some(match r {
                 "stop" => Finish::Stop,
@@ -188,6 +218,64 @@ impl State {
         Ok(())
     }
 
+    fn content(&mut self, s: &str, out: &mut VecDeque<Delta>) {
+        let mut buf = std::mem::take(&mut self.hold);
+        buf.push_str(s);
+        let mut cur = buf.as_str();
+        loop {
+            if self.inside {
+                if let Some(i) = cur.find(CLOSE) {
+                    emit(out, &cur[..i], Delta::Reasoning);
+                    cur = &cur[i + CLOSE.len()..];
+                    self.inside = false;
+                    self.trim = true;
+                    continue;
+                }
+                let keep = partial(cur, CLOSE);
+                let (head, tail) = cur.split_at(cur.len() - keep);
+                emit(out, head, Delta::Reasoning);
+                self.hold = tail.to_owned();
+                return;
+            }
+            if self.trim {
+                cur = cur.trim_start();
+                if cur.is_empty() {
+                    return;
+                }
+                self.trim = false;
+            }
+            if !self.past {
+                let t = cur.trim_start();
+                if let Some(rest) = t.strip_prefix(OPEN) {
+                    cur = rest;
+                    self.inside = true;
+                    self.past = true;
+                    continue;
+                }
+                if t.is_empty() || OPEN.starts_with(t) {
+                    self.hold = cur.to_owned();
+                    return;
+                }
+                self.past = true;
+            }
+            emit(out, cur, Delta::Text);
+            return;
+        }
+    }
+
+    fn flush(&mut self, out: &mut VecDeque<Delta>) {
+        let hold = std::mem::take(&mut self.hold);
+        emit(
+            out,
+            &hold,
+            if self.inside {
+                Delta::Reasoning
+            } else {
+                Delta::Text
+            },
+        );
+    }
+
     fn close(&mut self, out: &mut VecDeque<Delta>) {
         if let Some((idx, _)) = self.open.take() {
             out.push_back(Delta::ToolEnd { idx });
@@ -195,6 +283,7 @@ impl State {
     }
 
     fn end(&mut self, out: &mut VecDeque<Delta>) {
+        self.flush(out);
         self.close(out);
         out.push_back(Delta::Usage(self.usage));
         out.push_back(Delta::Finish(self.finish.take().unwrap_or(Finish::Stop)));

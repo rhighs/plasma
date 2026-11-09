@@ -1,0 +1,14 @@
+data: {"id":"c1","choices":[{"index":0,"delta":{"role":"assistant","content":""}}]}
+
+data: {"id":"c1","choices":[{"index":0,"delta":{"content":"<thi"}}]}
+
+data: {"id":"c1","choices":[{"index":0,"delta":{"content":"nk>Check 17*"}}]}
+
+data: {"id":"c1","choices":[{"index":0,"delta":{"content":"23.</th"}}]}
+
+data: {"id":"c1","choices":[{"index":0,"delta":{"content":"ink>\n\nIt is 391."}}]}
+
+data: {"id":"c1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: [DONE]
+
