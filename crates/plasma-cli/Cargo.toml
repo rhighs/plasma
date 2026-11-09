@@ -25,6 +25,9 @@ tokio = { version = "1", features = ["io-std", "io-util", "macros", "net", "proc
 tokio-util = { version = "0.7", default-features = false }
 toml = { version = "1", default-features = false, features = ["parse", "serde"] }
 
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.31", default-features = false, features = ["process", "signal"] }
+
 [dev-dependencies]
 aclp = "0.1"
 tempfile = "3"

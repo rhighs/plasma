@@ -27,8 +27,11 @@ plasma
 ```sh
 plasma login chatgpt   # use a ChatGPT subscription
 plasma -c              # continue the last session
-plasma doctor          # show paths, providers and the default model
+plasma doctor          # show paths, providers, the default model and the server
+plasma stop            # stop the background server (see below)
 ```
+
+`plasma` is a client of a background server that keeps running when you exit the TUI, so turns, subagents and workflows continue; the next `plasma` reattaches. The server reads its config when it starts: after changing config, MCP servers, keys or reinstalling, run `plasma stop`, then `plasma`.
 
 In the TUI, `ctrl+c` interrupts a running turn, `ctrl+w` opens workflows, and `!` on an empty draft toggles shell mode. See the [cheatsheet](docs/cheatsheet.md) for keys and commands.
 

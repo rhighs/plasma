@@ -1,8 +1,9 @@
 # CLI reference
 
 ```text
-plasma [-c|--continue] [-s|--session <id>] [--inline]
-plasma serve [--port <n>]
+plasma [-c|--continue] [-s|--session <id>] [--inline] [--yolo]
+plasma serve [--port <n>] [--yolo]
+plasma stop [--force]
 plasma login chatgpt
 plasma logout chatgpt
 plasma aclp list [--json]
@@ -17,15 +18,16 @@ plasma --version
 
 | Command | Description |
 |---|---|
-| `plasma` | Start the kernel and server in this process and open the TUI in the current directory. A second `plasma` on the same data directory attaches to the first one's server through `server.json`. |
+| `plasma` | Open the TUI in the current directory, as a client of the persistent background server. It attaches to the server registered in `server.json` when one answers, else starts `plasma serve` detached (own session, no terminal, output appended to `~/.local/share/plasma/log/server.log`, rotated at 5 MB) and waits up to 15 s for it. Leaving the TUI by `/exit`, ctrl+c, SIGTERM, SIGHUP, closing the terminal or a crash never stops the server: running turns, subagents and workflows continue, and `plasma -s <id>` or the next `plasma` picks them up. |
 | `-c`, `--continue` | Continue the last session. |
 | `-s`, `--session <id>` | Continue a specific session. |
 | `--inline` | Draw an inline viewport instead of the alternate screen. The terminal's own selection copies raw cells there, borders included; fullscreen selects content only. |
-| `plasma serve [--port <n>]` | Run the server without the TUI. |
+| `plasma serve [--port <n>]` | Run the server in the foreground without the TUI. It ends on ctrl+c or SIGTERM (running work stops, the registration is removed), never because clients disconnect. |
+| `plasma stop [--force]` | SIGTERM the background server and wait up to 15 s for it to end, which stops every session it runs. `--force` sends SIGKILL. Says `no server running` and exits 0 when there is none. |
 | `plasma login chatgpt` | Log in with a ChatGPT subscription (browser and localhost callback, or paste the redirect URL). `/login chatgpt` does the same inside the TUI. |
 | `plasma logout chatgpt` | Remove the ChatGPT token. |
 | `plasma aclp ...` | Manage ACLP servers in `config.toml`. `add` writes a `[[aclp]]` block into the project's `.plasma/config.toml` (`--global`: `~/.plasma`) without touching other text. Without `--event` it reads the server's `/.well-known/aclp` discovery document and binds the guarded events it answers as requests, else the events it accepts as notifications. It then sends the protocol's `client.registered`; `remove` sends `client.unregistered`. `test` reads the discovery document and runs the handshake, printing latency. A project's servers apply after `plasma trust`. |
-| `plasma doctor` | Print versions, paths, cells and their credential state, the default model, rule count and the first-request token estimate. |
+| `plasma doctor` | Print versions, the server (pid, URL, uptime, yolo, sessions running), paths, cells and their credential state, the default model, rule count and the first-request token estimate. |
 | `plasma sessions`, `trace`, `insights` | Past sessions, one session's steps and tool calls, and where tokens were wasted; read-only, safe while `plasma` runs. See [insights](insights.md). |
 
 | Environment | Effect |
@@ -34,6 +36,8 @@ plasma --version
 | `PLASMA_TUI_BIN` | The `plasma-tui` binary to launch, instead of the one next to `plasma`. |
 | `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` | Base directories for config, data and client state. |
 | `<CELL>_API_KEY` | The key a cell reads, for example `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`. |
+
+The server reads its configuration (`config.toml`, MCP servers, web search, ACLP servers, cells, environment variables such as API keys) once, when it starts. After changing any of them, or reinstalling `plasma`, run `plasma stop` and then `plasma`; `/reload` in the TUI is unchanged. A `plasma` newer than the running server prints `plasma: the running server is older than this binary; run plasma stop to restart it` on stderr and keeps using the server. `--yolo` is a server property: a launch whose mode differs from the running server's is refused until `plasma stop`. Without unix signals (non-unix builds) `plasma` keeps the old behaviour: the server runs inside the process and ends with it.
 
 On exit `plasma` restores the terminal (screen, cursor, mouse, paste, focus, keyboard mode and title) and prints one line, `plasma -s <session id>`, the command that resumes the session. New session ids are UUIDs; sessions created earlier keep their `ses_` ids. `plasma trace` also takes a unique prefix of an id; `-s` takes the whole id. A session with no messages prints nothing, and neither does a relaunch or a kill by signal. Fullscreen leaves the shell's screen untouched; `--inline` erases what it drew that is still on screen.
 

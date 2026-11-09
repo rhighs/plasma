@@ -1,10 +1,11 @@
-//! `plasma`: runs the kernel and the local server in one process and hands the
-//! terminal to the `plasma-tui` client next to this binary.
+//! `plasma`: attaches to the persistent local server, starting it detached
+//! when none runs, and hands the terminal to the `plasma-tui` client next to
+//! this binary.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -19,6 +20,8 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 mod aclp;
+#[cfg(unix)]
+mod daemon;
 mod insights;
 mod paint;
 
@@ -27,7 +30,8 @@ const HELP: &str = "plasma {v}
 
 Usage:
   plasma [-c|--continue] [-s|--session <id>] [--inline] [--yolo]
-  plasma serve [--port <n>] [--yolo]        run the server without the TUI
+  plasma serve [--port <n>] [--yolo]        run the server in the foreground, without the TUI
+  plasma stop [--force]            stop the background server and every session it runs
   plasma login chatgpt             log in with a ChatGPT subscription
   plasma logout chatgpt
   plasma init                      create .plasma/config.toml in this directory
@@ -63,6 +67,7 @@ fn main() -> ExitCode {
                 Ok(0)
             }
             Some("serve") => serve(&args[1..]).await,
+            Some("stop") => stop(&args[1..]).await,
             Some("login") => login(args.get(1).map(String::as_str)).await,
             Some("logout") => logout(args.get(1).map(String::as_str)),
             Some("doctor") => doctor().await,
@@ -562,6 +567,7 @@ struct Running {
     stop: CancellationToken,
     server: tokio::task::JoinHandle<Result<(), plasma_kernel::Error>>,
     url: String,
+    #[cfg_attr(unix, allow(dead_code))]
     password: String,
     registration: PathBuf,
     /// Open event streams: this TUI's and any other `plasma` attached to it.
@@ -617,8 +623,16 @@ async fn start(l: &Loaded, port: u16, yolo: bool) -> Result<Option<Running>, Str
     let registration = l.paths.registration();
     write_private(
         &registration,
-        &json!({ "version": VERSION, "url": url, "pid": std::process::id(), "password": password, "yolo": yolo })
-            .to_string(),
+        &json!({
+            "version": VERSION,
+            "url": url,
+            "pid": std::process::id(),
+            "password": password,
+            "yolo": yolo,
+            "exe": std::env::current_exe().ok().map(|p| p.display().to_string()),
+            "started": now_ms(),
+        })
+        .to_string(),
     )?;
     let stop = CancellationToken::new();
     let (clients, watching) = watch::channel(0);
@@ -667,10 +681,19 @@ async fn run(args: &[String]) -> Result<u8, String> {
     let l = load()?;
     yolo |= l.yolo;
     let tui = tui_bin()?;
-    let running = start(&l, 0, yolo).await?;
-    let (url, password) = match &running {
-        Some(r) => (r.url.clone(), r.password.clone()),
-        None => discover(&l.paths.registration(), yolo).await?,
+    #[cfg(unix)]
+    let (url, password, running) = {
+        let (url, password) = daemon::ensure(&l, yolo).await?;
+        (url, password, None::<Running>)
+    };
+    #[cfg(not(unix))]
+    let (url, password, running) = {
+        let running = start(&l, 0, yolo).await?;
+        let (url, password) = match &running {
+            Some(r) => (r.url.clone(), r.password.clone()),
+            None => discover(&l.paths.registration(), yolo).await?,
+        };
+        (url, password, running)
     };
     if yolo {
         eprintln!(
@@ -685,7 +708,7 @@ async fn run(args: &[String]) -> Result<u8, String> {
         "clientVersion": VERSION,
         "args": launch,
     });
-    let stop = terminated();
+    let stop = terminated(true);
     tokio::pin!(stop);
     tmux(&["rename-window", "plasma"]);
     let (code, signalled) = launch_tui(&tui, &handshake.to_string(), &mut stop).await;
@@ -710,21 +733,23 @@ async fn run(args: &[String]) -> Result<u8, String> {
     code
 }
 
-/// SIGTERM or SIGHUP. Ctrl-C is not here: in the terminal it belongs to the
-/// TUI.
-async fn terminated() {
+/// SIGTERM, and SIGHUP when `hup`; otherwise SIGHUP is swallowed. Ctrl-C is
+/// not here: in the terminal it belongs to the TUI.
+async fn terminated(hup: bool) {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{SignalKind, signal};
-        let (Ok(mut term), Ok(mut hup)) = (
+        let (Ok(mut term), Ok(mut hup_sig)) = (
             signal(SignalKind::terminate()),
             signal(SignalKind::hangup()),
         ) else {
             return std::future::pending().await;
         };
-        tokio::select! {
-            _ = term.recv() => {}
-            _ = hup.recv() => {}
+        loop {
+            tokio::select! {
+                _ = term.recv() => return,
+                _ = hup_sig.recv() => if hup { return },
+            }
         }
     }
     #[cfg(not(unix))]
@@ -807,18 +832,19 @@ fn tui_bin() -> Result<PathBuf, String> {
     ))
 }
 
+#[cfg(not(unix))]
 /// The server another process registered, once it answers with the
 /// registered credentials. The file can lag behind the store lock (a server
 /// still starting, or one killed before it removed the file), so it is read
 /// again until the deadline.
 async fn discover(path: &Path, yolo: bool) -> Result<(String, String), String> {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
     loop {
         let err = match registered(path) {
             Ok((u, p, active)) => match probe(&u, &p).await {
                 Ok(()) if active != yolo => {
                     return Err(
-                        "existing server YOLO mode differs; stop it before changing modes".into(),
+                        "existing server YOLO mode differs; run `plasma stop` before changing modes".into(),
                     );
                 }
                 Ok(()) => return Ok((u, p)),
@@ -826,13 +852,14 @@ async fn discover(path: &Path, yolo: bool) -> Result<(String, String), String> {
             },
             Err(e) => e,
         };
-        if Instant::now() >= deadline {
+        if std::time::Instant::now() >= deadline {
             return Err(err);
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }
 
+#[cfg(not(unix))]
 fn registered(path: &Path) -> Result<(String, String, bool), String> {
     let text = std::fs::read_to_string(path).map_err(|e| {
         format!(
@@ -868,16 +895,22 @@ async fn probe(url: &str, password: &str) -> Result<(), String> {
 async fn serve(args: &[String]) -> Result<u8, String> {
     let mut port = 0;
     let mut yolo = false;
+    let mut detached = false;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--yolo" => yolo = true,
+            "--detached" => detached = true,
             "--port" => {
                 let n = it.next().ok_or("--port needs a number")?;
                 port = n.parse().map_err(|_| format!("bad port `{n}`"))?;
             }
             _ => return Err("usage: plasma serve [--port <n>] [--yolo]".into()),
         }
+    }
+    #[cfg(unix)]
+    if detached {
+        daemon::detach();
     }
     let l = load()?;
     yolo |= l.yolo;
@@ -895,10 +928,33 @@ async fn serve(args: &[String]) -> Result<u8, String> {
     );
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {}
-        () = terminated() => {}
+        () = terminated(!detached) => {}
     }
     r.stop().await;
     Ok(0)
+}
+
+#[cfg(unix)]
+async fn stop(args: &[String]) -> Result<u8, String> {
+    let force = match args {
+        [] => false,
+        [f] if f == "--force" => true,
+        _ => return Err("usage: plasma stop [--force]".into()),
+    };
+    daemon::stop(&load()?, force).await
+}
+
+#[cfg(not(unix))]
+async fn stop(_: &[String]) -> Result<u8, String> {
+    Err("plasma stop needs a unix platform; here the server ends with plasma".into())
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|d| u64::try_from(d.as_millis()).ok())
+        .unwrap_or(0)
 }
 
 async fn login(sub: Option<&str>) -> Result<u8, String> {
@@ -958,18 +1014,28 @@ async fn doctor() -> Result<u8, String> {
     let l = load()?;
     let tui = tui_bin();
     let tui_version = match &tui {
-        Ok(p) => tokio::process::Command::new(p)
-            .arg("--version")
-            .output()
-            .await
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
-            .unwrap_or_else(|e| format!("cannot run: {e}")),
+        Ok(p) => match tokio::time::timeout(
+            Duration::from_secs(5),
+            tokio::process::Command::new(p)
+                .arg("--version")
+                .stdin(std::process::Stdio::null())
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        {
+            Ok(Ok(o)) => String::from_utf8_lossy(&o.stdout).trim().to_owned(),
+            Ok(Err(e)) => format!("cannot run: {e}"),
+            Err(_) => "did not answer --version".into(),
+        },
         Err(e) => e.clone(),
     };
     let p = paint::Paint::stdout();
     let row = |label: &str, val: String| println!("{} {val}", p.bold(&format!("{label:<10}")));
     row("plasma", VERSION.to_owned());
     row("tui", tui_version);
+    #[cfg(unix)]
+    row("server", daemon::status(&l).await);
     row("data", l.paths.data.display().to_string());
     row("config", l.paths.file().display().to_string());
     row("cells dir", l.paths.cells().display().to_string());

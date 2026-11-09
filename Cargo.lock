@@ -1787,6 +1787,7 @@ dependencies = [
  "aclp",
  "base64 0.22.1",
  "getrandom 0.3.4",
+ "nix 0.31.3",
  "plasma-kernel",
  "plasma-mcp",
  "plasma-protocol",

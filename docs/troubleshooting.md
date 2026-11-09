@@ -22,7 +22,16 @@ Your terminal sends a bare Enter. Use `ctrl+j` or `alt+enter`, or in tmux 3.2+ r
 The TUI copies with OSC 52, which terminals never acknowledge. In tmux, `set -g set-clipboard on`.
 
 **A second `plasma serve` fails with a lock error.**
-One kernel owns a data directory at a time. Use the running one (plain `plasma` attaches to it), or point the second at other data with `XDG_DATA_HOME`.
+One kernel owns a data directory at a time, and plain `plasma` already keeps one running in the background. Use it (plain `plasma` attaches), `plasma stop` it first, or point the second at other data with `XDG_DATA_HOME`.
+
+**`plasma` says the server did not start.**
+The background server writes to `~/.local/share/plasma/log/server.log`; the error names it.
+
+**A config, MCP or key change has no effect.**
+The background server reads them at start. `plasma stop`, then `plasma`. This also ends running turns; `plasma doctor` shows how many are running.
+
+**The server outlives `/exit`.**
+By design. `plasma stop` ends it; `plasma stop --force` kills one that does not answer.
 
 **A workflow stopped after a restart.**
 Runs that were running when the process stopped open paused. Open the run from `ctrl+w` and press `p` to resume; finished `agent()` calls replay from the journal.

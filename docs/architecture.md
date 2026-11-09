@@ -1,6 +1,6 @@
 # Architecture
 
-Plasma is one Rust workspace. `plasma` runs the kernel and the HTTP/SSE server in one process and spawns the terminal client, `plasma-tui`, with a one-line JSON handshake on stdin.
+Plasma is one Rust workspace. `plasma` attaches to, or starts, a persistent detached background server (`plasma serve`: the kernel and the HTTP/SSE server) and spawns the terminal client, `plasma-tui`, with a one-line JSON handshake on stdin.
 
 ```
 plasma-tui ──HTTP + SSE──▶ plasma-server ──▶ plasma-kernel ──▶ plasma-provider (cells)
@@ -105,7 +105,7 @@ A turn runs steps until the model stops; one step is one model call (`crates/pla
 
 ## Rust server and `plasma` (Rust)
 
-`crates/plasma-cli` builds `plasma`, which runs the kernel and `crates/plasma-server` in one process and spawns `plasma-tui` (next to the binary, or `PLASMA_TUI_BIN`) with the stdin handshake. No Bun is involved.
+`crates/plasma-cli` builds `plasma`, which attaches to a persistent background server running the kernel and `crates/plasma-server`, or starts one, and spawns `plasma-tui` (next to the binary, or `PLASMA_TUI_BIN`) with the stdin handshake. No Bun is involved.
 
 - The server answers the operations in `plasma_protocol::OPERATIONS` with the status codes the client expects; routing reads that table, so a path cannot drift from the client. Deferred operations, and kept ones the kernel cannot serve yet (workflow save and step skip, shell, move, inbox cancel, diff), answer 404 with a reason.
 - One SSE stream per connection. `server.connected` comes first. `GET /api/event?after=<stream_seq>` (or `Last-Event-ID`) replays durable events after the cursor, each frame carrying `id: <stream_seq>`, then continues live without a gap or duplicate; a cursor the store no longer holds, or a lagging subscriber, gets `stream.reset` and the client refetches. Live deltas are never replayed.
@@ -122,8 +122,8 @@ A turn runs steps until the model stops; one step is one model call (`crates/pla
   action = "allow"                       # allow, ask or deny; deny wins
   ```
 
-- A second `plasma` on the same data directory finds the store locked and attaches its TUI to the first process's server through `server.json` (0600, removed on exit).
-- `plasma serve [--port n]`, `plasma login chatgpt`, `plasma logout chatgpt` and `plasma doctor` cover the headless server, the subscription login and diagnostics. `script/smoke/plasma-rust-smoke.py` is the PTY smoke for this path.
+- The server is its own process, detached with `setsid` (no controlling terminal, stdin null, output to `log/server.log`), so ending the TUI by any means leaves it and its running turns up. A launcher reads `server.json` (0600: `url`, `pid`, `password`, `yolo`, `exe`, `started`), attaches when the pid is alive and `/api/info` answers, else starts one. Simultaneous launchers each start a candidate; the store lock lets one win and the others attach to it. `plasma stop` signals the registered pid. Config is read at server start; `/reload` is unchanged.
+- `plasma serve [--port n]`, `plasma stop`, `plasma login chatgpt`, `plasma logout chatgpt` and `plasma doctor` cover the headless server, the subscription login and diagnostics.
 
 ## Context window (Rust)
 
