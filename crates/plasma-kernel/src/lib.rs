@@ -440,6 +440,7 @@ impl Kernel {
                     tools: 0,
                     tokens: 0,
                     tool_names: Vec::new(),
+                    protocol: String::new(),
                 }),
         );
         out
