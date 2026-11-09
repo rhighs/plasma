@@ -267,7 +267,15 @@ fn load() -> Result<Loaded, String> {
         });
     }
     let cells = plasma_provider::catalog(&paths.cells()).map_err(|e| e.to_string())?;
-    let search = web.search.map(|s| search(s, &paths.creds())).transpose()?;
+    let search = match web.search {
+        Some(s) => search(s, &paths.creds())?,
+        None => Some(Search::exa(
+            std::env::var("EXA_API_KEY")
+                .ok()
+                .map(|k| k.trim().to_owned())
+                .filter(|k| !k.is_empty()),
+        )),
+    };
     let web = Arc::new(Web::new(web.allow_private.unwrap_or(false), search));
     let model = std::env::var("PLASMA_MODEL")
         .ok()
@@ -288,16 +296,33 @@ fn load() -> Result<Loaded, String> {
     })
 }
 
+fn web_text(l: &Loaded) -> String {
+    let search = match l.web.search.as_ref() {
+        None => "off".to_owned(),
+        Some(s) if s.provider == Provider::Exa && s.key.is_none() => "exa (keyless)".to_owned(),
+        Some(s) => s.provider.name().to_owned(),
+    };
+    let private = if l.web.allow_private {
+        ", private hosts allowed"
+    } else {
+        ""
+    };
+    format!("web_fetch on; web_search {search}{private}")
+}
+
 /// `[web.search]`: the key is read once here, from `key_env` or
 /// `<creds>/web-search`, so a missing key fails at startup and not mid-turn.
-fn search(s: SearchCfg, creds: &Path) -> Result<Search, String> {
+/// Exa takes an optional key; `none` turns the tool off.
+fn search(s: SearchCfg, creds: &Path) -> Result<Option<Search>, String> {
     let provider = match s.provider.as_str() {
+        "none" => return Ok(None),
+        "exa" => Provider::Exa,
         "brave" => Provider::Brave,
         "tavily" => Provider::Tavily,
         "searxng" => Provider::Searxng,
         p => {
             return Err(format!(
-                "web.search: unknown provider `{p}`; use brave, tavily or searxng"
+                "web.search: unknown provider `{p}`; use exa, brave, tavily, searxng or none"
             ));
         }
     };
@@ -314,26 +339,31 @@ fn search(s: SearchCfg, creds: &Path) -> Result<Search, String> {
         }
         None
     } else {
-        let env = s.key_env.as_deref().and_then(|n| std::env::var(n).ok());
+        let name = s
+            .key_env
+            .as_deref()
+            .or((provider == Provider::Exa).then_some("EXA_API_KEY"));
+        let env = name.and_then(|n| std::env::var(n).ok());
         let file = std::fs::read_to_string(creds.join("web-search")).ok();
         let key = [env, file]
             .into_iter()
             .flatten()
             .map(|k| k.trim().to_owned())
             .find(|k| !k.is_empty());
-        Some(key.ok_or_else(|| {
-            format!(
+        if key.is_none() && provider != Provider::Exa {
+            return Err(format!(
                 "web.search: {} needs a key in the env var named by `key_env` or in {}",
                 s.provider,
                 creds.join("web-search").display()
-            )
-        })?)
+            ));
+        }
+        key
     };
-    Ok(Search {
+    Ok(Some(Search {
         provider,
         key,
         url: s.url,
-    })
+    }))
 }
 
 /// `~/.plasma/trusted`: one absolute directory per line.
@@ -397,8 +427,8 @@ const INIT: &str = r#"# Settings for plasma in this directory and below. Every .
 # Web access applies only from ~/.plasma and trusted layers.
 # [web]
 # allow_private = false               # let web_fetch reach localhost and private networks
-# [web.search]                        # adds the web_search tool
-# provider = "brave"                  # brave, tavily or searxng
+# [web.search]                        # web_search uses Exa with no key unless you set this
+# provider = "exa"                    # exa, brave, tavily, searxng or none (turns web_search off)
 # key_env = "BRAVE_API_KEY"           # env var holding the key, else credentials/web-search
 # url = "http://localhost:8080"       # searxng instance; optional endpoint override otherwise
 # MCP servers, from ~/.plasma and trusted projects only (a server is a command
@@ -457,15 +487,7 @@ fn config(arg: Option<&str>) -> Result<u8, String> {
         let names: Vec<&str> = l.mcp.iter().map(|s| s.name.as_str()).collect();
         println!("mcp        {}", names.join(", "));
     }
-    println!(
-        "web        fetch, search {}{}",
-        l.web.search.as_ref().map_or("off", |s| s.provider.name()),
-        if l.web.allow_private {
-            ", private hosts allowed"
-        } else {
-            ""
-        }
-    );
+    println!("web        {}", web_text(&l));
     println!(
         "system     {}",
         env.base
@@ -474,7 +496,7 @@ fn config(arg: Option<&str>) -> Result<u8, String> {
     );
     println!(
         "prefix     ~{} tokens",
-        plasma_kernel::prompt::estimate(&plasma_kernel::prompt::prefix(&system))
+        plasma_kernel::prompt::estimate(&plasma_kernel::prompt::prefix(&system, &l.web))
     );
     println!("layers (outermost first):");
     if l.layers.is_empty() {
@@ -921,6 +943,7 @@ async fn doctor() -> Result<u8, String> {
         "aclp",
         format!("{} configured, {applied} apply", l.aclp.len()),
     );
+    row("web", web_text(&l));
     let env = plasma_kernel::prompt::Env::detect(Path::new(&l.dir));
     let system = plasma_kernel::prompt::build(&env);
     row(
@@ -937,7 +960,7 @@ async fn doctor() -> Result<u8, String> {
         "prefix",
         format!(
             "~{} tokens (system prompt and tool specs, first request)",
-            plasma_kernel::prompt::estimate(&plasma_kernel::prompt::prefix(&system))
+            plasma_kernel::prompt::estimate(&plasma_kernel::prompt::prefix(&system, &l.web))
         ),
     );
     if let Some(hint) = legacy_model_hint(&l) {

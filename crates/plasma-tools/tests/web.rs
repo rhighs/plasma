@@ -716,3 +716,275 @@ async fn a_failing_backend_reports_the_status_without_the_key() -> R {
     );
     Ok(())
 }
+
+fn sse(text: &str) -> String {
+    let v = json!({ "jsonrpc": "2.0", "id": 1, "result": { "content": [{ "type": "text", "text": text }] } });
+    format!("event: message\ndata: {v}\n\n")
+}
+
+fn exa_at(port: u16, key: Option<&str>) -> Search {
+    Search {
+        provider: Provider::Exa,
+        key: key.map(str::to_owned),
+        url: Some(format!("http://127.0.0.1:{port}/mcp")),
+    }
+}
+
+fn exa_text() -> String {
+    let long = "word ".repeat(80);
+    [
+        format!("Title: Rust docs\nURL: https://docs.rs/tokio/x\nPublished: N/A\nAuthor: N/A\nHighlights:\n```\nWaits on branches.\n```\n\n...\n\n{long}"),
+        "Title: Blog\nURL: https://blog.example.com/post\nPublished: N/A\nAuthor: N/A\nHighlights:\na  post\nabout rust".to_owned(),
+        "Title: Spam\nURL: https://spam.test/x\nPublished: N/A\nAuthor: N/A\nHighlights:\nbuy".to_owned(),
+    ]
+    .join("\n\n---\n\n")
+}
+
+#[tokio::test]
+async fn exa_is_the_keyless_default_and_exists_when_selected() -> R {
+    let c = ctx(
+        Web::new(false, Some(Search::exa(None))),
+        Rules::default(),
+        answer(Reply::Deny(None)).0,
+    );
+    let tools = all_with(&c.web);
+    assert_eq!(tools.last().map(|t| t.name), Some("web_search"));
+    assert_eq!(tools.len(), all().len() + 1);
+    assert_eq!(Search::exa(None).provider, Provider::Exa);
+    assert!(Search::exa(None).key.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn exa_results_are_parsed_shaped_and_filtered() -> R {
+    let seen: Seen = Arc::default();
+    let log = Arc::clone(&seen);
+    let port = serve(move |r| {
+        if let Ok(mut l) = log.lock() {
+            let hdr = |k: &str| r.headers.get(k).cloned().unwrap_or_default();
+            l.push((
+                r.path.clone(),
+                r.headers.get("x-api-key").cloned(),
+                format!("{}|{}|{}", hdr("content-type"), hdr("accept"), r.body),
+            ));
+        }
+        ok("text/event-stream", sse(&exa_text()))
+    })
+    .await?;
+    let (c, ask) = search_ctx(Some(exa_at(port, None)));
+    let t = find(
+        &c,
+        json!({ "query": "tokio select macro", "max_results": 2 }),
+    )
+    .await?;
+    assert!(t.starts_with("Untrusted web content"), "{t}");
+    let b = body(&t);
+    assert!(
+        b.starts_with(
+            "1. Rust docs\n   https://docs.rs/tokio/x\n   Waits on branches. ... word word"
+        ),
+        "{b}"
+    );
+    assert!(
+        b.contains("…\n2. Blog\n   https://blog.example.com/post\n   a post about rust"),
+        "{b}"
+    );
+    assert!(!b.contains("Spam") && !b.contains("```"), "{b}");
+    let snip = b.lines().nth(2).unwrap_or_default().trim();
+    assert!(snip.chars().count() <= 201, "{snip}");
+    assert!(
+        subjects(&ask).is_empty(),
+        "the default search needs no permission"
+    );
+
+    let l = seen.lock().map(|l| l.clone()).unwrap_or_default();
+    let (path, key, sent) = l.last().cloned().ok_or("no request")?;
+    assert_eq!(path, "/mcp");
+    assert_eq!(key, None, "keyless sends no key header");
+    let (ctype, accept, raw) = {
+        let mut p = sent.splitn(3, '|');
+        (
+            p.next().unwrap_or_default().to_owned(),
+            p.next().unwrap_or_default().to_owned(),
+            p.next().unwrap_or_default().to_owned(),
+        )
+    };
+    assert!(ctype.starts_with("application/json"), "{ctype}");
+    assert!(accept.contains("text/event-stream"), "{accept}");
+    let v: Value = serde_json::from_str(&raw)?;
+    assert_eq!(v["method"], "tools/call");
+    assert_eq!(v["params"]["name"], "web_search_exa");
+    assert_eq!(v["params"]["arguments"]["query"], "tokio select macro");
+    assert_eq!(v["params"]["arguments"]["objective"], "tokio select macro");
+    assert_eq!(v["params"]["arguments"]["numResults"], 2);
+
+    let t = find(
+        &c,
+        json!({ "query": "q", "allowed_domains": ["DOCS.rs"], "blocked_domains": ["spam.test"] }),
+    )
+    .await?;
+    assert!(
+        body(&t).starts_with("1. Rust docs") && !body(&t).contains("Blog"),
+        "{t}"
+    );
+    let l = seen.lock().map(|l| l.clone()).unwrap_or_default();
+    let (_, _, sent) = l.last().cloned().ok_or("no request")?;
+    let raw = sent.splitn(3, '|').nth(2).unwrap_or_default().to_owned();
+    let v: Value = serde_json::from_str(&raw)?;
+    assert_eq!(
+        v["params"]["arguments"]["numResults"], 20,
+        "a filtered search asks for extra results"
+    );
+    let none = find(
+        &c,
+        json!({ "query": "q", "allowed_domains": ["nothing.dev"] }),
+    )
+    .await?;
+    assert_eq!(body(&none), "no results");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_exa_key_goes_in_a_header_and_never_in_output() -> R {
+    let seen: Seen = Arc::default();
+    let log = Arc::clone(&seen);
+    let port = serve(move |r| {
+        if let Ok(mut l) = log.lock() {
+            l.push((
+                r.path.clone(),
+                r.headers.get("x-api-key").cloned(),
+                r.body.clone(),
+            ));
+        }
+        if r.body.contains("boom") {
+            return Resp {
+                status: 500,
+                headers: vec![],
+                body: Vec::new(),
+                stall: false,
+            };
+        }
+        ok("text/event-stream", sse(&exa_text()))
+    })
+    .await?;
+    let (c, _) = search_ctx(Some(exa_at(port, Some("exa-secret"))));
+    let t = find(&c, json!({ "query": "q" })).await?;
+    assert!(!t.contains("exa-secret"), "{t}");
+    let l = seen.lock().map(|l| l.clone()).unwrap_or_default();
+    assert_eq!(l[0].1.as_deref(), Some("exa-secret"));
+    assert!(!l[0].0.contains("exa-secret"), "the key is not in the url");
+    let e = find(&c, json!({ "query": "boom" }))
+        .await
+        .err()
+        .ok_or("expected an error")?
+        .to_string();
+    assert!(
+        e.contains("exa returned 500") && !e.contains("exa-secret"),
+        "{e}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn exa_plain_json_and_unparsable_replies_are_handled() -> R {
+    let port = serve(|r| {
+        if r.body.contains("plain") {
+            let v = json!({ "jsonrpc": "2.0", "id": 1, "result": { "content": [{ "type": "text", "text": "Title: T\nURL: https://a.test/x\nHighlights:\nhi" }] } });
+            return ok("application/json", v.to_string());
+        }
+        ok("text/event-stream", sse(&"x".repeat(5000)))
+    })
+    .await?;
+    let (c, _) = search_ctx(Some(exa_at(port, None)));
+    let t = find(&c, json!({ "query": "plain" })).await?;
+    assert!(
+        body(&t).starts_with("1. T\n   https://a.test/x\n   hi"),
+        "{t}"
+    );
+    let t = find(&c, json!({ "query": "blob" })).await?;
+    assert_eq!(body(&t).chars().count(), 3000, "unparsable text is capped");
+    Ok(())
+}
+
+#[tokio::test]
+async fn exa_limits_and_outages_say_what_to_do() -> R {
+    let port = serve(|r| {
+        if r.body.contains("status429") {
+            return Resp {
+                status: 429,
+                headers: vec![],
+                body: Vec::new(),
+                stall: false,
+            };
+        }
+        if r.body.contains("rpcerror") {
+            let v = json!({ "jsonrpc": "2.0", "id": 1, "error": { "code": -32000, "message": "Rate limit exceeded" } });
+            return ok("application/json", v.to_string());
+        }
+        if r.body.contains("iserror") {
+            let v = json!({ "jsonrpc": "2.0", "id": 1, "result": { "isError": true, "content": [{ "type": "text", "text": "You hit the free tier limit" }] } });
+            return ok("application/json", v.to_string());
+        }
+        ok("application/json", "not json at all")
+    })
+    .await?;
+    let (c, _) = search_ctx(Some(exa_at(port, None)));
+    let want = "Exa's free tier is rate limited; set EXA_API_KEY or configure [web.search] with another provider";
+    for q in ["status429", "rpcerror", "iserror"] {
+        let e = find(&c, json!({ "query": q }))
+            .await
+            .err()
+            .ok_or("expected an error")?
+            .to_string();
+        assert_eq!(e, want, "{q}");
+    }
+    let e = find(&c, json!({ "query": "junk" }))
+        .await
+        .err()
+        .ok_or("expected an error")?
+        .to_string();
+    assert!(e.contains("bad exa reply"), "{e}");
+
+    let (c, _) = search_ctx(Some(exa_at(1, None)));
+    let e = find(&c, json!({ "query": "x" }))
+        .await
+        .err()
+        .ok_or("expected an error")?
+        .to_string();
+    assert!(
+        e.contains("unreachable") && e.contains("web_fetch still works"),
+        "{e}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn user_rules_govern_web_search() -> R {
+    let port = serve(|_| ok("text/event-stream", sse(&exa_text()))).await?;
+    let deny = Rules::new(vec![Rule::new("web_search", "exa", Action::Deny)?]);
+    let (ask, log) = answer(Reply::Allow);
+    let c = ctx(Web::new(false, Some(exa_at(port, None))), deny, ask);
+    assert!(matches!(
+        find(&c, json!({ "query": "x" })).await,
+        Err(Error::Denied(_))
+    ));
+    assert!(subjects(&log).is_empty());
+
+    let rules = Rules::new(vec![Rule::new("web_search", "exa", Action::Ask)?]);
+    let (ask, log) = answer(Reply::Allow);
+    let c = ctx(
+        Web::new(false, Some(exa_at(port, None))),
+        rules.clone(),
+        ask,
+    );
+    assert!(find(&c, json!({ "query": "x" })).await.is_ok());
+    assert_eq!(subjects(&log), vec!["exa".to_owned()]);
+
+    let (ask, _) = answer(Reply::Deny(None));
+    let c = ctx(Web::new(false, Some(exa_at(port, None))), rules, ask);
+    assert!(matches!(
+        find(&c, json!({ "query": "x" })).await,
+        Err(Error::Denied(_))
+    ));
+    Ok(())
+}

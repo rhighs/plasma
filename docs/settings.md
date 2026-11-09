@@ -43,19 +43,19 @@ delivery = "request"                    # request (blocks, may inject or deny) o
 
 `web_fetch` is always available and asks once per host (the rule subject is the host, for example `tool = "web_fetch"`, `pattern = "docs.rs"`). It sends `Accept: text/markdown`, converts HTML to markdown, returns at most `max_chars` (default 20,000) of the page and wraps it as untrusted content. `selector` (tag, `.class`, `#id`, descendants, commas), `grep` (regex, case-insensitive, 2 lines of context) and `offset` read part of a page; pages are cached for 15 minutes. `github.com` blob, issue, pull request and repository URLs are read through `raw.githubusercontent.com` and the GitHub API (`GITHUB_TOKEN` is used when set). Loopback, private, link-local and metadata addresses are refused after DNS resolution on every redirect hop, redirects are followed by hand (10 at most), and the download stops at 5 MB.
 
-`web_search` exists only when a backend is configured, and a configured search is allowed without asking. It returns a title, URL and short snippet per result and never fetches pages.
+`web_search` works with no setup: by default it asks Exa's hosted search (`mcp.exa.ai`, no key, a free rate limit). **Search queries are sent to that service**; no page content is, and `web_fetch` never uses it. It is allowed without asking, returns a title, URL and short snippet per result (5 by default, 10 at most) and never fetches pages. `EXA_API_KEY` raises the rate limit (sent as the `x-api-key` header, never logged). Set `provider = "none"` to remove the tool, or pick another backend; a rule such as `tool = "web_search"`, `pattern = "exa"`, `action = "ask"` or `"deny"` still applies. When the free tier is exhausted the tool says so and what to set.
 
 ```toml
 [web]
 allow_private = false        # true lets web_fetch reach localhost and private networks
 
 [web.search]
-provider = "brave"           # brave, tavily or searxng
-key_env = "BRAVE_API_KEY"    # env var holding the key; else the file credentials/web-search
+provider = "exa"             # exa (default, no key), brave, tavily, searxng or none (no web_search)
+key_env = "BRAVE_API_KEY"    # env var holding the key; else the file credentials/web-search; exa needs none
 url = "http://localhost:8080"   # required for searxng; overrides the endpoint of the others
 ```
 
-`[web]` is read only from `~/.plasma` and trusted layers, so a cloned repository cannot point search at its own server or open the private network. The innermost layer's `allow_private` and `[web.search]` win. A missing key, an unknown provider or a searxng without `url` is an error at startup.
+`[web]` is read only from `~/.plasma` and trusted layers, so a cloned repository cannot point search at its own server or open the private network. The innermost layer's `allow_private` and `[web.search]` win. A missing key (brave, tavily), an unknown provider or a searxng without `url` is an error at startup. `plasma config` and `plasma doctor` print a `web` line with the active search.
 
 ## Project settings: `.plasma/`
 

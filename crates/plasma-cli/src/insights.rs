@@ -217,7 +217,12 @@ pub fn insights(data: &Path, args: &[String]) -> Result<u8, String> {
         .collect::<Result<Vec<_>, String>>()?;
     let cwd = std::env::current_dir().map_err(str_err)?;
     let system = prompt::build(&prompt::Env::detect(&cwd));
-    let rep = report(&folded, prompt::estimate(&prompt::prefix(&system)), since);
+    let web = plasma_kernel::Web::new(false, Some(plasma_kernel::Search::exa(None)));
+    let rep = report(
+        &folded,
+        prompt::estimate(&prompt::prefix(&system, &web)),
+        since,
+    );
     if f.json {
         return print_json(&rep);
     }

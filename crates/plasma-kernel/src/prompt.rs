@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const BUDGET: usize = 1_200;
+pub const BUDGET: usize = 1_300;
 
 const BASE: &str = "\
 You are Plasma, a coding agent working in the user's terminal. Complete the user's request with the tools available, then stop.
@@ -179,9 +179,9 @@ fn short(p: &Path, cwd: &Path) -> String {
 }
 
 /// The first request's fixed prefix: the system prompt, every tool spec
-/// and the `agent` tool.
-pub fn prefix(system: &str) -> String {
-    let tools: Vec<serde_json::Value> = plasma_tools::all()
+/// the web settings enable and the `agent` tool.
+pub fn prefix(system: &str, web: &plasma_tools::Web) -> String {
+    let tools: Vec<serde_json::Value> = plasma_tools::all_with(web)
         .into_iter()
         .map(|t| serde_json::json!({ "name": t.name, "description": t.description, "input_schema": t.schema }))
         .chain([agent_spec()])

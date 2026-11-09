@@ -16,7 +16,8 @@ fn empty(cwd: PathBuf) -> Env {
 }
 
 fn prefix(env: &Env) -> String {
-    plasma_kernel::prompt::prefix(&build(env))
+    let web = plasma_tools::Web::new(false, Some(plasma_tools::Search::exa(None)));
+    plasma_kernel::prompt::prefix(&build(env), &web)
 }
 
 #[test]

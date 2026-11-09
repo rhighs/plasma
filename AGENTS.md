@@ -11,7 +11,7 @@ One Cargo workspace; see `docs/architecture.md` for the full map.
 - The server routes from `plasma_protocol::OPERATIONS`, so a path cannot drift from the client. When you change an operation, change the protocol crate, the server and `openapi.json` together and run `cargo test -p plasma-protocol --test contract`.
 - Keep `docs/v1-surface.md` in step with the operations, events and TUI commands; `crates/plasma-tui-core/tests/surface.rs` checks it.
 - The first-request prefix (system prompt plus tool schemas) has a token budget checked by `crates/plasma-kernel/tests/prompt.rs`. Keep tool descriptions short.
-- Never add runtime calls to Anomaly/OpenCode-operated services (opencode.ai, models.opencode.ai, console, update endpoints). Provider integrations run only when the user configures them. Outside-service identifiers (models.dev IDs, OAuth client IDs, the Codex `originator`) keep their upstream spelling.
+- Never add runtime calls to Anomaly/OpenCode-operated services (opencode.ai, models.opencode.ai, console, update endpoints). Provider integrations run only when the user configures them; the one default hosted call is `web_search` to Exa (`mcp.exa.ai`, queries only), disabled by `[web.search] provider = "none"` and never an Anomaly/OpenCode-operated service. Outside-service identifiers (models.dev IDs, OAuth client IDs, the Codex `originator`) keep their upstream spelling.
 
 ## Running
 
