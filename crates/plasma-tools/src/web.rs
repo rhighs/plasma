@@ -117,12 +117,15 @@ pub(crate) async fn fetch(args: FetchArgs, ctx: &Ctx) -> Result<Output, Error> {
     let sel = args
         .selector
         .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
         .map(Sel::parse)
         .transpose()
         .map_err(Error::Args)?;
     let re = args
         .grep
         .as_deref()
+        .filter(|g| !g.trim().is_empty())
         .map(|g| {
             let build = |p: &str| {
                 RegexBuilder::new(p)

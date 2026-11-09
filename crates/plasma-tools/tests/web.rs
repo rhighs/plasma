@@ -326,6 +326,18 @@ async fn selector_and_grep_read_part_of_a_page() -> R {
 }
 
 #[tokio::test]
+async fn blank_selector_and_grep_mean_not_set() -> R {
+    let page = long_page();
+    let port = serve(move |_| ok("text/html", page.clone())).await?;
+    let (c, _) = open();
+    let url = format!("http://127.0.0.1:{port}/long");
+    let plain = get(&c, json!({ "url": url })).await?;
+    let blank = get(&c, json!({ "url": url, "selector": "", "grep": "  " })).await?;
+    assert_eq!(body(&plain), body(&blank));
+    Ok(())
+}
+
+#[tokio::test]
 async fn pages_are_cached_for_the_ttl() -> R {
     let hits = Arc::new(AtomicUsize::new(0));
     let n = Arc::clone(&hits);
