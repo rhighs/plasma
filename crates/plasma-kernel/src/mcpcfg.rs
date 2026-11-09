@@ -62,32 +62,49 @@ pub fn find(cwd: &Path, trusted: &[PathBuf]) -> Result<Vec<Found>, String> {
     Ok(out)
 }
 
-/// Validates every table. A server of an untrusted layer does not run and
-/// reads no environment variable or file.
+fn one(f: &Found, res: &mut Resolved) -> Result<(), String> {
+    let env = |k: &str| {
+        if f.trusted {
+            std::env::var(k).ok()
+        } else {
+            Some(String::new())
+        }
+    };
+    let server = plasma_mcp::parse_with(&f.name, f.cfg.clone(), &env, f.trusted)
+        .map_err(|e| format!("{}: {e}", f.file.display()))?;
+    match server {
+        Some(_) if !f.trusted => res.off.push((
+            f.name.clone(),
+            "its project is not trusted; run plasma trust".into(),
+        )),
+        Some(s) => res.run.push(s),
+        None => res
+            .off
+            .push((f.name.clone(), "set enabled = true to run it".into())),
+    }
+    Ok(())
+}
+
+/// Validates every table; the first bad one is an error. A server of an
+/// untrusted layer does not run and reads no environment variable or file.
 pub fn resolve(all: &[Found]) -> Result<Resolved, String> {
     let mut res = Resolved::default();
     for f in all {
-        let env = |k: &str| {
-            if f.trusted {
-                std::env::var(k).ok()
-            } else {
-                Some(String::new())
-            }
-        };
-        let server = plasma_mcp::parse_with(&f.name, f.cfg.clone(), &env, f.trusted)
-            .map_err(|e| format!("{}: {e}", f.file.display()))?;
-        match server {
-            Some(_) if !f.trusted => res.off.push((
-                f.name.clone(),
-                "its project is not trusted; run plasma trust".into(),
-            )),
-            Some(s) => res.run.push(s),
-            None => res
-                .off
-                .push((f.name.clone(), "set enabled = true to run it".into())),
-        }
+        one(f, &mut res)?;
     }
     Ok(res)
+}
+
+/// `resolve`, where a bad table is a server that does not run, with the
+/// reason, so one broken entry cannot stop the others.
+pub fn resolve_each(all: &[Found]) -> Resolved {
+    let mut res = Resolved::default();
+    for f in all {
+        if let Err(why) = one(f, &mut res) {
+            res.off.push((f.name.clone(), why));
+        }
+    }
+    res
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

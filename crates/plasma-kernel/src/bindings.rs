@@ -32,6 +32,8 @@ pub struct Entry {
     /// Environment variable holding the bearer token; ACLP forbids keeping
     /// credentials in configuration.
     pub token_env: Option<String>,
+    /// A file holding the bearer token, mode 0600; `~/` is the home directory.
+    pub token_file: Option<String>,
 }
 
 fn request() -> Delivery {
@@ -66,6 +68,7 @@ impl Entry {
             version: version(),
             enabled: true,
             token_env: None,
+            token_file: None,
         }
     }
 }
@@ -119,6 +122,14 @@ fn check(e: &Entry) -> Result<(), String> {
                 GUARDED.join(", ")
             ));
         }
+    }
+    if e.token_env.is_some() && e.token_file.is_some() {
+        return Err(format!(
+            "aclp `{name}`: set token_env or token_file, not both"
+        ));
+    }
+    if e.token_file.as_deref().is_some_and(str::is_empty) {
+        return Err(format!("aclp `{name}`: token_file is empty"));
     }
     if e.deadline_ms == 0 {
         return Err(format!("aclp `{name}`: deadline_ms must be above 0"));
@@ -192,7 +203,13 @@ pub fn resolve(
                 Some(v) => Some(env(v).filter(|t| !t.is_empty()).ok_or_else(|| {
                     format!("aclp `{}`: environment variable {v} is not set", e.name)
                 })?),
-                None => None,
+                None => match &e.token_file {
+                    Some(p) => Some(
+                        plasma_mcp::read_secret(p)
+                            .map_err(|m| format!("aclp `{}`: token_file: {m}", e.name))?,
+                    ),
+                    None => None,
+                },
             };
             Ok(Binding {
                 name: e.name.clone(),
@@ -305,6 +322,12 @@ pub fn append(file: &Path, e: &Entry) -> Result<(), String> {
     }
     if let Some(v) = &e.token_env {
         block.push_str(&format!("token_env = \"{v}\"\n"));
+    }
+    if let Some(v) = &e.token_file {
+        block.push_str(&format!(
+            "token_file = \"{}\"\n",
+            v.replace('\\', "\\\\").replace('"', "\\\"")
+        ));
     }
     if !text.is_empty() {
         if !text.ends_with('\n') {

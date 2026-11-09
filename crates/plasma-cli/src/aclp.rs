@@ -8,7 +8,8 @@ use plasma_kernel::{Binding, Delivery, prompt};
 
 pub const USAGE: &str = "usage: plasma aclp list [--json]
        plasma aclp add <name> <url> [--event <e>]... [--delivery request|notification]
-                       [--deadline-ms <n>] [--token-env <VAR>] [--global]
+                       [--deadline-ms <n>] [--token-env <VAR> | --token-file <path>]
+                       [--global]
        plasma aclp remove|enable|disable|test <name>";
 
 fn found() -> Result<(PathBuf, Vec<Found>), String> {
@@ -124,6 +125,7 @@ async fn add(args: &[String]) -> Result<u8, String> {
     let mut delivery = None;
     let mut deadline = None;
     let mut token_env = None;
+    let mut token_file = None;
     let mut global = false;
     while let Some(a) = it.next() {
         let mut val = |what: &str| it.next().cloned().ok_or(format!("{what} needs a value"));
@@ -144,6 +146,7 @@ async fn add(args: &[String]) -> Result<u8, String> {
                 );
             }
             "--token-env" => token_env = Some(val("--token-env")?),
+            "--token-file" => token_file = Some(val("--token-file")?),
             "--global" => global = true,
             o => return Err(format!("unknown argument `{o}`\n{USAGE}")),
         }
@@ -170,6 +173,7 @@ async fn add(args: &[String]) -> Result<u8, String> {
         entry.deadline_ms = d;
     }
     entry.token_env = token_env;
+    entry.token_file = token_file;
     let file = if global {
         prompt::global().ok_or("set HOME")?.join("config.toml")
     } else {

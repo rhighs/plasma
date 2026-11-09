@@ -1,6 +1,7 @@
 use std::path::Path;
 
-use plasma_kernel::bindings::{self, Found};
+use plasma_kernel::Delivery;
+use plasma_kernel::bindings::{self, Entry, Found, Handshake};
 use plasma_kernel::prompt;
 use serde_json::{Value, json};
 
@@ -57,6 +58,99 @@ pub async fn handle(app: &App, op: &str, p: &[String], dir: &str, body: &Value) 
         "aclp.server.list" => {
             let all = found(dir)?;
             Ok(json!({ "data": all.iter().map(|f| row(app, f)).collect::<Vec<_>>() }))
+        }
+        "aclp.server.add" => {
+            let text = |k: &str| {
+                body.get(k)
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            };
+            let name = text("name").ok_or_else(|| bad("name is required"))?;
+            let url = text("url").ok_or_else(|| bad("url is required"))?;
+            let mut events: Vec<String> = body
+                .get("events")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|e| e.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut delivery = match text("delivery") {
+                None => None,
+                Some("request") => Some(Delivery::Request),
+                Some("notification") => Some(Delivery::Notification),
+                Some(d) => {
+                    return Err(bad(&format!(
+                        "delivery is request or notification, not {d}"
+                    )));
+                }
+            };
+            if events.is_empty() {
+                let (_, found, d) = bindings::discover(url).await.map_err(|e| bad(&e))?;
+                events = found;
+                delivery = delivery.or(Some(d));
+            }
+            let mut entry = Entry::new(name, url, &events, delivery.unwrap_or(Delivery::Request));
+            if let Some(n) = body.get("deadlineMs").and_then(Value::as_u64) {
+                entry.deadline_ms = n;
+            }
+            match text("token") {
+                None => {}
+                Some(t) => match t.strip_prefix("@file:").or_else(|| t.strip_prefix('@')) {
+                    Some(f) => entry.token_file = Some(f.to_owned()),
+                    None => entry.token_env = Some(t.to_owned()),
+                },
+            }
+            let global = body.get("global").and_then(Value::as_bool).unwrap_or(false);
+            let file = if global {
+                prompt::global()
+                    .ok_or_else(|| bad("set HOME"))?
+                    .join("config.toml")
+            } else {
+                prompt::root(Path::new(dir))
+                    .join(".plasma")
+                    .join("config.toml")
+            };
+            bindings::append(&file, &entry).map_err(|e| bad(&e))?;
+            reload(app, dir)?;
+            let all = found(dir)?;
+            let f = all
+                .iter()
+                .find(|f| f.entry.name == name)
+                .ok_or_else(|| missing(&format!("no ACLP server named {name}")))?;
+            if let Ok(b) = bindings::resolve(
+                &[Found {
+                    trusted: true,
+                    ..f.clone()
+                }],
+                |v| std::env::var(v).ok(),
+            ) && let Some(b) = b.first()
+            {
+                let _ = bindings::handshake(b, Handshake::Registered).await;
+            }
+            Ok(json!({ "data": row(app, f) }))
+        }
+        "aclp.server.remove" => {
+            let all = found(dir)?;
+            let f = all
+                .iter()
+                .find(|f| f.entry.name == name)
+                .ok_or_else(|| missing(&format!("no ACLP server named {name}")))?;
+            if let Ok(b) = bindings::resolve(
+                &[Found {
+                    trusted: true,
+                    ..f.clone()
+                }],
+                |v| std::env::var(v).ok(),
+            ) && let Some(b) = b.first()
+            {
+                let _ = bindings::handshake(b, Handshake::Unregistered).await;
+            }
+            bindings::remove(&f.file, name).map_err(|e| bad(&e))?;
+            reload(app, dir)?;
+            Ok(Value::Null)
         }
         "aclp.server.set" => {
             let on = body

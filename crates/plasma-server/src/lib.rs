@@ -311,6 +311,7 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
                 plasma_provider::forget(&app.k.discovery_dir(), &c);
             }
             aclp::reload(app, &dir())?;
+            mcp::reload(app, &dir()).await?;
             Ok(Value::Null)
         }
         "session.background" => Ok(Value::Null),
@@ -381,9 +382,14 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
         }
         o if o.starts_with("workflow.") => flows::handle(app, o, p, q, body).await,
         o if o.starts_with("aclp.") => aclp::handle(app, o, p, &dir(), body).await,
-        o @ ("mcp.list" | "experimental.mcp.connect" | "experimental.mcp.disconnect") => {
-            mcp::handle(app, o, p, &dir()).await
-        }
+        o @ ("mcp.list"
+        | "mcp.server.get"
+        | "mcp.server.set"
+        | "mcp.server.remove"
+        | "mcp.import.list"
+        | "mcp.import.run"
+        | "experimental.mcp.connect"
+        | "experimental.mcp.disconnect") => mcp::handle(app, o, p, &dir(), body).await,
         o if o.starts_with("integration.") => login::handle(app, o, p, &dir(), body).await,
         "session.list" => {
             let asc = asc(q)?;

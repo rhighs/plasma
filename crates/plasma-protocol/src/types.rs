@@ -1357,6 +1357,100 @@ pub struct AclpProbe {
     pub handshake: Option<String>,
 }
 
+/// An ACLP server to add. Empty `events` asks the server to read them from
+/// its `/.well-known/aclp` discovery.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AclpDraft {
+    pub name: String,
+    pub url: String,
+    pub events: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deadline_ms: Option<u64>,
+    /// An environment variable name, or `@file:PATH` for a token file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+    pub global: bool,
+}
+
+/// One environment variable or header of a configured MCP server. `reference`
+/// is its `${VAR}` or `${file:PATH}` value; a literal is never sent back.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct McpRef {
+    pub name: String,
+    #[serde(default, rename = "ref")]
+    pub reference: Option<String>,
+}
+
+/// `mcp.server.get`: one server's configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpConfig {
+    pub name: String,
+    pub file: String,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub command: Option<String>,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub env: Vec<McpRef>,
+    #[serde(default)]
+    pub headers: Vec<McpRef>,
+    #[serde(default)]
+    pub tools: Vec<String>,
+    #[serde(default)]
+    pub timeout_seconds: Option<u64>,
+}
+
+/// An MCP server to write. A map value of `None` keeps the stored value.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpDraft {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layer: Option<String>,
+    pub replace: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    pub args: Vec<String>,
+    pub env: BTreeMap<String, Option<String>>,
+    pub headers: BTreeMap<String, Option<String>>,
+    pub tools: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeout_seconds: Option<u64>,
+}
+
+/// Where `mcp.server.set` wrote.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct McpSaved {
+    pub name: String,
+    pub file: String,
+}
+
+/// One server another harness configures, from `mcp.import.list`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct McpCandidate {
+    pub id: String,
+    pub source: String,
+    pub name: String,
+    #[serde(default)]
+    pub note: Option<String>,
+    pub skip: bool,
+}
+
+/// The outcome of importing one candidate.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct McpImported {
+    pub id: String,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
 /// A generic `{ data }` envelope.
 #[derive(Debug, Clone, Deserialize)]
 pub struct DataEnvelope<T> {

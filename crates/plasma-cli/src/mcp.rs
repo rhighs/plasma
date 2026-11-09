@@ -315,9 +315,9 @@ async fn import(args: &[String]) -> Result<u8, String> {
             p.green("new ")
         };
         println!(
-            "{mark} {} {} {}",
+            "{mark} {} {:<18} {}",
             p.bold(&format!("{:<10}", c.source)),
-            format!("{:<18}", c.name),
+            c.name,
             p.dim(c.note.as_deref().unwrap_or(""))
         );
     }

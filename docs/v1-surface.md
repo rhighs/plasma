@@ -80,7 +80,14 @@ Guidelines applied: `general/rust` (`GEN-RS-001`–`GEN-RS-020`),
 | `aclp.server.list` | GET | `/api/aclp/server` |
 | `aclp.server.set` | PATCH | `/api/aclp/server/{name}` |
 | `aclp.server.test` | POST | `/api/aclp/server/{name}/test` |
+| `aclp.server.add` | POST | `/api/aclp/server` |
+| `aclp.server.remove` | DELETE | `/api/aclp/server/{name}` |
 | `mcp.list` | GET | `/api/mcp` |
+| `mcp.server.get` | GET | `/api/mcp/server/{name}` |
+| `mcp.server.set` | POST | `/api/mcp/server/{name}` |
+| `mcp.server.remove` | DELETE | `/api/mcp/server/{name}` |
+| `mcp.import.list` | GET | `/api/mcp/import` |
+| `mcp.import.run` | POST | `/api/mcp/import` |
 | `experimental.mcp.connect` | POST | `/api/experimental/mcp/{server}/connect` |
 | `experimental.mcp.disconnect` | POST | `/api/experimental/mcp/{server}/disconnect` |
 

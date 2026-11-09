@@ -8,13 +8,14 @@
 use crate::error::{Error, Result};
 use crate::location::{LocationQuery, encode_component};
 use crate::types::{
-    AclpInfo, AclpProbe, AgentInfo, AttemptStatus, CommandAttempt, CommandInfo, ConfigEntry,
-    ContextBreakdown, DataEnvelope, FileDiff, FileEntry, FormAnswer, FormInfo, GenerateAnswer,
-    InboxUser, IntegrationInfo, InterruptResponse, LocationInfo, LocationList, McpServer,
-    MermaidDiagram, MermaidRequest, MessagePage, ModelInfo, ModelRef, OAuthAttempt,
-    PermissionReply, PermissionRequest, ReferenceInfo, RetryResponse, ServerInfo, SessionExport,
-    SessionInfo, SessionPage, SkillInfo, TaskInfo, VcsFileStatus, VcsInfo, VcsResponse,
-    WorkflowDefinition, WorkflowDetail, WorkflowRun, WorkflowScript, WorkflowStep,
+    AclpDraft, AclpInfo, AclpProbe, AgentInfo, AttemptStatus, CommandAttempt, CommandInfo,
+    ConfigEntry, ContextBreakdown, DataEnvelope, FileDiff, FileEntry, FormAnswer, FormInfo,
+    GenerateAnswer, InboxUser, IntegrationInfo, InterruptResponse, LocationInfo, LocationList,
+    McpCandidate, McpConfig, McpDraft, McpImported, McpSaved, McpServer, MermaidDiagram,
+    MermaidRequest, MessagePage, ModelInfo, ModelRef, OAuthAttempt, PermissionReply,
+    PermissionRequest, ReferenceInfo, RetryResponse, ServerInfo, SessionExport, SessionInfo,
+    SessionPage, SkillInfo, TaskInfo, VcsFileStatus, VcsInfo, VcsResponse, WorkflowDefinition,
+    WorkflowDetail, WorkflowRun, WorkflowScript, WorkflowStep,
 };
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -479,6 +480,30 @@ operation!(
     &["enabled"]
 );
 operation!(
+    ACLP_ADD,
+    "aclp.server.add",
+    Post,
+    "/api/aclp/server",
+    Envelope,
+    200,
+    SchemaCheck::EnvelopeRef("Aclp.Server"),
+    &["name", "state"],
+    QUERY_LOCATION,
+    &["name", "url"]
+);
+operation!(
+    ACLP_REMOVE,
+    "aclp.server.remove",
+    Delete,
+    "/api/aclp/server/{name}",
+    Empty,
+    204,
+    SchemaCheck::None,
+    &[],
+    QUERY_LOCATION,
+    &[]
+);
+operation!(
     ACLP_TEST,
     "aclp.server.test",
     Post,
@@ -924,6 +949,66 @@ operation!(
     &[]
 );
 operation!(
+    MCP_SERVER_GET,
+    "mcp.server.get",
+    Get,
+    "/api/mcp/server/{name}",
+    Envelope,
+    200,
+    SchemaCheck::None,
+    &[],
+    QUERY_LOCATION,
+    &[]
+);
+operation!(
+    MCP_SERVER_SET,
+    "mcp.server.set",
+    Post,
+    "/api/mcp/server/{name}",
+    Envelope,
+    200,
+    SchemaCheck::None,
+    &[],
+    QUERY_LOCATION,
+    &[]
+);
+operation!(
+    MCP_SERVER_REMOVE,
+    "mcp.server.remove",
+    Delete,
+    "/api/mcp/server/{name}",
+    Empty,
+    204,
+    SchemaCheck::None,
+    &[],
+    QUERY_LOCATION,
+    &[]
+);
+operation!(
+    MCP_IMPORT_LIST,
+    "mcp.import.list",
+    Get,
+    "/api/mcp/import",
+    Envelope,
+    200,
+    SchemaCheck::None,
+    &[],
+    QUERY_LOCATION,
+    &[]
+);
+operation!(
+    MCP_IMPORT_RUN,
+    "mcp.import.run",
+    Post,
+    "/api/mcp/import",
+    Envelope,
+    200,
+    SchemaCheck::None,
+    &[],
+    QUERY_LOCATION,
+    &["ids"]
+);
+operation!(
     MCP_CONNECT,
     "experimental.mcp.connect",
     Post,
@@ -1112,6 +1197,8 @@ pub const OPERATIONS: &[&OperationSpec] = &[
     &ACLP_LIST,
     &ACLP_SET,
     &ACLP_TEST,
+    &ACLP_ADD,
+    &ACLP_REMOVE,
     &AGENT_LIST,
     &TASK_LIST,
     &TASK_GET,
@@ -1147,6 +1234,11 @@ pub const OPERATIONS: &[&OperationSpec] = &[
     &SESSION_EXPORT,
     &SKILL_LIST,
     &MCP_LIST,
+    &MCP_SERVER_GET,
+    &MCP_SERVER_SET,
+    &MCP_SERVER_REMOVE,
+    &MCP_IMPORT_LIST,
+    &MCP_IMPORT_RUN,
     &MCP_CONNECT,
     &MCP_DISCONNECT,
     &INTEGRATION_LIST,
@@ -1698,6 +1790,110 @@ impl Client {
             .send::<Value>(&ACLP_TEST, &path, location_query(location), None)
             .await?;
         decode_json::<DataEnvelope<AclpProbe>>(response)
+            .await
+            .map(|e| e.data)
+    }
+
+    /// `POST /api/aclp/server`: add a server and run it now.
+    pub async fn aclp_add(
+        &self,
+        draft: &AclpDraft,
+        location: Option<&LocationQuery>,
+    ) -> Result<AclpInfo> {
+        let response = self
+            .send(
+                &ACLP_ADD,
+                ACLP_ADD.path,
+                location_query(location),
+                Some(draft),
+            )
+            .await?;
+        decode_json::<DataEnvelope<AclpInfo>>(response)
+            .await
+            .map(|e| e.data)
+    }
+
+    /// `DELETE /api/aclp/server/:name`.
+    pub async fn aclp_remove(&self, name: &str, location: Option<&LocationQuery>) -> Result<()> {
+        let path = render_path(ACLP_REMOVE.path, &[name]);
+        let response = self
+            .send::<Value>(&ACLP_REMOVE, &path, location_query(location), None)
+            .await?;
+        decode_empty(response).await
+    }
+
+    /// `GET /api/mcp/server/:name`: how a server is configured, secrets as references.
+    pub async fn mcp_config(
+        &self,
+        name: &str,
+        location: Option<&LocationQuery>,
+    ) -> Result<McpConfig> {
+        let path = render_path(MCP_SERVER_GET.path, &[name]);
+        self.get::<DataEnvelope<McpConfig>>(&MCP_SERVER_GET, &path, location_query(location))
+            .await
+            .map(|e| e.data)
+    }
+
+    /// `POST /api/mcp/server/:name`: write the server to config and run it now.
+    pub async fn mcp_set(
+        &self,
+        name: &str,
+        draft: &McpDraft,
+        location: Option<&LocationQuery>,
+    ) -> Result<McpSaved> {
+        let path = render_path(MCP_SERVER_SET.path, &[name]);
+        let response = self
+            .send(
+                &MCP_SERVER_SET,
+                &path,
+                location_query(location),
+                Some(draft),
+            )
+            .await?;
+        decode_json::<DataEnvelope<McpSaved>>(response)
+            .await
+            .map(|e| e.data)
+    }
+
+    /// `DELETE /api/mcp/server/:name`.
+    pub async fn mcp_remove(&self, name: &str, location: Option<&LocationQuery>) -> Result<()> {
+        let path = render_path(MCP_SERVER_REMOVE.path, &[name]);
+        let response = self
+            .send::<Value>(&MCP_SERVER_REMOVE, &path, location_query(location), None)
+            .await?;
+        decode_empty(response).await
+    }
+
+    /// `GET /api/mcp/import`: servers other harnesses configure.
+    pub async fn mcp_candidates(
+        &self,
+        location: Option<&LocationQuery>,
+    ) -> Result<Vec<McpCandidate>> {
+        self.get::<DataEnvelope<Vec<McpCandidate>>>(
+            &MCP_IMPORT_LIST,
+            MCP_IMPORT_LIST.path,
+            location_query(location),
+        )
+        .await
+        .map(|e| e.data)
+    }
+
+    /// `POST /api/mcp/import`: import the named candidates.
+    pub async fn mcp_import(
+        &self,
+        ids: &[String],
+        location: Option<&LocationQuery>,
+    ) -> Result<Vec<McpImported>> {
+        let body = serde_json::json!({ "ids": ids });
+        let response = self
+            .send(
+                &MCP_IMPORT_RUN,
+                MCP_IMPORT_RUN.path,
+                location_query(location),
+                Some(&body),
+            )
+            .await?;
+        decode_json::<DataEnvelope<Vec<McpImported>>>(response)
             .await
             .map(|e| e.data)
     }
