@@ -116,6 +116,8 @@ action = "allow"
 
 A server has either `command` or `url`. `${NAME}` in `env` and `headers` values reads the environment, and an unset variable is an error that names the server. A server is a command to run, so tables apply only from `~/.plasma` and from trusted layers; `plasma config` counts the ones it ignored. Servers connect in the background; `plasma doctor` lists each with its tool count and the prompt tokens its tools add to every request. MCP tools ask by default; rules match `tool = "mcp"` and the pattern runs over `mcp__<server>__<tool>`.
 
+`/mcp` lists every configured server: connected, starting, failed or disabled, where it runs (`stdio <command>` or the URL host, never arguments, headers or environment), its tool count and the prompt tokens its tools add to every request, and the reason when it failed or is switched off. A server with `enabled = false` or from an untrusted project is listed as disabled with what to do. Enter on a row disconnects or reconnects that server for this process: a disconnect kills a stdio child and drops its tools from the next request, and a reconnect starts it again. A server that fails to start is also noted once in the transcript (`mcp <name>: failed to start: <reason>`). Changes to `[mcp.<name>]` apply when plasma restarts; `/reload` does not restart servers.
+
 ## Cells
 
 A cell is the plugin unit. Provider cells built into the binary: `anthropic`, `openai`, `openai-compatible` (`localhost:8000`), `gemini`, `openrouter`, `groq`, `deepseek`, `mistral`, `xai`, `ollama`, `lmstudio` and `chatgpt` (subscription). An installed cell replaces the built-in of the same name:

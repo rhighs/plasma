@@ -263,6 +263,17 @@ impl Translator {
                 json: envelope(&unique("live"), "session.hook.skipped", now(), data, None),
             }];
         }
+        if k == kind::MCP_FAILED {
+            let data = json!({
+                "sessionID": sid,
+                "server": d.get("server"),
+                "error": d.get("error"),
+            });
+            return vec![Out {
+                seq: None,
+                json: envelope(&unique("live"), "session.mcp.failed", now(), data, None),
+            }];
+        }
         if k != kind::PART_DELTA {
             return Vec::new();
         }

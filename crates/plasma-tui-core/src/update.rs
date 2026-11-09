@@ -2113,6 +2113,19 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             Vec::new()
         }
+        "session.mcp.failed" => {
+            if let Some(data) = decode::<McpFailed>(event)
+                && in_transcript_scope(state, &data.session_id)
+            {
+                state.transcript.mcp_failed(
+                    &data.session_id,
+                    event.created,
+                    &data.server,
+                    &data.error,
+                );
+            }
+            Vec::new()
+        }
         "session.idle" => match decode::<SessionRef>(event) {
             Some(data) => {
                 live_status(state, &data.session_id, SessionStatus::Idle);
@@ -2331,6 +2344,14 @@ struct HookDecided {
     #[serde(rename = "sessionID")]
     session_id: String,
     message: Value,
+}
+
+#[derive(Deserialize)]
+struct McpFailed {
+    #[serde(rename = "sessionID")]
+    session_id: String,
+    server: String,
+    error: String,
 }
 
 #[derive(Deserialize)]

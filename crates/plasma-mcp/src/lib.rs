@@ -72,6 +72,7 @@ enum State {
     Connecting,
     Ready(Vec<Tool>),
     Failed(String),
+    Off,
 }
 
 struct Entry {
@@ -79,6 +80,7 @@ struct Entry {
     state: Mutex<State>,
     link: Mutex<Option<Arc<Link>>>,
     reported: AtomicBool,
+    task: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl Entry {
@@ -93,8 +95,10 @@ pub struct Status {
     pub name: String,
     pub state: &'static str,
     pub error: Option<String>,
+    pub transport: String,
     pub tools: usize,
     pub tokens: usize,
+    pub tool_names: Vec<String>,
 }
 
 /// Why a call failed. `Display` is what the model sees.
@@ -123,7 +127,8 @@ impl std::error::Error for CallError {}
 pub struct Servers {
     entries: Vec<Arc<Entry>>,
     changed: Arc<Notify>,
-    tasks: Vec<JoinHandle<()>>,
+    http: reqwest::Client,
+    cwd: PathBuf,
 }
 
 impl Servers {
@@ -131,33 +136,81 @@ impl Servers {
     /// reported by `take_failures` and its tools are absent. `cwd` is where a
     /// stdio server without its own `cwd` runs.
     pub fn start(cfgs: Vec<ServerCfg>, http: &reqwest::Client, cwd: PathBuf) -> Self {
-        let changed = Arc::new(Notify::new());
-        let mut entries = Vec::new();
-        let mut tasks = Vec::new();
-        let rt = tokio::runtime::Handle::try_current().ok();
-        for cfg in cfgs {
-            let entry = Arc::new(Entry {
-                cfg,
-                state: Mutex::new(State::Connecting),
-                link: Mutex::new(None),
-                reported: AtomicBool::new(false),
-            });
-            match &rt {
-                Some(rt) => tasks.push(rt.spawn(connect(
-                    Arc::clone(&entry),
-                    http.clone(),
-                    cwd.clone(),
-                    Arc::clone(&changed),
-                ))),
-                None => *entry.state() = State::Failed("there is no async runtime".into()),
-            }
-            entries.push(entry);
+        let this = Self {
+            entries: cfgs
+                .into_iter()
+                .map(|cfg| {
+                    Arc::new(Entry {
+                        cfg,
+                        state: Mutex::new(State::Connecting),
+                        link: Mutex::new(None),
+                        reported: AtomicBool::new(false),
+                        task: Mutex::new(None),
+                    })
+                })
+                .collect(),
+            changed: Arc::new(Notify::new()),
+            http: http.clone(),
+            cwd,
+        };
+        for e in &this.entries {
+            this.spawn(e);
         }
-        Self {
-            entries,
-            changed,
-            tasks,
+        this
+    }
+
+    fn spawn(&self, e: &Arc<Entry>) {
+        let Ok(rt) = tokio::runtime::Handle::try_current() else {
+            *e.state() = State::Failed("there is no async runtime".into());
+            return;
+        };
+        let task = rt.spawn(connect(
+            Arc::clone(e),
+            self.http.clone(),
+            self.cwd.clone(),
+            Arc::clone(&self.changed),
+        ));
+        *e.task.lock().unwrap_or_else(PoisonError::into_inner) = Some(task);
+    }
+
+    fn entry(&self, name: &str) -> Option<&Arc<Entry>> {
+        self.entries.iter().find(|e| e.cfg.name == name)
+    }
+
+    /// Connects a server that is off or failed; a connecting or ready one is
+    /// left alone. `false` when no server has this name.
+    pub fn connect(&self, name: &str) -> bool {
+        let Some(e) = self.entry(name) else {
+            return false;
+        };
+        if matches!(*e.state(), State::Connecting | State::Ready(_)) {
+            return true;
         }
+        *e.state() = State::Connecting;
+        e.reported.store(false, Ordering::Release);
+        self.spawn(e);
+        true
+    }
+
+    /// Stops one server: its connection ends, a stdio child is killed and its
+    /// tools leave the next request. `false` when no server has this name.
+    pub async fn disconnect(&self, name: &str) -> bool {
+        let Some(e) = self.entry(name) else {
+            return false;
+        };
+        let task = e.task.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(t) = task {
+            t.abort();
+        }
+        let link = e.link.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(l) = link
+            && let Link::Http(h) = &*l
+        {
+            h.close().await;
+        }
+        *e.state() = State::Off;
+        self.changed.notify_waiters();
+        true
     }
 
     pub fn is_empty(&self) -> bool {
@@ -200,17 +253,26 @@ impl Servers {
         self.entries
             .iter()
             .map(|e| {
-                let (state, error, tools, tokens) = match &*e.state() {
-                    State::Connecting => ("connecting", None, 0, 0),
-                    State::Ready(t) => ("ready", None, t.len(), t.iter().map(Tool::tokens).sum()),
-                    State::Failed(m) => ("failed", Some(m.clone()), 0, 0),
+                let (state, error, tools, tokens, tool_names) = match &*e.state() {
+                    State::Connecting => ("connecting", None, 0, 0, Vec::new()),
+                    State::Ready(t) => (
+                        "ready",
+                        None,
+                        t.len(),
+                        t.iter().map(Tool::tokens).sum(),
+                        t.iter().map(|t| t.name.clone()).collect(),
+                    ),
+                    State::Failed(m) => ("failed", Some(m.clone()), 0, 0, Vec::new()),
+                    State::Off => ("off", None, 0, 0, Vec::new()),
                 };
                 Status {
                     name: e.cfg.name.clone(),
                     state,
                     error,
+                    transport: e.cfg.transport.label(),
                     tools,
                     tokens,
+                    tool_names,
                 }
             })
             .collect()
@@ -284,8 +346,10 @@ impl Servers {
 
 impl Drop for Servers {
     fn drop(&mut self) {
-        for t in &self.tasks {
-            t.abort();
+        for e in &self.entries {
+            if let Some(t) = e.task.lock().unwrap_or_else(PoisonError::into_inner).take() {
+                t.abort();
+            }
         }
     }
 }

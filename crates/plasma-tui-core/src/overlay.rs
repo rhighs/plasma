@@ -77,7 +77,7 @@ impl Overlay {
             Self::Palette => "no commands",
             Self::AgentPicker => "no agents",
             Self::Skills => "no skills installed",
-            Self::Mcp => "no mcp servers configured",
+            Self::Mcp => "no mcp servers; add [mcp.<name>] to ~/.plasma/config.toml and restart",
             Self::Aclp => "no aclp servers; plasma aclp add <name> <url>",
             Self::Connect => "no integrations",
             Self::Themes => "no themes",
@@ -940,20 +940,47 @@ pub fn mcp_rows(state: &AppState) -> Vec<Row> {
         .items
         .iter()
         .map(|server| {
-            let row_state = match server.status.status.as_str() {
-                "connected" => RowState::Completed,
-                "pending" => RowState::Running,
-                "failed" => RowState::Failed,
-                "needs_auth" => RowState::Waiting,
-                "disabled" => RowState::Idle,
-                _ => RowState::Unknown,
+            let (row_state, label) = match server.status.status.as_str() {
+                "connected" => (RowState::Completed, "connected"),
+                "pending" => (RowState::Running, "starting"),
+                "failed" => (RowState::Failed, "failed"),
+                "needs_auth" => (RowState::Waiting, "needs auth"),
+                "disabled" => (RowState::Idle, "disabled"),
+                _ => (RowState::Unknown, "unknown"),
             };
-            let mut detail = server.status.status.replace('_', " ");
+            let mut parts = vec![label.to_string()];
+            if let Some(transport) = &server.transport {
+                parts.push(transport.clone());
+            }
+            if server.status.status == "connected" {
+                let tools = server.tools.unwrap_or(0);
+                let mut text = format!("{tools} tool{}", if tools == 1 { "" } else { "s" });
+                if !server.tool_names.is_empty() {
+                    let shown: Vec<&str> = server
+                        .tool_names
+                        .iter()
+                        .take(3)
+                        .map(String::as_str)
+                        .collect();
+                    let more = usize::try_from(tools)
+                        .unwrap_or(0)
+                        .saturating_sub(shown.len());
+                    text.push_str(&format!(" ({}", shown.join(", ")));
+                    if more > 0 {
+                        text.push_str(&format!(", +{more}"));
+                    }
+                    text.push(')');
+                }
+                parts.push(text);
+                if let Some(tokens) = server.tokens {
+                    parts.push(format!("~{tokens} tokens"));
+                }
+            }
             if let Some(error) = &server.status.error {
-                detail.push_str(&format!(" · {error}"));
+                parts.push(error.clone());
             }
             Row::new(server.name.clone(), server.name.clone())
-                .detail(detail)
+                .detail(parts.join(" · "))
                 .state(row_state)
         })
         .collect()

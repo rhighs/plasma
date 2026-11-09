@@ -1503,6 +1503,16 @@ pub struct McpServer {
     pub status: McpStatus,
     #[serde(default)]
     pub scope: Option<String>,
+    /// Where it runs: `stdio <command>` or the URL's host.
+    #[serde(default)]
+    pub transport: Option<String>,
+    #[serde(default)]
+    pub tools: Option<u64>,
+    /// What its tools add to every request, in tokens.
+    #[serde(default)]
+    pub tokens: Option<u64>,
+    #[serde(default)]
+    pub tool_names: Vec<String>,
 }
 
 /// The connection state of one MCP server.

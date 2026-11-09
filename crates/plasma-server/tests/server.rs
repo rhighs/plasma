@@ -1797,3 +1797,190 @@ async fn a_goal_set_through_the_api_persists_runs_and_completes() -> Test {
     h.shutdown().await;
     Ok(())
 }
+
+async fn mcp_fake() -> Result<String, Box<dyn std::error::Error>> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}/mcp", listener.local_addr()?);
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                return;
+            };
+            tokio::spawn(async move {
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 4096];
+                let (head, len) = loop {
+                    let Ok(n @ 1..) = sock.read(&mut tmp).await else {
+                        return;
+                    };
+                    buf.extend_from_slice(&tmp[..n]);
+                    let text = String::from_utf8_lossy(&buf).to_string();
+                    if let Some(end) = text.find("\r\n\r\n") {
+                        let len = text[..end]
+                            .to_ascii_lowercase()
+                            .lines()
+                            .find_map(|l| {
+                                l.strip_prefix("content-length:")
+                                    .map(|v| v.trim().to_owned())
+                            })
+                            .and_then(|v| v.parse::<usize>().ok())
+                            .unwrap_or(0);
+                        if buf.len() >= end + 4 + len {
+                            break (end + 4, len);
+                        }
+                    }
+                };
+                let req: Value = serde_json::from_slice(&buf[head..head + len]).unwrap_or_default();
+                let result = match req["method"].as_str().unwrap_or("") {
+                    "initialize" => Some(json!({
+                        "protocolVersion": "2025-11-25",
+                        "capabilities": { "tools": {} },
+                        "serverInfo": { "name": "ping", "version": "0" }
+                    })),
+                    "tools/list" => Some(json!({ "tools": [{
+                        "name": "echo",
+                        "description": "Echo the text.",
+                        "inputSchema": { "type": "object", "properties": { "text": { "type": "string" } } }
+                    }] })),
+                    _ => None,
+                };
+                let (status, body) = match (req.get("id"), result) {
+                    (Some(id), Some(r)) => (
+                        "200 OK",
+                        json!({ "jsonrpc": "2.0", "id": id, "result": r }).to_string(),
+                    ),
+                    _ => ("202 Accepted", String::new()),
+                };
+                let out = format!(
+                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\nmcp-session-id: s1\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(out.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            });
+        }
+    });
+    Ok(url)
+}
+
+fn mcp_cfg(c: &mut Config, url: &str) {
+    c.mcp.push(plasma_mcp::ServerCfg {
+        name: "ping".into(),
+        transport: plasma_mcp::Transport::Http {
+            url: format!("{url}?key=sekret"),
+            headers: vec![("Authorization".into(), "Bearer sekret".into())],
+        },
+        tools: None,
+        timeout: Duration::from_secs(10),
+    });
+    c.mcp.push(plasma_mcp::ServerCfg {
+        name: "gone".into(),
+        transport: plasma_mcp::Transport::Stdio {
+            command: "/nonexistent/mcp-server".into(),
+            args: vec!["--token=sekret".into()],
+            env: Vec::new(),
+            cwd: None,
+        },
+        tools: None,
+        timeout: Duration::from_secs(10),
+    });
+    c.mcp_off
+        .push(("idle".into(), "set enabled = true to run it".into()));
+}
+
+async fn mcp_rows(
+    h: &Harness,
+    want: &str,
+) -> Result<Vec<plasma_protocol::McpServer>, Box<dyn std::error::Error>> {
+    for _ in 0..200 {
+        let rows = h.client.mcp_servers(None).await?;
+        if rows
+            .iter()
+            .find(|r| r.name == "ping")
+            .is_some_and(|r| r.status.status == want)
+            && rows
+                .iter()
+                .find(|r| r.name == "gone")
+                .is_some_and(|r| r.status.status != "pending")
+        {
+            return Ok(rows);
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    Err(format!("ping never became {want}").into())
+}
+
+#[tokio::test]
+async fn mcp_list_shows_connected_failed_and_disabled_servers_without_secrets() -> Test {
+    let url = mcp_fake().await?;
+    let h = Harness::start_with(vec![], |c| mcp_cfg(c, &url)).await?;
+    let rows = mcp_rows(&h, "connected").await?;
+    let by = |n: &str| rows.iter().find(|r| r.name == n);
+    let ping = by("ping").ok_or("no ping")?;
+    assert_eq!(ping.tools, Some(1));
+    assert!(ping.tokens.is_some_and(|t| t > 0));
+    assert_eq!(ping.tool_names, vec!["mcp__ping__echo".to_string()]);
+    assert_eq!(
+        ping.transport.as_deref(),
+        url.strip_prefix("http://")
+            .and_then(|u| u.split('/').next())
+    );
+    let gone = by("gone").ok_or("no gone")?;
+    assert_eq!(gone.status.status, "failed");
+    assert!(
+        gone.status
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("cannot start"))
+    );
+    assert_eq!(gone.transport.as_deref(), Some("stdio mcp-server"));
+    let idle = by("idle").ok_or("no idle")?;
+    assert_eq!(idle.status.status, "disabled");
+    assert_eq!(
+        idle.status.error.as_deref(),
+        Some("set enabled = true to run it")
+    );
+    let raw = serde_json::to_string(&json!(rows.iter().map(|r| &r.name).collect::<Vec<_>>()))?;
+    assert!(!raw.contains("sekret"));
+    let body = reqwest::Client::new()
+        .get(format!("{}api/mcp", h.url))
+        .basic_auth("plasma", Some("pw"))
+        .send()
+        .await?
+        .text()
+        .await?;
+    assert!(!body.contains("sekret"), "{body}");
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_connect_and_disconnect_toggle_one_server_and_explain_what_cannot_be_toggled() -> Test {
+    let url = mcp_fake().await?;
+    let h = Harness::start_with(vec![], |c| mcp_cfg(c, &url)).await?;
+    mcp_rows(&h, "connected").await?;
+    h.client.mcp_connect(None, "ping", false).await?;
+    let rows = h.client.mcp_servers(None).await?;
+    let ping = rows.iter().find(|r| r.name == "ping").ok_or("no ping")?;
+    assert_eq!(ping.status.status, "disabled");
+    assert_eq!(ping.tools, Some(0));
+    h.client.mcp_connect(None, "ping", true).await?;
+    mcp_rows(&h, "connected").await?;
+
+    let err = h
+        .client
+        .mcp_connect(None, "nope", true)
+        .await
+        .err()
+        .ok_or("no error")?;
+    assert!(matches!(err, plasma_protocol::Error::NotFound(_)), "{err}");
+    let err = h
+        .client
+        .mcp_connect(None, "idle", true)
+        .await
+        .err()
+        .ok_or("no error")?;
+    assert!(err.to_string().contains("set enabled = true"), "{err}");
+    h.shutdown().await;
+    Ok(())
+}

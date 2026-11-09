@@ -36,6 +36,7 @@ pub use hooks::{
     Binding, Delivery, EMITTED, GUARDED, Hook, Lifecycle, Outcome, Seen, Stats, Title,
     result_schema,
 };
+pub use plasma_mcp::Status as McpStatus;
 pub use plasma_store::{Message, Part, Session, Snapshot, Tail};
 pub use plasma_tools::{Action, Provider, Reply, Rule, Rules, Search, Web};
 pub use task::{AgentResult, AgentSpec, Task, fold as fold_tasks};
@@ -125,6 +126,9 @@ pub struct Config {
     pub aclp: Vec<Binding>,
     /// MCP servers, connected in the background when the kernel opens.
     pub mcp: Vec<plasma_mcp::ServerCfg>,
+    /// Servers that are configured but do not run, each with the reason, so
+    /// `mcp_status` can list them.
+    pub mcp_off: Vec<(String, String)>,
     /// Deadline for a native request hook; ACLP bindings carry their own.
     pub hook_deadline: Duration,
     /// Bounded notification queue per hook; overflow is counted and dropped.
@@ -148,6 +152,7 @@ impl Config {
             hooks: vec![Arc::new(Title)],
             aclp: Vec::new(),
             mcp: Vec::new(),
+            mcp_off: Vec::new(),
             hook_deadline: Duration::from_millis(50),
             hook_queue: 256,
             web: Arc::default(),
@@ -416,6 +421,52 @@ impl Kernel {
             .iter()
             .filter_map(|h| h.stats().map(|s| (h.actor().to_owned(), s)))
             .collect()
+    }
+
+    /// Every configured MCP server and its state, the ones that do not run
+    /// last with the reason.
+    pub fn mcp_status(&self) -> Vec<McpStatus> {
+        let mut out = self.inner.mcp.status();
+        out.extend(
+            self.inner
+                .cfg
+                .mcp_off
+                .iter()
+                .map(|(name, why)| plasma_mcp::Status {
+                    name: name.clone(),
+                    state: "disabled",
+                    error: Some(why.clone()),
+                    transport: String::new(),
+                    tools: 0,
+                    tokens: 0,
+                    tool_names: Vec::new(),
+                }),
+        );
+        out
+    }
+
+    /// Connects one MCP server for this process; its tools join the next request.
+    pub fn mcp_connect(&self, name: &str) -> Result<()> {
+        if self.inner.mcp.connect(name) {
+            return Ok(());
+        }
+        Err(self.mcp_unavailable(name))
+    }
+
+    /// Disconnects one MCP server: a stdio child is killed and its tools leave
+    /// the next request.
+    pub async fn mcp_disconnect(&self, name: &str) -> Result<()> {
+        if self.inner.mcp.disconnect(name).await {
+            return Ok(());
+        }
+        Err(self.mcp_unavailable(name))
+    }
+
+    fn mcp_unavailable(&self, name: &str) -> Error {
+        match self.inner.cfg.mcp_off.iter().find(|(n, _)| n == name) {
+            Some((_, why)) => Error::Invalid(format!("mcp {name}: {why}")),
+            None => Error::Invalid(format!("no mcp server named {name}")),
+        }
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<Signal> {

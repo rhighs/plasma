@@ -239,6 +239,105 @@ async fn colliding_names_and_unsupported_versions_fail_the_server_only() -> R {
     Ok(())
 }
 
+fn sleeper(name: &str, pidfile: &std::path::Path) -> ServerCfg {
+    ServerCfg {
+        name: name.into(),
+        transport: Transport::Stdio {
+            command: "sh".into(),
+            args: vec![
+                "-c".into(),
+                format!(
+                    "sleep 300 & echo $! > '{}'; exec '{}'",
+                    pidfile.display(),
+                    env!("CARGO_BIN_EXE_plasma-mcp-fake")
+                ),
+            ],
+            env: Vec::new(),
+            cwd: None,
+        },
+        tools: None,
+        timeout: Duration::from_secs(20),
+    }
+}
+
+#[tokio::test]
+async fn disconnect_kills_one_server_and_its_tools_leave_and_connect_brings_them_back() -> R {
+    let dir = tempfile::tempdir()?;
+    let pidfile = dir.path().join("pid");
+    let s = start(vec![sleeper("a", &pidfile), stdio("b", &json!({}))]).await?;
+    assert_eq!(s.tools().len(), 16);
+    let pid = std::fs::read_to_string(&pidfile)?.trim().to_owned();
+    assert!(alive(&pid));
+
+    assert!(s.disconnect("a").await);
+    until("the child of a to die", || !alive(&pid)).await?;
+    assert_eq!(s.tools().len(), 8);
+    assert!(s.tools().iter().all(|t| t.name.starts_with("mcp__b__")));
+    let st = s.status();
+    assert_eq!(st[0].state, "off");
+    assert_eq!(st[0].tools, 0);
+    assert_eq!(st[1].state, "ready");
+    assert!(s.take_failures().is_empty());
+
+    assert!(s.connect("a"));
+    s.settled(Duration::from_secs(30)).await;
+    assert_eq!(s.tools().len(), 16);
+    assert_eq!(s.status()[0].state, "ready");
+    assert!(s.connect("a"));
+    assert!(!s.connect("nope"));
+    assert!(!s.disconnect("nope").await);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_server_reconnects_and_is_reported_again_when_it_fails_again() -> R {
+    let mut cfg = stdio("gone", &json!({}));
+    cfg.transport = Transport::Stdio {
+        command: "/nonexistent/mcp-server".into(),
+        args: Vec::new(),
+        env: Vec::new(),
+        cwd: None,
+    };
+    let s = start(vec![cfg]).await?;
+    assert_eq!(s.take_failures().len(), 1);
+    assert!(s.connect("gone"));
+    s.settled(Duration::from_secs(30)).await;
+    assert_eq!(s.status()[0].state, "failed");
+    assert_eq!(s.take_failures().len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn status_names_the_tools_and_labels_the_transport_without_secrets() -> R {
+    let s = start(vec![stdio("fake", &json!({}))]).await?;
+    let st = &s.status()[0];
+    assert_eq!(st.tool_names.len(), 8);
+    assert!(st.tool_names.iter().all(|n| n.starts_with("mcp__fake__")));
+    assert!(st.transport.starts_with("stdio "), "{}", st.transport);
+    assert!(!st.transport.contains("FAKE_MCP"));
+
+    let t = |url: &str| {
+        Transport::Http {
+            url: url.into(),
+            headers: vec![("Authorization".into(), "Bearer sekret".into())],
+        }
+        .label()
+    };
+    assert_eq!(
+        t("https://user:pw@mcp.example.com:8443/v1/mcp?key=sekret#x"),
+        "mcp.example.com:8443"
+    );
+    assert_eq!(t("http://127.0.0.1:9000/mcp"), "127.0.0.1:9000");
+    let stdio = Transport::Stdio {
+        command: "/usr/local/bin/server".into(),
+        args: vec!["--token=sekret".into()],
+        env: vec![("API_KEY".into(), "sekret".into())],
+        cwd: None,
+    };
+    assert_eq!(stdio.label(), "stdio server");
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_server_that_cannot_start_is_reported() -> R {
     let mut cfg = stdio("gone", &json!({}));

@@ -39,6 +39,24 @@ pub enum Transport {
     },
 }
 
+impl Transport {
+    /// Where the server runs, for display: the command name or the host. Never
+    /// arguments, environment values, headers, credentials or a query.
+    pub fn label(&self) -> String {
+        match self {
+            Self::Stdio { command, .. } => {
+                let name = command.rsplit(['/', '\\']).next().unwrap_or(command);
+                format!("stdio {name}")
+            }
+            Self::Http { url, .. } => {
+                let rest = url.split_once("://").map_or(url.as_str(), |(_, r)| r);
+                let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+                host.rsplit('@').next().unwrap_or(host).to_owned()
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Server {
     pub name: String,

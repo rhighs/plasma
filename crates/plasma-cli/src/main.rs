@@ -175,6 +175,7 @@ struct Loaded {
     rule_count: usize,
     web: Arc<Web>,
     mcp: Vec<plasma_mcp::ServerCfg>,
+    mcp_off: Vec<(String, String)>,
     aclp: Vec<plasma_kernel::bindings::Found>,
     dir: String,
     /// Every `.plasma` layer, outermost first.
@@ -210,6 +211,7 @@ fn load() -> Result<Loaded, String> {
         search: None,
     };
     let mut mcp: Vec<plasma_mcp::ServerCfg> = Vec::new();
+    let mut mcp_off: Vec<(String, String)> = Vec::new();
     for dir in plasma_kernel::prompt::layers(&cwd) {
         let trusted = global.as_ref() == Some(&dir)
             || dir.parent().is_some_and(|p| list.iter().any(|t| t == p));
@@ -250,10 +252,14 @@ fn load() -> Result<Loaded, String> {
                 let server = plasma_mcp::parse(&name, f, &env)
                     .map_err(|e| format!("{}: {e}", file.display()))?;
                 mcp.retain(|s| s.name != name);
+                mcp_off.retain(|(n, _)| *n != name);
                 match server {
-                    Some(_) if !trusted => mcp_ignored += 1,
+                    Some(_) if !trusted => {
+                        mcp_ignored += 1;
+                        mcp_off.push((name, "its project is not trusted; run plasma trust".into()));
+                    }
                     Some(s) => mcp.push(s),
-                    None => {}
+                    None => mcp_off.push((name, "set enabled = true to run it".into())),
                 }
             }
             model = cfg.model.or(model);
@@ -290,6 +296,7 @@ fn load() -> Result<Loaded, String> {
         rule_count,
         web,
         mcp,
+        mcp_off,
         aclp: plasma_kernel::bindings::find(&cwd, &list)?,
         dir: cwd.to_string_lossy().into_owned(),
         layers,
@@ -577,6 +584,7 @@ async fn start(l: &Loaded, port: u16) -> Result<Option<Running>, String> {
     cfg.rules = l.rules.clone();
     cfg.web = Arc::clone(&l.web);
     cfg.mcp = l.mcp.clone();
+    cfg.mcp_off = l.mcp_off.clone();
     cfg.aclp = plasma_kernel::bindings::resolve(&l.aclp, |v| std::env::var(v).ok())?;
     let kernel = match Kernel::open(&l.paths.data, cfg) {
         Ok(k) => k,

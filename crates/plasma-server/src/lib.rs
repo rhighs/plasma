@@ -6,6 +6,7 @@ mod aclp;
 mod events;
 mod flows;
 mod login;
+mod mcp;
 mod view;
 
 use std::collections::HashMap;
@@ -50,9 +51,6 @@ const UNSUPPORTED: &[&str] = &[
     "session.contextBreakdown",
     "experimental.session.export",
     "skill.list",
-    "mcp.list",
-    "experimental.mcp.connect",
-    "experimental.mcp.disconnect",
     "integration.command.connect",
     "integration.command.status",
     "mermaid.render",
@@ -379,6 +377,9 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
         }
         o if o.starts_with("workflow.") => flows::handle(app, o, p, q, body).await,
         o if o.starts_with("aclp.") => aclp::handle(app, o, p, &dir(), body).await,
+        o @ ("mcp.list" | "experimental.mcp.connect" | "experimental.mcp.disconnect") => {
+            mcp::handle(app, o, p, &dir()).await
+        }
         o if o.starts_with("integration.") => login::handle(app, o, p, &dir(), body).await,
         "session.list" => {
             let asc = asc(q)?;
@@ -1288,6 +1289,7 @@ mod tests {
             include_str!("aclp.rs"),
             include_str!("flows.rs"),
             include_str!("login.rs"),
+            include_str!("mcp.rs"),
         ]
         .concat();
         let arm = |id: &str| {

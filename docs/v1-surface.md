@@ -80,8 +80,11 @@ Guidelines applied: `general/rust` (`GEN-RS-001`–`GEN-RS-020`),
 | `aclp.server.list` | GET | `/api/aclp/server` |
 | `aclp.server.set` | PATCH | `/api/aclp/server/{name}` |
 | `aclp.server.test` | POST | `/api/aclp/server/{name}/test` |
+| `mcp.list` | GET | `/api/mcp` |
+| `experimental.mcp.connect` | POST | `/api/experimental/mcp/{server}/connect` |
+| `experimental.mcp.disconnect` | POST | `/api/experimental/mcp/{server}/disconnect` |
 
-Kept: 60 of 77 operations.
+Kept: 63 of 77 operations.
 
 ## Deferred HTTP operations
 
@@ -97,15 +100,12 @@ Kept: 60 of 77 operations.
 | `session.revert.clear` | DELETE | `/api/session/{sessionID}/revert` |
 | `experimental.session.export` | GET | `/api/experimental/session/{sessionID}/export` |
 | `skill.list` | GET | `/api/skill` |
-| `mcp.list` | GET | `/api/mcp` |
-| `experimental.mcp.connect` | POST | `/api/experimental/mcp/{server}/connect` |
-| `experimental.mcp.disconnect` | POST | `/api/experimental/mcp/{server}/disconnect` |
 | `integration.command.connect` | POST | `/api/integration/{integrationID}/connect/command` |
 | `integration.command.status` | GET | `/api/integration/{integrationID}/connect/command/{attemptID}` |
 | `session.contextBreakdown` | GET | `/api/session/{sessionID}/context/breakdown` |
 | `mermaid.render` | POST | `/api/mermaid` |
 
-Deferred: 17 of 77 operations.
+Deferred: 14 of 77 operations.
 
 ## Kept events
 
@@ -127,6 +127,7 @@ Deferred: 17 of 77 operations.
 | `session.inbox.cancelled` | SSE live or durable |
 | `session.inbox.delivered` | SSE live or durable |
 | `session.inbox.enqueued` | SSE live or durable |
+| `session.mcp.failed` | SSE live or durable |
 | `session.reasoning.delta` | SSE live or durable |
 | `session.reasoning.ended` | SSE live or durable |
 | `session.reasoning.started` | SSE live or durable |
@@ -148,7 +149,7 @@ Deferred: 17 of 77 operations.
 | `workflow.run.updated` | SSE live or durable |
 | `workflow.step.updated` | SSE live or durable |
 
-Kept: 36 events. There are no deferred events: every event the TUI reducer
+Kept: 37 events. There are no deferred events: every event the TUI reducer
 handles belongs to the conversation loop or orchestration.
 
 ## Deferred events
@@ -182,12 +183,13 @@ None. A deferred surface emits no events because its emitters are deleted with i
 | `connect` | client |
 | `status` | client |
 | `aclp` | client |
+| `mcp` | client |
 | `workflows` | client |
 | `approvals` | client |
 | `ultracode` | client |
 | `compact` | client |
 
-Kept: 27 commands.
+Kept: 28 commands.
 
 ## Deferred TUI commands
 
@@ -204,6 +206,5 @@ Kept: 27 commands.
 | `review` | custom server commands are deferred |
 | `init` | custom server commands are deferred |
 | `skills` | skills are deferred |
-| `mcp` | MCP is deferred |
 
-Deferred: 12 commands.
+Deferred: 11 commands.

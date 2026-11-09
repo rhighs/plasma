@@ -847,6 +847,23 @@ impl Renderer {
                 lines
             }
             BlockKind::Hook(note) => self.render_hook(note, width),
+            BlockKind::McpFailed { server, reason } => wrap_spans(
+                &[
+                    Span::styled(
+                        format!("{} ", self.theme.bullet()),
+                        self.theme.style(TextRole::Faint),
+                    ),
+                    Span::styled(
+                        format!("mcp {}: ", sanitise(server)),
+                        self.theme.style(TextRole::Faint),
+                    ),
+                    Span::styled(
+                        one_line(&format!("failed to start: {reason}")),
+                        self.theme.style(TextRole::Failed),
+                    ),
+                ],
+                width,
+            ),
             BlockKind::Other { kind } => vec![Line::from(Span::styled(
                 sanitise(kind),
                 self.theme.style(TextRole::Faint),

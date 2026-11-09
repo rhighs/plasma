@@ -1882,6 +1882,7 @@ dependencies = [
  "hyper-util",
  "ignore",
  "plasma-kernel",
+ "plasma-mcp",
  "plasma-protocol",
  "plasma-provider",
  "plasma-store",

@@ -26974,6 +26974,19 @@
           "scope": {
             "type": "string",
             "enum": ["global", "project"]
+          },
+          "transport": {
+            "type": "string"
+          },
+          "tools": {
+            "type": "integer"
+          },
+          "tokens": {
+            "type": "integer"
+          },
+          "toolNames": {
+            "type": "array",
+            "items": { "type": "string" }
           }
         },
         "required": ["name", "status"],
@@ -26996,6 +27009,9 @@
           "status": {
             "type": "string",
             "enum": ["disabled"]
+          },
+          "error": {
+            "type": "string"
           }
         },
         "required": ["status"],

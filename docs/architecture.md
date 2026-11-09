@@ -83,7 +83,8 @@ A turn runs steps until the model stops; one step is one model call (`crates/pla
 - A call asks under the tool name `mcp` with the full tool name as the subject (`plasma-tools::permit`), so `tool = "mcp"`, `pattern = "mcp__github__*"` covers one server. Default is ask. `readOnlyHint` is kept on the tool but never allows a call.
 - A result is its text blocks; an image, audio or embedded binary resource becomes a one-line placeholder with its type and size; `structuredContent` is used as compact JSON when there is no text. `isError` is a tool error. A result is cut at 25,000 characters with a note.
 - Timeouts and cancels send `notifications/cancelled`. A stdio server runs in its own process group and dies with the kernel; a crash fails the call in flight and the server.
-- Not implemented: the stateless 2026-07-28 revision, resources, prompts, sampling, roots, elicitation, OAuth, and reconnecting a server that died.
+- `mcp.list` reports each server's state, transport label, tool count, prompt tokens and the first 20 tool names; servers that are configured but not running (disabled, or from an untrusted layer) are listed with the reason. `experimental.mcp.connect` and `experimental.mcp.disconnect` act on one server: a disconnect aborts its connection task, kills a stdio child's process group and drops its tools from the next request; a connect or a retry of a failed server starts it again and reports a new failure once. The live `mcp.failed` event reaches the TUI as `session.mcp.failed`, shown once per server and session.
+- Not implemented: the stateless 2026-07-28 revision, resources, prompts, sampling, roots, elicitation, OAuth, and restarting servers on `/reload` (a changed `[mcp.<name>]` needs a restart).
 
 | ACLP event | Emitted at |
 | --- | --- |

@@ -271,6 +271,11 @@ pub enum MessageKind {
         summary: Option<String>,
     },
     Hook(HookNote),
+    /// An MCP server that did not start, once per server and session.
+    McpFailed {
+        server: String,
+        reason: String,
+    },
     Other {
         kind: String,
     },
@@ -737,6 +742,10 @@ pub enum BlockKind {
         summary: Option<String>,
     },
     Hook(HookNote),
+    McpFailed {
+        server: String,
+        reason: String,
+    },
     Other {
         kind: String,
     },
@@ -1118,6 +1127,33 @@ impl Transcript {
         );
     }
 
+    /// Notes that an MCP server failed to start; a server already noted in
+    /// this session is not noted again.
+    pub fn mcp_failed(&mut self, session_id: &str, created: f64, server: &str, reason: &str) {
+        if let Some(session) = self.sessions.get(session_id)
+            && session
+                .messages
+                .iter()
+                .any(|m| matches!(&m.kind, MessageKind::McpFailed { server: s, .. } if s == server))
+        {
+            return;
+        }
+        let id = self.local_id("mcpfail");
+        self.upsert(
+            session_id,
+            TranscriptMessage {
+                id,
+                created,
+                kind: MessageKind::McpFailed {
+                    server: server.to_string(),
+                    reason: reason.to_string(),
+                },
+                local: true,
+                revision: 0,
+            },
+        );
+    }
+
     /// The ACLP decisions and failure bursts of a session, oldest first.
     pub fn hooks(&self, session_id: &str) -> Vec<&HookNote> {
         self.sessions.get(session_id).map_or_else(Vec::new, |s| {
@@ -1451,6 +1487,15 @@ fn message_blocks(message: &TranscriptMessage, reasoning_visible: bool) -> Vec<B
         MessageKind::Hook(note) => blocks.push(Block {
             id: BlockId::new(message.id.clone(), 0),
             kind: BlockKind::Hook(note.clone()),
+            complete: true,
+            version: message.revision,
+        }),
+        MessageKind::McpFailed { server, reason } => blocks.push(Block {
+            id: BlockId::new(message.id.clone(), 0),
+            kind: BlockKind::McpFailed {
+                server: server.clone(),
+                reason: reason.clone(),
+            },
             complete: true,
             version: message.revision,
         }),
