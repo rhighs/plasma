@@ -169,6 +169,7 @@ const FAMILIES: &[Fam] = &[
     Fam("grok-4.6", GPT, None, Think::Adaptive),
     Fam("grok-4.7", GPT, None, Think::Adaptive),
     Fam("deepseek-v4", DEEPSEEK, Some("high"), Think::Adaptive),
+    Fam("glm-", LMH, None, Think::Adaptive),
 ];
 
 pub(crate) fn family(id: &str) -> Option<Levels> {
@@ -599,6 +600,10 @@ mod tests {
             ["low", "medium", "high", "xhigh"]
         );
         assert!(family("claude-3-5-haiku").is_some_and(|l| l.efforts.is_empty()));
+        assert_eq!(
+            labels(&family("glm-5.3-flash").expect("row")),
+            ["low", "medium", "high"]
+        );
         assert!(family("llama-3").is_none());
     }
 
