@@ -82,7 +82,7 @@ A bracketed paste is inserted as text. Its control bytes are removed, so a paste
 
 ## Mouse
 
-Only the fullscreen screen reports the mouse. Inline mode leaves the wheel, selection and copy to the terminal, so it has no click-to-expand.
+Only the fullscreen screen reports the mouse. Inline mode leaves the wheel, selection and copy to the terminal, so it has no click-to-expand and cannot keep borders out of a copy: the terminal selects raw cells. Fullscreen, the default, selects content only.
 
 | Input | Action |
 |---|---|
@@ -90,7 +90,7 @@ Only the fullscreen screen reports the mouse. Inline mode leaves the wheel, sele
 | click `+N more` | List every call of a long tool run. Click the closing row to fold it again. |
 | click a finished subagent | Show its whole result. Click again to collapse it. |
 | wheel | Scroll the transcript. |
-| drag | Select text; the release copies it. |
+| drag | Select text; the release copies it. Only content is selectable: a drag stays inside the transcript or the composer text where it started, and the composer's border, its marker, the transcript gutter and row marks, the status row and popups are never highlighted or copied. A press on one of them starts no selection (a click there still expands a tool call). A wrapped draft copies back as the line you typed. |
 
 ## Popups
 

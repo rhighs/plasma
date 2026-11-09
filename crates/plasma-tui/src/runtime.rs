@@ -438,6 +438,10 @@ pub struct Runtime {
     /// The fullscreen mouse selection, and whether the next frame copies it.
     selection: Option<crate::select::Selection>,
     copy_selection: bool,
+    /// The copyable cells of the last fullscreen frame, and a press that
+    /// landed on chrome, which only counts as a click.
+    select_map: crate::select::Map,
+    chrome_press: Option<(u16, u16)>,
     view: View,
     mode: ScreenMode,
     /// Transcript rows the last fullscreen frame showed, for paging.
@@ -587,6 +591,8 @@ impl Runtime {
             keys: KeyState::default(),
             selection: None,
             copy_selection: false,
+            select_map: crate::select::Map::default(),
+            chrome_press: None,
             view: View::default(),
             mode,
             page_rows: 0,
@@ -711,20 +717,30 @@ impl Runtime {
         match input {
             Input::Mouse(press, column, row) => {
                 match press {
-                    Press::Down => self.selection = Some(crate::select::Selection::at(column, row)),
+                    Press::Down => {
+                        self.chrome_press = None;
+                        match crate::select::Selection::start(&self.select_map, column, row) {
+                            Some(selection) => self.selection = Some(selection),
+                            None => self.chrome_press = Some((column, row)),
+                        }
+                    }
                     Press::Drag | Press::Up => {
                         if let Some(selection) = &mut self.selection {
-                            selection.head = (column, row);
+                            selection.drag(&self.select_map, column, row);
                         }
                     }
                 }
                 if press == Press::Up {
                     // A click selects nothing and toggles the item under it;
                     // a drag copies on the next frame.
-                    if self.selection.is_some_and(|selection| selection.is_empty()) {
-                        self.selection = None;
+                    let chrome_click = self.chrome_press.take() == Some((column, row));
+                    if chrome_click || self.selection.is_some_and(|selection| selection.is_empty())
+                    {
+                        if !chrome_click {
+                            self.selection = None;
+                        }
                         self.click(row);
-                    } else {
+                    } else if self.selection.is_some() {
                         self.copy_selection = true;
                     }
                 }
@@ -1681,7 +1697,7 @@ impl Runtime {
         self.last_width = width;
         self.dialog_rows = dialog_body(size.height);
         let now = self.state.connection.now();
-        let mut screen = self.screen(Vec::new(), width, size.height);
+        let (mut screen, prompt) = self.screen(Vec::new(), width, size.height);
 
         let view = layout::viewport_layout(
             Rect::new(0, 0, width, size.height),
@@ -1715,6 +1731,12 @@ impl Runtime {
                 theme,
             ));
         }
+        self.select_map = crate::select::selectable(
+            &screen,
+            &prompt,
+            Rect::new(0, 0, width, size.height),
+        );
+        let map = &self.select_map;
         let selection = self.selection;
         let copy = std::mem::take(&mut self.copy_selection);
         let mut copied = None;
@@ -1722,9 +1744,9 @@ impl Runtime {
             render_screen(frame, &screen, theme);
             if let Some(selection) = selection {
                 if copy {
-                    copied = Some(selection.text(frame.buffer_mut()));
+                    copied = Some(selection.text(map, frame.buffer_mut()));
                 }
-                selection.paint(frame.buffer_mut());
+                selection.paint(map, frame.buffer_mut());
             }
         })?;
         if let Some(text) = copied.filter(|text| !text.trim().is_empty()) {
@@ -1796,7 +1818,7 @@ impl Runtime {
         }
 
         self.dialog_rows = dialog_body(layout::inline_height(size.height));
-        let screen = self.screen(
+        let (screen, _) = self.screen(
             transcript::tail_lines(&plan),
             width,
             layout::inline_height(size.height),
@@ -1812,7 +1834,12 @@ impl Runtime {
     /// The screen for a view `height` rows tall: a request in the composer
     /// may use all of it but the box's frame, the status and two transcript
     /// rows.
-    fn screen(&self, tail: Vec<Line<'static>>, width: u16, height: u16) -> Screen {
+    fn screen(
+        &self,
+        tail: Vec<Line<'static>>,
+        width: u16,
+        height: u16,
+    ) -> (Screen, crate::select::Prompt) {
         let now = self.state.connection.now();
         let pending_requests = pending(&self.state);
         let live = self
@@ -1852,7 +1879,27 @@ impl Runtime {
                 layout::rule_line(width, self.theme),
             ),
         };
-        Screen {
+        let kind = if overlay.is_some() {
+            if self
+                .state
+                .overlays
+                .top_surface()
+                .is_some_and(|surface| surface.kind() == Overlay::Answer)
+            {
+                crate::select::Prompt::Text
+            } else {
+                crate::select::Prompt::Chrome
+            }
+        } else if requested {
+            crate::select::Prompt::Chrome
+        } else {
+            crate::select::Prompt::Draft(composer::copy_rows(
+                &self.state,
+                width.saturating_sub(layout::COMPOSER_INSET),
+                self.theme,
+            ))
+        };
+        let screen = Screen {
             breadcrumb: self.breadcrumb(width),
             tail,
             request: Vec::new(),
@@ -1868,7 +1915,8 @@ impl Runtime {
             rule: Some(rule),
             prompt,
             status: self.status_line(pending_requests, width),
-        }
+        };
+        (screen, kind)
     }
 
     /// The filter typed into the top list dialog; `None` for a dialog that

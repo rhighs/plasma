@@ -521,10 +521,12 @@ fn marked_cells_are_written_inside_an_osc_8_hyperlink() -> Result<(), Box<dyn st
 #[test]
 fn a_drag_selects_text_in_reading_order_and_reverses_it() {
     use plasma_tui::link;
-    use plasma_tui::select::Selection;
+    use plasma_tui::runtime::Screen;
+    use plasma_tui::select::{Prompt, Selection, selectable};
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
     use ratatui::style::Modifier;
+    use ratatui::text::Line;
 
     let mut buffer = Buffer::empty(Rect::new(0, 0, 12, 3));
     buffer.set_string(0, 0, "first row", ratatui::style::Style::default());
@@ -535,10 +537,18 @@ fn a_drag_selects_text_in_reading_order_and_reverses_it() {
         ratatui::style::Style::default(),
     );
     buffer.set_string(0, 2, "last row", ratatui::style::Style::default());
-    let mut selection = Selection::at(6, 2);
-    selection.head = (6, 0);
-    assert_eq!(selection.text(&buffer), "row\nlinked\nlast ro");
-    selection.paint(&mut buffer);
+    let screen = Screen {
+        tail: ["first row", "linked", "last row"]
+            .map(Line::from)
+            .to_vec(),
+        prompt: vec![Line::default()],
+        ..Screen::default()
+    };
+    let map = selectable(&screen, &Prompt::Chrome, Rect::new(0, 0, 12, 7));
+    let mut selection = Selection::start(&map, 6, 2).expect("text cell");
+    selection.drag(&map, 6, 0);
+    assert_eq!(selection.text(&map, &buffer), "row\nlinked\nlast ro");
+    selection.paint(&map, &mut buffer);
     assert!(
         buffer[(6, 0)]
             .style()
@@ -563,5 +573,5 @@ fn a_drag_selects_text_in_reading_order_and_reverses_it() {
             .add_modifier
             .contains(Modifier::REVERSED)
     );
-    assert!(Selection::at(3, 1).is_empty());
+    assert!(Selection::start(&map, 3, 1).is_some_and(|selection| selection.is_empty()));
 }

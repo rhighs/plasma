@@ -20,7 +20,7 @@ plasma --version
 | `plasma` | Start the kernel and server in this process and open the TUI in the current directory. A second `plasma` on the same data directory attaches to the first one's server through `server.json`. |
 | `-c`, `--continue` | Continue the last session. |
 | `-s`, `--session <id>` | Continue a specific session. |
-| `--inline` | Draw an inline viewport instead of the alternate screen. |
+| `--inline` | Draw an inline viewport instead of the alternate screen. The terminal's own selection copies raw cells there, borders included; fullscreen selects content only. |
 | `plasma serve [--port <n>]` | Run the server without the TUI. |
 | `plasma login chatgpt` | Log in with a ChatGPT subscription (browser and localhost callback, or paste the redirect URL). `/login chatgpt` does the same inside the TUI. |
 | `plasma logout chatgpt` | Remove the ChatGPT token. |

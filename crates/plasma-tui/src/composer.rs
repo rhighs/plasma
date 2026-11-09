@@ -6,6 +6,7 @@
 //! the inserted token.
 
 use crate::layout::{clip_line, wrap_spans};
+use crate::select::CopyRow;
 use crate::theme::{TextRole, Theme};
 use plasma_tui_core::{AppState, COMMANDS, Mode, commands, fuzzy};
 use ratatui::style::Modifier;
@@ -279,37 +280,14 @@ pub fn accept(state: &mut AppState, popup: &Popup) -> bool {
     true
 }
 
-/// The prompt rows, with the cursor and any selection drawn in place.
-pub fn prompt_lines(state: &AppState, width: u16, theme: Theme) -> Vec<Line<'static>> {
+/// The wrapped rows of every logical line of the draft, with the cursor and
+/// any selection drawn in place and the marker not yet added.
+fn groups(state: &AppState, available: u16, theme: Theme) -> (Vec<char>, Vec<(usize, Vec<Line<'static>>)>) {
     let editor = state.composer.editor();
-    let marker = match editor.mode() {
-        Mode::Prompt => format!("{} ", theme.arrow()),
-        Mode::Shell => "! ".to_string(),
-    };
-    let marker_width = u16::try_from(crate::layout::measure(&marker)).unwrap_or(2);
-    let available = width.saturating_sub(marker_width).max(1);
     let chars: Vec<char> = editor.text().chars().collect();
     let cursor = editor.cursor().min(chars.len());
     let selection = editor.selection();
-
-    if chars.is_empty() {
-        return vec![Line::from(vec![
-            Span::styled(
-                marker,
-                theme
-                    .style(TextRole::ComposerMarker)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                theme.cursor().to_string(),
-                theme
-                    .style(TextRole::ComposerText)
-                    .add_modifier(Modifier::BOLD),
-            ),
-        ])];
-    }
-
-    let mut rows: Vec<Line<'static>> = Vec::new();
+    let mut out = Vec::new();
     let mut line_start = 0usize;
     while line_start <= chars.len() {
         let line_end = chars[line_start..]
@@ -327,13 +305,47 @@ pub fn prompt_lines(state: &AppState, width: u16, theme: Theme) -> Vec<Line<'sta
         if wrapped.is_empty() {
             wrapped.push(Line::default());
         }
-        rows.extend(wrapped);
+        out.push((line_start, wrapped));
         if line_end >= chars.len() {
             break;
         }
         line_start = line_end + 1;
     }
+    (chars, out)
+}
 
+fn marker_of(state: &AppState, theme: Theme) -> String {
+    match state.composer.editor().mode() {
+        Mode::Prompt => format!("{} ", theme.arrow()),
+        Mode::Shell => "! ".to_string(),
+    }
+}
+
+/// The prompt rows, with the cursor and any selection drawn in place.
+pub fn prompt_lines(state: &AppState, width: u16, theme: Theme) -> Vec<Line<'static>> {
+    let marker = marker_of(state, theme);
+    let marker_width = u16::try_from(crate::layout::measure(&marker)).unwrap_or(2);
+    let available = width.saturating_sub(marker_width).max(1);
+
+    if state.composer.editor().text().is_empty() {
+        return vec![Line::from(vec![
+            Span::styled(
+                marker,
+                theme
+                    .style(TextRole::ComposerMarker)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                theme.cursor().to_string(),
+                theme
+                    .style(TextRole::ComposerText)
+                    .add_modifier(Modifier::BOLD),
+            ),
+        ])];
+    }
+
+    let (_, grouped) = groups(state, available, theme);
+    let mut rows: Vec<Line<'static>> = grouped.into_iter().flat_map(|(_, rows)| rows).collect();
     for (index, row) in rows.iter_mut().enumerate() {
         let prefix = if index == 0 {
             marker.clone()
@@ -350,6 +362,59 @@ pub fn prompt_lines(state: &AppState, width: u16, theme: Theme) -> Vec<Line<'sta
         *row = Line::from(spans);
     }
     rows
+}
+
+/// What a copy takes from each prompt row `prompt_lines` draws: the width of
+/// the draft text on it, without the cursor or trailing blanks, and, for a
+/// row that only continues a wrapped line, the whitespace the wrap dropped
+/// before it, so a copy joins the rows back into the line that was typed.
+pub fn copy_rows(state: &AppState, width: u16, theme: Theme) -> Vec<CopyRow> {
+    let marker_width = u16::try_from(crate::layout::measure(&marker_of(state, theme))).unwrap_or(2);
+    let available = width.saturating_sub(marker_width).max(1);
+    if state.composer.editor().text().is_empty() {
+        return vec![CopyRow::default()];
+    }
+    let cursor = theme.cursor().to_string();
+    let cursor_style = theme
+        .style(TextRole::ComposerText)
+        .add_modifier(Modifier::BOLD);
+    let (chars, grouped) = groups(state, available, theme);
+    let mut out = Vec::new();
+    for (start, rows) in grouped {
+        let end = chars[start..]
+            .iter()
+            .position(|value| *value == '\n')
+            .map_or(chars.len(), |index| start + index);
+        let line: String = chars[start..end].iter().collect();
+        let graphemes: Vec<&str> = line.graphemes(true).collect();
+        let mut at = 0usize;
+        for (index, row) in rows.iter().enumerate() {
+            let mut spans = row.spans.as_slice();
+            if let Some((last, rest)) = spans.split_last()
+                && last.content == cursor
+                && last.style == cursor_style
+            {
+                spans = rest;
+            }
+            let text: String = spans.iter().map(|span| span.content.as_ref()).collect();
+            let text = text.trim_end();
+            let gap = (index > 0).then(|| {
+                let from = at.min(graphemes.len());
+                let skipped = graphemes[from..]
+                    .iter()
+                    .take_while(|grapheme| grapheme.chars().all(char::is_whitespace))
+                    .count();
+                at = from + skipped;
+                graphemes[from..at].concat()
+            });
+            at += text.graphemes(true).count();
+            out.push(CopyRow {
+                width: u16::try_from(crate::layout::measure(text)).unwrap_or(u16::MAX),
+                gap,
+            });
+        }
+    }
+    out
 }
 
 fn line_spans(
