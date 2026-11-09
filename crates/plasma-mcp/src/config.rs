@@ -65,12 +65,49 @@ pub struct Server {
     pub timeout: Duration,
 }
 
+/// The trimmed contents of a secret file: a regular file only its owner can
+/// read, with a leading `~/` meaning the home directory.
+pub fn read_secret(path: &str) -> Result<String, String> {
+    let p = match path.strip_prefix("~/") {
+        Some(rest) => PathBuf::from(std::env::var_os("HOME").ok_or("set HOME")?).join(rest),
+        None => PathBuf::from(path),
+    };
+    let meta = std::fs::metadata(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+    if !meta.is_file() {
+        return Err(format!("{} is not a regular file", p.display()));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o077 != 0 {
+            return Err(format!(
+                "{} must be readable only by you (chmod 600)",
+                p.display()
+            ));
+        }
+    }
+    let text = std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+    Ok(text.trim().to_owned())
+}
+
 /// Validates one table. `None` means the server is disabled. `env` resolves
-/// the `${NAME}` references in `env` and `headers` values.
+/// the `${NAME}` references in `env` and `headers` values; `${file:PATH}`
+/// reads a secret file.
 pub fn parse(
     name: &str,
     f: File,
     env: &dyn Fn(&str) -> Option<String>,
+) -> Result<Option<Server>, String> {
+    parse_with(name, f, env, true)
+}
+
+/// `parse`, where `files` false leaves `${file:PATH}` references unread so an
+/// untrusted layer or a check at write time touches no file.
+pub fn parse_with(
+    name: &str,
+    f: File,
+    env: &dyn Fn(&str) -> Option<String>,
+    files: bool,
 ) -> Result<Option<Server>, String> {
     let at = |msg: &str| format!("mcp.{name}: {msg}");
     if name.is_empty()
@@ -96,6 +133,13 @@ pub fn parse(
                 .find('}')
                 .ok_or_else(|| at(&format!("{what} has an unclosed `${{`")))?;
             let var = &tail[..end];
+            if let Some(path) = var.strip_prefix("file:") {
+                if files {
+                    out.push_str(&read_secret(path).map_err(|e| at(&format!("{what}: {e}")))?);
+                }
+                rest = &tail[end + 1..];
+                continue;
+            }
             out.push_str(&env(var).ok_or_else(|| {
                 at(&format!(
                     "{what} needs the environment variable {var}, which is not set"
@@ -195,6 +239,40 @@ mod tests {
             err.contains("headers.Authorization") && err.contains("NOPE"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn file_references_read_a_private_file_and_refuse_a_shared_one()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir()?;
+        let f = dir.path().join("tok");
+        std::fs::write(&f, "s3cret\n")?;
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600))?;
+        let h = format!("Bearer ${{file:{}}}", f.display());
+        let s = parse("gh", http(&[("Authorization", &h)]), &env)?.ok_or("disabled")?;
+        assert_eq!(
+            s.transport,
+            Transport::Http {
+                url: "https://x.test/mcp".into(),
+                headers: vec![("Authorization".into(), "Bearer s3cret".into())],
+            }
+        );
+        let skipped =
+            parse_with("gh", http(&[("Authorization", &h)]), &env, false)?.ok_or("disabled")?;
+        assert!(
+            matches!(&skipped.transport, Transport::Http { headers, .. } if headers[0].1 == "Bearer ")
+        );
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o644))?;
+        let err = parse("gh", http(&[("Authorization", &h)]), &env)
+            .err()
+            .unwrap_or_default();
+        assert!(err.starts_with("mcp.gh: headers.Authorization: "), "{err}");
+        assert!(
+            err.contains("chmod 600") && !err.contains("s3cret"),
+            "{err}"
+        );
+        Ok(())
     }
 
     #[test]

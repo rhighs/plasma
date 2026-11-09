@@ -9,6 +9,8 @@ mod compact;
 mod goal;
 mod history;
 mod hooks;
+pub mod mcpcfg;
+pub mod mcpimport;
 mod notify;
 pub mod prompt;
 mod task;
@@ -225,6 +227,7 @@ struct Inner {
     writer: Mutex<Option<thread::JoinHandle<()>>>,
     hooks: std::sync::RwLock<Arc<Vec<Arc<dyn Hook>>>>,
     mcp: plasma_mcp::Servers,
+    mcp_off: std::sync::RwLock<Vec<(String, String)>>,
     /// One queue per hook that takes notifications; cleared on shutdown.
     notify: Mutex<Vec<Notifier>>,
     drops: Arc<AtomicU64>,
@@ -362,6 +365,7 @@ impl Kernel {
             inner: Arc::new(Inner {
                 http,
                 mcp,
+                mcp_off: std::sync::RwLock::new(cfg.mcp_off.clone()),
                 cells: std::sync::RwLock::new(cfg.cells.clone()),
                 cfg,
                 dir: dir.to_owned(),
@@ -471,14 +475,12 @@ impl Kernel {
     pub fn mcp_status(&self) -> Vec<McpStatus> {
         let mut out = self.inner.mcp.status();
         out.extend(
-            self.inner
-                .cfg
-                .mcp_off
-                .iter()
+            self.mcp_off()
+                .into_iter()
                 .map(|(name, why)| plasma_mcp::Status {
-                    name: name.clone(),
+                    name,
                     state: "disabled",
-                    error: Some(why.clone()),
+                    error: Some(why),
                     transport: String::new(),
                     tools: 0,
                     tokens: 0,
@@ -506,8 +508,27 @@ impl Kernel {
         Err(self.mcp_unavailable(name))
     }
 
+    fn mcp_off(&self) -> Vec<(String, String)> {
+        self.inner
+            .mcp_off
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Runs what the config layers resolve to now, starting, restarting and
+    /// stopping only the servers that differ; their tools join the next request.
+    pub async fn mcp_apply(&self, r: mcpcfg::Resolved) {
+        *self
+            .inner
+            .mcp_off
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = r.off;
+        self.inner.mcp.apply(r.run).await;
+    }
+
     fn mcp_unavailable(&self, name: &str) -> Error {
-        match self.inner.cfg.mcp_off.iter().find(|(n, _)| n == name) {
+        match self.mcp_off().into_iter().find(|(n, _)| n == name) {
             Some((_, why)) => Error::Invalid(format!("mcp {name}: {why}")),
             None => Error::Invalid(format!("no mcp server named {name}")),
         }

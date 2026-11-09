@@ -21,7 +21,7 @@ mod tools;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -29,7 +29,7 @@ use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-pub use config::{File, Server as ServerCfg, Transport, parse};
+pub use config::{File, Server as ServerCfg, Transport, parse, parse_with, read_secret};
 pub use rpc::Fail;
 pub use tools::{PREFIX, RESULT_MAX, Tool};
 
@@ -206,7 +206,7 @@ impl std::error::Error for CallError {}
 
 /// Every configured server, connected in the background.
 pub struct Servers {
-    entries: Vec<Arc<Entry>>,
+    entries: RwLock<Vec<Arc<Entry>>>,
     changed: Arc<Notify>,
     http: reqwest::Client,
     cwd: PathBuf,
@@ -218,27 +218,68 @@ impl Servers {
     /// stdio server without its own `cwd` runs.
     pub fn start(cfgs: Vec<ServerCfg>, http: &reqwest::Client, cwd: PathBuf) -> Self {
         let this = Self {
-            entries: cfgs
-                .into_iter()
-                .map(|cfg| {
-                    Arc::new(Entry {
-                        cfg,
-                        state: Mutex::new(State::Connecting),
-                        link: Mutex::new(None),
-                        protocol: Mutex::new(String::new()),
-                        reported: AtomicBool::new(false),
-                        task: Mutex::new(None),
-                    })
-                })
-                .collect(),
+            entries: RwLock::new(cfgs.into_iter().map(entry_of).collect()),
             changed: Arc::new(Notify::new()),
             http: http.clone(),
             cwd,
         };
-        for e in &this.entries {
+        for e in &this.all() {
             this.spawn(e);
         }
         this
+    }
+
+    fn all(&self) -> Vec<Arc<Entry>> {
+        self.entries
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Starts `cfg` in place of the server of the same name, if any: the old
+    /// connection ends and a stdio child is killed first.
+    pub async fn replace(&self, cfg: ServerCfg) {
+        self.remove(&cfg.name).await;
+        let e = entry_of(cfg);
+        self.entries
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(Arc::clone(&e));
+        self.spawn(&e);
+    }
+
+    /// Makes the running servers match `cfgs`: one that is gone stops, one
+    /// whose config changed restarts, one that is new starts, the rest are
+    /// left alone.
+    pub async fn apply(&self, cfgs: Vec<ServerCfg>) {
+        let have: Vec<(String, ServerCfg)> = self
+            .all()
+            .iter()
+            .map(|e| (e.cfg.name.clone(), e.cfg.clone()))
+            .collect();
+        for (name, _) in &have {
+            if !cfgs.iter().any(|c| c.name == *name) {
+                self.remove(name).await;
+            }
+        }
+        for cfg in cfgs {
+            if !have.iter().any(|(n, c)| *n == cfg.name && *c == cfg) {
+                self.replace(cfg).await;
+            }
+        }
+    }
+
+    /// Stops and forgets one server. `false` when no server has this name.
+    pub async fn remove(&self, name: &str) -> bool {
+        if !self.disconnect(name).await {
+            return false;
+        }
+        self.entries
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|e| e.cfg.name != name);
+        self.changed.notify_waiters();
+        true
     }
 
     fn spawn(&self, e: &Arc<Entry>) {
@@ -255,8 +296,8 @@ impl Servers {
         *e.task.lock().unwrap_or_else(PoisonError::into_inner) = Some(task);
     }
 
-    fn entry(&self, name: &str) -> Option<&Arc<Entry>> {
-        self.entries.iter().find(|e| e.cfg.name == name)
+    fn entry(&self, name: &str) -> Option<Arc<Entry>> {
+        self.all().into_iter().find(|e| e.cfg.name == name)
     }
 
     /// Connects a server that is off or failed; a connecting or ready one is
@@ -270,7 +311,7 @@ impl Servers {
         }
         *e.state() = State::Connecting;
         e.reported.store(false, Ordering::Release);
-        self.spawn(e);
+        self.spawn(&e);
         true
     }
 
@@ -300,7 +341,7 @@ impl Servers {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.all().is_empty()
     }
 
     /// Waits until every server is ready or failed, at most `wait`.
@@ -311,7 +352,7 @@ impl Servers {
             tokio::pin!(n);
             n.as_mut().enable();
             if !self
-                .entries
+                .all()
                 .iter()
                 .any(|e| matches!(*e.state(), State::Connecting))
             {
@@ -326,7 +367,7 @@ impl Servers {
 
     /// The tools of every ready server, in config order.
     pub fn tools(&self) -> Vec<Tool> {
-        self.entries
+        self.all()
             .iter()
             .flat_map(|e| match &*e.state() {
                 State::Ready(t) => t.clone(),
@@ -336,7 +377,7 @@ impl Servers {
     }
 
     pub fn status(&self) -> Vec<Status> {
-        self.entries
+        self.all()
             .iter()
             .map(|e| {
                 let (state, error, tools, tokens, tool_names) = match &*e.state() {
@@ -367,7 +408,7 @@ impl Servers {
 
     /// Servers that failed since the last call, each named once.
     pub fn take_failures(&self) -> Vec<(String, String)> {
-        self.entries
+        self.all()
             .iter()
             .filter_map(|e| match &*e.state() {
                 State::Failed(m) if !e.reported.swap(true, Ordering::AcqRel) => {
@@ -379,7 +420,7 @@ impl Servers {
     }
 
     fn find(&self, name: &str) -> Option<(Arc<Entry>, Tool)> {
-        self.entries.iter().find_map(|e| match &*e.state() {
+        self.all().iter().find_map(|e| match &*e.state() {
             State::Ready(t) => t
                 .iter()
                 .find(|t| t.name == name)
@@ -436,7 +477,7 @@ impl Servers {
 
     /// Ends HTTP sessions. Stdio children die when the servers drop.
     pub async fn shutdown(&self) {
-        for e in &self.entries {
+        for e in &self.all() {
             let link = e
                 .link
                 .lock()
@@ -453,12 +494,23 @@ impl Servers {
 
 impl Drop for Servers {
     fn drop(&mut self) {
-        for e in &self.entries {
+        for e in &self.all() {
             if let Some(t) = e.task.lock().unwrap_or_else(PoisonError::into_inner).take() {
                 t.abort();
             }
         }
     }
+}
+
+fn entry_of(cfg: ServerCfg) -> Arc<Entry> {
+    Arc::new(Entry {
+        cfg,
+        state: Mutex::new(State::Connecting),
+        link: Mutex::new(None),
+        protocol: Mutex::new(String::new()),
+        reported: AtomicBool::new(false),
+        task: Mutex::new(None),
+    })
 }
 
 fn fail(e: &Entry, changed: &Notify, why: String) {
