@@ -302,7 +302,7 @@ pub fn working(
                 theme.style(TextRole::Running),
             ),
             Span::styled(
-                format!("{}{}", sanitise(&text), theme.ellipsis()),
+                format!("{}{}", sanitise(text), theme.ellipsis()),
                 theme.style(role),
             ),
             Span::styled(
