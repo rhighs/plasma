@@ -67,6 +67,7 @@ These keys are fixed. They apply when no popup, request, workflow surface or ove
 | `alt+enter`, `ctrl+j` | Insert a newline. `shift+enter` too, where the terminal reports it apart from `enter`. |
 | `ctrl+c` | In this order: leave shell mode (empty draft), interrupt the running turn, clear the draft, quit. |
 | `ctrl+u` | Clear the draft. |
+| `ctrl+a` | With text in the draft, select all of it; `backspace` or `delete` then erases it and typing replaces it. On an empty draft it opens the tasks overlay. |
 | `ctrl+l` | Write the transcript again at the current width. |
 | `esc` | Leave shell mode when the draft is empty. Otherwise close the top overlay, then return to the parent session. |
 | `!` (empty draft) | Toggle shell mode. A submitted draft then runs as a shell command. |

@@ -166,6 +166,30 @@ fn a_selection_is_rendered_in_reverse_video() -> Test {
     Ok(())
 }
 
+#[test]
+fn select_all_highlights_every_character_of_a_multiline_draft() -> Test {
+    let mut state = ready();
+    state.composer.set_draft("first line\nsecond line");
+    state.composer.editor_mut().select_all();
+    let lines = composer::prompt_lines(&state, 40, theme());
+    assert_eq!(lines.len(), 2);
+    for (line, text) in lines.iter().zip(["first line", "second line"]) {
+        let marked: String = line
+            .spans
+            .iter()
+            .filter(|span| span.style.add_modifier == ratatui::style::Modifier::REVERSED)
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert!(
+            marked.contains(text),
+            "{text:?} is highlighted, got {marked:?}"
+        );
+    }
+    state.composer.editor_mut().delete_selection();
+    assert_eq!(state.composer.draft(), "");
+    Ok(())
+}
+
 fn commands_len(state: &plasma_tui_core::AppState) -> usize {
     state.catalog.commands.items.len()
         + plasma_tui_core::COMMANDS

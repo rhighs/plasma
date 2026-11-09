@@ -329,6 +329,48 @@ fn ctrl_c_interrupts_only_a_running_turn() {
 }
 
 #[test]
+fn ctrl_a_selects_the_draft_and_otherwise_opens_the_tasks_overlay() {
+    let map = KeyMap::default();
+    let mut state = KeyState::default();
+    let drafting = KeyContext {
+        draft_empty: false,
+        ..KeyContext::default()
+    };
+    assert_eq!(
+        state.dispatch(ctrl(KeyCode::Char('a')), &map, &drafting),
+        Some(Action::SelectAll)
+    );
+    let idle = KeyContext::idle();
+    assert_eq!(
+        state.dispatch(ctrl(KeyCode::Char('a')), &map, &idle),
+        Some(Action::OpenAgents)
+    );
+    let popup = KeyContext {
+        popup: true,
+        draft_empty: false,
+        ..KeyContext::default()
+    };
+    assert_eq!(
+        state.dispatch(ctrl(KeyCode::Char('a')), &map, &popup),
+        Some(Action::SelectAll)
+    );
+    let shifted = KeyEvent::new(
+        KeyCode::Char('a'),
+        KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+    );
+    assert_ne!(
+        state.dispatch(shifted, &map, &drafting),
+        Some(Action::SelectAll),
+        "only plain ctrl+a selects"
+    );
+    assert_eq!(
+        state.dispatch(key(KeyCode::Backspace), &map, &drafting),
+        Some(Action::DeleteBackward),
+        "backspace then erases the selection"
+    );
+}
+
+#[test]
 fn escape_precedence_runs_popup_then_request_then_overlay() {
     let map = KeyMap::default();
     let mut state = KeyState::default();

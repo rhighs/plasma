@@ -66,6 +66,41 @@ fn cursor_movement_and_selection_are_char_indexed() {
 }
 
 #[test]
+fn select_all_covers_every_line_and_the_next_edit_replaces_it() {
+    let mut editor = Editor::default();
+    editor.select_all();
+    assert_eq!(
+        editor.selection(),
+        None,
+        "an empty draft has nothing to select"
+    );
+
+    editor.set_text("one\ntwo\nthree");
+    editor.set_cursor(2);
+    editor.select_all();
+    assert_eq!(editor.selection(), Some((0, 13)));
+    assert_eq!(editor.selected_text().as_deref(), Some("one\ntwo\nthree"));
+    assert!(editor.delete_selection());
+    assert!(editor.is_empty());
+    assert_eq!(editor.cursor(), 0);
+
+    editor.set_text("alpha\nbeta");
+    editor.select_all();
+    editor.insert("x");
+    assert_eq!(editor.text(), "x");
+
+    editor.set_text("alpha\nbeta");
+    editor.select_all();
+    editor.move_left();
+    assert_eq!(
+        editor.selection(),
+        None,
+        "an arrow key collapses the selection"
+    );
+    assert_eq!(editor.text(), "alpha\nbeta");
+}
+
+#[test]
 fn history_steps_through_submissions_and_restores_the_draft() {
     let mut composer = Composer::default();
     composer.set_draft("alpha");

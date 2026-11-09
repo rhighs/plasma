@@ -300,6 +300,7 @@ pub enum Action {
     SelectDown,
     SelectHome,
     SelectEnd,
+    SelectAll,
     DeleteBackward,
     DeleteForward,
     Insert(char),
@@ -435,6 +436,7 @@ fn popup_key(key: KeyEvent) -> Option<Action> {
         KeyCode::End => Some(Action::End),
         KeyCode::Backspace => Some(Action::DeleteBackward),
         KeyCode::Delete => Some(Action::DeleteForward),
+        KeyCode::Char('a') if key.modifiers == KeyModifiers::CONTROL => Some(Action::SelectAll),
         KeyCode::Char(value) if plain(key) => Some(Action::Insert(value)),
         _ => None,
     }
@@ -644,6 +646,12 @@ fn global_key(key: KeyEvent, map: &KeyMap, context: &KeyContext) -> Option<Actio
         };
     }
     if key.modifiers.contains(KeyModifiers::CONTROL) {
+        if key.modifiers == KeyModifiers::CONTROL
+            && key.code == KeyCode::Char('a')
+            && !context.draft_empty
+        {
+            return Some(Action::SelectAll);
+        }
         return control_key(key, map);
     }
     if key.modifiers.contains(KeyModifiers::SHIFT) {

@@ -934,6 +934,7 @@ impl Runtime {
             Action::SelectDown => self.edit(|editor| editor.select_down()),
             Action::SelectHome => self.edit(|editor| editor.select_home()),
             Action::SelectEnd => self.edit(|editor| editor.select_end()),
+            Action::SelectAll => self.edit(|editor| editor.select_all()),
             Action::DeleteBackward => self.delete_backward(),
             Action::DeleteForward => self.edit(|editor| editor.delete_forward()),
             Action::Insert(value) => self.insert(value),
