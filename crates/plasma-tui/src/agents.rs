@@ -12,7 +12,7 @@ use crate::theme::{GlyphTier, TextRole, Theme};
 use crate::transcript::tool_verb;
 use plasma_protocol::{TaskInfo, TaskStatus};
 use plasma_tui_core::transcript::tool_detail;
-use plasma_tui_core::{AppState, AssistantPart, MessageKind};
+use plasma_tui_core::{AppState, AssistantPart, MessageKind, ToolStatus};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use std::collections::HashSet;
@@ -258,9 +258,6 @@ fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> L
     clip_line(Line::from(spans), width, theme)
 }
 
-/// Columns the working line gives the activity before the clock and the key.
-const ACTIVITY_WIDTH: u16 = 48;
-
 pub fn spinner(now: f64, theme: Theme) -> &'static str {
     const BLOCKS: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
     const ASCII: [&str; 4] = ["|", "/", "-", "\\"];
@@ -292,18 +289,11 @@ pub fn working(
         .find(|message| matches!(message.kind, MessageKind::User { .. }))
         .or_else(|| messages.last())
         .map_or(now, |message| message.created);
-    let doing = activity(state, session_id);
-    let (text, role) = match doing.as_deref() {
-        None | Some("thinking") => ("Thinking".to_string(), TextRole::Thinking),
-        Some("writing") => ("Writing".to_string(), TextRole::Primary),
-        Some(other) => (capitalise(other), TextRole::Primary),
+    let (text, role) = match turn_phase(state, session_id) {
+        Phase::Working => ("Working", TextRole::Running),
+        Phase::Writing => ("Writing", TextRole::Primary),
+        Phase::Thinking => ("Thinking", TextRole::Thinking),
     };
-    // A long command would push the clock and the interrupt key off the row.
-    let text = clip_line(Line::from(text), ACTIVITY_WIDTH, theme)
-        .spans
-        .into_iter()
-        .map(|span| span.content.into_owned())
-        .collect::<String>();
     let separator = format!(" {} ", theme.separator());
     Some(clip_line(
         Line::from(vec![
@@ -328,11 +318,34 @@ pub fn working(
     ))
 }
 
-fn capitalise(text: &str) -> String {
-    let mut chars = text.chars();
-    chars.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(chars).collect()
-    })
+enum Phase {
+    Working,
+    Writing,
+    Thinking,
+}
+
+/// What the status row says. The transcript already shows a running tool, so
+/// the row only says that one is running, never which.
+fn turn_phase(state: &AppState, session_id: &str) -> Phase {
+    let messages = state.transcript.messages(session_id);
+    let turn = messages
+        .iter()
+        .rposition(|message| matches!(message.kind, MessageKind::User { .. }))
+        .map_or(messages, |at| &messages[at..]);
+    let mut parts = turn.iter().filter_map(|message| match &message.kind {
+        MessageKind::Assistant(assistant) => Some(&assistant.content),
+        _ => None,
+    });
+    let running = parts.clone().flatten().any(
+        |part| matches!(part, AssistantPart::Tool(tool) if tool.status == ToolStatus::Running),
+    );
+    if running {
+        return Phase::Working;
+    }
+    match parts.next_back().and_then(|content| content.last()) {
+        Some(AssistantPart::Text(_)) => Phase::Writing,
+        _ => Phase::Thinking,
+    }
 }
 
 /// The child's newest activity: the tool it is calling, or whether it is

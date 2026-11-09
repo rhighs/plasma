@@ -1583,6 +1583,114 @@ fn the_working_line_spins_above_the_composer_while_the_session_runs() -> Test {
     Ok(())
 }
 
+fn tool_part(id: &str, state: plasma_protocol::ToolState) -> plasma_protocol::AssistantPart {
+    plasma_protocol::AssistantPart::Tool {
+        id: id.to_string(),
+        name: "shell".to_string(),
+        executed: None,
+        state,
+        time: plasma_protocol::MessageTime {
+            created: 1_200.0,
+            completed: None,
+        },
+    }
+}
+
+#[test]
+fn the_working_line_says_working_while_a_tool_runs_and_never_names_it() -> Test {
+    let running = |id: &str| {
+        tool_part(
+            id,
+            plasma_protocol::ToolState::Running {
+                input: json!({ "command": "cargo test --workspace" }),
+                metadata: None,
+            },
+        )
+    };
+    let done = |id: &str| {
+        tool_part(
+            id,
+            plasma_protocol::ToolState::Completed {
+                input: json!({ "command": "ls" }),
+                content: Vec::new(),
+                metadata: None,
+            },
+        )
+    };
+    let open = |content: Vec<plasma_protocol::AssistantPart>| {
+        let mut message = fixture::assistant("msg_a", 1_000.0, 2_000.0, content);
+        if let plasma_protocol::SessionMessage::Assistant(assistant) = &mut message {
+            assistant.time.completed = None;
+            assistant.time.streamed = None;
+            assistant.finish = None;
+        }
+        message
+    };
+    for (colors, glyphs) in [
+        (ColorTier::TrueColor, GlyphTier::Blocks),
+        (ColorTier::Ansi256, GlyphTier::Blocks),
+        (ColorTier::Ansi16, GlyphTier::Ascii),
+        (ColorTier::Mono, GlyphTier::Ascii),
+    ] {
+        let theme = Theme::new(colors, glyphs, true);
+        let label = |parts: Vec<plasma_protocol::AssistantPart>| -> Result<String, Box<dyn Error>> {
+            let mut state = fixture::ready();
+            fixture::load(&mut state, vec![open(parts)]);
+            state.sessions.set_status("ses_1", SessionStatus::Running);
+            let line = plasma_tui::agents::working(&state, 4_700.0, "ctrl+c", 100, theme)
+                .ok_or("a working line")?;
+            Ok(line_text(&line))
+        };
+        let word = |word: &str| format!("{word}{}", theme.ellipsis());
+        let tail = format!(
+            "{sep}3.7s{sep}ctrl+c to interrupt",
+            sep = format_args!(" {} ", theme.separator())
+        );
+        let thinking = label(vec![done("t1")])?;
+        assert!(
+            thinking.contains(&format!("{}{tail}", word("Thinking"))),
+            "{thinking}"
+        );
+        let working = label(vec![running("t1")])?;
+        assert!(
+            working.contains(&format!("{}{tail}", word("Working"))),
+            "{working}"
+        );
+        assert!(
+            !working.contains("cargo") && !working.contains("shell"),
+            "{working}"
+        );
+        let parallel = label(vec![done("t1"), running("t2"), running("t3")])?;
+        assert!(parallel.contains(&word("Working")), "{parallel}");
+        let one_left = label(vec![done("t1"), done("t2"), running("t3")])?;
+        assert!(one_left.contains(&word("Working")), "{one_left}");
+        let between = label(vec![done("t1"), done("t2")])?;
+        assert!(between.contains(&word("Thinking")), "{between}");
+        let streaming_args = label(vec![tool_part(
+            "t1",
+            plasma_protocol::ToolState::Streaming {
+                input: "{\"command\":\"ca".to_string(),
+            },
+        )])?;
+        assert!(
+            streaming_args.contains(&word("Thinking")),
+            "{streaming_args}"
+        );
+        let writing = label(vec![done("t1"), fixture::text("All done.")])?;
+        assert!(writing.contains(&word("Writing")), "{writing}");
+    }
+    let mut state = fixture::ready();
+    fixture::load(&mut state, vec![open(vec![running("t1")])]);
+    state.sessions.set_status("ses_1", SessionStatus::Running);
+    let line = working(&state, 4_700.0).ok_or("a working line")?;
+    assert_eq!(
+        line.spans[1].style,
+        theme().style(plasma_tui::theme::TextRole::Running),
+        "Working is a running state, not the thinking colour"
+    );
+    Ok(())
+}
+
 #[test]
 fn streaming_reasoning_wraps_like_the_whole_text_at_every_delta() {
     use plasma_tui::layout::wrap_text;
