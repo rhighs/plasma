@@ -725,20 +725,23 @@ impl Runtime {
                         }
                     }
                     Press::Drag | Press::Up => {
-                        if let Some(selection) = &mut self.selection {
+                        if self.chrome_press.is_none()
+                            && let Some(selection) = &mut self.selection
+                        {
                             selection.drag(&self.select_map, column, row);
                         }
                     }
                 }
                 if press == Press::Up {
                     // A click selects nothing and toggles the item under it;
-                    // a drag copies on the next frame.
-                    let chrome_click = self.chrome_press.take() == Some((column, row));
-                    if chrome_click || self.selection.is_some_and(|selection| selection.is_empty())
-                    {
-                        if !chrome_click {
-                            self.selection = None;
+                    // a drag copies on the next frame. A gesture that began
+                    // on chrome is only ever a click.
+                    if let Some(origin) = self.chrome_press.take() {
+                        if origin == (column, row) {
+                            self.click(row);
                         }
+                    } else if self.selection.is_some_and(|selection| selection.is_empty()) {
+                        self.selection = None;
                         self.click(row);
                     } else if self.selection.is_some() {
                         self.copy_selection = true;

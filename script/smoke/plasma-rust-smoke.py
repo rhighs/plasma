@@ -9,6 +9,7 @@ terminal restore and registration cleanup.
     PLASMA_BIN=target/release/plasma script/smoke/plasma-rust-smoke.py
 """
 
+import base64
 import faulthandler
 import fcntl
 import http.server
@@ -267,6 +268,34 @@ def main():
     check("a goal ends on the completion line", p.wait_for("Goal completed"))
     p.submit("/goal status")
     check("goal status shows its progress", p.wait_for("Goal completed: make a.txt say hello (1 continuation)"))
+
+
+    def copies():
+        return [base64.b64decode(m).decode(errors="replace") for m in re.findall(rb"\x1b\]52;c;([A-Za-z0-9+/=]*)", p.raw)]
+
+    def mouse(code, col, row, up=False):
+        p.send(f"\x1b[<{code};{col};{row}{'m' if up else 'M'}")
+
+    draft = " ".join(["alpha", "beta", "gamma", "delta"] * 6)
+    p.send(draft)
+    before = len(copies())
+    mouse(0, 5, 27)
+    mouse(32, 99, 28)
+    mouse(0, 99, 28, up=True)
+    p.pump(0.5)
+    got = copies()[before:]
+    check("a drag over a wrapped draft copies exactly the draft", got == [draft])
+    check("the copy has no border, marker or cursor", bool(got) and not any(c in got[0] for c in "\u2502\u203a\u258a\u256d\u2570"))
+    before = len(copies())
+    mouse(0, 1, 27)
+    mouse(32, 60, 27)
+    mouse(0, 60, 27, up=True)
+    mouse(0, 10, 30)
+    mouse(32, 40, 30)
+    mouse(0, 40, 30, up=True)
+    p.pump(0.5)
+    check("a drag that starts on the border or the status row copies nothing", len(copies()) == before)
+    p.send("\x15")
 
     p.submit("spawn helper")
     check("a background agent reports back", p.wait_for("Agent \u201chelper job\u201d completed", 30))
