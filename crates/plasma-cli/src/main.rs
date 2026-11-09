@@ -23,6 +23,8 @@ mod aclp;
 #[cfg(unix)]
 mod daemon;
 mod insights;
+mod keys;
+mod mcp;
 mod paint;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -36,6 +38,9 @@ Usage:
   plasma logout chatgpt
   plasma init                      create .plasma/config.toml in this directory
   plasma config [--prompt]         show the project's effective settings, or its system prompt
+  plasma config get|set|path       read or change one setting of ~/.plasma/config.toml; plasma config get
+  plasma mcp <list|add|remove|enable|disable|test|import|endurance>
+                                   manage MCP servers; plasma mcp --help
   plasma trust [--list]            let this project's .plasma allow rules and ACLP servers apply, or list trusted projects
   plasma aclp <list|add|remove|enable|disable|test>
                                    manage ACLP servers; plasma aclp --help
@@ -72,6 +77,14 @@ fn main() -> ExitCode {
             Some("logout") => logout(args.get(1).map(String::as_str)),
             Some("doctor") => doctor().await,
             Some("init") => init(),
+            Some("config")
+                if matches!(
+                    args.get(1).map(String::as_str),
+                    Some("get" | "set" | "path")
+                ) =>
+            {
+                keys::run(&args[1..])
+            }
             Some("config") => config(args.get(1).map(String::as_str)),
             Some("trust") => trust(args.get(1).map(String::as_str)),
             Some("aclp") if matches!(args.get(1).map(String::as_str), Some("--help" | "-h")) => {
@@ -79,6 +92,11 @@ fn main() -> ExitCode {
                 Ok(0)
             }
             Some("aclp") => aclp::run(&args[1..]).await,
+            Some("mcp") if matches!(args.get(1).map(String::as_str), Some("--help" | "-h")) => {
+                println!("{}", mcp::USAGE);
+                Ok(0)
+            }
+            Some("mcp") => mcp::run(&args[1..]).await,
             Some("sessions") => insights::sessions(&Paths::get()?.data, &args[1..]),
             Some("trace") => insights::trace(&Paths::get()?.data, &args[1..]),
             Some("insights") => insights::insights(&Paths::get()?.data, &args[1..]),
@@ -106,8 +124,9 @@ struct FileCfg {
     #[serde(default)]
     rule: Vec<RuleCfg>,
     web: Option<WebCfg>,
-    #[serde(default)]
-    mcp: std::collections::BTreeMap<String, plasma_mcp::File>,
+    /// Read and validated by `plasma_kernel::mcpcfg`.
+    #[serde(default, rename = "mcp")]
+    _mcp: serde::de::IgnoredAny,
     /// Read and validated by `plasma_kernel::bindings`.
     #[serde(default, rename = "aclp")]
     _aclp: Vec<serde::de::IgnoredAny>,
@@ -219,13 +238,15 @@ fn load() -> Result<Loaded, String> {
         allow_private: None,
         search: None,
     };
-    let mut mcp: Vec<plasma_mcp::ServerCfg> = Vec::new();
-    let mut mcp_off: Vec<(String, String)> = Vec::new();
+    let mcp_all = plasma_kernel::mcpcfg::find(&cwd, &list)?;
     for dir in plasma_kernel::prompt::layers(&cwd) {
         let trusted = global.as_ref() == Some(&dir)
             || dir.parent().is_some_and(|p| list.iter().any(|t| t == p));
         let mut ignored = 0;
-        let mut mcp_ignored = 0;
+        let mcp_ignored = mcp_all
+            .iter()
+            .filter(|f| !f.trusted && f.cfg.enabled != Some(false) && f.file.parent() == Some(&dir))
+            .count();
         let file = dir.join("config.toml");
         if file.is_file() {
             let text =
@@ -250,27 +271,6 @@ fn load() -> Result<Loaded, String> {
                 web.allow_private = w.allow_private.or(web.allow_private);
                 web.search = w.search.or(web.search);
             }
-            let env = |k: &str| {
-                if trusted {
-                    std::env::var(k).ok()
-                } else {
-                    Some(String::new())
-                }
-            };
-            for (name, f) in cfg.mcp {
-                let server = plasma_mcp::parse(&name, f, &env)
-                    .map_err(|e| format!("{}: {e}", file.display()))?;
-                mcp.retain(|s| s.name != name);
-                mcp_off.retain(|(n, _)| *n != name);
-                match server {
-                    Some(_) if !trusted => {
-                        mcp_ignored += 1;
-                        mcp_off.push((name, "its project is not trusted; run plasma trust".into()));
-                    }
-                    Some(s) => mcp.push(s),
-                    None => mcp_off.push((name, "set enabled = true to run it".into())),
-                }
-            }
             model = cfg.model.or(model);
             effort = cfg.effort.or(effort);
             if global.as_ref() == Some(&dir) {
@@ -289,6 +289,10 @@ fn load() -> Result<Loaded, String> {
             mcp_ignored,
         });
     }
+    let plasma_kernel::mcpcfg::Resolved {
+        run: mcp,
+        off: mcp_off,
+    } = plasma_kernel::mcpcfg::resolve(&mcp_all)?;
     let cells = plasma_provider::catalog(&paths.cells()).map_err(|e| e.to_string())?;
     let search = match web.search {
         Some(s) => search(s, &paths.creds())?,

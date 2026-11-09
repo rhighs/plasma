@@ -339,6 +339,8 @@ pub fn candidates(cwd: &Path, have: &[String]) -> Vec<Cand> {
     all
 }
 
+pub type Imported = (String, Result<(), String>);
+
 /// Writes the chosen entries to `~/.plasma/config.toml`, each result apart so
 /// one bad entry never stops the rest. `ids` empty means every importable one.
 pub fn import(
@@ -346,7 +348,7 @@ pub fn import(
     trusted: &[PathBuf],
     creds: &Path,
     ids: &[String],
-) -> Result<Vec<(String, Result<(), String>)>, String> {
+) -> Result<Vec<Imported>, String> {
     let have: Vec<String> = crate::mcpcfg::find(cwd, trusted)?
         .into_iter()
         .map(|f| f.name)

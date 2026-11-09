@@ -320,7 +320,8 @@ fn read(file: &Path) -> Result<String, String> {
     }
 }
 
-pub(crate) fn save(file: &Path, text: &str) -> Result<(), String> {
+/// Replaces `file` with `text` through a temp file, keeping its permissions.
+pub fn save(file: &Path, text: &str) -> Result<(), String> {
     let err = |e: std::io::Error| format!("{}: {e}", file.display());
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir).map_err(err)?;
