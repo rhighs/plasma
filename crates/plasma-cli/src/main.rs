@@ -706,11 +706,6 @@ async fn run(args: &[String]) -> Result<u8, String> {
         };
         (url, password, running)
     };
-    if yolo {
-        eprintln!(
-            "plasma: YOLO mode: permission prompts bypassed, including outside the project; deny rules and safety checks still apply"
-        );
-    }
     tokio::spawn(async { while tokio::signal::ctrl_c().await.is_ok() {} });
     launch["directory"] = json!(l.dir);
     let handshake = json!({
