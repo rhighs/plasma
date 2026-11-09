@@ -58,5 +58,4 @@ Valid types are `feat`, `fix`, `docs`, `chore`, `refactor`, and `test`. Scopes a
 
 ## Checks
 
-- `./script/gate` from the repository root is the gate: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo build --workspace --locked` and `cargo test --workspace --locked`. CI (`.github/workflows/rust.yml`) runs it plus the release replay budget, the PTY smoke and an install check.
-- During focused iteration, run `cargo test -p <crate>` and `cargo clippy -p <crate> --all-targets -- -D warnings`.
+- There is no local full-workspace gate. Verify what you changed: `cargo fmt --all -- --check`, `cargo clippy -p <crate> --all-targets -- -D warnings` and `cargo test -p <crate>` for each touched crate, plus `cargo test -p plasma-protocol --test contract` for protocol changes. CI (`.github/workflows/rust.yml`) runs the whole workspace (fmt, clippy, build, tests), the release replay budget, the PTY smoke and an install check.

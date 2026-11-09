@@ -113,7 +113,7 @@ plasma-tui ──HTTP + SSE──▶ plasma-server ──▶ plasma-kernel ─�
 ```sh
 cargo build -p plasma-cli -p plasma-tui
 target/debug/plasma                            # finds plasma-tui next to itself
-./script/gate                                  # fmt, clippy, build, tests
+cargo test -p <crate>                          # focused tests; CI runs the whole workspace
 python3 -I script/smoke/plasma-rust-smoke.py   # terminal smoke test against a mock provider
 ```
 
