@@ -276,6 +276,7 @@ pub fn task(
         agent: Some("explore".to_string()),
         model: None,
         background: true,
+        kind: None,
         isolation: None,
         worktree: None,
         workflow: None,

@@ -1200,6 +1200,7 @@ pub struct QueuedItem {
     pub text: String,
     pub description: Option<String>,
     pub source: Option<String>,
+    pub status: Option<plasma_protocol::TaskStatus>,
 }
 
 impl AppState {

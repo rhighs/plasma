@@ -2127,6 +2127,11 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
                                 .and_then(|metadata| metadata.get("source"))
                                 .and_then(Value::as_str)
                                 .map(str::to_string),
+                            status: data
+                                .item
+                                .payload
+                                .get("metadata")
+                                .and_then(crate::transcript::task_status),
                         },
                     );
                 }
@@ -2349,6 +2354,7 @@ fn inbox_delivered(state: &mut AppState, created: f64, data: &InboxRef) -> Vec<E
             text: item.text,
             description: item.description,
             source: item.source,
+            status: item.status,
         }
     } else {
         MessageKind::User { text: item.text }

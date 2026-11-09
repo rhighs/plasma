@@ -209,7 +209,7 @@ pub fn subagents<'a>(workflow: &'a WorkflowState, active: Option<&str>) -> Vec<S
     };
     let mut tasks: Vec<&TaskInfo> = workflow
         .tasks()
-        .filter(|task| task.parent_id == active)
+        .filter(|task| task.parent_id == active && task.kind.as_deref() != Some("shell"))
         .collect();
     tasks.sort_by(|left, right| {
         left.time
@@ -628,7 +628,12 @@ impl Renderer {
             Item::Subagent(_) => CacheKey::Live,
         };
         let foldable = match item {
-            Item::Block(block) => matches!(block.kind, BlockKind::ToolRun(_)),
+            Item::Block(block) => {
+                matches!(
+                    block.kind,
+                    BlockKind::ToolRun(_) | BlockKind::TaskNote { .. }
+                )
+            }
             Item::Spawner(_) | Item::Subagent(_) => true,
         };
         let folds = if foldable { self.folds } else { 0 };
@@ -654,6 +659,7 @@ impl Renderer {
                         self.render_tool_run(&block.id, &rest, now, inner)
                     }
                     BlockKind::ToolRun(run) => self.render_tool_run(&block.id, run, now, inner),
+                    BlockKind::TaskNote { .. } => self.render_task_note(block, inner),
                     _ => (self.render_block(block, now, inner), Vec::new()),
                 },
                 Item::Subagent(block) => self.render_subagent(block, now, inner),
@@ -862,6 +868,7 @@ impl Renderer {
                 lines
             }
             BlockKind::Hook(note) => self.render_hook(note, width),
+            BlockKind::TaskNote { .. } => self.render_task_note(block, width).0,
             BlockKind::McpFailed { server, reason } => wrap_spans(
                 &[
                     Span::styled(
@@ -884,6 +891,43 @@ impl Renderer {
                 self.theme.style(TextRole::Faint),
             ))],
         }
+    }
+
+    /// A background task's completion: one row, its result below once opened.
+    fn render_task_note(
+        &self,
+        block: &Block,
+        width: u16,
+    ) -> (Vec<Line<'static>>, Vec<(Range<usize>, Fold)>) {
+        let BlockKind::TaskNote { text, status, body } = &block.kind else {
+            return (Vec::new(), Vec::new());
+        };
+        let theme = self.theme;
+        let (_, tone) = task_label(*status);
+        let glyph = match status {
+            TaskStatus::Completed => theme.check(),
+            TaskStatus::Failed | TaskStatus::TimedOut | TaskStatus::Cancelled => theme.cross(),
+            _ => theme.arrow(),
+        };
+        let mut lines = vec![clip_line(
+            Line::from(vec![
+                Span::styled(format!("{glyph} "), theme.style(tone)),
+                Span::styled(one_line(text), theme.style(TextRole::Dim)),
+            ]),
+            width,
+            theme,
+        )];
+        if self.expand_all || self.open_items.contains(&block.id) {
+            let mut rows = wrap_text(
+                body,
+                width.saturating_sub(INDENT).min(PROSE_WIDTH),
+                theme.style(TextRole::Faint),
+            );
+            rows.truncate(EXPANDED_LINES);
+            lines.extend(indent(rows, INDENT));
+        }
+        let targets = vec![(0..lines.len(), Fold::Item(block.id.clone()))];
+        (lines, targets)
     }
 
     /// An ACLP server's decision: one header row, then what it injected or

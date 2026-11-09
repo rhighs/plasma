@@ -8,7 +8,8 @@
 
 use plasma_protocol::{
     AssistantMessage, CompactionMessage, CompactionReason, CompactionState, FinishReason, ModelRef,
-    RetryInfo, SessionMessage, SessionOutcome, StructuredError, TokenUsage, ToolContent, ToolState,
+    RetryInfo, SessionMessage, SessionOutcome, StructuredError, TaskStatus, TokenUsage,
+    ToolContent, ToolState,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -250,9 +251,11 @@ pub enum MessageKind {
     Synthetic {
         text: String,
         description: Option<String>,
-        /// `metadata.source` of the message, such as `subagent` for the
-        /// completion notice core sends a parent when a background child ends.
+        /// `metadata.source` of the message, such as `task` for the
+        /// completion notice core sends a parent when a background task ends.
         source: Option<String>,
+        /// How the tasks of a `task` message ended, when known.
+        status: Option<TaskStatus>,
     },
     Notice {
         text: String,
@@ -410,6 +413,7 @@ impl TranscriptMessage {
                             text: synthetic.text.clone(),
                             description: synthetic.description.clone(),
                             source: Some("aclp".to_string()),
+                            status: None,
                         },
                         MessageKind::Hook,
                     ),
@@ -429,6 +433,7 @@ impl TranscriptMessage {
                         .and_then(|metadata| metadata.get("source"))
                         .and_then(serde_json::Value::as_str)
                         .map(str::to_string),
+                    status: synthetic.metadata.as_ref().and_then(task_status),
                 },
                 local: false,
                 revision: 0,
@@ -731,6 +736,13 @@ pub enum BlockKind {
     /// A system or synthetic message the model also reads: markdown.
     System {
         text: String,
+    },
+    /// A background task's completion: one line, with its result behind a
+    /// click.
+    TaskNote {
+        text: String,
+        status: TaskStatus,
+        body: String,
     },
     Rejected {
         text: String,
@@ -1440,6 +1452,25 @@ fn message_blocks(message: &TranscriptMessage, reasoning_visible: bool) -> Vec<B
             });
         }
         MessageKind::Synthetic {
+            text,
+            description,
+            source: Some(source),
+            status,
+        } if source == "task" => blocks.push(Block {
+            id: BlockId::new(message.id.clone(), 0),
+            kind: BlockKind::TaskNote {
+                text: description.as_ref().unwrap_or(text).clone(),
+                status: status.unwrap_or(TaskStatus::Completed),
+                body: text
+                    .replace("<task-notification>", "")
+                    .replace("</task-notification>", "")
+                    .trim()
+                    .to_string(),
+            },
+            complete: !message.local,
+            version: message.revision,
+        }),
+        MessageKind::Synthetic {
             text, description, ..
         } => {
             blocks.push(Block {
@@ -1656,6 +1687,27 @@ fn code_calls(code: &str) -> String {
 
 /// A background agent's completion arrives as a `<task-notification>` user
 /// prompt; it shows as its one-line summary, not as something the user typed.
+/// How the tasks a `task` message covers ended: failed if any failed,
+/// cancelled if all were, otherwise completed.
+pub(crate) fn task_status(metadata: &serde_json::Value) -> Option<TaskStatus> {
+    let list = metadata.get("tasks")?.as_array()?;
+    let has = |s: &str| {
+        list.iter()
+            .any(|t| t.get("status").and_then(serde_json::Value::as_str) == Some(s))
+    };
+    Some(if has("failed") {
+        TaskStatus::Failed
+    } else if !list.is_empty()
+        && list
+            .iter()
+            .all(|t| t.get("status").and_then(serde_json::Value::as_str) == Some("cancelled"))
+    {
+        TaskStatus::Cancelled
+    } else {
+        TaskStatus::Completed
+    })
+}
+
 pub fn task_notification(text: &str) -> Option<String> {
     let body = text.trim().strip_prefix("<task-notification>")?;
     let summary = body
