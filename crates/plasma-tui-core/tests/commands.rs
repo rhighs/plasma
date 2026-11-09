@@ -1168,6 +1168,43 @@ fn effort_opens_a_picker_and_sets_the_session_models_effort() -> Test {
 }
 
 #[test]
+fn effort_marks_the_models_default_and_says_when_it_has_none() -> Test {
+    let mut state = ready();
+    let mut info = session_info("ses_1", None, "", 1.0, 0.0)?;
+    info.model = Some(ModelRef {
+        id: "gpt-x".to_string(),
+        provider_id: "gw".to_string(),
+        variant: None,
+    });
+    update(&mut state, Msg::SessionLoaded(Box::new(info)));
+    let mut gpt = model("gpt-x", "gw")?;
+    gpt.variants = serde_json::from_value(json!([
+        { "id": "none" }, { "id": "low" }, { "id": "xhigh", "default": true }
+    ]))?;
+    let plain = model("plain", "gw")?;
+    update(&mut state, Msg::ModelsLoaded(vec![gpt, plain]));
+    let rows = match plasma_tui_core::overlay::rows(&state, Overlay::Effort, "") {
+        plasma_tui_core::overlay::Rows::Items(rows) => rows,
+        other => return Err(format!("{other:?}").into()),
+    };
+    let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(ids, ["default", "none", "low", "xhigh"]);
+    let marked: Vec<&str> = rows
+        .iter()
+        .filter(|r| {
+            r.detail
+                .as_deref()
+                .is_some_and(|d| d.contains("the model's default"))
+        })
+        .map(|r| r.id.as_str())
+        .collect();
+    assert_eq!(marked, ["xhigh"]);
+    assert!(submitted(&mut state, "/effort high").is_empty());
+    assert!(last_notice(&state).contains("it offers none, low, xhigh"));
+    Ok(())
+}
+
+#[test]
 fn connect_runs_oauth_and_a_code_finishes_it() -> Test {
     let mut state = full();
     submitted(&mut state, "/connect");

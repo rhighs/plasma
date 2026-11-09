@@ -464,7 +464,7 @@ impl Kernel {
                 budget: None,
                 clear: compact::clear(&m),
             };
-            m.cell.tune(&mut req, m.effort);
+            m.cell.tune(&mut req, &m.effort);
             let mid = id("msg");
             self.append(vec![
                 ev(

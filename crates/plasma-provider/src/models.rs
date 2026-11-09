@@ -1,19 +1,53 @@
 //! Each provider's documented list-models API. Every listing keeps only
 //! models that chat, and tool use where the provider says so.
 
+use std::path::Path;
+
 use futures_util::future::join_all;
 use serde_json::{Value, json};
 
 use crate::cell::{Auth, Cell, Key, Wire};
+use crate::effort::{self, Levels};
 use crate::error::Error;
 use crate::stream::authorize;
 
 /// A model a provider lists, with the limits it reports.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Listed {
     pub id: String,
     pub context: Option<u32>,
     pub output: Option<u32>,
+    /// The reasoning levels the provider's own list reports for the model.
+    pub levels: Option<Levels>,
+}
+
+/// `models`, and what its answers say about each model's reasoning levels, plus
+/// a LiteLLM gateway's `/model/info`. The levels are kept for the life of the
+/// process (`Cell::levels` reads them) and, with `dir`, on disk for a day.
+pub async fn discover(
+    http: &reqwest::Client,
+    cell: &Cell,
+    key: Option<&Key>,
+    dir: Option<&Path>,
+) -> Result<Vec<Listed>, Error> {
+    let listed = models(http, cell, key).await?;
+    effort::learn(http, cell, key, &listed).await;
+    if let Some(dir) = dir {
+        effort::save(dir, cell);
+    }
+    Ok(listed)
+}
+
+/// Loads the levels saved under `dir`; false when they are missing or older
+/// than a day, so the caller should discover again.
+pub fn saved(dir: &Path, cell: &Cell) -> bool {
+    effort::load(dir, cell)
+}
+
+/// Drops what is known about `cell`'s levels, in memory and under `dir`.
+pub fn forget(dir: &Path, cell: &Cell) {
+    effort::forget(cell);
+    effort::drop_saved(dir, cell);
 }
 
 /// The provider's chat models, in the order it lists them.
@@ -76,7 +110,11 @@ async fn fetch(
                 .collect();
             all.sort_by_key(|m| m["priority"].as_i64().unwrap_or(i64::MAX));
             all.into_iter()
-                .filter_map(|m| listed(&m["slug"], &m["context_window"], &Value::Null))
+                .filter_map(|m| {
+                    let mut l = listed(&m["slug"], &m["context_window"], &Value::Null)?;
+                    l.levels = effort::codex(m);
+                    Some(l)
+                })
                 .collect()
         }
         "generativelanguage.googleapis.com" => {
@@ -115,11 +153,13 @@ async fn fetch(
                                     || has(&m["architecture"]["output_modalities"], "text"))
                         })
                         .filter_map(|m| {
-                            listed(
+                            let mut l = listed(
                                 &m["id"],
                                 &m["context_length"],
                                 &m["top_provider"]["max_completion_tokens"],
-                            )
+                            )?;
+                            l.levels = effort::openrouter(m);
+                            Some(l)
                         }),
                 );
                 if n == 0 || offset as u64 >= v["total_count"].as_u64().unwrap_or(0) {
@@ -216,7 +256,9 @@ async fn fetch(
                                 .map(|(_, v)| v.clone())
                         })
                         .unwrap_or(Value::Null);
-                    listed(&json!(name), &ctx, &Value::Null)
+                    let mut l = listed(&json!(name), &ctx, &Value::Null)?;
+                    l.levels = effort::ollama(&show);
+                    Some(l)
                 })
                 .collect()
         }
@@ -224,7 +266,11 @@ async fn fetch(
             let root = base.trim_end_matches("/v1");
             list(&get(format!("{root}/api/v1/models")).await?, "models")
                 .filter(|m| m["type"].as_str() == Some("llm"))
-                .filter_map(|m| listed(&m["key"], &m["max_context_length"], &Value::Null))
+                .filter_map(|m| {
+                    let mut l = listed(&m["key"], &m["max_context_length"], &Value::Null)?;
+                    l.levels = effort::lmstudio(m);
+                    Some(l)
+                })
                 .collect()
         }
         _ if cell.wire == Wire::Anthropic => {
@@ -232,10 +278,11 @@ async fn fetch(
             let mut after = String::new();
             loop {
                 let v = get(format!("{base}/models?limit=1000{after}")).await?;
-                out.extend(
-                    list(&v, "data")
-                        .filter_map(|m| listed(&m["id"], &m["max_input_tokens"], &m["max_tokens"])),
-                );
+                out.extend(list(&v, "data").filter_map(|m| {
+                    let mut l = listed(&m["id"], &m["max_input_tokens"], &m["max_tokens"])?;
+                    l.levels = effort::anthropic(m);
+                    Some(l)
+                }));
                 match v["last_id"].as_str() {
                     Some(last) if v["has_more"].as_bool() == Some(true) => {
                         after = format!("&after_id={last}");
@@ -271,6 +318,7 @@ fn listed(id: &Value, context: &Value, output: &Value) -> Option<Listed> {
         id: id.as_str().filter(|s| !s.is_empty())?.to_owned(),
         context: n(context),
         output: n(output),
+        levels: None,
     })
 }
 
@@ -348,6 +396,7 @@ mod tests {
             auth,
             headers: Vec::new(),
             models: Vec::new(),
+            reasoning: crate::Reasoning::default(),
         }
     }
 
@@ -496,7 +545,8 @@ mod tests {
             [Listed {
                 id: "grok".into(),
                 context: Some(256_000),
-                output: None
+                output: None,
+                levels: None
             }]
         );
         Ok(())
@@ -527,7 +577,8 @@ mod tests {
             [Listed {
                 id: "kimi".into(),
                 context: Some(262_144),
-                output: Some(32_768)
+                output: Some(32_768),
+                levels: None
             }]
         );
         assert!(requests(&seen)[0].contains("authorization: bearer oc"));
@@ -576,7 +627,8 @@ mod tests {
             [Listed {
                 id: "qwen".into(),
                 context: Some(32_768),
-                output: None
+                output: None,
+                levels: None
             }]
         );
         let chatgpt = cell(format!("{url}/v1"), Wire::OpenaiResponses, Auth::ChatGpt);

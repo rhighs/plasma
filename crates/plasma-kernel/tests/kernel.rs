@@ -9,7 +9,7 @@ use plasma_kernel::{
     Action, Admission, Binding, Config, Delivery, Error, Hook, Kernel, Lifecycle, NewSession,
     Outcome, Reply, Rule, Signal, kind, result_schema,
 };
-use plasma_provider::{Auth, Cell, Effort, Model, Price, Wire};
+use plasma_provider::{Auth, Cell, Effort, Model, Price, Reasoning, Wire};
 use plasma_store::{Event, NewEvent, Store};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -201,6 +201,7 @@ fn cfg(dir: &Path, url: &str) -> Config {
                 ..Model::default()
             },
         ],
+        reasoning: Reasoning::default(),
     };
     let mut cfg = Config::new(vec![cell], dir.join("cred"));
     cfg.model = Some("fake/m1".into());
@@ -1837,7 +1838,7 @@ async fn a_request_carries_the_models_output_cap_and_the_configured_effort() -> 
     let (url, bodies) = serve(vec![text("a"), text("b")]).await?;
     let mut c = cfg(&e.data, &url);
     c.cells[0].models[0].max_output = Some(5000);
-    c.cells[0].models[0].effort = Some(Effort::Max);
+    c.cells[0].models[0].effort = Some(Effort::MAX);
     let k = Kernel::open(&e.data, c)?;
     let sid = session(&k, &e).await?;
     let mut rx = k.subscribe();
@@ -1853,6 +1854,32 @@ async fn a_request_carries_the_models_output_cap_and_the_configured_effort() -> 
     assert_eq!(b[1]["reasoning_effort"], "low");
     assert_eq!(b[1]["model"], "m1");
     assert!(k.set_model(&sid, "fake/m1#huge").await.is_err());
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_explicit_effort_must_be_one_the_model_declares() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![text("a")]).await?;
+    let mut c = cfg(&e.data, &url);
+    c.cells[0].models[0].efforts = Some(vec!["none".parse()?, "low".parse()?, "xhigh".parse()?]);
+    let k = Kernel::open(&e.data, c)?;
+    let sid = session(&k, &e).await?;
+    let err = k
+        .set_model(&sid, "fake/m1#medium-plus")
+        .await
+        .err()
+        .map(|x| x.to_string())
+        .unwrap_or_default();
+    assert!(err.contains("has no effort `medium-plus`"), "{err}");
+    assert!(err.contains("none, low, xhigh"), "{err}");
+    assert!(k.set_model(&sid, "fake/m1#high").await.is_ok());
+    k.set_model(&sid, "fake/m1#xhigh").await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "one").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    assert_eq!(bodies_of(&bodies)?[0]["reasoning_effort"], "xhigh");
     k.shutdown().await;
     Ok(())
 }

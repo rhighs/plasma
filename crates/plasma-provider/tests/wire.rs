@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use plasma_provider::{
-    Auth, Cell, Clear, Delta, Effort, Error, Finish, Key, Message, Model, ModelRequest, Part, Role,
-    Tool, Usage, Wire, http_client, stream,
+    Auth, Cell, Clear, Delta, Effort, Error, Finish, Key, Message, Model, ModelRequest, Part,
+    Reasoning, Role, Tool, Usage, Wire, http_client, stream,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -84,6 +84,7 @@ fn cell(wire: Wire, base_url: &str) -> Cell {
         },
         headers: vec![("x-extra".into(), "1".into())],
         models: Vec::new(),
+        reasoning: Reasoning::default(),
     }
 }
 
@@ -235,7 +236,7 @@ async fn anthropic_clearing_is_a_context_management_edit() -> Test {
             batch: 8,
             exclude: vec!["agent".into()],
         }),
-        effort: Some(Effort::Low),
+        effort: Some(Effort::LOW),
         ..request()
     };
     let s = stream(
@@ -315,7 +316,7 @@ async fn tuned(c: &Cell, model: &str, effort: Effort) -> Result<Value, Box<dyn s
     c.base_url = url;
     let mut req = request();
     req.model = model.into();
-    c.tune(&mut req, effort);
+    c.tune(&mut req, &effort);
     let s = stream(&http_client()?, &c, Some(&Key::new("k")), &req, IDLE).await?;
     let _: Vec<_> = s.collect().await;
     let raw = server.await??;
@@ -327,46 +328,46 @@ async fn tuned(c: &Cell, model: &str, effort: Effort) -> Result<Value, Box<dyn s
 #[tokio::test]
 async fn tune_sends_each_models_output_cap_and_reasoning() -> Test {
     let a = cell(Wire::Anthropic, "");
-    let b = tuned(&a, "claude-opus-5-5", Effort::High).await?;
+    let b = tuned(&a, "claude-opus-5-5", Effort::HIGH).await?;
     assert_eq!(b["max_tokens"], 128_000);
     assert_eq!(
         b["thinking"],
         json!({ "type": "adaptive", "display": "summarized" })
     );
     assert_eq!(b["output_config"], json!({ "effort": "high" }));
-    let b = tuned(&a, "claude-sonnet-4-6", Effort::Max).await?;
+    let b = tuned(&a, "claude-sonnet-4-6", Effort::MAX).await?;
     assert_eq!(b["output_config"], json!({ "effort": "max" }));
-    let b = tuned(&a, "claude-opus-4-5-20251101", Effort::Max).await?;
+    let b = tuned(&a, "claude-opus-4-5-20251101", Effort::MAX).await?;
     assert_eq!(b["max_tokens"], 64_000);
     assert_eq!(
         b["thinking"],
-        json!({ "type": "enabled", "budget_tokens": 32_000 })
+        json!({ "type": "enabled", "budget_tokens": 16_384 })
     );
     assert_eq!(b["output_config"], json!({ "effort": "high" }));
-    let b = tuned(&a, "claude-haiku-4-5", Effort::Medium).await?;
+    let b = tuned(&a, "claude-haiku-4-5", Effort::MEDIUM).await?;
     assert_eq!(
         b["thinking"],
         json!({ "type": "enabled", "budget_tokens": 4096 })
     );
     assert!(b.get("output_config").is_none(), "{b}");
-    let b = tuned(&a, "some-proxy-model", Effort::High).await?;
+    let b = tuned(&a, "some-proxy-model", Effort::HIGH).await?;
     assert_eq!(b["max_tokens"], 32_000);
     assert!(b.get("thinking").is_none() && b.get("output_config").is_none());
 
     let r = cell(Wire::OpenaiResponses, "");
-    let b = tuned(&r, "gpt-5.2", Effort::Max).await?;
+    let b = tuned(&r, "gpt-5.2", Effort::MAX).await?;
     assert_eq!(b["max_output_tokens"], 128_000);
     assert_eq!(
         b["reasoning"],
         json!({ "effort": "high", "summary": "auto" })
     );
-    let b = tuned(&r, "gpt-6.1-sol", Effort::Max).await?;
+    let b = tuned(&r, "gpt-6.1-sol", Effort::MAX).await?;
     assert_eq!(b["reasoning"]["effort"], "max");
-    let b = tuned(&r, "gpt-4.1", Effort::High).await?;
+    let b = tuned(&r, "gpt-4.1", Effort::HIGH).await?;
     assert!(b.get("reasoning").is_none() && b.get("max_output_tokens").is_none());
 
     let mut c = cell(Wire::OpenaiChat, "");
-    let b = tuned(&c, "llama", Effort::High).await?;
+    let b = tuned(&c, "llama", Effort::HIGH).await?;
     assert!(
         b.get("max_tokens").is_none() && b.get("reasoning_effort").is_none(),
         "{b}"
@@ -376,9 +377,10 @@ async fn tune_sends_each_models_output_cap_and_reasoning() -> Test {
         price: None,
         max_output: Some(16_384),
         context: Some(131_072),
-        effort: Some(Effort::Medium),
+        effort: Some(Effort::MEDIUM),
+        ..Model::default()
     });
-    let b = tuned(&c, "qwq", Effort::High).await?;
+    let b = tuned(&c, "qwq", Effort::HIGH).await?;
     assert_eq!(b["max_tokens"], 16_384);
     assert_eq!(b["reasoning_effort"], "medium");
     assert_eq!(c.spec("qwq").context, Some(131_072));

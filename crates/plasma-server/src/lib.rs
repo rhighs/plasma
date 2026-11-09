@@ -24,7 +24,7 @@ use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use plasma_kernel::{Admission, Attachment, Kernel, NewSession, Reply, Signal, Tail};
 use plasma_protocol::{Method, OPERATIONS, OperationSpec, ResponseKind, USERNAME};
-use plasma_provider::{Cell, Effort, Listed};
+use plasma_provider::{Cell, Listed};
 use plasma_store::Reader;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
@@ -306,6 +306,10 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
         }])),
         "location.get" => Ok(view::location(&dir())),
         "location.reload" => {
+            app.listed.lock().await.clear();
+            for c in app.k.cells() {
+                plasma_provider::forget(&app.k.discovery_dir(), &c);
+            }
             aclp::reload(app, &dir())?;
             Ok(Value::Null)
         }
@@ -1059,12 +1063,13 @@ async fn models(app: &App) -> Vec<Value> {
             .collect()
     };
     let http = plasma_provider::http_client().ok();
+    let dir = app.k.discovery_dir();
     let found = futures_util::future::join_all(want.into_iter().map(|c| async {
         let http = http.as_ref()?;
         let key = plasma_provider::key(http, c, app.k.cred_dir()).await.ok()?;
         let models = tokio::time::timeout(
             Duration::from_secs(10),
-            plasma_provider::models(http, c, key.as_ref()),
+            plasma_provider::discover(http, c, key.as_ref(), Some(&dir)),
         )
         .await
         .ok()?
@@ -1084,8 +1089,7 @@ async fn models(app: &App) -> Vec<Value> {
                     .iter()
                     .map(|m| Listed {
                         id: m.id.clone(),
-                        context: None,
-                        output: None,
+                        ..Listed::default()
                     })
                     .collect()
             };
@@ -1107,8 +1111,7 @@ async fn models(app: &App) -> Vec<Value> {
                 provider.to_owned(),
                 Listed {
                     id: id.to_owned(),
-                    context: None,
-                    output: None,
+                    ..Listed::default()
                 },
             ),
         );
@@ -1121,10 +1124,17 @@ async fn models(app: &App) -> Vec<Value> {
                 .find(|c| &c.name == provider)
                 .map(|c| c.spec(id))
                 .unwrap_or_default();
-            let variants: Vec<Value> = [Effort::Low, Effort::Medium, Effort::High, Effort::Max]
-                .into_iter()
-                .filter(|e| spec.effort.is_some_and(|top| *e <= top))
-                .map(|e| json!({ "id": e.as_str() }))
+            let variants: Vec<Value> = spec
+                .levels
+                .efforts
+                .iter()
+                .map(|e| {
+                    if spec.levels.default.as_ref() == Some(e) {
+                        json!({ "id": e.as_str(), "default": true })
+                    } else {
+                        json!({ "id": e.as_str() })
+                    }
+                })
                 .collect();
             json!({
                 "id": id,

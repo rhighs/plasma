@@ -4,8 +4,9 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+use crate::effort::{self, Levels, Source, Think};
 use crate::error::Error;
-use crate::types::{Effort, ModelRequest};
+use crate::types::{Effort, ModelRequest, Style};
 
 /// The output cap sent to an Anthropic model plasma has no limits for; the
 /// wire requires one.
@@ -53,49 +54,110 @@ pub struct Model {
     pub max_output: Option<u32>,
     /// Context window in tokens.
     pub context: Option<u32>,
-    /// The highest reasoning effort the model takes. Set, it opts the model
-    /// into sending effort; without it plasma sends none for unknown models.
+    /// The highest reasoning effort the model takes, on the usual ladder.
+    /// `efforts` says exactly which.
     pub effort: Option<Effort>,
+    /// Every reasoning effort the model takes, lowest to highest, as the
+    /// provider spells them. Overrides what the provider reports.
+    pub efforts: Option<Vec<Effort>>,
+    /// The effort the model uses when none is sent.
+    pub default: Option<Effort>,
+    /// The model cannot switch reasoning off.
+    #[serde(default)]
+    pub mandatory: bool,
+    /// `false` says the model takes no reasoning effort.
+    pub reasoning: Option<bool>,
+    /// How an Anthropic-wire model thinks: `adaptive`, `budget` or `both`.
+    pub thinking: Option<Think>,
 }
 
-/// What plasma knows about one model: a cell's `[[models]]` entry, else the
-/// built-in table for the cell's wire.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+impl Model {
+    /// What the cell file says about this model's reasoning, if anything.
+    fn declared(&self) -> Option<Levels> {
+        let think = self.thinking.or_else(|| effort::family(&self.id)?.think);
+        let efforts = match (&self.efforts, &self.effort, self.reasoning) {
+            (_, _, Some(false)) => Vec::new(),
+            (Some(list), _, _) => list.clone(),
+            (None, Some(top), _) => ladder(top),
+            (None, None, _) => return None,
+        };
+        Some(Levels {
+            default: self.default.clone().filter(|d| efforts.contains(d)),
+            efforts,
+            mandatory: self.mandatory,
+            think,
+            source: Source::Cell,
+        })
+    }
+}
+
+/// `low`, `medium`, `high` and then `top` itself, for a cell that names only
+/// the highest effort its model takes.
+fn ladder(top: &Effort) -> Vec<Effort> {
+    let mut out: Vec<Effort> = [Effort::LOW, Effort::MEDIUM, Effort::HIGH]
+        .into_iter()
+        .filter(|e| e.rank() < top.rank())
+        .collect();
+    out.push(top.clone());
+    out
+}
+
+/// What plasma knows about one model: a cell's `[[models]]` entry, what the
+/// provider reports, else the built-in table.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Spec {
     pub output: Option<u32>,
     pub context: Option<u32>,
-    pub effort: Option<Effort>,
-    /// Takes `thinking.budget_tokens` instead of adaptive thinking.
-    pub budget: bool,
+    pub levels: Levels,
 }
 
-struct Known(&'static str, u32, u32, Option<Effort>, bool);
+struct Known(&'static str, u32, u32);
 
 /// Prefix-matched, most specific first. Anthropic: platform.claude.com
-/// models overview, effort and thinking pages; OpenAI: the models and
-/// reasoning guides.
+/// models overview; OpenAI: the models guide. Reasoning levels are in
+/// `effort::FAMILIES`.
 const ANTHROPIC: &[Known] = &[
-    Known("claude-opus-4-5", 64_000, 200_000, Some(Effort::High), true),
-    Known("claude-sonnet-4-5", 64_000, 200_000, None, true),
-    Known("claude-haiku-4-5", 64_000, 200_000, None, true),
-    Known("claude-", 128_000, 1_000_000, Some(Effort::Max), false),
+    Known("claude-opus-4-5", 64_000, 200_000),
+    Known("claude-sonnet-4-5", 64_000, 200_000),
+    Known("claude-haiku-4-5", 64_000, 200_000),
+    Known("claude-", 128_000, 1_000_000),
 ];
 
 const OPENAI: &[Known] = &[
-    Known("gpt-6", 128_000, 1_050_000, Some(Effort::Max), false),
-    Known("gpt-5", 128_000, 400_000, Some(Effort::High), false),
+    Known("gpt-6", 128_000, 1_050_000),
+    Known("gpt-5", 128_000, 400_000),
 ];
 
-/// A chat-wire cell is often a gateway in front of Claude or OpenAI models
-/// and declares no models, so these families take reasoning effort by name,
-/// with the vendor prefix of `vendor/model` ids ignored. The cap is `high`:
-/// gateways map `reasoning_effort` onto their own scale.
-fn gateway_effort(model: &str) -> Option<Effort> {
-    let id = model.rsplit('/').next().unwrap_or(model);
-    ["claude-", "gpt-5", "gpt-6"]
-        .iter()
-        .any(|p| id.starts_with(p))
-        .then_some(Effort::High)
+/// Where plasma learns a cell's models' reasoning levels beyond what the cell
+/// file declares.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Discovery {
+    /// The provider's own model list, and a LiteLLM gateway's `/model/info`
+    /// for a cell on a host plasma does not know.
+    #[default]
+    Auto,
+    /// Always read `/model/info` too.
+    Litellm,
+    /// Only the cell file and the built-in table.
+    None,
+}
+
+impl Discovery {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Litellm => "litellm",
+            Self::None => "none",
+        }
+    }
+}
+
+/// How a cell names its reasoning options.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Reasoning {
+    pub style: Style,
+    pub discovery: Discovery,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -106,6 +168,7 @@ pub struct Cell {
     pub auth: Auth,
     pub headers: Vec<(String, String)>,
     pub models: Vec<Model>,
+    pub reasoning: Reasoning,
 }
 
 /// A credential. `Debug` never prints it.
@@ -155,46 +218,57 @@ impl Cell {
             Wire::OpenaiResponses => OPENAI,
             Wire::OpenaiChat => &[],
         };
-        let known = table
-            .iter()
-            .find(|k| model.starts_with(k.0))
-            .map(|k| Spec {
-                output: Some(k.1),
-                context: Some(k.2),
-                effort: k.3,
-                budget: k.4,
-            })
-            .unwrap_or_else(|| Spec {
-                effort: (self.wire == Wire::OpenaiChat)
-                    .then(|| gateway_effort(model))
-                    .flatten(),
-                ..Spec::default()
-            });
-        let Some(m) = self.models.iter().find(|m| m.id == model) else {
-            return known;
-        };
+        let known = table.iter().find(|k| model.starts_with(k.0));
+        let m = self.models.iter().find(|m| m.id == model);
         Spec {
-            output: m.max_output.or(known.output),
-            context: m.context.or(known.context),
-            effort: m.effort.or(known.effort),
-            budget: known.budget,
+            output: m.and_then(|m| m.max_output).or(known.map(|k| k.1)),
+            context: m.and_then(|m| m.context).or(known.map(|k| k.2)),
+            levels: self.levels(model),
         }
+    }
+
+    /// The reasoning levels of `model`: the cell file, else what the provider
+    /// reported, else the built-in table; a model in none of them takes none.
+    pub fn levels(&self, model: &str) -> Levels {
+        self.models
+            .iter()
+            .find(|m| m.id == model)
+            .and_then(Model::declared)
+            .or_else(|| effort::reported(self, model))
+            .or_else(|| effort::family(model).map(|l| self.capped(model, l)))
+            .unwrap_or_else(|| Levels::none(Source::Table))
+    }
+
+    /// A chat-wire cell is often a gateway that maps `reasoning_effort` onto
+    /// its own scale, so the built-in levels of Claude and GPT models stop at
+    /// `high` there until the gateway reports its own.
+    fn capped(&self, model: &str, mut l: Levels) -> Levels {
+        let id = model.rsplit('/').next().unwrap_or(model);
+        if self.wire == Wire::OpenaiChat && (id.starts_with("claude-") || id.starts_with("gpt-")) {
+            let top = Effort::HIGH.rank();
+            l.efforts.retain(|e| e.rank() <= top);
+            l.default = l.default.filter(|d| l.efforts.contains(d));
+        }
+        l
     }
 
     /// Sets the output cap and reasoning for `req.model` at `want`, clamped
     /// to what the model takes.
-    pub fn tune(&self, req: &mut ModelRequest, want: Effort) {
+    pub fn tune(&self, req: &mut ModelRequest, want: &Effort) {
         let s = self.spec(&req.model);
         req.max_tokens = s
             .output
             .or((self.wire == Wire::Anthropic).then_some(DEFAULT_OUTPUT));
-        req.effort = s.effort.map(|top| want.min(top));
-        req.budget = s.budget.then_some(match want {
-            Effort::Low => 1024,
-            Effort::Medium => 4096,
-            Effort::High => 16_384,
-            Effort::Max => 32_000,
-        });
+        let label = s.levels.resolve(want);
+        let think = s.levels.think.unwrap_or_default();
+        let anthropic = self.wire == Wire::Anthropic;
+        req.effort = label
+            .clone()
+            .filter(|l| !(anthropic && (l.is_none() || think == Think::Budget)));
+        req.budget = label
+            .as_ref()
+            .filter(|_| anthropic && think != Think::Adaptive)
+            .and_then(budget);
     }
 
     pub fn price(&self, model: &str) -> Option<Price> {
@@ -294,6 +368,18 @@ const PRESETS: &[Preset] = &[
     ),
 ];
 
+/// The thinking token budget an Anthropic model without adaptive thinking
+/// gets for `effort`; none switches thinking off.
+fn budget(effort: &Effort) -> Option<u32> {
+    match effort.as_str() {
+        "none" => None,
+        "minimal" | "low" => Some(1024),
+        "high" => Some(16_384),
+        "xhigh" | "max" => Some(32_000),
+        _ => Some(4096),
+    }
+}
+
 pub fn builtins() -> Vec<Cell> {
     PRESETS
         .iter()
@@ -311,6 +397,14 @@ pub fn builtins() -> Vec<Cell> {
             },
             headers: Vec::new(),
             models: Vec::new(),
+            reasoning: Reasoning {
+                style: match p.0 {
+                    "openrouter" => Style::Openrouter,
+                    "deepseek" => Style::Deepseek,
+                    _ => Style::Default,
+                },
+                discovery: Discovery::Auto,
+            },
         })
         .collect()
 }
@@ -350,6 +444,8 @@ struct RawCell {
     headers: BTreeMap<String, String>,
     #[serde(default)]
     models: Vec<Model>,
+    style: Option<Style>,
+    discovery: Option<Discovery>,
 }
 
 #[derive(Deserialize)]
@@ -411,6 +507,20 @@ pub fn parse_cell(path: &Path) -> Result<Cell, Error> {
     if raw.kind != "provider" {
         return Err(fail(format!("unknown kind `{}`", raw.kind)));
     }
+    for m in &raw.models {
+        match (&m.default, &m.efforts) {
+            (Some(d), Some(list)) if !list.contains(d) => {
+                return Err(fail(format!(
+                    "model `{}`: default `{d}` is not one of its efforts",
+                    m.id
+                )));
+            }
+            (Some(_), None) => {
+                return Err(fail(format!("model `{}`: `default` needs `efforts`", m.id)));
+            }
+            _ => {}
+        }
+    }
     let name = raw
         .name
         .or_else(|| path.parent()?.file_name()?.to_str().map(str::to_owned))
@@ -425,5 +535,9 @@ pub fn parse_cell(path: &Path) -> Result<Cell, Error> {
         }),
         headers: raw.headers.into_iter().collect(),
         models: raw.models,
+        reasoning: Reasoning {
+            style: raw.style.unwrap_or_default(),
+            discovery: raw.discovery.unwrap_or_default(),
+        },
     })
 }

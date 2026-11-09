@@ -27509,6 +27509,9 @@
           "id": {
             "type": "string"
           },
+          "default": {
+            "type": "boolean"
+          },
           "settings": {
             "$ref": "#/components/schemas/Model.Settings"
           },

@@ -424,7 +424,7 @@ const INIT: &str = r#"# Settings for plasma in this directory and below. Every .
 # Allow rules outside ~/.plasma apply only after `plasma trust` in the project.
 
 # model = "anthropic/claude-sonnet-4-5"
-# effort = "high"                    # low, medium, high or max
+# effort = "high"                    # a level of your model; /effort lists them
 
 # [[rule]]
 # tool = "shell"
@@ -578,10 +578,11 @@ async fn start(l: &Loaded, port: u16) -> Result<Option<Running>, String> {
     std::fs::create_dir_all(&l.paths.data).map_err(|e| e.to_string())?;
     let mut cfg = plasma_kernel::Config::new(l.cells.clone(), l.paths.creds());
     cfg.model = l.model.clone();
-    if let Some(e) = l.effort {
-        cfg.effort = e;
+    if let Some(e) = &l.effort {
+        cfg.effort = e.clone();
     }
     cfg.rules = l.rules.clone();
+    cfg.discover = true;
     cfg.web = Arc::clone(&l.web);
     cfg.mcp = l.mcp.clone();
     cfg.mcp_off = l.mcp_off.clone();
@@ -984,12 +985,66 @@ async fn doctor() -> Result<u8, String> {
             Err(_) => p.yellow("no credential"),
         };
         println!(
-            "  {} {} {auth}",
+            "  {} {} {auth} {}",
             p.bold(&format!("{:<18}", c.name)),
-            p.dim(&format!("{:<40}", c.base_url))
+            p.dim(&format!("{:<40}", c.base_url)),
+            p.dim(&format!(
+                "effort discovery {}",
+                c.reasoning.discovery.as_str()
+            ))
         );
     }
+    effort_status(&l).await;
     Ok(0)
+}
+
+/// The reasoning levels of the selected model, learned the way a session
+/// learns them, and where they came from.
+async fn effort_status(l: &Loaded) {
+    let p = paint::Paint::stdout();
+    let Ok(http) = plasma_provider::http_client() else {
+        return;
+    };
+    let Some((name, id)) = l
+        .model
+        .as_deref()
+        .and_then(|m| m.split('#').next()?.split_once('/'))
+    else {
+        return;
+    };
+    let Some(cell) = l.cells.iter().find(|c| c.name == name) else {
+        return;
+    };
+    if let Ok(key) = plasma_provider::key(&http, cell, &l.paths.creds()).await {
+        let _ = tokio::time::timeout(
+            Duration::from_secs(5),
+            plasma_provider::discover(&http, cell, key.as_ref(), None),
+        )
+        .await;
+    }
+    let lv = cell.levels(id);
+    println!("{}", p.bold("effort:"));
+    let text = if lv.efforts.is_empty() {
+        p.yellow("none; declare [[models]] efforts in the cell file or set discovery")
+    } else {
+        lv.efforts
+            .iter()
+            .map(|e| {
+                if lv.default.as_ref() == Some(e) {
+                    format!("{e} (default)")
+                } else {
+                    e.to_string()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    println!(
+        "  {} {} {}",
+        p.bold(&format!("{name}/{id}")),
+        text,
+        p.dim(&format!("from {}", lv.source.as_str()))
+    );
 }
 
 /// Connects each configured MCP server and prints what its tools add to

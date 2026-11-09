@@ -13,7 +13,7 @@ use plasma_protocol::{
     PromptRequest, SessionCreateRequest, SessionListQuery, SessionMessage, SessionUpdate,
     SyntheticRequest,
 };
-use plasma_provider::{Auth, Cell, Effort, Model, Wire};
+use plasma_provider::{Auth, Cell, Effort, Model, Reasoning, Wire};
 use plasma_server::Opts;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -171,9 +171,10 @@ impl Harness {
             models: vec![Model {
                 id: "m".into(),
                 price: None,
-                effort: Some(Effort::High),
+                effort: Some(Effort::HIGH),
                 ..Model::default()
             }],
+            reasoning: Reasoning::default(),
         };
         let mut cfg = Config::new(vec![cell.clone()], tmp.path().join("creds"));
         cfg.model = Some("fake/m".into());
@@ -1567,6 +1568,7 @@ async fn a_key_or_a_custom_provider_logs_in_and_lists_its_models() -> Test {
         auth,
         headers: Vec::new(),
         models: Vec::new(),
+        reasoning: Reasoning::default(),
     };
     let keyed = cell(
         "keyed",

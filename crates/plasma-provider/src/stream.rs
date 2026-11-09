@@ -31,7 +31,7 @@ pub async fn stream(
     req: &ModelRequest,
     idle: Duration,
 ) -> Result<DeltaStream, Error> {
-    let (path, mut body) = wire::body(cell.wire, req);
+    let (path, mut body) = wire::body(cell.wire, cell.reasoning.style, req);
     if cell.auth == Auth::ChatGpt
         && let Some(b) = body.as_object_mut()
     {

@@ -90,7 +90,7 @@ impl Kernel {
                     budget: None,
                     clear: clear(&m),
                 };
-                m.cell.tune(&mut req, m.effort);
+                m.cell.tune(&mut req, &m.effort);
                 self.summarize(sid, &turn_id, 1, cid, &m, &req, "manual", cancel)
                     .await
             }

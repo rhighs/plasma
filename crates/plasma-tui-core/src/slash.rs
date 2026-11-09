@@ -590,6 +590,23 @@ pub(crate) fn efforts(state: &AppState, model: &plasma_protocol::ModelRef) -> Ve
         .unwrap_or_default()
 }
 
+/// The effort a model uses when none is sent, when the catalogue says.
+pub(crate) fn default_effort(
+    state: &AppState,
+    model: &plasma_protocol::ModelRef,
+) -> Option<String> {
+    state
+        .catalog
+        .models
+        .items
+        .iter()
+        .find(|item| item.provider_id == model.provider_id && item.model_id == model.id)?
+        .variants
+        .iter()
+        .find(|variant| variant.default)
+        .map(|variant| variant.id.clone())
+}
+
 /// `/effort` opens the effort picker for the session's model; `/effort <level>`
 /// sets one, and `/effort default` clears it.
 pub(crate) fn effort(state: &mut AppState, name: &str) -> Vec<Effect> {
@@ -606,12 +623,19 @@ pub(crate) fn effort(state: &mut AppState, name: &str) -> Vec<Effect> {
         && state.catalog.models.loaded
         && !offered.contains(variant)
     {
+        let slug = format!("{}/{}", current.provider_id, current.id);
         warn(
             state,
-            &format!(
-                "{}/{} has no effort {variant}",
-                current.provider_id, current.id
-            ),
+            &if offered.is_empty() {
+                format!(
+                    "{slug} takes no effort levels; declare [[models]] efforts in its cell file, or set discovery = \"litellm\" on a gateway cell"
+                )
+            } else {
+                format!(
+                    "{slug} has no effort {variant}; it offers {}",
+                    offered.join(", ")
+                )
+            },
         );
         return Vec::new();
     }

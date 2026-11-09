@@ -898,6 +898,9 @@ pub struct ModelCapabilities {
 #[serde(rename_all = "camelCase")]
 pub struct ModelVariant {
     pub id: String,
+    /// The effort the model uses when none is sent.
+    #[serde(default)]
+    pub default: bool,
 }
 
 /// Release timestamp.

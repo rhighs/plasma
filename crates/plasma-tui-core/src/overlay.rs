@@ -83,7 +83,9 @@ impl Overlay {
             Self::Themes => "no themes",
             Self::Settings => "no settings",
             Self::Answer => "asking",
-            Self::Effort => "this model has no effort levels",
+            Self::Effort => {
+                "this model has no effort levels; declare [[models]] efforts in its cell file, or set discovery = \"litellm\" on a gateway cell"
+            }
         }
     }
 
@@ -485,7 +487,11 @@ pub fn model_rows(state: &AppState) -> Vec<Row> {
                 model.id.clone(),
                 format!("{}/{}", model.provider_id, model.model_id),
             )
-            .detail(model.name.clone())
+            .detail(if model.variants.is_empty() {
+                model.name.clone()
+            } else {
+                format!("{} · {} efforts", model.name, model.variants.len())
+            })
             .state(if model.enabled {
                 RowState::Ready
             } else {
@@ -1097,10 +1103,16 @@ pub fn effort_rows(state: &AppState) -> Vec<Row> {
     }
     let current = model.variant.as_deref().unwrap_or("default");
     let slug = format!("{}/{}", model.provider_id, model.id);
+    let fallback = crate::slash::default_effort(state, &model);
     std::iter::once("default".to_string())
         .chain(offered)
         .map(|level| {
-            let row = Row::new(level.clone(), level.clone()).detail(slug.clone());
+            let detail = if fallback.as_deref() == Some(level.as_str()) {
+                format!("{slug} · the model's default")
+            } else {
+                slug.clone()
+            };
+            let row = Row::new(level.clone(), level.clone()).detail(detail);
             row.state(if level == current {
                 RowState::Running
             } else {

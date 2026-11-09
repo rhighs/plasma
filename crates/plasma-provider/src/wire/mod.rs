@@ -9,12 +9,12 @@ use serde_json::{Map, Value};
 use crate::cell::Wire;
 use crate::error::Error;
 use crate::sse::Frame;
-use crate::types::{Delta, ModelRequest, Part};
+use crate::types::{Delta, ModelRequest, Part, Style};
 
-pub(crate) fn body(w: Wire, req: &ModelRequest) -> (&'static str, Value) {
+pub(crate) fn body(w: Wire, style: Style, req: &ModelRequest) -> (&'static str, Value) {
     match w {
         Wire::Anthropic => ("/messages", anthropic::body(req)),
-        Wire::OpenaiChat => ("/chat/completions", openai_chat::body(req)),
+        Wire::OpenaiChat => ("/chat/completions", openai_chat::body(req, style)),
         Wire::OpenaiResponses => ("/responses", openai_responses::body(req)),
     }
 }

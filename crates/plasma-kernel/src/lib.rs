@@ -134,6 +134,9 @@ pub struct Config {
     /// Bounded notification queue per hook; overflow is counted and dropped.
     pub hook_queue: usize,
     pub web: Arc<plasma_tools::Web>,
+    /// Learn each ready cell's reasoning levels in the background when the
+    /// kernel opens, unless a day-old result is saved.
+    pub discover: bool,
 }
 
 impl Config {
@@ -145,7 +148,7 @@ impl Config {
             system: None,
             rules: Rules::default(),
             max_steps: 50,
-            effort: Effort::High,
+            effort: Effort::HIGH,
             queue: 32,
             idle: Duration::from_secs(600),
             bus: 1024,
@@ -156,6 +159,7 @@ impl Config {
             hook_deadline: Duration::from_millis(50),
             hook_queue: 256,
             web: Arc::default(),
+            discover: false,
         }
     }
 }
@@ -200,6 +204,8 @@ impl fmt::Debug for Kernel {
             .finish_non_exhaustive()
     }
 }
+
+const DISCOVERY: &str = "discovery";
 
 struct Inner {
     cfg: Config,
@@ -296,6 +302,11 @@ impl Kernel {
             .clone()
     }
 
+    /// Where each cell's discovered reasoning levels are kept.
+    pub fn discovery_dir(&self) -> PathBuf {
+        self.inner.dir.join(DISCOVERY)
+    }
+
     pub fn cred_dir(&self) -> &Path {
         &self.inner.cfg.cred_dir
     }
@@ -332,6 +343,12 @@ impl Kernel {
                 .map_err(|e| Error::Store(e.into()))?
         };
         let http = plasma_provider::http_client().map_err(Error::Provider)?;
+        let stale: Vec<Cell> = cfg
+            .cells
+            .iter()
+            .filter(|c| !plasma_provider::saved(&dir.join(DISCOVERY), c))
+            .cloned()
+            .collect();
         let mcp = plasma_mcp::Servers::start(
             cfg.mcp.clone(),
             &http,
@@ -362,6 +379,27 @@ impl Kernel {
         };
         for (sid, job) in queued {
             k.admit(&sid, job)?;
+        }
+        if k.inner.cfg.discover
+            && let Ok(rt) = tokio::runtime::Handle::try_current()
+        {
+            for cell in stale {
+                let (http, cred, dir) = (
+                    k.inner.http.clone(),
+                    k.inner.cfg.cred_dir.clone(),
+                    k.discovery_dir(),
+                );
+                rt.spawn(async move {
+                    let Ok(key) = plasma_provider::key(&http, &cell, &cred).await else {
+                        return;
+                    };
+                    let _ = tokio::time::timeout(
+                        Duration::from_secs(10),
+                        plasma_provider::discover(&http, &cell, key.as_ref(), Some(&dir)),
+                    )
+                    .await;
+                });
+            }
         }
         Ok(k)
     }
@@ -1062,6 +1100,17 @@ impl Kernel {
                     "unknown provider `{name}`: install its cell or pick another model"
                 ))
             })?;
+        if let Some(e) = &effort {
+            let levels = cell.levels(id);
+            let legacy = [Effort::LOW, Effort::MEDIUM, Effort::HIGH, Effort::MAX].contains(e);
+            if !levels.efforts.is_empty() && !levels.efforts.contains(e) && !legacy {
+                let offered: Vec<&str> = levels.efforts.iter().map(Effort::as_str).collect();
+                return Err(Error::NoModel(format!(
+                    "{name}/{id} has no effort `{e}`; it offers {}",
+                    offered.join(", ")
+                )));
+            }
+        }
         let key = plasma_provider::key(&self.inner.http, &cell, &self.inner.cfg.cred_dir)
             .await
             .map_err(|e| Error::NoModel(e.to_string()))?;
@@ -1070,7 +1119,7 @@ impl Kernel {
             id: id.to_owned(),
             cell,
             key,
-            effort: effort.unwrap_or(self.inner.cfg.effort),
+            effort: effort.unwrap_or_else(|| self.inner.cfg.effort.clone()),
         })
     }
 }

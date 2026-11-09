@@ -243,3 +243,100 @@ async fn a_custom_cell_reads_its_saved_key_and_lists_models() -> Test {
     );
     Ok(())
 }
+
+#[test]
+fn a_cell_declares_each_models_reasoning_levels() -> Test {
+    let dir = tmp("efforts")?;
+    write_cell(
+        &dir,
+        "varco",
+        r#"
+kind = "provider"
+wire = "openai-chat"
+base_url = "https://gateway.test"
+style = "openrouter"
+discovery = "litellm"
+
+[[models]]
+id = "m1"
+efforts = ["none", "low", "xhigh", "ultra"]
+default = "low"
+
+[[models]]
+id = "m2"
+reasoning = false
+
+[[models]]
+id = "m3"
+effort = "high"
+"#,
+    )?;
+    let cells = catalog(&dir)?;
+    let c = cells
+        .iter()
+        .find(|c| c.name == "varco")
+        .ok_or("varco missing")?;
+    assert_eq!(c.reasoning.style, plasma_provider::Style::Openrouter);
+    assert_eq!(c.reasoning.discovery, plasma_provider::Discovery::Litellm);
+    let names = |m: &str| -> Vec<String> {
+        c.levels(m)
+            .efforts
+            .iter()
+            .map(|e| e.as_str().to_owned())
+            .collect()
+    };
+    assert_eq!(names("m1"), ["none", "low", "xhigh", "ultra"]);
+    assert_eq!(
+        c.levels("m1")
+            .default
+            .as_ref()
+            .map(|e| e.as_str().to_owned()),
+        Some("low".to_owned())
+    );
+    assert!(names("m2").is_empty());
+    assert_eq!(names("m3"), ["low", "medium", "high"]);
+    assert_eq!(c.levels("m1").source, plasma_provider::Source::Cell);
+    let by_name = |n: &str| {
+        cells
+            .iter()
+            .find(|c| c.name == n)
+            .map(|c| c.reasoning.style)
+    };
+    assert_eq!(
+        by_name("openrouter"),
+        Some(plasma_provider::Style::Openrouter)
+    );
+    assert_eq!(by_name("deepseek"), Some(plasma_provider::Style::Deepseek));
+    assert_eq!(by_name("openai"), Some(plasma_provider::Style::Default));
+    Ok(())
+}
+
+#[test]
+fn bad_declared_levels_name_the_file_and_model() -> Test {
+    for (name, body, want) in [
+        ("label", "efforts = [\"very high\"]", "effort label"),
+        (
+            "default",
+            "efforts = [\"low\"]\ndefault = \"high\"",
+            "not one of its efforts",
+        ),
+        ("lonely", "default = \"high\"", "`default` needs `efforts`"),
+    ] {
+        let dir = tmp(&format!("bad-{name}"))?;
+        let p = write_cell(
+            &dir,
+            "c",
+            &format!(
+                "kind = \"provider\"\nwire = \"openai-chat\"\nbase_url = \"x\"\n[[models]]\nid = \"m\"\n{body}\n"
+            ),
+        )?;
+        match catalog(&dir) {
+            Err(Error::Cell { path, msg }) => {
+                assert_eq!(path, p);
+                assert!(msg.contains(want), "{msg}");
+            }
+            other => return Err(format!("expected a cell error, got {other:?}").into()),
+        }
+    }
+    Ok(())
+}

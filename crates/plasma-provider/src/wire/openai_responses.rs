@@ -59,7 +59,7 @@ pub(super) fn body(req: &ModelRequest) -> Value {
             .collect();
         b.insert("tools".into(), tools);
     }
-    if let Some(e) = req.effort {
+    if let Some(e) = &req.effort {
         b.insert(
             "reasoning".into(),
             json!({ "effort": e.as_str(), "summary": "auto" }),

@@ -48,7 +48,7 @@ pub(super) fn body(req: &ModelRequest) -> Value {
             .collect();
         b.insert("tools".into(), tools);
     }
-    match (req.budget, req.effort) {
+    match (req.budget, &req.effort) {
         (Some(n), _) => {
             b.insert(
                 "thinking".into(),
@@ -63,7 +63,7 @@ pub(super) fn body(req: &ModelRequest) -> Value {
         }
         (None, None) => {}
     }
-    if let Some(e) = req.effort {
+    if let Some(e) = &req.effort {
         b.insert("output_config".into(), json!({ "effort": e.as_str() }));
     }
     // Server-side edits never invalidate signed thinking; clearing an earlier

@@ -4,6 +4,7 @@
 
 mod auth;
 mod cell;
+mod effort;
 mod error;
 mod models;
 mod sse;
@@ -15,8 +16,14 @@ pub use auth::{
     Credential, Login, OAuth, access, callback, complete_login, credential, key, login_url, logout,
     save_key,
 };
-pub use cell::{Auth, Cell, Key, Model, Price, Spec, Wire, builtins, catalog, install, parse_cell};
+pub use cell::{
+    Auth, Cell, Discovery, Key, Model, Price, Reasoning, Spec, Wire, builtins, catalog, install,
+    parse_cell,
+};
+pub use effort::{Levels, Source, TTL, Think};
 pub use error::Error;
-pub use models::{Listed, models};
+pub use models::{Listed, discover, forget, models, saved};
 pub use stream::{DeltaStream, http_client, stream};
-pub use types::{Clear, Delta, Effort, Finish, Message, ModelRequest, Part, Role, Tool, Usage};
+pub use types::{
+    Clear, Delta, Effort, Finish, Message, ModelRequest, Part, Role, Style, Tool, Usage,
+};

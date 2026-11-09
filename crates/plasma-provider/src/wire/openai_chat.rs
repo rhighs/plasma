@@ -5,9 +5,9 @@ use serde_json::{Value, json};
 use super::{emit, joined_text, json, num, obj, text};
 use crate::error::Error;
 use crate::sse::Frame;
-use crate::types::{Delta, Finish, ModelRequest, Part, Role, Usage};
+use crate::types::{Delta, Finish, ModelRequest, Part, Role, Style, Usage};
 
-pub(super) fn body(req: &ModelRequest) -> Value {
+pub(super) fn body(req: &ModelRequest, style: Style) -> Value {
     let mut msgs: Vec<Value> = req
         .system
         .iter()
@@ -75,8 +75,22 @@ pub(super) fn body(req: &ModelRequest) -> Value {
             .collect();
         b.insert("tools".into(), tools);
     }
-    if let Some(e) = req.effort {
-        b.insert("reasoning_effort".into(), json!(e.as_str()));
+    if let Some(e) = &req.effort {
+        match style {
+            Style::Default => {
+                b.insert("reasoning_effort".into(), json!(e.as_str()));
+            }
+            Style::Openrouter => {
+                b.insert("reasoning".into(), json!({ "effort": e.as_str() }));
+            }
+            Style::Deepseek if e.is_none() => {
+                b.insert("thinking".into(), json!({ "type": "disabled" }));
+            }
+            Style::Deepseek => {
+                b.insert("thinking".into(), json!({ "type": "enabled" }));
+                b.insert("reasoning_effort".into(), json!(e.as_str()));
+            }
+        }
     }
     Value::Object(b)
 }
