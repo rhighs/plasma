@@ -979,16 +979,7 @@ fn overlay_accept(state: &mut AppState) -> Vec<Effect> {
                 return Vec::new();
             };
             state.overlays.pop();
-            let picked = ModelRef {
-                id: model.model_id.clone(),
-                provider_id: model.provider_id.clone(),
-                variant: None,
-            };
-            let persist = Effect::PersistModel(crate::session::model_slug(&picked));
-            state.preferred_model = Some(picked);
-            let mut effects = switch_model(state, &model.provider_id, &model.model_id, None);
-            effects.push(persist);
-            effects
+            switch_model(state, &model.provider_id, &model.model_id, None)
         }
         Overlay::Palette => {
             state.composer.set_draft(format!("/{} ", row.id));
@@ -1459,11 +1450,15 @@ pub(crate) fn switch_model(
         state.notice = Some(Notice::info(format!(
             "the next session starts on {provider_id}/{model_id}"
         )));
+        state.preferred_model = Some(model.clone());
+        let persist = Effect::PersistModel(crate::session::model_slug(&model));
         state.carry.model = Some(model);
-        return Vec::new();
+        return vec![persist];
     };
     state.sessions.set_model(&session_id, model.clone());
-    vec![Effect::SwitchModel { session_id, model }]
+    state.preferred_model = Some(model.clone());
+    let persist = Effect::PersistModel(crate::session::model_slug(&model));
+    vec![Effect::SwitchModel { session_id, model }, persist]
 }
 
 fn apply_connection(

@@ -349,19 +349,22 @@ fn models_opens_the_picker_or_switches_by_name() -> Test {
     let effects = submitted(&mut state, "/models openai/gpt");
     assert_eq!(
         effects,
-        vec![Effect::SwitchModel {
-            session_id: "ses_1".to_string(),
-            model: ModelRef {
-                id: "gpt".to_string(),
-                provider_id: "openai".to_string(),
-                variant: None,
+        vec![
+            Effect::SwitchModel {
+                session_id: "ses_1".to_string(),
+                model: ModelRef {
+                    id: "gpt".to_string(),
+                    provider_id: "openai".to_string(),
+                    variant: None,
+                },
             },
-        }]
+            Effect::PersistModel("openai/gpt".to_string()),
+        ]
     );
     let effects = submitted(&mut state, "/models sonnet");
     assert!(matches!(
         effects.as_slice(),
-        [Effect::SwitchModel { model, .. }] if model.provider_id == "anthropic"
+        [Effect::SwitchModel { model, .. }, Effect::PersistModel(_)] if model.provider_id == "anthropic"
     ));
     assert!(submitted(&mut state, "/models nothing-like-it").is_empty());
     assert!(last_notice(&state).contains("no model matches"));
@@ -1147,14 +1150,17 @@ fn effort_opens_a_picker_and_sets_the_session_models_effort() -> Test {
     state.overlays.pop();
     assert_eq!(
         submitted(&mut state, "/effort high"),
-        vec![Effect::SwitchModel {
-            session_id: "ses_1".to_string(),
-            model: ModelRef {
-                id: "sonnet".to_string(),
-                provider_id: "anthropic".to_string(),
-                variant: Some("high".to_string()),
+        vec![
+            Effect::SwitchModel {
+                session_id: "ses_1".to_string(),
+                model: ModelRef {
+                    id: "sonnet".to_string(),
+                    provider_id: "anthropic".to_string(),
+                    variant: Some("high".to_string()),
+                },
             },
-        }]
+            Effect::PersistModel("anthropic/sonnet#high".to_string()),
+        ]
     );
     assert!(submitted(&mut state, "/effort max").is_empty());
     assert!(last_notice(&state).contains("no effort max"));

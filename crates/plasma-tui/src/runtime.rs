@@ -1610,8 +1610,9 @@ impl Runtime {
                     continue;
                 }
                 Effect::PersistModel(slug) => {
-                    if let Err(error) = crate::state::save_model(&slug) {
-                        self.log.event(&format!("model not saved: {error}"));
+                    match crate::state::save_model(&slug) {
+                        Ok(()) => self.log.event(&format!("model saved: {slug}")),
+                        Err(error) => self.log.event(&format!("model not saved: {error}")),
                     }
                     continue;
                 }
