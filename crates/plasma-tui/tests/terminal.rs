@@ -538,9 +538,7 @@ fn a_drag_selects_text_in_reading_order_and_reverses_it() {
     );
     buffer.set_string(0, 2, "last row", ratatui::style::Style::default());
     let screen = Screen {
-        tail: ["first row", "linked", "last row"]
-            .map(Line::from)
-            .to_vec(),
+        tail: ["first row", "linked", "last row"].map(Line::from).to_vec(),
         prompt: vec![Line::default()],
         ..Screen::default()
     };

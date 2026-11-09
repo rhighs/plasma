@@ -113,10 +113,7 @@ fn lead(line: &Line<'_>) -> u16 {
         let more = line.spans[index + 1..]
             .iter()
             .any(|next| !next.content.trim().is_empty());
-        if !marked
-            && more
-            && layout::measure(text) <= 2
-            && !text.chars().any(char::is_alphanumeric)
+        if !marked && more && layout::measure(text) <= 2 && !text.chars().any(char::is_alphanumeric)
         {
             cols += layout::measure(text);
             marked = true;
@@ -200,13 +197,11 @@ impl Selection {
     /// A selection at a pressed cell; `None` when the cell is chrome.
     pub fn start(map: &Map, column: u16, row: u16) -> Option<Self> {
         let cells = map.cells(row)?;
-        (cells.from..cells.to)
-            .contains(&column)
-            .then_some(Self {
-                region: cells.region,
-                anchor: (column, row),
-                head: (column, row),
-            })
+        (cells.from..cells.to).contains(&column).then_some(Self {
+            region: cells.region,
+            anchor: (column, row),
+            head: (column, row),
+        })
     }
 
     /// Move the head to a dragged cell, clamped into the starting region.
@@ -221,7 +216,10 @@ impl Selection {
         if row < first {
             self.head = (own(first).map_or(0, |cells| cells.from), first);
         } else if row > last {
-            self.head = (own(last).map_or(0, |cells| cells.to.saturating_sub(1)), last);
+            self.head = (
+                own(last).map_or(0, |cells| cells.to.saturating_sub(1)),
+                last,
+            );
         } else if let Some(cells) = own(row) {
             self.head = (clamp(cells, column), row);
         }

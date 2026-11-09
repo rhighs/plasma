@@ -1734,11 +1734,8 @@ impl Runtime {
                 theme,
             ));
         }
-        self.select_map = crate::select::selectable(
-            &screen,
-            &prompt,
-            Rect::new(0, 0, width, size.height),
-        );
+        self.select_map =
+            crate::select::selectable(&screen, &prompt, Rect::new(0, 0, width, size.height));
         let map = &self.select_map;
         let selection = self.selection;
         let copy = std::mem::take(&mut self.copy_selection);

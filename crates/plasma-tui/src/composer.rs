@@ -282,7 +282,11 @@ pub fn accept(state: &mut AppState, popup: &Popup) -> bool {
 
 /// The wrapped rows of every logical line of the draft, with the cursor and
 /// any selection drawn in place and the marker not yet added.
-fn groups(state: &AppState, available: u16, theme: Theme) -> (Vec<char>, Vec<(usize, Vec<Line<'static>>)>) {
+fn groups(
+    state: &AppState,
+    available: u16,
+    theme: Theme,
+) -> (Vec<char>, Vec<(usize, Vec<Line<'static>>)>) {
     let editor = state.composer.editor();
     let chars: Vec<char> = editor.text().chars().collect();
     let cursor = editor.cursor().min(chars.len());
