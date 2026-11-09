@@ -570,8 +570,9 @@ async fn reasoning_is_requested_only_when_an_effort_is_set() -> Test {
             "reasoning_effort",
         ),
     ] {
-        for effort in [Some(Effort::High), None] {
+        for effort in [Some(Effort::HIGH), None] {
             let (url, server) = serve(SSE_HEAD, fixture(file)?, Duration::ZERO).await?;
+            let sent = effort.is_some();
             let req = ModelRequest {
                 effort,
                 ..request()
@@ -580,7 +581,7 @@ async fn reasoning_is_requested_only_when_an_effort_is_set() -> Test {
             let _: Vec<_> = s.collect().await;
             let raw = server.await??;
             let body: Value = serde_json::from_str(raw.split("\r\n\r\n").nth(1).ok_or("no body")?)?;
-            if effort.is_some() {
+            if sent {
                 let got = body
                     .get("reasoning")
                     .or_else(|| body.get("reasoning_effort"));
@@ -597,22 +598,22 @@ async fn reasoning_is_requested_only_when_an_effort_is_set() -> Test {
 }
 
 #[test]
-fn a_chat_gateway_takes_reasoning_effort_for_claude_and_gpt_by_name() {
+fn a_chat_gateway_takes_the_built_in_levels_of_known_families_capped_at_high() {
     let gateway = cell(Wire::OpenaiChat, "http://localhost:1");
     for (model, want) in [
-        ("claude-sonnet-5-5", Some(Effort::High)),
-        ("anthropic/claude-opus-4-5", Some(Effort::High)),
-        ("gpt-6-luna", Some(Effort::High)),
-        ("openai/gpt-5.6-terra", Some(Effort::High)),
+        ("claude-sonnet-5-5", Some(Effort::HIGH)),
+        ("anthropic/claude-opus-4-5", Some(Effort::HIGH)),
+        ("gpt-6-luna", Some(Effort::HIGH)),
+        ("openai/gpt-5.6-terra", Some(Effort::HIGH)),
+        ("gpt-oss-120b", Some(Effort::HIGH)),
+        ("deepseek-v4.1-flash", Some(Effort::MAX)),
         ("llama-3.3-70b", None),
-        ("gpt-oss-120b", None),
-        ("deepseek-v4.1-flash", None),
     ] {
         let mut req = ModelRequest {
             model: model.into(),
             ..request()
         };
-        gateway.tune(&mut req, Effort::Max);
+        gateway.tune(&mut req, &Effort::MAX);
         assert_eq!(req.effort, want, "{model}");
         assert_eq!(req.max_tokens, None, "{model} keeps no output cap");
         assert_eq!(req.budget, None, "{model} sends no thinking budget");
@@ -621,20 +622,18 @@ fn a_chat_gateway_takes_reasoning_effort_for_claude_and_gpt_by_name() {
         model: "claude-sonnet-5-5".into(),
         ..request()
     };
-    gateway.tune(&mut low, Effort::Low);
+    gateway.tune(&mut low, &Effort::LOW);
     assert_eq!(
         low.effort,
-        Some(Effort::Low),
+        Some(Effort::LOW),
         "the session effort still lowers it"
     );
 
     let declared = Cell {
         models: vec![Model {
             id: "claude-sonnet-5-5".into(),
-            price: None,
-            max_output: None,
-            context: None,
-            effort: Some(Effort::Max),
+            effort: Some(Effort::MAX),
+            ..Model::default()
         }],
         ..gateway.clone()
     };
@@ -642,10 +641,10 @@ fn a_chat_gateway_takes_reasoning_effort_for_claude_and_gpt_by_name() {
         model: "claude-sonnet-5-5".into(),
         ..request()
     };
-    declared.tune(&mut req, Effort::Max);
+    declared.tune(&mut req, &Effort::MAX);
     assert_eq!(
         req.effort,
-        Some(Effort::Max),
+        Some(Effort::MAX),
         "a declared model wins over the family cap"
     );
 }
