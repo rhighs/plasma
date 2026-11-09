@@ -1392,7 +1392,7 @@ fn a_completed_write_names_its_file_and_counts_the_lines_it_changed() -> Test {
     let lines = render_all(&state);
     let text: Vec<String> = lines.iter().map(line_text).collect();
     assert!(
-        text.contains(&" ✓ Write src/new.rs +2 −0 · 0.4s".to_string()),
+        text.contains(&" ✓ Write src/new.rs:1-2 +2 −0 · 0.4s".to_string()),
         "{text:?}"
     );
     assert!(text.contains(&"   + fn a() {}".to_string()), "{text:?}");

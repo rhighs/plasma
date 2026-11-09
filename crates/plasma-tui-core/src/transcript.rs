@@ -1595,7 +1595,11 @@ fn span_detail(tool: &ToolPart) -> Option<String> {
                 .and_then(serde_json::Value::as_str)?
                 .lines()
                 .count();
-            Some(format!("{path} ({n} lines)"))
+            Some(if n == 0 {
+                path
+            } else {
+                format!("{path}:1-{n}")
+            })
         }
         _ => Some(path),
     }
@@ -2010,7 +2014,7 @@ mod tests {
             "write",
             ToolInput::Ready(json!({ "path": "b.txt", "content": "x\ny\nz\n" })),
         );
-        assert_eq!(span_detail(&write).as_deref(), Some("b.txt (3 lines)"));
+        assert_eq!(span_detail(&write).as_deref(), Some("b.txt:1-3"));
     }
 
     #[test]
