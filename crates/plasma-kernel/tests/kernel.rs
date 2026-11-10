@@ -1281,6 +1281,38 @@ fn agent_call(kind: &str, background: bool) -> Script {
 }
 
 #[tokio::test]
+async fn a_child_step_cut_off_mid_stream_is_retried_and_the_task_completes() -> Test {
+    let e = env()?;
+    let cut = Script {
+        head: SSE_HEAD,
+        chunks: vec![chunk(
+            json!({"choices":[{"index":0,"delta":{"content":"par"}}]}),
+        )],
+        hang: false,
+    };
+    let (url, bodies) = serve(vec![
+        agent_call("general-purpose", false),
+        cut,
+        text("child answer"),
+        text("parent done"),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "delegate").await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    let tool = tool_data(&k, &sid).await?;
+    assert_eq!(tool["status"], "completed", "{tool}");
+    assert_eq!(tool["output"], "child answer");
+    let tasks = k.tasks(&sid)?;
+    assert_eq!(tasks[0].status, "completed");
+    assert_eq!(bodies.lock().map_err(|_| "poisoned")?.len(), 4);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_foreground_agent_returns_the_child_answer() -> Test {
     let e = env()?;
     let (url, bodies) = serve(vec![

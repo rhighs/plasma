@@ -525,7 +525,7 @@ impl Kernel {
                     break (acc, end);
                 };
                 let quiet = acc.text.is_empty() && acc.reasoning.is_empty() && acc.calls.is_empty();
-                if tries == BACKOFF.len() || !quiet || !e.retryable() {
+                if tries == BACKOFF.len() || !(quiet || s.parent_id.is_some()) || !e.retryable() {
                     break (acc, end);
                 }
                 let wait = match e {

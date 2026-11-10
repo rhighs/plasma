@@ -33,7 +33,7 @@ impl Error {
     pub fn retryable(&self) -> bool {
         match self {
             Self::Http { status, .. } => matches!(status, 429 | 500 | 502 | 503 | 529),
-            Self::Overloaded(_) => true,
+            Self::Overloaded(_) | Self::Truncated | Self::Transport(_) => true,
             _ => false,
         }
     }
