@@ -339,8 +339,8 @@ pub const COMMANDS: &[CommandSpec] = &[
         "mcp",
         &["mcps"],
         Group::Tools,
-        "[add|import|remove <name>]",
-        "MCP servers: enter connects or disconnects, a adds, e edits, d deletes, i imports",
+        "[add|import|remove|login|logout <name>]",
+        "MCP servers: enter connects or disconnects, a adds, e edits, d deletes, i imports, l logs in, x logs out",
     ),
     client(
         "aclp",
