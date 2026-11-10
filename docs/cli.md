@@ -56,5 +56,3 @@ On exit `plasma` restores the terminal (screen, cursor, mouse, paste, focus, key
 ## Colour in command output
 
 `doctor`, `sessions`, `trace`, `insights`, `aclp list|test`, error lines and the exit line use plain 16-colour SGR codes, and only when the stream is a terminal, `NO_COLOR` is unset or empty, `TERM` is not `dumb` and `PLASMA_COLOR` is not `mono`, `none` or `off`. Piped output and `--json` carry no escape bytes. Colour carries state only, as in the TUI: green is ok, ready or enabled; yellow is a warning, a hint or a state still moving (running, untrusted, no credential); red is a failure or an error. Cyan marks what you copy (session ids and the resume command), bold marks headings and the first column, and dim marks detail such as paths, URLs, ages and token counts.
-
-Inside tmux, `plasma` names its window `plasma` while it runs.

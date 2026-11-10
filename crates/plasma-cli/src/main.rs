@@ -802,9 +802,7 @@ async fn run(args: &[String]) -> Result<u8, String> {
     });
     let stop = terminated(true);
     tokio::pin!(stop);
-    tmux(&["rename-window", "plasma"]);
     let (code, signalled) = launch_tui(&tui, &handshake.to_string(), &mut stop).await;
-    tmux(&["set-window-option", "automatic-rename", "on"]);
     let Some(mut r) = running else {
         return code;
     };
@@ -846,25 +844,6 @@ async fn terminated(hup: bool) {
     }
     #[cfg(not(unix))]
     std::future::pending::<()>().await;
-}
-
-/// Targets `$TMUX_PANE` so the window running plasma is named, not whichever
-/// window has focus.
-fn tmux(args: &[&str]) {
-    let Some(pane) = std::env::var_os("TMUX_PANE").filter(|_| std::env::var_os("TMUX").is_some())
-    else {
-        return;
-    };
-    let (cmd, rest) = args.split_at(1);
-    let _ = std::process::Command::new("tmux")
-        .args(cmd)
-        .arg("-t")
-        .arg(pane)
-        .args(rest)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
 }
 
 /// Runs the TUI to its exit. A stop signal is passed on as SIGTERM, so the
