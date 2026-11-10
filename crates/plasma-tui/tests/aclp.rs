@@ -66,7 +66,7 @@ fn a_context_decision_shows_a_header_and_exactly_what_was_injected() {
             let lines = render(theme, context(&["use tabs", "be brief"], 16), 80);
             let all: Vec<String> = lines.iter().map(text).collect();
             let head = format!(
-                "aclp {} style injected 2 lines (16 bytes) at input.submitted",
+                "{} aclp(style) injected 2 lines (16 bytes) at input.submitted",
                 theme.flow()
             );
             assert!(all[0].contains(&head), "{tier:?} {glyphs:?}: {all:?}");
@@ -90,7 +90,11 @@ fn a_strip_is_one_row_until_it_is_opened() {
     };
     let shut = lines(theme, BlockKind::Hook(note.clone()), false, 80);
     assert_eq!(shut.len(), 1);
-    assert!(text(&shut[0]).trim_start().starts_with("│ aclp → style"));
+    assert!(
+        text(&shut[0])
+            .trim_start()
+            .starts_with("│ → aclp(style) injected")
+    );
     assert_eq!(
         shut[0]
             .spans
@@ -241,7 +245,7 @@ fn a_failure_burst_is_one_dim_line() {
     assert_eq!(lines.len(), 1);
     let t = text(&lines[0]);
     assert!(
-        t.contains("aclp → style 3 failed deliveries at input.submitted: timed out"),
+        t.contains("→ aclp(style) 3 failed deliveries at input.submitted: timed out"),
         "{t}"
     );
     assert_eq!(

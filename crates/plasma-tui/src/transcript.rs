@@ -967,7 +967,7 @@ impl Renderer {
         (lines, targets)
     }
 
-    /// An ACLP server's decision, as a strip naming the server; what it
+    /// An ACLP server's decision, as a strip naming it `aclp(<server>)`; what it
     /// injected or changed is bounded so a long context never swamps the
     /// conversation.
     fn render_hook(
@@ -1051,11 +1051,11 @@ impl Renderer {
         }
         let head = vec![
             Span::styled(
-                format!("aclp {} ", theme.flow()),
+                format!("{} ", theme.flow()),
                 theme.style(TextRole::Injection),
             ),
             Span::styled(
-                format!("{} ", sanitise(&note.actor)),
+                format!("aclp({}) ", sanitise(&note.actor)),
                 theme
                     .style(TextRole::Injection)
                     .add_modifier(Modifier::BOLD),
@@ -1380,8 +1380,14 @@ fn call_line(
     theme: Theme,
 ) -> Vec<Line<'static>> {
     let running = matches!(call.status, ToolStatus::Running | ToolStatus::Streaming);
+    let exit = call
+        .output
+        .as_deref()
+        .and_then(|output| exit_code(output).1)
+        .filter(|code| *code != "0");
     let (glyph, tone) = match call.status {
         ToolStatus::Error => (theme.cross(), TextRole::Failed),
+        ToolStatus::Completed if exit.is_some() => (theme.cross(), TextRole::Failed),
         ToolStatus::Completed => (theme.check(), TextRole::Done),
         ToolStatus::Running | ToolStatus::Streaming => (theme.arrow(), TextRole::Running),
     };
@@ -1439,6 +1445,12 @@ fn call_line(
         spans.push(Span::styled(
             format!(" {} {}", theme.separator(), duration(elapsed)),
             theme.style(TextRole::Faint),
+        ));
+    }
+    if let Some(code) = exit {
+        spans.push(Span::styled(
+            format!(" {} exit {code}", theme.separator()),
+            theme.style(TextRole::Failed),
         ));
     }
     let mut rows = wrap_spans(&body, width.saturating_sub(2));
@@ -1554,11 +1566,13 @@ fn call_body(
     if !expanded && !shows_output(&call.name) {
         return lines;
     }
-    // The shell tool tells the model "(no output)"; the row alone says it.
+    // The shell tool tells the model "(no output)" and the exit code; the row
+    // alone says both.
     let Some(output) = call
         .output
-        .as_ref()
-        .filter(|output| output.trim() != "(no output)")
+        .as_deref()
+        .map(|output| exit_code(output).0)
+        .filter(|output| !output.trim().is_empty() && output.trim() != "(no output)")
     else {
         return lines;
     };
@@ -1578,16 +1592,21 @@ fn call_body(
     } else {
         OUTPUT_LINES
     };
+    let start = lines.len();
     for line in logical.iter().take(limit) {
         if expanded {
             lines.extend(indent(
-                wrap_text(line, width.saturating_sub(INDENT), style),
-                INDENT,
+                wrap_text(line, width.saturating_sub(HANG), style),
+                HANG,
             ));
         } else {
             lines.push(clip_line(
                 Line::from(Span::styled(
-                    format!("  {}", crate::layout::expand_tabs(line)),
+                    format!(
+                        "{}{}",
+                        " ".repeat(usize::from(HANG)),
+                        crate::layout::expand_tabs(line)
+                    ),
                     style,
                 )),
                 width,
@@ -1596,9 +1615,55 @@ fn call_body(
         }
     }
     if logical.len() > limit {
-        lines.push(diff::omitted(logical.len() - limit, hint, width, theme));
+        let hidden = logical.len() - limit;
+        let mut text = format!(
+            "{}{} {hidden} more line{}",
+            " ".repeat(usize::from(HANG)),
+            theme.ellipsis(),
+            if hidden == 1 { "" } else { "s" }
+        );
+        if hint {
+            text.push_str(&format!(" {} {}", theme.separator(), diff::EXPAND_HINT));
+        }
+        lines.push(clip_line(
+            Line::from(Span::styled(text, theme.style(TextRole::Faint))),
+            width,
+            theme,
+        ));
+    }
+    // The first output row hangs under the command, as a result of it.
+    if let Some(first) = lines.get_mut(start)
+        && let Some(lead) = first.spans.first_mut()
+    {
+        lead.content = lead
+            .content
+            .get(usize::from(HANG)..)
+            .unwrap_or("")
+            .to_string()
+            .into();
+        first.spans.insert(
+            0,
+            Span::styled(
+                format!("  {} ", theme.elbow()),
+                theme.style(TextRole::Faint),
+            ),
+        );
     }
     lines
+}
+
+/// Columns a command's output hangs under its row: the elbow and its gap.
+const HANG: u16 = 4;
+
+/// A shell result split into its output and the code on its last
+/// `Exit code: N` line, which the row shows instead.
+fn exit_code(output: &str) -> (&str, Option<&str>) {
+    let trimmed = output.trim_end();
+    let (body, last) = trimmed.rsplit_once('\n').unwrap_or(("", trimmed));
+    match last.strip_prefix("Exit code: ") {
+        Some(code) => (body, Some(code.trim())),
+        None => (output, None),
+    }
 }
 
 /// Reads, writes and question answers are summarised by their row; their

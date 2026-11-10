@@ -1504,12 +1504,58 @@ fn command_output_collapses_to_its_first_lines_with_an_expand_hint() -> Test {
     assert_eq!(
         text[at + 1..at + 5],
         [
-            "   line 1".to_string(),
-            "   line 2".to_string(),
-            "   line 3".to_string(),
-            "   … 7 more lines".to_string()
+            "   ⎿ line 1".to_string(),
+            "     line 2".to_string(),
+            "     line 3".to_string(),
+            "     … 7 more lines".to_string()
         ]
     );
+    Ok(())
+}
+
+#[test]
+fn the_exit_code_line_moves_to_the_row_and_only_a_failure_shows() -> Test {
+    let mut state = fixture::ready();
+    let call = |id: &str, cmd: &str, out: &str, at: f64| {
+        fixture::tool_completed(id, "shell", json!({ "command": cmd }), out, at, at + 10.0)
+    };
+    fixture::load(
+        &mut state,
+        vec![fixture::assistant(
+            "msg_a",
+            1_000.0,
+            2_000.0,
+            vec![
+                call("call_ok", "git status", "M a.rs\nExit code: 0", 1_000.0),
+                call("call_none", "true", "(no output)\nExit code: 0", 1_020.0),
+                call(
+                    "call_bad",
+                    "cargo build",
+                    "error: boom\nExit code: 101",
+                    1_040.0,
+                ),
+            ],
+        )],
+    );
+    let text: Vec<String> = render_all(&state).iter().map(line_text).collect();
+    let joined = text.join("\n");
+    assert!(!joined.contains("Exit code"), "{joined}");
+    assert!(!joined.contains("(no output)"), "{joined}");
+    let ok = text
+        .iter()
+        .position(|l| l == " ✓ Shell git status")
+        .ok_or(joined.clone())?;
+    assert_eq!(text[ok + 1], "   ⎿ M a.rs");
+    let none = text
+        .iter()
+        .position(|l| l == " ✓ Shell true")
+        .ok_or(joined.clone())?;
+    assert!(text.get(none + 1).is_none_or(|l| l.is_empty()), "{joined}");
+    let bad = text
+        .iter()
+        .position(|l| l == " ✗ Shell cargo build · exit 101")
+        .ok_or(joined.clone())?;
+    assert_eq!(text[bad + 1], "   ⎿ error: boom");
     Ok(())
 }
 

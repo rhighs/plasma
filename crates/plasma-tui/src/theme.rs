@@ -895,7 +895,7 @@ impl Theme {
         }
     }
 
-    /// Where injected text came from: `aclp → server`.
+    /// Where injected text came from: `→ aclp(server)`.
     pub fn flow(self) -> &'static str {
         match self.glyph {
             GlyphTier::Blocks => "→",
