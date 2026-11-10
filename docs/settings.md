@@ -144,6 +144,40 @@ A turn waits at most 2 seconds for servers that are still connecting, so quick o
 
 `/mcp` is interactive: enter connects or disconnects, `a` adds a server (a form: name, url or command, header or env lines `NAME=value`, `NAME=${VAR}` or `NAME=@file:PATH`, and where to write it, ending with the line it will write), `e` edits one, `d` deletes (y confirms), `i` imports from Claude Code, Codex, opencode and Endurance with a checklist, `l` logs in to a server that needs auth, `x` logs out, `r` rereads. With no servers it offers add, import and, when `~/.config/endurance/config.json` exists, one-key Endurance. Changes apply to the running server at once. It lists every configured server: connected, starting, failed or disabled, where it runs (`stdio <command>` or the URL host, never arguments, headers or environment), its tool count and the prompt tokens its tools add to every request, and the reason when it failed or is switched off. A server with `enabled = false` or from an untrusted project is listed as disabled with what to do. Enter on a row disconnects or reconnects that server for this process: a disconnect kills a stdio child and drops its tools from the next request, and a reconnect starts it again. A server that fails to start is also noted once in the transcript (`mcp <name>: failed to start: <reason>`). Changes to `[mcp.<name>]` apply when plasma restarts; `/reload` does not restart servers.
 
+## Stems
+
+A stem is a scheduled agent: a markdown file `~/.plasma/stems/<name>.md` (`<name>` is `a-z`, `0-9` and `-`) that the persistent server runs on its own. Each run is an ordinary session in the stem's `dir`, titled `stem:<name>` and tagged in its metadata, so it appears in `/sessions`, `plasma trace` and `plasma insights`.
+
+```markdown
+---
+description: Summarise yesterday's commits
+schedule: 0 9 * * 1-5
+model: varco/glm-5.3-flash#low
+dir: ~/repos/plasma
+check: git log --since=yesterday --oneline | head -20 | grep .
+---
+Read the commits listed in the check output and append a three-line summary to your memory file.
+```
+
+Frontmatter keys (an unknown key makes the file an error that names it):
+
+| Key | Meaning |
+| --- | --- |
+| `description` | One line shown in lists. |
+| `schedule` | Five cron fields (minute hour day month weekday) in local time: `*`, `a`, `a-b`, `*/n`, `a-b/n` and lists. When both day and weekday are set, either matches. Absent means manual runs only. |
+| `model` | `<cell>/<model>#<effort>`; the server's default when absent. |
+| `dir` | Absolute or `~` path the run works in; defaults to your home. |
+| `enabled` | `false` pauses the stem. `plasma stem pause` and `resume` edit this line. |
+| `check` | A shell command run in `dir` before each scheduled run (not before a manual one). Exit 0 starts the run and its first 2,000 characters of stdout are appended to the first message as `check output`; a nonzero exit or a 30 s timeout skips the run without a session and is recorded as `skipped by check` in `plasma stem logs` and `/stem`. It runs with your privileges like any shell command. |
+
+The body is the stem's instructions. Next to the file the server keeps `<name>.memory.md`; its path is in the stem's system prompt, and the stem reads and appends to it with the normal file tools. A run that is overdue when the server starts (its last scheduled time passed with no run since) fires once, a stem that is still running is skipped, and edits to the files apply within seconds without a restart.
+
+A stem run uses the server's normal permission rules: under `--yolo` or `yolo = true` it acts without asking, otherwise its permission requests stay open in its session until you answer them.
+
+Create one with `/stem new` or `plasma stem new`: the session's agent interviews you, writes the file, test-runs it and confirms. Only that session has the four tools `stem_create`, `stem_update`, `stem_list` and `stem_run`; other sessions never see them, so they add nothing to a normal request.
+
+`plasma stem list|new|run|logs|pause|resume|edit|rm` talk to the running server (starting it when needed). `/stem` opens the list: enter opens the latest run, `n` germinates, `r` runs now, `p` pauses or resumes, `d` deletes (`y` confirms).
+
 ## Cells
 
 A cell is the plugin unit. Provider cells built into the binary: `anthropic`, `openai`, `openai-compatible` (`localhost:8000`), `gemini`, `openrouter`, `groq`, `deepseek`, `mistral`, `xai`, `ollama`, `lmstudio` and `chatgpt` (subscription). An installed cell replaces the built-in of the same name:
