@@ -188,3 +188,29 @@ fn a_change_rereads_the_list() -> Test {
     assert_eq!(update(&mut state, Msg::StemsChanged), [Effect::FetchStems]);
     Ok(())
 }
+
+#[test]
+fn the_list_is_reread_every_thirty_seconds_while_stems_exist_and_the_footer_counts_approvals()
+-> Test {
+    let mut state = ready();
+    let fx = update(&mut state, Msg::Tick { now: 100_000.0 });
+    assert_eq!(fx, [Effect::FetchStems]);
+    assert!(update(&mut state, Msg::Tick { now: 110_000.0 }).is_empty());
+    assert_eq!(
+        update(&mut state, Msg::Tick { now: 131_000.0 }),
+        [Effect::FetchStems]
+    );
+    update(&mut state, Msg::StemsLoaded(Vec::new()));
+    assert!(
+        update(&mut state, Msg::Tick { now: 400_000.0 }).is_empty(),
+        "none exist"
+    );
+
+    open(&mut state, list())?;
+    assert_eq!(state.footer().stem_approvals, 1);
+    assert_eq!(
+        update(&mut state, Msg::Tick { now: 500_000.0 }),
+        [Effect::FetchStems]
+    );
+    Ok(())
+}

@@ -168,11 +168,12 @@ Frontmatter keys (an unknown key makes the file an error that names it):
 | `model` | `<cell>/<model>#<effort>`; the server's default when absent. |
 | `dir` | Absolute or `~` path the run works in; defaults to your home. |
 | `enabled` | `false` pauses the stem. `plasma stem pause` and `resume` edit this line. |
+| `unattended` | `true` runs the stem under the server's normal permission rules, yolo included; the default is that its permission requests wait for you. |
 | `check` | A shell command run in `dir` before each scheduled run (not before a manual one). Exit 0 starts the run and its first 2,000 characters of stdout are appended to the first message as `check output`; a nonzero exit or a 30 s timeout skips the run without a session and is recorded as `skipped by check` in `plasma stem logs` and `/stem`. It runs with your privileges like any shell command. |
 
 The body is the stem's instructions. Next to the file the server keeps `<name>.memory.md`; its path is in the stem's system prompt, and the stem reads and appends to it with the normal file tools. A run that is overdue when the server starts (its last scheduled time passed with no run since) fires once, a stem that is still running is skipped, and edits to the files apply within seconds without a restart.
 
-A stem run uses the server's normal permission rules: under `--yolo` or `yolo = true` it acts without asking, otherwise its permission requests stay open in its session until you answer them.
+A stem run never auto-allows under `--yolo` or `yolo = true`: its permission requests stay open in its own session, the status line counts them (`2 stems need approval`), `/stem` and `plasma stem list` show `needs approval`, and opening the run lets you answer. Your allow and deny rules still apply. Set `unattended: true` in a stem's frontmatter to give it the server's normal rules instead, yolo included; only do that for a stem whose instructions and `check` you trust.
 
 Create one with `/stem new` or `plasma stem new`: the session's agent interviews you, writes the file, test-runs it and confirms. Only that session has the four tools `stem_create`, `stem_update`, `stem_list` and `stem_run`; other sessions never see them, so they add nothing to a normal request.
 

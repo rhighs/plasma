@@ -4452,3 +4452,41 @@ async fn a_check_gates_scheduled_runs_and_feeds_its_output_to_the_first_prompt()
     k.shutdown().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn a_stem_run_waits_for_approval_under_yolo_unless_it_is_unattended() -> Test {
+    let e = env()?;
+    let call = || tool("c1", "shell", json!({ "command": "echo hi" }));
+    let (url, _) = serve(vec![call(), text("done"), call(), text("done")]).await?;
+    let mut c = stem_cfg(&e, &url)?;
+    c.rules.set_yolo(true);
+    let k = Kernel::open(&e.data, c)?;
+    stem_file(&e, "careful", "description: asks\n", 300)?;
+    stem_file(&e, "free", "description: runs\nunattended: true\n", 300)?;
+    let sid = k.stem_run("careful", "manual").await?;
+    let mut waiting = false;
+    for _ in 0..200 {
+        if k.stem_runs("careful", 1)?
+            .first()
+            .is_some_and(|r| r.approval)
+        {
+            waiting = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(waiting, "the shell call waits for an answer");
+    let info = k.stems(now_ms())?;
+    assert!(
+        info.iter()
+            .find(|i| i.name == "careful")
+            .and_then(|i| i.last.as_ref())
+            .is_some_and(|r| r.approval)
+    );
+    assert!(k.interrupt(&sid));
+    let free = k.stem_run("free", "manual").await?;
+    until_idle(&k, &free).await?;
+    assert!(!k.stem_runs("free", 1)?[0].approval);
+    k.shutdown().await;
+    Ok(())
+}

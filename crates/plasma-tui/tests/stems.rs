@@ -61,3 +61,47 @@ fn the_stem_overlay_lists_state_schedule_next_run_and_its_keys()
     }
     Ok(())
 }
+
+#[test]
+fn the_status_line_counts_stems_waiting_for_approval_at_every_tier() {
+    use plasma_tui::layout::{self, StatusInput};
+    let input = |n| StatusInput {
+        stem_approvals: n,
+        focused: true,
+        ..StatusInput::default()
+    };
+    assert!(
+        layout::status_segments(&input(0))
+            .iter()
+            .all(|s| !s.text().contains("stem"))
+    );
+    let one = layout::status_segments(&input(1));
+    let two = layout::status_segments(&input(2));
+    assert!(one.iter().any(|s| s.text() == "1 stem needs approval"));
+    assert!(two.iter().any(|s| s.text() == "2 stems need approval"));
+    assert_eq!(
+        two.iter()
+            .find(|s| s.text().contains("stems"))
+            .map(|s| s.parts[0].role),
+        Some(plasma_tui::theme::TextRole::Waiting)
+    );
+    for color in [
+        ColorTier::TrueColor,
+        ColorTier::Ansi256,
+        ColorTier::Ansi16,
+        ColorTier::Mono,
+    ] {
+        for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let theme = Theme::new(color, glyph, true);
+            let line: String = layout::status_line(&input(2), 80, theme)
+                .spans
+                .iter()
+                .map(|s| s.content.as_ref())
+                .collect();
+            assert!(
+                line.contains("2 stems need approval"),
+                "{color:?} {glyph:?}: {line}"
+            );
+        }
+    }
+}

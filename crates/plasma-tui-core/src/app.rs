@@ -1105,6 +1105,8 @@ pub struct AppState {
     pub transcript: Transcript,
     pub composer: Composer,
     pub catalog: Catalog,
+    /// When `stem.list` was last read for the status line, in the clock's milliseconds.
+    pub stem_polled: f64,
     pub overlays: Overlays,
     pub requests: Requests,
     pub workflow: WorkflowState,

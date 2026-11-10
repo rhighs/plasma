@@ -158,6 +158,7 @@ fn status_input<'a>(model: &'a str) -> StatusInput<'a> {
         goal: None,
         fast: false,
         waiting: 1,
+        stem_approvals: 0,
         connection: None,
         notice: None,
         attention: false,

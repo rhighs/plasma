@@ -1161,6 +1161,12 @@ impl Kernel {
                     .map_err(|e| Error::Config(e.to_string()))?,
             );
         }
+        let stem = self.session(sid)?.metadata.is_some_and(|m| {
+            m.get("stem").is_some() && m.get("unattended").and_then(Value::as_bool) != Some(true)
+        });
+        if stem {
+            rules.set_yolo(false);
+        }
         Ok(rules)
     }
 

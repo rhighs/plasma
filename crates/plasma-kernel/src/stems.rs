@@ -200,8 +200,11 @@ impl Kernel {
                 ..NewSession::default()
             })
             .await?;
-        self.set_metadata(&sid, json!({ "stem": name, "trigger": trigger }))
-            .await?;
+        self.set_metadata(
+            &sid,
+            json!({ "stem": name, "trigger": trigger, "unattended": d.unattended }),
+        )
+        .await?;
         let mut text = format!("Run ({trigger}). Do the job in your instructions now.");
         if !extra.trim().is_empty() {
             text.push_str(&format!("\n\ncheck output:\n{}", extra.trim()));
@@ -301,7 +304,7 @@ impl Kernel {
         let trigger = m.get("trigger").and_then(Value::as_str).unwrap_or("manual");
         let d = self.stem_def(name).ok()?;
         Some(format!(
-            "You are the stem {name}, running on a {trigger} trigger with no one watching. Your instructions:\n{}\n\nYour memory file is {}: read it first and append short notes on what you did and learned. Finish with a brief report.",
+            "You are the stem {name}, running on a {trigger} trigger with no one watching. Your instructions:\n{}\n\nYour memory file is {}: read it first and append short notes on what you did and learned. Finish with a brief report. A permission you need may wait for the user; do what you can without it.",
             d.body,
             d.memory().display()
         ))
@@ -408,6 +411,7 @@ impl Kernel {
                             .unwrap_or_default(),
                         enabled: true,
                         check: None,
+                        unattended: false,
                         body: String::new(),
                         file: PathBuf::new(),
                     }

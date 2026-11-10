@@ -72,7 +72,7 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         } => apply_connection(state, status, attempt, error),
         Msg::Tick { now } => {
             state.connection.tick(now);
-            Vec::new()
+            stem_poll(state, now)
         }
         Msg::Shutdown => {
             state.connection.shutdown();
@@ -894,6 +894,18 @@ fn follow_directory(state: &mut AppState, info: &SessionInfo) -> Vec<Effect> {
     vec![Effect::ChangeLocation {
         directory: dir.clone(),
     }]
+}
+
+/// Rereads the stems every 30 s while there are some, so the status line can
+/// say when one waits for approval; a server without any stops the polling.
+fn stem_poll(state: &mut AppState, now: f64) -> Vec<Effect> {
+    let stems = &state.catalog.stems;
+    let live = state.connection.is_connected() && (!stems.loaded || !stems.items.is_empty());
+    if !live || now - state.stem_polled < 30_000.0 {
+        return Vec::new();
+    }
+    state.stem_polled = now;
+    vec![Effect::FetchStems]
 }
 
 pub(crate) fn select_session(state: &mut AppState, session_id: &str) -> Vec<Effect> {
