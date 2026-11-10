@@ -1810,6 +1810,8 @@ pub struct StemInfo {
     #[serde(default)]
     pub error: Option<String>,
     #[serde(default)]
+    pub triggers: Vec<String>,
+    #[serde(default)]
     pub last: Option<StemRun>,
 }
 

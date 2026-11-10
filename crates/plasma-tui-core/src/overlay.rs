@@ -1064,11 +1064,14 @@ pub fn stem_rows(state: &AppState) -> Vec<Row> {
             if let Some(e) = &stem.error {
                 parts.push(e.clone());
             } else {
-                parts.push(
-                    stem.schedule
-                        .clone()
-                        .unwrap_or_else(|| "manual".to_string()),
-                );
+                match (&stem.schedule, stem.triggers.is_empty()) {
+                    (Some(schedule), _) => parts.push(schedule.clone()),
+                    (None, true) => parts.push("manual".to_string()),
+                    (None, false) => {}
+                }
+                if !stem.triggers.is_empty() {
+                    parts.push(format!("on {}", stem.triggers.join(", ")));
+                }
                 if let Some(next) = stem.next {
                     parts.push(format!("next {}", format_in(now, next as f64)));
                 }

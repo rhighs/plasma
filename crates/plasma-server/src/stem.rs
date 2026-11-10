@@ -25,6 +25,7 @@ fn info(i: &StemInfo) -> Value {
         "dir": i.dir,
         "file": i.file.display().to_string(),
         "error": i.error,
+        "triggers": i.triggers,
         "last": i.last.as_ref().map(run),
     })
 }

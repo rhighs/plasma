@@ -51,6 +51,8 @@ fn list() -> serde_json::Value {
           "last": { "sessionID": "s-2", "started": 900_000, "trigger": "schedule", "status": "running",
                     "running": true, "approval": true } },
         { "name": "bad", "enabled": false, "dir": "", "file": "/h/bad.md", "error": "/h/bad.md: unknown key x" },
+        { "name": "watcher", "enabled": true, "dir": "/w", "file": "/h/watcher.md",
+          "triggers": ["watch src/**/*.rs", "git"] },
         { "name": "quiet", "enabled": true, "dir": "/w", "file": "/h/quiet.md",
           "last": { "started": 800_000, "trigger": "schedule", "status": "skipped", "reason": "check exited 1" } }
     ])
@@ -105,6 +107,11 @@ fn rows_show_state_schedule_next_and_last_run() -> Test {
         detail("quiet").starts_with("skipped by check"),
         "{}",
         detail("quiet")
+    );
+    let w = detail("watcher");
+    assert!(
+        w.contains("on watch src/**/*.rs, git") && !w.contains("manual"),
+        "{w}"
     );
     Ok(())
 }

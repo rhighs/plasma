@@ -126,10 +126,15 @@ async fn list(args: &[String]) -> Result<u8, String> {
             .last
             .as_ref()
             .map_or_else(|| "never run".to_owned(), last_text);
+        let when = s
+            .schedule
+            .clone()
+            .or_else(|| (!s.triggers.is_empty()).then(|| s.triggers.join("+")))
+            .unwrap_or_else(|| "manual".to_owned());
         println!(
             "{} {state} {} {} {}",
             p.bold(&format!("{:<18}", s.name)),
-            format_args!("{:<14}", s.schedule.as_deref().unwrap_or("manual")),
+            format_args!("{when:<14}"),
             format_args!("{next:<10}"),
             p.dim(&last)
         );

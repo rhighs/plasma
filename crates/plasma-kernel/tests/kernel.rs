@@ -4548,3 +4548,106 @@ async fn a_trusted_projects_stems_load_and_the_users_win_a_name_clash() -> Test 
     k.shutdown().await;
     Ok(())
 }
+
+async fn bodies_len(bodies: &Arc<Mutex<Vec<Value>>>, n: usize) -> Test {
+    for _ in 0..200 {
+        if bodies.lock().map_err(|_| "poisoned")?.len() >= n {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    Err("the request never arrived".into())
+}
+
+#[tokio::test]
+async fn watched_files_fire_once_they_hold_still_and_a_run_absorbs_its_own_changes() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![text("a"), hang(&["w"]), text("c")]).await?;
+    let k = Kernel::open(&e.data, stem_cfg(&e, &url)?)?;
+    stem_file(&e, "watcher", "watch: **/*.txt\n", 300)?;
+    assert!(
+        k.stem_tick(now_ms()).await.is_empty(),
+        "the first look is the baseline"
+    );
+    std::fs::write(e.work.join("a.txt"), "one")?;
+    std::fs::write(e.work.join("skip.log"), "ignored")?;
+    assert!(
+        k.stem_tick(now_ms()).await.is_empty(),
+        "a change waits a tick to hold still"
+    );
+    std::fs::write(e.work.join("a.txt"), "one more")?;
+    assert!(k.stem_tick(now_ms()).await.is_empty(), "still changing");
+    let fired = k.stem_tick(now_ms()).await;
+    assert_eq!(fired.len(), 1, "{fired:?}");
+    until_idle(&k, &fired[0].1).await?;
+    assert_eq!(k.stem_runs("watcher", 1)?[0].trigger, "watch");
+    bodies_len(&bodies, 1).await?;
+    let first = bodies.lock().map_err(|_| "poisoned")?[0].to_string();
+    assert!(first.contains("Run (watch). Changed: a.txt."), "{first}");
+    assert!(!first.contains("skip.log"));
+    assert!(
+        k.stem_tick(now_ms()).await.is_empty(),
+        "nothing changed since"
+    );
+
+    std::fs::write(e.work.join("a.txt"), "again, longer")?;
+    k.stem_tick(now_ms()).await;
+    let fired = k.stem_tick(now_ms()).await;
+    assert_eq!(fired.len(), 1);
+    bodies_len(&bodies, 2).await?;
+    std::fs::write(e.work.join("made-by-the-run.txt"), "x")?;
+    assert!(k.stem_tick(now_ms()).await.is_empty(), "running: absorbed");
+    assert!(k.interrupt(&fired[0].1));
+    until_idle(&k, &fired[0].1).await?;
+    assert!(k.stem_tick(now_ms()).await.is_empty());
+    assert!(
+        k.stem_tick(now_ms()).await.is_empty(),
+        "its own change never fires it again"
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_new_commit_fires_a_git_stem_at_once() -> Test {
+    if std::process::Command::new("git")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        return Ok(());
+    }
+    let e = env()?;
+    let (url, bodies) = serve(vec![text("a")]).await?;
+    let k = Kernel::open(&e.data, stem_cfg(&e, &url)?)?;
+    let git = |args: &[&str]| -> Test {
+        let ok = std::process::Command::new("git")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t", "-C"])
+            .arg(&e.work)
+            .args(args)
+            .output()?
+            .status
+            .success();
+        ok.then_some(())
+            .ok_or_else(|| format!("git {args:?} failed").into())
+    };
+    git(&["init", "-q"])?;
+    git(&["commit", "-q", "--allow-empty", "-m", "one"])?;
+    stem_file(&e, "committer", "git: true\n", 300)?;
+    assert!(k.stem_tick(now_ms()).await.is_empty(), "baseline");
+    assert!(k.stem_tick(now_ms()).await.is_empty());
+    git(&["commit", "-q", "--allow-empty", "-m", "two"])?;
+    let fired = k.stem_tick(now_ms()).await;
+    assert_eq!(fired.len(), 1, "{fired:?}");
+    assert_eq!(k.stem_runs("committer", 1)?[0].trigger, "git");
+    bodies_len(&bodies, 1).await?;
+    assert!(
+        bodies.lock().map_err(|_| "poisoned")?[0]
+            .to_string()
+            .contains("Run (git). New commit ")
+    );
+    k.shutdown().await;
+    Ok(())
+}

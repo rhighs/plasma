@@ -275,6 +275,7 @@ struct Inner {
     tasks: Mutex<HashMap<String, task::Live>>,
     notes: Mutex<HashMap<String, notify::Notes>>,
     workflows: Mutex<HashMap<String, plasma_workflow::Control>>,
+    stem_seen: Mutex<HashMap<String, stems::Seen>>,
 }
 
 enum Cmd {
@@ -427,6 +428,7 @@ impl Kernel {
                 tasks: Mutex::new(HashMap::new()),
                 notes: Mutex::new(HashMap::new()),
                 workflows: Mutex::new(HashMap::new()),
+                stem_seen: Mutex::new(HashMap::new()),
             }),
         };
         for (sid, job) in queued {

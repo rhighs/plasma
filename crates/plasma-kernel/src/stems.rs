@@ -34,7 +34,94 @@ pub struct Info {
     pub dir: String,
     pub file: PathBuf,
     pub error: Option<String>,
+    pub triggers: Vec<String>,
     pub last: Option<Run>,
+}
+
+type Snap = std::collections::BTreeMap<String, (u64, u128)>;
+
+/// What a stem's triggers saw on the previous tick.
+#[derive(Default)]
+pub(crate) struct Seen {
+    snap: Option<Snap>,
+    pending: Option<Snap>,
+    head: Option<String>,
+}
+
+const WALK_FILES: usize = 5000;
+const WALK_DEPTH: usize = 8;
+const SKIP: [&str; 4] = [".git", "node_modules", "target", ".venv"];
+
+fn snapshot(dir: &str, patterns: &[String]) -> Option<Snap> {
+    let set = stem::globs(patterns)
+        .ok()
+        .filter(|_| !patterns.is_empty())?;
+    let root = Path::new(dir);
+    let mut out = Snap::new();
+    let mut todo = vec![(root.to_owned(), 0usize)];
+    while let Some((d, depth)) = todo.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let Ok(t) = e.file_type() else { continue };
+            let p = e.path();
+            if t.is_dir() {
+                let skip = e.file_name().to_str().is_some_and(|n| SKIP.contains(&n));
+                if !skip && depth < WALK_DEPTH {
+                    todo.push((p, depth + 1));
+                }
+            } else if t.is_file()
+                && let Ok(rel) = p.strip_prefix(root)
+                && set.is_match(rel)
+                && let Ok(m) = e.metadata()
+            {
+                let nanos = m
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_nanos());
+                out.insert(rel.to_string_lossy().into_owned(), (m.len(), nanos));
+                if out.len() >= WALK_FILES {
+                    return Some(out);
+                }
+            }
+        }
+    }
+    Some(out)
+}
+
+fn git_head(dir: &str) -> Option<String> {
+    let o = std::process::Command::new("git")
+        .args(["-C", dir, "rev-parse", "HEAD"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    Some(String::from_utf8_lossy(&o.stdout).trim().to_owned()).filter(|h| !h.is_empty())
+}
+
+fn changed(old: &Snap, new: &Snap) -> String {
+    let mut paths: Vec<&str> = new
+        .iter()
+        .filter(|(k, v)| old.get(*k) != Some(v))
+        .map(|(k, _)| k.as_str())
+        .chain(
+            old.keys()
+                .filter(|k| !new.contains_key(*k))
+                .map(String::as_str),
+        )
+        .collect();
+    paths.sort_unstable();
+    let more = paths.len().saturating_sub(10);
+    paths.truncate(10);
+    let tail = if more > 0 {
+        format!(" and {more} more")
+    } else {
+        String::new()
+    };
+    format!(" Changed: {}{tail}.", paths.join(", "))
 }
 
 pub fn is_stem_session(s: &Session) -> bool {
@@ -153,6 +240,12 @@ impl Kernel {
                     dir: d.dir,
                     file: d.file,
                     error: None,
+                    triggers: d
+                        .watch
+                        .iter()
+                        .map(|w| format!("watch {w}"))
+                        .chain(d.git.then(|| "git".to_owned()))
+                        .collect(),
                     last,
                 },
                 Err(e) => Info {
@@ -164,6 +257,7 @@ impl Kernel {
                     dir: String::new(),
                     file: l.file,
                     error: Some(e),
+                    triggers: Vec::new(),
                     last,
                 },
             });
@@ -173,6 +267,10 @@ impl Kernel {
 
     /// Starts one run of `name` as a session of its own and returns its id.
     pub async fn stem_run(&self, name: &str, trigger: &str) -> Result<String> {
+        self.stem_start(name, trigger, "").await
+    }
+
+    async fn stem_start(&self, name: &str, trigger: &str, detail: &str) -> Result<String> {
         let d = self.stem_def(name)?;
         if let Some(r) = self.stem_runs(name, 1)?.first().filter(|r| r.running) {
             return Err(Error::Busy(r.session_id.clone()));
@@ -217,7 +315,7 @@ impl Kernel {
             json!({ "stem": name, "trigger": trigger, "unattended": d.unattended }),
         )
         .await?;
-        let mut text = format!("Run ({trigger}). Do the job in your instructions now.");
+        let mut text = format!("Run ({trigger}).{detail} Do the job in your instructions now.");
         if !extra.trim().is_empty() {
             text.push_str(&format!("\n\ncheck output:\n{}", extra.trim()));
         }
@@ -239,31 +337,91 @@ impl Kernel {
         let mut fired = Vec::new();
         for l in self.stem_load() {
             let Ok(d) = l.def else { continue };
-            let Some(due) = d
-                .enabled
-                .then(|| d.cron())
-                .flatten()
-                .and_then(|c| c.prev(now, off))
-            else {
+            if !d.enabled {
                 continue;
-            };
+            }
             let Ok(runs) = self.stem_runs(&d.name, 1) else {
                 continue;
             };
+            let running = runs.first().is_some_and(|r| r.running);
             let born = std::fs::metadata(&d.file)
                 .and_then(|m| m.modified())
                 .ok()
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map_or(0, |t| i64::try_from(t.as_secs()).unwrap_or(0));
             let last = runs.first().map_or(0, |r| r.started / 1000).max(born);
-            if due <= last || runs.first().is_some_and(|r| r.running) {
-                continue;
+            let mut why = d
+                .cron()
+                .and_then(|c| c.prev(now, off))
+                .filter(|due| *due > last)
+                .map(|_| ("schedule", String::new()));
+            if !d.watch.is_empty() || d.git {
+                let hit = self.stem_triggers(&d, running).await;
+                why = why.or(hit);
             }
-            if let Ok(sid) = self.stem_run(&d.name, "schedule").await {
+            let Some((trigger, detail)) = why.filter(|_| !running) else {
+                continue;
+            };
+            if let Ok(sid) = self.stem_start(&d.name, trigger, &detail).await {
                 fired.push((d.name, sid));
             }
         }
         fired
+    }
+
+    /// Compares a stem's watched files and git head with the previous tick. A
+    /// file change fires once it holds still for a tick; a new commit fires
+    /// at once. While the stem runs, its own changes become the new baseline.
+    async fn stem_triggers(&self, d: &Def, running: bool) -> Option<(&'static str, String)> {
+        let (dir, globs, git) = (d.dir.clone(), d.watch.clone(), d.git);
+        let (snap, head) = tokio::task::spawn_blocking(move || {
+            (
+                snapshot(&dir, &globs),
+                git.then(|| git_head(&dir)).flatten(),
+            )
+        })
+        .await
+        .ok()?;
+        let mut seen = self
+            .inner
+            .stem_seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let s = seen.entry(d.name.clone()).or_default();
+        if running {
+            s.snap = snap;
+            s.pending = None;
+            s.head = head;
+            return None;
+        }
+        let mut fire = None;
+        if let Some(cur) = snap {
+            match s.snap.take() {
+                None => s.snap = Some(cur),
+                Some(base) if base == cur => {
+                    s.pending = None;
+                    s.snap = Some(base);
+                }
+                Some(base) if s.pending.as_ref() == Some(&cur) => {
+                    fire = Some(("watch", changed(&base, &cur)));
+                    s.snap = Some(cur);
+                    s.pending = None;
+                }
+                Some(base) => {
+                    s.pending = Some(cur);
+                    s.snap = Some(base);
+                }
+            }
+        }
+        if let Some(h) = head {
+            match s.head.replace(h.clone()) {
+                Some(prev) if prev != h && fire.is_none() => {
+                    fire = Some(("git", format!(" New commit {}.", h.get(..8).unwrap_or(&h))));
+                }
+                _ => {}
+            }
+        }
+        fire
     }
 
     pub fn stem_write(&self, d: &Def, create: bool) -> Result<()> {
@@ -428,6 +586,8 @@ impl Kernel {
                         enabled: true,
                         check: None,
                         unattended: false,
+                        watch: Vec::new(),
+                        git: false,
                         body: String::new(),
                         file: PathBuf::new(),
                         memory: PathBuf::new(),

@@ -187,6 +187,8 @@ pub struct Def {
     pub enabled: bool,
     pub check: Option<String>,
     pub unattended: bool,
+    pub watch: Vec<String>,
+    pub git: bool,
     pub body: String,
     pub file: PathBuf,
     pub memory: PathBuf,
@@ -197,6 +199,19 @@ impl Def {
     pub fn cron(&self) -> Option<Cron> {
         self.schedule.as_deref().and_then(|s| Cron::parse(s).ok())
     }
+}
+
+pub fn globs(patterns: &[String]) -> Result<globset::GlobSet, String> {
+    let mut b = globset::GlobSetBuilder::new();
+    for p in patterns {
+        b.add(
+            globset::GlobBuilder::new(p)
+                .literal_separator(true)
+                .build()
+                .map_err(|e| format!("watch {p}: {e}"))?,
+        );
+    }
+    b.build().map_err(|e| e.to_string())
 }
 
 pub fn valid_name(n: &str) -> bool {
@@ -262,6 +277,8 @@ pub fn parse(
         enabled: true,
         check: None,
         unattended: false,
+        watch: Vec::new(),
+        git: false,
         body: body.to_owned(),
         file: file.to_owned(),
         memory,
@@ -285,6 +302,16 @@ pub fn parse(
             "dir" => d.dir = expand(v)?,
             "enabled" => d.enabled = flag("enabled", v)?,
             "unattended" => d.unattended = flag("unattended", v)?,
+            "git" => d.git = flag("git", v)?,
+            "watch" => {
+                d.watch = v
+                    .trim_matches(['[', ']'])
+                    .split(',')
+                    .map(|g| unquote(g).to_owned())
+                    .filter(|g| !g.is_empty())
+                    .collect();
+                globs(&d.watch)?;
+            }
             "check" if v.is_empty() => {}
             "check" => d.check = Some(v.to_owned()),
             other => return Err(format!("unknown key {other}")),
@@ -308,6 +335,12 @@ pub fn render(d: &Def) -> String {
     }
     if d.unattended {
         s.push_str("unattended: true\n");
+    }
+    if !d.watch.is_empty() {
+        s.push_str(&format!("watch: {}\n", d.watch.join(", ")));
+    }
+    if d.git {
+        s.push_str("git: true\n");
     }
     if !d.enabled {
         s.push_str("enabled: false\n");
@@ -542,10 +575,11 @@ mod tests {
     #[test]
     fn frontmatter_sets_the_fields_and_the_body_is_the_instructions() -> Result<(), String> {
         let d = parsed(
-            "---\ndescription: tidy\nschedule: 0 9 * * 1-5\nmodel: varco/glm-5.3#low\ndir: /tmp\nenabled: false\nunattended: true\ncheck: git diff --quiet || echo changed\n---\nDo it.\n",
+            "---\ndescription: tidy\nschedule: 0 9 * * 1-5\nmodel: varco/glm-5.3#low\ndir: /tmp\nenabled: false\nunattended: true\nwatch: src/**/*.rs, \"*.toml\"\ngit: true\ncheck: git diff --quiet || echo changed\n---\nDo it.\n",
         )?;
         assert_eq!(d.check.as_deref(), Some("git diff --quiet || echo changed"));
-        assert!(d.unattended);
+        assert!(d.unattended && d.git);
+        assert_eq!(d.watch, ["src/**/*.rs", "*.toml"]);
         assert_eq!(d.description, "tidy");
         assert_eq!(d.schedule.as_deref(), Some("0 9 * * 1-5"));
         assert_eq!(d.model.as_deref(), Some("varco/glm-5.3#low"));
@@ -566,6 +600,8 @@ mod tests {
         assert!(parsed("---\nenabled: maybe\n---\nx").is_err());
         assert!(parsed("---\ndir: relative\n---\nx").is_err());
         assert!(parsed("---\nmodel: nocell\n---\nx").is_err());
+        assert!(parsed("---\nwatch: {a\n---\nx").is_err());
+        assert!(parsed("---\ngit: sometimes\n---\nx").is_err());
         assert!(parsed("---\nschedule: * * * * *\nx").is_err());
     }
 
