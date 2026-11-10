@@ -2499,12 +2499,12 @@ fn inbox_delivered(state: &mut AppState, created: f64, data: &InboxRef) -> Vec<E
         .composer
         .pending()
         .any(|entry| entry.prompt_id == data.inbox_id);
-    if ours
-        || state
-            .transcript
-            .message(session_id, &data.inbox_id)
-            .is_some()
-    {
+    let known = state
+        .transcript
+        .message(session_id, &data.inbox_id)
+        .is_some();
+    if ours || known {
+        state.transcript.delivered(session_id, &data.inbox_id);
         return Vec::new();
     }
     if !in_transcript_scope(state, session_id) {

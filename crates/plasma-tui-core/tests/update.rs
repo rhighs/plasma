@@ -1119,3 +1119,142 @@ fn a_goal_line_shows_its_description_and_refreshes_the_session() -> Test {
     );
     Ok(())
 }
+
+fn notice(state: &mut plasma_tui_core::AppState, id: &str, at: f64) -> Test {
+    send_json(
+        state,
+        &format!("evt_enq_{id}"),
+        "session.inbox.enqueued",
+        at,
+        serde_json::json!({
+            "sessionID": "ses_1",
+            "inboxID": id,
+            "item": {
+                "type": "synthetic",
+                "payload": {
+                    "text": "<task-notification>task t done</task-notification>",
+                    "description": "task t finished",
+                    "metadata": { "source": "task", "status": "completed" }
+                },
+                "delivery": "steer"
+            }
+        }),
+    )?;
+    send_json(
+        state,
+        &format!("evt_del_{id}"),
+        "session.inbox.delivered",
+        at + 0.1,
+        serde_json::json!({ "sessionID": "ses_1", "inboxID": id }),
+    )?;
+    Ok(())
+}
+
+fn order(state: &plasma_tui_core::AppState) -> Vec<String> {
+    state
+        .transcript
+        .messages("ses_1")
+        .iter()
+        .map(|message| message.id.clone())
+        .collect()
+}
+
+#[test]
+fn agent_notices_land_above_a_queued_prompt() -> Test {
+    let mut state = ready();
+    submitted(&mut state, "my prompt");
+    let client_id = state
+        .composer
+        .pending()
+        .next()
+        .map(|entry| entry.client_id.clone())
+        .ok_or("expected a pending prompt")?;
+    update(
+        &mut state,
+        Msg::PromptAdmitted {
+            client_id,
+            item: Box::new(admitted_item("msg_mine", "my prompt")?),
+        },
+    );
+    notice(&mut state, "msg_n1", 2000.0)?;
+    notice(&mut state, "msg_n2", 2001.0)?;
+    assert_eq!(order(&state), ["msg_n1", "msg_n2", "msg_mine"]);
+    Ok(())
+}
+
+#[test]
+fn a_delivered_prompt_releases_its_place_and_replies_follow_it() -> Test {
+    let mut state = ready();
+    submitted(&mut state, "my prompt");
+    let client_id = state
+        .composer
+        .pending()
+        .next()
+        .map(|entry| entry.client_id.clone())
+        .ok_or("expected a pending prompt")?;
+    update(
+        &mut state,
+        Msg::PromptAdmitted {
+            client_id,
+            item: Box::new(admitted_item("msg_mine", "my prompt")?),
+        },
+    );
+    notice(&mut state, "msg_n1", 2000.0)?;
+    send_json(
+        &mut state,
+        "evt_del_mine",
+        "session.inbox.delivered",
+        2002.0,
+        serde_json::json!({ "sessionID": "ses_1", "inboxID": "msg_mine" }),
+    )?;
+    notice(&mut state, "msg_n2", 2003.0)?;
+    assert_eq!(order(&state), ["msg_n1", "msg_mine", "msg_n2"]);
+    Ok(())
+}
+
+#[test]
+fn a_local_prompt_stays_last_until_its_admission() -> Test {
+    let mut state = ready();
+    submitted(&mut state, "typed while agents run");
+    notice(&mut state, "msg_n1", 2000.0)?;
+    let ids = order(&state);
+    assert_eq!(ids.len(), 2);
+    assert_eq!(ids[0], "msg_n1");
+    let last = state
+        .transcript
+        .messages("ses_1")
+        .last()
+        .ok_or("expected a last message")?;
+    assert!(last.local);
+    Ok(())
+}
+
+#[test]
+fn a_page_read_keeps_an_undelivered_prompt_below_new_messages() -> Test {
+    let mut state = ready();
+    submitted(&mut state, "queued");
+    let client_id = state
+        .composer
+        .pending()
+        .next()
+        .map(|entry| entry.client_id.clone())
+        .ok_or("expected a pending prompt")?;
+    update(
+        &mut state,
+        Msg::PromptAdmitted {
+            client_id,
+            item: Box::new(admitted_item("msg_mine", "queued")?),
+        },
+    );
+    load_messages(
+        &mut state,
+        "ses_1",
+        vec![
+            assistant_message("msg_a", 3000.0, "earlier answer")?,
+            user_message("msg_old", "older", 2999.0)?,
+        ],
+    );
+    let ids = order(&state);
+    assert_eq!(ids.last().map(String::as_str), Some("msg_mine"), "{ids:?}");
+    Ok(())
+}

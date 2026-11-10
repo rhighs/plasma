@@ -802,6 +802,18 @@ struct SessionTranscript {
     /// Prompts this client admitted that no message page has shown yet. A page
     /// read before the delivery must not drop them.
     admitted: BTreeSet<String>,
+    /// Admitted prompts the kernel has not delivered yet. They stay below every
+    /// other new message so a queued prompt is never buried by agent notices.
+    undelivered: BTreeSet<String>,
+    /// Deliveries that arrived before this client's admission was recorded.
+    delivered: BTreeSet<String>,
+}
+
+impl SessionTranscript {
+    fn pending(&self, message: &TranscriptMessage) -> bool {
+        matches!(message.kind, MessageKind::User { .. })
+            && (message.local || self.undelivered.contains(&message.id))
+    }
 }
 
 /// Every retained session transcript.
@@ -942,7 +954,17 @@ impl Transcript {
                 .position(|existing| existing.id == message.id)
             {
                 Some(index) => session.messages[index] = message,
-                None => session.messages.push(message),
+                None if session.pending(&message) => session.messages.push(message),
+                None => {
+                    let tail = session
+                        .messages
+                        .iter()
+                        .rev()
+                        .take_while(|existing| session.pending(existing))
+                        .count();
+                    let at = session.messages.len() - tail;
+                    session.messages.insert(at, message);
+                }
             }
         }
         self.trim(session_id);
@@ -951,12 +973,24 @@ impl Transcript {
     /// Insert a prompt this client admitted. It is kept across page reloads
     /// until a page contains it.
     pub fn admit(&mut self, session_id: &str, message: TranscriptMessage) {
-        self.sessions
-            .entry(session_id.to_string())
-            .or_default()
-            .admitted
-            .insert(message.id.clone());
+        let session = self.sessions.entry(session_id.to_string()).or_default();
+        session.admitted.insert(message.id.clone());
+        if !session.delivered.remove(&message.id) {
+            session.undelivered.insert(message.id.clone());
+        }
         self.upsert(session_id, message);
+    }
+
+    /// The kernel delivered a prompt: it stops being pinned below new messages.
+    pub fn delivered(&mut self, session_id: &str, message_id: &str) {
+        let session = self.sessions.entry(session_id.to_string()).or_default();
+        let shown = session
+            .messages
+            .iter()
+            .any(|message| message.id == message_id);
+        if !session.undelivered.remove(message_id) && !shown {
+            session.delivered.insert(message_id.to_string());
+        }
     }
 
     /// Stop keeping an admitted prompt that will never be delivered.
@@ -982,6 +1016,9 @@ impl Transcript {
             let session = self.sessions.entry(session_id.to_string()).or_default();
             let admitted = &mut session.admitted;
             admitted.retain(|id| !messages.iter().any(|message| &message.id == id));
+            session
+                .undelivered
+                .retain(|id| !messages.iter().any(|message| &message.id == id));
             let local: Vec<TranscriptMessage> = session
                 .messages
                 .iter()
@@ -995,6 +1032,10 @@ impl Transcript {
                     .iter()
                     .any(|existing| existing.id == message.id)
                 {
+                    continue;
+                }
+                if session.pending(&message) {
+                    session.messages.push(message);
                     continue;
                 }
                 let index = session
