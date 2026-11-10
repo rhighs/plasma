@@ -17,6 +17,7 @@ pub mod footer;
 pub mod fuzzy;
 pub mod goal;
 pub mod manage;
+pub mod modes;
 pub mod msg;
 pub mod overlay;
 pub mod prompt;
@@ -47,6 +48,7 @@ pub use footer::{
     CONTEXT_CRITICAL, CONTEXT_WARNING, ContextUsage, Footer, UsageLevel, context_tokens,
     context_window,
 };
+pub use modes::ModeState;
 pub use msg::{Effect, ExportFormat, Msg};
 pub use overlay::{
     Overlay, Overlays, Row, RowKind, Rows, Surface, chord_label, format_age, help_rows, rows,

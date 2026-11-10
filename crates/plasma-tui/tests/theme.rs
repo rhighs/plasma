@@ -508,6 +508,27 @@ fn plain_code_identifiers_use_the_terminal_foreground() -> Result<(), String> {
 }
 
 #[test]
+fn the_mode_roles_resolve_in_every_tier() {
+    let truecolor = detect(&[("COLORTERM", "truecolor")]);
+    let ansi16 = detect(&[("TERM", "xterm")]);
+    let mono = detect(&[("PLASMA_COLOR", "mono")]);
+    assert_eq!(
+        truecolor.fg(TextRole::ModeOn),
+        Some(Color::Rgb(0x6f, 0xd3, 0x9a))
+    );
+    assert_eq!(ansi16.fg(TextRole::ModeOn), Some(Color::LightGreen));
+    assert_eq!(ansi16.fg(TextRole::ModeValue), Some(Color::Gray));
+    assert_eq!(mono.fg(TextRole::ModeOn), None);
+    assert_eq!(mono.fg(TextRole::ModeValue), None);
+    assert!(
+        mono.style(TextRole::ModeOn)
+            .add_modifier
+            .contains(Modifier::BOLD),
+        "without colour an enabled mode is bold"
+    );
+}
+
+#[test]
 fn the_workflow_selection_and_title_roles_resolve_in_every_tier() {
     let truecolor = detect(&[("COLORTERM", "truecolor")]);
     let ansi16 = detect(&[("TERM", "xterm")]);

@@ -5,7 +5,7 @@ mod common;
 use common as fixture;
 use plasma_tui::composer::{self, POPUP_ROWS, PopupKind};
 use plasma_tui::theme::{ColorTier, GlyphTier, TextRole, Theme};
-use plasma_tui_core::{Mode, Msg, update};
+use plasma_tui_core::{Mode, ModeState, Msg, update};
 use std::error::Error;
 
 type Test = Result<(), Box<dyn Error>>;
@@ -532,5 +532,82 @@ fn recognized_commands_are_drawn_in_the_command_role_anywhere() -> Test {
         let run = at(word).ok_or("word is drawn")?;
         assert!(run.iter().all(|(_, fg)| *fg == text), "{word}");
     }
+    Ok(())
+}
+
+#[test]
+fn slash_rows_show_the_state_of_the_modes_they_switch() -> Test {
+    let mut state = ready();
+    let mut info = fixture::session("ses_1", None, 1_000.0);
+    info.metadata = Some(serde_json::json!({ "fast": true }));
+    update(&mut state, Msg::SessionLoaded(Box::new(info)));
+    let state_of = |state: &plasma_tui_core::AppState, draft: &str, command: &str| {
+        let mut state = state.clone();
+        state.composer.set_draft(draft);
+        let popup = composer::popup(&state, 0).ok_or("a slash popup opens")?;
+        let item = popup
+            .items
+            .iter()
+            .find(|item| item.value == command)
+            .ok_or("the command is listed")?
+            .clone();
+        Ok::<_, Box<dyn Error>>((item.mode, composer::popup_lines(&popup, 90, theme())))
+    };
+    let (fast, lines) = state_of(&state, "/fast", "fast")?;
+    assert_eq!(
+        fast,
+        Some(ModeState {
+            text: "on".to_string(),
+            on: Some(true)
+        })
+    );
+    let row = lines
+        .iter()
+        .map(line_text)
+        .find(|line| line.contains("/fast"))
+        .ok_or("row")?;
+    assert!(row.contains("/fast on"), "{row}");
+    let on_fg = theme().style(TextRole::ModeOn).fg;
+    assert!(
+        lines
+            .iter()
+            .flat_map(|line| line.spans.iter())
+            .any(|span| span.content.trim() == "on" && span.style.fg == on_fg)
+    );
+    let (ultra, lines) = state_of(&state, "/ultracode", "ultracode")?;
+    assert_eq!(ultra.map(|mode| mode.on), Some(Some(false)));
+    let off_fg = theme().style(TextRole::Faint).fg;
+    assert!(
+        lines
+            .iter()
+            .flat_map(|line| line.spans.iter())
+            .any(|span| span.content.trim() == "off" && span.style.fg == off_fg)
+    );
+    let (theme_mode, _) = state_of(&state, "/theme", "theme")?;
+    assert_eq!(theme_mode.map(|mode| mode.text), Some("auto".to_string()));
+    let (alias, _) = state_of(&state, "/themes", "themes")?;
+    assert_eq!(alias.map(|mode| mode.text), Some("auto".to_string()));
+    let (inline, _) = state_of(&state, "/inline", "inline")?;
+    assert_eq!(inline.map(|mode| mode.on), Some(Some(false)));
+    Ok(())
+}
+
+#[test]
+fn mode_states_read_without_colour() -> Test {
+    let mono = Theme::new(ColorTier::Mono, GlyphTier::Ascii, false);
+    let mut state = ready();
+    let mut info = fixture::session("ses_1", None, 1_000.0);
+    info.metadata = Some(serde_json::json!({ "fast": true }));
+    update(&mut state, Msg::SessionLoaded(Box::new(info)));
+    state.composer.set_draft("/fast");
+    let popup = composer::popup(&state, 0).ok_or("a slash popup opens")?;
+    let text: Vec<String> = composer::popup_lines(&popup, 90, mono)
+        .iter()
+        .map(line_text)
+        .collect();
+    assert!(
+        text.iter().any(|line| line.contains("/fast on")),
+        "{text:?}"
+    );
     Ok(())
 }

@@ -216,6 +216,7 @@ The Rust client keeps its own state in `state.json` (`crates/plasma-tui/src/stat
     - `screen`: `fullscreen` or `inline`. It wins over `terminal.screen` in `cli.json`; a `--screen` flag wins over it.
     - `thinking`: whether reasoning shows in a newly opened session. It wins over `session.thinking`.
     - `theme`: `auto`, `truecolor`, `256`, `16` or `mono`, the colour tier. `auto` keeps the detection in [themes](themes.md#colour-tier).
+- **`/settings` view.** Below the three editable rows it lists the active session's state (model, effort, fast, ultracode, goal, agent, whether reasoning shows here, directory, branch) and the server's (connection, configured model), then the keys. Those rows are read-only; `/fast`, `/ultracode`, `/effort` and `/models` change them.
 - **Failure.** If the file is missing or unreadable, the client starts with no saved approvals and asks again.
 
 ## Logs

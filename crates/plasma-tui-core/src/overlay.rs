@@ -5,7 +5,7 @@
 //! surface distinguishes loading, error, zero rows and no filter match so the
 //! renderer can reserve one fixed height for all four.
 
-use crate::app::AppState;
+use crate::app::{AppState, ConnectionStatus};
 use crate::commands::{self, COMMANDS, Group};
 use crate::settings::{Setting, THEMES, screen_label};
 use crate::workflow::{RowState, duration_text, resume_in, token_count};
@@ -1253,6 +1253,62 @@ pub fn settings_rows(state: &AppState) -> Vec<Row> {
                 .state(RowState::Ready)
         })
         .collect();
+    let modes = state.modes();
+    let mut session: Vec<(&str, String)> = [
+        ("model", "models"),
+        ("effort", "effort"),
+        ("fast", "fast"),
+        ("ultracode", "ultracode"),
+        ("goal", "goal"),
+        ("agent", "agents"),
+    ]
+    .into_iter()
+    .filter_map(|(label, name)| {
+        let (_, mode) = modes.iter().find(|(command, _)| *command == name)?;
+        Some((label, mode.text.clone()))
+    })
+    .collect();
+    session.push((
+        "reasoning here",
+        if state.reasoning_shown() {
+            "shown"
+        } else {
+            "hidden"
+        }
+        .to_string(),
+    ));
+    let footer = state.footer();
+    session.extend(footer.directory.map(|directory| ("directory", directory)));
+    session.extend(footer.branch.map(|branch| ("branch", branch)));
+    let server = [
+        (
+            "connection",
+            match state.connection.status() {
+                ConnectionStatus::Connected => "connected",
+                ConnectionStatus::Connecting => "connecting",
+                ConnectionStatus::Reconnecting => "reconnecting",
+                ConnectionStatus::Disconnected => "disconnected",
+            }
+            .to_string(),
+        ),
+        (
+            "configured model",
+            state
+                .location
+                .config
+                .model
+                .clone()
+                .unwrap_or_else(|| "none".to_string()),
+        ),
+    ];
+    for (title, items) in [("this session", session), ("server", server.into())] {
+        rows.push(header(title));
+        rows.extend(items.into_iter().map(|(label, value)| {
+            Row::new(format!("info:{label}"), format!("{label} · {value}"))
+                .state(RowState::Idle)
+                .kind(RowKind::Header)
+        }));
+    }
     rows.push(header("keys, rebound in cli.json"));
     rows.extend(COMMANDS.iter().filter_map(|spec| {
         let (keybind, chord) = (spec.keybind?, spec.chord?);

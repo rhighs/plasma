@@ -8,7 +8,7 @@
 use crate::layout::{clip_line, wrap_spans};
 use crate::select::CopyRow;
 use crate::theme::{TextRole, Theme};
-use plasma_tui_core::{AppState, COMMANDS, Mode, commands, fuzzy};
+use plasma_tui_core::{AppState, COMMANDS, Mode, ModeState, commands, fuzzy};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use std::collections::BTreeSet;
@@ -42,6 +42,8 @@ pub struct PopupItem {
     pub detail: Option<String>,
     /// False for a slash command the server did not advertise.
     pub known: bool,
+    /// The state of the mode this command switches, as the footer shows it.
+    pub mode: Option<ModeState>,
     /// The absolute path of a file match; accepting it attaches the file.
     pub file: Option<String>,
 }
@@ -145,6 +147,13 @@ fn mid_prompt(state: &AppState, start: usize) -> bool {
 }
 
 fn slash_items(state: &AppState, query: &str, unknown: bool) -> Vec<PopupItem> {
+    let modes = state.modes();
+    let mode_of = |name: &str| {
+        modes
+            .iter()
+            .find(|(command, _)| *command == name)
+            .map(|(_, mode)| mode.clone())
+    };
     let listed = state
         .catalog
         .commands
@@ -156,6 +165,7 @@ fn slash_items(state: &AppState, query: &str, unknown: bool) -> Vec<PopupItem> {
             detail: command.description.clone(),
             known: true,
             file: None,
+            mode: None,
         })
         .filter(|item| commands::find(&item.value).is_none())
         .chain(
@@ -168,12 +178,14 @@ fn slash_items(state: &AppState, query: &str, unknown: bool) -> Vec<PopupItem> {
                     } else {
                         format!("{} · {}", spec.args, spec.description)
                     };
+                    let mode = mode_of(spec.name);
                     std::iter::once(PopupItem {
                         value: spec.name.to_string(),
                         label: format!("/{}", spec.name),
                         detail: Some(usage),
                         known: true,
                         file: None,
+                        mode: mode.clone(),
                     })
                     .chain(spec.aliases.iter().map(move |alias| PopupItem {
                         value: (*alias).to_string(),
@@ -181,6 +193,7 @@ fn slash_items(state: &AppState, query: &str, unknown: bool) -> Vec<PopupItem> {
                         detail: Some(format!("alias of /{}", spec.name)),
                         known: true,
                         file: None,
+                        mode: mode.clone(),
                     }))
                 }),
         )
@@ -194,6 +207,7 @@ fn slash_items(state: &AppState, query: &str, unknown: bool) -> Vec<PopupItem> {
             detail: Some("unknown command".to_string()),
             known: false,
             file: None,
+            mode: None,
         });
     }
     items
@@ -212,6 +226,7 @@ fn mention_items(state: &AppState, query: &str) -> Vec<PopupItem> {
             detail: Some(agent.name.clone()),
             known: true,
             file: None,
+            mode: None,
         });
     }
     for reference in &state.catalog.references.items {
@@ -224,6 +239,7 @@ fn mention_items(state: &AppState, query: &str) -> Vec<PopupItem> {
             detail: Some(reference.path.clone()),
             known: true,
             file: None,
+            mode: None,
         });
     }
     let mut items = fuzzy::filter(named, query, |item| item.value.as_str());
@@ -249,6 +265,7 @@ fn mention_items(state: &AppState, query: &str) -> Vec<PopupItem> {
                             .to_string_lossy()
                             .into_owned(),
                     ),
+                    mode: None,
                 }
             })
             .collect();
@@ -564,6 +581,22 @@ pub fn popup_lines(popup: &Popup, width: u16, theme: Theme) -> Vec<Line<'static>
                         Modifier::empty()
                     }),
             ));
+            if let Some(mode) = &item.mode {
+                spans.push(Span::styled(
+                    format!(" {}", crate::sanitise::one_line(&mode.text)),
+                    theme
+                        .style(match mode.on {
+                            Some(true) => TextRole::ModeOn,
+                            Some(false) => TextRole::Faint,
+                            None => TextRole::ModeValue,
+                        })
+                        .add_modifier(if selected {
+                            Modifier::BOLD
+                        } else {
+                            Modifier::empty()
+                        }),
+                ));
+            }
             if let Some(detail) = &item.detail {
                 spans.push(Span::styled(
                     format!(

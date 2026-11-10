@@ -903,6 +903,20 @@ fn the_btw_answer_wraps_and_the_settings_list_their_values() -> Test {
     assert!(rendered.contains("screen · fullscreen"), "{rendered}");
     assert!(rendered.contains("reasoning · shown"), "{rendered}");
     assert!(rendered.contains("theme · auto"), "{rendered}");
+    for expected in [
+        "this session",
+        "fast · off",
+        "ultracode · off",
+        "goal · off",
+        "reasoning here · shown",
+        "server",
+        "connection · connected",
+    ] {
+        assert!(rendered.contains(expected), "{expected}: {rendered}");
+    }
+    update(&mut state, Msg::OverlayMove { delta: -1 });
+    let scrolled = view(&state, 5_000.0, 100, theme()).ok_or("settings is open")?;
+    let rendered = text(&scrolled.lines);
     assert!(rendered.contains("ctrl+s · /sessions"), "{rendered}");
     Ok(())
 }

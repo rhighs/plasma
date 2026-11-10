@@ -141,9 +141,7 @@ impl AppState {
             goal: summary
                 .filter(|summary| summary.parent_id.is_none())
                 .and_then(|summary| goal::footer(summary.metadata.as_ref())),
-            fast: summary
-                .and_then(|summary| summary.metadata.as_ref()?.get("fast")?.as_bool())
-                .unwrap_or(false),
+            fast: self.session_flag("fast"),
         }
     }
 }
