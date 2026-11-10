@@ -814,7 +814,7 @@ async fn a_shell_command_streams_as_a_tool_step_the_model_sees_next() -> Test {
     };
     let shown = format!("{:?}", a.content);
     assert!(
-        shown.contains("shell") && shown.contains(r#"text: "hi\n""#),
+        shown.contains("shell") && shown.contains(r#"text: "hi\nExit code: 0""#),
         "{shown}"
     );
     h.prompt(&sid, "p1", "what did it print?").await?;
