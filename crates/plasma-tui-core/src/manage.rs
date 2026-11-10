@@ -461,6 +461,18 @@ pub(crate) fn key(state: &mut AppState, overlay: Overlay, c: char) -> Vec<Effect
             .map(|name| vec![Effect::FetchMcpConfig { name }])
             .unwrap_or_default(),
         (Overlay::Mcp, 'd') => ask(state, overlay, Confirm::Mcp),
+        (Overlay::Mcp, 'l') => selected(state, overlay)
+            .map(|name| {
+                tell(state, &format!("logging in to {name}"));
+                vec![Effect::LoginMcp { name }]
+            })
+            .unwrap_or_default(),
+        (Overlay::Mcp, 'x') => selected(state, overlay)
+            .map(|name| {
+                tell(state, &format!("logging out of {name}"));
+                vec![Effect::LogoutMcp { name }]
+            })
+            .unwrap_or_default(),
         (Overlay::Aclp, 'a') => open_aclp(state),
         (Overlay::Aclp, 'd') => ask(state, overlay, Confirm::Aclp),
         (Overlay::Aclp, 't') => selected(state, overlay)

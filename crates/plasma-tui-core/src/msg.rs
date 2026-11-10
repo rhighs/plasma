@@ -635,6 +635,12 @@ pub enum Effect {
     RemoveMcp {
         name: String,
     },
+    LoginMcp {
+        name: String,
+    },
+    LogoutMcp {
+        name: String,
+    },
     ImportMcp {
         ids: Vec<String>,
     },

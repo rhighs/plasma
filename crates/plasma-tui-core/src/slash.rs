@@ -783,8 +783,20 @@ fn mcp(state: &mut AppState, arguments: &str) -> Vec<Effect> {
                 name: n.to_string(),
             }]
         }
+        ("login", n) if !n.is_empty() => {
+            tell(state, &format!("logging in to {n}"));
+            vec![Effect::LoginMcp {
+                name: n.to_string(),
+            }]
+        }
+        ("logout", n) if !n.is_empty() => {
+            tell(state, &format!("logging out of {n}"));
+            vec![Effect::LogoutMcp {
+                name: n.to_string(),
+            }]
+        }
         _ => {
-            warn(state, "usage: /mcp [add|import|remove <name>]");
+            warn(state, "usage: /mcp [add|import|remove|login|logout <name>]");
             Vec::new()
         }
     }

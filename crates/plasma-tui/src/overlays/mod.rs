@@ -153,7 +153,7 @@ pub fn footer(kind: plasma_tui_core::Overlay, theme: Theme) -> Line<'static> {
         parts.push(format!("enter {accept}"));
         parts.push(format!("{}{} move", theme.up(), theme.down()));
         let keys = match kind {
-            Overlay::Mcp => Some("a add, e edit, d delete, i import, r reload"),
+            Overlay::Mcp => Some("a add, e edit, d delete, i import, l login, x logout, r reload"),
             Overlay::Aclp => Some("a add, d delete, t test, e toggle, r reload"),
             Overlay::Form => Some("type to fill, space changes a choice"),
             Overlay::Import => Some("space marks, a marks all"),

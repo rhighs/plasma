@@ -409,3 +409,34 @@ fn an_empty_aclp_list_offers_the_endurance_preset_when_it_is_there() -> Test {
     assert!(save.global && save.url.is_empty());
     Ok(())
 }
+
+#[test]
+fn l_logs_in_and_x_logs_out_of_the_selected_server() -> Test {
+    let mut state = ready();
+    let servers = json!([{ "name": "gh", "status": { "status": "needs_auth", "error": "run `plasma mcp login gh`" } }]);
+    open(&mut state, Overlay::Mcp, servers)?;
+    assert_eq!(
+        rows(&state)[0]
+            .1
+            .as_deref()
+            .map(|d| d.starts_with("needs auth")),
+        Some(true)
+    );
+    assert_eq!(
+        key(&mut state, 'l'),
+        [Effect::LoginMcp { name: "gh".into() }]
+    );
+    assert_eq!(
+        key(&mut state, 'x'),
+        [Effect::LogoutMcp { name: "gh".into() }]
+    );
+    assert_eq!(
+        common::submitted(&mut state, "/mcp login gh"),
+        [Effect::LoginMcp { name: "gh".into() }]
+    );
+    assert_eq!(
+        common::submitted(&mut state, "/mcp logout gh"),
+        [Effect::LogoutMcp { name: "gh".into() }]
+    );
+    Ok(())
+}

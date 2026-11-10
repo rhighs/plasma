@@ -890,6 +890,24 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             },
             |()| Msg::McpChanged,
         ),
+        Effect::LoginMcp { name } => client.mcp_login(&name, location).await.map_or_else(
+            |error| Msg::ManageFailed {
+                message: error.to_string(),
+            },
+            |login| Msg::Notice {
+                text: format!(
+                    "log in to {name} in your browser; if it did not open: {}",
+                    login.url
+                ),
+                error: false,
+            },
+        ),
+        Effect::LogoutMcp { name } => client.mcp_logout(&name, location).await.map_or_else(
+            |error| Msg::ManageFailed {
+                message: error.to_string(),
+            },
+            |()| Msg::McpChanged,
+        ),
         Effect::ImportMcp { ids } => client.mcp_import(&ids, location).await.map_or_else(
             |error| Msg::ManageFailed {
                 message: error.to_string(),
