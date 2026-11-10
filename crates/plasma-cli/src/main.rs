@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use plasma_kernel::{Action, Kernel, Provider, Rule, Rules, Search, Web};
+use plasma_kernel::cache::{Cache, Interval};
+use plasma_kernel::{Action, Buffer, Kernel, Provider, Rule, Rules, Search, Web};
 use plasma_provider::{Cell, Effort};
 use plasma_server::Opts;
 use serde::Deserialize;
@@ -122,6 +123,8 @@ struct FileCfg {
     effort: Option<Effort>,
     fast: Option<bool>,
     yolo: Option<bool>,
+    cache: Option<CacheCfg>,
+    compaction: Option<CompactionCfg>,
     #[serde(default)]
     rule: Vec<RuleCfg>,
     web: Option<WebCfg>,
@@ -131,6 +134,36 @@ struct FileCfg {
     /// Read and validated by `plasma_kernel::bindings`.
     #[serde(default, rename = "aclp")]
     _aclp: Vec<serde::de::IgnoredAny>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CacheCfg {
+    warm: Option<bool>,
+    interval: Option<String>,
+    duration: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CompactionCfg {
+    buffer: Option<BufferCfg>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum BufferCfg {
+    Tokens(u64),
+    Text(String),
+}
+
+impl BufferCfg {
+    fn parse(&self) -> Result<Buffer, plasma_kernel::Error> {
+        match self {
+            Self::Tokens(n) => n.to_string().parse(),
+            Self::Text(s) => s.parse(),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -199,6 +232,8 @@ struct Loaded {
     model: Option<String>,
     effort: Option<Effort>,
     fast: bool,
+    cache: Cache,
+    buffer: Buffer,
     yolo: bool,
     rules: Rules,
     rule_count: usize,
@@ -234,6 +269,8 @@ fn load() -> Result<Loaded, String> {
     let mut model = None;
     let mut effort = None;
     let mut fast = false;
+    let mut cache = Cache::default();
+    let mut buffer = Buffer::default();
     let mut yolo = false;
     let mut rules = Rules::default();
     let mut rule_count = 0;
@@ -277,6 +314,19 @@ fn load() -> Result<Loaded, String> {
             model = cfg.model.or(model);
             effort = cfg.effort.or(effort);
             fast = cfg.fast.unwrap_or(fast);
+            let at = |e: plasma_kernel::Error| format!("{}: {e}", file.display());
+            if let Some(c) = cfg.cache {
+                cache.warm = c.warm.unwrap_or(cache.warm);
+                if let Some(i) = c.interval {
+                    cache.interval = Interval::parse(&i).map_err(at)?;
+                }
+                if let Some(d) = c.duration {
+                    cache.duration = plasma_kernel::cache::duration(&d).map_err(at)?;
+                }
+            }
+            if let Some(b) = cfg.compaction.and_then(|c| c.buffer) {
+                buffer = b.parse().map_err(at)?;
+            }
             if global.as_ref() == Some(&dir) {
                 yolo = cfg.yolo.unwrap_or(false);
             } else if cfg.yolo.is_some() {
@@ -318,6 +368,8 @@ fn load() -> Result<Loaded, String> {
         model,
         effort,
         fast,
+        cache,
+        buffer,
         yolo,
         rules,
         rule_count,
@@ -453,6 +505,13 @@ const INIT: &str = r#"# Settings for plasma in this directory and below. Every .
 # model = "anthropic/claude-sonnet-4-5"
 # effort = "high"                    # a level of your model; /effort lists them
 # fast = false                       # GPT priority tier: faster, costs more; /fast toggles a session
+
+# [cache]                             # Anthropic prompt-cache warming: idle pings that refresh the cached prefix
+# warm = false
+# interval = "auto"                   # "auto" (4m for the 5m cache) or 45s, 4m, 1h
+# duration = "30m"                    # stop warming after this much idle time
+# [compaction]
+# buffer = "20%"                      # context kept free before compacting: tokens or a percentage; default 33000
 
 # [[rule]]
 # tool = "shell"
@@ -611,6 +670,8 @@ async fn start(l: &Loaded, port: u16, yolo: bool) -> Result<Option<Running>, Str
         cfg.effort = e.clone();
     }
     cfg.fast = l.fast;
+    cfg.cache = l.cache;
+    cfg.buffer = l.buffer;
     cfg.rules = l.rules.clone();
     cfg.discover = true;
     cfg.web = Arc::clone(&l.web);
@@ -1297,7 +1358,7 @@ fn write_private(p: &Path, text: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod config_tests {
-    use super::FileCfg;
+    use super::{Buffer, FileCfg};
 
     #[test]
     fn reasoning_and_yolo_defaults_parse() -> Result<(), toml::de::Error> {
@@ -1308,6 +1369,23 @@ mod config_tests {
         assert!(toml::from_str::<FileCfg>("reasoning = \"high\"\neffort = \"low\"").is_err());
         assert_eq!(toml::from_str::<FileCfg>("fast = true")?.fast, Some(true));
         assert!(toml::from_str::<FileCfg>("fast = \"yes\"").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn cache_and_compaction_tables_parse_and_reject_unknown_keys() -> Result<(), toml::de::Error> {
+        let c = toml::from_str::<FileCfg>(
+            "[cache]\nwarm = true\ninterval = \"4m\"\nduration = \"1h\"\n[compaction]\nbuffer = \"20%\"\n",
+        )?;
+        assert_eq!(c.cache.and_then(|c| c.warm), Some(true));
+        let n = toml::from_str::<FileCfg>("[compaction]\nbuffer = 30000\n")?;
+        let b = n
+            .compaction
+            .and_then(|c| c.buffer)
+            .ok_or_else(|| serde::de::Error::custom("no buffer"))?;
+        assert_eq!(b.parse().ok(), Some(Buffer::Tokens(30_000)));
+        assert!(toml::from_str::<FileCfg>("[cache]\nwarmth = 1\n").is_err());
+        assert!(toml::from_str::<FileCfg>("[compaction]\nbuffer = 1.5\n").is_err());
         Ok(())
     }
 }

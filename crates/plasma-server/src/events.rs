@@ -50,8 +50,11 @@ impl Translator {
         let mid = d.get("message_id").and_then(Value::as_str).unwrap_or("");
         // A compaction's summary call shows as its compaction message.
         let compaction = d.get("compaction") == Some(&json!(true));
+        let warming = d.get("warming") == Some(&json!(true));
         let out: Vec<(&str, Value)> = match e.kind.as_str() {
-            kind::STEP_STARTED | kind::STEP_FINISHED | kind::STEP_FAILED if compaction => {
+            kind::STEP_STARTED | kind::STEP_FINISHED | kind::STEP_FAILED
+                if compaction || warming =>
+            {
                 Vec::new()
             }
             kind::PROMPT_QUEUED => {

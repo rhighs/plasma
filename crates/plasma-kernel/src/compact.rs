@@ -11,10 +11,59 @@ use tokio_util::sync::CancellationToken;
 use crate::history::{self, BATCH, KEEP, KEPT_TOOLS, UNCHANGED};
 use crate::{Kernel, Resolved, Result, ev, id, kind};
 
-/// Output tokens kept free below the window.
-const RESERVE: u64 = 20_000;
-/// A step whose input comes this close to the usable window compacts.
-const MARGIN: u64 = 13_000;
+/// Tokens kept free below the window by default: a 20,000 output reserve and
+/// a 13,000 margin.
+const BUFFER: u64 = 33_000;
+
+/// Context kept free before a step compacts: a token count, or a percentage
+/// of the model's window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Buffer {
+    Tokens(u64),
+    Percent(u8),
+}
+
+impl Default for Buffer {
+    fn default() -> Self {
+        Self::Tokens(BUFFER)
+    }
+}
+
+impl Buffer {
+    pub fn tokens(self, window: u64) -> u64 {
+        match self {
+            Self::Tokens(n) => n,
+            Self::Percent(p) => window / 100 * u64::from(p),
+        }
+    }
+}
+
+impl std::str::FromStr for Buffer {
+    type Err = crate::Error;
+
+    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+        let s = s.trim();
+        let bad = || {
+            crate::Error::Config(format!(
+                "compaction buffer `{s}` is a token count such as 30000 or a percentage from 1% to 90%"
+            ))
+        };
+        if let Some(p) = s.strip_suffix('%') {
+            return p
+                .trim()
+                .parse::<u8>()
+                .ok()
+                .filter(|p| (1..=90).contains(p))
+                .map(Self::Percent)
+                .ok_or_else(bad);
+        }
+        s.parse::<u64>()
+            .ok()
+            .filter(|n| *n > 0)
+            .map(Self::Tokens)
+            .ok_or_else(bad)
+    }
+}
 
 const PROMPT: &str = "Summarize this session so far so the work can continue from the summary alone. Do not call tools. Use these sections: Goal; Decisions; Files touched (paths and what changed); Current state; Open tasks; Next step. Quote exact paths, names, commands and errors. Stay under 2000 tokens.";
 
@@ -37,8 +86,8 @@ impl Kernel {
             .await
     }
 
-    /// Compacts after a step whose input came within `MARGIN` of the usable
-    /// window. `req` is the step's request: the summary call reuses its system
+    /// Compacts after a step whose input came within the configured buffer of
+    /// the window. `req` is the step's request: the summary call reuses its system
     /// prompt and tools, so the provider's cached prefix still applies.
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn compact_after(
@@ -52,7 +101,8 @@ impl Kernel {
         cancel: &CancellationToken,
     ) -> Result<()> {
         let used = u.input + u.cache_read + u.cache_write;
-        if used + RESERVE + MARGIN <= m.cell.spec(&m.id).context.map_or(200_000, u64::from) {
+        let window = m.cell.spec(&m.id).context.map_or(200_000, u64::from);
+        if used + self.inner.cfg.buffer.tokens(window) <= window {
             return Ok(());
         }
         self.summarize(sid, turn_id, step, &id("msg"), m, req, "auto", cancel)
@@ -230,6 +280,31 @@ impl Kernel {
                 ..Output::default()
             }),
             _ => res,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Buffer;
+
+    #[test]
+    fn a_buffer_is_tokens_or_a_percentage_of_the_window() {
+        assert_eq!("30000".parse().ok(), Some(Buffer::Tokens(30_000)));
+        assert_eq!("20%".parse().ok(), Some(Buffer::Percent(20)));
+        assert_eq!(" 5 % ".parse().ok(), Some(Buffer::Percent(5)));
+        assert_eq!(Buffer::default().tokens(200_000), 33_000);
+        assert_eq!(Buffer::Percent(20).tokens(200_000), 40_000);
+        assert_eq!(Buffer::Tokens(1_000).tokens(200_000), 1_000);
+    }
+
+    #[test]
+    fn a_bad_buffer_is_a_typed_error() {
+        for s in ["", "0", "0%", "91%", "150%", "-5", "12.5%", "abc", "%"] {
+            assert!(
+                matches!(s.parse::<Buffer>(), Err(crate::Error::Config(_))),
+                "{s}"
+            );
         }
     }
 }

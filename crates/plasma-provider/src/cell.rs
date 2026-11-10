@@ -252,6 +252,12 @@ impl Cell {
         l
     }
 
+    /// How long the provider keeps a cached prompt prefix alive between
+    /// requests; only the Anthropic wire has an explicit cache.
+    pub fn cache_ttl(&self) -> Option<std::time::Duration> {
+        (self.wire == Wire::Anthropic).then_some(std::time::Duration::from_secs(300))
+    }
+
     /// Whether `model` takes the priority service tier: the Responses wire,
     /// and `gpt-*` models on a chat wire.
     pub fn takes_fast(&self, model: &str) -> bool {

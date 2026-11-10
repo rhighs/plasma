@@ -3960,3 +3960,217 @@ async fn a_storm_of_notifications_collapses_into_one_summary_line() -> Test {
     k.shutdown().await;
     Ok(())
 }
+
+fn cached_reply(text: &str, write: u64, read: u64) -> Script {
+    anthropic(
+        &[
+            json!({"type":"message_start","message":{"usage":{"input_tokens":5,"output_tokens":1,"cache_creation_input_tokens":write,"cache_read_input_tokens":read}}}),
+            json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":text}}),
+            json!({"type":"content_block_stop","index":0}),
+            json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}),
+            json!({"type":"message_stop"}),
+        ],
+        false,
+    )
+}
+
+fn warm_cfg(dir: &Path, url: &str, warm: bool) -> Config {
+    let mut c = cfg(dir, url);
+    c.cells[0].wire = Wire::Anthropic;
+    c.cache = plasma_kernel::cache::Cache {
+        warm,
+        interval: plasma_kernel::cache::Interval::Every(Duration::from_millis(100)),
+        duration: Duration::from_secs(3600),
+    };
+    c
+}
+
+fn seen(bodies: &Arc<Mutex<Vec<Value>>>) -> usize {
+    bodies.lock().map_or(0, |b| b.len())
+}
+
+async fn count_reaches(bodies: &Arc<Mutex<Vec<Value>>>, n: usize) -> bool {
+    for _ in 0..100 {
+        if seen(bodies) >= n {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    false
+}
+
+#[tokio::test]
+async fn an_idle_session_replays_its_last_request_to_keep_the_cache_warm() -> Test {
+    let e = env()?;
+    let mut scripts = vec![cached_reply("hi", 900, 0)];
+    scripts.extend((0..30).map(|_| cached_reply("x", 0, 900)));
+    let (url, bodies) = serve(scripts).await?;
+    let k = Kernel::open(&e.data, warm_cfg(&e.data, &url, true))?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "go").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    let before = k.reader().await?.messages(&sid)?.val.len();
+    assert!(count_reaches(&bodies, 3).await, "no warming pings");
+
+    let b = bodies.lock().map_err(|_| "poisoned")?.clone();
+    assert_eq!(b[1], b[0]);
+    assert_eq!(b[2], b[0]);
+
+    let evs = events(&k, &sid).await?;
+    let warming: Vec<_> = of(&evs, kind::STEP_FINISHED)
+        .into_iter()
+        .filter(|e| e.data["warming"] == true)
+        .collect();
+    assert!(!warming.is_empty());
+    assert_eq!(warming[0].data["usage"]["cache_read"], 900);
+    assert!(
+        of(&evs, kind::STEP_FINISHED)
+            .iter()
+            .any(|e| e.data["warming"].is_null())
+    );
+    assert_eq!(k.reader().await?.messages(&sid)?.val.len(), before);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_new_prompt_stops_the_warming_pings() -> Test {
+    let e = env()?;
+    let scripts: Vec<Script> = std::iter::once(cached_reply("hi", 900, 0))
+        .chain((0..60).map(|_| cached_reply("x", 0, 900)))
+        .collect();
+    let (url, bodies) = serve(scripts).await?;
+    let k = Kernel::open(&e.data, warm_cfg(&e.data, &url, true))?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "go").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    assert!(count_reaches(&bodies, 2).await);
+    k.prompt(&sid, "r2", "again").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    let n = seen(&bodies);
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let settled = seen(&bodies);
+    assert!(settled <= n + 1, "{n} then {settled}");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(seen(&bodies) > settled, "the finished turn warms again");
+    let evs = events(&k, &sid).await?;
+    let last = of(&evs, kind::TURN_STARTED).len();
+    assert_eq!(last, 2);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn deleting_a_session_stops_its_warming_pings() -> Test {
+    let e = env()?;
+    let scripts: Vec<Script> = std::iter::once(cached_reply("hi", 900, 0))
+        .chain((0..60).map(|_| cached_reply("x", 0, 900)))
+        .collect();
+    let (url, bodies) = serve(scripts).await?;
+    let k = Kernel::open(&e.data, warm_cfg(&e.data, &url, true))?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "go").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    assert!(count_reaches(&bodies, 2).await);
+    k.delete(&sid).await?;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let n = seen(&bodies);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(seen(&bodies), n);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn no_pings_when_warming_is_off_the_request_was_not_cached_or_the_wire_has_no_cache() -> Test
+{
+    let e = env()?;
+    let (url, bodies) = serve(vec![cached_reply("hi", 900, 0), cached_reply("x", 0, 900)]).await?;
+    let k = Kernel::open(&e.data, warm_cfg(&e.data, &url, false))?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "go").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(seen(&bodies), 1);
+    k.shutdown().await;
+
+    let e = env()?;
+    let (url, bodies) = serve(vec![cached_reply("hi", 0, 0), cached_reply("x", 0, 900)]).await?;
+    let k = Kernel::open(&e.data, warm_cfg(&e.data, &url, true))?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "go").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(seen(&bodies), 1);
+    k.shutdown().await;
+
+    let e = env()?;
+    let (url, bodies) = serve(vec![text("hi"), text("x")]).await?;
+    let mut c = cfg(&e.data, &url);
+    c.cache.warm = true;
+    c.cache.interval = plasma_kernel::cache::Interval::Every(Duration::from_millis(100));
+    let k = Kernel::open(&e.data, c)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "go").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(seen(&bodies), 1);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cache_that_outlasts_the_warming_duration_is_not_pinged() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![cached_reply("hi", 900, 0), cached_reply("x", 0, 900)]).await?;
+    let mut c = warm_cfg(&e.data, &url, true);
+    c.cache.duration = Duration::from_secs(120);
+    let k = Kernel::open(&e.data, c)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "go").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(seen(&bodies), 1);
+    k.shutdown().await;
+    Ok(())
+}
+
+async fn compacts_at(buffer: plasma_kernel::Buffer) -> Result<bool, Box<dyn std::error::Error>> {
+    let e = env()?;
+    std::fs::write(e.work.join("a.txt"), "hello file\n")?;
+    let (url, _) = serve(vec![
+        tool_at("call_1", "read", json!({"path": "a.txt"}), 165_000),
+        text("Goal: read a.txt."),
+        text("done"),
+    ])
+    .await?;
+    let mut c = cfg(&e.data, &url);
+    c.buffer = buffer;
+    let k = Kernel::open(&e.data, c)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "go").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    let evs = events(&k, &sid).await?;
+    let compacted = !of(&evs, kind::SESSION_COMPACTED).is_empty();
+    k.shutdown().await;
+    Ok(compacted)
+}
+
+#[tokio::test]
+async fn the_compaction_buffer_is_a_token_count_or_a_share_of_the_window() -> Test {
+    assert!(!compacts_at(plasma_kernel::Buffer::default()).await?);
+    assert!(compacts_at(plasma_kernel::Buffer::Percent(20)).await?);
+    assert!(!compacts_at(plasma_kernel::Buffer::Percent(10)).await?);
+    assert!(compacts_at(plasma_kernel::Buffer::Tokens(40_000)).await?);
+    assert!(!compacts_at(plasma_kernel::Buffer::Tokens(20_000)).await?);
+    Ok(())
+}

@@ -100,6 +100,7 @@ pub(crate) struct Outcome {
     pub text: String,
     pub calls: usize,
     pub cont: bool,
+    pub warm: Option<crate::warm::Warm>,
 }
 
 #[derive(Default)]
@@ -136,6 +137,7 @@ struct Owner {
 
 impl Kernel {
     async fn turn(&self, sid: &str, job: Job, cancel: &CancellationToken) -> Result<Outcome> {
+        self.stop_warm(sid);
         if let Some(cmd) = &job.shell {
             return self
                 .run_shell(sid, cmd, cancel)
@@ -239,6 +241,9 @@ impl Kernel {
             return Err(e);
         }
         out.reason = reason;
+        if let ("stop", Some(w)) = (reason, out.warm.take()) {
+            self.start_warm(sid, w);
+        }
         Ok(out)
     }
 
@@ -722,6 +727,9 @@ impl Kernel {
                 }),
             )])
             .await?;
+            if self.inner.cfg.cache.warm {
+                out.warm = crate::warm::Warm::of(&req, &m, turn_id, &u);
+            }
             self.compact_after(sid, turn_id, step, &m, &req, &u, cancel)
                 .await?;
             let (steered, denied) = self.steer(sid, turn_id).await?;
@@ -1379,7 +1387,7 @@ fn finish_str(f: &Finish) -> &str {
     }
 }
 
-fn usage_json(u: &Usage) -> Value {
+pub(crate) fn usage_json(u: &Usage) -> Value {
     json!({
         "input": u.input,
         "output": u.output,

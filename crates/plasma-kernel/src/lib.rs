@@ -5,6 +5,7 @@
 pub mod agent;
 mod bgshell;
 pub mod bindings;
+pub mod cache;
 mod compact;
 mod goal;
 mod history;
@@ -15,6 +16,7 @@ mod notify;
 pub mod prompt;
 mod task;
 mod turn;
+mod warm;
 mod workflow;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -29,6 +31,7 @@ use aclp::events::{
     ErrorOccurredParams, Failure, ModelChangedParams, ModelRef, RunCancellationRequestedParams,
     SessionEndedParams, SessionStartedParams,
 };
+pub use compact::Buffer;
 use plasma_provider::{Cell, Effort, Key};
 use plasma_store::{Event, NewEvent, Reader, Store};
 use serde_json::{Value, json};
@@ -143,6 +146,9 @@ pub struct Config {
     /// Learn each ready cell's reasoning levels in the background when the
     /// kernel opens, unless a day-old result is saved.
     pub discover: bool,
+    pub cache: cache::Cache,
+    /// Context kept free before a step compacts.
+    pub buffer: Buffer,
 }
 
 impl Config {
@@ -167,6 +173,8 @@ impl Config {
             hook_queue: 256,
             web: Arc::default(),
             discover: false,
+            cache: cache::Cache::default(),
+            buffer: Buffer::default(),
         }
     }
 }
@@ -258,6 +266,8 @@ struct Run {
     task: Option<JoinHandle<()>>,
     /// Set while `delete` waits for the turn; admission is refused.
     deleting: bool,
+    /// Cancels the idle cache-warming pings.
+    warm: Option<CancellationToken>,
 }
 
 /// An open permission or question request, answered through `reply`.
@@ -593,6 +603,9 @@ impl Kernel {
             let run = runs.entry(sid.to_owned()).or_default();
             run.deleting = true;
             run.queue.clear();
+            if let Some(c) = run.warm.take() {
+                c.cancel();
+            }
             if let Some(c) = run.cancel.take() {
                 c.cancel();
             }
@@ -901,6 +914,11 @@ impl Kernel {
     /// them interrupted, then stops the writer.
     pub async fn shutdown(&self) {
         self.inner.stopping.store(true, Ordering::Release);
+        for run in self.runs().values_mut() {
+            if let Some(c) = run.warm.take() {
+                c.cancel();
+            }
+        }
         let tasks: Vec<_> = self
             .runs()
             .values_mut()
@@ -939,6 +957,9 @@ impl Kernel {
         }
         if run.deleting {
             return Err(Error::UnknownSession(sid.to_owned()));
+        }
+        if let Some(c) = run.warm.take() {
+            c.cancel();
         }
         run.queue.push_back(job);
         if run.task.is_some() {
@@ -1164,6 +1185,7 @@ impl Kernel {
     }
 }
 
+#[derive(Clone)]
 struct Resolved {
     /// `<cell>/<model>`, without the effort.
     full: String,
