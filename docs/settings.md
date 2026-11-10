@@ -241,7 +241,7 @@ The file is JSONC: comments and trailing commas are accepted. If it is missing, 
 | `keybinds.leader` | The first key of a `<leader>` sequence. Only `session.toggle.thinking` accepts a sequence. |
 | `theme.name` | Accepted and mapped to the one Console palette. Any name, including old ids such as `darkened`, `catppuccin-mocha` or `plasma-dark`, gives the same result. See [themes](themes.md). |
 | `session.thinking` | `show` (default) or `hide`: reasoning visibility the first time a session is shown. `ctrl+x t` overrides it per session. |
-| `terminal.title` | `false` stops the terminal-title updates (`plasma` and `plasma · input needed`). Default `true`. |
+| `terminal.title` | `true` sets the terminal title (`plasma` and `plasma · input needed`); terminal multiplexers such as tmux use it to rename panes and windows. Default `false`. |
 | `terminal.emoji` | `false` turns role emoji off. Default: on in the `blocks` glyph tier. `PLASMA_EMOJI` wins over it. See [themes](themes.md). |
 | `terminal.screen` | `inline` draws an inline viewport under the terminal's scrollback. Default `fullscreen`: the alternate screen, with a transcript that `pageup`, `pagedown` and the mouse wheel scroll, printed back to the main screen on quit. `plasma --inline` and `--fullscreen` override it for one launch, and `/mode`, `/inline` and `/fullscreen` switch while running. |
 | `terminal.kitty_keyboard` | `false` never requests the Kitty keyboard protocol. Default `true`: the client requests it only when the startup probe says the terminal supports it. |
@@ -262,7 +262,7 @@ The Rust client keeps its own state in `state.json` (`crates/plasma-tui/src/stat
 - **Permissions.** Each write creates a new temporary file with mode 0600, sets 0600 again, then renames it over `state.json`. The write never follows a symlink at the temporary path.
 - **Contents.** A versioned envelope (`"version": 1`) with:
   - `approvals`: workflow launch consent, as project directory → workflow name → script digest. An `always` answer in the launch dialog adds an entry. If the script changes, its digest changes, and the client asks again. `/approvals` lists the entries for the current project, and `x` revokes one. See [workflows](workflows.md#launch-approval).
-  - `preferences`: `model`, the model last picked in `/models` as `provider/model#variant`, and `recent_models`, the last ten, newest first; a session created without a model starts on `model`, and `model` in `config.toml` is the server's fallback. And `settings`, which `/settings` and `/theme` write:
+  - `preferences`: `model`, the model last picked in `/models` as `provider/model#variant`, and `recent_models`, the last ten, newest first; a session created without a model starts on `model` unless `model` in `config.toml` names one. With neither, the footer shows `no model` and a prompt opens the picker. And `settings`, which `/settings` and `/theme` write:
     - `screen`: `fullscreen` or `inline`. It wins over `terminal.screen` in `cli.json`; a `--screen` flag wins over it.
     - `thinking`: whether reasoning shows in a newly opened session. It wins over `session.thinking`.
     - `theme`: `auto`, `truecolor`, `256`, `16` or `mono`, the colour tier. `auto` keeps the detection in [themes](themes.md#colour-tier).

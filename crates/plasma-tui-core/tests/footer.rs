@@ -58,23 +58,63 @@ fn step(state: &mut AppState, id: &str, created: f64, input: f64, output: f64) -
 }
 
 #[test]
-fn an_unconfigured_default_is_shown_as_a_fallback_before_the_first_send() -> Test {
+fn an_unconfigured_location_has_no_model_and_never_guesses() -> Test {
     let mut state = ready();
     update(
         &mut state,
         Msg::ModelsLoaded(vec![model("deepseek-flash", "varco")?]),
     );
     let footer = state.footer();
-    assert_eq!(
-        footer.model.as_deref(),
-        Some("varco/deepseek-flash (fallback)")
-    );
-    assert_eq!(footer.context.window, Some(200_000));
+    assert_eq!(footer.model, None);
+    assert!(footer.no_model);
     Ok(())
 }
 
 #[test]
-fn a_configured_model_is_shown_without_the_fallback_mark() -> Test {
+fn the_remembered_model_applies_without_a_config_model() -> Test {
+    let mut state = ready();
+    update(
+        &mut state,
+        Msg::ModelsLoaded(vec![model("deepseek-flash", "varco")?]),
+    );
+    state.preferred_model = plasma_tui_core::parse_model_slug("varco/deepseek-flash#medium");
+    let footer = state.footer();
+    assert_eq!(footer.model.as_deref(), Some("varco/deepseek-flash#medium"));
+    assert!(!footer.no_model);
+    Ok(())
+}
+
+#[test]
+fn switching_the_model_updates_the_footer_at_once_and_a_default_effort_reads_default() -> Test {
+    let mut state = ready();
+    default_model_session(&mut state)?;
+    let mut info = model("deepseek-flash", "varco")?;
+    info.variants = serde_json::from_value(json!([
+        { "id": "low" },
+        { "id": "medium", "default": true }
+    ]))?;
+    update(&mut state, Msg::ModelsLoaded(vec![info]));
+    state.sessions.set_model(
+        "ses_1",
+        plasma_tui_core::parse_model_slug("varco/deepseek-flash").ok_or("slug")?,
+    );
+    assert_eq!(
+        state.footer().model.as_deref(),
+        Some("build · varco/deepseek-flash#default (medium)")
+    );
+    state.sessions.set_model(
+        "ses_1",
+        plasma_tui_core::parse_model_slug("varco/deepseek-flash#high").ok_or("slug")?,
+    );
+    assert_eq!(
+        state.footer().model.as_deref(),
+        Some("build · varco/deepseek-flash#high")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_configured_model_is_shown() -> Test {
     let mut state = ready();
     update(
         &mut state,

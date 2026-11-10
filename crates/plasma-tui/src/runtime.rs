@@ -546,7 +546,7 @@ impl Runtime {
         let theme = themed(theme, &settings);
         let terminal = TerminalSession::start_with(
             config.terminal.kitty_keyboard.unwrap_or(true),
-            config.terminal.title.unwrap_or(true),
+            config.terminal.title.unwrap_or(false),
             mode,
         )
         .map_err(|error| format!("could not start the terminal: {error}"))?;
@@ -625,7 +625,7 @@ impl Runtime {
             last_width: 80,
             dialog_rows: OVERLAY_BODY_ROWS,
             last_area: Rect::default(),
-            terminal_title: config.terminal.title.unwrap_or(true),
+            terminal_title: config.terminal.title.unwrap_or(false),
             reasoning_default,
             reasoning_touched: BTreeSet::new(),
             log,
@@ -2064,6 +2064,7 @@ impl Runtime {
         let connection = Some(self.state.connection.status());
         let input = StatusInput {
             model: footer.model.as_deref(),
+            no_model: footer.no_model,
             context: active.map(|_| footer.context),
             cost: footer.cost,
             directory: footer.directory.as_deref(),

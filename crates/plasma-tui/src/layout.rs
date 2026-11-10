@@ -394,6 +394,7 @@ impl SegmentKind {
 #[derive(Debug, Clone, Default)]
 pub struct StatusInput<'a> {
     pub model: Option<&'a str>,
+    pub no_model: bool,
     /// The newest step's context fill; `None` before a session exists.
     pub context: Option<ContextUsage>,
     pub cost: Option<f64>,
@@ -474,6 +475,13 @@ pub fn status_segments(input: &StatusInput<'_>) -> Vec<Segment> {
                 role,
             ));
         }
+    }
+    if input.model.is_none() && input.no_model {
+        segments.push(Segment::plain(
+            SegmentKind::Model,
+            "no model",
+            TextRole::Warning,
+        ));
     }
     if input.fast {
         segments.push(Segment::plain(SegmentKind::Keyword, "fast", TextRole::Info));

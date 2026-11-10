@@ -34,6 +34,7 @@ fn goal(state: GoalState, used: u64, reason: Option<&str>) -> GoalFooter {
 fn input<'a>(goal: Option<&'a GoalFooter>, place: bool) -> StatusInput<'a> {
     StatusInput {
         model: Some("varco/claude-5"),
+        no_model: false,
         context: Some(ContextUsage {
             used: 36_200,
             window: Some(200_000),

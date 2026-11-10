@@ -147,6 +147,7 @@ fn a_tiny_viewport_stays_inside_the_terminal() {
 fn status_input<'a>(model: &'a str) -> StatusInput<'a> {
     StatusInput {
         model: Some(model),
+        no_model: false,
         context: Some(ContextUsage {
             used: 41_200,
             window: Some(128_000),

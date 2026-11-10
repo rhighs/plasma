@@ -519,6 +519,7 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     session_id: session_id.clone(),
                 },
                 Effect::FetchForms { session_id },
+                fetch_active(state),
             ]
         }
         Msg::SelectSession { session_id } => select_session(state, &session_id),
@@ -1791,11 +1792,15 @@ fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
         return vec![Effect::CreateSession {
             text: draft,
             agent: state.carry.agent.clone(),
-            model: state
-                .carry
-                .model
-                .clone()
-                .or_else(|| state.preferred_model.clone()),
+            model: state.carry.model.clone().or_else(|| {
+                state
+                    .location
+                    .config
+                    .model
+                    .is_none()
+                    .then(|| state.preferred_model.clone())
+                    .flatten()
+            }),
         }];
     };
     if state.composer.mode() == Mode::Shell {

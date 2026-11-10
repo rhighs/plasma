@@ -46,9 +46,10 @@ impl ContextUsage {
 /// One footer's worth of session facts.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Footer {
-    /// The root agent and the active or next session's model, suffixed with
-    /// `(fallback)` when the catalog picked it because the configuration names none.
+    /// The root agent and the active or next session's model, with its effort
+    /// as `#<level>` or `#default`; `None` when no model is chosen.
     pub model: Option<String>,
+    pub no_model: bool,
     pub context: ContextUsage,
     pub input: u64,
     pub output: u64,
@@ -62,6 +63,29 @@ pub struct Footer {
 }
 
 impl AppState {
+    fn with_effort(&self, slug: String) -> String {
+        if slug.contains('#') {
+            return slug;
+        }
+        let Some((provider, model)) = slug.split_once('/') else {
+            return slug;
+        };
+        let Some(item) = self
+            .catalog
+            .models
+            .items
+            .iter()
+            .find(|item| item.provider_id == provider && item.model_id == model)
+            .filter(|item| !item.variants.is_empty())
+        else {
+            return slug;
+        };
+        match item.variants.iter().find(|variant| variant.default) {
+            Some(variant) => format!("{slug}#default ({})", variant.id),
+            None => format!("{slug}#default"),
+        }
+    }
+
     /// The footer for the active session. Usage comes from the session
     /// summary; the context fill comes from the newest step that reported
     /// tokens, which the stream keeps current during a turn.
@@ -83,15 +107,10 @@ impl AppState {
         let selected = summary
             .and_then(|summary| summary.model.clone())
             .or_else(|| newest.and_then(|assistant| assistant.model.as_ref().map(model_slug)))
-            .or_else(|| self.location.config.model.clone());
-        // The server lists its available models newest first and `Model.default`
-        // runs the first of them, so an unconfigured location starts here.
-        let fallback = selected
-            .is_none()
-            .then(|| self.catalog.models.items.first())
-            .flatten();
-        let slug = selected
-            .or_else(|| fallback.map(|model| format!("{}/{}", model.provider_id, model.model_id)));
+            .or_else(|| self.carry.model.as_ref().map(model_slug))
+            .or_else(|| self.location.config.model.clone())
+            .or_else(|| self.preferred_model.as_ref().map(model_slug));
+        let slug = selected.map(|slug| self.with_effort(slug));
         let mut ancestor = session_id;
         let mut visited = Vec::new();
         let mut agent = None;
@@ -110,13 +129,8 @@ impl AppState {
                         .map(|task| task.parent_id.as_str())
                 });
         }
-        let model = slug.as_ref().map(|slug| {
-            if fallback.is_some() {
-                format!("{slug} (fallback)")
-            } else {
-                slug.clone()
-            }
-        });
+        let no_model = slug.is_none() && self.catalog.models.loaded;
+        let model = slug.clone();
         let model = match (agent, model) {
             (Some(agent), Some(model)) => Some(format!("{agent} · {model}")),
             (Some(agent), None) => Some(agent.to_string()),
@@ -130,6 +144,7 @@ impl AppState {
                 used,
                 window: context_window(&self.catalog.models.items, slug.as_deref()),
             },
+            no_model,
             model,
             input: summary.map_or(0, |summary| count(summary.tokens.input)),
             output: summary.map_or(0, |summary| count(summary.tokens.output)),
