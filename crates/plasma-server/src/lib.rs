@@ -394,9 +394,11 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
         "session.list" => {
             let asc = asc(q)?;
             let limit = limit(q)?;
+            let archived = q.get("archived") == Some("true");
             app.blocking(move |r| {
                 let mut all = r.sessions()?.val;
                 all.retain(|s| s.parent_id.is_none());
+                all.retain(|s| archived || !is_archived(s));
                 all.sort_by_key(|s| std::cmp::Reverse(s.updated));
                 if asc {
                     all.reverse();
@@ -801,6 +803,14 @@ fn limit(q: &Query) -> Result<Option<usize>, ApiErr> {
                 .map_err(|_| bad(&format!("limit must be a non-negative integer, not {l}")))
         })
         .transpose()
+}
+
+fn is_archived(s: &plasma_store::Session) -> bool {
+    s.metadata
+        .as_ref()
+        .and_then(|m| m.get("archived"))
+        .and_then(Value::as_bool)
+        == Some(true)
 }
 
 fn asc(q: &Query) -> Result<bool, ApiErr> {

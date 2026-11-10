@@ -224,7 +224,7 @@ operation!(
     200,
     SchemaCheck::EnvelopeItems("Session.Info"),
     SESSION_REQUIRED,
-    &["limit", "order"],
+    &["limit", "order", "archived"],
     &[]
 );
 operation!(
@@ -1537,6 +1537,7 @@ impl Client {
         let encoded = build_query([
             parameter("limit", limit.as_deref()),
             parameter("order", query.order.map(Order::as_str)),
+            parameter("archived", query.archived.then_some("true")),
         ]);
         self.get(&SESSION_LIST, SESSION_LIST.path, encoded).await
     }
@@ -2522,6 +2523,7 @@ impl Client {
 pub struct SessionListQuery {
     pub limit: Option<u32>,
     pub order: Option<Order>,
+    pub archived: bool,
 }
 
 /// Optional filters for `workflow.recent`.

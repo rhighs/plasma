@@ -296,6 +296,7 @@ pub async fn initial_session(
         .sessions(&SessionListQuery {
             limit: Some(20),
             order: Some(Order::Desc),
+            ..SessionListQuery::default()
         })
         .await
         .map_err(|error| error.to_string())?;
@@ -336,6 +337,7 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             .sessions(&SessionListQuery {
                 limit: Some(limit),
                 order: Some(Order::Desc),
+                ..SessionListQuery::default()
             })
             .await
         {

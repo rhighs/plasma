@@ -2303,6 +2303,23 @@
             "required": false
           },
           {
+            "name": "archived",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": ["true", "false"]
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Include archived sessions, which are hidden by default."
+            },
+            "required": false
+          },
+          {
             "name": "search",
             "in": "query",
             "schema": {
