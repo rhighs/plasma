@@ -1,0 +1,665 @@
+use std::collections::HashMap;
+use std::io::{IsTerminal, Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use plasma_protocol::{
+    Client, Endpoint, Event, EventClient, EventSource, LocationRef, ModelRef, Order,
+    PermissionReply, PromptRequest, SessionCreateRequest, SessionListQuery, SessionOutcome,
+    SessionUpdate, TaskStatus, WorkflowStatus,
+};
+use serde_json::{Value, json};
+use tokio::sync::{mpsc, oneshot};
+
+use crate::paint::Paint;
+
+pub const USAGE: &str = "usage: plasma run [--model <cell>/<model>[#effort]] [--dir <path>]
+                  [-w|--worktree[=<name>]] [--archived] [-c|--continue]
+                  [-s|--session <id>] [--json] [--yolo] [<prompt>... | -]
+the prompt is read from stdin when it is `-` or missing";
+
+const START_WAIT: Duration = Duration::from_secs(30);
+const SETTLE: Duration = Duration::from_millis(1500);
+const TICK: Duration = Duration::from_millis(500);
+const DENIED: &str = "plasma run is non-interactive; pass --yolo to approve";
+
+#[derive(Default)]
+struct Opts {
+    model: Option<String>,
+    dir: Option<PathBuf>,
+    worktree: Option<Option<String>>,
+    archived: bool,
+    cont: bool,
+    session: Option<String>,
+    json: bool,
+    yolo: bool,
+    prompt: Vec<String>,
+}
+
+fn val(
+    key: &str,
+    inline: Option<String>,
+    it: &mut std::slice::Iter<'_, String>,
+) -> Result<String, String> {
+    inline
+        .or_else(|| it.next().cloned())
+        .ok_or_else(|| format!("{key} needs a value"))
+}
+
+fn parse(args: &[String]) -> Result<Opts, String> {
+    let mut o = Opts::default();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let (k, inline) = match a.split_once('=') {
+            Some((k, v)) if k.starts_with("--") => (k, Some(v.to_owned())),
+            _ => (a.as_str(), None),
+        };
+        match k {
+            "--model" => o.model = Some(val(k, inline, &mut it)?),
+            "--dir" => o.dir = Some(PathBuf::from(val(k, inline, &mut it)?)),
+            "-s" | "--session" => o.session = Some(val(k, inline, &mut it)?),
+            "-w" | "--worktree" => o.worktree = Some(inline),
+            "--archived" => o.archived = true,
+            "-c" | "--continue" => o.cont = true,
+            "--json" => o.json = true,
+            "--yolo" => o.yolo = true,
+            "-" => o.prompt.push(a.clone()),
+            f if f.starts_with('-') => {
+                return Err(format!("unknown argument `{f}`\n{USAGE}"));
+            }
+            _ => {
+                o.prompt.push(a.clone());
+                o.prompt.extend(it.by_ref().cloned());
+            }
+        }
+    }
+    if o.worktree.is_some() && (o.cont || o.session.is_some()) {
+        return Err("--worktree cannot be combined with --continue or --session".into());
+    }
+    if o.cont && o.session.is_some() {
+        return Err("use --continue or --session, not both".into());
+    }
+    Ok(o)
+}
+
+fn prompt_text(words: &[String]) -> Result<String, String> {
+    let text = if words.is_empty() || words == ["-"] {
+        if std::io::stdin().is_terminal() {
+            return Err(USAGE.into());
+        }
+        let mut s = String::new();
+        std::io::stdin()
+            .read_to_string(&mut s)
+            .map_err(|e| format!("cannot read stdin: {e}"))?;
+        s
+    } else {
+        words.join(" ")
+    };
+    let text = text.trim().to_owned();
+    if text.is_empty() {
+        return Err("the prompt is empty".into());
+    }
+    Ok(text)
+}
+
+fn model_ref(s: &str) -> Result<ModelRef, String> {
+    let (m, variant) = match s.rsplit_once('#') {
+        Some((m, v)) if !v.is_empty() => (m, Some(v.to_owned())),
+        _ => (s, None),
+    };
+    let (provider, id) = m
+        .split_once('/')
+        .filter(|(p, i)| !p.is_empty() && !i.is_empty())
+        .ok_or("--model is <cell>/<model>[#effort]")?;
+    Ok(ModelRef {
+        id: id.to_owned(),
+        provider_id: provider.to_owned(),
+        variant,
+    })
+}
+
+fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .map_err(|e| format!("cannot run git: {e}"))?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+fn worktree(dir: &Path, name: Option<&str>) -> Result<PathBuf, String> {
+    let top = PathBuf::from(git(dir, &["rev-parse", "--show-toplevel"])?);
+    let rel = dir.strip_prefix(&top).unwrap_or(Path::new("")).to_owned();
+    let name = name
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("run-{}", crate::now_ms()));
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    {
+        return Err("a worktree name is letters, digits, `.`, `_` and `-`".into());
+    }
+    let base = top
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("the repository has no name")?;
+    let path = top
+        .parent()
+        .ok_or("the repository has no parent directory")?
+        .join(format!("{base}-{name}"));
+    let arg = path.to_str().ok_or("the worktree path is not UTF-8")?;
+    git(&top, &["worktree", "add", "--detach", arg])?;
+    Ok(path.join(rel))
+}
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+#[cfg(unix)]
+async fn interrupted() -> u8 {
+    use tokio::signal::unix::{SignalKind, signal};
+    let (Ok(mut term), Ok(mut int)) = (
+        signal(SignalKind::terminate()),
+        signal(SignalKind::interrupt()),
+    ) else {
+        return std::future::pending().await;
+    };
+    tokio::select! {
+        _ = term.recv() => 143,
+        _ = int.recv() => 130,
+    }
+}
+
+fn spawn_events(ep: Endpoint) -> Result<(mpsc::Receiver<Event>, oneshot::Receiver<()>), String> {
+    let mut events = EventClient::new(EventSource::Endpoint(ep)).map_err(err)?;
+    let (tx, rx) = mpsc::channel(256);
+    let (ready_tx, ready_rx) = oneshot::channel();
+    tokio::spawn(async move {
+        let mut ready = Some(ready_tx);
+        let mut fails = 0u32;
+        loop {
+            if events.subscribe().await.is_err() {
+                fails += 1;
+                if fails > 20 {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                continue;
+            }
+            fails = 0;
+            if let Some(r) = ready.take() {
+                let _ = r.send(());
+            }
+            while let Ok(e) = events.next().await {
+                if tx.send(e).await.is_err() {
+                    return;
+                }
+            }
+        }
+    });
+    Ok((rx, ready_rx))
+}
+
+struct Run {
+    client: Client,
+    sid: String,
+    json: bool,
+    approve: bool,
+    paint: Paint,
+    names: HashMap<String, String>,
+    owned: HashMap<String, bool>,
+    at_line_start: bool,
+    started: bool,
+}
+
+fn terminal(s: TaskStatus) -> bool {
+    matches!(
+        s,
+        TaskStatus::Completed | TaskStatus::Failed | TaskStatus::Cancelled | TaskStatus::TimedOut
+    )
+}
+
+fn live(s: WorkflowStatus) -> bool {
+    matches!(
+        s,
+        WorkflowStatus::Queued | WorkflowStatus::Running | WorkflowStatus::Waiting
+    )
+}
+
+fn clip(s: &str, n: usize) -> String {
+    let one = s.lines().next().unwrap_or("");
+    match one.char_indices().nth(n) {
+        Some((i, _)) => format!("{}…", &one[..i]),
+        None => one.to_owned(),
+    }
+}
+
+fn detail(input: &Value) -> String {
+    ["command", "path", "pattern", "url", "query", "description"]
+        .iter()
+        .find_map(|k| input.get(*k).and_then(Value::as_str))
+        .map(|s| clip(s, 80))
+        .unwrap_or_default()
+}
+
+impl Run {
+    fn note(&self, line: &str) {
+        eprintln!("{}", self.paint.dim(line));
+    }
+
+    fn text(&mut self, s: &str) {
+        if s.is_empty() {
+            return;
+        }
+        let mut o = std::io::stdout().lock();
+        let _ = o.write_all(s.as_bytes());
+        let _ = o.flush();
+        self.at_line_start = s.ends_with('\n');
+    }
+
+    async fn busy(&self) -> Result<bool, String> {
+        if self
+            .client
+            .active_sessions()
+            .await
+            .map_err(err)?
+            .contains(&self.sid)
+        {
+            return Ok(true);
+        }
+        if self
+            .client
+            .tasks(&self.sid)
+            .await
+            .map_err(err)?
+            .iter()
+            .any(|t| !terminal(t.status))
+        {
+            return Ok(true);
+        }
+        Ok(self
+            .client
+            .workflows(&self.sid)
+            .await
+            .map_err(err)?
+            .iter()
+            .any(|w| live(w.status)))
+    }
+
+    async fn cancel(&self) {
+        let _ = self.client.interrupt(&self.sid).await;
+        if let Ok(tasks) = self.client.tasks(&self.sid).await {
+            for t in tasks.iter().filter(|t| !terminal(t.status)) {
+                let _ = self.client.cancel_task(&t.id).await;
+            }
+        }
+        if let Ok(runs) = self.client.workflows(&self.sid).await {
+            for w in runs.iter().filter(|w| live(w.status)) {
+                let _ = self.client.cancel_workflow(&w.id).await;
+            }
+        }
+        let end = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end && self.busy().await.unwrap_or(false) {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    async fn owns(&mut self, sid: &str) -> bool {
+        if sid == self.sid {
+            return true;
+        }
+        if let Some(v) = self.owned.get(sid) {
+            return *v;
+        }
+        let mut cur = sid.to_owned();
+        let mut ok = false;
+        for _ in 0..8 {
+            let Ok(s) = self.client.session(&cur).await else {
+                break;
+            };
+            match s.parent_id {
+                Some(p) if p == self.sid => {
+                    ok = true;
+                    break;
+                }
+                Some(p) => cur = p,
+                None => break,
+            }
+        }
+        self.owned.insert(sid.to_owned(), ok);
+        ok
+    }
+
+    async fn ask(&mut self, d: &Value) {
+        let (Some(rid), Some(sid)) = (
+            d.get("id").and_then(Value::as_str),
+            d.get("sessionID").and_then(Value::as_str),
+        ) else {
+            return;
+        };
+        if !self.owns(sid).await {
+            return;
+        }
+        let what = format!(
+            "{} {}",
+            d.get("action").and_then(Value::as_str).unwrap_or("?"),
+            d.pointer("/resources/0")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+        );
+        if self.approve {
+            self.note(&format!("approved {}", what.trim()));
+            let _ = self
+                .client
+                .reply_permission(sid, rid, PermissionReply::Once, None)
+                .await;
+        } else {
+            self.note(&format!("denied {} ({DENIED})", what.trim()));
+            let _ = self
+                .client
+                .reply_permission(sid, rid, PermissionReply::Reject, Some(DENIED))
+                .await;
+        }
+    }
+
+    async fn form(&mut self, d: &Value) {
+        let (Some(id), Some(sid)) = (
+            d.pointer("/form/id").and_then(Value::as_str),
+            d.pointer("/form/sessionID").and_then(Value::as_str),
+        ) else {
+            return;
+        };
+        if !self.owns(sid).await {
+            return;
+        }
+        self.note("cancelled a question (plasma run is non-interactive)");
+        let _ = self.client.cancel_form(sid, id).await;
+    }
+
+    async fn event(&mut self, e: Event) {
+        let d = &e.data;
+        match e.event_type.as_str() {
+            "permission.asked" => self.ask(d).await,
+            "form.created" => self.form(d).await,
+            _ => {}
+        }
+        if d.get("sessionID").and_then(Value::as_str) != Some(self.sid.as_str()) {
+            return;
+        }
+        if self.json {
+            println!(
+                "{}",
+                json!({ "type": e.event_type, "created": e.created, "data": e.data })
+            );
+        }
+        match e.event_type.as_str() {
+            "session.execution.started" => self.started = true,
+            "session.text.delta" if !self.json => {
+                self.text(d.get("delta").and_then(Value::as_str).unwrap_or(""));
+            }
+            "session.text.ended" if !self.json && !self.at_line_start => self.text("\n"),
+            "session.reasoning.ended" => {
+                let t = d.get("text").and_then(Value::as_str).unwrap_or("");
+                self.note(&format!("reasoning: {}", clip(t.trim(), 100)));
+            }
+            "session.tool.input.started" => {
+                if let (Some(id), Some(n)) = (
+                    d.get("id").and_then(Value::as_str),
+                    d.get("name").and_then(Value::as_str),
+                ) {
+                    self.names.insert(id.to_owned(), n.to_owned());
+                }
+            }
+            "session.tool.called" => {
+                let id = d.get("id").and_then(Value::as_str).unwrap_or("");
+                let name = self.names.get(id).map_or("tool", String::as_str);
+                let input = d.get("input").unwrap_or(&Value::Null);
+                self.note(format!("{name} {}", detail(input)).trim_end());
+            }
+            "session.tool.failed" => {
+                let id = d.get("id").and_then(Value::as_str).unwrap_or("");
+                let name = self.names.get(id).map_or("tool", String::as_str);
+                let m = d
+                    .pointer("/error/message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("failed");
+                eprintln!("{} {name}: {}", self.paint.red("tool failed"), clip(m, 160));
+            }
+            "session.step.failed" => {
+                let m = d
+                    .pointer("/error/message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("the step failed");
+                eprintln!("{} {m}", self.paint.red("error:"));
+            }
+            _ => {}
+        }
+    }
+}
+
+async fn archive(client: &Client, sid: &str) -> Result<(), String> {
+    let info = client.session(sid).await.map_err(err)?;
+    let mut m = info
+        .metadata
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}));
+    m["archived"] = json!(true);
+    client
+        .update_session(
+            sid,
+            &SessionUpdate {
+                title: None,
+                metadata: Some(m),
+            },
+        )
+        .await
+        .map_err(err)
+}
+
+async fn latest(client: &Client, dir: &str) -> Result<String, String> {
+    let page = client
+        .sessions(&SessionListQuery {
+            limit: Some(200),
+            order: Some(Order::Desc),
+            ..SessionListQuery::default()
+        })
+        .await
+        .map_err(err)?;
+    page.data
+        .into_iter()
+        .find(|s| s.parent_id.is_none() && s.location.directory == dir)
+        .map(|s| s.id)
+        .ok_or_else(|| format!("no session to continue in {dir}"))
+}
+
+#[cfg(not(unix))]
+pub async fn exec(_: &[String]) -> Result<u8, String> {
+    Err("plasma run needs a Unix server".into())
+}
+
+#[cfg(unix)]
+pub async fn exec(args: &[String]) -> Result<u8, String> {
+    let o = parse(args)?;
+    let text = prompt_text(&o.prompt)?;
+    let model = o.model.as_deref().map(model_ref).transpose()?;
+    let cwd =
+        std::env::current_dir().map_err(|e| format!("cannot read the working directory: {e}"))?;
+    let mut dir = match &o.dir {
+        Some(d) => std::fs::canonicalize(d)
+            .map_err(|e| format!("cannot use --dir {}: {e}", d.display()))?,
+        None => cwd,
+    };
+    if let Some(name) = &o.worktree {
+        dir = worktree(&dir, name.as_deref())?;
+        eprintln!("plasma: worktree {}", dir.display());
+    }
+    std::env::set_current_dir(&dir).map_err(|e| format!("cannot enter {}: {e}", dir.display()))?;
+    let dir_str = dir.to_str().ok_or("the directory is not UTF-8")?.to_owned();
+    let l = crate::load()?;
+    let approve = o.yolo || l.yolo;
+    let (url, password) = crate::daemon::ensure(&l, l.yolo).await?;
+    let ep = Endpoint::parse(&url).map_err(err)?.with_password(password);
+    let client = Client::new(ep.clone()).map_err(err)?;
+
+    let sid = if let Some(id) = &o.session {
+        client.session(id).await.map_err(err)?.id
+    } else if o.cont {
+        latest(&client, &dir_str).await?
+    } else {
+        client
+            .create_session(&SessionCreateRequest {
+                location: Some(LocationRef {
+                    directory: dir_str.clone(),
+                }),
+                agent: None,
+                model,
+            })
+            .await
+            .map_err(err)?
+            .id
+    };
+    if o.archived {
+        archive(&client, &sid).await?;
+    }
+
+    let sig = interrupted();
+    tokio::pin!(sig);
+    let (mut rx, ready) = spawn_events(ep)?;
+    ready
+        .await
+        .map_err(|_| "cannot open the event stream".to_owned())?;
+    let mut st = Run {
+        client,
+        sid: sid.clone(),
+        json: o.json,
+        approve,
+        paint: Paint::stderr(),
+        names: HashMap::new(),
+        owned: HashMap::new(),
+        at_line_start: true,
+        started: false,
+    };
+    let sent = st
+        .client
+        .prompt(
+            &sid,
+            &PromptRequest {
+                text,
+                files: Vec::new(),
+                skills: Vec::new(),
+                id: None,
+                resume: None,
+            },
+        )
+        .await;
+    if let Err(e) = sent {
+        eprintln!("plasma -s {sid}");
+        return Err(e.to_string());
+    }
+
+    let begun = Instant::now();
+    let mut idle_since: Option<Instant> = None;
+    let mut tick = tokio::time::interval(TICK);
+    let code = loop {
+        tokio::select! {
+            e = rx.recv() => match e {
+                Some(e) => st.event(e).await,
+                None => {
+                    eprintln!("plasma -s {sid}");
+                    return Err("the event stream was lost".into());
+                }
+            },
+            _ = tick.tick() => {
+                if st.busy().await? {
+                    st.started = true;
+                    idle_since = None;
+                } else {
+                    let t = *idle_since.get_or_insert_with(Instant::now);
+                    if st.started && t.elapsed() >= SETTLE {
+                        break None;
+                    }
+                    if !st.started && begun.elapsed() > START_WAIT {
+                        eprintln!("plasma -s {sid}");
+                        return Err("the turn did not start".into());
+                    }
+                }
+            }
+            code = &mut sig => break Some(code),
+        }
+    };
+    if let Some(code) = code {
+        st.cancel().await;
+        eprintln!("plasma -s {sid}");
+        return Ok(code);
+    }
+    if !st.at_line_start && !o.json {
+        st.text("\n");
+    }
+    let outcome = st.client.session(&sid).await.map_err(err)?.outcome;
+    let (code, label) = match outcome {
+        Some(SessionOutcome::Failed) => (1, "failed"),
+        Some(SessionOutcome::Interrupted) => (130, "interrupted"),
+        _ => (0, "succeeded"),
+    };
+    if o.json {
+        println!(
+            "{}",
+            json!({ "type": "run.finished", "sessionID": sid, "outcome": label })
+        );
+    }
+    eprintln!("plasma -s {sid}");
+    Ok(code)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn a(s: &[&str]) -> Vec<String> {
+        s.iter().map(|x| (*x).to_owned()).collect()
+    }
+
+    #[test]
+    fn flags_and_prompt_words_split_at_the_first_word() -> Result<(), String> {
+        let o = parse(&a(&[
+            "--model=x/y#high",
+            "-w",
+            "--archived",
+            "fix",
+            "--json",
+            "now",
+        ]))?;
+        assert_eq!(o.model.as_deref(), Some("x/y#high"));
+        assert_eq!(o.worktree, Some(None));
+        assert!(o.archived && !o.json);
+        assert_eq!(o.prompt, ["fix", "--json", "now"]);
+        let o = parse(&a(&["--worktree=feat", "-"]))?;
+        assert_eq!(o.worktree, Some(Some("feat".to_owned())));
+        assert_eq!(o.prompt, ["-"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_worktree_does_not_mix_with_resuming() {
+        assert!(parse(&a(&["-w", "-c", "x"])).is_err());
+        assert!(parse(&a(&["--worktree", "-s", "id", "x"])).is_err());
+        assert!(parse(&a(&["-c", "-s", "id", "x"])).is_err());
+        assert!(parse(&a(&["--nope"])).is_err());
+    }
+
+    #[test]
+    fn a_model_is_cell_slash_model_with_an_optional_effort() -> Result<(), String> {
+        let m = model_ref("openrouter/meta/llama#low")?;
+        assert_eq!(m.provider_id, "openrouter");
+        assert_eq!(m.id, "meta/llama");
+        assert_eq!(m.variant.as_deref(), Some("low"));
+        assert!(model_ref("nocell").is_err());
+        Ok(())
+    }
+}

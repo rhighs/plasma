@@ -27,12 +27,15 @@ mod insights;
 mod keys;
 mod mcp;
 mod paint;
+mod run;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const HELP: &str = "plasma {v}
 
 Usage:
   plasma [-c|--continue] [-s|--session <id>] [--inline] [--yolo]
+  plasma run [--model <cell>/<model>] [--dir <path>] [-w] [--archived] [--json] [--yolo] <prompt>
+                                   run one prompt without the TUI; plasma run --help
   plasma serve [--port <n>] [--yolo]        run the server in the foreground, without the TUI
   plasma stop [--force]            stop the background server and every session it runs
   plasma login chatgpt             log in with a ChatGPT subscription
@@ -72,6 +75,11 @@ fn main() -> ExitCode {
                 println!("{}", HELP.replace("{v}", VERSION));
                 Ok(0)
             }
+            Some("run") if matches!(args.get(1).map(String::as_str), Some("--help" | "-h")) => {
+                println!("{}", run::USAGE);
+                Ok(0)
+            }
+            Some("run") => run::exec(&args[1..]).await,
             Some("serve") => serve(&args[1..]).await,
             Some("stop") => stop(&args[1..]).await,
             Some("login") => login(args.get(1).map(String::as_str)).await,
