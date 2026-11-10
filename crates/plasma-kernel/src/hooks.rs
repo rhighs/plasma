@@ -13,6 +13,7 @@ use aclp::events::{
     ModelRequestedParams, PermissionRequestedParams, PermissionResolvedParams,
     RunCancellationRequestedParams, RunFinishedParams, RunStartedParams, SessionEndedParams,
     SessionStartedParams, ToolFinishedParams, ToolRequestedParams, ToolStartedParams,
+    WorkspaceChangedParams,
 };
 use aclp::{Client, ClientError, ClientOptions, ResultSchema};
 use futures_util::future::BoxFuture;
@@ -76,6 +77,7 @@ lifecycle! {
     InteractionRequested(InteractionRequestedParams),
     InteractionResolved(InteractionResolvedParams),
     ErrorOccurred(ErrorOccurredParams),
+    WorkspaceChanged(WorkspaceChangedParams),
 }
 
 /// Boundaries where the kernel holds its continuation for request hooks.

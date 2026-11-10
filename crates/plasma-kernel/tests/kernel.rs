@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use aclp::events::{InputSubmittedParams, ToolRequestedParams};
+use aclp::events::{InputSubmittedParams, ToolRequestedParams, WorkspaceChangedParams};
 use aclp::{Callbacks, Server, ServerOptions};
 use futures_util::future::BoxFuture;
 use plasma_kernel::{
@@ -1267,6 +1267,75 @@ async fn context_items_may_be_objects_with_content_and_an_empty_context_is_no_de
         context_decisions(json!({ "context": [] }))
             .await?
             .is_empty()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn aclp_servers_learn_the_workspace_and_each_prompt_carries_its_place() -> Test {
+    let e = env()?;
+    std::fs::create_dir_all(e.work.join(".git"))?;
+    std::fs::write(e.work.join(".git/HEAD"), "ref: refs/heads/feature-x\n")?;
+    let (url, _) = serve(vec![text("ok")]).await?;
+    let schema = result_schema()?;
+    let places = Arc::new(Mutex::new(Vec::new()));
+    let spaces = Arc::new(Mutex::new(Vec::new()));
+    let (p2, s2) = (Arc::clone(&places), Arc::clone(&spaces));
+    let cbs = Callbacks::new()
+        .request(&schema, move |p: InputSubmittedParams| {
+            let got = Arc::clone(&p2);
+            async move {
+                if let Ok(mut g) = got.lock() {
+                    g.push(p.structured_content);
+                }
+                Ok::<_, std::convert::Infallible>(json!({}))
+            }
+        })
+        .notification(move |p: WorkspaceChangedParams| {
+            if let Ok(mut g) = s2.lock() {
+                g.push(p.workspace);
+            }
+            async { Ok::<_, std::convert::Infallible>(()) }
+        });
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}/events", listener.local_addr()?);
+    tokio::spawn(Server::new(cbs, ServerOptions::new())?.serve(listener, std::future::pending()));
+    let mut c = cfg(&e.data, &url);
+    c.aclp.push(Binding::new(
+        "memory",
+        &["input.submitted"],
+        &endpoint,
+        Delivery::Request,
+    ));
+    c.aclp.push(Binding::new(
+        "observe",
+        &["workspace.changed"],
+        &endpoint,
+        Delivery::Notification,
+    ));
+    let k = Kernel::open(&e.data, c)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "keep going").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    k.shutdown().await;
+
+    let place = places.lock().map_err(|_| "poisoned")?[0]
+        .clone()
+        .ok_or("no place")?;
+    let root = e.work.display().to_string();
+    assert_eq!(place["cwd"], json!(root));
+    assert_eq!(place["root"], json!(root));
+    assert_eq!(place["branch"], "feature-x");
+    assert_eq!(
+        place["repo"].as_str(),
+        e.work.file_name().and_then(|n| n.to_str())
+    );
+    assert_eq!(place["date"].as_str().map(str::len), Some(10));
+    let spaces = spaces.lock().map_err(|_| "poisoned")?.clone();
+    assert_eq!(
+        spaces.first().map(|w| w.uri.clone()),
+        Some(format!("file://{root}"))
     );
     Ok(())
 }

@@ -269,7 +269,9 @@ impl Kernel {
                     run_id: Some(turn_id.to_owned()),
                     agent_id: None,
                     content: vec![ContentBlock::Text { text: text.clone() }],
-                    structured_content: None,
+                    structured_content: Some(crate::prompt::place(Path::new(
+                        &self.session(sid)?.directory,
+                    ))),
                 }),
             )
             .await?;

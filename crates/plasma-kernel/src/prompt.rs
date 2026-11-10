@@ -199,6 +199,36 @@ pub fn estimate(s: &str) -> usize {
     s.len().div_ceil(4)
 }
 
+/// Where a session works, as ACLP servers see it on every prompt: the
+/// directory, its git root, repo name and branch, and the date. The git facts
+/// are absent outside a repository or on a detached head.
+pub fn place(cwd: &Path) -> serde_json::Value {
+    let mut v = serde_json::json!({ "cwd": cwd, "date": today() });
+    let Some(root) = cwd.ancestors().find(|d| d.join(".git").exists()) else {
+        return v;
+    };
+    v["root"] = serde_json::json!(root);
+    if let Some(name) = root.file_name() {
+        v["repo"] = serde_json::json!(name.to_string_lossy());
+    }
+    if let Some(b) = branch(&root.join(".git")) {
+        v["branch"] = serde_json::json!(b);
+    }
+    v
+}
+
+/// The checked-out branch from `HEAD`, following a worktree's `gitdir:` file.
+fn branch(git: &Path) -> Option<String> {
+    let dir = if git.is_file() {
+        let to = std::fs::read_to_string(git).ok()?;
+        git.parent()?.join(to.strip_prefix("gitdir:")?.trim())
+    } else {
+        git.to_owned()
+    };
+    let head = std::fs::read_to_string(dir.join("HEAD")).ok()?;
+    Some(head.strip_prefix("ref: refs/heads/")?.trim().to_owned())
+}
+
 fn read(p: PathBuf) -> Option<(PathBuf, String)> {
     let text = std::fs::read_to_string(&p).ok()?;
     (!text.trim().is_empty()).then_some((p, text))

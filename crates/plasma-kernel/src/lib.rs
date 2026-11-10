@@ -31,7 +31,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aclp::events::{
     ErrorOccurredParams, Failure, ModelChangedParams, ModelRef, RunCancellationRequestedParams,
-    SessionEndedParams, SessionStartedParams,
+    SessionEndedParams, SessionStartedParams, WorkspaceChange, WorkspaceChangedParams,
+    WorkspaceRef,
 };
 pub use compact::Buffer;
 use plasma_provider::{Cell, Effort, Key};
@@ -643,6 +644,7 @@ impl Kernel {
                 parent_session_id: s.parent_id,
             }),
         );
+        self.workspace(&sid, &s.directory, WorkspaceChange::Opened);
         if self.inner.cfg.fast {
             self.set_metadata(&sid, json!({ "fast": true })).await?;
         }
@@ -885,7 +887,33 @@ impl Kernel {
             json!({ "directory": to }),
         )])
         .await?;
+        self.workspace(sid, &to, WorkspaceChange::Updated);
         Ok(to)
+    }
+
+    /// Tells ACLP servers the project a session works in: its git root, else
+    /// its directory.
+    fn workspace(&self, sid: &str, dir: &str, change: WorkspaceChange) {
+        let place = prompt::place(Path::new(dir));
+        let root = place["root"].as_str().unwrap_or(dir);
+        let name = place["repo"].as_str().map(str::to_owned).or_else(|| {
+            Path::new(dir)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+        });
+        self.emit(
+            sid,
+            Lifecycle::WorkspaceChanged(WorkspaceChangedParams {
+                session_id: Some(sid.to_owned()),
+                run_id: None,
+                agent_id: None,
+                workspace: WorkspaceRef {
+                    uri: format!("file://{root}"),
+                    name,
+                },
+                change,
+            }),
+        );
     }
 
     /// Runs a new turn on the existing history, for a failed or interrupted

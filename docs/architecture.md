@@ -95,7 +95,7 @@ A turn runs steps until the model stops; one step is one model call (`crates/pla
 | ACLP event | Emitted at |
 | --- | --- |
 | `session.started` / `session.ended` | `Kernel::create` / `Kernel::delete` |
-| `input.submitted` (guarded) | turn start, before the prompt enters history |
+| `input.submitted` (guarded) | turn start, before the prompt enters history; `structuredContent` is the session's place: `{cwd, root, repo, branch, date}` (`root`, `repo` and `branch` only inside a git repository with a branch checked out) |
 | `run.started` / `run.finished` | turn start / turn end (`run_id` is the turn id) |
 | `run.cancellation.requested` | `Kernel::interrupt` |
 | `model.requested` (guarded) / `model.finished` | before / after each step's provider call |
@@ -104,7 +104,8 @@ A turn runs steps until the model stops; one step is one model call (`crates/pla
 | `permission.requested` (guarded) / `permission.resolved` | a tool's permission ask |
 | `interaction.requested` / `interaction.resolved` | the question tool |
 | `error.occurred` | a failed step or turn |
-| `run.finishing`, `run.paused`, `run.resumed`, `context.*`, `catalog.changed`, `agent.*`, `handoff.*`, `message.*`, `tool.batch.finished`, `plan.updated`, `task.*`, `workspace.changed`, `resource.changed`, `configuration.changed`, `notification.created` | not emitted yet |
+| `workspace.changed` | `Kernel::create` (`opened`) and `Kernel::move_to` (`updated`): the git root, else the directory, as a `file://` URI, named by the repo or folder |
+| `run.finishing`, `run.paused`, `run.resumed`, `context.*`, `catalog.changed`, `agent.*`, `handoff.*`, `message.*`, `tool.batch.finished`, `plan.updated`, `task.*`, `resource.changed`, `configuration.changed`, `notification.created` | not emitted yet |
 
 ## Rust server and `plasma` (Rust)
 
