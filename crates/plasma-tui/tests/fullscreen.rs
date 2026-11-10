@@ -304,7 +304,7 @@ fn a_reload_records_the_parent_and_not_a_drilled_child() {
 }
 
 #[test]
-fn every_agent_draws_in_one_tree_and_the_focused_one_is_marked() {
+fn running_agents_draw_in_one_tree_finished_ones_leave_and_the_focused_one_is_marked() {
     let mut state = fixture::ready();
     let task = |id: &str, parent: &str, session: &str, title: &str, status, at: f64| {
         fixture::task(id, parent, session, title, status, at, at)
@@ -373,25 +373,23 @@ fn every_agent_draws_in_one_tree_and_the_focused_one_is_marked() {
         .collect();
     assert_eq!(
         titles,
-        ["setup", "research", "read docs", "grep code", "review"]
+        ["research", "grep code", "review"],
+        "the finished setup and the failed read docs leave the panel"
     );
     assert_eq!(panel.running(), 3);
-    assert_eq!(panel.agents[2].session_id.as_deref(), Some("ses_c"));
+    assert_eq!(panel.agents[1].session_id.as_deref(), Some("ses_d"));
 
     let lines: Vec<String> = plasma_tui::agents::panel_lines(&panel, None, 5_000.0, 120, theme())
         .iter()
         .map(text)
         .collect();
-    assert!(
-        lines[1].starts_with("  ✓ "),
-        "a finished agent keeps its row: {lines:#?}"
-    );
-    assert!(lines[3].starts_with("    ├─ ✗ "), "{lines:#?}");
-    assert!(lines[4].starts_with("    └─ "), "{lines:#?}");
-    assert!(lines[6].ends_with("↓ select"), "{lines:#?}");
+    assert!(lines[1].contains("research"), "{lines:#?}");
+    assert!(lines[2].starts_with("    └─ "), "{lines:#?}");
+    assert!(lines[3].contains("review"), "{lines:#?}");
+    assert!(lines[4].ends_with("↓ select"), "{lines:#?}");
 
     let focused: Vec<String> =
-        plasma_tui::agents::panel_lines(&panel, Some(2), 5_000.0, 120, theme())
+        plasma_tui::agents::panel_lines(&panel, Some(1), 5_000.0, 120, theme())
             .iter()
             .map(text)
             .collect();
@@ -399,21 +397,21 @@ fn every_agent_draws_in_one_tree_and_the_focused_one_is_marked() {
         focused[0].is_empty(),
         "a blank row keeps the panel off the composer"
     );
-    assert!(focused[3].starts_with("› "), "{focused:#?}");
-    assert!(!focused[2].starts_with("› "), "{focused:#?}");
-    assert!(focused[6].contains("enter open"), "{focused:#?}");
+    assert!(focused[2].starts_with("› "), "{focused:#?}");
+    assert!(!focused[1].starts_with("› "), "{focused:#?}");
+    assert!(focused[4].contains("enter open"), "{focused:#?}");
 }
 
 #[test]
-fn a_long_tree_shows_the_newest_running_agent_and_scrolls_to_the_focus() {
+fn a_long_tree_shows_the_newest_running_agents_and_scrolls_to_the_focus() {
     let mut state = fixture::ready();
-    let tasks = (0..8)
+    let tasks = (0..9)
         .map(|index| {
             let at = 1_000.0 + f64::from(index);
-            let status = if index == 7 {
-                TaskStatus::Running
-            } else {
+            let status = if index == 0 {
                 TaskStatus::Completed
+            } else {
+                TaskStatus::Running
             };
             fixture::task(
                 &format!("task_{index}"),
@@ -434,12 +432,13 @@ fn a_long_tree_shows_the_newest_running_agent_and_scrolls_to_the_focus() {
         },
     );
     let panel = plasma_tui::agents::panel(&state);
+    assert_eq!(panel.agents.len(), 8, "the finished job 0 leaves the panel");
     assert_eq!(plasma_tui::agents::window(&panel, None), 3..8);
     let lines: Vec<String> = plasma_tui::agents::panel_lines(&panel, None, 5_000.0, 120, theme())
         .iter()
         .map(text)
         .collect();
-    assert!(lines[5].contains("job 7"), "{lines:#?}");
+    assert!(lines[5].contains("job 8"), "{lines:#?}");
     assert!(lines[6].starts_with("  +3 more"), "{lines:#?}");
     assert_eq!(plasma_tui::agents::window(&panel, Some(1)), 1..6);
     assert_eq!(plasma_tui::agents::window(&panel, Some(5)), 3..8);

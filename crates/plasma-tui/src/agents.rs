@@ -1,6 +1,6 @@
-//! The agents panel under the composer, and the working line above it: every
-//! agent the active session started, finished or running, as a tree with
-//! nested agents under the agent that spawned them.
+//! The agents panel under the composer, and the working line above it: the
+//! agents of the active session that still run, as a tree with nested agents
+//! under the agent that spawned them. A finished agent leaves the panel.
 //!
 //! Progress comes from what the parent stream already carries: the task
 //! record for name, description and timing, and the child session's own
@@ -34,8 +34,8 @@ pub struct AgentRow {
     pub branch: String,
 }
 
-/// Every agent the active session started, finished or not, as a tree in
-/// start order.
+/// The agents of the active session that still run, as a tree in start
+/// order.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AgentPanel {
     pub agents: Vec<AgentRow>,
@@ -81,7 +81,7 @@ fn collect(
     let mut tasks: Vec<_> = state
         .workflow
         .tasks()
-        .filter(|task| task.parent_id == parent)
+        .filter(|task| task.parent_id == parent && live(task.status))
         .collect();
     tasks.sort_by(|left, right| {
         started(left)
