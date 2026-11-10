@@ -316,6 +316,58 @@ fn truncate(text: String) -> String {
     head
 }
 
+/// Each ready server's model-facing tool names.
+pub type Catalog = BTreeMap<String, Vec<String>>;
+
+const NOTE_NAMES: usize = 8;
+
+fn names(sign: char, v: &[&String]) -> String {
+    let mut out: Vec<String> = v
+        .iter()
+        .take(NOTE_NAMES)
+        .map(|n| format!("{sign}{n}"))
+        .collect();
+    if v.len() > NOTE_NAMES {
+        out.push(format!("{sign}{} more", v.len() - NOTE_NAMES));
+    }
+    out.join(", ")
+}
+
+/// What changed between two catalogs, as one line for the model; `None`
+/// when nothing did.
+pub fn changes(prev: &Catalog, now: &Catalog) -> Option<String> {
+    let mut parts = Vec::new();
+    for (server, tools) in now {
+        let old = prev.get(server);
+        let added: Vec<&String> = tools
+            .iter()
+            .filter(|t| old.is_none_or(|o| !o.contains(t)))
+            .collect();
+        let gone: Vec<&String> = old
+            .map(|o| o.iter().filter(|t| !tools.contains(t)).collect())
+            .unwrap_or_default();
+        if added.is_empty() && gone.is_empty() {
+            continue;
+        }
+        let mut list = names('+', &added);
+        if !gone.is_empty() {
+            if !list.is_empty() {
+                list.push_str(", ");
+            }
+            list.push_str(&names('-', &gone));
+        }
+        let label = if old.is_none() { " connected" } else { "" };
+        parts.push(format!("{server}{label}: {list}"));
+    }
+    for (server, tools) in prev {
+        if !now.contains_key(server) {
+            let all: Vec<&String> = tools.iter().collect();
+            parts.push(format!("{server} disconnected: {}", names('-', &all)));
+        }
+    }
+    (!parts.is_empty()).then(|| format!("MCP tools changed. {}.", parts.join("; ")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -440,56 +492,4 @@ mod tests {
             Err("server asked for more input, which plasma does not support".to_owned())
         );
     }
-}
-
-/// Each ready server's model-facing tool names.
-pub type Catalog = BTreeMap<String, Vec<String>>;
-
-const NOTE_NAMES: usize = 8;
-
-fn names(sign: char, v: &[&String]) -> String {
-    let mut out: Vec<String> = v
-        .iter()
-        .take(NOTE_NAMES)
-        .map(|n| format!("{sign}{n}"))
-        .collect();
-    if v.len() > NOTE_NAMES {
-        out.push(format!("{sign}{} more", v.len() - NOTE_NAMES));
-    }
-    out.join(", ")
-}
-
-/// What changed between two catalogs, as one line for the model; `None`
-/// when nothing did.
-pub fn changes(prev: &Catalog, now: &Catalog) -> Option<String> {
-    let mut parts = Vec::new();
-    for (server, tools) in now {
-        let old = prev.get(server);
-        let added: Vec<&String> = tools
-            .iter()
-            .filter(|t| old.is_none_or(|o| !o.contains(t)))
-            .collect();
-        let gone: Vec<&String> = old
-            .map(|o| o.iter().filter(|t| !tools.contains(t)).collect())
-            .unwrap_or_default();
-        if added.is_empty() && gone.is_empty() {
-            continue;
-        }
-        let mut list = names('+', &added);
-        if !gone.is_empty() {
-            if !list.is_empty() {
-                list.push_str(", ");
-            }
-            list.push_str(&names('-', &gone));
-        }
-        let label = if old.is_none() { " connected" } else { "" };
-        parts.push(format!("{server}{label}: {list}"));
-    }
-    for (server, tools) in prev {
-        if !now.contains_key(server) {
-            let all: Vec<&String> = tools.iter().collect();
-            parts.push(format!("{server} disconnected: {}", names('-', &all)));
-        }
-    }
-    (!parts.is_empty()).then(|| format!("MCP tools changed. {}.", parts.join("; ")))
 }
