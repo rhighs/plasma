@@ -23,7 +23,7 @@ Plasma is an all-Rust, TUI-first coding agent. Keep it fast, lightweight and min
 ## Checks
 
 - Test real implementations rather than copies; use a local provider replay server instead of mocks where possible.
-- Run checks appropriate to the change, preferring focused crate tests and clippy over the full workspace.
+- Run `script/affected` before pushing: it tests (or, with `clippy`, lints) only the crates a change reaches plus their dependents. The whole workspace is never required.
 
 ## Git
 
