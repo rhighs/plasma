@@ -1947,6 +1947,25 @@ async fn mcp_rows(
 }
 
 #[tokio::test]
+async fn mcp_login_and_logout_refuse_what_cannot_log_in_and_name_what_is_missing() -> Test {
+    let url = mcp_fake().await?;
+    let h = Harness::start_with(vec![], |c| mcp_cfg(c, &url)).await?;
+    mcp_rows(&h, "connected").await?;
+    let why = |e: plasma_protocol::Error| e.to_string();
+    let none = h.client.mcp_login("nope", None).await.err().map(why);
+    assert!(none.is_some_and(|e| e.contains("no mcp server named nope")));
+    let stdio = h.client.mcp_login("gone", None).await.err().map(why);
+    assert!(stdio.is_some_and(|e| e.contains("HTTP servers")));
+    let fixed = h.client.mcp_login("ping", None).await.err().map(why);
+    assert!(fixed.is_some_and(|e| e.contains("Authorization header")));
+    assert!(h.client.mcp_logout("nope", None).await.is_err());
+    h.client.mcp_logout("ping", None).await?;
+    mcp_rows(&h, "connected").await?;
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn mcp_list_shows_connected_failed_and_disabled_servers_without_secrets() -> Test {
     let url = mcp_fake().await?;
     let h = Harness::start_with(vec![], |c| mcp_cfg(c, &url)).await?;

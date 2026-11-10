@@ -386,6 +386,8 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
         | "mcp.server.get"
         | "mcp.server.set"
         | "mcp.server.remove"
+        | "mcp.server.login"
+        | "mcp.server.logout"
         | "mcp.import.list"
         | "mcp.import.run"
         | "experimental.mcp.connect"

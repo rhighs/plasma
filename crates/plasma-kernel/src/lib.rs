@@ -44,6 +44,21 @@ pub use hooks::{
     result_schema,
 };
 pub use plasma_mcp::Status as McpStatus;
+
+/// Opens `url` in the default browser; no answer is waited for.
+pub fn open_url(url: &str) {
+    let tool = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let _ = std::process::Command::new(tool)
+        .arg(url)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+}
 pub use plasma_store::{Message, Part, Session, Snapshot, Tail};
 pub use plasma_tools::{Action, Provider, Reply, Rule, Rules, Search, Web};
 pub use task::{AgentResult, AgentSpec, Task, fold as fold_tasks};
@@ -370,10 +385,11 @@ impl Kernel {
             .filter(|c| !plasma_provider::saved(&dir.join(DISCOVERY), c))
             .cloned()
             .collect();
-        let mcp = plasma_mcp::Servers::start(
+        let mcp = plasma_mcp::Servers::start_with(
             cfg.mcp.clone(),
             &http,
             std::env::current_dir().unwrap_or_else(|_| dir.to_owned()),
+            Some(dir.join("credentials")),
         );
         let k = Self {
             inner: Arc::new(Inner {
@@ -518,6 +534,27 @@ impl Kernel {
     /// the next request.
     pub async fn mcp_disconnect(&self, name: &str) -> Result<()> {
         if self.inner.mcp.disconnect(name).await {
+            return Ok(());
+        }
+        Err(self.mcp_unavailable(name))
+    }
+
+    /// Starts the OAuth login of a remote MCP server; the URL to open comes
+    /// back at once.
+    pub async fn mcp_login(&self, name: &str) -> Result<String> {
+        if !self.inner.mcp.status().iter().any(|s| s.name == name) {
+            return Err(self.mcp_unavailable(name));
+        }
+        self.inner
+            .mcp
+            .login(name)
+            .await
+            .map_err(|e| Error::Invalid(format!("mcp {name}: {e}")))
+    }
+
+    /// Forgets a remote MCP server's tokens and reconnects it.
+    pub async fn mcp_logout(&self, name: &str) -> Result<()> {
+        if self.inner.mcp.logout(name).await {
             return Ok(());
         }
         Err(self.mcp_unavailable(name))

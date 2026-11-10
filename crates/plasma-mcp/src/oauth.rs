@@ -52,6 +52,14 @@ fn slug(name: &str) -> String {
         .collect()
 }
 
+fn file(dir: &Path, name: &str) -> PathBuf {
+    dir.join(format!("mcp-oauth-{}.json", slug(name)))
+}
+
+pub(crate) fn forget(dir: &Path, name: &str) {
+    let _ = std::fs::remove_file(file(dir, name));
+}
+
 fn read(p: &Path) -> Option<Saved> {
     serde_json::from_slice(&std::fs::read(p).ok()?).ok()
 }
@@ -94,7 +102,7 @@ pub(crate) struct Auth {
 
 impl Auth {
     pub(crate) fn open(dir: &Path, name: &str, http: Client) -> Self {
-        let path = dir.join(format!("mcp-oauth-{}.json", slug(name)));
+        let path = file(dir, name);
         Self {
             saved: Mutex::new(read(&path)),
             path,
@@ -342,6 +350,16 @@ async fn discover(http: &Client, server: &str, challenge: &str) -> Result<Meta, 
     })
 }
 
+/// An endpoint the authorization server names, which must be plain web.
+fn web(u: &str) -> Result<Url, String> {
+    let url = Url::parse(u).map_err(|e| format!("{u}: {e}"))?;
+    if matches!(url.scheme(), "http" | "https") {
+        Ok(url)
+    } else {
+        Err(format!("{u} is not an http(s) URL"))
+    }
+}
+
 async fn register(
     http: &Client,
     endpoint: &str,
@@ -416,11 +434,12 @@ pub(crate) async fn begin(
         .register
         .as_deref()
         .ok_or("the server offers no dynamic client registration, which plasma needs")?;
-    let (client_id, secret) = register(http, registration, &redirect).await?;
+    web(&meta.token)?;
+    let (client_id, secret) = register(http, web(registration)?.as_str(), &redirect).await?;
     let verifier = URL_SAFE_NO_PAD.encode(random::<48>()?);
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
     let state = URL_SAFE_NO_PAD.encode(random::<24>()?);
-    let mut url = Url::parse(&meta.authorize).map_err(|e| e.to_string())?;
+    let mut url = web(&meta.authorize)?;
     {
         let mut q = url.query_pairs_mut();
         q.extend_pairs([

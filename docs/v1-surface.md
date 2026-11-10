@@ -86,6 +86,8 @@ Guidelines applied: `general/rust` (`GEN-RS-001`–`GEN-RS-020`),
 | `mcp.server.get` | GET | `/api/mcp/server/{name}` |
 | `mcp.server.set` | POST | `/api/mcp/server/{name}` |
 | `mcp.server.remove` | DELETE | `/api/mcp/server/{name}` |
+| `mcp.server.login` | POST | `/api/mcp/server/{name}/login` |
+| `mcp.server.logout` | POST | `/api/mcp/server/{name}/logout` |
 | `mcp.import.list` | GET | `/api/mcp/import` |
 | `mcp.import.run` | POST | `/api/mcp/import` |
 | `experimental.mcp.connect` | POST | `/api/experimental/mcp/{server}/connect` |

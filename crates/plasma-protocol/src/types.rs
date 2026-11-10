@@ -1436,6 +1436,12 @@ pub struct McpSaved {
     pub file: String,
 }
 
+/// Where to log in, from `mcp.server.login`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct McpLogin {
+    pub url: String,
+}
+
 /// One server another harness configures, from `mcp.import.list`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct McpCandidate {

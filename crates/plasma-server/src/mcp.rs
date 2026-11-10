@@ -14,6 +14,10 @@ fn row(s: &McpStatus) -> Value {
         "connecting" => json!({ "status": "pending" }),
         "failed" => json!({ "status": "failed", "error": s.error }),
         "off" => json!({ "status": "disabled", "error": "disconnected here; enter connects it" }),
+        "needs_auth" => json!({
+            "status": "needs_auth",
+            "error": s.error.clone().unwrap_or_else(|| format!("run `plasma mcp login {}`", s.name)),
+        }),
         _ => json!({ "status": "disabled", "error": s.error }),
     };
     let mut v = json!({
@@ -200,6 +204,15 @@ pub async fn handle(app: &App, op: &str, p: &[String], dir: &str, body: &Value) 
             "location": { "directory": dir },
             "data": app.k.mcp_status().iter().map(row).collect::<Vec<_>>(),
         })),
+        "mcp.server.login" => {
+            let url = app.k.mcp_login(name).await.map_err(ApiErr::from)?;
+            plasma_kernel::open_url(&url);
+            Ok(json!({ "data": { "url": url } }))
+        }
+        "mcp.server.logout" => {
+            app.k.mcp_logout(name).await.map_err(ApiErr::from)?;
+            Ok(Value::Null)
+        }
         "experimental.mcp.connect" | "experimental.mcp.disconnect" => {
             if !app.k.mcp_status().iter().any(|s| s.name == name) {
                 return Err(missing(&format!("no mcp server named {name}")));

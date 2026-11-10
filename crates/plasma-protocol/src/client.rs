@@ -11,7 +11,7 @@ use crate::types::{
     AclpDraft, AclpInfo, AclpProbe, AgentInfo, AttemptStatus, CommandAttempt, CommandInfo,
     ConfigEntry, ContextBreakdown, DataEnvelope, FileDiff, FileEntry, FormAnswer, FormInfo,
     GenerateAnswer, InboxUser, IntegrationInfo, InterruptResponse, LocationInfo, LocationList,
-    McpCandidate, McpConfig, McpDraft, McpImported, McpSaved, McpServer, MermaidDiagram,
+    McpCandidate, McpConfig, McpDraft, McpImported, McpLogin, McpSaved, McpServer, MermaidDiagram,
     MermaidRequest, MessagePage, ModelInfo, ModelRef, OAuthAttempt, PermissionReply,
     PermissionRequest, ReferenceInfo, RetryResponse, ServerInfo, SessionExport, SessionInfo,
     SessionPage, SkillInfo, TaskInfo, VcsFileStatus, VcsInfo, VcsResponse, WorkflowDefinition,
@@ -985,6 +985,30 @@ operation!(
     &[]
 );
 operation!(
+    MCP_SERVER_LOGIN,
+    "mcp.server.login",
+    Post,
+    "/api/mcp/server/{name}/login",
+    Envelope,
+    200,
+    SchemaCheck::None,
+    &[],
+    QUERY_LOCATION,
+    &[]
+);
+operation!(
+    MCP_SERVER_LOGOUT,
+    "mcp.server.logout",
+    Post,
+    "/api/mcp/server/{name}/logout",
+    Empty,
+    204,
+    SchemaCheck::None,
+    &[],
+    QUERY_LOCATION,
+    &[]
+);
+operation!(
     MCP_IMPORT_LIST,
     "mcp.import.list",
     Get,
@@ -1237,6 +1261,8 @@ pub const OPERATIONS: &[&OperationSpec] = &[
     &MCP_SERVER_GET,
     &MCP_SERVER_SET,
     &MCP_SERVER_REMOVE,
+    &MCP_SERVER_LOGIN,
+    &MCP_SERVER_LOGOUT,
     &MCP_IMPORT_LIST,
     &MCP_IMPORT_RUN,
     &MCP_CONNECT,
@@ -1861,6 +1887,30 @@ impl Client {
         let path = render_path(MCP_SERVER_REMOVE.path, &[name]);
         let response = self
             .send::<Value>(&MCP_SERVER_REMOVE, &path, location_query(location), None)
+            .await?;
+        decode_empty(response).await
+    }
+
+    /// `POST /api/mcp/server/:name/login`: the URL to open to log in.
+    pub async fn mcp_login(
+        &self,
+        name: &str,
+        location: Option<&LocationQuery>,
+    ) -> Result<McpLogin> {
+        let path = render_path(MCP_SERVER_LOGIN.path, &[name]);
+        let response = self
+            .send::<Value>(&MCP_SERVER_LOGIN, &path, location_query(location), None)
+            .await?;
+        decode_json::<DataEnvelope<McpLogin>>(response)
+            .await
+            .map(|e| e.data)
+    }
+
+    /// `POST /api/mcp/server/:name/logout`.
+    pub async fn mcp_logout(&self, name: &str, location: Option<&LocationQuery>) -> Result<()> {
+        let path = render_path(MCP_SERVER_LOGOUT.path, &[name]);
+        let response = self
+            .send::<Value>(&MCP_SERVER_LOGOUT, &path, location_query(location), None)
             .await?;
         decode_empty(response).await
     }

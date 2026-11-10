@@ -34,6 +34,11 @@ use tokio_util::sync::CancellationToken;
 
 pub use config::{File, Server as ServerCfg, Transport, parse, parse_with, read_secret};
 pub use rpc::Fail;
+
+/// Deletes the saved login of `name` under `dir`.
+pub fn forget_login(dir: &std::path::Path, name: &str) {
+    oauth::forget(dir, name);
+}
 pub use tools::{Catalog, PREFIX, RESULT_MAX, Tool, changes};
 
 const MODERN: &str = "2026-07-28";
