@@ -28,6 +28,7 @@ mod keys;
 mod mcp;
 mod paint;
 mod run;
+mod service;
 mod stem;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -48,6 +49,8 @@ Usage:
                                    manage MCP servers; plasma mcp --help
   plasma stem <list|new|run|logs|pause|resume|edit|rm>
                                    scheduled agents kept as files in ~/.plasma/stems; plasma stem --help
+  plasma service <install|uninstall|status>
+                                   keep the server running at login (launchd or systemd --user); plasma service --help
   plasma trust [--list]            let this project's .plasma allow rules and ACLP servers apply, or list trusted projects
   plasma aclp <list|add|remove|enable|disable|test>
                                    manage ACLP servers; plasma aclp --help
@@ -109,6 +112,11 @@ fn main() -> ExitCode {
                 Ok(0)
             }
             Some("mcp") => mcp::run(&args[1..]).await,
+            Some("service") if matches!(args.get(1).map(String::as_str), Some("--help" | "-h")) => {
+                println!("{}", service::USAGE);
+                Ok(0)
+            }
+            Some("service") => service::main(&args[1..]).await,
             Some("stem") if matches!(args.get(1).map(String::as_str), Some("--help" | "-h")) => {
                 println!("{}", stem::USAGE);
                 Ok(0)

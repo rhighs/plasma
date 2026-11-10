@@ -694,3 +694,44 @@ fn stems_are_listed_paused_run_and_removed_through_the_cli() -> R {
     assert!(find(&rows(&env)?, "tidy").is_none());
     Ok(())
 }
+
+#[test]
+fn the_service_files_render_into_a_directory_without_installing_anything() -> R {
+    let env = Env::new()?;
+    let out = env.root.join("units");
+    let o = env.run(&["service", "install", "--dir", &out.display().to_string()])?;
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let exe = env!("CARGO_BIN_EXE_plasma");
+    let plist = std::fs::read_to_string(out.join("to.superaligned.plasma.plist"))?;
+    assert!(
+        plist.contains(&format!("<string>{exe}</string><string>serve</string>")),
+        "{plist}"
+    );
+    assert!(plist.contains("<key>KeepAlive</key><true/>"));
+    assert!(plist.contains(&format!(
+        "<key>HOME</key><string>{}</string>",
+        env.root.join("home").display()
+    )));
+    let unit = std::fs::read_to_string(out.join("plasma.service"))?;
+    assert!(
+        unit.contains(&format!("ExecStart=\"{exe}\" serve")),
+        "{unit}"
+    );
+    assert!(unit.contains("Restart=always"));
+    assert!(
+        !env.root.join("home/Library").exists(),
+        "nothing is installed"
+    );
+    assert!(env.reg().is_err(), "no server was started");
+    let o = env.run(&["service", "uninstall", "--dir", &out.display().to_string()])?;
+    assert!(o.status.success());
+    assert!(
+        !out.join("plasma.service").exists() && !out.join("to.superaligned.plasma.plist").exists()
+    );
+    let bad = env.run(&["service", "install", "--dir"])?;
+    assert!(
+        !bad.status.success()
+            && String::from_utf8_lossy(&bad.stderr).contains("usage: plasma service")
+    );
+    Ok(())
+}

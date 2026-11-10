@@ -183,6 +183,10 @@ Create one with `/stem new` or `plasma stem new`: the session's agent interviews
 
 `plasma stem list|new|run|logs|pause|resume|edit|rm` talk to the running server (starting it when needed). `/stem` opens the list: enter opens the latest run, `n` germinates, `r` runs now, `p` pauses or resumes, `d` deletes (`y` confirms).
 
+### Running stems without a terminal
+
+The server runs stems only while it is up. `plasma service install` registers `plasma serve` with your login session so it starts at login and restarts if it dies: a launchd LaunchAgent (`~/Library/LaunchAgents/to.superaligned.plasma.plist`) on macOS, a systemd user unit (`~/.config/systemd/user/plasma.service`) on Linux. It needs no root, records your `PATH` and `HOME` at install time (so `check` commands and stems find your tools; install again after changing `PATH`), and logs to `~/.local/share/plasma/log/service.log`. It refuses to run while another plasma server holds the store: `plasma stop` first (that ends the sessions it runs). With the service installed, `plasma stop` restarts the server with the new settings; `plasma service uninstall` removes it and stops the server it ran, and `plasma service status` shows both. `--dir <path>` only writes the plist and the unit there, for inspection. A laptop that is asleep runs nothing; a run that came due meanwhile fires once on wake.
+
 ## Cells
 
 A cell is the plugin unit. Provider cells built into the binary: `anthropic`, `openai`, `openai-compatible` (`localhost:8000`), `gemini`, `openrouter`, `groq`, `deepseek`, `mistral`, `xai`, `ollama`, `lmstudio` and `chatgpt` (subscription). An installed cell replaces the built-in of the same name:
