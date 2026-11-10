@@ -900,24 +900,68 @@ fn the_btw_answer_wraps_and_the_settings_list_their_values() -> Test {
     let settings = view(&state, 5_000.0, 100, theme()).ok_or("settings is open")?;
     let rendered = text(&settings.lines);
     assert_eq!(settings.title, "settings");
-    assert!(rendered.contains("screen · fullscreen"), "{rendered}");
-    assert!(rendered.contains("reasoning · shown"), "{rendered}");
-    assert!(rendered.contains("theme · auto"), "{rendered}");
     for expected in [
+        "› screen              fullscreen  inline",
+        "  reasoning           shown  hidden",
+        "  theme               auto  truecolor  256  16  mono",
         "this session",
-        "fast · off",
-        "ultracode · off",
-        "goal · off",
-        "reasoning here · shown",
+        "  fast                off",
+        "  reasoning here      shown",
         "server",
-        "connection · connected",
+        "  connection          connected",
     ] {
         assert!(rendered.contains(expected), "{expected}: {rendered}");
     }
+    let hint: String = settings
+        .footer
+        .ok_or("a footer")?
+        .spans
+        .iter()
+        .map(|s| s.content.as_ref())
+        .collect();
+    assert!(hint.starts_with("enter or ←→ change"), "{hint}");
+    let ascii = plasma_tui::theme::Theme::new(
+        plasma_tui::theme::ColorTier::Mono,
+        plasma_tui::theme::GlyphTier::Ascii,
+        true,
+    );
+    let plain = view(&state, 5_000.0, 100, ascii).ok_or("settings is open")?;
+    assert!(text(&plain.lines).is_ascii());
+    let plain_hint: String = plain
+        .footer
+        .ok_or("a footer")?
+        .spans
+        .iter()
+        .map(|s| s.content.as_ref())
+        .collect();
+    assert!(plain_hint.starts_with("enter or <> change"), "{plain_hint}");
+
+    for _ in 0..3 {
+        update(&mut state, Msg::OverlayMove { delta: 1 });
+    }
+    let moved = text(
+        &view(&state, 5_000.0, 100, theme())
+            .ok_or("settings is open")?
+            .lines,
+    );
+    assert!(
+        moved.contains("› fast"),
+        "the cursor skips the section title: {moved}"
+    );
     update(&mut state, Msg::OverlayMove { delta: -1 });
-    let scrolled = view(&state, 5_000.0, 100, theme()).ok_or("settings is open")?;
-    let rendered = text(&scrolled.lines);
-    assert!(rendered.contains("ctrl+s · /sessions"), "{rendered}");
+    let back = text(
+        &view(&state, 5_000.0, 100, theme())
+            .ok_or("settings is open")?
+            .lines,
+    );
+    assert!(back.contains("› theme"), "{back}");
+    let fx = update(&mut state, Msg::OverlaySideways { delta: -1 });
+    assert!(!fx.is_empty());
+    assert_eq!(
+        state.settings.theme_name(),
+        "mono",
+        "← steps back and wraps"
+    );
     Ok(())
 }
 

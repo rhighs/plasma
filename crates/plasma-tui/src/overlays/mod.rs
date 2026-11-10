@@ -13,6 +13,7 @@ pub mod manage;
 pub mod models;
 pub mod permission;
 pub mod sessions;
+mod settings;
 mod stems;
 
 use crate::layout::clip_line;
@@ -70,8 +71,9 @@ pub fn view_in(
                 }
                 plasma_tui_core::Overlay::Models => models::lines(visible, selected, width, theme),
                 plasma_tui_core::Overlay::Agents => agents::lines(visible, selected, width, theme),
-                plasma_tui_core::Overlay::Help | plasma_tui_core::Overlay::Settings => {
-                    help::lines(visible, selected, width, theme)
+                plasma_tui_core::Overlay::Help => help::lines(visible, selected, width, theme),
+                plasma_tui_core::Overlay::Settings => {
+                    settings::lines(visible, selected, width, theme)
                 }
                 plasma_tui_core::Overlay::Answer => {
                     answer::lines(&rows, surface.selected(), width, theme)
@@ -160,12 +162,21 @@ pub fn footer(kind: plasma_tui_core::Overlay, theme: Theme) -> Line<'static> {
     let separator = format!(" {} ", theme.separator());
     let mut parts: Vec<String> = Vec::new();
     if let Some(accept) = accept {
-        parts.push(format!("enter {accept}"));
+        if kind == Overlay::Settings {
+            parts.push(format!(
+                "enter or {}{} {accept}",
+                theme.left(),
+                theme.right()
+            ));
+        } else {
+            parts.push(format!("enter {accept}"));
+        }
         parts.push(format!("{}{} move", theme.up(), theme.down()));
         let keys = match kind {
             Overlay::Mcp => Some("a add, e edit, d delete, i import, l login, x logout, r reload"),
             Overlay::Aclp => Some("a add, d delete, t test, e toggle, r reload"),
             Overlay::Stems => Some("n new, r run, p pause, m model, d delete"),
+            Overlay::Settings => Some("type to filter"),
             Overlay::Form => Some("type to fill, space changes a choice"),
             Overlay::Import => Some("space marks, a marks all"),
             _ => None,

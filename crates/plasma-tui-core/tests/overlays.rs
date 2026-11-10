@@ -26,12 +26,12 @@ fn inspect_fetches_servers_and_cycles_tabs() {
         state.overlays.top_surface().map(|s| s.inspect_tab()),
         Some(0)
     );
-    update(&mut state, Msg::InspectTab { delta: -1 });
+    update(&mut state, Msg::OverlaySideways { delta: -1 });
     assert_eq!(
         state.overlays.top_surface().map(|s| s.inspect_tab()),
         Some(3)
     );
-    update(&mut state, Msg::InspectTab { delta: 1 });
+    update(&mut state, Msg::OverlaySideways { delta: 1 });
     assert_eq!(
         state.overlays.top_surface().map(|s| s.inspect_tab()),
         Some(0)

@@ -302,7 +302,9 @@ pub enum Msg {
     },
     /// Activate the selected row of the top overlay.
     OverlayAccept,
-    InspectTab {
+    /// `←` `→` in the top overlay: the `/inspect` tab or the selected
+    /// `/settings` value.
+    OverlaySideways {
         delta: isize,
     },
     /// Switch the session switcher between every directory and this one.

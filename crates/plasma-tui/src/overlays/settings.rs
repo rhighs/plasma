@@ -1,0 +1,67 @@
+//! `/settings`: each setting with all its values and the current one marked,
+//! then what this session and the server run with and the command keys, in
+//! two columns under section titles.
+
+use crate::layout::clip_line;
+use crate::overlays::marker;
+use crate::sanitise::one_line;
+use crate::theme::{TextRole, Theme};
+use plasma_tui_core::settings::Setting;
+use plasma_tui_core::{Row, RowKind};
+use ratatui::style::Modifier;
+use ratatui::text::{Line, Span};
+
+/// The width of the label column.
+const COLUMN: usize = 20;
+
+pub fn lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> Vec<Line<'static>> {
+    rows.iter()
+        .enumerate()
+        .map(|(index, row)| line(row, index == selected, width, theme))
+        .collect()
+}
+
+fn line(row: &Row, chosen: bool, width: u16, theme: Theme) -> Line<'static> {
+    if row.kind == RowKind::Header {
+        return clip_line(
+            Line::from(Span::styled(
+                one_line(&row.title),
+                theme.style(TextRole::Dim).add_modifier(Modifier::BOLD),
+            )),
+            width,
+            theme,
+        );
+    }
+    let label = theme.style(TextRole::Primary).add_modifier(if chosen {
+        Modifier::BOLD
+    } else {
+        Modifier::empty()
+    });
+    let mut spans = vec![
+        Span::styled(marker(chosen, theme), theme.style(TextRole::Primary)),
+        Span::styled(format!("{:<COLUMN$}", one_line(&row.title)), label),
+    ];
+    let value = row.detail.as_deref().unwrap_or("");
+    match Setting::from_id(&row.id) {
+        Some(setting) => {
+            for (index, choice) in setting.choices().into_iter().enumerate() {
+                if index > 0 {
+                    spans.push(Span::raw("  "));
+                }
+                spans.push(if choice == value {
+                    Span::styled(
+                        choice,
+                        theme.style(TextRole::Selected).add_modifier(Modifier::BOLD),
+                    )
+                } else {
+                    Span::styled(choice, theme.style(TextRole::Faint))
+                });
+            }
+        }
+        None => spans.push(Span::styled(
+            one_line(value),
+            theme.style(TextRole::ModeValue),
+        )),
+    }
+    clip_line(Line::from(spans), width, theme)
+}

@@ -76,6 +76,15 @@ impl Setting {
             Self::Theme => "theme",
         }
     }
+
+    /// Every value the setting takes, in the order `←` `→` step through.
+    pub fn choices(self) -> Vec<&'static str> {
+        match self {
+            Self::Screen => vec!["fullscreen", "inline"],
+            Self::Thinking => vec!["shown", "hidden"],
+            Self::Theme => THEMES.iter().map(|(name, _)| *name).collect(),
+        }
+    }
 }
 
 pub fn screen_label(mode: ScreenMode) -> &'static str {
@@ -85,11 +94,12 @@ pub fn screen_label(mode: ScreenMode) -> &'static str {
     }
 }
 
-/// The theme after `current` in [`THEMES`], wrapping.
-pub fn next_theme(current: &str) -> &'static str {
+/// The theme `delta` steps from `current` in [`THEMES`], wrapping.
+pub fn step_theme(current: &str, delta: isize) -> &'static str {
+    let len = THEMES.len() as isize;
     let index = THEMES
         .iter()
         .position(|(name, _)| *name == current)
-        .map_or(0, |index| (index + 1) % THEMES.len());
+        .map_or(0, |index| (index as isize + delta).rem_euclid(len) as usize);
     THEMES[index].0
 }

@@ -171,7 +171,7 @@ fn inspect_renders_all_tabs_without_a_session() -> R {
                 "Tool inventory",
                 "No MCP servers configured",
             ] {
-                update(&mut state, Msg::InspectTab { delta: 1 });
+                update(&mut state, Msg::OverlaySideways { delta: 1 });
                 let (_, body, _) = shown(&state, theme)?;
                 assert!(body.contains(expected), "{body}");
             }

@@ -858,6 +858,20 @@ impl Theme {
     }
 
     /// Points at rows above the view, the counterpart of [`Self::down`].
+    pub fn left(self) -> &'static str {
+        match self.glyph {
+            GlyphTier::Blocks => "←",
+            GlyphTier::Ascii => "<",
+        }
+    }
+
+    pub fn right(self) -> &'static str {
+        match self.glyph {
+            GlyphTier::Blocks => "→",
+            GlyphTier::Ascii => ">",
+        }
+    }
+
     pub fn up(self) -> &'static str {
         match self.glyph {
             GlyphTier::Blocks => "↑",

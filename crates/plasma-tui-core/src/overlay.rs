@@ -1339,7 +1339,8 @@ pub fn theme_rows(state: &AppState) -> Vec<Row> {
         .collect()
 }
 
-/// Every client setting with its value, then the command keys, read-only.
+/// Every client setting with its value, then what this session and the
+/// server run with and the command keys, read-only.
 pub fn settings_rows(state: &AppState) -> Vec<Row> {
     let mut rows: Vec<Row> = Setting::ALL
         .into_iter()
@@ -1350,8 +1351,8 @@ pub fn settings_rows(state: &AppState) -> Vec<Row> {
                 Setting::Thinking => "hidden",
                 Setting::Theme => state.settings.theme_name(),
             };
-            Row::new(setting.id(), format!("{} · {value}", setting.label()))
-                .detail("enter changes it")
+            Row::new(setting.id(), setting.label())
+                .detail(value)
                 .state(RowState::Ready)
         })
         .collect();
@@ -1406,9 +1407,9 @@ pub fn settings_rows(state: &AppState) -> Vec<Row> {
     for (title, items) in [("this session", session), ("server", server.into())] {
         rows.push(header(title));
         rows.extend(items.into_iter().map(|(label, value)| {
-            Row::new(format!("info:{label}"), format!("{label} · {value}"))
+            Row::new(format!("info:{label}"), label)
+                .detail(value)
                 .state(RowState::Idle)
-                .kind(RowKind::Header)
         }));
     }
     rows.push(header("keys, rebound in cli.json"));
@@ -1416,13 +1417,9 @@ pub fn settings_rows(state: &AppState) -> Vec<Row> {
         let (keybind, chord) = (spec.keybind?, spec.chord?);
         let label = chord_label(state, keybind, chord).unwrap_or_else(|| "unbound".to_string());
         Some(
-            Row::new(
-                format!("key:{keybind}"),
-                format!("{label} · /{}", spec.name),
-            )
-            .detail(keybind)
-            .state(RowState::Idle)
-            .kind(RowKind::Header),
+            Row::new(format!("key:{keybind}"), label)
+                .detail(format!("/{}", spec.name))
+                .state(RowState::Idle),
         )
     }));
     rows

@@ -11,7 +11,7 @@ use crate::config::ScreenMode;
 use crate::msg::{Effect, Msg};
 use crate::overlay::{Overlay, RowKind, surface_rows};
 use crate::session::SessionStatus;
-use crate::settings::{Setting, next_theme};
+use crate::settings::{Setting, step_theme};
 use crate::slash::{self, tell, warn};
 use crate::transcript::{MESSAGE_WINDOW, MessageKind, PAGE_SIZE, TranscriptMessage};
 use crate::transcript::{ToolInput, ToolStatus};
@@ -567,19 +567,30 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             if let Some(surface) = state.overlays.top_surface_mut() {
                 surface.move_selection(delta, rows);
             }
+            skip_titles(state, delta, rows);
             Vec::new()
         }
         Msg::OverlayAccept => overlay_accept(state),
-        Msg::InspectTab { delta } => {
-            if let Some(surface) = state
-                .overlays
-                .top_surface_mut()
-                .filter(|s| s.kind() == Overlay::Inspect)
-            {
-                surface.move_inspect_tab(delta);
+        Msg::OverlaySideways { delta } => match state.overlays.top() {
+            Some(Overlay::Inspect) => {
+                if let Some(surface) = state.overlays.top_surface_mut() {
+                    surface.move_inspect_tab(delta);
+                }
+                Vec::new()
             }
-            Vec::new()
-        }
+            Some(Overlay::Settings) => {
+                let setting = state
+                    .overlays
+                    .top_surface()
+                    .and_then(|s| surface_rows(state, s).items().get(s.selected()).cloned())
+                    .and_then(|row| Setting::from_id(&row.id));
+                match setting {
+                    Some(setting) => change_setting(state, setting, delta.signum()),
+                    None => Vec::new(),
+                }
+            }
+            _ => Vec::new(),
+        },
         Msg::SessionsScope => {
             if state
                 .overlays
@@ -867,7 +878,26 @@ pub(crate) fn set_theme(state: &mut AppState, name: &str) -> Vec<Effect> {
 }
 
 /// Change one setting and store the result.
-fn change_setting(state: &mut AppState, setting: Setting) -> Vec<Effect> {
+/// Moves on past a section title of `/settings`, which only names the rows
+/// under it.
+fn skip_titles(state: &mut AppState, delta: isize, rows: usize) {
+    for _ in 0..rows {
+        let title = state
+            .overlays
+            .top_surface()
+            .filter(|s| s.kind() == Overlay::Settings)
+            .and_then(|s| surface_rows(state, s).items().get(s.selected()).cloned())
+            .is_some_and(|row| row.kind == RowKind::Header);
+        if !title {
+            return;
+        }
+        if let Some(surface) = state.overlays.top_surface_mut() {
+            surface.move_selection(delta.signum(), rows);
+        }
+    }
+}
+
+fn change_setting(state: &mut AppState, setting: Setting, delta: isize) -> Vec<Effect> {
     match setting {
         Setting::Screen => {
             let next = match state.screen {
@@ -889,7 +919,7 @@ fn change_setting(state: &mut AppState, setting: Setting) -> Vec<Effect> {
             vec![Effect::PersistSettings(state.settings.clone())]
         }
         Setting::Theme => {
-            let next = next_theme(state.settings.theme_name());
+            let next = step_theme(state.settings.theme_name(), delta);
             set_theme(state, next)
         }
     }
@@ -1275,7 +1305,7 @@ fn overlay_accept(state: &mut AppState) -> Vec<Effect> {
             crate::slash::effort(state, &row.id)
         }
         Overlay::Settings => match Setting::from_id(&row.id) {
-            Some(setting) => change_setting(state, setting),
+            Some(setting) => change_setting(state, setting, 1),
             None => Vec::new(),
         },
         Overlay::Answer => {
