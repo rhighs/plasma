@@ -78,6 +78,18 @@ pub struct ConfigInfo {
     pub permissions: Option<Vec<PermissionRule>>,
     #[serde(default)]
     pub snapshots: Option<bool>,
+    #[serde(default)]
+    pub compaction: Option<CompactionInfo>,
+}
+
+/// The context the server keeps free before a step compacts: a token count,
+/// or a percentage of the model's window.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+pub struct CompactionInfo {
+    #[serde(default)]
+    pub buffer: Option<u64>,
+    #[serde(default)]
+    pub buffer_percent: Option<u8>,
 }
 
 /// A model selection in either `provider/model` or structured form.

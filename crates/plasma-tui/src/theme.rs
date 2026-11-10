@@ -887,6 +887,14 @@ impl Theme {
         }
     }
 
+    /// The context bar's filled cell, empty cell and compaction marker.
+    pub fn gauge(self) -> [&'static str; 3] {
+        match self.glyph {
+            GlyphTier::Blocks => ["▰", "▱", "│"],
+            GlyphTier::Ascii => ["#", "-", "|"],
+        }
+    }
+
     /// Where injected text came from: `aclp → server`.
     pub fn flow(self) -> &'static str {
         match self.glyph {

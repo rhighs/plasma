@@ -24799,6 +24799,11 @@
               "buffer": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "buffer_percent": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 90
               }
             },
             "additionalProperties": false

@@ -340,6 +340,10 @@ impl Kernel {
     /// Opens the store and marks every turn a previous process left running
     /// as interrupted. Only the prompts still queued behind those turns run
     /// again, in order.
+    pub fn compaction_buffer(&self) -> Buffer {
+        self.inner.cfg.buffer
+    }
+
     pub fn cells(&self) -> Vec<Cell> {
         self.inner
             .cells

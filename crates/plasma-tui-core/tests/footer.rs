@@ -402,3 +402,37 @@ fn a_goal_with_an_unknown_status_or_no_text_is_not_shown() {
     );
     assert_eq!(goal::footer(None), None);
 }
+
+#[test]
+fn the_server_compaction_buffer_marks_where_the_context_compacts() -> Test {
+    let mut state = ready();
+    default_model_session(&mut state)?;
+    step(&mut state, "msg_1", 1000.0, 50_000.0, 100.0)?;
+    assert_eq!(
+        state.footer().context.free,
+        None,
+        "unknown until config.get"
+    );
+
+    let config = |info: serde_json::Value| -> Result<Msg, serde_json::Error> {
+        Ok(Msg::ConfigLoaded(serde_json::from_value(json!([
+            { "type": "document", "path": "/c.toml", "info": info }
+        ]))?))
+    };
+    update(
+        &mut state,
+        config(json!({ "compaction": { "buffer": 33000 } }))?,
+    );
+    let ctx = state.footer().context;
+    assert_eq!(ctx.free, Some(33_000));
+    assert_eq!(ctx.compacts_at().map(f64::round), Some(84.0));
+
+    update(
+        &mut state,
+        config(json!({ "compaction": { "buffer_percent": 20 } }))?,
+    );
+    let ctx = state.footer().context;
+    assert_eq!(ctx.free, Some(40_000));
+    assert_eq!(ctx.compacts_at().map(f64::round), Some(80.0));
+    Ok(())
+}

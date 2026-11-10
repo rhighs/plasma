@@ -21,7 +21,10 @@ fn input(fast: bool) -> StatusInput<'static> {
 
 #[test]
 fn fast_shows_as_a_word_after_the_effort_at_every_tier() {
-    let segments = layout::status_segments(&input(true));
+    let segments = layout::status_segments(
+        &input(true),
+        Theme::new(ColorTier::Mono, GlyphTier::Blocks, true),
+    );
     let kinds: Vec<_> = segments.iter().map(|s| (s.kind, s.text())).collect();
     assert_eq!(
         kinds,
@@ -33,9 +36,12 @@ fn fast_shows_as_a_word_after_the_effort_at_every_tier() {
     );
     assert_eq!(segments[2].parts[0].role, TextRole::Info);
     assert!(
-        layout::status_segments(&input(false))
-            .iter()
-            .all(|s| s.text() != "fast")
+        layout::status_segments(
+            &input(false),
+            Theme::new(ColorTier::Mono, GlyphTier::Blocks, true)
+        )
+        .iter()
+        .all(|s| s.text() != "fast")
     );
     for color in TIERS {
         for glyph in GLYPHS {
@@ -75,10 +81,12 @@ fn a_default_effort_and_a_missing_model_render_at_every_tier() {
         focused: true,
         ..StatusInput::default()
     };
-    let segments = layout::status_segments(&dflt);
+    let segments =
+        layout::status_segments(&dflt, Theme::new(ColorTier::Mono, GlyphTier::Blocks, true));
     assert_eq!(segments[1].text(), "default (medium)");
     assert_eq!(segments[1].parts[0].role, TextRole::Dim);
-    let segments = layout::status_segments(&none);
+    let segments =
+        layout::status_segments(&none, Theme::new(ColorTier::Mono, GlyphTier::Blocks, true));
     assert_eq!(segments[0].text(), "no model");
     assert_eq!(segments[0].parts[0].role, TextRole::Warning);
     for color in TIERS {

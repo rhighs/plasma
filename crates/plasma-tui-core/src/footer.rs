@@ -24,6 +24,8 @@ pub enum UsageLevel {
 pub struct ContextUsage {
     pub used: u64,
     pub window: Option<u64>,
+    /// The space the compaction buffer keeps free; `None` when unknown.
+    pub free: Option<u64>,
 }
 
 impl ContextUsage {
@@ -32,6 +34,15 @@ impl ContextUsage {
         self.window
             .filter(|window| *window > 0)
             .map(|window| self.used as f64 * 100.0 / window as f64)
+    }
+
+    /// Where the next step compacts: the window less the buffer, as a
+    /// percentage. This is the point the status bar marks, since a step that
+    /// lands past it triggers a summary.
+    pub fn compacts_at(&self) -> Option<f64> {
+        let window = self.window.filter(|window| *window > 0)?;
+        let free = self.free?;
+        Some(window.saturating_sub(free) as f64 * 100.0 / window as f64)
     }
 
     pub fn level(&self) -> UsageLevel {
@@ -143,6 +154,7 @@ impl AppState {
             context: ContextUsage {
                 used,
                 window: context_window(&self.catalog.models.items, slug.as_deref()),
+                free: self.compaction_buffer(slug.as_deref()),
             },
             no_model,
             model,
@@ -157,6 +169,18 @@ impl AppState {
                 .filter(|summary| summary.parent_id.is_none())
                 .and_then(|summary| goal::footer(summary.metadata.as_ref())),
             fast: self.session_flag("fast"),
+        }
+    }
+}
+
+impl AppState {
+    /// The tokens the server keeps free before a step compacts, for the
+    /// model `slug`; `None` before the server said.
+    fn compaction_buffer(&self, slug: Option<&str>) -> Option<u64> {
+        let c = self.location.config.compaction?;
+        match c.buffer_percent {
+            Some(p) => Some(context_window(&self.catalog.models.items, slug)? / 100 * u64::from(p)),
+            None => c.buffer,
         }
     }
 }

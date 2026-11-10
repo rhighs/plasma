@@ -5,7 +5,7 @@
 //! only writer. Unknown keys, including keybind ids the old renderer retired,
 //! are ignored so an existing file always loads.
 
-use plasma_protocol::{ConfigEntry, ModelSelector};
+use plasma_protocol::{CompactionInfo, ConfigEntry, ModelSelector};
 use std::collections::BTreeMap;
 
 /// The subset of `GET /api/config` the TUI uses.
@@ -15,6 +15,7 @@ pub struct Config {
     pub loaded: bool,
     pub default_agent: Option<String>,
     pub model: Option<String>,
+    pub compaction: Option<CompactionInfo>,
 }
 
 impl Config {
@@ -31,6 +32,9 @@ impl Config {
             }
             if let Some(model) = &info.model {
                 self.model = Some(selector_slug(model));
+            }
+            if info.compaction.is_some() {
+                self.compaction = info.compaction;
             }
         }
     }

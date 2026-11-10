@@ -38,6 +38,7 @@ fn input<'a>(goal: Option<&'a GoalFooter>, place: bool) -> StatusInput<'a> {
         context: Some(ContextUsage {
             used: 36_200,
             window: Some(200_000),
+            free: None,
         }),
         directory: place.then_some("/Users/rhighs/repos/dithered"),
         branch: place.then_some("main"),

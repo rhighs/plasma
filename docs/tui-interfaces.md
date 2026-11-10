@@ -20,7 +20,7 @@ Both screens use the same fixed stack, top to bottom (`layout::viewport_layout`)
 | Live line | One workflow line for the active session's run. See [workflows](workflows.md#the-live-line). | 1 row, only while a run is live and the viewport has more than 10 rows. |
 | Agents | One row per running child of the session: spinner, agent, description, current activity and elapsed time, and a summary row for hidden and finished ones. Hidden when none runs. | Up to 6 rows. |
 | Composer | A rounded box (`╭─╮ │ ╰─╯`, `+-+ |` in the ASCII tier) around the draft behind a `›` marker (`>` in the ASCII tier). The marker and the draft use the terminal's own foreground, so they read on a light or a dark background. | Grows with the draft, but always leaves room for its borders and the status line. |
-| Status | The footer: model, `ctx NN.N%/<window>` for the newest step (warning above 70 %, error above 90 %; `ctx N` when the model's window is unknown), `↑in ↓out` tokens, cost, the session's goal, directory and branch, running agents, waiting requests and notices. | 1 row, always the last. |
+| Status | The footer: model, `ctx ▰▰▰▱▱▱▱│▱▱ NN.N%/<window>` for the newest step: a 10-cell bar (`#`, `-` and `|` in the ASCII tier) with `│` where the server's compaction buffer starts (warning above 70 %, error above 90 %; `ctx N` when the model's window is unknown), `↑in ↓out` tokens, cost, the session's goal, directory and branch, running agents, waiting requests and notices. | 1 row, always the last. |
 
 The composer and the status line always exist. When rows are short, the agents panel, the live line and the request zone shrink before the composer does.
 
@@ -45,7 +45,7 @@ Two operations write history again:
 - **Session switching.** `ctrl+s` opens the sessions overlay. It lists every session with its agent, its running or idle state, its cost and its last activity, newest first. `enter` switches. `ctrl+a` lists the children of the active session: loaded child sessions plus parented workflow tasks. `enter` on an empty draft opens the newest child session, and `esc` returns to the parent, one level for each press. There are no tabs and no sidebar.
 - **Running indication.** A running turn shows in the live tail: the running tool line uses the running colour and has an elapsed clock. The status line shows `N agents` while children run and `N waiting` while requests are pending. When the terminal has focus and output arrives, the status line shows `new output`. While a request waits, the terminal title changes to `plasma · input needed`. Set `terminal.title` to `false` in `cli.json` to stop the title updates.
 - **Cost.** Session cost is a status-line segment, for example `$0.42`. The sessions and agents overlays also show the cost of each row. A workflow run's cost is the last segment of its live line and of the progress view header.
-- **Context.** When the model's context window is known, the status line shows `ctx N%`, an 8-cell bar and `used/window`. The percentage changes to the failed colour at 80 %.
+- **Context.** When the model's context window is known, the status line shows a 10-cell bar, `N%` and the window. A `│` in the bar marks where the next step compacts: the window less the `[compaction] buffer` the server reports through `config.get`; it is absent until the server reports one.
 
 ## Overlays
 

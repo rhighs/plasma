@@ -448,7 +448,7 @@ impl Segment {
 }
 
 /// Build the full status line, before width fitting.
-pub fn status_segments(input: &StatusInput<'_>) -> Vec<Segment> {
+pub fn status_segments(input: &StatusInput<'_>, theme: Theme) -> Vec<Segment> {
     let mut segments = Vec::new();
     if let Some(model) = input.model {
         let (name, effort) = model
@@ -487,21 +487,7 @@ pub fn status_segments(input: &StatusInput<'_>) -> Vec<Segment> {
         segments.push(Segment::plain(SegmentKind::Keyword, "fast", TextRole::Info));
     }
     if let Some(context) = input.context {
-        let percent = context.percent();
-        segments.push(Segment::plain(
-            SegmentKind::Context,
-            match (percent, context.window) {
-                (Some(percent), Some(window)) => {
-                    format!("ctx {percent:.1}%/{}", compact(window))
-                }
-                _ => format!("ctx {}", compact(context.used)),
-            },
-            match context.level() {
-                UsageLevel::Normal => TextRole::Dim,
-                UsageLevel::Warning => TextRole::Warning,
-                UsageLevel::Critical => TextRole::Error,
-            },
-        ));
+        segments.push(context_segment(&context, BAR_CELLS, theme));
     }
     if let Some(cost) = input.cost
         && cost > 0.0
@@ -579,7 +565,7 @@ pub fn status_segments(input: &StatusInput<'_>) -> Vec<Segment> {
 /// secondary segments drop; at 60 they stay. If the line still does not fit,
 /// segments keep dropping in the fixed order and the whole line clips last.
 pub fn fitted_segments(input: &StatusInput<'_>, width: u16, theme: Theme) -> Vec<Segment> {
-    let mut segments = status_segments(input);
+    let mut segments = status_segments(input, theme);
     if width < NARROW_WIDTH {
         segments.retain(|segment| segment.kind.is_primary());
     }
@@ -632,6 +618,62 @@ fn shrink_goal(segments: &mut Vec<Segment>, goal: &GoalFooter, width: u16, theme
 }
 
 const GOAL_TEXT_MIN: usize = 8;
+
+/// Cells in the context bar. Small enough to sit in the status line beside
+/// the model, long enough that a compaction marker reads as a position.
+const BAR_CELLS: usize = 10;
+
+/// The context segment: a bar with the compaction point marked, then the
+/// fill against the window. Without a window the bar has no scale, so only
+/// the token count shows.
+fn context_segment(context: &ContextUsage, cells: usize, theme: Theme) -> Segment {
+    let role = match context.level() {
+        UsageLevel::Normal => TextRole::Dim,
+        UsageLevel::Warning => TextRole::Warning,
+        UsageLevel::Critical => TextRole::Error,
+    };
+    let Some(window) = context.window.filter(|window| *window > 0) else {
+        return Segment::plain(
+            SegmentKind::Context,
+            format!("ctx {}", compact(context.used)),
+            role,
+        );
+    };
+    let percent = context.percent().unwrap_or_default();
+    let filled = (percent / 100.0 * cells as f64).round() as usize;
+    let filled = filled.min(cells);
+    let mark = context
+        .compacts_at()
+        .filter(|at| *at < 100.0)
+        .map(|at| (at / 100.0 * cells as f64).round() as usize)
+        .filter(|at| *at < cells);
+    let [full, empty, marker] = theme.gauge();
+    let bar: String = (0..cells)
+        .map(|cell| {
+            if Some(cell) == mark {
+                marker
+            } else if cell < filled {
+                full
+            } else {
+                empty
+            }
+        })
+        .collect();
+    let parts = vec![
+        SegmentPart {
+            text: format!("ctx {bar}"),
+            role,
+        },
+        SegmentPart {
+            text: format!(" {percent:.1}%/{}", compact(window)),
+            role: TextRole::Dim,
+        },
+    ];
+    Segment {
+        kind: SegmentKind::Context,
+        parts,
+    }
+}
 
 /// The goal segment within `room` cells: its state, then the pause reason,
 /// then as much of the text as fits. `None` when not even the state fits.

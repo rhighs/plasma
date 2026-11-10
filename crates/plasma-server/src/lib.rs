@@ -318,7 +318,13 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
         "config.get" => Ok(json!([{
             "type": "document",
             "path": app.opts.config,
-            "info": { "model": app.opts.model },
+            "info": {
+                "model": app.opts.model,
+                "compaction": match app.k.compaction_buffer() {
+                    plasma_kernel::Buffer::Tokens(n) => json!({ "buffer": n }),
+                    plasma_kernel::Buffer::Percent(p) => json!({ "buffer_percent": p }),
+                },
+            },
         }])),
         "location.get" => Ok(view::location(&dir())),
         "location.reload" => {

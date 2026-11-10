@@ -151,6 +151,7 @@ fn status_input<'a>(model: &'a str) -> StatusInput<'a> {
         context: Some(ContextUsage {
             used: 41_200,
             window: Some(128_000),
+            free: Some(33_000),
         }),
         cost: Some(1.84),
         directory: Some("/home/operator/code/app"),
@@ -498,7 +499,7 @@ fn the_composer_is_docked_at_the_bottom_with_the_footer_last()
             rows[last]
         );
         assert!(
-            rows[last].contains("ctx 32.2%/128k"),
+            rows[last].contains("ctx ▰▰▰▱▱▱▱│▱▱ 32.2%/128k"),
             "{width}: {:?}",
             rows[last]
         );
