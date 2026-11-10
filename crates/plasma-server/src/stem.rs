@@ -38,21 +38,19 @@ fn now() -> i64 {
 pub async fn handle(app: &App, op: &str, p: &[String], body: &Value) -> Res {
     let name = p.first().map_or("", String::as_str);
     let all = app.k.stems(now())?;
-    if op == "stem.list" {
-        return Ok(json!({ "data": all.iter().map(info).collect::<Vec<_>>() }));
-    }
-    if !all.iter().any(|i| i.name == name) {
+    if op != "stem.list" && !all.iter().any(|i| i.name == name) {
         return Err(missing(&format!("no stem named {name}")));
     }
     match op {
+        "stem.list" => Ok(json!({ "data": all.iter().map(info).collect::<Vec<_>>() })),
         "stem.set" => {
             let on = body
                 .get("enabled")
                 .and_then(Value::as_bool)
                 .ok_or_else(|| bad("enabled is true or false"))?;
             app.k.stem_set_enabled(name, on)?;
-            let i = app.k.stems(now())?;
-            let i = i
+            let all = app.k.stems(now())?;
+            let i = all
                 .iter()
                 .find(|i| i.name == name)
                 .ok_or_else(|| missing("stem is gone"))?;
@@ -66,9 +64,10 @@ pub async fn handle(app: &App, op: &str, p: &[String], body: &Value) -> Res {
             let sid = app.k.stem_run(name, "manual").await?;
             Ok(json!({ "data": { "sessionID": sid } }))
         }
-        _ => {
+        "stem.run.list" => {
             let runs = app.k.stem_runs(name, 20)?;
             Ok(json!({ "data": runs.iter().map(run).collect::<Vec<_>>() }))
         }
+        o => Err(missing(&format!("{o} is not a stem operation"))),
     }
 }
