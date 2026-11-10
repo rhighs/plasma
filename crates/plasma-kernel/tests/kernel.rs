@@ -3144,6 +3144,45 @@ async fn an_mcp_tool_is_offered_asked_about_and_run() -> Test {
 }
 
 #[tokio::test]
+async fn mcp_tools_that_leave_or_join_are_announced_on_the_next_turn() -> Test {
+    let e = env()?;
+    let mcp = mcp_server().await?;
+    let (url, bodies) = serve(vec![text("one"), text("two"), text("three")]).await?;
+    let k = Kernel::open(&e.data, with_mcp(cfg(&e.data, &url), &mcp))?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "first").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    k.mcp_disconnect("ping").await?;
+    k.prompt(&sid, "r2", "second").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    k.mcp_connect("ping")?;
+    k.prompt(&sid, "r3", "third").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    {
+        let sent = bodies.lock().map_err(|e| e.to_string())?;
+        let note = |i: usize| sent[i].to_string().contains("MCP tools changed");
+        assert!(!note(0));
+        assert!(
+            note(1)
+                && sent[1]
+                    .to_string()
+                    .contains("ping disconnected: -mcp__ping__echo")
+        );
+        assert!(!tool_names(&sent[1]).contains(&"mcp__ping__echo".to_owned()));
+        assert!(
+            note(2)
+                && sent[2]
+                    .to_string()
+                    .contains("ping connected: +mcp__ping__echo")
+        );
+        assert!(tool_names(&sent[2]).contains(&"mcp__ping__echo".to_owned()));
+    }
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_rule_allows_or_denies_an_mcp_server_by_pattern() -> Test {
     let e = env()?;
     let mcp = mcp_server().await?;

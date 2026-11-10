@@ -102,6 +102,7 @@ async fn a_text_result_comes_back_and_an_error_result_fails() -> R {
 
 #[tokio::test]
 async fn structured_content_images_and_large_results_stay_small() -> R {
+    // `structured` declares an outputSchema its result does not match.
     let s = start(vec![stdio("fake", &json!({}))]).await?;
     assert_eq!(
         call(&s, "mcp__fake__structured", json!({})).await?,
@@ -692,5 +693,50 @@ async fn apply_starts_replaces_and_stops_only_what_changed() -> R {
     assert!(s.tools().iter().all(|t| t.name.starts_with("mcp__b__")));
     assert!(!s.remove("nope").await);
     assert!(s.remove("b").await && s.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_catalog_change_is_one_short_line_and_no_change_is_none() {
+    let cat = |v: &[(&str, &[&str])]| -> plasma_mcp::Catalog {
+        v.iter()
+            .map(|(s, t)| ((*s).to_owned(), t.iter().map(|x| (*x).to_owned()).collect()))
+            .collect()
+    };
+    let a = cat(&[
+        ("files", &["mcp__files__read"]),
+        ("git", &["mcp__git__log"]),
+    ]);
+    assert_eq!(plasma_mcp::changes(&a, &a), None);
+    let b = cat(&[
+        ("files", &["mcp__files__read", "mcp__files__write"]),
+        ("web", &["mcp__web__get"]),
+    ]);
+    assert_eq!(
+        plasma_mcp::changes(&a, &b).as_deref(),
+        Some(
+            "MCP tools changed. files: +mcp__files__write; web connected: +mcp__web__get; git disconnected: -mcp__git__log."
+        )
+    );
+    let many: Vec<String> = (0..11).map(|i| format!("mcp__s__t{i}")).collect();
+    let big = plasma_mcp::Catalog::from([("s".to_owned(), many)]);
+    let note = plasma_mcp::changes(&plasma_mcp::Catalog::new(), &big).unwrap_or_default();
+    assert!(note.contains("+mcp__s__t7, +3 more."), "{note}");
+}
+
+#[tokio::test]
+async fn a_slow_server_does_not_hold_the_wait_and_joins_when_ready() -> R {
+    let s = Servers::start(
+        vec![stdio("slow", &json!({ "start_ms": 3000 }))],
+        &client()?,
+        std::env::temp_dir(),
+    );
+    let t = std::time::Instant::now();
+    s.settled(Duration::from_millis(300)).await;
+    assert!(t.elapsed() < Duration::from_secs(2));
+    assert!(s.catalog().is_empty());
+    assert_eq!(s.status()[0].state, "connecting");
+    s.settled(Duration::from_secs(30)).await;
+    assert_eq!(s.catalog().get("slow").map(Vec::len), Some(8));
     Ok(())
 }

@@ -1,7 +1,7 @@
 //! A scripted MCP server over stdio for the tests: `FAKE_MCP` is a JSON
 //! object with `version`, `page`, `roots_probe`, `no_tools_cap`, `modern`,
 //! `dual`, `versions`, `no_result_type`, `ask`, `mirror`, `bad_mirror`,
-//! `silent`, `count` and `dup`; `log` and `reqlog` name files that record the
+//! `silent`, `count`, `dup` and `start_ms` (a pause before the first reply); `log` and `reqlog` name files that record the
 //! client's responses and every request.
 use std::io::{BufRead, Write};
 
@@ -43,6 +43,9 @@ fn main() {
             .open(path)
     {
         let _ = writeln!(f, "{{\"started\":{}}}", std::process::id());
+    }
+    if let Some(ms) = env["start_ms"].as_u64() {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
     }
     let stdout = std::io::stdout();
     for line in std::io::stdin().lock().lines().map_while(Result::ok) {

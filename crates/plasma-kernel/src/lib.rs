@@ -239,6 +239,7 @@ struct Inner {
     hooks: std::sync::RwLock<Arc<Vec<Arc<dyn Hook>>>>,
     mcp: plasma_mcp::Servers,
     mcp_off: std::sync::RwLock<Vec<(String, String)>>,
+    mcp_seen: Mutex<HashMap<String, plasma_mcp::Catalog>>,
     /// One queue per hook that takes notifications; cleared on shutdown.
     notify: Mutex<Vec<Notifier>>,
     drops: Arc<AtomicU64>,
@@ -379,6 +380,7 @@ impl Kernel {
                 http,
                 mcp,
                 mcp_off: std::sync::RwLock::new(cfg.mcp_off.clone()),
+                mcp_seen: Mutex::default(),
                 cells: std::sync::RwLock::new(cfg.cells.clone()),
                 cfg,
                 dir: dir.to_owned(),

@@ -55,6 +55,13 @@ fn tool(name: &str, sc: &Scenario) -> Value {
             t["inputSchema"]["properties"]["ms"]["x-mcp-header"] = json!("Ms");
         }
     }
+    if name == "structured" {
+        t["outputSchema"] = json!({
+            "type": "object",
+            "properties": { "n": { "type": "string" } },
+            "required": ["n"]
+        });
+    }
     if name == "image" && sc.bad_mirror {
         t["inputSchema"]["properties"]["ms"] = json!({ "type": "number", "x-mcp-header": "Ms" });
     }

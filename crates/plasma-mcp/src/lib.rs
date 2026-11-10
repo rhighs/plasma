@@ -31,7 +31,7 @@ use tokio_util::sync::CancellationToken;
 
 pub use config::{File, Server as ServerCfg, Transport, parse, parse_with, read_secret};
 pub use rpc::Fail;
-pub use tools::{PREFIX, RESULT_MAX, Tool};
+pub use tools::{Catalog, PREFIX, RESULT_MAX, Tool, changes};
 
 const MODERN: &str = "2026-07-28";
 const LEGACY: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
@@ -372,6 +372,20 @@ impl Servers {
             .flat_map(|e| match &*e.state() {
                 State::Ready(t) => t.clone(),
                 _ => Vec::new(),
+            })
+            .collect()
+    }
+
+    /// The ready servers and their tool names.
+    pub fn catalog(&self) -> Catalog {
+        self.all()
+            .iter()
+            .filter_map(|e| match &*e.state() {
+                State::Ready(t) => Some((
+                    e.cfg.name.clone(),
+                    t.iter().map(|t| t.name.clone()).collect(),
+                )),
+                _ => None,
             })
             .collect()
     }

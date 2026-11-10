@@ -38,8 +38,9 @@ const BACKOFF: [Duration; 3] = [
 /// Read-only calls and foreground agents running at once within one step.
 const PARALLEL: usize = 10;
 
-/// How long the first turn waits for MCP servers still connecting.
-const MCP_WAIT: Duration = Duration::from_secs(10);
+/// How long a turn waits for MCP servers still connecting before its first
+/// request; a server that is slower joins a later request.
+const MCP_WAIT: Duration = Duration::from_secs(2);
 
 /// Model calls that may continue a response cut off by the output limit.
 const CONTINUATIONS: u32 = 3;
@@ -375,6 +376,39 @@ impl Kernel {
         Ok(())
     }
 
+    /// Tells the model which MCP tools appeared or left since this session
+    /// last looked, as a synthetic message ahead of the new request; the
+    /// first look in a process only records the baseline.
+    async fn mcp_note(&self, sid: &str, turn_id: &str) -> Result<()> {
+        let now = self.inner.mcp.catalog();
+        let prev = self
+            .inner
+            .mcp_seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(sid.to_owned(), now.clone());
+        let Some(text) = prev.and_then(|p| plasma_mcp::changes(&p, &now)) else {
+            return Ok(());
+        };
+        let mid = id("msg");
+        self.append(vec![
+            ev(
+                sid,
+                kind::MESSAGE_CREATED,
+                json!({ "id": mid, "role": "user", "turn_id": turn_id }),
+            ),
+            part(
+                sid,
+                &mid,
+                "mcp:0",
+                "text",
+                json!({ "text": text, "synthetic": true }),
+            ),
+        ])
+        .await?;
+        Ok(())
+    }
+
     /// The system prompt and tools of a session's requests, which every
     /// step and its compaction share as the cached prefix.
     pub(crate) fn prefix(&self, s0: &Session) -> (String, Vec<Tool>) {
@@ -437,6 +471,7 @@ impl Kernel {
     ) -> Result<&'static str> {
         let s0 = self.session(sid)?;
         self.inner.mcp.settled(MCP_WAIT).await;
+        self.mcp_note(sid, turn_id).await?;
         for (server, error) in self.inner.mcp.take_failures() {
             self.live(
                 sid,
