@@ -7,7 +7,7 @@ use aclp::{Callbacks, Server, ServerOptions};
 use futures_util::future::BoxFuture;
 use plasma_kernel::{
     Action, Admission, Binding, Config, Delivery, Error, Hook, Kernel, Lifecycle, NewSession,
-    Outcome, Reply, Rule, Signal, kind, result_schema,
+    OnError, Outcome, Reply, Rule, Signal, kind, result_schema,
 };
 use plasma_provider::{Auth, Cell, Effort, Model, Price, Reasoning, Wire};
 use plasma_store::{Event, NewEvent, Store};
@@ -1108,6 +1108,57 @@ async fn an_unreachable_aclp_request_endpoint_fails_closed() -> Test {
         "deny"
     );
     k.shutdown().await;
+    Ok(())
+}
+
+/// A turn that writes `b.txt` with one unreachable ACLP endpoint bound to
+/// `event`; returns whether the write ran and how the turn ended.
+async fn dead_endpoint(
+    event: &str,
+    on_error: Option<OnError>,
+) -> Result<(bool, Value), Box<dyn std::error::Error>> {
+    let e = env()?;
+    let (url, _) = serve(vec![
+        tool("call_1", "write", json!({"path": "b.txt", "content": "x"})),
+        text("ok"),
+    ])
+    .await?;
+    let dead = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}/events", dead.local_addr()?);
+    drop(dead);
+    let mut c = cfg(&e.data, &url);
+    c.rules.set_yolo(true);
+    c.aclp.push(Binding {
+        deadline_ms: 500,
+        on_error,
+        ..Binding::new("dead", &[event], &endpoint, Delivery::Request)
+    });
+    let k = Kernel::open(&e.data, c)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "write").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    let evs = events(&k, &sid).await?;
+    let reason = of(&evs, kind::TURN_FINISHED)[0].data["reason"].clone();
+    k.shutdown().await;
+    Ok((e.work.join("b.txt").exists(), reason))
+}
+
+#[tokio::test]
+async fn a_dead_endpoint_fails_open_on_a_prompt_and_closed_only_where_configured() -> Test {
+    assert_eq!(
+        dead_endpoint("input.submitted", None).await?,
+        (true, json!("stop"))
+    );
+    assert_eq!(
+        dead_endpoint("input.submitted", Some(OnError::Deny)).await?,
+        (false, json!("denied"))
+    );
+    assert!(
+        dead_endpoint("tool.requested", Some(OnError::Allow))
+            .await?
+            .0
+    );
     Ok(())
 }
 

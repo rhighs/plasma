@@ -133,6 +133,26 @@ pub enum Delivery {
     Notification,
 }
 
+/// What a failed or late ACLP request does to the event it guards: `deny`
+/// stops it, `allow` lets it go on as if the server had said nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OnError {
+    Allow,
+    Deny,
+}
+
+impl OnError {
+    /// Only a guard over an action fails closed, so a crashed server never
+    /// blocks a prompt or a model call.
+    pub fn default_for(method: &str) -> Self {
+        match method {
+            "tool.requested" | "permission.requested" => Self::Deny,
+            _ => Self::Allow,
+        }
+    }
+}
+
 pub trait Hook: Send + Sync + fmt::Debug {
     /// Recorded as the decision's actor: a policy name or an endpoint URL.
     fn actor(&self) -> &str;
@@ -142,9 +162,9 @@ pub trait Hook: Send + Sync + fmt::Debug {
     fn deadline(&self) -> Option<Duration> {
         None
     }
-    /// A fail-closed hook that misses its deadline denies instead of being
-    /// skipped; ACLP requests are fail-closed by protocol.
-    fn fail_closed(&self) -> bool {
+    /// A hook that fails closed on `method` denies when it errs or misses its
+    /// deadline instead of being skipped.
+    fn fail_closed(&self, _method: &str) -> bool {
         false
     }
     fn call<'a>(&'a self, ev: &'a Lifecycle) -> BoxFuture<'a, Result<Outcome, String>>;
@@ -199,6 +219,8 @@ pub struct Binding {
     pub url: String,
     pub delivery: Delivery,
     pub deadline_ms: u64,
+    /// `None` takes [`OnError::default_for`] each event.
+    pub on_error: Option<OnError>,
     /// The endpoint's immutable contract version, recorded on decisions.
     pub version: String,
     /// Sent as `Authorization: Bearer`; never logged.
@@ -213,6 +235,7 @@ impl Binding {
             url: url.to_owned(),
             delivery,
             deadline_ms: 2_000,
+            on_error: None,
             version: "1".into(),
             token: None,
         }
@@ -227,6 +250,7 @@ impl fmt::Debug for Binding {
             .field("url", &self.url)
             .field("delivery", &self.delivery)
             .field("deadline_ms", &self.deadline_ms)
+            .field("on_error", &self.on_error)
             .field("version", &self.version)
             .field("token", &self.token.as_ref().map(|_| "<redacted>"))
             .finish()
@@ -334,8 +358,11 @@ impl Hook for Aclp {
         Some(Duration::from_millis(self.b.deadline_ms + 250))
     }
 
-    fn fail_closed(&self) -> bool {
-        true
+    fn fail_closed(&self, method: &str) -> bool {
+        self.b
+            .on_error
+            .unwrap_or_else(|| OnError::default_for(method))
+            == OnError::Deny
     }
 
     fn call<'a>(&'a self, ev: &'a Lifecycle) -> BoxFuture<'a, Result<Outcome, String>> {
@@ -346,10 +373,10 @@ impl Hook for Aclp {
                     .map(|()| Outcome::Noop)
                     .map_err(|e| e.to_string());
             }
-            Ok(match ev.request(&self.client, &self.schema).await {
-                Ok(v) => reply(&v, &self.b.name),
-                Err(e) => Outcome::Deny(format!("ACLP endpoint {} failed: {e}", self.b.name)),
-            })
+            ev.request(&self.client, &self.schema)
+                .await
+                .map(|v| reply(&v, &self.b.name))
+                .map_err(|e| format!("ACLP endpoint {} failed: {e}", self.b.name))
         })
     }
 
@@ -539,7 +566,7 @@ fn subject(ev: &Lifecycle) -> Option<Value> {
 
 /// Runs the request hooks for `ev` in order. A deny stops the chain and
 /// beats any earlier allow; a rewrite feeds the next hook. A hook that errs or misses its deadline is
-/// skipped, unless it is fail-closed, in which case it denies.
+/// skipped, unless it fails closed on the event, in which case it denies.
 pub(crate) async fn decide(
     hooks: &[Arc<dyn Hook>],
     ev: &mut Lifecycle,
@@ -560,11 +587,11 @@ pub(crate) async fn decide(
                 h.observe(seen(&o), t0.elapsed());
                 o
             }
-            Ok(Err(e)) if h.fail_closed() => {
+            Ok(Err(e)) if h.fail_closed(method) => {
                 h.observe(Seen::Failed, t0.elapsed());
                 Outcome::Deny(format!("{} failed: {e}", h.actor()))
             }
-            Err(_) if h.fail_closed() => {
+            Err(_) if h.fail_closed(method) => {
                 h.observe(Seen::Timeout, t0.elapsed());
                 Outcome::Deny(format!(
                     "{} missed its {}ms deadline",

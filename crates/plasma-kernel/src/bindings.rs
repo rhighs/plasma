@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::hooks::client_for;
-use crate::{Binding, Delivery, EMITTED, GUARDED, prompt};
+use crate::{Binding, Delivery, EMITTED, GUARDED, OnError, prompt};
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -25,6 +25,8 @@ pub struct Entry {
     pub delivery: Delivery,
     #[serde(default = "deadline")]
     pub deadline_ms: u64,
+    /// Unset fails closed only on `tool.requested` and `permission.requested`.
+    pub on_error: Option<OnError>,
     #[serde(default = "version")]
     pub version: String,
     #[serde(default = "yes")]
@@ -65,6 +67,7 @@ impl Entry {
             events: events.to_vec(),
             delivery,
             deadline_ms: deadline(),
+            on_error: None,
             version: version(),
             enabled: true,
             token_env: None,
@@ -217,6 +220,7 @@ pub fn resolve(
                 url: e.url.clone(),
                 delivery: e.delivery,
                 deadline_ms: e.deadline_ms,
+                on_error: e.on_error,
                 version: e.version.clone(),
                 token,
             })
@@ -319,6 +323,12 @@ pub fn append(file: &Path, e: &Entry) -> Result<(), String> {
     );
     if e.deadline_ms != deadline() {
         block.push_str(&format!("deadline_ms = {}\n", e.deadline_ms));
+    }
+    if let Some(v) = e.on_error {
+        block.push_str(match v {
+            OnError::Allow => "on_error = \"allow\"\n",
+            OnError::Deny => "on_error = \"deny\"\n",
+        });
     }
     if let Some(v) = &e.token_env {
         block.push_str(&format!("token_env = \"{v}\"\n"));

@@ -106,7 +106,8 @@ An `[[aclp]]` entry binds one [ACLP](https://github.com/superaligned-to/aclp) se
 | `url` | Required. `http://` on loopback, or `https://`. No credentials in the URL. |
 | `event` / `events` | The events it takes: `input.submitted`, `model.requested`, `tool.requested`, `permission.requested` (guarded), plus any other event plasma emits (`tool.finished`, `run.finished`, `session.started`, ...). |
 | `delivery` | `request` (default): the kernel waits, up to `deadline_ms`, and the reply may deny, rewrite tool arguments, append context or answer a permission. Only guarded events. `notification`: fire and forget. |
-| `deadline_ms` | Default `2000`. A request that fails or misses it denies, as the protocol requires. |
+| `deadline_ms` | Default `2000`. A request that fails or misses it follows `on_error`. |
+| `on_error` | `allow` or `deny`: what a request that fails, errors or misses `deadline_ms` does to the event. Unset, `tool.requested` and `permission.requested` deny and every other event (`input.submitted`, `model.requested`) goes on as if the server said nothing, so a crashed server never blocks a prompt. The failure still counts in `/aclp` and shows as a dim strip. `plasma aclp add --on-error` writes it. |
 | `version` | The endpoint's contract version, recorded on decisions. Default `"1"`. |
 | `enabled` | Default `true`. |
 | `token_env` | Name of an environment variable holding the bearer token. ACLP forbids keeping credentials in configuration, so there is no token key. A missing variable is a startup error: a request hook that silently went away would stop guarding. |

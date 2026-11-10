@@ -42,7 +42,7 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 pub use hooks::{
-    Binding, Delivery, EMITTED, GUARDED, Hook, Lifecycle, Outcome, Seen, Stats, Title,
+    Binding, Delivery, EMITTED, GUARDED, Hook, Lifecycle, OnError, Outcome, Seen, Stats, Title,
     result_schema,
 };
 pub use plasma_mcp::Status as McpStatus;

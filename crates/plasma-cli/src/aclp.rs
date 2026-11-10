@@ -4,11 +4,12 @@ use std::path::PathBuf;
 
 use crate::paint::Paint;
 use plasma_kernel::bindings::{self, Entry, Found, Handshake};
-use plasma_kernel::{Binding, Delivery, prompt};
+use plasma_kernel::{Binding, Delivery, OnError, prompt};
 
 pub const USAGE: &str = "usage: plasma aclp list [--json]
        plasma aclp add <name> <url> [--event <e>]... [--delivery request|notification]
-                       [--deadline-ms <n>] [--token-env <VAR> | --token-file <path>]
+                       [--deadline-ms <n>] [--on-error allow|deny]
+                       [--token-env <VAR> | --token-file <path>]
                        [--global]
        plasma aclp endurance [--person]
        plasma aclp remove|enable|disable|test <name>";
@@ -138,6 +139,7 @@ async fn add(args: &[String]) -> Result<u8, String> {
     let mut events: Vec<String> = Vec::new();
     let mut delivery = None;
     let mut deadline = None;
+    let mut on_error = None;
     let mut token_env = None;
     let mut token_file = None;
     let mut global = false;
@@ -158,6 +160,13 @@ async fn add(args: &[String]) -> Result<u8, String> {
                         .parse::<u64>()
                         .map_err(|_| "--deadline-ms is a number of milliseconds".to_owned())?,
                 );
+            }
+            "--on-error" => {
+                on_error = Some(match val("--on-error")?.as_str() {
+                    "allow" => OnError::Allow,
+                    "deny" => OnError::Deny,
+                    v => return Err(format!("--on-error is allow or deny, not `{v}`")),
+                });
             }
             "--token-env" => token_env = Some(val("--token-env")?),
             "--token-file" => token_file = Some(val("--token-file")?),
@@ -186,6 +195,7 @@ async fn add(args: &[String]) -> Result<u8, String> {
     if let Some(d) = deadline {
         entry.deadline_ms = d;
     }
+    entry.on_error = on_error;
     entry.token_env = token_env;
     entry.token_file = token_file;
     let file = if global {
