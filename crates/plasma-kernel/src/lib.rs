@@ -14,6 +14,8 @@ pub mod mcpcfg;
 pub mod mcpimport;
 mod notify;
 pub mod prompt;
+pub mod stem;
+mod stems;
 mod task;
 mod turn;
 mod warm;
@@ -61,6 +63,7 @@ pub fn open_url(url: &str) {
 }
 pub use plasma_store::{Message, Part, Session, Snapshot, Tail};
 pub use plasma_tools::{Action, Provider, Reply, Rule, Rules, Search, Web};
+pub use stems::{Info as StemInfo, Run as StemRun};
 pub use task::{AgentResult, AgentSpec, Task, fold as fold_tasks};
 
 pub mod kind {
@@ -164,6 +167,10 @@ pub struct Config {
     pub cache: cache::Cache,
     /// Context kept free before a step compacts.
     pub buffer: Buffer,
+    /// Where stems live; `None` turns them off.
+    pub stems: Option<PathBuf>,
+    /// Seconds east of UTC for stem schedules; the system's when `None`.
+    pub utc_offset: Option<i64>,
 }
 
 impl Config {
@@ -190,6 +197,8 @@ impl Config {
             discover: false,
             cache: cache::Cache::default(),
             buffer: Buffer::default(),
+            stems: None,
+            utc_offset: None,
         }
     }
 }

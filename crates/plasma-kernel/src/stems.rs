@@ -1,0 +1,513 @@
+use std::path::{Path, PathBuf};
+
+use plasma_provider::Tool;
+use plasma_tools::{Ctx, Output};
+use serde_json::{Value, json};
+
+use crate::stem::{self, Cron, Def};
+use crate::{Error, Kernel, NewSession, Result, Session};
+
+const SKIPPED: &str = "stem.skipped";
+const CHECK_LIMIT: usize = 2000;
+const CHECK_SECS: u64 = 30;
+
+pub const TOOLS: [&str; 4] = ["stem_create", "stem_update", "stem_list", "stem_run"];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Run {
+    pub session_id: String,
+    pub started: i64,
+    pub trigger: String,
+    pub status: String,
+    pub running: bool,
+    pub approval: bool,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Info {
+    pub name: String,
+    pub description: String,
+    pub schedule: Option<String>,
+    pub next: Option<i64>,
+    pub enabled: bool,
+    pub dir: String,
+    pub file: PathBuf,
+    pub error: Option<String>,
+    pub last: Option<Run>,
+}
+
+pub fn is_stem_session(s: &Session) -> bool {
+    s.agent.as_deref() == Some(stem::AGENT) && s.parent_id.is_none()
+}
+
+fn run_of(s: &Session, running: bool, approval: bool) -> Option<Run> {
+    let m = s.metadata.as_ref()?;
+    m.get("stem")?;
+    Some(Run {
+        session_id: s.id.clone(),
+        started: s.created,
+        trigger: m
+            .get("trigger")
+            .and_then(Value::as_str)
+            .unwrap_or("manual")
+            .to_owned(),
+        status: s.status.clone(),
+        running,
+        approval,
+        reason: None,
+    })
+}
+
+fn str_of<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
+    v.get(k).and_then(Value::as_str).map(str::trim)
+}
+
+const GERMINATE: &str = "You are in stem creation mode. A stem is a scheduled agent kept as a markdown file in ~/.plasma/stems; the server runs it on its own and keeps a memory file for it. Interview the user with the question tool, in one short round: the job, when it runs (turn plain words into a 5-field cron in local time; none means manual only), the directory it works in, the model (the default is fine) and what it may touch. Then call stem_create with complete instructions (the stem runs alone with only that text and its memory file), call stem_run once to test it, report what happened and confirm. Use stem_update to adjust a stem.";
+
+impl Kernel {
+    fn stems_dir(&self) -> Option<&Path> {
+        self.inner.cfg.stems.as_deref()
+    }
+
+    fn offset(&self) -> i64 {
+        self.inner.cfg.utc_offset.unwrap_or_else(stem::local_offset)
+    }
+
+    fn stem_def(&self, name: &str) -> Result<Def> {
+        let dir = self
+            .stems_dir()
+            .ok_or_else(|| Error::Config("stems are off".into()))?;
+        stem::load(dir)
+            .into_iter()
+            .find(|l| l.name == name)
+            .ok_or_else(|| Error::Invalid(format!("no stem {name}")))?
+            .def
+            .map_err(Error::Invalid)
+    }
+
+    fn pending(&self, sid: &str) -> bool {
+        self.asks().values().any(|p| p.sid == sid)
+    }
+
+    pub fn stem_runs(&self, name: &str, limit: usize) -> Result<Vec<Run>> {
+        let all = self.read().sessions()?.val;
+        let mut runs: Vec<Run> = all
+            .iter()
+            .filter(|s| {
+                s.metadata
+                    .as_ref()
+                    .and_then(|m| m.get("stem"))
+                    .and_then(Value::as_str)
+                    == Some(name)
+            })
+            .filter_map(|s| run_of(s, self.running(&s.id), self.pending(&s.id)))
+            .collect();
+        for e in self.read().aggregate(&format!("stem:{name}"))? {
+            if e.kind == SKIPPED {
+                runs.push(Run {
+                    session_id: String::new(),
+                    started: e.created,
+                    trigger: str_of(&e.data, "trigger").unwrap_or("schedule").to_owned(),
+                    status: "skipped".into(),
+                    running: false,
+                    approval: false,
+                    reason: str_of(&e.data, "reason").map(str::to_owned),
+                });
+            }
+        }
+        runs.sort_by_key(|r| std::cmp::Reverse(r.started));
+        runs.truncate(limit);
+        Ok(runs)
+    }
+
+    pub fn stems(&self, now_ms: i64) -> Result<Vec<Info>> {
+        let Some(dir) = self.stems_dir() else {
+            return Ok(Vec::new());
+        };
+        let off = self.offset();
+        let mut out = Vec::new();
+        for l in stem::load(dir) {
+            let last = self.stem_runs(&l.name, 1)?.into_iter().next();
+            out.push(match l.def {
+                Ok(d) => Info {
+                    next: d
+                        .enabled
+                        .then(|| d.cron())
+                        .flatten()
+                        .and_then(|c| c.next(now_ms / 1000, off))
+                        .map(|t| t * 1000),
+                    name: d.name,
+                    description: d.description,
+                    schedule: d.schedule,
+                    enabled: d.enabled,
+                    dir: d.dir,
+                    file: d.file,
+                    error: None,
+                    last,
+                },
+                Err(e) => Info {
+                    name: l.name,
+                    description: String::new(),
+                    schedule: None,
+                    next: None,
+                    enabled: false,
+                    dir: String::new(),
+                    file: l.file,
+                    error: Some(e),
+                    last,
+                },
+            });
+        }
+        Ok(out)
+    }
+
+    /// Starts one run of `name` as a session of its own and returns its id.
+    pub async fn stem_run(&self, name: &str, trigger: &str) -> Result<String> {
+        let d = self.stem_def(name)?;
+        if let Some(r) = self.stem_runs(name, 1)?.first().filter(|r| r.running) {
+            return Err(Error::Busy(r.session_id.clone()));
+        }
+        if !Path::new(&d.dir).is_dir() {
+            return Err(Error::Invalid(format!("{} is not a directory", d.dir)));
+        }
+        let extra = if trigger != "manual" && d.check.is_some() {
+            match self.check(&d).await {
+                Ok(out) => out,
+                Err(reason) => {
+                    self.append(vec![crate::ev(
+                        &format!("stem:{name}"),
+                        SKIPPED,
+                        json!({ "trigger": trigger, "reason": reason }),
+                    )])
+                    .await?;
+                    return Err(Error::Invalid(format!("skipped by check: {reason}")));
+                }
+            }
+        } else {
+            String::new()
+        };
+        let mem = d.memory();
+        if !mem.exists() {
+            std::fs::write(&mem, "")
+                .map_err(|e| Error::Config(format!("{}: {e}", mem.display())))?;
+        }
+        let sid = self
+            .create(NewSession {
+                title: format!("stem:{name}"),
+                directory: d.dir.clone(),
+                model: d.model.clone(),
+                ..NewSession::default()
+            })
+            .await?;
+        self.set_metadata(&sid, json!({ "stem": name, "trigger": trigger }))
+            .await?;
+        let mut text = format!("Run ({trigger}). Do the job in your instructions now.");
+        if !extra.trim().is_empty() {
+            text.push_str(&format!("\n\ncheck output:\n{}", extra.trim()));
+        }
+        self.prompt(&sid, &crate::id("stem"), &text).await?;
+        Ok(sid)
+    }
+
+    async fn check(&self, d: &Def) -> std::result::Result<String, String> {
+        let (cmd, dir) = (d.check.clone().unwrap_or_default(), d.dir.clone());
+        tokio::task::spawn_blocking(move || run_check(&cmd, &dir))
+            .await
+            .map_err(|e| e.to_string())?
+    }
+
+    /// Fires every enabled stem whose latest scheduled time has passed since
+    /// its last run, once; a stem still running is skipped.
+    pub async fn stem_tick(&self, now_ms: i64) -> Vec<(String, String)> {
+        let Some(dir) = self.stems_dir() else {
+            return Vec::new();
+        };
+        let (now, off) = (now_ms / 1000, self.offset());
+        let mut fired = Vec::new();
+        for l in stem::load(dir) {
+            let Ok(d) = l.def else { continue };
+            let Some(due) = d
+                .enabled
+                .then(|| d.cron())
+                .flatten()
+                .and_then(|c| c.prev(now, off))
+            else {
+                continue;
+            };
+            let Ok(runs) = self.stem_runs(&d.name, 1) else {
+                continue;
+            };
+            let born = std::fs::metadata(&d.file)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |t| i64::try_from(t.as_secs()).unwrap_or(0));
+            let last = runs.first().map_or(0, |r| r.started / 1000).max(born);
+            if due <= last || runs.first().is_some_and(|r| r.running) {
+                continue;
+            }
+            if let Ok(sid) = self.stem_run(&d.name, "schedule").await {
+                fired.push((d.name, sid));
+            }
+        }
+        fired
+    }
+
+    pub fn stem_write(&self, d: &Def, create: bool) -> Result<()> {
+        let dir = self
+            .stems_dir()
+            .ok_or_else(|| Error::Config("stems are off".into()))?;
+        if !stem::valid_name(&d.name) {
+            return Err(Error::Invalid("a stem name is a-z, 0-9 and -".into()));
+        }
+        let file = dir.join(format!("{}.md", d.name));
+        if create && file.exists() {
+            return Err(Error::Invalid(format!("stem {} already exists", d.name)));
+        }
+        std::fs::create_dir_all(dir).map_err(|e| Error::Config(e.to_string()))?;
+        let mut d = d.clone();
+        d.file = file.clone();
+        std::fs::write(&file, stem::render(&d))
+            .map_err(|e| Error::Config(format!("{}: {e}", file.display())))?;
+        let mem = d.memory();
+        if !mem.exists() {
+            std::fs::write(&mem, "").map_err(|e| Error::Config(e.to_string()))?;
+        }
+        Ok(())
+    }
+
+    pub fn stem_set_enabled(&self, name: &str, on: bool) -> Result<()> {
+        let d = self.stem_def(name)?;
+        let src = std::fs::read_to_string(&d.file).map_err(|e| Error::Config(e.to_string()))?;
+        let new = stem::set_key(&src, "enabled", if on { "true" } else { "false" });
+        std::fs::write(&d.file, new).map_err(|e| Error::Config(e.to_string()))
+    }
+
+    pub fn stem_remove(&self, name: &str) -> Result<()> {
+        let d = self.stem_def(name)?;
+        std::fs::remove_file(&d.file).map_err(|e| Error::Config(e.to_string()))?;
+        let _ = std::fs::remove_file(d.memory());
+        Ok(())
+    }
+
+    /// Extra system text for a stem's own runs and for the creation session.
+    pub(crate) fn stem_system(&self, s: &Session) -> Option<String> {
+        if is_stem_session(s) {
+            return Some(GERMINATE.to_owned());
+        }
+        let m = s.metadata.as_ref()?;
+        let name = m.get("stem")?.as_str()?;
+        let trigger = m.get("trigger").and_then(Value::as_str).unwrap_or("manual");
+        let d = self.stem_def(name).ok()?;
+        Some(format!(
+            "You are the stem {name}, running on a {trigger} trigger with no one watching. Your instructions:\n{}\n\nYour memory file is {}: read it first and append short notes on what you did and learned. Finish with a brief report.",
+            d.body,
+            d.memory().display()
+        ))
+    }
+
+    pub(crate) fn stem_tools(&self, s: &Session) -> Vec<Tool> {
+        if !is_stem_session(s) {
+            return Vec::new();
+        }
+        let t = |n: &str, d: &str, p: Value, r: &[&str]| Tool {
+            name: n.to_owned(),
+            description: d.to_owned(),
+            schema: json!({ "type": "object", "properties": p, "required": r }),
+        };
+        let st = json!({ "type": "string" });
+        let all = json!({
+            "name": st, "description": st, "schedule": { "type": "string", "description": "5-field cron, local time" },
+            "model": st, "dir": st, "instructions": st,
+        });
+        vec![
+            t(
+                "stem_create",
+                "Create a stem file.",
+                all.clone(),
+                &["name", "description", "instructions"],
+            ),
+            t(
+                "stem_update",
+                "Change fields of a stem.",
+                {
+                    let mut p = all;
+                    p["enabled"] = json!({ "type": "boolean" });
+                    p
+                },
+                &["name"],
+            ),
+            t("stem_list", "List stems.", json!({}), &[]),
+            t(
+                "stem_run",
+                "Test-run a stem; returns its session id.",
+                json!({ "name": st }),
+                &["name"],
+            ),
+        ]
+    }
+
+    pub(crate) async fn stem_tool(
+        &self,
+        sid: &str,
+        name: &str,
+        input: &Value,
+        ctx: &Ctx,
+    ) -> std::result::Result<Output, plasma_tools::Error> {
+        use plasma_tools::Error as E;
+        let s = self.session(sid).map_err(|e| E::Failed(e.to_string()))?;
+        if !is_stem_session(&s) || !TOOLS.contains(&name) {
+            return Err(E::Unknown(name.to_owned()));
+        }
+        plasma_tools::permit(ctx, "stem", name).await?;
+        let fail = |e: Error| E::Failed(e.to_string());
+        let text = match name {
+            "stem_list" => {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0));
+                let rows: Vec<String> = self
+                    .stems(now)
+                    .map_err(fail)?
+                    .iter()
+                    .map(|i| {
+                        format!(
+                            "{} [{}] {}{}",
+                            i.name,
+                            i.schedule.as_deref().unwrap_or("manual"),
+                            i.description,
+                            if i.enabled { "" } else { " (paused)" }
+                        )
+                    })
+                    .collect();
+                if rows.is_empty() {
+                    "no stems".to_owned()
+                } else {
+                    rows.join("\n")
+                }
+            }
+            "stem_run" => {
+                let n = str_of(input, "name").unwrap_or_default();
+                format!(
+                    "started session {}",
+                    self.stem_run(n, "manual").await.map_err(fail)?
+                )
+            }
+            _ => {
+                let n = str_of(input, "name").unwrap_or_default().to_owned();
+                let create = name == "stem_create";
+                let mut d = if create {
+                    Def {
+                        name: n.clone(),
+                        description: String::new(),
+                        schedule: None,
+                        model: None,
+                        dir: stem::home()
+                            .map(|h| h.to_string_lossy().into_owned())
+                            .unwrap_or_default(),
+                        enabled: true,
+                        check: None,
+                        body: String::new(),
+                        file: PathBuf::new(),
+                    }
+                } else {
+                    self.stem_def(&n).map_err(fail)?
+                };
+                if let Some(v) = str_of(input, "description") {
+                    v.clone_into(&mut d.description);
+                }
+                if let Some(v) = str_of(input, "schedule") {
+                    d.schedule = (!v.is_empty()).then(|| v.to_owned());
+                }
+                if let Some(v) = str_of(input, "model") {
+                    d.model = (!v.is_empty()).then(|| v.to_owned());
+                }
+                if let Some(v) = str_of(input, "dir").filter(|v| !v.is_empty()) {
+                    d.dir = v.to_owned();
+                }
+                if let Some(v) = input.get("enabled").and_then(Value::as_bool) {
+                    d.enabled = v;
+                }
+                if let Some(v) = str_of(input, "instructions") {
+                    v.clone_into(&mut d.body);
+                }
+                if d.body.is_empty() {
+                    return Err(E::Args("instructions are required".into()));
+                }
+                if let Some(c) = &d.schedule {
+                    Cron::parse(c).map_err(E::Args)?;
+                }
+                if d.model.as_deref().is_some_and(|m| !m.contains('/')) {
+                    return Err(E::Args("model is <cell>/<model>".into()));
+                }
+                if d.dir.starts_with('~') {
+                    let h = stem::home().ok_or_else(|| E::Args("HOME is not set".into()))?;
+                    d.dir = h
+                        .join(d.dir.trim_start_matches('~').trim_start_matches('/'))
+                        .to_string_lossy()
+                        .into_owned();
+                }
+                if !Path::new(&d.dir).is_absolute() {
+                    return Err(E::Args("dir must be absolute".into()));
+                }
+                self.stem_write(&d, create).map_err(fail)?;
+                format!("{} stem {n}", if create { "created" } else { "updated" })
+            }
+        };
+        Ok(Output {
+            text,
+            ..Output::default()
+        })
+    }
+}
+
+fn run_check(cmd: &str, dir: &str) -> std::result::Result<String, String> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+    let mut child = Command::new("sh")
+        .args(["-c", cmd])
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("check did not start: {e}"))?;
+    let mut out = child.stdout.take().ok_or("check has no output")?;
+    let reader = std::thread::spawn(move || {
+        let (mut kept, mut buf) = (Vec::new(), [0u8; 4096]);
+        while let Ok(n) = out.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            if kept.len() < CHECK_LIMIT {
+                kept.extend_from_slice(&buf[..n.min(CHECK_LIMIT - kept.len())]);
+            }
+        }
+        kept
+    });
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(st)) if st.success() => {
+                let kept = reader.join().unwrap_or_default();
+                return Ok(String::from_utf8_lossy(&kept).into_owned());
+            }
+            Ok(Some(st)) => {
+                return Err(format!(
+                    "check exited {}",
+                    st.code()
+                        .map_or_else(|| "by signal".to_owned(), |c| c.to_string())
+                ));
+            }
+            Ok(None) if start.elapsed() > Duration::from_secs(CHECK_SECS) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("check timed out after {CHECK_SECS}s"));
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(e) => return Err(format!("check failed: {e}")),
+        }
+    }
+}

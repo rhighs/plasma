@@ -448,7 +448,8 @@ impl Kernel {
                 schema,
             });
         }
-        let system = match &self.inner.cfg.system {
+        tools.extend(self.stem_tools(s0));
+        let mut system = match &self.inner.cfg.system {
             Some(s) => s.clone(),
             None => {
                 let mut p = prompt::build(&prompt::Env::detect(Path::new(&s0.directory)));
@@ -459,6 +460,10 @@ impl Kernel {
                 p
             }
         };
+        if let Some(extra) = self.stem_system(s0) {
+            system.push_str("\n\n");
+            system.push_str(&extra);
+        }
         (system, tools)
     }
 
@@ -873,6 +878,9 @@ impl Kernel {
             if let Some(e) = self.shell_guard(sid, &input) {
                 return Err(e);
             }
+        }
+        if name.starts_with("stem_") {
+            return self.stem_tool(sid, name, &input, ctx).await;
         }
         if !name.starts_with(plasma_mcp::PREFIX) {
             return plasma_tools::run(name, input, ctx).await;

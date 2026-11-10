@@ -4213,3 +4213,242 @@ async fn the_compaction_buffer_is_a_token_count_or_a_share_of_the_window() -> Te
     assert!(!compacts_at(plasma_kernel::Buffer::Tokens(20_000)).await?);
     Ok(())
 }
+
+fn stem_cfg(e: &Env, url: &str) -> std::io::Result<Config> {
+    let mut c = cfg(&e.data, url);
+    let dir = e.data.join("stems");
+    std::fs::create_dir_all(&dir)?;
+    c.stems = Some(dir);
+    c.utc_offset = Some(0);
+    c.rules
+        .push(Rule::new("stem", "*", Action::Allow).map_err(std::io::Error::other)?);
+    Ok(c)
+}
+
+fn stem_file(e: &Env, name: &str, head: &str, age: u64) -> std::io::Result<()> {
+    let p = e.data.join("stems").join(format!("{name}.md"));
+    std::fs::write(
+        &p,
+        format!("---\n{head}dir: {}\n---\nCheck things.\n", e.work.display()),
+    )?;
+    let old = std::time::SystemTime::now() - Duration::from_secs(age);
+    std::fs::File::options()
+        .write(true)
+        .open(p)?
+        .set_modified(old)
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0))
+}
+
+#[tokio::test]
+async fn a_due_stem_fires_once_and_a_running_one_is_skipped() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![hang(&["working"]), text("b")]).await?;
+    let k = Kernel::open(&e.data, stem_cfg(&e, &url)?)?;
+    stem_file(&e, "tidy", "description: tidy\nschedule: * * * * *\n", 300)?;
+    stem_file(&e, "paused", "schedule: * * * * *\nenabled: false\n", 300)?;
+    stem_file(&e, "manual", "description: by hand\n", 300)?;
+    let now = now_ms();
+    let fired = k.stem_tick(now).await;
+    assert_eq!(fired.len(), 1, "{fired:?}");
+    assert_eq!(fired[0].0, "tidy");
+    assert!(
+        k.stem_tick(now).await.is_empty(),
+        "the run already covers the slot"
+    );
+    assert!(
+        k.stem_tick(now + 120_000).await.is_empty(),
+        "a stem still running is skipped"
+    );
+    let r = k.stem_runs("tidy", 5)?;
+    assert_eq!(r.len(), 1);
+    assert_eq!(r[0].trigger, "schedule");
+    assert!(r[0].running);
+    let s = k
+        .reader()
+        .await?
+        .session(&r[0].session_id)?
+        .val
+        .ok_or("no session")?;
+    assert_eq!(s.title, "stem:tidy");
+    for _ in 0..100 {
+        if !bodies.lock().map_err(|_| "poisoned")?.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let b = bodies.lock().map_err(|_| "poisoned")?.clone();
+    let system = b[0]["messages"][0]["content"].as_str().unwrap_or_default();
+    assert!(system.contains("You are the stem tidy"), "{system}");
+    assert!(system.contains("Check things."), "{system}");
+    assert!(system.contains("tidy.memory.md"), "{system}");
+    assert!(e.data.join("stems/tidy.memory.md").exists());
+    assert!(k.interrupt(&r[0].session_id));
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_overdue_stem_fires_once_after_a_restart() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![text("a"), text("b")]).await?;
+    let c = stem_cfg(&e, &url)?;
+    stem_file(&e, "nightly", "schedule: 0 3 * * *\n", 2 * 86_400)?;
+    let k = Kernel::open(&e.data, c)?;
+    let sid = {
+        let fired = k.stem_tick(now_ms()).await;
+        assert_eq!(fired.len(), 1);
+        fired[0].1.clone()
+    };
+    until_idle(&k, &sid).await?;
+    k.shutdown().await;
+    let k = Kernel::open(&e.data, stem_cfg(&e, &url)?)?;
+    assert!(
+        k.stem_tick(now_ms()).await.is_empty(),
+        "the run before the restart counts"
+    );
+    let info = k.stems(now_ms())?;
+    assert_eq!(info.len(), 1);
+    assert!(info[0].next.is_some_and(|n| n > now_ms()));
+    assert_eq!(
+        info[0].last.as_ref().map(|r| r.session_id.as_str()),
+        Some(sid.as_str())
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn stem_tools_exist_only_in_the_creation_session() -> Test {
+    let e = env()?;
+    let args = json!({
+        "name": "weekly", "description": "report", "schedule": "0 9 * * 1",
+        "instructions": "Summarise the week.", "dir": e.work.display().to_string(),
+    });
+    let (url, bodies) = serve(vec![
+        text("plain"),
+        tool("c1", "stem_create", args),
+        text("created"),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, stem_cfg(&e, &url)?)?;
+    let plain = session(&k, &e).await?;
+    k.prompt(&plain, "r1", "hi").await?;
+    until_idle(&k, &plain).await?;
+    let germ = k
+        .create(NewSession {
+            title: "new stem".into(),
+            directory: e.work.display().to_string(),
+            agent: Some("stem".into()),
+            ..NewSession::default()
+        })
+        .await?;
+    k.prompt(&germ, "r1", "make one").await?;
+    until_idle(&k, &germ).await?;
+    let b = bodies.lock().map_err(|_| "poisoned")?.clone();
+    assert!(tool_names(&b[0]).iter().all(|n| !n.starts_with("stem_")));
+    let names = tool_names(&b[1]);
+    for n in ["stem_create", "stem_update", "stem_list", "stem_run"] {
+        assert!(names.iter().any(|x| x == n), "{n} in {names:?}");
+    }
+    let system = b[1]["messages"][0]["content"].as_str().unwrap_or_default();
+    assert!(system.contains("stem creation mode"));
+    assert!(
+        !b[0]["messages"][0]["content"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("stem creation mode")
+    );
+    let made = std::fs::read_to_string(e.data.join("stems/weekly.md"))?;
+    assert!(
+        made.contains("schedule: 0 9 * * 1") && made.contains("Summarise the week."),
+        "{made}"
+    );
+    assert!(e.data.join("stems/weekly.memory.md").exists());
+    let list = k.stems(now_ms())?;
+    assert_eq!(list[0].name, "weekly");
+    assert!(list[0].next.is_some());
+    k.stem_set_enabled("weekly", false)?;
+    assert!(!k.stems(now_ms())?[0].enabled);
+    assert!(std::fs::read_to_string(e.data.join("stems/weekly.md"))?.contains("enabled: false"));
+    k.stem_remove("weekly")?;
+    assert!(k.stems(now_ms())?.is_empty());
+    assert!(!e.data.join("stems/weekly.memory.md").exists());
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_bad_stem_file_is_listed_with_its_error_and_never_fires() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![text("x")]).await?;
+    let k = Kernel::open(&e.data, stem_cfg(&e, &url)?)?;
+    stem_file(&e, "broken", "bogus: 1\nschedule: * * * * *\n", 300)?;
+    let info = k.stems(now_ms())?;
+    assert!(
+        info[0]
+            .error
+            .as_deref()
+            .is_some_and(|m| m.contains("unknown key bogus") && m.contains("broken.md"))
+    );
+    assert!(k.stem_tick(now_ms()).await.is_empty());
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_check_gates_scheduled_runs_and_feeds_its_output_to_the_first_prompt() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![text("a"), text("b")]).await?;
+    let k = Kernel::open(&e.data, stem_cfg(&e, &url)?)?;
+    stem_file(&e, "quiet", "schedule: * * * * *\ncheck: exit 3\n", 300)?;
+    stem_file(
+        &e,
+        "loud",
+        "schedule: * * * * *\ncheck: echo hello from check\n",
+        300,
+    )?;
+    let now = now_ms();
+    let fired = k.stem_tick(now).await;
+    assert_eq!(
+        fired.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(),
+        ["loud"]
+    );
+    assert!(
+        k.stem_tick(now).await.is_empty(),
+        "a skip covers its slot too"
+    );
+    let skipped = k.stem_runs("quiet", 5)?;
+    assert_eq!(skipped.len(), 1);
+    assert_eq!(skipped[0].status, "skipped");
+    assert!(skipped[0].session_id.is_empty());
+    assert_eq!(skipped[0].reason.as_deref(), Some("check exited 3"));
+    let all = k.reader().await?.sessions()?.val;
+    assert!(
+        all.iter().all(|s| s.title != "stem:quiet"),
+        "no session for a skip"
+    );
+    let sid = fired[0].1.clone();
+    until_idle(&k, &sid).await?;
+    let b = bodies.lock().map_err(|_| "poisoned")?.clone();
+    assert!(
+        b[0].to_string()
+            .contains("check output:\\nhello from check"),
+        "{}",
+        b[0]
+    );
+    let info = k.stems(now)?;
+    let quiet = info.iter().find(|i| i.name == "quiet").ok_or("no quiet")?;
+    assert_eq!(
+        quiet.last.as_ref().map(|r| r.status.as_str()),
+        Some("skipped")
+    );
+    let id = k.stem_run("quiet", "manual").await?;
+    assert!(!id.is_empty(), "a manual run never runs the check");
+    k.shutdown().await;
+    Ok(())
+}
