@@ -132,6 +132,8 @@ Sessions, models, agents, tasks, commands, skills, MCP servers, integrations, th
 | `↑` / `↓`, `pgup` / `pgdn` | Move the selection. |
 | typing, `backspace` | Filter the rows. |
 
+The `/inspect` overlay uses `left` / `right` or `tab` / `shift+tab` to cycle tabs, `up` / `down` to scroll servers, and `esc` to close.
+
 ## Workflow surfaces
 
 Workflow list (`ctrl+w` or `/workflows`):
@@ -229,6 +231,7 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 | Command | Aliases | Key | Source | What it does |
 |---|---|---|---|---|
 | `/skills` |  |  | client | Browse installed skills; enter mentions one in the draft. |
+| `/inspect` |  |  | client | Inspect session usage, context and integrations. |
 | `/mcp [add\|import\|remove\|login\|logout <name>]` | `/mcps` |  | client | MCP servers: enter connects or disconnects, a adds, e edits, d deletes, i imports, l logs in, x logs out. |
 | `/stem [new]` | `/stems` |  | client | Stems: scheduled agents; enter opens the latest run, n germinates, r runs, p pauses, d deletes. |
 | `/aclp [add\|remove <name>\|enable\|disable\|test <name>\|recent]` |  |  | client | ACLP servers: a adds, d deletes, t tests, e toggles, enter shows what one did this session. |

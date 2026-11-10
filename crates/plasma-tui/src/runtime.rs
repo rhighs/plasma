@@ -138,6 +138,10 @@ pub fn key_context(state: &AppState, popup: bool, workflow: WorkflowInput) -> Ke
         // hidden draft waits until it is answered.
         popup: popup && !permission && !form,
         overlay,
+        inspect: state
+            .overlays
+            .top_surface()
+            .is_some_and(|s| s.kind() == Overlay::Inspect),
         permission: permission && !overlay,
         form: form && !overlay,
         running: active.is_some_and(|session_id| state.sessions.is_running(session_id)),
@@ -1120,6 +1124,7 @@ impl Runtime {
                 }
                 self.send(Msg::OverlayAccept);
             }
+            Action::InspectTab(delta) => self.send(Msg::InspectTab { delta }),
             Action::OverlayScope => self.send(Msg::SessionsScope),
             Action::HistoryPrevious => self.edit(|editor| editor.history_previous()),
             Action::HistoryNext => self.edit(|editor| editor.history_next()),

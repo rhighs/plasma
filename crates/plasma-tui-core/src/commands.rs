@@ -336,6 +336,13 @@ pub const COMMANDS: &[CommandSpec] = &[
         "Browse installed skills; enter mentions one in the draft",
     ),
     client(
+        "inspect",
+        &[],
+        Group::Tools,
+        "",
+        "Inspect session usage, context and integrations",
+    ),
+    client(
         "mcp",
         &["mcps"],
         Group::Tools,

@@ -8,6 +8,7 @@ pub mod agents;
 pub mod answer;
 pub mod form;
 pub mod help;
+mod inspect;
 pub mod manage;
 pub mod models;
 pub mod permission;
@@ -47,6 +48,9 @@ pub fn view_in(
     theme: Theme,
 ) -> Option<OverlayView> {
     let surface = state.overlays.top_surface()?;
+    if surface.kind() == plasma_tui_core::Overlay::Inspect {
+        return Some(inspect::view(state, surface.inspect_tab(), width, theme));
+    }
     if surface.kind() == plasma_tui_core::Overlay::Workflows
         && let Some(view) = crate::workflow::overlay(state, width, rows, theme)
     {
@@ -71,7 +75,8 @@ pub fn view_in(
                 plasma_tui_core::Overlay::Answer => {
                     answer::lines(&rows, surface.selected(), width, theme)
                 }
-                plasma_tui_core::Overlay::AgentPicker
+                plasma_tui_core::Overlay::Inspect
+                | plasma_tui_core::Overlay::AgentPicker
                 | plasma_tui_core::Overlay::Skills
                 | plasma_tui_core::Overlay::Mcp
                 | plasma_tui_core::Overlay::Aclp
@@ -147,7 +152,7 @@ pub fn footer(kind: plasma_tui_core::Overlay, theme: Theme) -> Line<'static> {
         Overlay::Themes => Some("apply"),
         Overlay::Effort => Some("set effort"),
         Overlay::Settings => Some("change"),
-        Overlay::Approvals | Overlay::Answer => None,
+        Overlay::Inspect | Overlay::Approvals | Overlay::Answer => None,
     };
     let separator = format!(" {} ", theme.separator());
     let mut parts: Vec<String> = Vec::new();

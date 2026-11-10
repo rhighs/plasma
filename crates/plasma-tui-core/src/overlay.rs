@@ -16,6 +16,7 @@ use std::collections::BTreeSet;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Overlay {
     Sessions,
+    Inspect,
     Models,
     Help,
     Agents,
@@ -47,6 +48,7 @@ impl Overlay {
     pub fn title(self) -> &'static str {
         match self {
             Self::Sessions => "sessions",
+            Self::Inspect => "inspect",
             Self::Models => "models",
             Self::Help => "help",
             Self::Agents => "tasks",
@@ -77,6 +79,7 @@ impl Overlay {
     pub fn empty_message(self) -> &'static str {
         match self {
             Self::Sessions => "no sessions",
+            Self::Inspect => "no inspection data",
             Self::Models => "no models",
             Self::Help => "no help",
             Self::Agents => "no child sessions",
@@ -106,6 +109,7 @@ impl Overlay {
     pub fn no_match_message(self) -> &'static str {
         match self {
             Self::Sessions => "no matching sessions",
+            Self::Inspect => "no matching inspection data",
             Self::Models => "no matching models",
             Self::Help => "no matching help",
             Self::Agents => "no matching agents",
@@ -231,6 +235,7 @@ impl Rows {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Surface {
     kind: Overlay,
+    inspect_tab: usize,
     filter: String,
     selected: usize,
     loading: bool,
@@ -241,11 +246,21 @@ impl Surface {
     fn new(kind: Overlay) -> Self {
         Self {
             kind,
+            inspect_tab: 0,
             filter: String::new(),
             selected: 0,
             loading: false,
             error: None,
         }
+    }
+
+    pub fn inspect_tab(&self) -> usize {
+        self.inspect_tab
+    }
+
+    pub fn move_inspect_tab(&mut self, delta: isize) {
+        self.inspect_tab = (self.inspect_tab as isize + delta).rem_euclid(4) as usize;
+        self.selected = 0;
     }
 
     pub fn kind(&self) -> Overlay {
@@ -409,6 +424,7 @@ impl Overlays {
 pub fn rows(state: &AppState, overlay: Overlay, filter: &str) -> Rows {
     let needle = filter.trim().to_ascii_lowercase();
     let items = match overlay {
+        Overlay::Inspect => Vec::new(),
         Overlay::Sessions => session_rows(state),
         Overlay::Models => model_rows(state),
         Overlay::Agents => agent_rows(state),

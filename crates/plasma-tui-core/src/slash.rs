@@ -112,6 +112,7 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
         "models" => models(state, arguments),
         "agents" => agents(state, arguments),
         "skills" => push_overlay(state, Overlay::Skills),
+        "inspect" => push_overlay(state, Overlay::Inspect),
         "mcp" => mcp(state, arguments),
         "stem" => stem(state, arguments),
         "aclp" => aclp(state, arguments),

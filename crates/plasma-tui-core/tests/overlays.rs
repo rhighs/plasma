@@ -13,6 +13,34 @@ use plasma_tui_core::{
 use serde_json::json;
 
 #[test]
+fn inspect_fetches_servers_and_cycles_tabs() {
+    let mut state = ready();
+    let effects = common::submitted(&mut state, "/inspect");
+    assert_eq!(state.overlays.top(), Some(Overlay::Inspect));
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::FetchMcp))
+    );
+    assert_eq!(
+        state.overlays.top_surface().map(|s| s.inspect_tab()),
+        Some(0)
+    );
+    update(&mut state, Msg::InspectTab { delta: -1 });
+    assert_eq!(
+        state.overlays.top_surface().map(|s| s.inspect_tab()),
+        Some(3)
+    );
+    update(&mut state, Msg::InspectTab { delta: 1 });
+    assert_eq!(
+        state.overlays.top_surface().map(|s| s.inspect_tab()),
+        Some(0)
+    );
+    update(&mut state, Msg::PopOverlay);
+    assert_eq!(state.overlays.top(), None);
+}
+
+#[test]
 fn only_the_top_overlay_owns_input_and_reopening_moves_it() -> Test {
     let mut state = ready();
     update(

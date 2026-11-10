@@ -715,3 +715,30 @@ fn no_default_chord_is_a_key_a_legacy_terminal_sends_as_enter() {
         "a bare enter never opens the models overlay"
     );
 }
+
+#[test]
+fn inspect_keys_cycle_tabs_and_close() {
+    let map = KeyMap::default();
+    let mut state = KeyState::default();
+    let context = KeyContext {
+        overlay: true,
+        inspect: true,
+        ..KeyContext::default()
+    };
+    for code in [KeyCode::Left, KeyCode::BackTab] {
+        assert_eq!(
+            state.dispatch(key(code), &map, &context),
+            Some(Action::InspectTab(-1))
+        );
+    }
+    for code in [KeyCode::Right, KeyCode::Tab] {
+        assert_eq!(
+            state.dispatch(key(code), &map, &context),
+            Some(Action::InspectTab(1))
+        );
+    }
+    assert_eq!(
+        state.dispatch(key(KeyCode::Esc), &map, &context),
+        Some(Action::Back)
+    );
+}

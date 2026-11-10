@@ -302,6 +302,9 @@ pub enum Msg {
     },
     /// Activate the selected row of the top overlay.
     OverlayAccept,
+    InspectTab {
+        delta: isize,
+    },
     /// Switch the session switcher between every directory and this one.
     SessionsScope,
     /// The server accepted a model switch for a session.

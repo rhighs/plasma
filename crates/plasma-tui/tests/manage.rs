@@ -149,3 +149,33 @@ fn the_import_list_marks_picks_and_dims_skipped_rows() -> R {
     }
     Ok(())
 }
+
+#[test]
+fn inspect_renders_all_tabs_without_a_session() -> R {
+    for tier in TIERS {
+        for glyphs in GLYPHS {
+            let theme = Theme::new(tier, glyphs, true);
+            let mut state = AppState::default();
+            update(
+                &mut state,
+                Msg::PushOverlay {
+                    overlay: Overlay::Inspect,
+                },
+            );
+            update(&mut state, Msg::McpLoaded(Vec::new()));
+            let (_, body, foot) = shown(&state, theme)?;
+            assert!(body.contains("no active session"), "{body}");
+            assert!(foot.contains("tab/shift-tab"), "{foot}");
+            for expected in [
+                "no active session",
+                "Tool inventory",
+                "No MCP servers configured",
+            ] {
+                update(&mut state, Msg::InspectTab { delta: 1 });
+                let (_, body, _) = shown(&state, theme)?;
+                assert!(body.contains(expected), "{body}");
+            }
+        }
+    }
+    Ok(())
+}

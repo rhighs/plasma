@@ -241,6 +241,7 @@ pub struct KeyContext {
     pub popup: bool,
     /// An overlay is on top of the stack.
     pub overlay: bool,
+    pub inspect: bool,
     /// A permission request owns the request zone.
     pub permission: bool,
     /// A form owns the request zone.
@@ -329,6 +330,7 @@ pub enum Action {
     FormChoose(u8),
     OverlayAccept,
     OverlayScope,
+    InspectTab(isize),
     HistoryPrevious,
     HistoryNext,
     /// Move the progress view selection.
@@ -407,7 +409,7 @@ impl KeyState {
         }
         // 4. An overlay owns navigation and filtering.
         if context.overlay {
-            return overlay_key(key);
+            return overlay_key(key, context.inspect);
         }
         // 5. The transcript, a running turn and finally the draft.
         global_key(key, map, context)
@@ -590,9 +592,11 @@ fn scroll_key(key: KeyEvent) -> Option<Action> {
     }
 }
 
-fn overlay_key(key: KeyEvent) -> Option<Action> {
+fn overlay_key(key: KeyEvent, inspect: bool) -> Option<Action> {
     match key.code {
         KeyCode::Esc => Some(Action::Back),
+        KeyCode::Left | KeyCode::BackTab if inspect => Some(Action::InspectTab(-1)),
+        KeyCode::Right | KeyCode::Tab if inspect => Some(Action::InspectTab(1)),
         KeyCode::Enter => Some(Action::OverlayAccept),
         KeyCode::Tab => Some(Action::OverlayScope),
         KeyCode::Up => Some(Action::Up),

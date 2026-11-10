@@ -556,7 +556,13 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             let rows = state
                 .overlays
                 .top_surface()
-                .map(|surface| surface_rows(state, surface).len())
+                .map(|surface| {
+                    if surface.kind() == Overlay::Inspect && surface.inspect_tab() == 3 {
+                        state.catalog.mcp.items.len()
+                    } else {
+                        surface_rows(state, surface).len()
+                    }
+                })
                 .unwrap_or(0);
             if let Some(surface) = state.overlays.top_surface_mut() {
                 surface.move_selection(delta, rows);
@@ -564,6 +570,16 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             Vec::new()
         }
         Msg::OverlayAccept => overlay_accept(state),
+        Msg::InspectTab { delta } => {
+            if let Some(surface) = state
+                .overlays
+                .top_surface_mut()
+                .filter(|s| s.kind() == Overlay::Inspect)
+            {
+                surface.move_inspect_tab(delta);
+            }
+            Vec::new()
+        }
         Msg::SessionsScope => {
             if state
                 .overlays
@@ -1010,6 +1026,10 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
             }
             effects.push(Effect::FetchSkills);
         }
+        Overlay::Inspect => {
+            state.catalog.mcp.begin();
+            effects.push(Effect::FetchMcp);
+        }
         Overlay::Mcp => {
             state.catalog.mcp.begin();
             if let Some(surface) = state.overlays.surface_mut(overlay) {
@@ -1069,6 +1089,7 @@ fn overlay_accept(state: &mut AppState) -> Vec<Effect> {
         return Vec::new();
     };
     match kind {
+        Overlay::Inspect => Vec::new(),
         Overlay::Sessions if row.missing => {
             state.notice = Some(Notice::error(
                 "that session's directory no longer exists; /cd to another directory first"
