@@ -186,7 +186,7 @@ impl Kernel {
         if field(g, "status") != "active" {
             return Ok(());
         }
-        if !matches!(out.reason, "stop" | "max_steps" | "length") {
+        if !matches!(out.reason, "stop" | "length") {
             return self.goal_pause(sid, meta, why(out.reason)).await;
         }
         if done(&out.text) {

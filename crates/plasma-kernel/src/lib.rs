@@ -139,7 +139,6 @@ pub struct Config {
     pub model: Option<String>,
     pub system: Option<String>,
     pub rules: Rules,
-    pub max_steps: u32,
     /// Reasoning effort, clamped to what each model takes; a session model
     /// written `<cell>/<model>#<effort>` overrides it.
     pub effort: Effort,
@@ -183,7 +182,6 @@ impl Config {
             model: None,
             system: None,
             rules: Rules::default(),
-            max_steps: 50,
             effort: Effort::HIGH,
             fast: false,
             queue: 32,

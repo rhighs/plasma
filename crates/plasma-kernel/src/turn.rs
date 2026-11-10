@@ -488,7 +488,9 @@ impl Kernel {
         let shown =
             std::fs::canonicalize(&s0.directory).unwrap_or_else(|_| PathBuf::from(&s0.directory));
         let mut continued = 0;
-        for step in 1..=self.inner.cfg.max_steps {
+        let mut step: u32 = 0;
+        loop {
+            step += 1;
             self.remind(sid, turn_id, &shown).await?;
             let s = self.session(sid)?;
             let m = match self.model_for(&s).await {
@@ -803,7 +805,6 @@ impl Kernel {
             ])
             .await?;
         }
-        Ok("max_steps")
     }
 
     /// Runs one call with the kernel as the tools' `ask`, streaming shell
