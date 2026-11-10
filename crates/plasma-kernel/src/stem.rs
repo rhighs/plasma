@@ -189,15 +189,13 @@ pub struct Def {
     pub unattended: bool,
     pub body: String,
     pub file: PathBuf,
+    pub memory: PathBuf,
+    pub project: Option<PathBuf>,
 }
 
 impl Def {
     pub fn cron(&self) -> Option<Cron> {
         self.schedule.as_deref().and_then(|s| Cron::parse(s).ok())
-    }
-
-    pub fn memory(&self) -> PathBuf {
-        self.file.with_extension("memory.md")
     }
 }
 
@@ -241,7 +239,13 @@ fn flag(key: &str, v: &str) -> Result<bool, String> {
 
 /// `---` frontmatter of `key: value` lines, then the instructions. A file with
 /// no frontmatter is all instructions.
-pub fn parse(name: &str, file: &Path, src: &str) -> Result<Def, String> {
+pub fn parse(
+    name: &str,
+    file: &Path,
+    src: &str,
+    dir: &str,
+    memory: PathBuf,
+) -> Result<Def, String> {
     let (head, body) = match src.strip_prefix("---\n") {
         Some(rest) => rest
             .split_once("\n---")
@@ -254,14 +258,14 @@ pub fn parse(name: &str, file: &Path, src: &str) -> Result<Def, String> {
         description: String::new(),
         schedule: None,
         model: None,
-        dir: home()
-            .map(|h| h.to_string_lossy().into_owned())
-            .unwrap_or_default(),
+        dir: dir.to_owned(),
         enabled: true,
         check: None,
         unattended: false,
         body: body.to_owned(),
         file: file.to_owned(),
+        memory,
+        project: None,
     };
     for line in head.lines().filter(|l| !l.trim().is_empty()) {
         let (k, v) = line
@@ -336,7 +340,7 @@ pub struct Loaded {
     pub def: Result<Def, String>,
 }
 
-pub fn load(dir: &Path) -> Vec<Loaded> {
+fn load_dir(dir: &Path, memories: &Path, project: Option<&Path>) -> Vec<Loaded> {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -351,6 +355,10 @@ pub fn load(dir: &Path) -> Vec<Loaded> {
         })
         .collect();
     files.sort();
+    let base = project
+        .map(|p| p.to_string_lossy().into_owned())
+        .or_else(|| home().map(|h| h.to_string_lossy().into_owned()))
+        .unwrap_or_default();
     files
         .into_iter()
         .filter_map(|p| {
@@ -358,7 +366,19 @@ pub fn load(dir: &Path) -> Vec<Loaded> {
             let def = if valid_name(&name) {
                 std::fs::read_to_string(&p)
                     .map_err(|e| e.to_string())
-                    .and_then(|s| parse(&name, &p, &s))
+                    .and_then(|s| {
+                        parse(
+                            &name,
+                            &p,
+                            &s,
+                            &base,
+                            memories.join(format!("{name}.memory.md")),
+                        )
+                    })
+                    .map(|mut d| {
+                        d.project = project.map(Path::to_owned);
+                        d
+                    })
                     .map_err(|e| format!("{}: {e}", p.display()))
             } else {
                 Err(format!("{}: names are a-z, 0-9 and -", p.display()))
@@ -366,6 +386,25 @@ pub fn load(dir: &Path) -> Vec<Loaded> {
             Some(Loaded { name, file: p, def })
         })
         .collect()
+}
+
+/// The user's stems, then those of each trusted project root; a name the user
+/// already has shadows the project's.
+pub fn load(user: &Path, projects: &[PathBuf]) -> Vec<Loaded> {
+    let mut out = load_dir(user, user, None);
+    for root in projects {
+        for mut l in load_dir(&root.join(".plasma/stems"), user, Some(root)) {
+            if let Some(first) = out.iter().find(|o| o.name == l.name) {
+                l.def = Err(format!(
+                    "{}: shadowed by {}",
+                    l.file.display(),
+                    first.file.display()
+                ));
+            }
+            out.push(l);
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -491,7 +530,13 @@ mod tests {
     }
 
     fn parsed(src: &str) -> Result<Def, String> {
-        parse("job", Path::new("/x/job.md"), src)
+        parse(
+            "job",
+            Path::new("/x/job.md"),
+            src,
+            "/home/u",
+            PathBuf::from("/x/job.memory.md"),
+        )
     }
 
     #[test]
@@ -507,7 +552,8 @@ mod tests {
         assert_eq!(d.dir, "/tmp");
         assert!(!d.enabled);
         assert_eq!(d.body, "Do it.");
-        assert_eq!(d.memory(), Path::new("/x/job.memory.md"));
+        assert_eq!(d.memory, Path::new("/x/job.memory.md"));
+        assert_eq!(parsed("x")?.dir, "/home/u");
         let none = parsed("just text")?;
         assert!(none.enabled && none.schedule.is_none() && none.body == "just text");
         Ok(())

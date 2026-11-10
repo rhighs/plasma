@@ -70,15 +70,27 @@ impl Kernel {
         self.inner.cfg.stems.as_deref()
     }
 
+    fn stem_load(&self) -> Vec<stem::Loaded> {
+        let Some(dir) = self.stems_dir() else {
+            return Vec::new();
+        };
+        let roots = self
+            .inner
+            .cfg
+            .stem_projects
+            .clone()
+            .unwrap_or_else(crate::prompt::trusted);
+        stem::load(dir, &roots)
+    }
+
     fn offset(&self) -> i64 {
         self.inner.cfg.utc_offset.unwrap_or_else(stem::local_offset)
     }
 
     fn stem_def(&self, name: &str) -> Result<Def> {
-        let dir = self
-            .stems_dir()
+        self.stems_dir()
             .ok_or_else(|| Error::Config("stems are off".into()))?;
-        stem::load(dir)
+        self.stem_load()
             .into_iter()
             .find(|l| l.name == name)
             .ok_or_else(|| Error::Invalid(format!("no stem {name}")))?
@@ -122,12 +134,9 @@ impl Kernel {
     }
 
     pub fn stems(&self, now_ms: i64) -> Result<Vec<Info>> {
-        let Some(dir) = self.stems_dir() else {
-            return Ok(Vec::new());
-        };
         let off = self.offset();
         let mut out = Vec::new();
-        for l in stem::load(dir) {
+        for l in self.stem_load() {
             let last = self.stem_runs(&l.name, 1)?.into_iter().next();
             out.push(match l.def {
                 Ok(d) => Info {
@@ -187,8 +196,11 @@ impl Kernel {
         } else {
             String::new()
         };
-        let mem = d.memory();
+        let mem = d.memory.clone();
         if !mem.exists() {
+            if let Some(parent) = mem.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| Error::Config(e.to_string()))?;
+            }
             std::fs::write(&mem, "")
                 .map_err(|e| Error::Config(format!("{}: {e}", mem.display())))?;
         }
@@ -223,12 +235,9 @@ impl Kernel {
     /// Fires every enabled stem whose latest scheduled time has passed since
     /// its last run, once; a stem still running is skipped.
     pub async fn stem_tick(&self, now_ms: i64) -> Vec<(String, String)> {
-        let Some(dir) = self.stems_dir() else {
-            return Vec::new();
-        };
         let (now, off) = (now_ms / 1000, self.offset());
         let mut fired = Vec::new();
-        for l in stem::load(dir) {
+        for l in self.stem_load() {
             let Ok(d) = l.def else { continue };
             let Some(due) = d
                 .enabled
@@ -264,16 +273,23 @@ impl Kernel {
         if !stem::valid_name(&d.name) {
             return Err(Error::Invalid("a stem name is a-z, 0-9 and -".into()));
         }
-        let file = dir.join(format!("{}.md", d.name));
+        let file = if create {
+            dir.join(format!("{}.md", d.name))
+        } else {
+            d.file.clone()
+        };
         if create && file.exists() {
             return Err(Error::Invalid(format!("stem {} already exists", d.name)));
         }
         std::fs::create_dir_all(dir).map_err(|e| Error::Config(e.to_string()))?;
         let mut d = d.clone();
         d.file = file.clone();
+        if create {
+            d.memory = dir.join(format!("{}.memory.md", d.name));
+        }
         std::fs::write(&file, stem::render(&d))
             .map_err(|e| Error::Config(format!("{}: {e}", file.display())))?;
-        let mem = d.memory();
+        let mem = d.memory;
         if !mem.exists() {
             std::fs::write(&mem, "").map_err(|e| Error::Config(e.to_string()))?;
         }
@@ -290,7 +306,7 @@ impl Kernel {
     pub fn stem_remove(&self, name: &str) -> Result<()> {
         let d = self.stem_def(name)?;
         std::fs::remove_file(&d.file).map_err(|e| Error::Config(e.to_string()))?;
-        let _ = std::fs::remove_file(d.memory());
+        let _ = std::fs::remove_file(d.memory);
         Ok(())
     }
 
@@ -306,7 +322,7 @@ impl Kernel {
         Some(format!(
             "You are the stem {name}, running on a {trigger} trigger with no one watching. Your instructions:\n{}\n\nYour memory file is {}: read it first and append short notes on what you did and learned. Finish with a brief report. A permission you need may wait for the user; do what you can without it.",
             d.body,
-            d.memory().display()
+            d.memory.display()
         ))
     }
 
@@ -414,6 +430,8 @@ impl Kernel {
                         unattended: false,
                         body: String::new(),
                         file: PathBuf::new(),
+                        memory: PathBuf::new(),
+                        project: None,
                     }
                 } else {
                     self.stem_def(&n).map_err(fail)?

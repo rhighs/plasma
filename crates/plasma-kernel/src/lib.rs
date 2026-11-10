@@ -169,6 +169,8 @@ pub struct Config {
     pub buffer: Buffer,
     /// Where stems live; `None` turns them off.
     pub stems: Option<PathBuf>,
+    /// Project roots whose `.plasma/stems` apply; the trusted projects when `None`.
+    pub stem_projects: Option<Vec<PathBuf>>,
     /// Seconds east of UTC for stem schedules; the system's when `None`.
     pub utc_offset: Option<i64>,
 }
@@ -198,6 +200,7 @@ impl Config {
             cache: cache::Cache::default(),
             buffer: Buffer::default(),
             stems: None,
+            stem_projects: None,
             utc_offset: None,
         }
     }

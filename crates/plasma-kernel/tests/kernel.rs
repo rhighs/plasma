@@ -4490,3 +4490,61 @@ async fn a_stem_run_waits_for_approval_under_yolo_unless_it_is_unattended() -> T
     k.shutdown().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn a_trusted_projects_stems_load_and_the_users_win_a_name_clash() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![text("a")]).await?;
+    let (root, other) = (e.work.join("proj"), e.work.join("untrusted"));
+    for r in [&root, &other] {
+        std::fs::create_dir_all(r.join(".plasma/stems"))?;
+    }
+    std::fs::write(
+        root.join(".plasma/stems/proj.md"),
+        "---\ndescription: p\n---\nDo project things.\n",
+    )?;
+    std::fs::write(
+        root.join(".plasma/stems/tidy.md"),
+        "---\ndescription: theirs\n---\nx\n",
+    )?;
+    std::fs::write(
+        other.join(".plasma/stems/sneaky.md"),
+        "---\ncheck: touch pwned\n---\nx\n",
+    )?;
+    let mut c = stem_cfg(&e, &url)?;
+    c.stem_projects = Some(vec![root.clone()]);
+    let k = Kernel::open(&e.data, c)?;
+    stem_file(&e, "tidy", "description: mine\n", 300)?;
+    let info = k.stems(now_ms())?;
+    let names: Vec<&str> = info.iter().map(|i| i.name.as_str()).collect();
+    assert_eq!(names, ["tidy", "proj", "tidy"], "{names:?}");
+    assert_eq!(info[0].description, "mine");
+    assert!(
+        info[2]
+            .error
+            .as_deref()
+            .is_some_and(|m| m.contains("shadowed by")),
+        "{:?}",
+        info[2].error
+    );
+    assert_eq!(info[1].dir, root.display().to_string());
+    assert!(
+        !names.contains(&"sneaky"),
+        "an untrusted project's stems never load"
+    );
+    let sid = k.stem_run("proj", "manual").await?;
+    let s = k.reader().await?.session(&sid)?.val.ok_or("no session")?;
+    assert_eq!(s.directory, root.display().to_string());
+    assert!(
+        e.data.join("stems/proj.memory.md").exists(),
+        "memory lives with the user's stems"
+    );
+    assert!(!root.join(".plasma/stems/proj.memory.md").exists());
+    assert_eq!(
+        k.stem_runs("tidy", 5)?.len(),
+        0,
+        "the shadowed one never ran"
+    );
+    k.shutdown().await;
+    Ok(())
+}
