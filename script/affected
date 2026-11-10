@@ -1,0 +1,68 @@
+#!/bin/sh
+# usage: script/affected [test|clippy|list] [--base <ref>|--staged|--worktree] [-- <cargo args>]
+set -eu
+cd "$(dirname "$0")/.."
+
+mode=test
+base=origin/main
+src=base
+while [ $# -gt 0 ]; do
+  case "$1" in
+    test|clippy|list) mode=$1 ;;
+    --base) base=$2; src=base; shift ;;
+    --staged) src=staged ;;
+    --worktree) src=worktree ;;
+    --) shift; break ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+
+case "$src" in
+  base) files=$(git diff --name-only "$base"...HEAD) ;;
+  staged) files=$(git diff --name-only --cached) ;;
+  worktree) files=$( { git diff --name-only "$base"...HEAD; git diff --name-only HEAD; git ls-files --others --exclude-standard; } | sort -u ) ;;
+esac
+
+all=$(ls crates)
+if [ -z "$files" ]; then
+  echo "affected: no changes"
+  exit 0
+fi
+
+if printf '%s\n' "$files" | grep -Eq '^(Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|clippy\.toml)$'; then
+  set_=$all
+else
+  direct=$(printf '%s\n' "$files" | sed -n 's|^crates/\([^/]*\)/.*|\1|p' | sort -u)
+  if [ -z "$direct" ]; then
+    echo "affected: nothing to build or test"
+    exit 0
+  fi
+  set_=$direct
+  for c in $direct; do
+    deps=$(cargo tree --workspace -i "$c" -e normal,dev,build --prefix none 2>/dev/null | awk '{print $1}' | sort -u)
+    for d in $deps; do
+      [ -d "crates/$d" ] && set_="$set_
+$d"
+    done
+  done
+  set_=$(printf '%s\n' "$set_" | sort -u)
+fi
+
+n=$(printf '%s\n' "$set_" | wc -l | tr -d ' ')
+total=$(printf '%s\n' "$all" | wc -l | tr -d ' ')
+if [ "$n" = "$total" ]; then
+  echo "affected: every crate"
+else
+  echo "affected: $(printf '%s' "$set_" | tr '\n' ' ')"
+fi
+
+[ "$mode" = list ] && exit 0
+
+args=""
+for c in $set_; do args="$args -p $c"; done
+
+if [ "$mode" = clippy ]; then
+  exec cargo clippy $args --all-targets "$@" -- -D warnings
+fi
+exec cargo test $args "$@"
