@@ -823,7 +823,7 @@ impl Kernel {
     /// MCP tools ask under the tool name `mcp` with the full tool name as the
     /// subject, so `pattern = "mcp__github__*"` covers one server.
     async fn dispatch(&self, sid: &str, name: &str, input: Value, ctx: &Ctx) -> ToolRes {
-        if name == "shell" {
+        if matches!(name, "shell" | "bash") {
             if plasma_tools::shell_is_background(&input) {
                 return self.shell_bg(sid, input, ctx).await;
             }

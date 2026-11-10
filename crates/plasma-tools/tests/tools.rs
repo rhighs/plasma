@@ -338,7 +338,11 @@ async fn shell_streams_output_and_reports_the_exit_code() -> R {
     )
     .await?;
     assert_eq!(out.exit, Some(3));
-    assert!(out.text.contains("hi") && out.text.contains("oops") && out.text.ends_with("(exit 3)"));
+    assert!(
+        out.text.contains("hi")
+            && out.text.contains("oops")
+            && out.text.ends_with("\nExit code: 3")
+    );
     drop(c);
     let mut streamed = String::new();
     while let Some(chunk) = rx.recv().await {
@@ -355,7 +359,7 @@ async fn shell_cwd_inside_the_root_runs_there_without_asking() -> R {
     let (ask, log) = answer(Reply::Deny(None));
     let c = ctx(dir.path(), allow_shell()?, ask);
     let out = run("shell", json!({ "command": "pwd", "cwd": "sub" }), &c).await?;
-    assert!(out.text.trim_end().ends_with("/sub"), "{}", out.text);
+    assert!(out.text.contains("/sub\n"), "{}", out.text);
     assert!(asked(&log).is_empty());
     Ok(())
 }
@@ -371,7 +375,7 @@ async fn shell_cwd_outside_the_root_asks_even_when_shell_is_allowed() -> R {
     let c = ctx(&root, allow_shell()?, ask);
     let cwd = other.display().to_string();
     let out = run("shell", json!({ "command": "pwd", "cwd": cwd }), &c).await?;
-    assert!(out.text.trim_end().ends_with("/other"), "{}", out.text);
+    assert!(out.text.contains("/other\n"), "{}", out.text);
     assert!(matches!(
         asked(&log).first(),
         Some(Request::Permission { outside: true, .. })
@@ -578,13 +582,13 @@ async fn a_prefix_allow_rule_asks_for_a_chained_command() -> R {
         run("shell", json!({ "command": "echo hi" }), &c)
             .await?
             .text,
-        "hi\n"
+        "hi\nExit code: 0"
     );
     assert_eq!(
         run("shell", json!({ "command": "echo a; echo b" }), &c)
             .await?
             .text,
-        "a\nb\n"
+        "a\nb\nExit code: 0"
     );
     assert!(asked(&log).is_empty());
     let chained = [
@@ -650,7 +654,7 @@ async fn large_output_keeps_running_and_failures_keep_the_tail() -> R {
     )
     .await?;
     assert!(out.text.starts_with("(first "), "{}", &out.text[..40]);
-    assert!(out.text.ends_with("y\ndone\n"));
+    assert!(out.text.ends_with("y\ndone\nExit code: 0"));
     assert!(out.text.len() < 100 * 1024);
 
     let err = run(
@@ -736,4 +740,125 @@ fn only_a_lone_sleep_of_thirty_seconds_or_more_counts() {
     assert!(!long("echo x; sleep 60"));
     assert!(!long("sleepy 60"));
     assert!(!long("sleep 60d"));
+}
+
+#[tokio::test]
+async fn read_counts_from_the_end_and_recovers_past_it() -> R {
+    let dir = tempfile::tempdir()?;
+    let body: String = (1..=30).map(|i| format!("l{i}\n")).collect();
+    std::fs::write(dir.path().join("a.txt"), body)?;
+    let (ask, _) = answer(Reply::Allow);
+    let c = ctx(dir.path(), Rules::default(), ask);
+    let tail = run("read", json!({ "path": "a.txt", "offset": -3 }), &c).await?;
+    assert_eq!(tail.text, "28\tl28\n29\tl29\n30\tl30\n");
+    let all = run("read", json!({ "path": "a.txt", "offset": -500 }), &c).await?;
+    assert!(all.text.starts_with("1\tl1\n") && all.text.ends_with("30\tl30\n"));
+    let past = run("read", json!({ "path": "a.txt", "offset": 99 }), &c).await?;
+    assert!(
+        past.text.starts_with(
+            "(offset 99 is past the end; the file has 30 lines; showing 11-30)\n11\tl11\n"
+        ),
+        "{}",
+        past.text
+    );
+    assert!(past.text.ends_with("30\tl30\n"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn read_of_a_missing_file_suggests_close_names() -> R {
+    let dir = tempfile::tempdir()?;
+    std::fs::create_dir_all(dir.path().join("src/deep"))?;
+    std::fs::write(dir.path().join("README.md"), "x")?;
+    std::fs::write(dir.path().join("main.rs"), "x")?;
+    std::fs::write(dir.path().join("src/deep/lib.rs"), "x")?;
+    let (ask, _) = answer(Reply::Allow);
+    let c = ctx(dir.path(), Rules::default(), ask);
+    let msg = |p: &str| {
+        let c = &c;
+        let p = p.to_owned();
+        async move {
+            run("read", json!({ "path": p }), c)
+                .await
+                .map_err(|e| e.to_string())
+                .err()
+                .unwrap_or_default()
+        }
+    };
+    assert!(msg("ReadMe.txt").await.contains("did you mean README.md"));
+    assert!(msg("main.py").await.contains("did you mean main.rs"));
+    assert!(msg("mian.rs").await.contains("did you mean main.rs"));
+    let nope = msg("src/gone/lib.rs").await;
+    assert!(
+        nope.contains("folder src/gone does not exist, the nearest existing folder is src")
+            && !nope.contains("the project has src/deep/lib.rs"),
+        "{nope}"
+    );
+    let abs = msg("/elsewhere/src/deep/lib.rs").await;
+    assert!(abs.contains("the project has src/deep/lib.rs"), "{abs}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn edit_that_misses_shows_the_closest_lines_or_the_applied_change() -> R {
+    let dir = tempfile::tempdir()?;
+    std::fs::write(
+        dir.path().join("a.rs"),
+        "fn main() {\n    let total = compute(1, 2);\n    println!(\"{total}\");\n}\n",
+    )?;
+    let (ask, _) = answer(Reply::Allow);
+    let c = ctx(dir.path(), Rules::default(), ask);
+    run("read", json!({ "path": "a.rs" }), &c).await?;
+    let err = run(
+        "edit",
+        json!({ "path": "a.rs", "old": "    let total = compute(1, 3);", "new": "    let total = 7;" }),
+        &c,
+    )
+    .await
+    .err()
+    .map(|e| e.to_string())
+    .unwrap_or_default();
+    assert!(
+        err.contains("old text not found in a.rs; closest lines:\n")
+            && err.contains("2\t    let total = compute(1, 2);"),
+        "{err}"
+    );
+    let done = run(
+        "edit",
+        json!({ "path": "a.rs", "old": "    let total = compute(9, 9);", "new": "    println!(\"{total}\");" }),
+        &c,
+    )
+    .await
+    .err()
+    .map(|e| e.to_string())
+    .unwrap_or_default();
+    assert!(done.contains("already contains the new text"), "{done}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn shell_reports_signals_timeouts_and_the_bash_alias() -> R {
+    let dir = tempfile::tempdir()?;
+    let (ask, _) = answer(Reply::Deny(None));
+    let c = ctx(dir.path(), allow_shell()?, ask);
+    let ok = run("bash", json!({ "command": "echo hi" }), &c).await?;
+    assert_eq!(ok.text, "hi\nExit code: 0");
+    let killed = run("shell", json!({ "command": "kill -TERM $$" }), &c).await?;
+    assert!(
+        killed.text.ends_with("Exit code: killed by SIGTERM"),
+        "{}",
+        killed.text
+    );
+    let err = run("shell", json!({ "command": "sleep 5", "timeout": 100 }), &c)
+        .await
+        .err()
+        .map(|e| e.to_string())
+        .unwrap_or_default();
+    assert!(
+        err.starts_with(
+            "timed out after 100ms; the process was killed. Retry with a larger timeout"
+        ),
+        "{err}"
+    );
+    Ok(())
 }

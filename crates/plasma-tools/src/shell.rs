@@ -15,7 +15,7 @@ use crate::permission::check;
 use crate::{Chunk, Ctx, Error, Output, Stream};
 
 const DEFAULT_TIMEOUT: u64 = 120_000;
-const MAX_TIMEOUT: u64 = 600_000;
+pub(crate) const MAX_TIMEOUT: u64 = 600_000;
 const KEEP: usize = 30 * 1024;
 const LOG_CAP: usize = 5 * 1024 * 1024;
 const TAIL_LINES: usize = 40;
@@ -224,10 +224,13 @@ pub(crate) async fn run(args: ShellArgs, ctx: &Ctx) -> Result<Output, Error> {
         });
     }
     let exit = status.and_then(|s| s.code());
-    match exit {
-        Some(0) => {}
-        Some(code) => text.push_str(&format!("\n(exit {code})")),
-        None => text.push_str("\n(killed by a signal)"),
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    match (exit, status) {
+        (Some(code), _) => text.push_str(&format!("Exit code: {code}")),
+        (None, Some(st)) => text.push_str(&format!("Exit code: killed by {}", signal(&st))),
+        (None, None) => text.push_str("Exit code: unknown"),
     }
     Ok(Output {
         text,
@@ -326,3 +329,26 @@ fn kill_group(pid: Option<u32>) {
 
 #[cfg(not(unix))]
 fn kill_group(_: Option<u32>) {}
+
+#[cfg(unix)]
+fn signal(st: &std::process::ExitStatus) -> String {
+    use std::os::unix::process::ExitStatusExt;
+    match st.signal() {
+        Some(1) => "SIGHUP".into(),
+        Some(2) => "SIGINT".into(),
+        Some(3) => "SIGQUIT".into(),
+        Some(6) => "SIGABRT".into(),
+        Some(9) => "SIGKILL".into(),
+        Some(11) => "SIGSEGV".into(),
+        Some(13) => "SIGPIPE".into(),
+        Some(14) => "SIGALRM".into(),
+        Some(15) => "SIGTERM".into(),
+        Some(n) => format!("signal {n}"),
+        None => "a signal".into(),
+    }
+}
+
+#[cfg(not(unix))]
+fn signal(_: &std::process::ExitStatus) -> String {
+    "a signal".into()
+}

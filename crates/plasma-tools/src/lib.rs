@@ -110,17 +110,27 @@ impl fmt::Display for Error {
             Self::Cancelled => f.write_str("cancelled"),
             Self::Timeout(d, out) if out.is_empty() => write!(
                 f,
-                "timed out after {}ms; the process was killed",
-                d.as_millis()
+                "timed out after {}ms; the process was killed. {}",
+                d.as_millis(),
+                retry(*d)
             ),
             Self::Timeout(d, out) => write!(
                 f,
-                "timed out after {}ms; the process was killed. Output:\n{out}",
-                d.as_millis()
+                "timed out after {}ms; the process was killed. {} Output:\n{out}",
+                d.as_millis(),
+                retry(*d)
             ),
             Self::Rule(msg) => write!(f, "invalid permission rule: {msg}"),
             Self::Failed(msg) => f.write_str(msg),
         }
+    }
+}
+
+fn retry(d: Duration) -> &'static str {
+    if d.as_millis() < u128::from(shell::MAX_TIMEOUT) {
+        "Retry with a larger timeout (ms, max 600000) or run_in_background."
+    } else {
+        "That is the maximum timeout; use run_in_background."
     }
 }
 
@@ -141,7 +151,7 @@ pub fn all() -> Vec<ToolSpec> {
     vec![
         ToolSpec {
             name: "read",
-            description: "Read a text file as numbered lines, at most 2000 per call. For a large file, read only the range you need with offset (1-based line) and limit.",
+            description: "Read a text file as numbered lines, at most 2000 per call. For a large file, read only the range you need with offset (1-based line; negative counts from the end) and limit.",
             schema: obj(json!({ "path": s, "offset": i, "limit": i }), &["path"]),
         },
         ToolSpec {
@@ -216,7 +226,7 @@ pub async fn run(name: &str, args: Value, ctx: &Ctx) -> Result<Output, Error> {
         "edit" => fs::edit(parse(args)?, ctx).await,
         "glob" => search::glob(parse(args)?, ctx).await,
         "grep" => search::grep(parse(args)?, ctx).await,
-        "shell" => shell::run(parse(args)?, ctx).await,
+        "shell" | "bash" => shell::run(parse(args)?, ctx).await,
         "web_fetch" => web::fetch(parse(args)?, ctx).await,
         "web_search" => websearch::run(parse(args)?, ctx).await,
         "question" => form::ask_user(args, ctx).await,
