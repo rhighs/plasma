@@ -1221,6 +1221,56 @@ async fn an_aclp_context_decision_records_its_text_and_counts() -> Test {
     Ok(())
 }
 
+/// The decisions one prompt records with an endpoint that answers `reply`.
+async fn context_decisions(reply: Value) -> Result<Vec<Value>, Box<dyn std::error::Error>> {
+    let e = env()?;
+    let (url, _) = serve(vec![text("ok")]).await?;
+    let schema = result_schema()?;
+    let cbs = Callbacks::new().request(&schema, move |_: InputSubmittedParams| {
+        let reply = reply.clone();
+        async move { Ok::<_, std::convert::Infallible>(reply) }
+    });
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}/events", listener.local_addr()?);
+    tokio::spawn(Server::new(cbs, ServerOptions::new())?.serve(listener, std::future::pending()));
+    let mut c = cfg(&e.data, &url);
+    c.aclp.push(Binding::new(
+        "memory",
+        &["input.submitted"],
+        &endpoint,
+        Delivery::Request,
+    ));
+    let k = Kernel::open(&e.data, c)?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "hello").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    let out = of(&events(&k, &sid).await?, kind::HOOK_DECISION)
+        .into_iter()
+        .filter(|d| d.data["actor"] == "memory")
+        .map(|d| d.data["outcome"].clone())
+        .collect();
+    k.shutdown().await;
+    Ok(out)
+}
+
+#[tokio::test]
+async fn context_items_may_be_objects_with_content_and_an_empty_context_is_no_decision() -> Test {
+    let got = context_decisions(json!({ "context": [
+        { "id": "mem-1", "content": "use tabs" },
+        { "id": "mem-2", "content": "be brief" }
+    ] }))
+    .await?;
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0]["context"], json!(["use tabs", "be brief"]));
+    assert!(
+        context_decisions(json!({ "context": [] }))
+            .await?
+            .is_empty()
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn set_aclp_swaps_bindings_for_later_events() -> Test {
     let e = env()?;

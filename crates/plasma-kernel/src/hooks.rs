@@ -278,8 +278,9 @@ pub(crate) fn client_for(
     Client::new(opts).map_err(|e| e.to_string())
 }
 
-/// Plasma's result contract for ACLP request callbacks; an empty object is a
-/// no-op. Precedence: `decision`, then `arguments`, then `context`.
+/// Plasma's result contract for ACLP request callbacks; an empty object or an
+/// empty `context` is a no-op. Precedence: `decision`, then `arguments`, then
+/// `context`, whose items are text or `{ "content": text }` objects.
 pub fn result_schema() -> Result<ResultSchema<Value>, aclp::SchemaError> {
     ResultSchema::new(json!({
         "$schema": "http://json-schema.org/draft-07/schema#",
@@ -288,7 +289,19 @@ pub fn result_schema() -> Result<ResultSchema<Value>, aclp::SchemaError> {
             "decision": { "enum": ["allow", "deny"] },
             "reason": { "type": "string" },
             "arguments": { "type": "object" },
-            "context": { "type": "array", "items": { "type": "string" } }
+            "context": {
+                "type": "array",
+                "items": {
+                    "anyOf": [
+                        { "type": "string" },
+                        {
+                            "type": "object",
+                            "properties": { "content": { "type": "string" } },
+                            "required": ["content"]
+                        }
+                    ]
+                }
+            }
         },
         "additionalProperties": false
     }))
@@ -424,15 +437,19 @@ fn reply(v: &Value, name: &str) -> Outcome {
     if let Some(a) = v.get("arguments") {
         return Outcome::Rewrite(a.clone());
     }
-    match v.get("context").and_then(Value::as_array) {
-        Some(c) => Outcome::Context(
-            c.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect(),
-        ),
-        None => Outcome::Noop,
+    let context: Vec<String> = v
+        .get("context")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|c| c.as_str().or_else(|| c["content"].as_str()))
+        .filter(|c| !c.trim().is_empty())
+        .map(str::to_owned)
+        .collect();
+    if context.is_empty() {
+        return Outcome::Noop;
     }
+    Outcome::Context(context)
 }
 
 /// Titles an untitled session from its first prompt, with no model call.
