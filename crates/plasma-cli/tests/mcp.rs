@@ -283,3 +283,37 @@ async fn the_real_endurance_server_lists_tools_through_the_native_client() -> R 
     assert!(st[0].tools > 0);
     Ok(())
 }
+
+fn unauthorized() -> R<String> {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let url = format!("http://{}/mcp", l.local_addr()?);
+    std::thread::spawn(move || {
+        for sock in l.incoming().flatten() {
+            let mut sock = sock;
+            let mut buf = [0u8; 4096];
+            let _ = sock.read(&mut buf);
+            let _ = sock.write_all(
+                b"HTTP/1.1 401 Unauthorized\r\nwww-authenticate: Bearer realm=\"mcp\"\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+            );
+        }
+    });
+    Ok(url)
+}
+
+#[test]
+fn a_server_that_answers_401_needs_a_login_and_logout_works_without_a_server() -> R {
+    let (home, repo) = setup()?;
+    let url = unauthorized()?;
+    let (ok, out) = plasma(home.path(), &repo, &["mcp", "add", "locked", "--url", &url])?;
+    assert!(ok, "{out}");
+    let (ok, out) = plasma(home.path(), &repo, &["mcp", "test", "locked"])?;
+    assert!(!ok, "{out}");
+    assert!(
+        out.contains("needs a login: run `plasma mcp login locked`"),
+        "{out}"
+    );
+    let (ok, out) = plasma(home.path(), &repo, &["mcp", "logout", "locked"])?;
+    assert!(ok && out.contains("logged out of locked"), "{out}");
+    Ok(())
+}
