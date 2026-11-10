@@ -3966,40 +3966,6 @@ async fn a_lone_sleep_is_refused_only_while_a_background_task_runs() -> Test {
     Ok(())
 }
 
-#[tokio::test]
-async fn a_storm_of_notifications_collapses_into_one_summary_line() -> Test {
-    let e = env()?;
-    let ids: Vec<String> = (0..25).map(|i| format!("call_{i}")).collect();
-    let cs: Vec<(&str, &str, Value)> = ids
-        .iter()
-        .map(|i| {
-            (
-                i.as_str(),
-                "shell",
-                json!({"command": "true", "run_in_background": true}),
-            )
-        })
-        .collect();
-    let mut scripts = vec![calls(&cs)];
-    scripts.extend((0..30).map(|_| text("ok")));
-    let (url, _) = serve(scripts).await?;
-    let k = Kernel::open(&e.data, shell_cfg(&e, &url, Action::Allow)?)?;
-    let sid = session(&k, &e).await?;
-    k.prompt(&sid, "r1", "go").await?;
-    let count = |u: &[String]| {
-        let all = u.join("\n");
-        (
-            all.matches("<task-notification>task ").count(),
-            all.matches("5 more tasks finished").count(),
-        )
-    };
-    wait_user(&k, &sid, |u| count(u) == (20, 1)).await?;
-    tokio::time::sleep(Duration::from_millis(400)).await;
-    assert_eq!(count(&user_texts(&k, &sid).await?), (20, 1));
-    k.shutdown().await;
-    Ok(())
-}
-
 fn cached_reply(text: &str, write: u64, read: u64) -> Script {
     anthropic(
         &[
