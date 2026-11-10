@@ -28,6 +28,7 @@ mod keys;
 mod mcp;
 mod paint;
 mod run;
+mod stem;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const HELP: &str = "plasma {v}
@@ -45,6 +46,8 @@ Usage:
   plasma config get|set|path       read or change one setting of ~/.plasma/config.toml; plasma config get
   plasma mcp <list|add|remove|enable|disable|test|import|endurance>
                                    manage MCP servers; plasma mcp --help
+  plasma stem <list|new|run|logs|pause|resume|edit|rm>
+                                   scheduled agents kept as files in ~/.plasma/stems; plasma stem --help
   plasma trust [--list]            let this project's .plasma allow rules and ACLP servers apply, or list trusted projects
   plasma aclp <list|add|remove|enable|disable|test>
                                    manage ACLP servers; plasma aclp --help
@@ -106,6 +109,11 @@ fn main() -> ExitCode {
                 Ok(0)
             }
             Some("mcp") => mcp::run(&args[1..]).await,
+            Some("stem") if matches!(args.get(1).map(String::as_str), Some("--help" | "-h")) => {
+                println!("{}", stem::USAGE);
+                Ok(0)
+            }
+            Some("stem") => stem::run(&args[1..]).await,
             Some("sessions") => insights::sessions(&Paths::get()?.data, &args[1..]),
             Some("trace") => insights::trace(&Paths::get()?.data, &args[1..]),
             Some("insights") => insights::insights(&Paths::get()?.data, &args[1..]),
@@ -680,6 +688,7 @@ async fn start(l: &Loaded, port: u16, yolo: bool) -> Result<Option<Running>, Str
     cfg.fast = l.fast;
     cfg.cache = l.cache;
     cfg.buffer = l.buffer;
+    cfg.stems = plasma_kernel::prompt::global().map(|g| g.join("stems"));
     cfg.rules = l.rules.clone();
     cfg.discover = true;
     cfg.web = Arc::clone(&l.web);

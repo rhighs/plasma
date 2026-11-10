@@ -90,10 +90,15 @@ Guidelines applied: `general/rust` (`GEN-RS-001`–`GEN-RS-020`),
 | `mcp.server.logout` | POST | `/api/mcp/server/{name}/logout` |
 | `mcp.import.list` | GET | `/api/mcp/import` |
 | `mcp.import.run` | POST | `/api/mcp/import` |
+| `stem.list` | GET | `/api/stem` |
+| `stem.set` | POST | `/api/stem/{name}` |
+| `stem.remove` | DELETE | `/api/stem/{name}` |
+| `stem.run` | POST | `/api/stem/{name}/run` |
+| `stem.run.list` | GET | `/api/stem/{name}/run` |
 | `experimental.mcp.connect` | POST | `/api/experimental/mcp/{server}/connect` |
 | `experimental.mcp.disconnect` | POST | `/api/experimental/mcp/{server}/disconnect` |
 
-Kept: 63 of 77 operations.
+Kept: 68 of 82 operations.
 
 ## Deferred HTTP operations
 
@@ -114,7 +119,7 @@ Kept: 63 of 77 operations.
 | `session.contextBreakdown` | GET | `/api/session/{sessionID}/context/breakdown` |
 | `mermaid.render` | POST | `/api/mermaid` |
 
-Deferred: 14 of 77 operations.
+Deferred: 14 of 82 operations.
 
 ## Kept events
 

@@ -14,8 +14,9 @@ use crate::types::{
     McpCandidate, McpConfig, McpDraft, McpImported, McpLogin, McpSaved, McpServer, MermaidDiagram,
     MermaidRequest, MessagePage, ModelInfo, ModelRef, OAuthAttempt, PermissionReply,
     PermissionRequest, ReferenceInfo, RetryResponse, ServerInfo, SessionExport, SessionInfo,
-    SessionPage, SkillInfo, TaskInfo, VcsFileStatus, VcsInfo, VcsResponse, WorkflowDefinition,
-    WorkflowDetail, WorkflowRun, WorkflowScript, WorkflowStep,
+    SessionPage, SkillInfo, StemInfo, StemPatch, StemRun, StemStarted, TaskInfo, VcsFileStatus,
+    VcsInfo, VcsResponse, WorkflowDefinition, WorkflowDetail, WorkflowRun, WorkflowScript,
+    WorkflowStep,
 };
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -1033,6 +1034,66 @@ operation!(
     &["ids"]
 );
 operation!(
+    STEM_LIST,
+    "stem.list",
+    Get,
+    "/api/stem",
+    Envelope,
+    200,
+    SchemaCheck::None,
+    &[],
+    QUERY_LOCATION,
+    &[]
+);
+operation!(
+    STEM_SET,
+    "stem.set",
+    Post,
+    "/api/stem/{name}",
+    Envelope,
+    200,
+    SchemaCheck::None,
+    &[],
+    QUERY_LOCATION,
+    &[]
+);
+operation!(
+    STEM_REMOVE,
+    "stem.remove",
+    Delete,
+    "/api/stem/{name}",
+    Empty,
+    204,
+    SchemaCheck::None,
+    &[],
+    QUERY_LOCATION,
+    &[]
+);
+operation!(
+    STEM_RUN,
+    "stem.run",
+    Post,
+    "/api/stem/{name}/run",
+    Envelope,
+    200,
+    SchemaCheck::None,
+    &[],
+    QUERY_LOCATION,
+    &[]
+);
+operation!(
+    STEM_RUN_LIST,
+    "stem.run.list",
+    Get,
+    "/api/stem/{name}/run",
+    Envelope,
+    200,
+    SchemaCheck::None,
+    &[],
+    QUERY_LOCATION,
+    &[]
+);
+operation!(
     MCP_CONNECT,
     "experimental.mcp.connect",
     Post,
@@ -1265,6 +1326,11 @@ pub const OPERATIONS: &[&OperationSpec] = &[
     &MCP_SERVER_LOGOUT,
     &MCP_IMPORT_LIST,
     &MCP_IMPORT_RUN,
+    &STEM_LIST,
+    &STEM_SET,
+    &STEM_REMOVE,
+    &STEM_RUN,
+    &STEM_RUN_LIST,
     &MCP_CONNECT,
     &MCP_DISCONNECT,
     &INTEGRATION_LIST,
@@ -1913,6 +1979,69 @@ impl Client {
             .send::<Value>(&MCP_SERVER_LOGOUT, &path, location_query(location), None)
             .await?;
         decode_empty(response).await
+    }
+
+    /// `GET /api/stem`.
+    pub async fn stems(&self, location: Option<&LocationQuery>) -> Result<Vec<StemInfo>> {
+        self.get::<DataEnvelope<Vec<StemInfo>>>(
+            &STEM_LIST,
+            STEM_LIST.path,
+            location_query(location),
+        )
+        .await
+        .map(|e| e.data)
+    }
+
+    /// `POST /api/stem/:name`: pause or resume by writing `enabled` to its file.
+    pub async fn stem_set(
+        &self,
+        name: &str,
+        patch: &StemPatch,
+        location: Option<&LocationQuery>,
+    ) -> Result<StemInfo> {
+        let path = render_path(STEM_SET.path, &[name]);
+        let response = self
+            .send(&STEM_SET, &path, location_query(location), Some(patch))
+            .await?;
+        decode_json::<DataEnvelope<StemInfo>>(response)
+            .await
+            .map(|e| e.data)
+    }
+
+    /// `DELETE /api/stem/:name`: removes its file and memory.
+    pub async fn stem_remove(&self, name: &str, location: Option<&LocationQuery>) -> Result<()> {
+        let path = render_path(STEM_REMOVE.path, &[name]);
+        let response = self
+            .send::<Value>(&STEM_REMOVE, &path, location_query(location), None)
+            .await?;
+        decode_empty(response).await
+    }
+
+    /// `POST /api/stem/:name/run`: one manual run, as a session.
+    pub async fn stem_run(
+        &self,
+        name: &str,
+        location: Option<&LocationQuery>,
+    ) -> Result<StemStarted> {
+        let path = render_path(STEM_RUN.path, &[name]);
+        let response = self
+            .send::<Value>(&STEM_RUN, &path, location_query(location), None)
+            .await?;
+        decode_json::<DataEnvelope<StemStarted>>(response)
+            .await
+            .map(|e| e.data)
+    }
+
+    /// `GET /api/stem/:name/run`: its latest runs, newest first.
+    pub async fn stem_runs(
+        &self,
+        name: &str,
+        location: Option<&LocationQuery>,
+    ) -> Result<Vec<StemRun>> {
+        let path = render_path(STEM_RUN_LIST.path, &[name]);
+        self.get::<DataEnvelope<Vec<StemRun>>>(&STEM_RUN_LIST, &path, location_query(location))
+            .await
+            .map(|e| e.data)
     }
 
     /// `GET /api/mcp/import`: servers other harnesses configure.

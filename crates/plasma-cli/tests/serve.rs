@@ -606,3 +606,91 @@ fn a_registration_that_does_not_answer_is_not_handed_to_the_tui() -> R {
     drop(serve);
     Ok(())
 }
+
+fn stdout(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+#[test]
+fn stems_are_listed_paused_run_and_removed_through_the_cli() -> R {
+    let env = Env::new()?;
+    let fake = provider()?;
+    let home = env.root.join("home");
+    let work = env.root.join("work");
+    let stems = home.join(".plasma/stems");
+    std::fs::create_dir_all(&work)?;
+    std::fs::create_dir_all(&stems)?;
+    let cell = home.join(".config/plasma/cells/fake");
+    std::fs::create_dir_all(&cell)?;
+    std::fs::write(
+        cell.join("cell.toml"),
+        format!(
+            "kind = \"provider\"\nwire = \"openai-chat\"\nbase_url = \"{}\"\n\n[[models]]\nid = \"m\"\n",
+            fake.url
+        ),
+    )?;
+    std::fs::write(home.join(".plasma/config.toml"), "model = \"fake/m\"\n")?;
+    let tidy = stems.join("tidy.md");
+    std::fs::write(
+        &tidy,
+        format!(
+            "---\ndescription: tidy up\nschedule: 0 3 * * *\ndir: {}\n---\nCheck things.\n",
+            work.display()
+        ),
+    )?;
+    std::fs::write(stems.join("bad.md"), "---\nbogus: 1\n---\nx\n")?;
+
+    let rows = |env: &Env| -> R<Value> {
+        let out = env.run(&["stem", "list", "--json"])?;
+        Ok(serde_json::from_str(&stdout(&out))?)
+    };
+    let listed = rows(&env)?;
+    let find = |v: &Value, n: &str| {
+        v.as_array()
+            .and_then(|a| a.iter().find(|s| s["name"] == n).cloned())
+    };
+    let t = find(&listed, "tidy").ok_or("no tidy")?;
+    assert_eq!(t["enabled"], true);
+    assert_eq!(t["schedule"], "0 3 * * *");
+    assert!(t["next"].as_i64().is_some_and(|n| n > 0), "{t}");
+    let b = find(&listed, "bad").ok_or("no bad")?;
+    assert!(
+        b["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("unknown key bogus") && e.contains("bad.md")),
+        "{b}"
+    );
+
+    let out = env.run(&["stem", "pause", "tidy"])?;
+    assert!(stdout(&out).contains("paused"), "{}", stdout(&out));
+    assert!(std::fs::read_to_string(&tidy)?.contains("enabled: false"));
+    assert_eq!(find(&rows(&env)?, "tidy").ok_or("gone")?["enabled"], false);
+    env.run(&["stem", "resume", "tidy"])?;
+    assert_eq!(find(&rows(&env)?, "tidy").ok_or("gone")?["enabled"], true);
+
+    let out = env.run(&["stem", "run", "tidy"])?;
+    let text = stdout(&out);
+    assert!(
+        text.contains("plasma -s "),
+        "{text} {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    until(|| fake.seen.load(Ordering::SeqCst))?;
+    let logs = stdout(&env.run(&["stem", "logs", "tidy"])?);
+    assert!(
+        logs.contains("manual") && logs.contains("running"),
+        "{logs}"
+    );
+    let human = stdout(&env.run(&["stem", "list"])?);
+    assert!(
+        human.contains("tidy") && human.contains("0 3 * * *") && human.contains("running"),
+        "{human}"
+    );
+    fake.release.store(true, Ordering::SeqCst);
+
+    let out = env.run(&["stem", "rm", "tidy", "-y"])?;
+    assert!(stdout(&out).contains("removed"), "{}", stdout(&out));
+    assert!(!tidy.exists());
+    assert!(find(&rows(&env)?, "tidy").is_none());
+    Ok(())
+}

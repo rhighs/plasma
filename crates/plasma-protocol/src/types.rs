@@ -1773,3 +1773,56 @@ pub struct MermaidRequest<'a> {
     pub source: &'a str,
     pub width: u16,
 }
+
+/// One run of a stem: a session, or a firing a `check` skipped.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StemRun {
+    #[serde(rename = "sessionID", default)]
+    pub session_id: Option<String>,
+    pub started: i64,
+    pub trigger: String,
+    pub status: String,
+    #[serde(default)]
+    pub running: bool,
+    #[serde(default)]
+    pub approval: bool,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+/// One stem from `stem.list`; `error` is set when its file does not parse.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StemInfo {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub schedule: Option<String>,
+    #[serde(default)]
+    pub next: Option<i64>,
+    pub enabled: bool,
+    #[serde(default)]
+    pub dir: String,
+    #[serde(default)]
+    pub file: String,
+    #[serde(default)]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub last: Option<StemRun>,
+}
+
+/// The session `stem.run` started.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct StemStarted {
+    #[serde(rename = "sessionID")]
+    pub session_id: String,
+}
+
+/// What `stem.set` changes.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct StemPatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+}

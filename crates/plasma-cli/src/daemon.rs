@@ -205,3 +205,12 @@ fn up(s: u64) -> String {
         _ => format!("{}d{}h", s / 86400, s % 86400 / 3600),
     }
 }
+
+/// The running server's address, starting one first when none runs.
+pub async fn connect() -> Result<(String, String), String> {
+    let l = crate::load()?;
+    if let Some(r) = read(&l.paths.registration()).filter(|r| r.pid.is_some_and(alive)) {
+        return Ok((r.url, r.password));
+    }
+    ensure(&l, l.yolo).await
+}

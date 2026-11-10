@@ -7,6 +7,7 @@ mod events;
 mod flows;
 mod login;
 mod mcp;
+mod stem;
 mod view;
 
 use std::collections::HashMap;
@@ -108,6 +109,8 @@ impl Drop for Subscriber {
 }
 
 /// Serves until `stop` fires. The kernel stays owned by the caller.
+const STEM_TICK: Duration = Duration::from_secs(15);
+
 pub async fn serve(
     k: Kernel,
     listener: TcpListener,
@@ -128,6 +131,19 @@ pub async fn serve(
         url,
         login: Mutex::new(None),
         listed: tokio::sync::Mutex::new(HashMap::new()),
+    });
+    let (k, halt) = (app.k.clone(), stop.clone());
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                () = halt.cancelled() => return,
+                () = tokio::time::sleep(STEM_TICK) => {}
+            }
+            let ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0));
+            k.stem_tick(ms).await;
+        }
     });
     loop {
         let sock = tokio::select! {
@@ -392,6 +408,7 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
         | "mcp.import.run"
         | "experimental.mcp.connect"
         | "experimental.mcp.disconnect") => mcp::handle(app, o, p, &dir(), body).await,
+        o if o.starts_with("stem.") => stem::handle(app, o, p, body).await,
         o if o.starts_with("integration.") => login::handle(app, o, p, &dir(), body).await,
         "session.list" => {
             let asc = asc(q)?;
@@ -1321,6 +1338,7 @@ mod tests {
             include_str!("flows.rs"),
             include_str!("login.rs"),
             include_str!("mcp.rs"),
+            include_str!("stem.rs"),
         ]
         .concat();
         let arm = |id: &str| {
