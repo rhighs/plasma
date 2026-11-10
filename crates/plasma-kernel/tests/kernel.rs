@@ -3272,28 +3272,41 @@ async fn a_goal_keeps_working_until_the_model_claims_it_complete() -> Test {
 }
 
 #[tokio::test]
-async fn a_goal_pauses_after_the_continuation_cap() -> Test {
+async fn a_goal_keeps_going_past_any_continuation_count() -> Test {
     let e = env()?;
     std::fs::write(e.work.join("a.txt"), "hi")?;
     let mut scripts = Vec::new();
-    for i in 0..26 {
+    for i in 0..30 {
         scripts.push(tool(&format!("c{i}"), "read", json!({"path": "a.txt"})));
         scripts.push(text("more to do"));
     }
+    scripts.push(text("GOAL COMPLETE"));
     let (url, _) = serve(scripts).await?;
     let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
     let sid = session(&k, &e).await?;
-    k.set_metadata(&sid, goal("never done")).await?;
-    let g = goal_is(&k, &sid, "paused").await?;
+    k.set_metadata(&sid, goal("long job")).await?;
+    let g = goal_is(&k, &sid, "completed").await?;
 
-    assert_eq!(g["reason"], "25 continuations used");
-    assert_eq!(g["loop"]["n"], 25);
-    let evs = events(&k, &sid).await?;
-    assert_eq!(of(&evs, kind::TURN_FINISHED).len(), 26);
-    assert_eq!(
-        descriptions(&evs).last().map(String::as_str),
-        Some("Goal paused: 25 continuations used")
-    );
+    assert_eq!(g["loop"]["n"], 30);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_goal_continues_when_a_turn_hits_the_step_limit() -> Test {
+    let e = env()?;
+    std::fs::write(e.work.join("a.txt"), "hi")?;
+    let scripts = vec![
+        tool("c0", "read", json!({"path": "a.txt"})),
+        text("GOAL COMPLETE"),
+    ];
+    let (url, _) = serve(scripts).await?;
+    let mut c = cfg(&e.data, &url);
+    c.max_steps = 1;
+    let k = Kernel::open(&e.data, c)?;
+    let sid = session(&k, &e).await?;
+    k.set_metadata(&sid, goal("read a.txt")).await?;
+    goal_is(&k, &sid, "completed").await?;
     k.shutdown().await;
     Ok(())
 }

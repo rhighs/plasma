@@ -7,7 +7,7 @@
 
 use crate::sanitise::{is_clean, sanitise};
 use crate::theme::{TextRole, Theme};
-use plasma_tui_core::goal::{self, GoalFooter, GoalState};
+use plasma_tui_core::goal::{GoalFooter, GoalState};
 use plasma_tui_core::{ContextUsage, UsageLevel};
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -629,10 +629,7 @@ const GOAL_TEXT_MIN: usize = 8;
 /// then as much of the text as fits. `None` when not even the state fits.
 fn goal_segment(goal: &GoalFooter, room: usize, overflow: &str) -> Option<Segment> {
     let (label, role) = match goal.state {
-        GoalState::Active if goal.used > 0 => (
-            format!("goal {}/{}", goal.used, goal::LOOP_CAP),
-            TextRole::Running,
-        ),
+        GoalState::Active if goal.used > 0 => (format!("goal {}", goal.used), TextRole::Running),
         GoalState::Active => ("goal".to_string(), TextRole::Running),
         GoalState::Paused => ("goal paused".to_string(), TextRole::Waiting),
         GoalState::Done => ("goal done".to_string(), TextRole::Done),

@@ -45,9 +45,6 @@ pub fn status(metadata: Option<&Value>) -> Option<&str> {
     goal(metadata)?.get("status")?.as_str()
 }
 
-/// The continuation cap the kernel enforces before it pauses a goal.
-pub const LOOP_CAP: u64 = 25;
-
 /// Where a goal stands, as the footer shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GoalState {

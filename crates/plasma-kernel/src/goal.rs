@@ -5,7 +5,6 @@ use crate::{Job, Kernel, Result, Synthetic, ev, id, kind};
 
 const COMPLETE: &str = "GOAL COMPLETE";
 const KEY: &str = "goal";
-const CAP: u64 = 25;
 const IDLE: u64 = 2;
 
 type Goal = Map<String, Value>;
@@ -94,8 +93,6 @@ fn why(reason: &str) -> &str {
         "interrupted" => "interrupted",
         "failed" => "the turn failed",
         "denied" => "a hook denied the prompt",
-        "length" => "the output limit was reached",
-        "max_steps" => "the step limit was reached",
         r => r,
     }
 }
@@ -174,7 +171,7 @@ impl Kernel {
     }
 
     /// Runs after each model turn: ends the goal on the completion line,
-    /// otherwise asks for one more turn, within the caps.
+    /// otherwise asks for one more turn.
     pub(crate) async fn goal_step(&self, sid: &str, out: &Outcome) -> Result<()> {
         let s = self.session(sid)?;
         if s.parent_id.is_some() {
@@ -189,7 +186,7 @@ impl Kernel {
         if field(g, "status") != "active" {
             return Ok(());
         }
-        if out.reason != "stop" {
+        if !matches!(out.reason, "stop" | "max_steps" | "length") {
             return self.goal_pause(sid, meta, why(out.reason)).await;
         }
         if done(&out.text) {
@@ -208,11 +205,6 @@ impl Kernel {
         if idle >= IDLE {
             return self
                 .goal_pause(sid, meta, "two continuations made no tool calls")
-                .await;
-        }
-        if n >= CAP {
-            return self
-                .goal_pause(sid, meta, &format!("{CAP} continuations used"))
                 .await;
         }
         let queued = self.runs().get(sid).is_some_and(|r| !r.queue.is_empty());

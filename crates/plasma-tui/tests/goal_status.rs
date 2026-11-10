@@ -66,7 +66,7 @@ fn the_goal_shows_at_every_width_and_tier_without_overflowing() {
             assert!(shown.contains("ctx"), "{width}: {shown}");
         }
         let wide = text(&input(Some(&g), true), 200, theme);
-        assert!(wide.contains("goal 3/25"), "{wide}");
+        assert!(wide.contains("goal 3"), "{wide}");
         assert!(wide.contains(TEXT), "{wide}");
         assert!(wide.contains("dithered"), "{wide}");
     }
@@ -118,7 +118,7 @@ fn each_state_has_its_own_role_and_wording() -> Result<(), Box<dyn std::error::E
         (goal(GoalState::Active, 0, None), "goal", TextRole::Running),
         (
             goal(GoalState::Active, 7, None),
-            "goal 7/25",
+            "goal 7",
             TextRole::Running,
         ),
         (
