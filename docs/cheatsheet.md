@@ -230,6 +230,8 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 |---|---|---|---|---|
 | `/skills` |  |  | client | Browse installed skills; enter mentions one in the draft. |
 | `/mcp [add\|import\|remove\|login\|logout <name>]` | `/mcps` |  | client | MCP servers: enter connects or disconnects, a adds, e edits, d deletes, i imports, l logs in, x logs out. |
+| `/mcp [add\|import\|remove <name>]` | `/mcps` |  | client | MCP servers: enter connects or disconnects, a adds, e edits, d deletes, i imports. |
+| `/stem [new]` | `/stems` |  | client | Stems: scheduled agents; enter opens the latest run, n germinates, r runs, p pauses, d deletes. |
 | `/aclp [add\|remove <name>\|enable\|disable\|test <name>\|recent]` |  |  | client | ACLP servers: a adds, d deletes, t tests, e toggles, enter shows what one did this session. |
 | `/connect [provider [key\|code]]` | `/login` |  | client | Log in to a provider: ChatGPT, an API key or a custom OpenAI-compatible URL. |
 | `/status` |  |  | client | Show the server version and the MCP servers' state. |

@@ -1253,7 +1253,7 @@ impl Runtime {
         use plasma_tui_core::Overlay;
         match self.state.overlays.top() {
             Some(Overlay::Form) => return self.send(Msg::FormInsert { value }),
-            Some(Overlay::Mcp | Overlay::Aclp | Overlay::Import) => {
+            Some(Overlay::Mcp | Overlay::Aclp | Overlay::Stems | Overlay::Import) => {
                 return self.send(Msg::OverlayKey { key: value });
             }
             _ => {}
@@ -1274,6 +1274,7 @@ impl Runtime {
             Some(
                 plasma_tui_core::Overlay::Mcp
                 | plasma_tui_core::Overlay::Aclp
+                | plasma_tui_core::Overlay::Stems
                 | plasma_tui_core::Overlay::Import,
             ) => return,
             _ => {}

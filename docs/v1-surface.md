@@ -200,12 +200,13 @@ None. A deferred surface emits no events because its emitters are deleted with i
 | `status` | client |
 | `aclp` | client |
 | `mcp` | client |
+| `stem` | client |
 | `workflows` | client |
 | `approvals` | client |
 | `ultracode` | client |
 | `compact` | client |
 
-Kept: 28 commands.
+Kept: 29 commands.
 
 ## Deferred TUI commands
 

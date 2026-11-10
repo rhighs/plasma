@@ -14,7 +14,7 @@ use crate::workflow::WorkflowState;
 use plasma_protocol::{
     AclpInfo, AgentInfo, CommandInfo, FileEntry, FormAnswer, FormField, FormInfo, FormOption,
     FormValue, IntegrationInfo, LocationInfo, McpServer, ModelInfo, ModelRef, PermissionReply,
-    PermissionRequest, ReferenceInfo, SkillInfo,
+    PermissionRequest, ReferenceInfo, SkillInfo, StemInfo,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -1027,6 +1027,7 @@ pub enum CatalogPart {
     Skills,
     Mcp,
     Aclp,
+    Stems,
     Integrations,
 }
 
@@ -1040,6 +1041,7 @@ impl CatalogPart {
             Self::Skills => crate::overlay::Overlay::Skills,
             Self::Mcp => crate::overlay::Overlay::Mcp,
             Self::Aclp => crate::overlay::Overlay::Aclp,
+            Self::Stems => crate::overlay::Overlay::Stems,
             Self::Integrations => crate::overlay::Overlay::Connect,
             Self::Commands => crate::overlay::Overlay::Palette,
             Self::References => crate::overlay::Overlay::Palette,
@@ -1058,6 +1060,7 @@ pub struct Catalog {
     pub skills: Loaded<SkillInfo>,
     pub mcp: Loaded<McpServer>,
     pub aclp: Loaded<AclpInfo>,
+    pub stems: Loaded<StemInfo>,
     pub integrations: Loaded<IntegrationInfo>,
     pub files: FileMatches,
 }

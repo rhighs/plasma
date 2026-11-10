@@ -84,6 +84,7 @@ pub struct Form {
 pub enum Confirm {
     Mcp(String),
     Aclp(String),
+    Stem(String),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -444,6 +445,10 @@ pub(crate) fn key(state: &mut AppState, overlay: Overlay, c: char) -> Vec<Effect
                 tell(state, &format!("removing {name}"));
                 vec![Effect::RemoveAclp { name }]
             }
+            Confirm::Stem(name) => {
+                tell(state, &format!("removing {name}"));
+                vec![Effect::RemoveStem { name }]
+            }
         };
     }
     match (overlay, c) {
@@ -473,6 +478,26 @@ pub(crate) fn key(state: &mut AppState, overlay: Overlay, c: char) -> Vec<Effect
                 vec![Effect::LogoutMcp { name }]
             })
             .unwrap_or_default(),
+        (Overlay::Stems, 'n') => {
+            state.overlays.close(Overlay::Stems);
+            crate::slash::germinate(state)
+        }
+        (Overlay::Stems, 'r') => selected(state, overlay)
+            .map(|name| {
+                tell(state, &format!("running {name}"));
+                vec![Effect::RunStem { name }]
+            })
+            .unwrap_or_default(),
+        (Overlay::Stems, 'p') => selected(state, overlay)
+            .and_then(|name| {
+                let stem = state.catalog.stems.items.iter().find(|s| s.name == name)?;
+                Some(vec![Effect::SetStem {
+                    enabled: !stem.enabled,
+                    name,
+                }])
+            })
+            .unwrap_or_default(),
+        (Overlay::Stems, 'd') => ask(state, overlay, Confirm::Stem),
         (Overlay::Aclp, 'a') => open_aclp(state),
         (Overlay::Aclp, 'd') => ask(state, overlay, Confirm::Aclp),
         (Overlay::Aclp, 't') => selected(state, overlay)

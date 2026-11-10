@@ -448,6 +448,7 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 CatalogPart::References => state.catalog.references.fail(error.clone()),
                 CatalogPart::Skills => state.catalog.skills.fail(error.clone()),
                 CatalogPart::Mcp => state.catalog.mcp.fail(error.clone()),
+                CatalogPart::Stems => state.catalog.stems.fail(error.clone()),
                 CatalogPart::Aclp => state.catalog.aclp.fail(error.clone()),
                 CatalogPart::Integrations => state.catalog.integrations.fail(error.clone()),
                 CatalogPart::Workflows => {}
@@ -641,6 +642,18 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.catalog.mcp.succeed(servers);
             settle(state, Overlay::Mcp);
             Vec::new()
+        }
+        Msg::StemsLoaded(stems) => {
+            state.catalog.stems.succeed(stems);
+            settle(state, Overlay::Stems);
+            Vec::new()
+        }
+        Msg::StemsChanged => {
+            if let Some(surface) = state.overlays.surface_mut(Overlay::Stems) {
+                surface.begin();
+            }
+            state.catalog.stems.begin();
+            vec![Effect::FetchStems]
         }
         Msg::IntegrationsLoaded(integrations) => {
             state.catalog.integrations.succeed(integrations);
@@ -882,7 +895,7 @@ fn follow_directory(state: &mut AppState, info: &SessionInfo) -> Vec<Effect> {
     }]
 }
 
-fn select_session(state: &mut AppState, session_id: &str) -> Vec<Effect> {
+pub(crate) fn select_session(state: &mut AppState, session_id: &str) -> Vec<Effect> {
     if state.active_session.as_deref() != Some(session_id) {
         state.scroll.reset();
     }
@@ -991,6 +1004,13 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
             }
             effects.push(Effect::FetchMcp);
             effects.push(Effect::FetchMcpCandidates);
+        }
+        Overlay::Stems => {
+            state.catalog.stems.begin();
+            if let Some(surface) = state.overlays.surface_mut(overlay) {
+                surface.begin();
+            }
+            effects.push(Effect::FetchStems);
         }
         Overlay::Aclp => {
             state.catalog.aclp.begin();
@@ -1101,6 +1121,30 @@ fn overlay_accept(state: &mut AppState) -> Vec<Effect> {
                 }]
             }
         },
+        Overlay::Stems if row.id.starts_with('@') => {
+            state.overlays.close(Overlay::Stems);
+            slash::germinate(state)
+        }
+        Overlay::Stems => {
+            let id = state
+                .catalog
+                .stems
+                .items
+                .iter()
+                .find(|stem| stem.name == row.id)
+                .and_then(|stem| stem.last.as_ref())
+                .and_then(|run| run.session_id.clone());
+            match id {
+                Some(id) => {
+                    state.overlays.close(Overlay::Stems);
+                    select_session(state, &id)
+                }
+                None => {
+                    tell(state, "no run to open yet; r runs it");
+                    Vec::new()
+                }
+            }
+        }
         Overlay::Aclp if row.id == "@endurance" => {
             tell(state, "connecting Endurance");
             vec![Effect::AddAclp {

@@ -113,6 +113,7 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
         "agents" => agents(state, arguments),
         "skills" => push_overlay(state, Overlay::Skills),
         "mcp" => mcp(state, arguments),
+        "stem" => stem(state, arguments),
         "aclp" => aclp(state, arguments),
         "connect" => connect(state, arguments),
         "status" => vec![Effect::FetchStatus],
@@ -191,6 +192,36 @@ fn theme(state: &mut AppState, arguments: &str) -> Vec<Effect> {
 
 /// Leave the session for a fresh one created by the next prompt, carrying its
 /// agent and model. `/clear` also clears the screen.
+fn stem(state: &mut AppState, arguments: &str) -> Vec<Effect> {
+    match arguments.trim() {
+        "" => push_overlay(state, Overlay::Stems),
+        "new" => germinate(state),
+        _ => {
+            warn(state, "usage: /stem [new]");
+            Vec::new()
+        }
+    }
+}
+
+/// A new session whose agent interviews the user and writes a stem.
+pub(crate) fn germinate(state: &mut AppState) -> Vec<Effect> {
+    if state.creating.is_some() {
+        return Vec::new();
+    }
+    new_session(state, false);
+    let text = "I want to create a stem.".to_string();
+    state.creating = Some(text.clone());
+    vec![Effect::CreateSession {
+        text,
+        agent: Some("stem".to_string()),
+        model: state
+            .carry
+            .model
+            .clone()
+            .or_else(|| state.preferred_model.clone()),
+    }]
+}
+
 fn new_session(state: &mut AppState, clear: bool) -> Vec<Effect> {
     if let Some(session_id) = state.active_session.take() {
         if let Some(summary) = state.sessions.get(&session_id) {

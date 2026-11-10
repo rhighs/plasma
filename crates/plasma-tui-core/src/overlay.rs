@@ -27,6 +27,7 @@ pub enum Overlay {
     Skills,
     Mcp,
     Aclp,
+    Stems,
     /// The form `/mcp` and `/aclp` open to add or edit a server.
     Form,
     /// The servers other harnesses configure, to import.
@@ -56,6 +57,7 @@ impl Overlay {
             Self::Skills => "skills",
             Self::Mcp => "mcp servers",
             Self::Aclp => "aclp servers",
+            Self::Stems => "stems",
             Self::Form => "server",
             Self::Import => "import mcp servers",
             Self::Connect => "integrations",
@@ -87,6 +89,7 @@ impl Overlay {
                 "no mcp servers; a adds one, i imports from Claude Code, Codex or opencode"
             }
             Self::Aclp => "no aclp servers; a adds one",
+            Self::Stems => "no stems; n germinates one",
             Self::Form => "no form",
             Self::Import => "no servers found in Claude Code, Codex, opencode or Endurance",
             Self::Connect => "no integrations",
@@ -113,6 +116,7 @@ impl Overlay {
             Self::Skills => "no matching skills",
             Self::Mcp => "no matching mcp servers",
             Self::Aclp => "no matching aclp servers",
+            Self::Stems => "no matching stems",
             Self::Form => "no matching fields",
             Self::Import => "no matching servers",
             Self::Connect => "no matching integrations",
@@ -416,6 +420,7 @@ pub fn rows(state: &AppState, overlay: Overlay, filter: &str) -> Rows {
         Overlay::Skills => skill_rows(state),
         Overlay::Mcp => mcp_rows(state),
         Overlay::Aclp => aclp_rows(state),
+        Overlay::Stems => stem_rows(state),
         Overlay::Form => form_rows(state),
         Overlay::Import => import_rows(state),
         Overlay::Connect => integration_rows(state),
@@ -1024,6 +1029,80 @@ pub fn mcp_rows(state: &AppState) -> Vec<Row> {
                 .state(row_state)
         })
         .collect()
+}
+
+/// Every stem with its schedule, next fire and last run.
+pub fn stem_rows(state: &AppState) -> Vec<Row> {
+    let now = state.connection.now();
+    if state.catalog.stems.items.is_empty() {
+        return vec![
+            Row::new("@new", "germinate a stem")
+                .detail("n: an agent interviews you and writes it")
+                .state(RowState::Ready),
+        ];
+    }
+    state
+        .catalog
+        .stems
+        .items
+        .iter()
+        .map(|stem| {
+            let last = stem.last.as_ref();
+            let (row_state, label) = match (stem.error.is_some(), stem.enabled, last) {
+                (true, _, _) => (RowState::Failed, "error"),
+                (_, false, _) => (RowState::Idle, "paused"),
+                (_, _, Some(r)) if r.approval => (RowState::Waiting, "needs approval"),
+                (_, _, Some(r)) if r.running => (RowState::Running, "running"),
+                (_, _, Some(r)) if r.status == "skipped" => (RowState::Idle, "skipped by check"),
+                (_, _, Some(r)) if matches!(r.status.as_str(), "error" | "interrupted") => {
+                    (RowState::Failed, "failed")
+                }
+                (_, _, Some(_)) => (RowState::Completed, "ok"),
+                (_, _, None) => (RowState::Ready, "not run yet"),
+            };
+            let mut parts = vec![label.to_string()];
+            if let Some(e) = &stem.error {
+                parts.push(e.clone());
+            } else {
+                parts.push(
+                    stem.schedule
+                        .clone()
+                        .unwrap_or_else(|| "manual".to_string()),
+                );
+                if let Some(next) = stem.next {
+                    parts.push(format!("next {}", format_in(now, next as f64)));
+                }
+                if let Some(r) = last {
+                    let age = format_age(now, r.started as f64);
+                    if !age.is_empty() {
+                        parts.push(format!("last {age}"));
+                    }
+                }
+                if !stem.description.is_empty() {
+                    parts.push(stem.description.clone());
+                }
+            }
+            Row::new(stem.name.clone(), stem.name.clone())
+                .detail(parts.join(" · "))
+                .state(row_state)
+        })
+        .collect()
+}
+
+/// How long until `at`, as `in 5m`.
+pub fn format_in(now: f64, at: f64) -> String {
+    let minutes = ((at - now) / 60_000.0).max(0.0).round();
+    if minutes < 1.0 {
+        return "in <1m".to_string();
+    }
+    if minutes < 60.0 {
+        return format!("in {}m", minutes as u64);
+    }
+    let hours = minutes / 60.0;
+    if hours < 24.0 {
+        return format!("in {}h", hours as u64);
+    }
+    format!("in {}d", (hours / 24.0) as u64)
 }
 
 /// Every configured ACLP server, its state and what it did this session.

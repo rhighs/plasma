@@ -343,6 +343,13 @@ pub const COMMANDS: &[CommandSpec] = &[
         "MCP servers: enter connects or disconnects, a adds, e edits, d deletes, i imports, l logs in, x logs out",
     ),
     client(
+        "stem",
+        &["stems"],
+        Group::Tools,
+        "[new]",
+        "Stems: scheduled agents; enter opens the latest run, n germinates, r runs, p pauses, d deletes",
+    ),
+    client(
         "aclp",
         &[],
         Group::Tools,
@@ -411,6 +418,7 @@ pub fn available(unsupported: Unsupported, name: &str) -> bool {
         "skills" => &[&client::SKILL_LIST],
         "mcp" => &[&client::MCP_LIST],
         "aclp" => &[&client::ACLP_LIST],
+        "stem" => &[&client::STEM_LIST],
         "connect" => &[&client::INTEGRATION_LIST],
         "save-agent" | "save-agent-global" => &[&client::AGENT_SAVE],
         "review" | "init" => &[&client::SESSION_COMMAND],

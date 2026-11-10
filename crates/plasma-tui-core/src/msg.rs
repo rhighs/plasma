@@ -336,6 +336,10 @@ pub enum Msg {
     SkillsLoaded(Vec<SkillInfo>),
     /// An `mcp.list` response.
     McpLoaded(Vec<McpServer>),
+    /// A `stem.list` response.
+    StemsLoaded(Vec<plasma_protocol::StemInfo>),
+    /// A stem was run, paused or deleted; reread the list.
+    StemsChanged,
     /// An `aclp.server.list` response.
     AclpLoaded(Vec<plasma_protocol::AclpInfo>),
     /// An ACLP server was enabled or disabled; reread the list.
@@ -624,6 +628,17 @@ pub enum Effect {
     },
     FetchSkills,
     FetchMcp,
+    FetchStems,
+    RunStem {
+        name: String,
+    },
+    SetStem {
+        name: String,
+        enabled: bool,
+    },
+    RemoveStem {
+        name: String,
+    },
     FetchAclp,
     FetchMcpConfig {
         name: String,

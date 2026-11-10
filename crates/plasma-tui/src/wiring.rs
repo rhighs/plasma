@@ -9,7 +9,7 @@ use plasma_protocol::PromptMention;
 use plasma_protocol::client::{
     ACLP_LIST, AgentSaveRequest, COMMAND_LIST, Client, CommandRequest, INTEGRATION_LIST,
     MCP_IMPORT_LIST, MCP_LIST, MERMAID_RENDER, MessageListQuery, Order, PromptFile, PromptRequest,
-    PromptSkill, SKILL_LIST, SessionCreateRequest, SessionListQuery, SessionUpdate,
+    PromptSkill, SKILL_LIST, STEM_LIST, SessionCreateRequest, SessionListQuery, SessionUpdate,
     WorkflowRecentQuery, WorkflowSaveRequest, WorkflowStartRequest,
 };
 use plasma_protocol::sse::{EventClient, EventSource};
@@ -819,6 +819,29 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             |error| catalog_failed(CatalogPart::Mcp, error),
             Msg::McpLoaded,
         ),
+        Effect::FetchStems if !supported(STEM_LIST.id) => Msg::StemsLoaded(Vec::new()),
+        Effect::FetchStems => client.stems(location).await.map_or_else(
+            |error| catalog_failed(CatalogPart::Stems, error),
+            Msg::StemsLoaded,
+        ),
+        Effect::RunStem { name } => client
+            .stem_run(&name, location)
+            .await
+            .map_or_else(|error| failed(error.to_string()), |_| Msg::StemsChanged),
+        Effect::SetStem { name, enabled } => client
+            .stem_set(
+                &name,
+                &plasma_protocol::StemPatch {
+                    enabled: Some(enabled),
+                },
+                location,
+            )
+            .await
+            .map_or_else(|error| failed(error.to_string()), |_| Msg::StemsChanged),
+        Effect::RemoveStem { name } => client
+            .stem_remove(&name, location)
+            .await
+            .map_or_else(|error| failed(error.to_string()), |()| Msg::StemsChanged),
         Effect::FetchAclp if !supported(ACLP_LIST.id) => Msg::AclpLoaded(Vec::new()),
         Effect::FetchAclp => client.aclp(location).await.map_or_else(
             |error| catalog_failed(CatalogPart::Aclp, error),
@@ -1203,6 +1226,7 @@ pub fn is_ordered(effect: &Effect) -> bool {
             | Effect::ExportSession { .. }
             | Effect::FetchSkills
             | Effect::FetchMcp
+            | Effect::FetchStems
             | Effect::FetchAclp
             | Effect::FetchMcpConfig { .. }
             | Effect::FetchMcpCandidates
