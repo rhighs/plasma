@@ -828,12 +828,14 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             .stem_run(&name, location)
             .await
             .map_or_else(|error| failed(error.to_string()), |_| Msg::StemsChanged),
-        Effect::SetStem { name, enabled } => client
+        Effect::SetStem {
+            name,
+            enabled,
+            model,
+        } => client
             .stem_set(
                 &name,
-                &plasma_protocol::StemPatch {
-                    enabled: Some(enabled),
-                },
+                &plasma_protocol::StemPatch { enabled, model },
                 location,
             )
             .await

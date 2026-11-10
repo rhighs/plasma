@@ -13,6 +13,7 @@ pub mod manage;
 pub mod models;
 pub mod permission;
 pub mod sessions;
+mod stems;
 
 use crate::layout::clip_line;
 use crate::theme::{TextRole, Theme};
@@ -80,11 +81,13 @@ pub fn view_in(
                 | plasma_tui_core::Overlay::Skills
                 | plasma_tui_core::Overlay::Mcp
                 | plasma_tui_core::Overlay::Aclp
-                | plasma_tui_core::Overlay::Stems
                 | plasma_tui_core::Overlay::Connect
                 | plasma_tui_core::Overlay::Themes
                 | plasma_tui_core::Overlay::Effort => {
                     models::lines(visible, selected, width, theme)
+                }
+                plasma_tui_core::Overlay::Stems => {
+                    stems::lines(state, visible, selected, width, theme)
                 }
                 plasma_tui_core::Overlay::Form => {
                     manage::form_lines(visible, selected, width, theme)
@@ -162,7 +165,7 @@ pub fn footer(kind: plasma_tui_core::Overlay, theme: Theme) -> Line<'static> {
         let keys = match kind {
             Overlay::Mcp => Some("a add, e edit, d delete, i import, l login, x logout, r reload"),
             Overlay::Aclp => Some("a add, d delete, t test, e toggle, r reload"),
-            Overlay::Stems => Some("n new, r run, p pause, d delete"),
+            Overlay::Stems => Some("n new, r run, p pause, m model, d delete"),
             Overlay::Form => Some("type to fill, space changes a choice"),
             Overlay::Import => Some("space marks, a marks all"),
             _ => None,

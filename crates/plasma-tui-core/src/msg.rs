@@ -637,7 +637,8 @@ pub enum Effect {
     },
     SetStem {
         name: String,
-        enabled: bool,
+        enabled: Option<bool>,
+        model: Option<String>,
     },
     RemoveStem {
         name: String,

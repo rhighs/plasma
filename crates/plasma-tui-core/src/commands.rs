@@ -354,7 +354,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         &["stems"],
         Group::Tools,
         "[new]",
-        "Stems: scheduled agents; enter opens the latest run, n germinates, r runs, p pauses, d deletes",
+        "Stems: scheduled agents; enter opens the latest run, n germinates, r runs, p pauses, m sets the model, d deletes",
     ),
     client(
         "aclp",

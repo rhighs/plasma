@@ -592,7 +592,7 @@
             }
           }
         },
-        "description": "Pause or resume a stem by writing enabled to its file.",
+        "description": "Pause or resume a stem, or set its model, by writing enabled or model to its file.",
         "summary": "Set stem",
         "requestBody": {
           "content": {
@@ -602,6 +602,9 @@
                 "properties": {
                   "enabled": {
                     "type": "boolean"
+                  },
+                  "model": {
+                    "type": "string"
                   }
                 },
                 "additionalProperties": false

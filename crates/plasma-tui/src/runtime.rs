@@ -2077,7 +2077,6 @@ impl Runtime {
             goal: footer.goal.as_ref(),
             fast: footer.fast,
             waiting: pending_requests,
-            stem_approvals: footer.stem_approvals,
             connection,
             notice: self.state.notice.as_ref(),
             attention: self.attention,

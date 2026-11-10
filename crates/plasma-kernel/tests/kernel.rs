@@ -4165,8 +4165,6 @@ fn stem_cfg(e: &Env, url: &str) -> std::io::Result<Config> {
     std::fs::create_dir_all(&dir)?;
     c.stems = Some(dir);
     c.utc_offset = Some(0);
-    c.rules
-        .push(Rule::new("stem", "*", Action::Allow).map_err(std::io::Error::other)?);
     Ok(c)
 }
 
@@ -4399,39 +4397,25 @@ async fn a_check_gates_scheduled_runs_and_feeds_its_output_to_the_first_prompt()
 }
 
 #[tokio::test]
-async fn a_stem_run_waits_for_approval_under_yolo_unless_it_is_unattended() -> Test {
+async fn a_stem_run_and_its_subagents_never_ask_and_have_no_question_tool() -> Test {
     let e = env()?;
-    let call = || tool("c1", "shell", json!({ "command": "echo hi" }));
-    let (url, _) = serve(vec![call(), text("done"), call(), text("done")]).await?;
-    let mut c = stem_cfg(&e, &url)?;
-    c.rules.set_yolo(true);
-    let k = Kernel::open(&e.data, c)?;
-    stem_file(&e, "careful", "description: asks\n", 300)?;
-    stem_file(&e, "free", "description: runs\nunattended: true\n", 300)?;
-    let sid = k.stem_run("careful", "manual").await?;
-    let mut waiting = false;
-    for _ in 0..200 {
-        if k.stem_runs("careful", 1)?
-            .first()
-            .is_some_and(|r| r.approval)
-        {
-            waiting = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-    assert!(waiting, "the shell call waits for an answer");
-    let info = k.stems(now_ms())?;
+    let (url, bodies) = serve(vec![
+        tool("c1", "shell", json!({ "command": "echo hi" })),
+        text("done"),
+    ])
+    .await?;
+    let k = Kernel::open(&e.data, stem_cfg(&e, &url)?)?;
+    stem_file(&e, "free", "description: runs\n", 300)?;
+    let sid = k.stem_run("free", "manual").await?;
+    until_idle(&k, &sid).await?;
+    let evs = events(&k, &sid).await?;
     assert!(
-        info.iter()
-            .find(|i| i.name == "careful")
-            .and_then(|i| i.last.as_ref())
-            .is_some_and(|r| r.approval)
+        of(&evs, kind::REQUEST_OPENED).is_empty(),
+        "nothing waits for an answer"
     );
-    assert!(k.interrupt(&sid));
-    let free = k.stem_run("free", "manual").await?;
-    until_idle(&k, &free).await?;
-    assert!(!k.stem_runs("free", 1)?[0].approval);
+    let bodies = bodies.lock().map_err(|_| "poisoned")?.clone();
+    assert_eq!(bodies.len(), 2);
+    assert!(!bodies[0].to_string().contains("\"question\""));
     k.shutdown().await;
     Ok(())
 }

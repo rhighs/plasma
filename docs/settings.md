@@ -170,18 +170,17 @@ Frontmatter keys (an unknown key makes the file an error that names it):
 | `enabled` | `false` pauses the stem. `plasma stem pause` and `resume` edit this line. |
 | `watch` | Comma-separated globs relative to `dir` (`src/**/*.rs`, `*.toml`; `*` stays within one folder, `**` crosses them). The stem runs once a matching file has changed and held still for one 15 s tick; the first message names up to ten changed paths. Folders `.git`, `node_modules`, `target` and `.venv` are skipped, and at most 5,000 files at depth 8 are looked at. Changes made while the stem itself runs never trigger another run. |
 | `git` | `true` runs the stem when a new commit lands on the `HEAD` of the repository at `dir`. |
-| `unattended` | `true` runs the stem under the server's normal permission rules, yolo included; the default is that its permission requests wait for you. |
 | `check` | A shell command run in `dir` before each scheduled run (not before a manual one). Exit 0 starts the run and its first 2,000 characters of stdout are appended to the first message as `check output`; a nonzero exit or a 30 s timeout skips the run without a session and is recorded as `skipped by check` in `plasma stem logs` and `/stem`. It runs with your privileges like any shell command. |
 
 The body is the stem's instructions. Next to the file the server keeps `<name>.memory.md`; its path is in the stem's system prompt, and the stem reads and appends to it with the normal file tools. A run that is overdue when the server starts (its last scheduled time passed with no run since) fires once, a stem that is still running is skipped, and edits to the files apply within seconds without a restart.
 
-A stem run never auto-allows under `--yolo` or `yolo = true`: its permission requests stay open in its own session, the status line counts them (`2 stems need approval`), `/stem` and `plasma stem list` show `needs approval`, and opening the run lets you answer. Your allow and deny rules still apply. Set `unattended: true` in a stem's frontmatter to give it the server's normal rules instead, yolo included; only do that for a stem whose instructions and `check` you trust.
+A stem run is autonomous: it and every subagent under it run in yolo mode whatever the server's setting, so nothing waits for an answer, and they have no `question` tool. Deny rules still apply. The stem tools of a creation session never ask either.
 
 A project can carry its own stems in `<project>/.plasma/stems/*.md`, in the same format; they load only for a project you trusted with `plasma trust` (an untrusted project's stems are ignored, so a repository cannot start a job or a `check` on its own) and are picked up within seconds. Their `dir` defaults to the project root, and their memory file lives in `~/.plasma/stems` beside your own. When a project stem has the name of one of yours, yours wins and the project's is listed as an error naming both files.
 
 Create one with `/stem new` or `plasma stem new`: the session's agent interviews you, writes the file, test-runs it and confirms. Only that session has the four tools `stem_create`, `stem_update`, `stem_list` and `stem_run`; other sessions never see them, so they add nothing to a normal request.
 
-`plasma stem list|new|run|logs|pause|resume|edit|rm` talk to the running server (starting it when needed). `/stem` opens the list: enter opens the latest run, `n` germinates, `r` runs now, `p` pauses or resumes, `d` deletes (`y` confirms).
+`plasma stem list|new|run|logs|pause|resume|edit|rm` talk to the running server (starting it when needed). `/stem` opens the list beside the selected stem's schedule, triggers, model, directory, check, last run and instructions: enter opens the latest run, `n` germinates, `r` runs now, `p` pauses or resumes, `m` picks its model from the same list as `/models`, `d` deletes (`y` confirms).
 
 ### Running stems without a terminal
 

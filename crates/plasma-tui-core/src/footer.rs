@@ -60,8 +60,6 @@ pub struct Footer {
     /// The session's goal; child sessions have none.
     pub goal: Option<GoalFooter>,
     pub fast: bool,
-    /// Stems whose latest run waits for an answer.
-    pub stem_approvals: u32,
 }
 
 impl AppState {
@@ -159,15 +157,6 @@ impl AppState {
                 .filter(|summary| summary.parent_id.is_none())
                 .and_then(|summary| goal::footer(summary.metadata.as_ref())),
             fast: self.session_flag("fast"),
-            stem_approvals: u32::try_from(
-                self.catalog
-                    .stems
-                    .items
-                    .iter()
-                    .filter(|s| s.last.as_ref().is_some_and(|r| r.approval))
-                    .count(),
-            )
-            .unwrap_or(u32::MAX),
         }
     }
 }

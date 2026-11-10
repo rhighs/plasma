@@ -492,9 +492,16 @@ pub(crate) fn key(state: &mut AppState, overlay: Overlay, c: char) -> Vec<Effect
             .and_then(|name| {
                 let stem = state.catalog.stems.items.iter().find(|s| s.name == name)?;
                 Some(vec![Effect::SetStem {
-                    enabled: !stem.enabled,
+                    enabled: Some(!stem.enabled),
+                    model: None,
                     name,
                 }])
+            })
+            .unwrap_or_default(),
+        (Overlay::Stems, 'm') => selected(state, overlay)
+            .map(|name| {
+                state.stem_model = Some(name);
+                push_overlay(state, Overlay::Models)
             })
             .unwrap_or_default(),
         (Overlay::Stems, 'd') => ask(state, overlay, Confirm::Stem),

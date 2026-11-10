@@ -912,11 +912,9 @@ fn follow_directory(state: &mut AppState, info: &SessionInfo) -> Vec<Effect> {
     }]
 }
 
-/// Rereads the stems every 30 s while there are some, so the status line can
-/// say when one waits for approval; a server without any stops the polling.
+/// Rereads the stems every 30 s while `/stem` is open, so run states stay live.
 fn stem_poll(state: &mut AppState, now: f64) -> Vec<Effect> {
-    let stems = &state.catalog.stems;
-    let live = state.connection.is_connected() && (!stems.loaded || !stems.items.is_empty());
+    let live = state.connection.is_connected() && state.overlays.surface(Overlay::Stems).is_some();
     if !live || now - state.stem_polled < 30_000.0 {
         return Vec::new();
     }
@@ -1110,6 +1108,16 @@ fn overlay_accept(state: &mut AppState) -> Vec<Effect> {
                 return Vec::new();
             };
             state.overlays.pop();
+            let stem = state.stem_model.take();
+            if let Some(name) = stem.filter(|_| state.overlays.surface(Overlay::Stems).is_some()) {
+                let model = format!("{}/{}", model.provider_id, model.model_id);
+                tell(state, &format!("{name} now runs on {model}"));
+                return vec![Effect::SetStem {
+                    name,
+                    enabled: None,
+                    model: Some(model),
+                }];
+            }
             switch_model(state, &model.provider_id, &model.model_id, None)
         }
         Overlay::Palette => {

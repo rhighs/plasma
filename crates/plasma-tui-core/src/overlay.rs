@@ -9,7 +9,7 @@ use crate::app::{AppState, ConnectionStatus};
 use crate::commands::{self, COMMANDS, Group};
 use crate::settings::{Setting, THEMES, screen_label};
 use crate::workflow::{RowState, duration_text, resume_in, token_count};
-use plasma_protocol::{AgentMode, TaskStatus, WorkflowStatus};
+use plasma_protocol::{AgentMode, StemInfo, TaskStatus, WorkflowStatus};
 use std::collections::BTreeSet;
 
 /// One summoned surface.
@@ -1047,6 +1047,21 @@ pub fn mcp_rows(state: &AppState) -> Vec<Row> {
         .collect()
 }
 
+/// A stem's state and the word for it.
+pub fn stem_state(stem: &StemInfo) -> (RowState, &'static str) {
+    match (stem.error.is_some(), stem.enabled, stem.last.as_ref()) {
+        (true, _, _) => (RowState::Failed, "error"),
+        (_, false, _) => (RowState::Idle, "paused"),
+        (_, _, Some(r)) if r.running => (RowState::Running, "running"),
+        (_, _, Some(r)) if r.status == "skipped" => (RowState::Idle, "skipped by check"),
+        (_, _, Some(r)) if matches!(r.status.as_str(), "error" | "interrupted") => {
+            (RowState::Failed, "failed")
+        }
+        (_, _, Some(_)) => (RowState::Completed, "ok"),
+        (_, _, None) => (RowState::Ready, "not run yet"),
+    }
+}
+
 /// Every stem with its schedule, next fire and last run.
 pub fn stem_rows(state: &AppState) -> Vec<Row> {
     let now = state.connection.now();
@@ -1064,18 +1079,7 @@ pub fn stem_rows(state: &AppState) -> Vec<Row> {
         .iter()
         .map(|stem| {
             let last = stem.last.as_ref();
-            let (row_state, label) = match (stem.error.is_some(), stem.enabled, last) {
-                (true, _, _) => (RowState::Failed, "error"),
-                (_, false, _) => (RowState::Idle, "paused"),
-                (_, _, Some(r)) if r.approval => (RowState::Waiting, "needs approval"),
-                (_, _, Some(r)) if r.running => (RowState::Running, "running"),
-                (_, _, Some(r)) if r.status == "skipped" => (RowState::Idle, "skipped by check"),
-                (_, _, Some(r)) if matches!(r.status.as_str(), "error" | "interrupted") => {
-                    (RowState::Failed, "failed")
-                }
-                (_, _, Some(_)) => (RowState::Completed, "ok"),
-                (_, _, None) => (RowState::Ready, "not run yet"),
-            };
+            let (row_state, label) = stem_state(stem);
             let mut parts = vec![label.to_string()];
             if let Some(e) = &stem.error {
                 parts.push(e.clone());

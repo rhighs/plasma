@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use plasma_provider::Tool;
-use plasma_tools::{Ctx, Output};
+use plasma_tools::Output;
 use serde_json::{Value, json};
 
 use crate::stem::{self, Cron, Def};
@@ -20,7 +20,6 @@ pub struct Run {
     pub trigger: String,
     pub status: String,
     pub running: bool,
-    pub approval: bool,
     pub reason: Option<String>,
 }
 
@@ -36,6 +35,10 @@ pub struct Info {
     pub error: Option<String>,
     pub triggers: Vec<String>,
     pub last: Option<Run>,
+    pub model: Option<String>,
+    pub check: Option<String>,
+    pub instructions: String,
+    pub memory: Option<PathBuf>,
 }
 
 type Snap = std::collections::BTreeMap<String, (u64, u128)>;
@@ -128,7 +131,11 @@ pub fn is_stem_session(s: &Session) -> bool {
     s.agent.as_deref() == Some(stem::AGENT) && s.parent_id.is_none()
 }
 
-fn run_of(s: &Session, running: bool, approval: bool) -> Option<Run> {
+fn is_run(s: &Session) -> bool {
+    s.metadata.as_ref().is_some_and(|m| m.get("stem").is_some())
+}
+
+fn run_of(s: &Session, running: bool) -> Option<Run> {
     let m = s.metadata.as_ref()?;
     m.get("stem")?;
     Some(Run {
@@ -141,7 +148,6 @@ fn run_of(s: &Session, running: bool, approval: bool) -> Option<Run> {
             .to_owned(),
         status: s.status.clone(),
         running,
-        approval,
         reason: None,
     })
 }
@@ -150,9 +156,23 @@ fn str_of<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
     v.get(k).and_then(Value::as_str).map(str::trim)
 }
 
-const GERMINATE: &str = "You are in stem creation mode. A stem is a scheduled agent kept as a markdown file in ~/.plasma/stems; the server runs it on its own and keeps a memory file for it. Interview the user with the question tool, in one short round: the job, when it runs (turn plain words into a 5-field cron in local time; none means manual only), the directory it works in, the model (the default is fine) and what it may touch. Then call stem_create with complete instructions (the stem runs alone with only that text and its memory file), call stem_run once to test it, report what happened and confirm. Use stem_update to adjust a stem.";
+const GERMINATE: &str = "You are in stem creation mode. A stem is a scheduled agent kept as a markdown file in ~/.plasma/stems; the server runs it on its own and keeps a memory file for it. Interview the user with the question tool, in one short round: the job, when it runs (turn plain words into a 5-field cron in local time; none means manual only), the directory it works in and what it may touch. Do not ask about the model: it runs on the default, and the user picks another from the configured models with m in /stem. Then call stem_create with complete instructions (the stem runs alone, fully autonomous, with only that text and its memory file), call stem_run once to test it, report what happened and confirm. Use stem_update to adjust a stem.";
 
 impl Kernel {
+    /// A stem run and every subagent under it run unattended.
+    pub(crate) fn in_stem_run(&self, s: &Session) -> bool {
+        let mut cur = s.clone();
+        loop {
+            if is_run(&cur) {
+                return true;
+            }
+            let Some(p) = cur.parent_id.as_deref().and_then(|p| self.session(p).ok()) else {
+                return false;
+            };
+            cur = p;
+        }
+    }
+
     fn stems_dir(&self) -> Option<&Path> {
         self.inner.cfg.stems.as_deref()
     }
@@ -185,10 +205,6 @@ impl Kernel {
             .map_err(Error::Invalid)
     }
 
-    fn pending(&self, sid: &str) -> bool {
-        self.asks().values().any(|p| p.sid == sid)
-    }
-
     pub fn stem_runs(&self, name: &str, limit: usize) -> Result<Vec<Run>> {
         let all = self.read().sessions()?.val;
         let mut runs: Vec<Run> = all
@@ -200,7 +216,7 @@ impl Kernel {
                     .and_then(Value::as_str)
                     == Some(name)
             })
-            .filter_map(|s| run_of(s, self.running(&s.id), self.pending(&s.id)))
+            .filter_map(|s| run_of(s, self.running(&s.id)))
             .collect();
         for e in self.read().aggregate(&format!("stem:{name}"))? {
             if e.kind == SKIPPED {
@@ -210,7 +226,6 @@ impl Kernel {
                     trigger: str_of(&e.data, "trigger").unwrap_or("schedule").to_owned(),
                     status: "skipped".into(),
                     running: false,
-                    approval: false,
                     reason: str_of(&e.data, "reason").map(str::to_owned),
                 });
             }
@@ -247,6 +262,10 @@ impl Kernel {
                         .chain(d.git.then(|| "git".to_owned()))
                         .collect(),
                     last,
+                    model: d.model,
+                    check: d.check,
+                    instructions: d.body,
+                    memory: Some(d.memory),
                 },
                 Err(e) => Info {
                     name: l.name,
@@ -259,6 +278,10 @@ impl Kernel {
                     error: Some(e),
                     triggers: Vec::new(),
                     last,
+                    model: None,
+                    check: None,
+                    instructions: String::new(),
+                    memory: None,
                 },
             });
         }
@@ -310,11 +333,8 @@ impl Kernel {
                 ..NewSession::default()
             })
             .await?;
-        self.set_metadata(
-            &sid,
-            json!({ "stem": name, "trigger": trigger, "unattended": d.unattended }),
-        )
-        .await?;
+        self.set_metadata(&sid, json!({ "stem": name, "trigger": trigger }))
+            .await?;
         let mut text = format!("Run ({trigger}).{detail} Do the job in your instructions now.");
         if !extra.trim().is_empty() {
             text.push_str(&format!("\n\ncheck output:\n{}", extra.trim()));
@@ -455,10 +475,23 @@ impl Kernel {
     }
 
     pub fn stem_set_enabled(&self, name: &str, on: bool) -> Result<()> {
+        self.stem_set(name, "enabled", if on { "true" } else { "false" })
+    }
+
+    pub fn stem_set_model(&self, name: &str, model: &str) -> Result<()> {
+        if !model.contains('/') {
+            return Err(Error::Invalid(format!(
+                "model is <cell>/<model>, not {model}"
+            )));
+        }
+        self.stem_set(name, "model", model)
+    }
+
+    fn stem_set(&self, name: &str, key: &str, val: &str) -> Result<()> {
         let d = self.stem_def(name)?;
         let src = std::fs::read_to_string(&d.file).map_err(|e| Error::Config(e.to_string()))?;
-        let new = stem::set_key(&src, "enabled", if on { "true" } else { "false" });
-        std::fs::write(&d.file, new).map_err(|e| Error::Config(e.to_string()))
+        std::fs::write(&d.file, stem::set_key(&src, key, val))
+            .map_err(|e| Error::Config(e.to_string()))
     }
 
     pub fn stem_remove(&self, name: &str) -> Result<()> {
@@ -478,7 +511,7 @@ impl Kernel {
         let trigger = m.get("trigger").and_then(Value::as_str).unwrap_or("manual");
         let d = self.stem_def(name).ok()?;
         Some(format!(
-            "You are the stem {name}, running on a {trigger} trigger with no one watching. Your instructions:\n{}\n\nYour memory file is {}: read it first and append short notes on what you did and learned. Finish with a brief report. A permission you need may wait for the user; do what you can without it.",
+            "You are the stem {name}, running on a {trigger} trigger with no one watching. Your instructions:\n{}\n\nYour memory file is {}: read it first and append short notes on what you did and learned. Finish with a brief report. You run autonomously: no one answers questions or approves anything, so decide on your own.",
             d.body,
             d.memory.display()
         ))
@@ -530,14 +563,12 @@ impl Kernel {
         sid: &str,
         name: &str,
         input: &Value,
-        ctx: &Ctx,
     ) -> std::result::Result<Output, plasma_tools::Error> {
         use plasma_tools::Error as E;
         let s = self.session(sid).map_err(|e| E::Failed(e.to_string()))?;
         if !is_stem_session(&s) || !TOOLS.contains(&name) {
             return Err(E::Unknown(name.to_owned()));
         }
-        plasma_tools::permit(ctx, "stem", name).await?;
         let fail = |e: Error| E::Failed(e.to_string());
         let text = match name {
             "stem_list" => {
@@ -585,7 +616,6 @@ impl Kernel {
                             .unwrap_or_default(),
                         enabled: true,
                         check: None,
-                        unattended: false,
                         watch: Vec::new(),
                         git: false,
                         body: String::new(),

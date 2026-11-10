@@ -49,11 +49,10 @@ pub fn inn(at: i64) -> String {
 }
 
 pub fn last_text(r: &StemRun) -> String {
-    match (r.status.as_str(), r.approval) {
-        ("skipped", _) => format!("skipped by check {}", ago(r.started)),
-        (_, true) => "needs approval".to_owned(),
-        (_, _) if r.running => format!("running since {}", ago(r.started)),
-        (s, _) => format!("{s} {}", ago(r.started)),
+    match r.status.as_str() {
+        "skipped" => format!("skipped by check {}", ago(r.started)),
+        _ if r.running => format!("running since {}", ago(r.started)),
+        s => format!("{s} {}", ago(r.started)),
     }
 }
 
@@ -214,9 +213,16 @@ async fn logs(name: &str) -> Result<u8, String> {
 
 async fn set(name: &str, on: bool) -> Result<u8, String> {
     let c = client(Duration::from_secs(10)).await?;
-    c.stem_set(name, &StemPatch { enabled: Some(on) }, None)
-        .await
-        .map_err(|e| e.to_string())?;
+    c.stem_set(
+        name,
+        &StemPatch {
+            enabled: Some(on),
+            model: None,
+        },
+        None,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
     println!("{name} {}", if on { "resumed" } else { "paused" });
     Ok(0)
 }

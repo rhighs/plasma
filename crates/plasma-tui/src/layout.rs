@@ -403,7 +403,6 @@ pub struct StatusInput<'a> {
     pub goal: Option<&'a GoalFooter>,
     pub fast: bool,
     pub waiting: u32,
-    pub stem_approvals: u32,
     /// The event stream's state while it is not connected.
     pub connection: Option<plasma_tui_core::ConnectionStatus>,
     /// A client-level outcome with no session to show it in, such as a
@@ -533,16 +532,6 @@ pub fn status_segments(input: &StatusInput<'_>) -> Vec<Segment> {
         segments.push(Segment::plain(
             SegmentKind::Waiting,
             format!("{} waiting", input.waiting),
-            TextRole::Waiting,
-        ));
-    }
-    if input.stem_approvals > 0 {
-        segments.push(Segment::plain(
-            SegmentKind::Waiting,
-            match input.stem_approvals {
-                1 => "1 stem needs approval".to_owned(),
-                n => format!("{n} stems need approval"),
-            },
             TextRole::Waiting,
         ));
     }

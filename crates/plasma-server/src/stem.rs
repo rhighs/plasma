@@ -10,7 +10,6 @@ fn run(r: &StemRun) -> Value {
         "trigger": r.trigger,
         "status": r.status,
         "running": r.running,
-        "approval": r.approval,
         "reason": r.reason,
     })
 }
@@ -27,6 +26,10 @@ fn info(i: &StemInfo) -> Value {
         "error": i.error,
         "triggers": i.triggers,
         "last": i.last.as_ref().map(run),
+        "model": i.model,
+        "check": i.check,
+        "instructions": i.instructions,
+        "memory": i.memory.as_ref().map(|p| p.display().to_string()),
     })
 }
 
@@ -45,11 +48,21 @@ pub async fn handle(app: &App, op: &str, p: &[String], body: &Value) -> Res {
     match op {
         "stem.list" => Ok(json!({ "data": all.iter().map(info).collect::<Vec<_>>() })),
         "stem.set" => {
-            let on = body
-                .get("enabled")
-                .and_then(Value::as_bool)
-                .ok_or_else(|| bad("enabled is true or false"))?;
-            app.k.stem_set_enabled(name, on)?;
+            let on = body.get("enabled");
+            let model = body.get("model");
+            if on.is_none() && model.is_none() {
+                return Err(bad("set enabled or model"));
+            }
+            if let Some(on) = on {
+                let on = on
+                    .as_bool()
+                    .ok_or_else(|| bad("enabled is true or false"))?;
+                app.k.stem_set_enabled(name, on)?;
+            }
+            if let Some(m) = model {
+                let m = m.as_str().ok_or_else(|| bad("model is <cell>/<model>"))?;
+                app.k.stem_set_model(name, m)?;
+            }
             let all = app.k.stems(now())?;
             let i = all
                 .iter()

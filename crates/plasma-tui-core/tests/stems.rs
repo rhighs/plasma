@@ -49,7 +49,7 @@ fn list() -> serde_json::Value {
         { "name": "weekly", "enabled": false, "schedule": "0 9 * * 1", "dir": "/w", "file": "/h/weekly.md" },
         { "name": "nightly", "enabled": true, "dir": "/w", "file": "/h/nightly.md",
           "last": { "sessionID": "s-2", "started": 900_000, "trigger": "schedule", "status": "running",
-                    "running": true, "approval": true } },
+                    "running": true } },
         { "name": "bad", "enabled": false, "dir": "", "file": "/h/bad.md", "error": "/h/bad.md: unknown key x" },
         { "name": "watcher", "enabled": true, "dir": "/w", "file": "/h/watcher.md",
           "triggers": ["watch src/**/*.rs", "git"] },
@@ -94,7 +94,7 @@ fn rows_show_state_schedule_next_and_last_run() -> Test {
         detail("weekly")
     );
     assert!(
-        detail("nightly").starts_with("needs approval"),
+        detail("nightly").starts_with("running"),
         "{}",
         detail("nightly")
     );
@@ -130,7 +130,8 @@ fn keys_run_pause_resume_delete_and_germinate() -> Test {
         key(&mut state, 'p'),
         [Effect::SetStem {
             name: "tidy".into(),
-            enabled: false
+            enabled: Some(false),
+            model: None
         }]
     );
     update(&mut state, Msg::OverlayMove { delta: 1 });
@@ -138,7 +139,8 @@ fn keys_run_pause_resume_delete_and_germinate() -> Test {
         key(&mut state, 'p'),
         [Effect::SetStem {
             name: "weekly".into(),
-            enabled: true
+            enabled: Some(true),
+            model: None
         }]
     );
     assert!(key(&mut state, 'd').is_empty());
@@ -197,27 +199,43 @@ fn a_change_rereads_the_list() -> Test {
 }
 
 #[test]
-fn the_list_is_reread_every_thirty_seconds_while_stems_exist_and_the_footer_counts_approvals()
--> Test {
+fn the_list_is_reread_every_thirty_seconds_only_while_it_is_open() -> Test {
     let mut state = ready();
-    let fx = update(&mut state, Msg::Tick { now: 100_000.0 });
-    assert_eq!(fx, [Effect::FetchStems]);
-    assert!(update(&mut state, Msg::Tick { now: 110_000.0 }).is_empty());
-    assert_eq!(
-        update(&mut state, Msg::Tick { now: 131_000.0 }),
-        [Effect::FetchStems]
-    );
-    update(&mut state, Msg::StemsLoaded(Vec::new()));
-    assert!(
-        update(&mut state, Msg::Tick { now: 400_000.0 }).is_empty(),
-        "none exist"
-    );
-
+    assert!(update(&mut state, Msg::Tick { now: 100_000.0 }).is_empty());
     open(&mut state, list())?;
-    assert_eq!(state.footer().stem_approvals, 1);
     assert_eq!(
-        update(&mut state, Msg::Tick { now: 500_000.0 }),
+        update(&mut state, Msg::Tick { now: 1_001_000.0 }),
         [Effect::FetchStems]
     );
+    assert!(update(&mut state, Msg::Tick { now: 1_010_000.0 }).is_empty());
+    assert_eq!(
+        update(&mut state, Msg::Tick { now: 1_032_000.0 }),
+        [Effect::FetchStems]
+    );
+    update(&mut state, Msg::PopOverlay);
+    assert!(update(&mut state, Msg::Tick { now: 1_100_000.0 }).is_empty());
+    Ok(())
+}
+
+#[test]
+fn m_picks_the_stems_model_from_the_configured_models() -> Test {
+    let mut state = ready();
+    open(&mut state, list())?;
+    update(
+        &mut state,
+        Msg::ModelsLoaded(vec![common::model("gpt-6.1", "chatgpt")?]),
+    );
+    key(&mut state, 'm');
+    assert_eq!(state.overlays.top(), Some(Overlay::Models));
+    assert_eq!(
+        update(&mut state, Msg::OverlayAccept),
+        [Effect::SetStem {
+            name: "tidy".into(),
+            enabled: None,
+            model: Some("chatgpt/gpt-6.1".into())
+        }]
+    );
+    assert_eq!(state.overlays.top(), Some(Overlay::Stems));
+    assert!(state.stem_model.is_none());
     Ok(())
 }

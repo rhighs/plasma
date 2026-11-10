@@ -186,7 +186,6 @@ pub struct Def {
     pub dir: String,
     pub enabled: bool,
     pub check: Option<String>,
-    pub unattended: bool,
     pub watch: Vec<String>,
     pub git: bool,
     pub body: String,
@@ -276,7 +275,6 @@ pub fn parse(
         dir: dir.to_owned(),
         enabled: true,
         check: None,
-        unattended: false,
         watch: Vec::new(),
         git: false,
         body: body.to_owned(),
@@ -301,7 +299,6 @@ pub fn parse(
             "model" => return Err(format!("model is <cell>/<model>, not {v}")),
             "dir" => d.dir = expand(v)?,
             "enabled" => d.enabled = flag("enabled", v)?,
-            "unattended" => d.unattended = flag("unattended", v)?,
             "git" => d.git = flag("git", v)?,
             "watch" => {
                 d.watch = v
@@ -332,9 +329,6 @@ pub fn render(d: &Def) -> String {
     s.push_str(&format!("dir: {}\n", d.dir));
     if let Some(v) = &d.check {
         s.push_str(&format!("check: {v}\n"));
-    }
-    if d.unattended {
-        s.push_str("unattended: true\n");
     }
     if !d.watch.is_empty() {
         s.push_str(&format!("watch: {}\n", d.watch.join(", ")));
@@ -575,10 +569,10 @@ mod tests {
     #[test]
     fn frontmatter_sets_the_fields_and_the_body_is_the_instructions() -> Result<(), String> {
         let d = parsed(
-            "---\ndescription: tidy\nschedule: 0 9 * * 1-5\nmodel: varco/glm-5.3#low\ndir: /tmp\nenabled: false\nunattended: true\nwatch: src/**/*.rs, \"*.toml\"\ngit: true\ncheck: git diff --quiet || echo changed\n---\nDo it.\n",
+            "---\ndescription: tidy\nschedule: 0 9 * * 1-5\nmodel: varco/glm-5.3#low\ndir: /tmp\nenabled: false\nwatch: src/**/*.rs, \"*.toml\"\ngit: true\ncheck: git diff --quiet || echo changed\n---\nDo it.\n",
         )?;
         assert_eq!(d.check.as_deref(), Some("git diff --quiet || echo changed"));
-        assert!(d.unattended && d.git);
+        assert!(d.git);
         assert_eq!(d.watch, ["src/**/*.rs", "*.toml"]);
         assert_eq!(d.description, "tidy");
         assert_eq!(d.schedule.as_deref(), Some("0 9 * * 1-5"));

@@ -1105,7 +1105,7 @@ pub struct AppState {
     pub transcript: Transcript,
     pub composer: Composer,
     pub catalog: Catalog,
-    /// When `stem.list` was last read for the status line, in the clock's milliseconds.
+    /// When the open `/stem` list was last reread, in the clock's milliseconds.
     pub stem_polled: f64,
     pub overlays: Overlays,
     pub requests: Requests,
@@ -1153,6 +1153,8 @@ pub struct AppState {
     pub preferred_model: Option<ModelRef>,
     /// The rejected prompt to resend once a model is picked.
     pub model_retry: Option<String>,
+    /// The stem the model list opened from `/stem` sets.
+    pub stem_model: Option<String>,
     /// An OAuth attempt waiting for the code the provider showed;
     /// `/connect <integration> <code>` finishes it until it expires.
     pub oauth: Option<OAuthCode>,

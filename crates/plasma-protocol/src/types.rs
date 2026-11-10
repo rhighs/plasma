@@ -1786,8 +1786,6 @@ pub struct StemRun {
     #[serde(default)]
     pub running: bool,
     #[serde(default)]
-    pub approval: bool,
-    #[serde(default)]
     pub reason: Option<String>,
 }
 
@@ -1813,6 +1811,14 @@ pub struct StemInfo {
     pub triggers: Vec<String>,
     #[serde(default)]
     pub last: Option<StemRun>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub check: Option<String>,
+    #[serde(default)]
+    pub instructions: String,
+    #[serde(default)]
+    pub memory: Option<String>,
 }
 
 /// The session `stem.run` started.
@@ -1827,4 +1833,6 @@ pub struct StemStarted {
 pub struct StemPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }

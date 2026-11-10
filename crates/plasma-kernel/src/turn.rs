@@ -419,9 +419,11 @@ impl Kernel {
             .and(s0.agent.as_deref())
             .and_then(|a| agent::find(&defs, a));
         let allowed = def.and_then(|d| d.tools.as_ref());
+        let unattended = self.in_stem_run(s0);
         let mut tools: Vec<Tool> = plasma_tools::all_with(&self.inner.cfg.web)
             .into_iter()
             .filter(|t| allowed.is_none_or(|a| a.iter().any(|n| n == t.name)))
+            .filter(|t| !(unattended && t.name == "question"))
             .map(|t| Tool {
                 name: t.name.to_owned(),
                 description: t.description.to_owned(),
@@ -881,7 +883,7 @@ impl Kernel {
             }
         }
         if name.starts_with("stem_") {
-            return self.stem_tool(sid, name, &input, ctx).await;
+            return self.stem_tool(sid, name, &input).await;
         }
         if !name.starts_with(plasma_mcp::PREFIX) {
             return plasma_tools::run(name, input, ctx).await;
