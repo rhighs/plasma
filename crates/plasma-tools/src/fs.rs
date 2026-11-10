@@ -9,6 +9,8 @@ use crate::{Ctx, Error, Output, mtime};
 const READ_LINES: usize = 2000;
 const LINE_CHARS: usize = 2000;
 const READ_BYTES: usize = 50 * 1024;
+const PAST_END: usize = 20;
+const NEAR_LINES: usize = 6;
 
 /// A file write, kept so the caller can project a diff or undo it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,17 +40,55 @@ pub async fn restore(change: &Change) -> std::io::Result<()> {
 #[derive(Deserialize)]
 pub(crate) struct ReadArgs {
     path: String,
-    offset: Option<usize>,
+    offset: Option<i64>,
     limit: Option<usize>,
 }
 
 pub(crate) async fn read(args: ReadArgs, ctx: &Ctx) -> Result<Output, Error> {
     let t = resolve(ctx, &args.path);
     check(ctx, "read", &t.subject, t.outside).await?;
+    let seen = mtime(&t.path);
+    let limit = args.limit.unwrap_or(READ_LINES);
+    let start = match args.offset.unwrap_or(1) {
+        o if o < 0 => {
+            let total = window(&t, ctx, usize::MAX, usize::MAX)
+                .await?
+                .1
+                .unwrap_or(0);
+            (total + 1).saturating_sub(o.unsigned_abs() as usize).max(1)
+        }
+        o => usize::try_from(o).unwrap_or(1).max(1),
+    };
+    let (mut out, total) = window(&t, ctx, start, start.saturating_add(limit)).await?;
+    if let (true, Some(n)) = (out.is_empty() && start > 1, total) {
+        let tail = n.saturating_sub(PAST_END - 1).max(1);
+        out = window(&t, ctx, tail, tail + PAST_END).await?.0;
+        out.insert_str(
+            0,
+            &format!(
+                "(offset {start} is past the end; the file has {n} lines; showing {tail}-{n})\n"
+            ),
+        );
+    }
+    if out.is_empty() {
+        out.push_str("(no lines in range)");
+    }
+    Ok(Output {
+        text: out,
+        file: seen.map(|m| (t.path, m)),
+        ..Output::default()
+    })
+}
+
+async fn window(
+    t: &Target,
+    ctx: &Ctx,
+    start: usize,
+    end: usize,
+) -> Result<(String, Option<usize>), Error> {
     let file = tokio::fs::File::open(&t.path)
         .await
-        .map_err(|err| io(&t.subject, err))?;
-    let seen = mtime(&t.path);
+        .map_err(|err| missing(t, ctx, err))?;
     let mut src = tokio::io::BufReader::new(file);
     if src
         .fill_buf()
@@ -58,8 +98,6 @@ pub(crate) async fn read(args: ReadArgs, ctx: &Ctx) -> Result<Output, Error> {
     {
         return Err(Error::Failed(format!("{} is a binary file", t.subject)));
     }
-    let start = args.offset.unwrap_or(1).max(1);
-    let end = start.saturating_add(args.limit.unwrap_or(READ_LINES));
     let mut out = String::new();
     let mut buf = Vec::new();
     let mut n = 0;
@@ -70,7 +108,7 @@ pub(crate) async fn read(args: ReadArgs, ctx: &Ctx) -> Result<Output, Error> {
             .await
             .map_err(|err| io(&t.subject, err))?;
         if len == 0 {
-            break;
+            return Ok((out, Some(n)));
         }
         n += 1;
         if n < start {
@@ -78,7 +116,7 @@ pub(crate) async fn read(args: ReadArgs, ctx: &Ctx) -> Result<Output, Error> {
         }
         if n >= end || out.len() >= READ_BYTES {
             out.push_str(&format!("(more lines; continue with offset {n})\n"));
-            break;
+            return Ok((out, None));
         }
         let line = match buf.strip_suffix(b"\n") {
             Some(l) => l.strip_suffix(b"\r").unwrap_or(l),
@@ -90,14 +128,85 @@ pub(crate) async fn read(args: ReadArgs, ctx: &Ctx) -> Result<Output, Error> {
             None => out.push_str(&format!("{n}\t{line}\n")),
         }
     }
-    if out.is_empty() {
-        out.push_str("(no lines in range)");
+}
+
+fn missing(t: &Target, ctx: &Ctx, err: std::io::Error) -> Error {
+    if err.kind() != std::io::ErrorKind::NotFound {
+        return io(&t.subject, err);
     }
-    Ok(Output {
-        text: out,
-        file: seen.map(|m| (t.path, m)),
-        ..Output::default()
-    })
+    Error::Failed(format!("{}: {err}{}", t.subject, hint(&t.path, &ctx.root)))
+}
+
+fn hint(path: &Path, root: &Path) -> String {
+    let real_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let show = |p: &Path| {
+        let rel = p.strip_prefix(root).or_else(|_| p.strip_prefix(&real_root));
+        rel.unwrap_or(p).display().to_string()
+    };
+    let mut out = String::new();
+    let dir = path.parent().unwrap_or(Path::new("/"));
+    if dir.is_dir() {
+        let want = path.file_name().map(|n| n.to_string_lossy().into_owned());
+        let mut close: Vec<(usize, String)> = std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter_map(|n| Some((rank(want.as_deref()?, &n)?, n)))
+            .collect();
+        close.sort();
+        close.truncate(3);
+        if !close.is_empty() {
+            let names: Vec<_> = close.into_iter().map(|(_, n)| n).collect();
+            out.push_str(&format!("; did you mean {}", names.join(", ")));
+        }
+    } else if let Some(near) = dir.ancestors().find(|a| a.is_dir()) {
+        out.push_str(&format!(
+            "; folder {} does not exist, the nearest existing folder is {}",
+            show(dir),
+            show(near)
+        ));
+    }
+    let comps: Vec<_> = path.components().collect();
+    let inside = (1..comps.len()).find_map(|i| {
+        let cand: PathBuf = real_root.join(comps[i..].iter().collect::<PathBuf>());
+        (cand != path && cand.is_file()).then_some(cand)
+    });
+    if let Some(found) = inside {
+        out.push_str(&format!("; the project has {}", show(&found)));
+    }
+    out
+}
+
+fn rank(want: &str, name: &str) -> Option<usize> {
+    let (w, n) = (want.to_lowercase(), name.to_lowercase());
+    if w == n {
+        return Some(0);
+    }
+    let stem = |s: &str| {
+        s.rsplit_once('.')
+            .map_or(s.to_owned(), |(a, _)| a.to_owned())
+    };
+    if stem(&w) == stem(&n) {
+        return Some(1);
+    }
+    let d = distance(&w, &n);
+    (d <= 2 && d * 3 <= w.chars().count()).then_some(d + 1)
+}
+
+fn distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut prev = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let cur = row[j + 1];
+            row[j + 1] = (prev + usize::from(ca != *cb)).min(row[j] + 1).min(cur + 1);
+            prev = cur;
+        }
+    }
+    row[b.len()]
 }
 
 #[derive(Deserialize)]
@@ -164,8 +273,9 @@ pub(crate) async fn edit(args: EditArgs, ctx: &Ctx) -> Result<Output, Error> {
     .count();
     if n == 0 {
         return Err(Error::Failed(format!(
-            "old text not found in {}",
-            t.subject
+            "old text not found in {}{}",
+            t.subject,
+            near(&before, &args.old, &args.new)
         )));
     }
     if n > 1 && !args.all {
@@ -195,6 +305,46 @@ pub(crate) async fn edit(args: EditArgs, ctx: &Ctx) -> Result<Output, Error> {
         }),
         exit: None,
     })
+}
+
+fn near(file: &str, old: &str, new: &str) -> String {
+    if !new.trim().is_empty() && file.contains(new) {
+        return "; the file already contains the new text, so the change may already be applied"
+            .into();
+    }
+    let lines: Vec<&str> = file.lines().collect();
+    let olds: Vec<&str> = old.lines().collect();
+    let cut = |l: &str| l.chars().take(200).collect::<String>();
+    let Some((k, anchor)) = olds
+        .iter()
+        .enumerate()
+        .max_by_key(|(_, l)| l.trim().chars().count())
+        .filter(|(_, l)| !l.trim().is_empty())
+    else {
+        return String::new();
+    };
+    let anchor = cut(anchor.trim());
+    let best = lines
+        .iter()
+        .enumerate()
+        .map(|(i, l)| {
+            let r = similar::TextDiff::from_chars(anchor.as_str(), cut(l.trim()).as_str()).ratio();
+            (i, r)
+        })
+        .fold(None, |b: Option<(usize, f32)>, c| match b {
+            Some(b) if b.1 >= c.1 => Some(b),
+            _ => Some(c),
+        })
+        .filter(|(_, r)| *r >= 0.5);
+    let Some((i, _)) = best else {
+        return String::new();
+    };
+    let from = i.saturating_sub(k);
+    let to = (from + olds.len().min(NEAR_LINES)).min(lines.len());
+    let shown: Vec<String> = (from..to)
+        .map(|j| format!("{}\t{}", j + 1, cut(lines[j])))
+        .collect();
+    format!("; closest lines:\n{}", shown.join("\n"))
 }
 
 /// With `ctx.read` set, an existing file must have been read first, so a
