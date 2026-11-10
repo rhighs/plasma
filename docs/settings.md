@@ -180,7 +180,7 @@ A project can carry its own stems in `<project>/.plasma/stems/*.md`, in the same
 
 Create one with `/stem new` or `plasma stem new`: the session's agent interviews you, writes the file, test-runs it and confirms. Only that session has the four tools `stem_create`, `stem_update`, `stem_list` and `stem_run`; other sessions never see them, so they add nothing to a normal request.
 
-`plasma stem list|new|run|logs|pause|resume|edit|rm` talk to the running server (starting it when needed). `/stem` opens the list beside the selected stem's schedule, triggers, model, directory, check, last run and instructions: enter opens the latest run, `n` germinates, `r` runs now, `p` pauses or resumes, `m` picks its model from the same list as `/models`, `d` deletes (`y` confirms).
+`plasma stem list|new|run|logs|pause|resume|edit|rm` talk to the running server (starting it when needed). `/stem` opens the list beside the selected stem's schedule, triggers, model, directory, check, last run and instructions: enter opens the latest run (read-only: only the stem writes to it, and esc comes back), `n` germinates, `r` runs now, `p` pauses or resumes, `m` picks its model from the same list as `/models`, `d` deletes (`y` confirms).
 
 ### Running stems without a terminal
 

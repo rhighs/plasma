@@ -31,6 +31,7 @@ Colour carries state only. Role identity, for example planner or reviewer, is an
 | `ModeOn` | `#6fd39a` | light green | A mode that is on in a completion or settings row; bold in mono |
 | `ModeValue` | `#a6adbb` | gray | The current value of a mode that is not a switch, such as the effort |
 | `FormSelected` | `#7aa7ff` | light blue | The highlighted or picked choice and its marker, in forms, the palette and completion popups |
+| `Injection` | `#c084fc` | magenta | The strip of text plasma or an ACLP server injected; `#7e22ce` on a light background, bold in mono |
 | `Phase(n)` | 6-step ramp | blue, cyan, magenta, … | Workflow phases only. Tells adjacent phases apart; never encodes state |
 
 The 16-colour fallback is chosen per role, not by RGB distance, because the muted Console colours are closer to grey than to their own hue. The 256-colour tier uses the nearest xterm-256 index (`nearest_256`).

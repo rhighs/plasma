@@ -1122,7 +1122,16 @@ impl Runtime {
                         return;
                     }
                 }
+                // A stem's run opens the same way, so escape comes back.
+                let stems = self.state.overlays.top() == Some(Overlay::Stems);
+                let prev = self.state.active_session().map(str::to_owned);
                 self.send(Msg::OverlayAccept);
+                if let Some(cur) = self.state.active_session().map(str::to_owned)
+                    && stems
+                    && prev.as_deref() != Some(cur.as_str())
+                {
+                    self.view.trail.enter(prev.as_deref(), &cur);
+                }
             }
             Action::InspectTab(delta) => self.send(Msg::InspectTab { delta }),
             Action::OverlayScope => self.send(Msg::SessionsScope),

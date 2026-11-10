@@ -217,13 +217,49 @@ pub fn message_id(m: &Message) -> &str {
         .unwrap_or(&m.id)
 }
 
+/// What the kernel added on its own, from the ids of a message's parts, and a
+/// one-line summary of it.
+fn injection(parts: &[&plasma_store::Part]) -> (&'static str, String) {
+    let n = parts.len();
+    match parts.first().map(|p| p.id.split(':').next().unwrap_or("")) {
+        Some("reminder") => (
+            "reminder",
+            format!("{n} file{} changed on disk", if n == 1 { "" } else { "s" }),
+        ),
+        Some("mcp") => ("mcp", "the MCP tools changed".to_owned()),
+        _ => ("continue", "continue after the output limit".to_owned()),
+    }
+}
+
+fn text_of(p: &plasma_store::Part) -> Option<&str> {
+    p.data.get("text").and_then(Value::as_str)
+}
+
 fn user(m: &Message) -> Value {
-    let text: String = m
+    let marked = m.data.get("synthetic") == Some(&json!(true));
+    let (added, own): (Vec<&plasma_store::Part>, Vec<&plasma_store::Part>) = m
         .parts
         .iter()
-        .filter_map(|p| p.data.get("text").and_then(Value::as_str))
-        .collect();
-    if m.data.get("synthetic") == Some(&json!(true)) {
+        .filter(|p| text_of(p).is_some())
+        .partition(|p| p.data.get("synthetic") == Some(&json!(true)));
+    if !marked && own.is_empty() && !added.is_empty() {
+        let (kind, summary) = injection(&added);
+        let text: Vec<&str> = added.iter().copied().filter_map(text_of).collect();
+        return json!({
+            "type": "synthetic",
+            "id": message_id(m),
+            "time": { "created": m.created },
+            "text": text.join("\n"),
+            "description": summary,
+            "metadata": { "source": "plasma", "kind": kind },
+        });
+    }
+    let text: String = if marked {
+        m.parts.iter().filter_map(text_of).collect()
+    } else {
+        own.iter().copied().filter_map(text_of).collect()
+    };
+    if marked {
         return json!({
             "type": "synthetic",
             "id": message_id(m),
@@ -449,4 +485,62 @@ pub fn task(t: &Task, usage: Option<&Totals>) -> Value {
             "completed": t.completed,
         },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn msg(parts: &[(&str, &str, bool)]) -> Message {
+        Message {
+            id: "m".into(),
+            session_id: "s".into(),
+            role: "user".into(),
+            data: json!({ "id": "m", "role": "user" }),
+            created: 1,
+            parts: parts
+                .iter()
+                .map(|(id, text, syn)| plasma_store::Part {
+                    id: (*id).into(),
+                    kind: "text".into(),
+                    data: if *syn {
+                        json!({ "text": text, "synthetic": true })
+                    } else {
+                        json!({ "text": text })
+                    },
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn kernel_text_reads_as_a_plasma_injection_and_a_prompt_keeps_only_its_own_text() {
+        let v = user(&msg(&[
+            ("reminder:0", "a.rs changed", true),
+            ("reminder:1", "b.rs changed", true),
+        ]));
+        assert_eq!(v["type"], "synthetic");
+        assert_eq!(v["text"], "a.rs changed\nb.rs changed");
+        assert_eq!(v["description"], "2 files changed on disk");
+        assert_eq!(
+            v["metadata"],
+            json!({ "source": "plasma", "kind": "reminder" })
+        );
+
+        assert_eq!(
+            user(&msg(&[("mcp:0", "x", true)]))["metadata"]["kind"],
+            "mcp"
+        );
+        assert_eq!(
+            user(&msg(&[("text", "go on", true)]))["metadata"]["kind"],
+            "continue"
+        );
+
+        let v = user(&msg(&[
+            ("text", "hello", false),
+            ("context:0", "use tabs", true),
+        ]));
+        assert_eq!(v["type"], "user");
+        assert_eq!(v["text"], "hello");
+    }
 }

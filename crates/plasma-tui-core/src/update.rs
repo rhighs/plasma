@@ -1814,6 +1814,12 @@ fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
     {
         return effects;
     }
+    if state.stem_run() {
+        state.notice = Some(Notice::info(
+            "a stem run is read-only; esc goes back".to_string(),
+        ));
+        return Vec::new();
+    }
     let Some(session_id) = state.active_session.clone() else {
         // A fresh workspace has no session yet. Create one and admit the first
         // prompt into it; a shell command or slash command still needs the

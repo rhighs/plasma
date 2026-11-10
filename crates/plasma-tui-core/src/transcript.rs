@@ -754,6 +754,12 @@ pub enum BlockKind {
         summary: Option<String>,
     },
     Hook(HookNote),
+    /// Text plasma added to the conversation on its own, such as a reminder
+    /// that a file changed on disk: one line, its text behind a click.
+    Injection {
+        text: String,
+        body: String,
+    },
     McpFailed {
         server: String,
         reason: String,
@@ -1507,6 +1513,20 @@ fn message_blocks(message: &TranscriptMessage, reasoning_visible: bool) -> Vec<B
                     .replace("</task-notification>", "")
                     .trim()
                     .to_string(),
+            },
+            complete: !message.local,
+            version: message.revision,
+        }),
+        MessageKind::Synthetic {
+            text,
+            description,
+            source: Some(source),
+            ..
+        } if source == "plasma" => blocks.push(Block {
+            id: BlockId::new(message.id.clone(), 0),
+            kind: BlockKind::Injection {
+                text: description.as_ref().unwrap_or(text).clone(),
+                body: text.clone(),
             },
             complete: !message.local,
             version: message.revision,

@@ -1,5 +1,5 @@
-//! ACLP decision lines: header, bounded body, failure bursts, every colour
-//! and glyph tier.
+//! ACLP decision and plasma injection strips: header, bounded body behind a
+//! fold, failure bursts, every colour and glyph tier.
 
 use plasma_tui::layout::measure;
 use plasma_tui::overlays::view;
@@ -21,13 +21,23 @@ fn render(theme: Theme, effect: HookEffect, width: u16) -> Vec<ratatui::text::Li
         method: "input.submitted".into(),
         effect,
     };
+    lines(theme, BlockKind::Hook(note), true, width)
+}
+
+fn lines(
+    theme: Theme,
+    kind: BlockKind,
+    open: bool,
+    width: u16,
+) -> Vec<ratatui::text::Line<'static>> {
     let block = Arc::new(Block {
         id: BlockId::new("msg_aclp_1", 0),
-        kind: BlockKind::Hook(note),
+        kind,
         complete: true,
         version: 1,
     });
     let mut renderer = Renderer::new(theme);
+    renderer.set_expand_all(open);
     let plan = renderer.plan(&[block], &[], false, 1000.0, width);
     plan.commit
         .into_iter()
@@ -55,10 +65,11 @@ fn a_context_decision_shows_a_header_and_exactly_what_was_injected() {
             let theme = Theme::new(tier, glyphs, true);
             let lines = render(theme, context(&["use tabs", "be brief"], 16), 80);
             let all: Vec<String> = lines.iter().map(text).collect();
-            assert!(
-                all[0].contains("aclp style: injected 2 lines (16 bytes) at input.submitted"),
-                "{tier:?} {glyphs:?}: {all:?}"
+            let head = format!(
+                "aclp {} style injected 2 lines (16 bytes) at input.submitted",
+                theme.flow()
             );
+            assert!(all[0].contains(&head), "{tier:?} {glyphs:?}: {all:?}");
             assert!(all.iter().any(|l| l.contains("use tabs")), "{all:?}");
             assert!(all.iter().any(|l| l.contains("be brief")), "{all:?}");
             assert!(all.iter().all(|l| measure(l) <= 80), "{all:?}");
@@ -70,7 +81,62 @@ fn a_context_decision_shows_a_header_and_exactly_what_was_injected() {
 }
 
 #[test]
-fn colour_marks_only_a_denial_and_mono_carries_none() {
+fn a_strip_is_one_row_until_it_is_opened() {
+    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true);
+    let note = HookNote {
+        actor: "style".into(),
+        method: "input.submitted".into(),
+        effect: context(&["use tabs"], 8),
+    };
+    let shut = lines(theme, BlockKind::Hook(note.clone()), false, 80);
+    assert_eq!(shut.len(), 1);
+    assert!(text(&shut[0]).trim_start().starts_with("│ aclp → style"));
+    assert_eq!(
+        shut[0]
+            .spans
+            .iter()
+            .find(|s| s.content.contains('│'))
+            .map(|s| s.style)
+            .unwrap_or_default(),
+        theme.style(TextRole::Injection),
+        "the strip edge is the injection hue"
+    );
+    let open = lines(theme, BlockKind::Hook(note), true, 80);
+    assert!(open.iter().all(|l| text(l).trim_start().starts_with("│ ")));
+    assert!(open.iter().any(|l| text(l).contains("use tabs")));
+}
+
+#[test]
+fn a_plasma_injection_names_plasma_and_opens_to_its_text() {
+    for tier in TIERS {
+        for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let theme = Theme::new(tier, glyphs, true);
+            let kind = BlockKind::Injection {
+                text: "2 files changed on disk".into(),
+                body: "a.rs changed on disk\nb.rs changed on disk".into(),
+            };
+            let shut = lines(theme, kind.clone(), false, 80);
+            assert_eq!(shut.len(), 1);
+            let head = format!("{} plasma injected: 2 files changed on disk", theme.flow());
+            assert!(text(&shut[0]).contains(&head), "{:?}", text(&shut[0]));
+            let open: Vec<String> = lines(theme, kind, true, 80).iter().map(text).collect();
+            assert!(
+                open.iter().any(|l| l.contains("a.rs changed on disk")),
+                "{open:?}"
+            );
+            assert!(
+                open.iter().any(|l| l.contains("b.rs changed on disk")),
+                "{open:?}"
+            );
+            if glyphs == GlyphTier::Ascii {
+                assert!(open.iter().all(|l| l.is_ascii()), "{open:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn colour_marks_a_denial_and_an_injection_and_mono_carries_none() {
     let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true);
     let deny = render(
         theme,
@@ -81,8 +147,16 @@ fn colour_marks_only_a_denial_and_mono_carries_none() {
     );
     let last = deny[0].spans.last().map(|s| s.style);
     assert_eq!(last, Some(theme.style(TextRole::Failed)));
-    let ok = render(theme, context(&["x"], 1), 80);
-    assert_ne!(ok[0].spans.last().map(|s| s.style), last);
+    let injected = render(theme, context(&["x"], 1), 80);
+    assert_eq!(
+        injected[0].spans.last().map(|s| s.style),
+        Some(theme.style(TextRole::Injection))
+    );
+    let allowed = render(theme, HookEffect::Allow, 80);
+    assert_eq!(
+        allowed[0].spans.last().map(|s| s.style),
+        Some(theme.style(TextRole::Dim))
+    );
 
     let mono = Theme::new(ColorTier::Mono, GlyphTier::Blocks, true);
     for effect in [
@@ -119,8 +193,14 @@ fn a_rewrite_shows_the_arguments_before_and_after_as_a_diff() {
     );
     let all: Vec<String> = lines.iter().map(text).collect();
     assert!(all[0].contains("rewrote write arguments"), "{all:?}");
-    assert!(all.iter().any(|l| l.trim_start() == r#"- {"path":"a"}"#));
-    assert!(all.iter().any(|l| l.trim_start() == r#"+ {"path":"safe"}"#));
+    assert!(
+        all.iter().any(|l| l.ends_with(r#"│   - {"path":"a"}"#)),
+        "{all:?}"
+    );
+    assert!(
+        all.iter().any(|l| l.ends_with(r#"│   + {"path":"safe"}"#)),
+        "{all:?}"
+    );
     let removed = lines
         .iter()
         .find(|l| text(l).contains("- {"))
@@ -161,7 +241,7 @@ fn a_failure_burst_is_one_dim_line() {
     assert_eq!(lines.len(), 1);
     let t = text(&lines[0]);
     assert!(
-        t.contains("aclp style: 3 failed deliveries at input.submitted: timed out"),
+        t.contains("aclp → style 3 failed deliveries at input.submitted: timed out"),
         "{t}"
     );
     assert_eq!(

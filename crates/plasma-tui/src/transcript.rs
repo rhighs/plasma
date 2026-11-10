@@ -631,7 +631,10 @@ impl Renderer {
             Item::Block(block) => {
                 matches!(
                     block.kind,
-                    BlockKind::ToolRun(_) | BlockKind::TaskNote { .. }
+                    BlockKind::ToolRun(_)
+                        | BlockKind::TaskNote { .. }
+                        | BlockKind::Hook(_)
+                        | BlockKind::Injection { .. }
                 )
             }
             Item::Spawner(_) | Item::Subagent(_) => true,
@@ -660,6 +663,8 @@ impl Renderer {
                     }
                     BlockKind::ToolRun(run) => self.render_tool_run(&block.id, run, now, inner),
                     BlockKind::TaskNote { .. } => self.render_task_note(block, inner),
+                    BlockKind::Hook(note) => self.render_hook(&block.id, note, inner),
+                    BlockKind::Injection { .. } => self.render_injection(block, inner),
                     _ => (self.render_block(block, now, inner), Vec::new()),
                 },
                 Item::Subagent(block) => self.render_subagent(block, now, inner),
@@ -867,7 +872,8 @@ impl Renderer {
                 }
                 lines
             }
-            BlockKind::Hook(note) => self.render_hook(note, width),
+            BlockKind::Hook(note) => self.render_hook(&block.id, note, width).0,
+            BlockKind::Injection { .. } => self.render_injection(block, width).0,
             BlockKind::TaskNote { .. } => self.render_task_note(block, width).0,
             BlockKind::McpFailed { server, reason } => wrap_spans(
                 &[
@@ -930,11 +936,48 @@ impl Renderer {
         (lines, targets)
     }
 
-    /// An ACLP server's decision: one header row, then what it injected or
-    /// changed, bounded so a long context never swamps the conversation.
-    fn render_hook(&self, note: &HookNote, width: u16) -> Vec<Line<'static>> {
+    /// An injection strip: one row in the injection hue, and what was injected
+    /// or changed below it once opened.
+    fn render_strip(
+        &self,
+        id: &BlockId,
+        head: Vec<Span<'static>>,
+        body: Vec<Line<'static>>,
+        width: u16,
+    ) -> (Vec<Line<'static>>, Vec<(Range<usize>, Fold)>) {
         let theme = self.theme;
-        let inner = width.saturating_sub(INDENT).min(PROSE_WIDTH);
+        let bar = Span::styled(
+            format!("{} ", theme.vertical()),
+            theme.style(TextRole::Injection),
+        );
+        let mut spans = vec![bar.clone()];
+        spans.extend(head);
+        let mut lines = vec![clip_line(Line::from(spans), width, theme)];
+        if body.is_empty() {
+            return (lines, Vec::new());
+        }
+        if self.expand_all || self.open_items.contains(id) {
+            lines.extend(body.into_iter().map(|line| {
+                let mut spans = vec![bar.clone(), Span::raw(" ".repeat(usize::from(INDENT)))];
+                spans.extend(line.spans);
+                Line::from(spans)
+            }));
+        }
+        let targets = vec![(0..lines.len(), Fold::Item(id.clone()))];
+        (lines, targets)
+    }
+
+    /// An ACLP server's decision, as a strip naming the server; what it
+    /// injected or changed is bounded so a long context never swamps the
+    /// conversation.
+    fn render_hook(
+        &self,
+        id: &BlockId,
+        note: &HookNote,
+        width: u16,
+    ) -> (Vec<Line<'static>>, Vec<(Range<usize>, Fold)>) {
+        let theme = self.theme;
+        let inner = width.saturating_sub(INDENT + 2).min(PROSE_WIDTH);
         let plural = |n: usize| if n == 1 { "" } else { "s" };
         let (tone, head) = match &note.effect {
             HookEffect::Deny { reason } => (
@@ -950,7 +993,7 @@ impl Renderer {
                 ),
             ),
             HookEffect::Context { lines, bytes, .. } => (
-                TextRole::Dim,
+                TextRole::Injection,
                 format!(
                     "injected {} line{} ({bytes} bytes) at {}",
                     lines.len(),
@@ -967,17 +1010,6 @@ impl Renderer {
                 ),
             ),
         };
-        let mut out = wrap_spans(
-            &[
-                Span::styled(format!("{} ", theme.bullet()), theme.style(TextRole::Faint)),
-                Span::styled(
-                    format!("aclp {}: ", sanitise(&note.actor)),
-                    theme.style(TextRole::Faint),
-                ),
-                Span::styled(one_line(&head), theme.style(tone)),
-            ],
-            width,
-        );
         let mut body: Vec<Line<'static>> = Vec::new();
         match &note.effect {
             HookEffect::Context {
@@ -1017,8 +1049,55 @@ impl Renderer {
                 theme.style(TextRole::Faint),
             )));
         }
-        out.extend(indent(body, INDENT));
-        out
+        let head = vec![
+            Span::styled(
+                format!("aclp {} ", theme.flow()),
+                theme.style(TextRole::Injection),
+            ),
+            Span::styled(
+                format!("{} ", sanitise(&note.actor)),
+                theme
+                    .style(TextRole::Injection)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(one_line(&head), theme.style(tone)),
+        ];
+        self.render_strip(id, head, body, width)
+    }
+
+    /// Text plasma added on its own, as a strip; the text itself once opened.
+    fn render_injection(
+        &self,
+        block: &Block,
+        width: u16,
+    ) -> (Vec<Line<'static>>, Vec<(Range<usize>, Fold)>) {
+        let BlockKind::Injection { text, body } = &block.kind else {
+            return (Vec::new(), Vec::new());
+        };
+        let theme = self.theme;
+        let head = vec![
+            Span::styled(
+                format!("{} ", theme.flow()),
+                theme.style(TextRole::Injection),
+            ),
+            Span::styled(
+                "plasma ",
+                theme
+                    .style(TextRole::Injection)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                format!("injected: {}", one_line(text)),
+                theme.style(TextRole::Injection),
+            ),
+        ];
+        let mut rows = wrap_text(
+            body,
+            width.saturating_sub(INDENT + 2).min(PROSE_WIDTH),
+            theme.style(TextRole::Dim),
+        );
+        rows.truncate(EXPANDED_LINES);
+        self.render_strip(&block.id, head, rows, width)
     }
 
     fn render_user(&mut self, text: &str, width: u16) -> Vec<Line<'static>> {

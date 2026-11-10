@@ -239,3 +239,24 @@ fn m_picks_the_stems_model_from_the_configured_models() -> Test {
     assert!(state.stem_model.is_none());
     Ok(())
 }
+
+#[test]
+fn a_stem_run_is_read_only() -> Test {
+    let mut state = ready();
+    open(&mut state, list())?;
+    update(&mut state, Msg::OverlayAccept);
+    let mut info = common::session_info("s-1", None, "stem:tidy", 1.0, 0.0)?;
+    info.metadata = Some(json!({ "stem": "tidy", "trigger": "schedule" }));
+    update(&mut state, Msg::SessionLoaded(Box::new(info)));
+    assert!(state.stem_run());
+    assert!(common::submitted(&mut state, "do something else").is_empty());
+    assert!(
+        state
+            .notice
+            .as_ref()
+            .is_some_and(|n| n.text.contains("read-only")),
+        "{:?}",
+        state.notice
+    );
+    Ok(())
+}
