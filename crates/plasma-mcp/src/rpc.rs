@@ -21,6 +21,8 @@ pub enum Fail {
     Cancelled,
     Closed(String),
     Proto(String),
+    /// A 401, with the `WWW-Authenticate` challenge it carried.
+    Auth(String),
 }
 
 impl fmt::Display for Fail {
@@ -32,6 +34,7 @@ impl fmt::Display for Fail {
             Self::Cancelled => f.write_str("cancelled"),
             Self::Closed(why) => write!(f, "server closed: {why}"),
             Self::Proto(why) => write!(f, "protocol error: {why}"),
+            Self::Auth(_) => f.write_str("HTTP 401: sign-in required"),
         }
     }
 }

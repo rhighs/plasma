@@ -7,13 +7,16 @@
 //! does not answer like a 2026-07-28 server. The kernel sees only `Servers`,
 //! so the whole crate can move into a cell later.
 //!
-//! Not implemented: resources, prompts, sampling, roots, elicitation, OAuth
-//! and tasks. A legacy server request other than `ping` is answered with
+//! A remote server that answers 401 needs a login (OAuth with PKCE and
+//! dynamic client registration); the tokens refresh themselves.
+//!
+//! Not implemented: resources, prompts, sampling, roots, elicitation and tasks. A legacy server request other than `ping` is answered with
 //! JSON-RPC error -32601, and a 2026-07-28 `input_required` result becomes a
 //! tool error.
 
 mod config;
 mod http;
+mod oauth;
 mod rpc;
 mod stdio;
 mod tools;
@@ -143,6 +146,10 @@ enum State {
     Connecting,
     Ready(Vec<Tool>),
     Failed(String),
+    NeedsAuth {
+        challenge: String,
+        note: Option<String>,
+    },
     Off,
 }
 
@@ -153,6 +160,8 @@ struct Entry {
     protocol: Mutex<String>,
     reported: AtomicBool,
     task: Mutex<Option<JoinHandle<()>>>,
+    auth: Option<Arc<oauth::Auth>>,
+    login: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl Entry {
@@ -210,6 +219,7 @@ pub struct Servers {
     changed: Arc<Notify>,
     http: reqwest::Client,
     cwd: PathBuf,
+    creds: Option<PathBuf>,
 }
 
 impl Servers {
@@ -217,11 +227,25 @@ impl Servers {
     /// reported by `take_failures` and its tools are absent. `cwd` is where a
     /// stdio server without its own `cwd` runs.
     pub fn start(cfgs: Vec<ServerCfg>, http: &reqwest::Client, cwd: PathBuf) -> Self {
+        Self::start_with(cfgs, http, cwd, None)
+    }
+
+    /// `start`, with a directory for the OAuth tokens of remote servers; with
+    /// none, a server that wants a login just fails.
+    pub fn start_with(
+        cfgs: Vec<ServerCfg>,
+        http: &reqwest::Client,
+        cwd: PathBuf,
+        creds: Option<PathBuf>,
+    ) -> Self {
+        let entry = |c| entry_of(c, creds.as_deref(), http);
+        let entries = cfgs.into_iter().map(entry).collect();
         let this = Self {
-            entries: RwLock::new(cfgs.into_iter().map(entry_of).collect()),
+            entries: RwLock::new(entries),
             changed: Arc::new(Notify::new()),
             http: http.clone(),
             cwd,
+            creds,
         };
         for e in &this.all() {
             this.spawn(e);
@@ -240,7 +264,7 @@ impl Servers {
     /// connection ends and a stdio child is killed first.
     pub async fn replace(&self, cfg: ServerCfg) {
         self.remove(&cfg.name).await;
-        let e = entry_of(cfg);
+        let e = entry_of(cfg, self.creds.as_deref(), &self.http);
         self.entries
             .write()
             .unwrap_or_else(PoisonError::into_inner)
@@ -309,6 +333,7 @@ impl Servers {
         if matches!(*e.state(), State::Connecting | State::Ready(_)) {
             return true;
         }
+        stop_login(&e);
         *e.state() = State::Connecting;
         e.reported.store(false, Ordering::Release);
         self.spawn(&e);
@@ -325,6 +350,7 @@ impl Servers {
         if let Some(t) = task {
             t.abort();
         }
+        stop_login(&e);
         let link = e.link.lock().unwrap_or_else(PoisonError::into_inner).take();
         if let Some(l) = link
             && let Wire::Http(h) = &l.wire
@@ -404,6 +430,7 @@ impl Servers {
                         t.iter().map(|t| t.name.clone()).collect(),
                     ),
                     State::Failed(m) => ("failed", Some(m.clone()), 0, 0, Vec::new()),
+                    State::NeedsAuth { note, .. } => ("needs_auth", note.clone(), 0, 0, Vec::new()),
                     State::Off => ("off", None, 0, 0, Vec::new()),
                 };
                 Status {
@@ -484,9 +511,81 @@ impl Servers {
         let res = res.map_err(|f| match f {
             Fail::Timeout(d) => CallError::Timeout(d),
             Fail::Cancelled => CallError::Cancelled,
+            Fail::Auth(challenge) => {
+                *e.state() = State::NeedsAuth {
+                    challenge,
+                    note: None,
+                };
+                self.changed.notify_waiters();
+                CallError::Failed(format!(
+                    "{} needs a login; run `plasma mcp login {}`",
+                    e.cfg.name, e.cfg.name
+                ))
+            }
             other => CallError::Failed(other.to_string()),
         })?;
         tools::render(&res).map_err(CallError::Failed)
+    }
+
+    /// Starts a login for a remote server that needs one: the URL for the
+    /// browser comes back at once, and the server connects when the browser
+    /// returns to the loopback port. A newer login replaces an older one.
+    pub async fn login(&self, name: &str) -> Result<String, String> {
+        let e = self.entry(name).ok_or("no server has this name")?;
+        let Transport::Http { url, .. } = &e.cfg.transport else {
+            return Err("login applies to HTTP servers".into());
+        };
+        let auth = e
+            .auth
+            .clone()
+            .ok_or("this server has no login (it sets its own Authorization header)")?;
+        let challenge = match &*e.state() {
+            State::NeedsAuth { challenge, .. } => challenge.clone(),
+            _ => String::new(),
+        };
+        let (open, flow) = oauth::begin(&self.http, url, &challenge).await?;
+        stop_login(&e);
+        let (http, cwd, changed) = (
+            self.http.clone(),
+            self.cwd.clone(),
+            Arc::clone(&self.changed),
+        );
+        let task = {
+            let e = Arc::clone(&e);
+            tokio::spawn(async move {
+                match flow.finish(&http, &auth).await {
+                    Ok(()) => {
+                        *e.state() = State::Connecting;
+                        e.reported.store(false, Ordering::Release);
+                        let t =
+                            tokio::spawn(connect(Arc::clone(&e), http, cwd, Arc::clone(&changed)));
+                        *e.task.lock().unwrap_or_else(PoisonError::into_inner) = Some(t);
+                    }
+                    Err(why) => {
+                        *e.state() = State::NeedsAuth {
+                            challenge,
+                            note: Some(why),
+                        };
+                    }
+                }
+                changed.notify_waiters();
+            })
+        };
+        *e.login.lock().unwrap_or_else(PoisonError::into_inner) = Some(task);
+        Ok(open)
+    }
+
+    /// Forgets a server's tokens and reconnects it, which asks for a login
+    /// again. `false` when no server has this name.
+    pub async fn logout(&self, name: &str) -> bool {
+        let Some(e) = self.entry(name) else {
+            return false;
+        };
+        if let Some(a) = &e.auth {
+            a.forget();
+        }
+        self.disconnect(name).await;
+        self.connect(name)
     }
 
     /// Ends HTTP sessions. Stdio children die when the servers drop.
@@ -512,11 +611,22 @@ impl Drop for Servers {
             if let Some(t) = e.task.lock().unwrap_or_else(PoisonError::into_inner).take() {
                 t.abort();
             }
+            stop_login(e);
         }
     }
 }
 
-fn entry_of(cfg: ServerCfg) -> Arc<Entry> {
+fn entry_of(cfg: ServerCfg, creds: Option<&std::path::Path>, http: &reqwest::Client) -> Arc<Entry> {
+    let auth = match (&cfg.transport, creds) {
+        (Transport::Http { headers, .. }, Some(dir))
+            if !headers
+                .iter()
+                .any(|(k, _)| k.eq_ignore_ascii_case("authorization")) =>
+        {
+            Some(Arc::new(oauth::Auth::open(dir, &cfg.name, http.clone())))
+        }
+        _ => None,
+    };
     Arc::new(Entry {
         cfg,
         state: Mutex::new(State::Connecting),
@@ -524,7 +634,33 @@ fn entry_of(cfg: ServerCfg) -> Arc<Entry> {
         protocol: Mutex::new(String::new()),
         reported: AtomicBool::new(false),
         task: Mutex::new(None),
+        auth,
+        login: Mutex::new(None),
     })
+}
+
+fn stop_login(e: &Entry) {
+    if let Some(t) = e
+        .login
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+    {
+        t.abort();
+    }
+}
+
+fn denied(e: &Entry, changed: &Notify, f: Fail) {
+    match f {
+        Fail::Auth(challenge) => {
+            *e.state() = State::NeedsAuth {
+                challenge,
+                note: None,
+            };
+            changed.notify_waiters();
+        }
+        other => fail(e, changed, other.to_string()),
+    }
 }
 
 fn fail(e: &Entry, changed: &Notify, why: String) {
@@ -552,6 +688,7 @@ async fn connect(e: Arc<Entry>, http: reqwest::Client, cwd: PathBuf, changed: Ar
             http,
             url,
             headers,
+            e.auth.clone(),
             tx.clone(),
         )))),
     };
@@ -562,14 +699,14 @@ async fn connect(e: Arc<Entry>, http: reqwest::Client, cwd: PathBuf, changed: Ar
     *e.link.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&link));
     let era = match negotiate(&link, e.cfg.timeout.min(PROBE_MAX)).await {
         Ok(era) => era,
-        Err(f) => return fail(&e, &changed, f.to_string()),
+        Err(f) => return denied(&e, &changed, f),
     };
     *e.protocol.lock().unwrap_or_else(PoisonError::into_inner) = era.version().to_owned();
-    let tools = match list(&link, e.cfg.timeout)
-        .await
-        .map_err(|f| f.to_string())
-        .and_then(|raw| tools::build(&e.cfg.name, &raw, e.cfg.tools.as_deref(), link.mirrors()))
-    {
+    let raw = match list(&link, e.cfg.timeout).await {
+        Ok(raw) => raw,
+        Err(f) => return denied(&e, &changed, f),
+    };
+    let tools = match tools::build(&e.cfg.name, &raw, e.cfg.tools.as_deref(), link.mirrors()) {
         Ok(t) => t,
         Err(why) => return fail(&e, &changed, why),
     };
@@ -664,6 +801,7 @@ async fn negotiate(link: &Link, probe: Duration) -> Result<Era, Fail> {
             None => match f {
                 Fail::Closed(_)
                 | Fail::Cancelled
+                | Fail::Auth(_)
                 | Fail::Status {
                     status: 401 | 403 | 407 | 429,
                     ..

@@ -3,12 +3,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderName, HeaderValue};
+use reqwest::header::{
+    ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderName, HeaderValue, WWW_AUTHENTICATE,
+};
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
 use tokio_util::sync::CancellationToken;
 
+use crate::oauth::{Auth, Refresh};
 use crate::rpc::{self, Fail, Kind};
 
 const SESSION: &str = "mcp-session-id";
@@ -21,6 +24,7 @@ pub(crate) struct Link {
     http: Client,
     url: String,
     headers: Vec<(String, String)>,
+    auth: Option<Arc<Auth>>,
     session: Mutex<Option<String>>,
     version: Mutex<Option<String>>,
     next: AtomicU64,
@@ -34,12 +38,14 @@ impl Link {
         http: Client,
         url: &str,
         headers: &[(String, String)],
+        auth: Option<Arc<Auth>>,
         changed: mpsc::UnboundedSender<()>,
     ) -> Self {
         Self {
             http,
             url: url.to_owned(),
             headers: headers.to_vec(),
+            auth,
             session: Mutex::new(None),
             version: Mutex::new(None),
             next: AtomicU64::new(1),
@@ -58,6 +64,9 @@ impl Link {
             if let (Ok(k), Ok(v)) = (HeaderName::try_from(k.as_str()), HeaderValue::try_from(v)) {
                 rb = rb.header(k, v);
             }
+        }
+        if let Some(t) = self.auth.as_ref().and_then(|a| a.token()) {
+            rb = rb.header(AUTHORIZATION, format!("Bearer {t}"));
         }
         if let Some(s) = self
             .session
@@ -84,49 +93,86 @@ impl Link {
     }
 
     async fn post(&self, body: &Value, extra: &[(String, String)]) -> Result<Response, Fail> {
-        let mut rb = self
-            .http
-            .post(&self.url)
-            .header(ACCEPT, "application/json, text/event-stream")
-            .header(CONTENT_TYPE, "application/json")
-            .body(body.to_string());
-        for (k, v) in extra {
-            if let (Ok(k), Ok(v)) = (HeaderName::try_from(k.as_str()), HeaderValue::try_from(v)) {
-                rb = rb.header(k, v);
+        let mut refreshed = false;
+        loop {
+            if let Some(a) = &self.auth
+                && a.expiring()
+                && let Some(t) = a.token()
+            {
+                let _ = a.refresh(&t).await;
             }
+            let sent = self.auth.as_ref().and_then(|a| a.token());
+            let mut rb = self
+                .http
+                .post(&self.url)
+                .header(ACCEPT, "application/json, text/event-stream")
+                .header(CONTENT_TYPE, "application/json")
+                .body(body.to_string());
+            for (k, v) in extra {
+                if let (Ok(k), Ok(v)) = (HeaderName::try_from(k.as_str()), HeaderValue::try_from(v))
+                {
+                    rb = rb.header(k, v);
+                }
+            }
+            let res = self
+                .decorate(rb)
+                .send()
+                .await
+                .map_err(|e| Fail::Closed(e.to_string()))?;
+            if let Some(s) = res.headers().get(SESSION).and_then(|v| v.to_str().ok()) {
+                *self.session.lock().unwrap_or_else(PoisonError::into_inner) = Some(s.to_owned());
+            }
+            let status = res.status();
+            if status == StatusCode::UNAUTHORIZED
+                && let Some(a) = &self.auth
+            {
+                let challenge = res
+                    .headers()
+                    .get(WWW_AUTHENTICATE)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_owned();
+                if let Some(t) = sent.filter(|_| !refreshed) {
+                    refreshed = true;
+                    match a.refresh(&t).await {
+                        Refresh::Ok => continue,
+                        Refresh::Transient(why) => {
+                            return Err(Fail::Status {
+                                status: 401,
+                                text: format!("the token could not be refreshed: {why}"),
+                                code: None,
+                                data: None,
+                            });
+                        }
+                        Refresh::Gone => {}
+                    }
+                }
+                return Err(Fail::Auth(challenge));
+            }
+            if status == StatusCode::NOT_FOUND
+                && self
+                    .session
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .is_some()
+            {
+                self.die();
+                return Err(Fail::Closed("the session expired".into()));
+            }
+            if !status.is_success() {
+                let text = res.text().await.unwrap_or_default();
+                let err = serde_json::from_str::<Value>(&text)
+                    .ok()
+                    .and_then(|v| rpc::error_of(&v));
+                return Err(Fail::Status {
+                    status: status.as_u16(),
+                    text: text.chars().take(300).collect(),
+                    code: err.as_ref().map(|e| e.0),
+                    data: err.and_then(|e| e.2),
+                });
+            }
+            return Ok(res);
         }
-        let res = self
-            .decorate(rb)
-            .send()
-            .await
-            .map_err(|e| Fail::Closed(e.to_string()))?;
-        if let Some(s) = res.headers().get(SESSION).and_then(|v| v.to_str().ok()) {
-            *self.session.lock().unwrap_or_else(PoisonError::into_inner) = Some(s.to_owned());
-        }
-        let status = res.status();
-        if status == StatusCode::NOT_FOUND
-            && self
-                .session
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .is_some()
-        {
-            self.die();
-            return Err(Fail::Closed("the session expired".into()));
-        }
-        if !status.is_success() {
-            let text = res.text().await.unwrap_or_default();
-            let err = serde_json::from_str::<Value>(&text)
-                .ok()
-                .and_then(|v| rpc::error_of(&v));
-            return Err(Fail::Status {
-                status: status.as_u16(),
-                text: text.chars().take(300).collect(),
-                code: err.as_ref().map(|e| e.0),
-                data: err.and_then(|e| e.2),
-            });
-        }
-        Ok(res)
     }
 
     /// `modern` is the 2026-07-28 revision, where closing the response stream
