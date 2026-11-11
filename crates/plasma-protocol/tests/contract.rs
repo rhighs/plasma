@@ -1,4 +1,4 @@
-//! R25: the committed client operation table against the committed OpenAPI
+//! The committed client operation table against the committed OpenAPI
 //! document.
 //!
 //! Every check is a disappearance check: the test fails when an operation the
@@ -337,7 +337,7 @@ fn the_operation_table_has_no_duplicates() {
     assert_eq!(paths.len(), OPERATIONS.len());
 }
 
-/// R19 parity fields are optional on the wire, so the required-field check
+/// Workflow parity fields are optional on the wire, so the required-field check
 /// cannot see them. The client reads them anyway; their disappearance is drift.
 #[test]
 fn optional_parity_fields_the_client_reads_stay_in_the_document() -> Test {

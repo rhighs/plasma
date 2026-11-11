@@ -1351,9 +1351,8 @@ fn render_all(state: &plasma_tui_core::AppState) -> Vec<ratatui::text::Line<'sta
     lines
 }
 
-/// The completed write the server returns, recorded by
-/// `packages/core/test/tool-write.test.ts`, which fails when the tool's
-/// result no longer has this shape.
+/// A completed write as the server returned it, kept as a fixture so a
+/// change to the tool's result shape fails here.
 fn recorded_write() -> Result<plasma_protocol::AssistantPart, Box<dyn Error>> {
     let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")

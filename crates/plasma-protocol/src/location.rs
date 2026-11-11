@@ -9,7 +9,7 @@
 pub const PARAMETER: &str = "location";
 
 /// The properties of the deepObject schema. The contract test compares this set
-/// with `packages/protocol/openapi.json` in both directions.
+/// with `openapi.json` in both directions.
 pub const PROPERTIES: &[&str] = &["directory"];
 
 /// The encoded query key for the only supported property.

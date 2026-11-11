@@ -244,7 +244,7 @@ fn tasks_decode() -> Test {
     assert_eq!(tasks.data[0].isolation, Some(TaskIsolation::Worktree));
     assert_eq!(tasks.data[1].status, TaskStatus::TimedOut);
     assert_eq!(tasks.data[1].dependencies, ["tsk_1"]);
-    // R19 parity fields: usage is joined, attempt and stall are derived.
+    // Usage is joined from the task; attempt and stall are derived.
     let usage = tasks.data[0]
         .usage
         .as_ref()

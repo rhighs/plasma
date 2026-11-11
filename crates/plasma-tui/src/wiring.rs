@@ -72,8 +72,7 @@ pub struct Handshake {
 /// from after it stops this client for an installed replacement.
 pub const RELOAD_STATE_ENV: &str = "PLASMA_TUI_RELOAD_STATE";
 
-/// The reload state the CLI hands from one client process to the next
-/// (`packages/cli/src/reload-state.ts`).
+/// The reload state the CLI hands from one client process to the next.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReloadState {
     pub intent: ReloadIntent,

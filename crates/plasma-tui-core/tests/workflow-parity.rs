@@ -1,4 +1,4 @@
-//! R17–R19 parity: the live line, the workflow view's phases, agents and
+//! The live line, the workflow view's phases, agents and
 //! cards, the stall and waiting facts, filters, stop and restart scope, saving
 //! and launch consent.
 

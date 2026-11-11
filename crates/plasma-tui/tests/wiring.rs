@@ -422,8 +422,8 @@ fn a_screen_switch_never_reaches_the_server_queue() {
     }));
 }
 
-/// The reload states `packages/cli/test/reload-state.test.ts` decodes with
-/// the CLI's schema and hands back unchanged.
+/// Reload states as the CLI writes them; the client must hand them back
+/// unchanged.
 fn shared_reload_states() -> Result<Value, Box<dyn Error>> {
     let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("testdata")
@@ -463,7 +463,6 @@ async fn a_relaunch_reopens_the_session_the_previous_client_recorded() -> Test {
     write_reload_state(&file, Some(&ReloadState::session("ses_active")))?;
     let written: Value = serde_json::from_str(&std::fs::read_to_string(&file)?)?;
     std::fs::remove_dir_all(&directory)?;
-    // The shape `packages/cli/src/reload-state.ts` decodes.
     assert_eq!(
         written,
         json!({

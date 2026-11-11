@@ -1,4 +1,4 @@
-//! The `/goal` command, ported from `packages/schema/src/session-goal.ts`.
+//! The `/goal` command.
 //!
 //! A goal lives under the session metadata key `goal` as
 //! `{ text, status, acceptance?, evidence? }`. This crate only edits it; the
