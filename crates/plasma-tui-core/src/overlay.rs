@@ -1308,12 +1308,12 @@ pub fn effort_rows(state: &AppState) -> Vec<Row> {
     std::iter::once("default".to_string())
         .chain(offered)
         .map(|level| {
-            let detail = if fallback.as_deref() == Some(level.as_str()) {
-                format!("{slug} · the model's default")
-            } else {
-                slug.clone()
-            };
-            let row = Row::new(level.clone(), level.clone()).detail(detail);
+            let mut row = Row::new(level.clone(), level.clone());
+            if level == "default" {
+                row = row.detail(format!("{slug} decides"));
+            } else if fallback.as_deref() == Some(level.as_str()) {
+                row = row.detail("the model's default");
+            }
             row.state(if level == current {
                 RowState::Running
             } else {

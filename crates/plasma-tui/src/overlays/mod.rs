@@ -83,10 +83,11 @@ pub fn view_in(
                 | plasma_tui_core::Overlay::Skills
                 | plasma_tui_core::Overlay::Mcp
                 | plasma_tui_core::Overlay::Aclp
-                | plasma_tui_core::Overlay::Connect
-                | plasma_tui_core::Overlay::Themes
-                | plasma_tui_core::Overlay::Effort => {
+                | plasma_tui_core::Overlay::Connect => {
                     models::lines(visible, selected, width, theme)
+                }
+                plasma_tui_core::Overlay::Themes | plasma_tui_core::Overlay::Effort => {
+                    models::choice_lines(visible, selected, width, theme)
                 }
                 plasma_tui_core::Overlay::Stems => {
                     stems::lines(state, visible, selected, width, theme)

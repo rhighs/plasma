@@ -1105,3 +1105,36 @@ fn every_choice_stays_listed_when_descriptions_do_not_fit() -> Test {
     );
     Ok(())
 }
+
+#[test]
+fn pick_one_lists_check_the_current_choice_without_state_words() -> Test {
+    let mut state = fixture::ready();
+    for tier in [
+        plasma_tui::theme::GlyphTier::Blocks,
+        plasma_tui::theme::GlyphTier::Ascii,
+    ] {
+        let theme =
+            plasma_tui::theme::Theme::new(plasma_tui::theme::ColorTier::TrueColor, tier, true);
+        update(
+            &mut state,
+            Msg::PushOverlay {
+                overlay: Overlay::Themes,
+            },
+        );
+        let shown = text(
+            &view(&state, 5_000.0, 100, theme)
+                .ok_or("themes is open")?
+                .lines,
+        );
+        assert!(
+            !shown.contains("ready") && !shown.contains("running"),
+            "{shown}"
+        );
+        assert!(
+            shown.contains(&format!("auto {}", theme.check())),
+            "{shown}"
+        );
+        update(&mut state, Msg::PopOverlay);
+    }
+    Ok(())
+}
