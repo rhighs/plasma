@@ -1272,7 +1272,7 @@ pub fn expand_dir(dir: &str, var: impl Fn(&str) -> Option<String>) -> Result<Str
                 chars.next();
                 break;
             }
-            if !braced && !(n.is_ascii_alphanumeric() || n == '_') {
+            if !(braced || n.is_ascii_alphanumeric() || n == '_') {
                 break;
             }
             name.push(n);
