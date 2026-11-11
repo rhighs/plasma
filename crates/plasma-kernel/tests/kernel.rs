@@ -3089,3 +3089,77 @@ async fn a_queued_skill_command_survives_a_restart() -> Test {
     k.shutdown().await;
     Ok(())
 }
+
+fn skill_tool(body: &Value) -> Option<String> {
+    body["tools"].as_array()?.iter().find_map(|t| {
+        (t["function"]["name"] == "skill")
+            .then(|| t["function"]["description"].as_str().map(str::to_owned))
+            .flatten()
+    })
+}
+
+#[tokio::test]
+async fn the_model_loads_a_skill_by_name_only_when_model_loading_is_on() -> Test {
+    let e = env()?;
+    write_skills(
+        &e,
+        &[
+            ("note", "Note $ARGUMENTS."),
+            (
+                "secret",
+                "---\ndisable-model-invocation: true\n---\nHidden.",
+            ),
+        ],
+    )?;
+    let (url, bodies) = serve(vec![
+        calls(&[
+            (
+                "call_1",
+                "skill",
+                json!({ "name": "note", "arguments": "x y" }),
+            ),
+            ("call_2", "skill", json!({ "name": "secret" })),
+        ]),
+        text("done"),
+    ])
+    .await?;
+    let mut c = cfg(&e.data, &url);
+    c.skills.model = true;
+    let (k, sid, mut rx) = open(&e, c).await?;
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
+    let b = bodies_of(&bodies)?;
+    let d = skill_tool(&b[0]).ok_or("no skill tool")?;
+    assert!(d.ends_with("Skills: review, init, note."), "{d}");
+    let outs = tool_outputs(&b[1]);
+    assert_eq!(outs[0], "Note x y.");
+    assert!(outs[1].contains("no skill named secret"), "{outs:?}");
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_request_prefix_is_byte_identical_with_model_loading_off_and_with_no_skills() -> Test {
+    let e = env()?;
+    write_skills(&e, &[("note", "Note.")])?;
+    let (url, bodies) = serve(vec![text("a"), text("b"), text("c")]).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    turn(&k, &mut rx, &sid, "r1", "one").await?;
+    k.set_skill_settings(plasma_kernel::skills::Settings {
+        enabled: false,
+        model: false,
+    });
+    turn(&k, &mut rx, &sid, "r2", "two").await?;
+    k.set_skill_settings(plasma_kernel::skills::Settings {
+        enabled: true,
+        model: true,
+    });
+    turn(&k, &mut rx, &sid, "r3", "three").await?;
+    let b = bodies_of(&bodies)?;
+    let prefix = |v: &Value| format!("{}{}", v["messages"][0], v["tools"]);
+    assert_eq!(prefix(&b[0]), prefix(&b[1]));
+    assert!(skill_tool(&b[0]).is_none());
+    assert!(skill_tool(&b[2]).is_some());
+    assert_eq!(b[0]["messages"][0], b[2]["messages"][0]);
+    k.shutdown().await;
+    Ok(())
+}

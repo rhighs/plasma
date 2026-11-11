@@ -144,3 +144,20 @@ fn nested_plasma_layers_stack_outermost_first_and_the_innermost_system_wins() ->
     assert!(o < i);
     Ok(())
 }
+
+#[test]
+fn two_hundred_skills_add_a_bounded_skill_tool_to_the_prefix() {
+    let env = empty(PathBuf::from("/work/project"));
+    let names: Vec<String> = (0..200).map(|i| format!("team-skill-{i:03}")).collect();
+    let (description, schema) = plasma_kernel::skills::spec(names.iter().map(String::as_str));
+    let tool =
+        serde_json::json!({ "name": "skill", "description": description, "input_schema": schema });
+    let base = estimate(&prefix(&env));
+    let added = estimate(&tool.to_string());
+    println!("skill tool with 200 skills: {added} tokens on a {base}-token prefix");
+    assert!(
+        description.ends_with("team-skill-049 …and 150 more."),
+        "{description}"
+    );
+    assert!(added <= 300, "the skill tool is {added} tokens");
+}
