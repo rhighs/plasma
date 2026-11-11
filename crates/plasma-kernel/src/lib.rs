@@ -14,6 +14,7 @@ pub mod mcpcfg;
 pub mod mcpimport;
 mod notify;
 pub mod prompt;
+pub mod skill;
 pub mod stem;
 mod stems;
 mod task;
