@@ -20,7 +20,9 @@ pub(crate) const UNCHANGED: &str = "File unchanged since your read at step";
 /// partial JSON as a string, which wires reject, so it goes out as an empty
 /// object. With `clear`, the output of every tool result older than the
 /// newest `KEEP` is replaced in whole batches by a pointer to re-run it.
-pub(crate) fn request(msgs: &[plasma_store::Message], clear: bool) -> Vec<Message> {
+/// Reasoning goes only to the model that wrote it: another model cannot read
+/// a provider's signed or encrypted thinking.
+pub(crate) fn request(msgs: &[plasma_store::Message], clear: bool, model: &str) -> Vec<Message> {
     let (summary, msgs) = since_summary(msgs);
     let n = msgs
         .iter()
@@ -43,6 +45,7 @@ pub(crate) fn request(msgs: &[plasma_store::Message], clear: bool) -> Vec<Messag
         });
     }
     for m in msgs {
+        let own = m.data.get("model").and_then(Value::as_str) == Some(model);
         let mut parts = Vec::new();
         let mut results = Vec::new();
         for p in &m.parts {
@@ -54,6 +57,7 @@ pub(crate) fn request(msgs: &[plasma_store::Message], clear: bool) -> Vec<Messag
                     s("path").unwrap_or_default(),
                     s("text").unwrap_or_default()
                 ))),
+                "reasoning" if !own => {}
                 "reasoning" => parts.push(Part::Reasoning {
                     text: s("text").unwrap_or_default(),
                     signature: s("signature").filter(|x| !x.is_empty()),
@@ -207,5 +211,50 @@ pub(crate) fn push(out: &mut Vec<Message>, role: Role, parts: Vec<Part>) {
     match out.last_mut() {
         Some(last) if last.role == role => last.parts.extend(parts),
         _ => out.push(Message { role, parts }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn assistant(model: &str, enc: &str) -> plasma_store::Message {
+        plasma_store::Message {
+            id: format!("m-{model}"),
+            session_id: "s".into(),
+            role: "assistant".into(),
+            data: json!({ "model": model }),
+            created: 0,
+            parts: vec![
+                plasma_store::Part {
+                    id: "reasoning".into(),
+                    kind: "reasoning".into(),
+                    data: json!({ "text": "plan", "signature": enc }),
+                },
+                plasma_store::Part {
+                    id: "text".into(),
+                    kind: "text".into(),
+                    data: json!({ "text": "ok" }),
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn reasoning_goes_back_only_to_the_model_that_wrote_it() {
+        let msgs = [
+            assistant("chatgpt/gpt", "enc"),
+            assistant("anthropic/claude", "sig"),
+        ];
+        let kept: Vec<_> = request(&msgs, false, "anthropic/claude")
+            .into_iter()
+            .flat_map(|m| m.parts)
+            .filter_map(|p| match p {
+                Part::Reasoning { signature, .. } => signature,
+                _ => None,
+            })
+            .collect();
+        assert_eq!(kept, ["sig"]);
     }
 }

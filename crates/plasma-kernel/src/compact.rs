@@ -82,7 +82,8 @@ impl Kernel {
     pub(crate) async fn history(&self, sid: &str, m: &Resolved) -> Result<Vec<Message>> {
         let sid = sid.to_owned();
         let local = clear(m).is_none();
-        self.query(move |r| Ok(history::request(&r.messages(&sid)?.val, local)))
+        let model = m.full.clone();
+        self.query(move |r| Ok(history::request(&r.messages(&sid)?.val, local, &model)))
             .await
     }
 

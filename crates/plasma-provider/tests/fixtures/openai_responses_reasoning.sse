@@ -20,7 +20,7 @@ event: response.reasoning_summary_text.delta
 data: {"type":"response.reasoning_summary_text.delta","output_index":0,"summary_index":1,"delta":"Backoff doubles each attempt."}
 
 event: response.output_item.done
-data: {"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","id":"rs_1"}}
+data: {"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","id":"rs_1","encrypted_content":"enc-1"}}
 
 event: response.output_item.added
 data: {"type":"response.output_item.added","output_index":1,"item":{"type":"message","id":"msg_1"}}

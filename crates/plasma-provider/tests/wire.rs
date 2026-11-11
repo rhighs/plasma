@@ -580,6 +580,14 @@ async fn responses_reasoning_summaries_stream_as_reasoning_with_parts_apart() ->
         })
         .collect();
     assert_eq!(text, "Use exponential backoff.");
+    let signed: Vec<_> = out
+        .iter()
+        .filter_map(|d| match d {
+            Ok(Delta::Signature(s)) => Some(s.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(signed, ["enc-1"], "the encrypted reasoning is kept");
     Ok(())
 }
 
@@ -763,14 +771,24 @@ async fn chat_reasoning_details_stream_and_end_inline_think_parsing() -> Test {
 }
 
 async fn chat_body(messages: Vec<Message>) -> Result<Value, Box<dyn std::error::Error>> {
-    let (url, server) = serve(SSE_HEAD, fixture("openai_chat.sse")?, Duration::ZERO).await?;
+    wire_body(Wire::OpenaiChat, "openai_chat.sse", messages, None).await
+}
+
+async fn wire_body(
+    wire: Wire,
+    sse: &str,
+    messages: Vec<Message>,
+    effort: Option<Effort>,
+) -> Result<Value, Box<dyn std::error::Error>> {
+    let (url, server) = serve(SSE_HEAD, fixture(sse)?, Duration::ZERO).await?;
     let req = ModelRequest {
         messages,
+        effort,
         ..request()
     };
     let s = stream(
         &http_client()?,
-        &cell(Wire::OpenaiChat, &url),
+        &cell(wire, &url),
         Some(&Key::new("sk-test")),
         &req,
         IDLE,
@@ -837,5 +855,42 @@ async fn the_latest_steps_reasoning_goes_back_to_a_chat_model() -> Test {
         !body.to_string().contains("reasoning_content"),
         "a new prompt starts without it: {body}"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn responses_get_back_this_turns_encrypted_reasoning() -> Test {
+    let said = |t: &str| Message {
+        role: Role::User,
+        parts: vec![Part::Text(t.into())],
+    };
+    let thought = |enc: &str, id: &str| {
+        let [mut a, r] = step("summary", id);
+        if let Part::Reasoning { signature, .. } = &mut a.parts[0] {
+            *signature = Some(enc.into());
+        }
+        [a, r]
+    };
+    let mut msgs = vec![said("first")];
+    msgs.extend(thought("enc-old", "c0"));
+    msgs.push(said("second"));
+    msgs.extend(thought("enc-new", "c1"));
+    let body = wire_body(
+        Wire::OpenaiResponses,
+        "openai_responses.sse",
+        msgs,
+        Some(Effort::LOW),
+    )
+    .await?;
+    assert_eq!(body["include"], json!(["reasoning.encrypted_content"]));
+    let items: Vec<_> = body["input"]
+        .as_array()
+        .ok_or("no input")?
+        .iter()
+        .filter(|i| i["type"] == "reasoning")
+        .collect();
+    assert_eq!(items.len(), 1, "{body}");
+    assert_eq!(items[0]["encrypted_content"], "enc-new");
+    assert_eq!(items[0]["summary"][0]["text"], "summary");
     Ok(())
 }

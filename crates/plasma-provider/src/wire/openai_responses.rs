@@ -9,7 +9,12 @@ use crate::types::{Delta, Finish, ModelRequest, Part, Role, Usage};
 
 pub(super) fn body(req: &ModelRequest) -> Value {
     let mut input = Vec::new();
-    for m in &req.messages {
+    let turn = req
+        .messages
+        .iter()
+        .rposition(|m| m.role == Role::User && !joined_text(&m.parts).is_empty())
+        .unwrap_or(0);
+    for (i, m) in req.messages.iter().enumerate() {
         let text = joined_text(&m.parts);
         let items = m.parts.iter().filter_map(|p| match p {
             Part::ToolCall { id, name, input } => Some(json!({
@@ -27,6 +32,21 @@ pub(super) fn body(req: &ModelRequest) -> Value {
             Role::User => "user",
             Role::Assistant => "assistant",
         };
+        let thought = m.parts.iter().filter(|_| i > turn).find_map(|p| match p {
+            Part::Reasoning {
+                text,
+                signature: Some(enc),
+            } => Some(json!({
+                "type": "reasoning",
+                "summary": if text.is_empty() {
+                    json!([])
+                } else {
+                    json!([{ "type": "summary_text", "text": text }])
+                },
+                "encrypted_content": enc,
+            })),
+            _ => None,
+        });
         let msg = (!text.is_empty()).then(|| json!({ "role": role, "content": text }));
         match m.role {
             Role::User => {
@@ -34,6 +54,7 @@ pub(super) fn body(req: &ModelRequest) -> Value {
                 input.extend(msg);
             }
             Role::Assistant => {
+                input.extend(thought);
                 input.extend(msg);
                 input.extend(items);
             }
@@ -67,6 +88,7 @@ pub(super) fn body(req: &ModelRequest) -> Value {
             "reasoning".into(),
             json!({ "effort": e.as_str(), "summary": "auto" }),
         );
+        b.insert("include".into(), json!(["reasoning.encrypted_content"]));
     }
     Value::Object(b)
 }
@@ -77,6 +99,9 @@ pub(super) fn body(req: &ModelRequest) -> Value {
 pub(crate) struct State {
     tools: HashMap<u64, (u32, bool)>,
     next: u32,
+    /// The encrypted reasoning already passed on; one blob per response,
+    /// since the caller keeps a single signature per step.
+    signed: bool,
 }
 
 impl State {
@@ -104,6 +129,13 @@ impl State {
                         idx: *idx,
                         fragment: frag.to_owned(),
                     });
+                }
+            }
+            "response.output_item.done" if text(&v, "/item/type") == "reasoning" => {
+                let enc = text(&v, "/item/encrypted_content");
+                if !self.signed && !enc.is_empty() {
+                    self.signed = true;
+                    out.push_back(Delta::Signature(enc.to_owned()));
                 }
             }
             "response.output_item.done" => {
