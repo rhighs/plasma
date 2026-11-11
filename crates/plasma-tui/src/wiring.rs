@@ -1090,20 +1090,28 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
         Effect::MoveSession {
             session_id,
             directory,
-        } => client
-            .move_session(&session_id, &directory)
-            .await
-            .map_or_else(
-                |error| failed(error.to_string()),
-                |()| Msg::SessionPatched { session_id },
-            ),
-        Effect::ChangeLocation { directory } => client
-            .location(Some(&LocationQuery::directory(directory)))
-            .await
-            .map_or_else(
-                |error| failed(error.to_string()),
-                |info| Msg::LocationLoaded(Box::new(info)),
-            ),
+        } => match expand_dir(&directory, |k| std::env::var(k).ok()) {
+            Ok(directory) => client
+                .move_session(&session_id, &directory)
+                .await
+                .map_or_else(
+                    |error| failed(error.to_string()),
+                    |()| Msg::SessionPatched { session_id },
+                ),
+            Err(error) => failed(error),
+        },
+        Effect::ChangeLocation { directory } => {
+            match expand_dir(&directory, |k| std::env::var(k).ok()) {
+                Ok(directory) => client
+                    .location(Some(&LocationQuery::directory(directory)))
+                    .await
+                    .map_or_else(
+                        |error| failed(error.to_string()),
+                        |info| Msg::LocationLoaded(Box::new(info)),
+                    ),
+                Err(error) => failed(error),
+            }
+        }
         Effect::SaveAgent {
             session_id,
             id,
@@ -1241,6 +1249,43 @@ pub fn is_ordered(effect: &Effect) -> bool {
             | Effect::FetchDiff { .. }
             | Effect::FetchStatus
     )
+}
+
+/// A typed directory with a leading `~` and every `$NAME` or `${NAME}`
+/// replaced from `var`, the way a shell would; an unset name is an error.
+pub fn expand_dir(dir: &str, var: impl Fn(&str) -> Option<String>) -> Result<String, String> {
+    let home = || var("HOME").ok_or_else(|| "HOME is not set".to_string());
+    let (mut out, rest) = match dir.strip_prefix('~') {
+        Some("") => return home(),
+        Some(rest) if rest.starts_with('/') => (home()?, rest),
+        _ => (String::new(), dir),
+    };
+    let mut chars = rest.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '$' {
+            out.push(c);
+            continue;
+        }
+        let braced = chars.next_if_eq(&'{').is_some();
+        let mut name = String::new();
+        while let Some(&n) = chars.peek() {
+            if braced && n == '}' {
+                chars.next();
+                break;
+            }
+            if !braced && !(n.is_ascii_alphanumeric() || n == '_') {
+                break;
+            }
+            name.push(n);
+            chars.next();
+        }
+        if name.is_empty() {
+            out.push('$');
+            continue;
+        }
+        out.push_str(&var(&name).ok_or_else(|| format!("/cd: ${name} is not set"))?);
+    }
+    Ok(out)
 }
 
 fn failed(message: String) -> Msg {

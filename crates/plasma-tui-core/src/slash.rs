@@ -775,11 +775,15 @@ fn change_directory(state: &mut AppState, directory: &str) -> Vec<Effect> {
 }
 
 /// Join a relative directory onto `base` and drop its `.` and `..` parts. An
-/// absolute or `~` directory is kept: the server expands `~`.
+/// absolute, `~` or `$NAME` directory is kept for the client to expand.
 fn resolve_directory(base: Option<&str>, directory: &str) -> String {
     use std::path::{Component, Path, PathBuf};
     let path = Path::new(directory);
-    if path.is_absolute() || directory == "~" || directory.starts_with("~/") {
+    if path.is_absolute()
+        || directory == "~"
+        || directory.starts_with("~/")
+        || directory.starts_with('$')
+    {
         return directory.to_string();
     }
     let Some(base) = base else {

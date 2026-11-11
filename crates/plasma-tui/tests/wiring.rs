@@ -1119,3 +1119,34 @@ fn the_resume_line_is_cyan_only_when_asked_and_always_the_plain_command_otherwis
         "\x1b[36mplasma -s 3f2b8c1e-5d4a-4b6c-9e7f-0a1b2c3d4e5f\x1b[0m"
     );
 }
+
+#[test]
+fn cd_expands_a_leading_tilde_and_shell_variables() {
+    use plasma_tui::wiring::expand_dir;
+    let var = |k: &str| match k {
+        "HOME" => Some("/home/u".to_string()),
+        "WORK" => Some("/srv/work".to_string()),
+        _ => None,
+    };
+    assert_eq!(expand_dir("~", var).as_deref(), Ok("/home/u"));
+    assert_eq!(
+        expand_dir("~/repos/plasma", var).as_deref(),
+        Ok("/home/u/repos/plasma")
+    );
+    assert_eq!(
+        expand_dir("$HOME/repos", var).as_deref(),
+        Ok("/home/u/repos")
+    );
+    assert_eq!(
+        expand_dir("${WORK}/x-$HOME", var).as_deref(),
+        Ok("/srv/work/x-/home/u")
+    );
+    assert_eq!(expand_dir("../a", var).as_deref(), Ok("../a"));
+    assert_eq!(
+        expand_dir("~bob", var).as_deref(),
+        Ok("~bob"),
+        "only ~ and ~/ are the home"
+    );
+    assert_eq!(expand_dir("a$", var).as_deref(), Ok("a$"));
+    assert!(expand_dir("$NOPE/x", var).is_err_and(|e| e.contains("$NOPE")));
+}
