@@ -703,9 +703,14 @@ impl Kernel {
                 };
                 Ok((input, res))
             };
-            // Consecutive read-only calls and foreground agents run together,
-            // recorded in call order; every other call runs alone, in order.
-            let together = |n: &str| matches!(n, "read" | "glob" | "grep") || n == agent::NAME;
+            // Consecutive reads, web lookups, MCP calls and foreground agents
+            // run together, recorded in call order; shell commands and edits
+            // run alone, in order, since they can touch the same files.
+            let together = |n: &str| {
+                matches!(n, "read" | "glob" | "grep" | "web_fetch" | "web_search")
+                    || n == agent::NAME
+                    || n.starts_with(plasma_mcp::PREFIX)
+            };
             for batch in calls.chunk_by(|a, b| together(&a.0.name) && together(&b.0.name)) {
                 let futs: Vec<_> = batch.iter().map(|(c, input)| exec(c, input)).collect();
                 let mut outs = stream::iter(futs).buffered(PARALLEL);

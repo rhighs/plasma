@@ -1794,6 +1794,8 @@ impl Runtime {
     }
 
     fn draw_fullscreen(&mut self) -> io::Result<()> {
+        self.renderer
+            .set_compact(self.state.settings.compact_tools());
         let size = self.terminal.terminal_mut().size()?;
         let width = size.width;
         self.last_width = width;
@@ -1864,6 +1866,7 @@ impl Runtime {
     }
 
     fn draw_inline(&mut self) -> io::Result<()> {
+        self.renderer.set_compact(false);
         let size = self.terminal.terminal_mut().size()?;
         if Rect::new(0, 0, size.width, size.height) != self.last_area {
             self.terminal.anchor_bottom()?;

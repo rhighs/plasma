@@ -936,7 +936,7 @@ fn the_btw_answer_wraps_and_the_settings_list_their_values() -> Test {
         .collect();
     assert!(plain_hint.starts_with("enter or <> change"), "{plain_hint}");
 
-    for _ in 0..3 {
+    for _ in 0..4 {
         update(&mut state, Msg::OverlayMove { delta: 1 });
     }
     let moved = text(
@@ -954,7 +954,11 @@ fn the_btw_answer_wraps_and_the_settings_list_their_values() -> Test {
             .ok_or("settings is open")?
             .lines,
     );
-    assert!(back.contains("› theme"), "{back}");
+    assert!(
+        back.contains("› tool calls          compact  full"),
+        "{back}"
+    );
+    update(&mut state, Msg::OverlayMove { delta: -1 });
     let fx = update(&mut state, Msg::OverlaySideways { delta: -1 });
     assert!(!fx.is_empty());
     assert_eq!(

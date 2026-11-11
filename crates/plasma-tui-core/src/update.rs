@@ -978,6 +978,15 @@ fn change_setting(state: &mut AppState, setting: Setting, delta: isize) -> Vec<E
             let next = step_theme(state.settings.theme_name(), delta);
             set_theme(state, next)
         }
+        Setting::Tools => {
+            let next = if state.settings.compact_tools() {
+                "full"
+            } else {
+                "compact"
+            };
+            state.settings.tools = Some(next.to_string());
+            vec![Effect::PersistSettings(state.settings.clone())]
+        }
     }
 }
 

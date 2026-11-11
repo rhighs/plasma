@@ -1285,7 +1285,13 @@ impl AppState {
             return Vec::new();
         };
         let visible = self.overlays.reasoning_visible(session_id);
-        self.transcript.blocks(session_id, visible)
+        let blocks = self.transcript.blocks(session_id, visible);
+        // Inline mode has already written earlier rows to scrollback, so
+        // only fullscreen can fold later calls into them.
+        if self.settings.compact_tools() && self.screen == crate::config::ScreenMode::Fullscreen {
+            return crate::transcript::group_tools(blocks);
+        }
+        blocks
     }
 
     /// The startup/session-switch page for the active session.

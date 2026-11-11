@@ -1471,6 +1471,44 @@ impl Transcript {
     }
 }
 
+/// Joins tool runs that follow each other across the steps of one answer,
+/// with nothing shown between them, into one run under the first one's id.
+pub fn group_tools(blocks: Vec<Arc<Block>>) -> Vec<Arc<Block>> {
+    let mut out: Vec<Arc<Block>> = Vec::with_capacity(blocks.len());
+    for block in blocks {
+        let joined = match (out.last().map(|last| &last.kind), &block.kind) {
+            (Some(BlockKind::ToolRun(prev)), BlockKind::ToolRun(next)) => {
+                let mut calls = prev.calls.clone();
+                calls.extend(next.calls.iter().cloned());
+                out.last().map(|last| Block {
+                    id: last.id.clone(),
+                    kind: BlockKind::ToolRun(ToolRunBlock {
+                        calls,
+                        live: next.live,
+                        complete: prev.complete && next.complete,
+                        started: prev.started.or(next.started),
+                        completed: next.completed,
+                    }),
+                    complete: last.complete && block.complete,
+                    version: last
+                        .version
+                        .wrapping_mul(1_000_003)
+                        .wrapping_add(block.version),
+                })
+            }
+            _ => None,
+        };
+        match joined {
+            Some(joined) => {
+                out.pop();
+                out.push(Arc::new(joined));
+            }
+            None => out.push(block),
+        }
+    }
+    out
+}
+
 fn message_blocks(message: &TranscriptMessage, reasoning_visible: bool) -> Vec<Block> {
     let mut blocks = Vec::new();
     match &message.kind {

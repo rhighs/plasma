@@ -402,6 +402,8 @@ pub struct Renderer {
     folds: u64,
     /// Whether a click reaches the transcript, so hints may offer one.
     clickable: bool,
+    /// A finished run of several calls folds to one summary row.
+    compact: bool,
 }
 
 /// Wrapped rows for the stable prefix of a streaming text.
@@ -427,6 +429,16 @@ impl Renderer {
             expand_all: false,
             folds: 0,
             clickable: false,
+            compact: false,
+        }
+    }
+
+    /// Whether a finished run of several calls folds to one summary row,
+    /// the `tool calls` setting.
+    pub fn set_compact(&mut self, compact: bool) {
+        if self.compact != compact {
+            self.compact = compact;
+            self.folds = self.folds.wrapping_add(1);
         }
     }
 
@@ -1133,6 +1145,9 @@ impl Renderer {
             .calls
             .iter()
             .all(|call| call.files.is_empty() && call.status != ToolStatus::Error);
+        if self.compact && !open && run.calls.len() > 1 {
+            return self.render_summary(id, run, now, width);
+        }
         // A long run of one quiet kind reads best as a count: `✓ 12 reads`.
         if !open && !run.live && run.calls.len() > CALL_ROWS && homogeneous && quiet {
             let mut spans = vec![
@@ -1197,6 +1212,73 @@ impl Renderer {
                 width,
                 theme,
             ));
+        }
+        (lines, targets)
+    }
+
+    /// A run folded to what it did, `✓ ran 2 commands, read 3 files · 4.1s`;
+    /// while it runs, the calls still going show under that line.
+    fn render_summary(
+        &self,
+        id: &BlockId,
+        run: &ToolRunBlock,
+        now: f64,
+        width: u16,
+    ) -> (Vec<Line<'static>>, Vec<(Range<usize>, Fold)>) {
+        let theme = self.theme;
+        let running =
+            |call: &&ToolCall| matches!(call.status, ToolStatus::Running | ToolStatus::Streaming);
+        let done: Vec<ToolCall> = run.calls.iter().filter(|c| !running(c)).cloned().collect();
+        let failed = done
+            .iter()
+            .filter(|c| c.status == ToolStatus::Error)
+            .count();
+        let mut lines = Vec::new();
+        if !done.is_empty() {
+            let (glyph, tone) = if failed > 0 {
+                (theme.cross(), TextRole::Failed)
+            } else {
+                (theme.check(), TextRole::Done)
+            };
+            let mut spans = vec![
+                Span::styled(format!("{glyph} "), theme.style(tone)),
+                Span::styled(one_line(&did_text(&done)), theme.style(TextRole::Primary)),
+            ];
+            let (added, removed) = done
+                .iter()
+                .flat_map(|call| &call.files)
+                .fold((0, 0), |(a, r), f| (a + f.additions, r + f.deletions));
+            if added > 0 || removed > 0 {
+                spans.push(Span::styled(
+                    format!(" +{added}"),
+                    theme.style(TextRole::DiffAdded),
+                ));
+                spans.push(Span::styled(
+                    format!(" {}{removed}", theme.minus()),
+                    theme.style(TextRole::DiffRemoved),
+                ));
+            }
+            let separator = theme.separator();
+            if failed > 0 {
+                spans.push(Span::styled(
+                    format!(" {separator} {failed} failed"),
+                    theme.style(TextRole::Failed),
+                ));
+            }
+            if let Some(elapsed) = run.duration().filter(|e| *e >= SHOWN_DURATION && !run.live) {
+                spans.push(Span::styled(
+                    format!(" {separator} {}", duration(elapsed)),
+                    theme.style(TextRole::Faint),
+                ));
+            }
+            lines.push(clip_line(Line::from(spans), width, theme));
+        }
+        let mut targets = vec![(0..lines.len(), Fold::Item(id.clone()))];
+        for call in run.calls.iter().filter(running) {
+            let start = lines.len();
+            lines.extend(call_line(call, false, now, width, theme));
+            lines.extend(call_body(call, false, self.clickable, width, theme));
+            targets.push((start..lines.len(), Fold::Call(call.id.clone())));
         }
         (lines, targets)
     }
@@ -1809,6 +1891,38 @@ fn kind_word(kind: &str, count: usize) -> String {
         (kind, 1) => kind.to_string(),
         (kind, _) => format!("{kind}s"),
     }
+}
+
+/// What a set of calls did, in the order each kind first ran:
+/// `ran 2 commands, read 3 files, called endurance 4 times`.
+fn did_text(calls: &[ToolCall]) -> String {
+    let mut done: Vec<(String, usize)> = Vec::new();
+    for call in calls {
+        let key = match call.name.strip_prefix("mcp__") {
+            Some(rest) => format!("mcp:{}", rest.split("__").next().unwrap_or(rest)),
+            None => tool_kind(&call.name).to_string(),
+        };
+        match done.iter_mut().find(|(seen, _)| *seen == key) {
+            Some((_, n)) => *n += 1,
+            None => done.push((key, 1)),
+        }
+    }
+    let s = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    done.into_iter()
+        .map(|(key, n)| match key.as_str() {
+            "command" => format!("ran {}", s(n, "command", "commands")),
+            "read" => format!("read {}", s(n, "file", "files")),
+            "write" => format!("edited {}", s(n, "file", "files")),
+            "search" => format!("ran {}", s(n, "search", "searches")),
+            "fetch" => format!("fetched {}", s(n, "page", "pages")),
+            "agent" => format!("started {}", s(n, "agent", "agents")),
+            other => {
+                let name = other.strip_prefix("mcp:").unwrap_or(other);
+                format!("called {name} {}", s(n, "time", "times"))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// `3 reads, 1 search` for a set of calls.

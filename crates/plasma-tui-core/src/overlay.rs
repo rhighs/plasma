@@ -1350,6 +1350,8 @@ pub fn settings_rows(state: &AppState) -> Vec<Row> {
                 Setting::Thinking if state.settings.thinking.unwrap_or(true) => "shown",
                 Setting::Thinking => "hidden",
                 Setting::Theme => state.settings.theme_name(),
+                Setting::Tools if state.settings.compact_tools() => "compact",
+                Setting::Tools => "full",
             };
             Row::new(setting.id(), setting.label())
                 .detail(value)
