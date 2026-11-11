@@ -172,10 +172,11 @@ fn details(choice: &Value) -> String {
 
 /// An error frame in an open stream. A gateway that already answered 200
 /// reports an upstream rate limit or overload here, so those stay retryable.
-fn stream_error(e: &Value) -> Error {
+pub(super) fn stream_error(e: &Value) -> Error {
     let msg = e
         .get("message")
         .and_then(Value::as_str)
+        .filter(|m| !m.trim().is_empty())
         .map_or_else(|| e.to_string(), str::to_owned);
     let kind = e.get("type").and_then(Value::as_str).unwrap_or_default();
     let code = match e.get("code") {

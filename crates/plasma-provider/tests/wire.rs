@@ -318,6 +318,13 @@ async fn error_frames_and_truncation_are_classified() -> Test {
             "{out:?}"
         );
     }
+
+    let failed = b"event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"error\":{\"code\":\"rate_limit_exceeded\",\"message\":\"\"}}}\n\n".to_vec();
+    let (out, _) = replay(Wire::OpenaiResponses, vec![failed], &request()).await?;
+    assert!(
+        matches!(out.as_slice(), [Err(e)] if e.to_string().contains("rate_limit_exceeded")),
+        "{out:?}"
+    );
     Ok(())
 }
 

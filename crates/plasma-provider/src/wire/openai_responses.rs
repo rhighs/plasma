@@ -176,11 +176,14 @@ impl State {
                 return Ok(true);
             }
             "response.failed" => {
-                return Err(Error::Provider(
-                    text(&v, "/response/error/message").to_owned(),
-                ));
+                let e = &v["response"]["error"];
+                return Err(super::openai_chat::stream_error(if e.is_null() {
+                    &v
+                } else {
+                    e
+                }));
             }
-            "error" => return Err(Error::Provider(text(&v, "/message").to_owned())),
+            "error" => return Err(super::openai_chat::stream_error(&v)),
             _ => {}
         }
         Ok(false)
