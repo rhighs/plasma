@@ -16,7 +16,7 @@ Settings are TOML files. `plasma` reads `config.toml` and the cells directory; t
 ## `config.toml`
 
 ```toml
-model = "anthropic/claude-sonnet-4-5"   # default <cell>/<model>; PLASMA_MODEL wins
+model = "anthropic/claude-sonnet-5-5"   # default <cell>/<model>; PLASMA_MODEL wins
 effort = "high"                         # a level of your model (default high); /effort lists them
 fast = false                            # GPT priority tier for new sessions; /fast toggles one session
 

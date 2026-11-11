@@ -118,7 +118,7 @@ A turn runs steps until the model stops; one step is one model call (`crates/pla
 - `plasma` reads `config.toml` from every `.plasma/` layer, `~/.plasma` first, cells from `~/.config/plasma/cells`, and stores `kernel.db`, `credentials/` and `server.toml` under `~/.local/share/plasma`:
 
   ```toml
-  model = "anthropic/claude-sonnet-4-5"   # or PLASMA_MODEL
+  model = "anthropic/claude-sonnet-5-5"   # or PLASMA_MODEL
   # system = "..."                       # replaces the short built-in prompt
 
   [[rule]]

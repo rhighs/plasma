@@ -529,7 +529,7 @@ const INIT: &str = r#"# Settings for plasma in this directory and below. Every .
 # the innermost `model` wins and rules add up (deny > ask > allow).
 # Allow rules outside ~/.plasma apply only after `plasma trust` in the project.
 
-# model = "anthropic/claude-sonnet-4-5"
+# model = "anthropic/claude-sonnet-5-5"
 # effort = "high"                    # a level of your model; /effort lists them
 # fast = false                       # GPT priority tier: faster, costs more; /fast toggles a session
 
