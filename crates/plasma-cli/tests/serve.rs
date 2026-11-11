@@ -476,3 +476,61 @@ fn login_stores_a_provider_key_through_the_server_and_logout_removes_it() -> R {
     env.run(&["stop"])?;
     Ok(())
 }
+
+#[test]
+fn capsules_import_toggle_and_update_through_the_server_and_the_cli() -> R {
+    let env = Env::new()?;
+    let skill = env.root.join("home/.claude/skills/hello");
+    std::fs::create_dir_all(&skill)?;
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\ndescription: Hi\n---\nSay hi.\n",
+    )?;
+    env.launch_and_leave(&env.root.join("w"), "a")?;
+    let r = env.reg()?;
+    let call = |method: &str, path: &str, body: &str| -> R<(u16, Value)> {
+        let (status, raw) = http(&r.url, &r.password, method, path, body)?;
+        let json = raw.split_once("\r\n\r\n").map_or("", |(_, b)| b);
+        Ok((status, serde_json::from_str(json).unwrap_or(Value::Null)))
+    };
+    let names = |v: &Value| -> Vec<String> {
+        v["data"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|c| c["name"].as_str().map(str::to_owned))
+            .collect()
+    };
+    let (_, list) = call("GET", "/api/capsule", "")?;
+    let fresh = list["data"]["sources"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|s| s["id"] == "claude-code" && s["imported"] == false && s["count"] == 1);
+    assert!(fresh, "{list}");
+    let (status, set) = call("PATCH", "/api/capsule/claude-code", r#"{"enabled":true}"#)?;
+    assert_eq!(status, 200, "{set}");
+    assert_eq!(set["data"]["diff"]["added"], serde_json::json!(["hello"]));
+    let (_, commands) = call("GET", "/api/command", "")?;
+    assert_eq!(names(&commands), ["review", "init", "hello"]);
+    let (status, _) = call("PATCH", "/api/capsule/nope", r#"{"enabled":true}"#)?;
+    assert_eq!(status, 404);
+
+    assert!(
+        env.run(&["capsule", "disable", "claude-code"])?
+            .status
+            .success()
+    );
+    let (_, commands) = call("GET", "/api/command", "")?;
+    assert_eq!(names(&commands), ["review", "init"]);
+    let (status, updated) = call("POST", "/api/capsule/update", "{}")?;
+    assert_eq!(status, 200, "{updated}");
+    assert_eq!(names(&updated), ["claude-code"]);
+
+    let (status, _) = call("POST", "/api/skill/settings", r#"{"model":true}"#)?;
+    assert_eq!(status, 200);
+    let cfg = std::fs::read_to_string(env.root.join("home/.plasma/config.toml"))?;
+    assert!(cfg.contains("[skills]\nmodel = true\n"), "{cfg}");
+    env.run(&["stop"])?;
+    Ok(())
+}
