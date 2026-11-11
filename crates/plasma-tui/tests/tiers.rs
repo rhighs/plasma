@@ -198,8 +198,8 @@ fn terminal_emoji_in_config_turns_emoji_off_and_the_env_wins() {
                 .map(|(_, value)| (*value).to_string())
         }
     };
-    let config = plasma_tui_core::CliConfig::parse("[tui.terminal]\nemoji = false")
-        .unwrap_or_default();
+    let config =
+        plasma_tui_core::CliConfig::parse("[tui.terminal]\nemoji = false").unwrap_or_default();
     assert_eq!(config.terminal.emoji, Some(false));
     let off = Theme::from_config(None, config.terminal.emoji, env(&[("TERM", "xterm")]));
     assert!(!off.emoji_enabled());

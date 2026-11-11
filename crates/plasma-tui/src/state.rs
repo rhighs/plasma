@@ -162,8 +162,8 @@ fn write_document(path: &Path, document: &StateFile) -> Result<(), String> {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |duration| duration.as_nanos());
     let temporary = parent.join(format!(".state-{}-{unique}.tmp", std::process::id()));
-    let text = toml::to_string(document)
-        .map_err(|error| format!("could not encode state: {error}"))?;
+    let text =
+        toml::to_string(document).map_err(|error| format!("could not encode state: {error}"))?;
     let write = || -> std::io::Result<()> {
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create_new(true);

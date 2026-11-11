@@ -1918,7 +1918,10 @@ fn did_text(calls: &[ToolCall]) -> String {
             "agent" => format!("started {}", s(n, "agent", "agents")),
             other => {
                 let name = other.strip_prefix("mcp:").unwrap_or(other);
-                format!("called {name} {}", s(n, "time", "times"))
+                match n {
+                    1 => format!("called {name}"),
+                    _ => format!("called {name} {n} times"),
+                }
             }
         })
         .collect::<Vec<_>>()

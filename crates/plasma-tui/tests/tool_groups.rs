@@ -128,3 +128,30 @@ fn a_running_call_shows_under_the_summary_of_the_finished_ones() {
     );
     assert!(shown.iter().any(|l| l.contains("cargo test")), "{shown:#?}");
 }
+
+#[test]
+fn a_server_called_once_is_named_without_a_count() {
+    let mut state = fixture::ready();
+    answer(
+        &mut state,
+        fixture::tool_completed(
+            "c6",
+            "mcp__memory__memory_search",
+            json!({}),
+            "ok",
+            1_900.0,
+            2_000.0,
+        ),
+    );
+    let mut renderer = Renderer::new(Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true));
+    renderer.set_compact(true);
+    let shown = rows(&state, &mut renderer);
+    assert!(
+        shown
+            .iter()
+            .any(|l| l
+                .contains("ran 2 commands, read 1 file, called endurance 2 times, called memory ")),
+        "{shown:#?}"
+    );
+    assert!(!shown.iter().any(|l| l.contains("1 time")), "{shown:#?}");
+}
