@@ -226,6 +226,18 @@ A gateway that serves both endpoints, such as varco, returns no reasoning for `g
 
 A cell's key comes from its environment variable, else from `~/.local/share/plasma/credentials/<cell name>`. Keys are never logged. `plasma login chatgpt` or `/login chatgpt` writes `credentials/chatgpt.toml` (mode 0600) and refreshes it on demand. `/login <cell> <key>` writes `credentials/<cell>` (mode 0600); `/login custom <name> <base-url> [key]` also writes `cells/<name>/cell.toml`. Anthropic is API-key only. `plasma doctor` shows which cells have a credential.
 
+## Skills
+
+A skill is a `SKILL.md` prompt template you run as `/name args` (see [cli](cli.md) for `plasma capsule`, which imports them). `/review` and `/init` are built in; capsule skills follow, global before project, and never replace a built-in.
+
+```toml
+[skills]
+enabled = true    # off: no skill commands, nothing loaded
+model = false     # on: the model may load skills itself with the `skill` tool
+```
+
+`/settings` changes both and writes them here; they apply at once. The typed `/name args` stays in the transcript, with the expansion behind a `→ skill(name)` strip. Each `` !`cmd` `` in a skill runs in the session's directory under the session's permission rules (a prompt, or nothing with `--yolo`), and a denied command fails the turn. `$ARGUMENTS` and `$1`…`$9` are shell-quoted inside a command. The `skill` tool lists the first 50 skill names and leaves out skills marked `disable-model-invocation: true`.
+
 ## Agents and workflows
 
 Agent definitions are markdown with frontmatter (`name`, `description`, `tools`, `model`) in the project's `.claude/agents/` and in `agents/` of every `.plasma` layer. Only you run one, by mentioning `@name` in a prompt or naming it in a workflow script; subagents the model starts are plain copies of the session's `build` agent. Workflow scripts are `.js` files in `workflows/` of every `.plasma` layer. See [workflows](workflows.md).

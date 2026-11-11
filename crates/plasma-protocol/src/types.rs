@@ -852,6 +852,9 @@ pub struct CommandInfo {
     pub name: String,
     #[serde(default)]
     pub description: Option<String>,
+    /// The argument hint completion shows.
+    #[serde(default)]
+    pub args: Option<String>,
 }
 
 /// A project reference the `@` popup can insert.
@@ -1609,6 +1612,74 @@ pub struct SkillInfo {
     #[serde(default)]
     pub scope: Option<String>,
     pub path: String,
+}
+
+/// `Skill.Settings`: `[skills]` as the server runs it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct SkillSettings {
+    pub enabled: bool,
+    pub model: bool,
+}
+
+/// What `skill.settings.set` changes.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct SkillSettingsPatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<bool>,
+}
+
+/// `Capsule.List`: the capsules and the harnesses that can be imported.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct CapsuleList {
+    pub capsules: Vec<CapsuleInfo>,
+    pub sources: Vec<CapsuleSource>,
+}
+
+/// One `Capsule.Info`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct CapsuleInfo {
+    pub name: String,
+    pub scope: String,
+    /// `enabled`, `disabled` or `blocked`.
+    pub state: String,
+    #[serde(default)]
+    pub problem: Option<String>,
+    #[serde(default)]
+    pub source: Option<String>,
+    pub skills: Vec<String>,
+}
+
+/// One `Capsule.Source`: a harness whose skills can be imported.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct CapsuleSource {
+    pub id: String,
+    pub label: String,
+    pub scope: String,
+    pub count: usize,
+    pub imported: bool,
+    pub enabled: bool,
+}
+
+/// One `Capsule.Changed`: what an enable or update did to a capsule.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct CapsuleChanged {
+    pub name: String,
+    #[serde(default)]
+    pub diff: Option<CapsuleDiff>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+/// Skills an import or update added, removed or changed, and the commands
+/// they now run.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct CapsuleDiff {
+    pub added: Vec<String>,
+    pub removed: Vec<String>,
+    pub changed: Vec<String>,
+    pub commands: Vec<String>,
 }
 
 /// One `Mcp.Server` from `mcp.list`.

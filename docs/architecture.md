@@ -110,6 +110,14 @@ A turn runs steps until the model stops; one step is one model call (`crates/pla
 | `workspace.changed` | `Kernel::create` (`opened`) and `Kernel::move_to` (`updated`): the git root, else the directory, as a `file://` URI, named by the repo or folder |
 | `run.finishing`, `run.paused`, `run.resumed`, `context.*`, `catalog.changed`, `agent.*`, `handoff.*`, `message.*`, `tool.batch.finished`, `plan.updated`, `task.*`, `resource.changed`, `configuration.changed`, `notification.created` | not emitted yet |
 
+## Skills (Rust)
+
+`plasma_kernel::skill` parses and expands `SKILL.md`; `capsule` keeps plasma's copies; `skills` indexes the built-in skills (`review`, `init`) and the enabled capsules per project root, built at server start and dropped by `location.reload`, capsule operations and `skill.settings.set`.
+
+- `session.command` resolves the skill at admission and queues it like a prompt (`prompt.queued` carries `command: {name, args}`, so a restart requeues it). It never steers a running turn.
+- At turn start the typed `/name args` is the user message. The skill's `` !`cmd` `` lines, found in its raw text before substitution, run as `shell` calls under the session's rules, then the expansion is appended as a synthetic user message with `metadata.source = "skill"`. A failed command fails the turn before the model runs.
+- With `[skills] model = true` and at least one model-loadable skill, the `skill` tool joins the cached prefix; otherwise the prefix is byte-identical to a kernel without skills.
+
 ## Rust server and `plasma` (Rust)
 
 `crates/plasma-cli` builds `plasma`, which attaches to a persistent background server running the kernel and `crates/plasma-server`, or starts one, and spawns `plasma-tui` (next to the binary, or `PLASMA_TUI_BIN`) with the stdin handshake. No Bun is involved.

@@ -412,18 +412,21 @@ pub fn list(cwd: &Path) -> Result<Vec<Capsule>, String> {
     Ok(scan(&env(cwd)?).into_iter().map(|(c, _)| c).collect())
 }
 
-/// The skills of every enabled, verified capsule, and a warning for each one
-/// skipped. Global capsules come first; a project capsule never replaces a
-/// skill already loaded or a `reserved` (built-in) name.
-pub fn skills(cwd: &Path, reserved: &[&str]) -> (Vec<Skill>, Vec<String>) {
+/// The skills of every enabled, verified capsule with its scope, and a warning
+/// for each one skipped. Global capsules come first; a project capsule never
+/// replaces a skill already loaded or a `reserved` (built-in) name.
+pub fn skills(cwd: &Path, reserved: &[&str]) -> (Vec<(Scope, Skill)>, Vec<String>) {
     match env(cwd) {
         Ok(e) => resolve(scan(&e), reserved),
         Err(e) => (Vec::new(), vec![e]),
     }
 }
 
-fn resolve(all: Vec<(Capsule, Vec<Skill>)>, reserved: &[&str]) -> (Vec<Skill>, Vec<String>) {
-    let mut out: Vec<Skill> = Vec::new();
+fn resolve(
+    all: Vec<(Capsule, Vec<Skill>)>,
+    reserved: &[&str],
+) -> (Vec<(Scope, Skill)>, Vec<String>) {
+    let mut out: Vec<(Scope, Skill)> = Vec::new();
     let mut warn = Vec::new();
     for (c, skills) in all {
         if !c.enabled() && c.manifest.is_some() {
@@ -439,13 +442,13 @@ fn resolve(all: Vec<(Capsule, Vec<Skill>)>, reserved: &[&str]) -> (Vec<Skill>, V
                     "capsule {}: `{}` is a built-in name; skipped",
                     c.name, s.name
                 ));
-            } else if out.iter().any(|o| o.name == s.name) {
+            } else if out.iter().any(|(_, o)| o.name == s.name) {
                 warn.push(format!(
                     "capsule {}: `{}` is already defined; kept the first",
                     c.name, s.name
                 ));
             } else {
-                out.push(s);
+                out.push((c.scope, s));
             }
         }
     }
@@ -1265,7 +1268,7 @@ mod tests {
 
     fn names(env: &Env, reserved: &[&str]) -> (Vec<String>, Vec<String>) {
         let (s, w) = resolve(scan(env), reserved);
-        (s.into_iter().map(|s| s.name).collect(), w)
+        (s.into_iter().map(|(_, s)| s.name).collect(), w)
     }
 
     #[test]

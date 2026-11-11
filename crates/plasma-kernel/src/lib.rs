@@ -16,6 +16,7 @@ pub mod mcpimport;
 mod notify;
 pub mod prompt;
 pub mod skill;
+pub mod skills;
 pub mod stem;
 mod stems;
 mod task;
@@ -112,6 +113,8 @@ pub enum Error {
     Invalid(String),
     /// An unknown agent type or task.
     Agent(String),
+    /// No skill or command by this name.
+    UnknownCommand(String),
     Stopped,
 }
 
@@ -125,6 +128,7 @@ impl fmt::Display for Error {
             Self::QueueFull(id) => write!(f, "prompt queue is full for session {id}"),
             Self::Busy(id) => write!(f, "session {id} is running a turn"),
             Self::Config(msg) | Self::Invalid(msg) | Self::Agent(msg) => f.write_str(msg),
+            Self::UnknownCommand(n) => write!(f, "no command or skill named {n}"),
             Self::Stopped => f.write_str("kernel is shut down"),
         }
     }
@@ -179,6 +183,9 @@ pub struct Config {
     pub stem_projects: Option<Vec<PathBuf>>,
     /// Seconds east of UTC for stem schedules; the system's when `None`.
     pub utc_offset: Option<i64>,
+    pub skills: skills::Settings,
+    /// Where capsule skills come from; `capsule::skills` outside tests.
+    pub skill_load: skills::Load,
 }
 
 impl Config {
@@ -207,6 +214,8 @@ impl Config {
             stems: None,
             stem_projects: None,
             utc_offset: None,
+            skills: skills::Settings::default(),
+            skill_load: capsule::skills,
         }
     }
 }
@@ -281,6 +290,9 @@ struct Inner {
     notes: Mutex<HashMap<String, notify::Notes>>,
     workflows: Mutex<HashMap<String, plasma_workflow::Control>>,
     stem_seen: Mutex<HashMap<String, stems::Seen>>,
+    skill_cfg: std::sync::RwLock<skills::Settings>,
+    /// Built on first use per project root; cleared when skills change.
+    skill_idx: Mutex<HashMap<PathBuf, Arc<skills::Index>>>,
 }
 
 enum Cmd {
@@ -332,7 +344,18 @@ struct Job {
     /// The agent type an operator prompt mentions; it runs instead of a
     /// model turn.
     agent: Option<String>,
+    /// `/name args`: the skill expands into a message of its own when the
+    /// turn starts.
+    command: Option<Invocation>,
     done: Option<oneshot::Sender<()>>,
+}
+
+struct Invocation {
+    name: String,
+    args: String,
+    /// The skills when it was admitted; `None` after a restart, when the
+    /// index is read again.
+    skills: Option<Arc<skills::Index>>,
 }
 
 #[derive(Clone)]
@@ -425,6 +448,7 @@ impl Kernel {
                 mcp_off: std::sync::RwLock::new(cfg.mcp_off.clone()),
                 mcp_seen: Mutex::default(),
                 cells: std::sync::RwLock::new(cfg.cells.clone()),
+                skill_cfg: std::sync::RwLock::new(cfg.skills),
                 cfg,
                 dir: dir.to_owned(),
                 tx,
@@ -443,6 +467,7 @@ impl Kernel {
                 notes: Mutex::new(HashMap::new()),
                 workflows: Mutex::new(HashMap::new()),
                 stem_seen: Mutex::new(HashMap::new()),
+                skill_idx: Mutex::new(HashMap::new()),
             }),
         };
         for (sid, job) in queued {
@@ -724,6 +749,90 @@ impl Kernel {
         self.enqueue(sid, request_id, text, job, true).await
     }
 
+    /// Admits `/name args`: the user message is the text as typed, and the
+    /// skill, resolved now, expands when its turn starts. It waits for a
+    /// running turn to end.
+    pub async fn command(
+        &self,
+        sid: &str,
+        request_id: &str,
+        name: &str,
+        args: &str,
+    ) -> Result<Admission> {
+        let s = self.session(sid)?;
+        let idx = self.skills(Path::new(&s.directory));
+        if idx.find(name).is_none() {
+            return Err(Error::UnknownCommand(name.to_owned()));
+        }
+        let args = args.trim();
+        let text = if args.is_empty() {
+            format!("/{name}")
+        } else {
+            format!("/{name} {args}")
+        };
+        let job = Job {
+            command: Some(Invocation {
+                name: name.to_owned(),
+                args: args.to_owned(),
+                skills: Some(idx),
+            }),
+            ..Job::default()
+        };
+        self.enqueue(sid, request_id, &text, job, true).await
+    }
+
+    pub fn skill_settings(&self) -> skills::Settings {
+        *self
+            .inner
+            .skill_cfg
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Applies `[skills]` now; the index is read again on next use.
+    pub fn set_skill_settings(&self, s: skills::Settings) {
+        *self
+            .inner
+            .skill_cfg
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = s;
+        self.reload_skills();
+    }
+
+    /// Drops every built index, after capsules or settings change.
+    pub fn reload_skills(&self) {
+        self.inner
+            .skill_idx
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+
+    /// The skills `dir`'s project offers; none while `[skills] enabled` is
+    /// off.
+    pub fn skills(&self, dir: &Path) -> Arc<skills::Index> {
+        if !self.skill_settings().enabled {
+            return Arc::default();
+        }
+        let root = prompt::root(dir);
+        if let Some(i) = self
+            .inner
+            .skill_idx
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&root)
+        {
+            return Arc::clone(i);
+        }
+        let idx = Arc::new(skills::build(dir, self.inner.cfg.skill_load));
+        self.inner
+            .skill_idx
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(root, Arc::clone(&idx));
+        idx
+    }
+
     /// Admits a message the model reads like a prompt but the transcript
     /// shows by its `description`.
     pub async fn synthetic(
@@ -766,12 +875,15 @@ impl Kernel {
         {
             return Err(Error::QueueFull(sid.to_owned()));
         }
-        if job.synthetic.is_none() && s.parent_id.is_none() {
+        if job.synthetic.is_none() && job.command.is_none() && s.parent_id.is_none() {
             job.agent = agent::mentioned(&agent::defs(Path::new(&s.directory)), text)
                 .map(|d| d.name.clone());
             job.steer &= job.agent.is_none();
         }
         let mut data = json!({ "request_id": request_id, "text": text });
+        if let Some(c) = &job.command {
+            data["command"] = json!({ "name": c.name, "args": c.args });
+        }
         if let Some(s) = &job.synthetic {
             data["synthetic"] = json!(true);
             data["description"] = json!(s.description);
@@ -1420,6 +1532,13 @@ fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
                         Job {
                             request_id: Some(r),
                             text: Some(e.data.get("text")?.as_str()?.to_owned()),
+                            command: e.data.get("command").and_then(|c| {
+                                Some(Invocation {
+                                    name: c.get("name")?.as_str()?.to_owned(),
+                                    args: c.get("args")?.as_str()?.to_owned(),
+                                    skills: None,
+                                })
+                            }),
                             synthetic: (e.data.get("synthetic") == Some(&json!(true))).then(|| {
                                 Synthetic {
                                     description: e

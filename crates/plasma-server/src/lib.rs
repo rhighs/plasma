@@ -7,6 +7,7 @@ mod events;
 mod flows;
 mod login;
 mod mcp;
+mod skills;
 mod stem;
 mod view;
 
@@ -42,8 +43,6 @@ const ATTACHMENT_CAP: u64 = 256 * 1024;
 /// Protocol operations this build answers with 404. Every other operation
 /// has a handler; a unit test keeps the two sets covering `OPERATIONS`.
 const UNSUPPORTED: &[&str] = &[
-    "session.command",
-    "command.list",
     "agent.save",
     "session.fork",
     "session.generate",
@@ -51,7 +50,6 @@ const UNSUPPORTED: &[&str] = &[
     "session.revert.clear",
     "session.contextBreakdown",
     "experimental.session.export",
-    "skill.list",
     "integration.command.connect",
     "integration.command.status",
     "mermaid.render",
@@ -132,6 +130,8 @@ pub async fn serve(
         login: Mutex::new(None),
         listed: tokio::sync::Mutex::new(HashMap::new()),
     });
+    let (k, d) = (app.k.clone(), app.opts.dir.clone());
+    tokio::task::spawn_blocking(move || k.skills(Path::new(&d)));
     let (k, halt) = (app.k.clone(), stop.clone());
     tokio::spawn(async move {
         loop {
@@ -275,7 +275,7 @@ impl From<plasma_kernel::Error> for ApiErr {
     fn from(e: plasma_kernel::Error) -> Self {
         use plasma_kernel::Error as E;
         let status = match &e {
-            E::UnknownSession(_) => 404,
+            E::UnknownSession(_) | E::UnknownCommand(_) => 404,
             E::NoModel(_) | E::Invalid(_) | E::Agent(_) => 400,
             E::QueueFull(_) | E::Busy(_) => 409,
             E::Stopped => 503,
@@ -334,6 +334,7 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
             }
             aclp::reload(app, &dir())?;
             mcp::reload(app, &dir()).await?;
+            app.k.reload_skills();
             Ok(Value::Null)
         }
         "session.background" => Ok(Value::Null),
@@ -415,6 +416,10 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
         | "experimental.mcp.connect"
         | "experimental.mcp.disconnect") => mcp::handle(app, o, p, &dir(), body).await,
         o if o.starts_with("stem.") => stem::handle(app, o, p, body).await,
+        o @ ("command.list" | "skill.list" | "session.command" | "skill.settings.get"
+        | "skill.settings.set" | "capsule.list" | "capsule.set" | "capsule.update") => {
+            skills::handle(app, o, p, &dir(), body).await
+        }
         o if o.starts_with("integration.") => login::handle(app, o, p, &dir(), body).await,
         "session.list" => {
             let asc = asc(q)?;
@@ -1346,6 +1351,7 @@ mod tests {
             include_str!("flows.rs"),
             include_str!("login.rs"),
             include_str!("mcp.rs"),
+            include_str!("skills.rs"),
             include_str!("stem.rs"),
         ]
         .concat();

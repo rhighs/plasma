@@ -116,6 +116,7 @@ struct FileCfg {
     #[serde(default)]
     rule: Vec<RuleCfg>,
     web: Option<WebCfg>,
+    skills: Option<SkillsCfg>,
     /// Read and validated by `plasma_kernel::mcpcfg`.
     #[serde(default, rename = "mcp")]
     _mcp: serde::de::IgnoredAny,
@@ -133,6 +134,13 @@ struct CacheCfg {
     warm: Option<bool>,
     interval: Option<String>,
     duration: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SkillsCfg {
+    enabled: Option<bool>,
+    model: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -226,6 +234,7 @@ struct Loaded {
     cache: Cache,
     buffer: Buffer,
     yolo: bool,
+    skills: plasma_kernel::skills::Settings,
     rules: Rules,
     rule_count: usize,
     web: Arc<Web>,
@@ -263,6 +272,7 @@ fn load() -> Result<Loaded, String> {
     let mut cache = Cache::default();
     let mut buffer = Buffer::default();
     let mut yolo = false;
+    let mut skills = plasma_kernel::skills::Settings::default();
     let mut rules = Rules::default();
     let mut rule_count = 0;
     let mut web = WebCfg {
@@ -315,6 +325,10 @@ fn load() -> Result<Loaded, String> {
                     cache.duration = plasma_kernel::cache::duration(&d).map_err(at)?;
                 }
             }
+            if let Some(s) = cfg.skills {
+                skills.enabled = s.enabled.unwrap_or(skills.enabled);
+                skills.model = s.model.unwrap_or(skills.model);
+            }
             if let Some(b) = cfg.compaction.and_then(|c| c.buffer) {
                 buffer = b.parse().map_err(at)?;
             }
@@ -362,6 +376,7 @@ fn load() -> Result<Loaded, String> {
         cache,
         buffer,
         yolo,
+        skills,
         rules,
         rule_count,
         web,
@@ -674,6 +689,7 @@ async fn start(l: &Loaded, port: u16, yolo: bool) -> Result<Option<Running>, Str
     cfg.fast = l.fast;
     cfg.cache = l.cache;
     cfg.buffer = l.buffer;
+    cfg.skills = l.skills;
     cfg.stems = plasma_kernel::prompt::global().map(|g| g.join("stems"));
     cfg.rules = l.rules.clone();
     cfg.discover = true;

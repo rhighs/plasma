@@ -23,8 +23,8 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    AgentSpec, Error, Job, Kernel, Lifecycle, Pending, Resolved, Result, agent, compact, ev,
-    history, id, kind, model_ref, prompt,
+    AgentSpec, Error, Invocation, Job, Kernel, Lifecycle, Pending, Resolved, Result, agent,
+    compact, ev, history, id, kind, model_ref, prompt, skills,
 };
 
 /// Retries of a step that failed with a retryable error. Nothing of a failed
@@ -202,8 +202,9 @@ impl Kernel {
             }),
         );
         let mut out = Outcome::default();
-        let res = match (&job.agent, &job.text) {
-            (Some(a), Some(t)) => self.mentioned_agent(sid, &turn_id, a, t, cancel).await,
+        let res = match (&job.command, &job.agent, &job.text) {
+            (Some(c), _, _) => self.invoke(sid, &turn_id, c, cancel, &mut out).await,
+            (None, Some(a), Some(t)) => self.mentioned_agent(sid, &turn_id, a, t, cancel).await,
             _ => self.steps(sid, &turn_id, cancel, &mut out).await,
         };
         let (reason, err) = match res {
@@ -324,6 +325,116 @@ impl Kernel {
             evs.push(ev(sid, kind::SESSION_UPDATED, json!({ "title": t })));
         }
         Ok((evs, d.deny))
+    }
+
+    /// `/name args`: the skill's expansion follows the typed text as a
+    /// message of its own, then the model runs.
+    async fn invoke(
+        &self,
+        sid: &str,
+        turn_id: &str,
+        c: &Invocation,
+        cancel: &CancellationToken,
+        out: &mut Outcome,
+    ) -> Result<&'static str> {
+        let s = self.session(sid)?;
+        let idx = c
+            .skills
+            .clone()
+            .unwrap_or_else(|| self.skills(Path::new(&s.directory)));
+        let rules = self.rules(sid, &s.directory)?;
+        let run = async {
+            let mut outs = Vec::new();
+            for cmd in skills::commands(&c.name, &c.args, &idx.skills)? {
+                let owner = Owner {
+                    sid: sid.to_owned(),
+                    turn_id: turn_id.to_owned(),
+                    call: ProposedToolCall {
+                        id: Some(id("call")),
+                        name: "shell".into(),
+                        arguments: json!({ "command": cmd }),
+                    },
+                };
+                let ctx = self.ctx(Path::new(&s.directory), owner, rules.clone(), cancel);
+                outs.push(skill_command(&ctx, &cmd).await?);
+            }
+            skills::fill(&c.name, &c.args, &idx.skills, outs)
+        };
+        let text = match run.await {
+            Ok(t) => t,
+            Err(_) if cancel.is_cancelled() => return Ok("interrupted"),
+            Err(e) => return Err(Error::Invalid(format!("/{}: {e}", c.name))),
+        };
+        let mid = id("msg");
+        self.append(vec![
+            ev(
+                sid,
+                kind::MESSAGE_CREATED,
+                json!({
+                    "id": mid, "role": "user", "turn_id": turn_id, "synthetic": true,
+                    "description": format!("skill {}", c.name),
+                    "metadata": { "source": "skill", "name": c.name },
+                }),
+            ),
+            part(
+                sid,
+                &mid,
+                "text",
+                "text",
+                json!({ "text": text, "synthetic": true }),
+            ),
+        ])
+        .await?;
+        self.steps(sid, turn_id, cancel, out).await
+    }
+
+    /// A tool context with the kernel as its `ask`, for calls the kernel
+    /// makes on the model's or the user's behalf.
+    fn ctx(&self, root: &Path, owner: Owner, rules: Rules, cancel: &CancellationToken) -> Ctx {
+        let k = self.clone();
+        let owner = Arc::new(owner);
+        Ctx {
+            root: root.to_owned(),
+            cwd: root.to_owned(),
+            rules,
+            cancel: cancel.clone(),
+            ask: Arc::new(move |req| -> Pin<Box<dyn Future<Output = Reply> + Send>> {
+                Box::pin(k.clone().ask(Arc::clone(&owner), req))
+            }),
+            out: None,
+            read: None,
+            web: Arc::clone(&self.inner.cfg.web),
+        }
+    }
+
+    /// The `skill` tool: the named skill expanded, its commands run as shell
+    /// calls under this call's permissions.
+    async fn skill_tool(&self, sid: &str, input: &Value, ctx: &Ctx) -> ToolRes {
+        let name = input.get("name").and_then(Value::as_str).unwrap_or("");
+        let args = input.get("arguments").and_then(Value::as_str).unwrap_or("");
+        let s = self
+            .session(sid)
+            .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?;
+        let idx = self.skills(Path::new(&s.directory));
+        if !self.skill_settings().model || !idx.find(name).is_some_and(|k| k.model) {
+            return Err(plasma_tools::Error::Failed(format!(
+                "no skill named {name} for the model"
+            )));
+        }
+        let mut outs = Vec::new();
+        for cmd in skills::commands(name, args, &idx.skills).map_err(plasma_tools::Error::Failed)? {
+            outs.push(
+                skill_command(ctx, &cmd)
+                    .await
+                    .map_err(plasma_tools::Error::Failed)?,
+            );
+        }
+        let text =
+            skills::fill(name, args, &idx.skills, outs).map_err(plasma_tools::Error::Failed)?;
+        Ok(Output {
+            text,
+            ..Output::default()
+        })
     }
 
     /// Steering prompts queued while the turn ran join it as user messages.
@@ -469,6 +580,20 @@ impl Kernel {
             });
         }
         tools.extend(self.stem_tools(s0));
+        if self.skill_settings().model
+            && allowed.is_none_or(|a| a.iter().any(|n| n == skills::TOOL))
+        {
+            let idx = self.skills(Path::new(&s0.directory));
+            let names: Vec<&str> = idx.for_model().map(|s| s.name.as_str()).collect();
+            if !names.is_empty() {
+                let (description, schema) = skills::spec(names.into_iter());
+                tools.push(Tool {
+                    name: skills::TOOL.to_owned(),
+                    description,
+                    schema,
+                });
+            }
+        }
         let mut system = match &self.inner.cfg.system {
             Some(s) => s.clone(),
             None => {
@@ -934,6 +1059,9 @@ impl Kernel {
         }
         if name.starts_with("stem_") {
             return self.stem_tool(sid, name, &input).await;
+        }
+        if name == skills::TOOL {
+            return self.skill_tool(sid, &input, ctx).await;
         }
         if !name.starts_with(plasma_mcp::PREFIX) {
             return plasma_tools::run(name, input, ctx).await;
@@ -1407,6 +1535,23 @@ impl Kernel {
             }
         }
     }
+}
+
+/// Runs one `` !`cmd` `` of a skill as a shell call; a clean exit leaves
+/// only the output.
+async fn skill_command(ctx: &Ctx, cmd: &str) -> std::result::Result<String, String> {
+    let o = plasma_tools::run("shell", json!({ "command": cmd }), ctx)
+        .await
+        .map_err(|e| format!("!`{cmd}`: {e}"))?;
+    Ok(match o.exit {
+        Some(0) => o
+            .text
+            .strip_suffix("Exit code: 0")
+            .unwrap_or(&o.text)
+            .trim_end()
+            .to_owned(),
+        _ => o.text,
+    })
 }
 
 fn options() -> Vec<PermissionOption> {

@@ -5,6 +5,8 @@ use std::time::Duration;
 use aclp::events::{InputSubmittedParams, ToolRequestedParams};
 use aclp::{Callbacks, Server, ServerOptions};
 use futures_util::future::BoxFuture;
+use plasma_kernel::capsule::Scope;
+use plasma_kernel::skill::Skill;
 use plasma_kernel::{
     Action, Admission, Binding, Config, Delivery, Error, Hook, Kernel, Lifecycle, NewSession,
     OnError, Outcome, Reply, Rule, Signal, kind, result_schema,
@@ -205,7 +207,27 @@ fn cfg(dir: &Path, url: &str) -> Config {
     };
     let mut cfg = Config::new(vec![cell], dir.join("cred"));
     cfg.model = Some("fake/m1".into());
+    cfg.skill_load = skill_dir;
     cfg
+}
+
+/// The skills a test wrote to `<session dir>/.skills`, in place of the
+/// user's capsules.
+fn skill_dir(cwd: &Path, _: &[&str]) -> (Vec<(Scope, Skill)>, Vec<String>) {
+    let found = plasma_kernel::skill::load(&cwd.join(".skills"));
+    (
+        found.into_iter().map(|s| (Scope::Global, s)).collect(),
+        Vec::new(),
+    )
+}
+
+fn write_skills(e: &Env, files: &[(&str, &str)]) -> std::io::Result<()> {
+    let dir = e.work.join(".skills");
+    std::fs::create_dir_all(&dir)?;
+    for (name, src) in files {
+        std::fs::write(dir.join(format!("{name}.md")), src)?;
+    }
+    Ok(())
 }
 
 async fn session(k: &Kernel, e: &Env) -> Result<String, Error> {
@@ -2957,6 +2979,113 @@ async fn watched_files_fire_once_they_hold_still_and_a_run_absorbs_its_own_chang
         k.stem_tick(now_ms()).await.is_empty(),
         "its own change never fires it again"
     );
+    k.shutdown().await;
+    Ok(())
+}
+
+const SHIP: &str =
+    "---\ndescription: Ship it\nargs: \"[version]\"\n---\nShip $1 from !`echo $1-branch`.";
+
+#[tokio::test]
+async fn a_skill_command_shows_the_typed_text_then_expands_after_its_permitted_commands() -> Test {
+    let e = env()?;
+    write_skills(&e, &[("ship", SHIP)])?;
+    let (url, bodies) = serve(vec![text("shipped")]).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    assert!(matches!(
+        k.command(&sid, "r0", "nope", "").await,
+        Err(Error::UnknownCommand(_))
+    ));
+    assert_eq!(
+        k.command(&sid, "r1", "ship", " v1 ").await?,
+        Admission::Started
+    );
+    let req = opened(&mut rx).await?;
+    assert_eq!(req["tool"], "shell");
+    assert_eq!(req["subject"], "echo 'v1'-branch");
+    assert!(k.reply(&request_id(&req)?, Reply::Allow));
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+
+    let msgs = k.reader().await?.messages(&sid)?.val;
+    assert_eq!(
+        texts(&msgs),
+        [
+            ("user".into(), "/ship v1".into()),
+            ("user".into(), "Ship v1 from v1-branch.".into()),
+            ("assistant".into(), "shipped".into()),
+        ]
+    );
+    assert_eq!(
+        msgs[1].data["metadata"],
+        json!({ "source": "skill", "name": "ship" })
+    );
+    assert_eq!(msgs[1].data["synthetic"], true);
+    let evs = events(&k, &sid).await?;
+    let queued = of(&evs, kind::PROMPT_QUEUED);
+    assert_eq!(
+        queued[0].data["command"],
+        json!({ "name": "ship", "args": "v1" })
+    );
+    let body = bodies_of(&bodies)?.pop().ok_or("no request")?;
+    assert!(
+        body.to_string().contains("Ship v1 from v1-branch."),
+        "{body}"
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_denied_skill_command_fails_the_turn_before_the_model_runs() -> Test {
+    let e = env()?;
+    write_skills(&e, &[("ship", SHIP)])?;
+    let (url, bodies) = serve(Vec::new()).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    k.command(&sid, "r1", "ship", "v1").await?;
+    let req = opened(&mut rx).await?;
+    assert!(k.reply(&request_id(&req)?, Reply::Deny(None)));
+    let done = until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    assert_eq!(done.data["reason"], "failed");
+    let err = done.data["error"].as_str().unwrap_or_default();
+    assert!(err.starts_with("/ship: !`echo 'v1'-branch`"), "{err}");
+    assert!(bodies_of(&bodies)?.is_empty());
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_queued_skill_command_survives_a_restart() -> Test {
+    let e = env()?;
+    write_skills(&e, &[("note", "Note $ARGUMENTS.")])?;
+    let (url, _) = serve(vec![hang(&["par"])]).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    k.prompt(&sid, "r1", "first").await?;
+    until(&mut rx, kind::PART_DELTA).await?;
+    assert_eq!(
+        k.command(&sid, "r2", "note", "x y").await?,
+        Admission::Queued(1)
+    );
+    k.shutdown().await;
+    drop(k);
+
+    let (url, _) = serve(vec![text("noted")]).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let wait = async {
+        loop {
+            let t = texts(&k.reader().await?.messages(&sid)?.val);
+            if t.last() == Some(&("assistant".into(), "noted".into())) {
+                return Ok::<_, Error>(t);
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    let t = tokio::time::timeout(Duration::from_secs(10), wait).await??;
+    let user: Vec<&str> = t
+        .iter()
+        .filter(|(r, _)| r == "user")
+        .map(|(_, x)| x.as_str())
+        .collect();
+    assert_eq!(user, ["first", "/note x y", "Note x y."]);
     k.shutdown().await;
     Ok(())
 }

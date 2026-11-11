@@ -8,8 +8,9 @@ use futures_util::StreamExt;
 use plasma_kernel::{Config, Kernel};
 use plasma_protocol::sse::{EventClient, EventSource};
 use plasma_protocol::{
-    Client, Endpoint, Event, MessageListQuery, ModelRef, PermissionReply, PromptFile,
-    PromptRequest, SessionCreateRequest, SessionMessage, SessionUpdate,
+    Client, CommandRequest, Endpoint, Event, MessageListQuery, ModelRef, PermissionReply,
+    PromptFile, PromptRequest, SessionCreateRequest, SessionMessage, SessionUpdate,
+    SkillSettingsPatch,
 };
 use plasma_provider::{Auth, Cell, Effort, Model, Reasoning, Wire};
 use plasma_server::Opts;
@@ -190,6 +191,7 @@ impl Harness {
         std::fs::create_dir_all(&work)?;
         let mut cfg = Config::new(cells, tmp.path().join("creds"));
         cfg.model = model.map(Into::into);
+        cfg.skill_load = skill_dir;
         tune(&mut cfg);
         let kernel = Kernel::open(&tmp.path().join("data"), cfg)?;
         let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -204,7 +206,7 @@ impl Harness {
                 password: "pw".into(),
                 version: "test".into(),
                 model: model.map(Into::into),
-                config: None,
+                config: Some(tmp.path().join("config.toml")),
                 cells: tmp.path().join("cells"),
                 oauth,
                 clients,
@@ -278,6 +280,19 @@ impl Harness {
         self.stop.cancel();
         self.kernel.shutdown().await;
     }
+}
+
+/// Skills the test wrote to `<location>/.skills`, never the user's capsules.
+fn skill_dir(
+    cwd: &std::path::Path,
+    _: &[&str],
+) -> (
+    Vec<(plasma_kernel::capsule::Scope, plasma_kernel::skill::Skill)>,
+    Vec<String>,
+) {
+    let found = plasma_kernel::skill::load(&cwd.join(".skills"));
+    let scope = plasma_kernel::capsule::Scope::Project;
+    (found.into_iter().map(|s| (scope, s)).collect(), Vec::new())
 }
 
 /// Collects events until one of type `until` arrives.
@@ -1074,6 +1089,69 @@ async fn mcp_servers_list_log_in_and_toggle_over_http_without_secrets() -> Test 
     assert!(
         why(h.client.mcp_connect(None, "idle", true).await.err()).contains("set enabled = true")
     );
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn skills_list_run_by_slash_and_turn_off_over_http() -> Test {
+    let h = Harness::start(vec![text(&["reviewed"])]).await?;
+    std::fs::create_dir_all(h.work.join(".skills"))?;
+    std::fs::write(
+        h.work.join(".skills/ship.md"),
+        "---\ndescription: Ship it\nargs: \"[version]\"\n---\nShip $1.",
+    )?;
+    let commands = h.client.commands(None).await?;
+    let names: Vec<&str> = commands.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["review", "init", "ship"]);
+    assert_eq!(commands[0].args.as_deref(), Some("[commit|branch|pr]"));
+    let skills = h.client.skills(None).await?;
+    let scopes: Vec<Option<&str>> = skills.iter().map(|s| s.scope.as_deref()).collect();
+    assert_eq!(scopes, [Some("bundled"), Some("bundled"), Some("project")]);
+
+    let mut ev = h.events().await?;
+    let sid = h.session().await?;
+    let run = |name: &str, text: &str| CommandRequest {
+        name: name.into(),
+        text: text.into(),
+    };
+    let missing = h.client.command(&sid, &run("nope", "")).await;
+    assert!(
+        matches!(missing, Err(plasma_protocol::Error::NotFound(_))),
+        "{missing:?}"
+    );
+    h.client.command(&sid, &run("review", "HEAD~1")).await?;
+    until(&mut ev, "session.execution.succeeded").await?;
+    assert!(h.last_body().contains("Input: HEAD~1"), "{}", h.last_body());
+    let page = h
+        .client
+        .messages(&sid, &MessageListQuery::default())
+        .await?;
+    let SessionMessage::User(u) = &page.data[2] else {
+        return Err("the oldest message is not the typed command".into());
+    };
+    assert_eq!(u.text, "/review HEAD~1");
+    let SessionMessage::Synthetic(s) = &page.data[1] else {
+        return Err("the expansion is not a synthetic message".into());
+    };
+    assert_eq!(s.description.as_deref(), Some("skill review"));
+    assert_eq!(
+        s.metadata.as_ref().and_then(|m| m["source"].as_str()),
+        Some("skill")
+    );
+
+    let off = SkillSettingsPatch {
+        enabled: Some(false),
+        model: None,
+    };
+    let now = h.client.set_skill_settings(&off).await?;
+    assert!(!now.enabled && !now.model);
+    assert_eq!(h.client.skill_settings().await?, now);
+    assert!(h.client.commands(None).await?.is_empty());
+    let file = std::fs::read_to_string(h.tmp.path().join("config.toml"))?;
+    assert_eq!(file, "[skills]\nenabled = false\n");
+    let refused = h.client.command(&sid, &run("review", "")).await;
+    assert!(matches!(refused, Err(plasma_protocol::Error::NotFound(_))));
     h.shutdown().await;
     Ok(())
 }

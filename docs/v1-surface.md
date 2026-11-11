@@ -97,15 +97,21 @@ Guidelines applied: `general/rust` (`GEN-RS-001`–`GEN-RS-020`),
 | `stem.run.list` | GET | `/api/stem/{name}/run` |
 | `experimental.mcp.connect` | POST | `/api/experimental/mcp/{server}/connect` |
 | `experimental.mcp.disconnect` | POST | `/api/experimental/mcp/{server}/disconnect` |
+| `session.command` | POST | `/api/session/{sessionID}/command` |
+| `command.list` | GET | `/api/command` |
+| `skill.list` | GET | `/api/skill` |
+| `skill.settings.get` | GET | `/api/skill/settings` |
+| `skill.settings.set` | POST | `/api/skill/settings` |
+| `capsule.list` | GET | `/api/capsule` |
+| `capsule.set` | PATCH | `/api/capsule/{name}` |
+| `capsule.update` | POST | `/api/capsule/update` |
 
-Kept: 68 of 82 operations.
+Kept: 76 of 87 operations.
 
 ## Deferred HTTP operations
 
 | Operation | Method | Path |
 | --- | --- | --- |
-| `session.command` | POST | `/api/session/{sessionID}/command` |
-| `command.list` | GET | `/api/command` |
 | `workflow.save` | POST | `/api/workflow/{runID}/save` |
 | `agent.save` | POST | `/api/agent` |
 | `session.fork` | POST | `/api/session/{sessionID}/fork` |
@@ -113,13 +119,12 @@ Kept: 68 of 82 operations.
 | `session.revert.stage` | POST | `/api/session/{sessionID}/revert/stage` |
 | `session.revert.clear` | DELETE | `/api/session/{sessionID}/revert` |
 | `experimental.session.export` | GET | `/api/experimental/session/{sessionID}/export` |
-| `skill.list` | GET | `/api/skill` |
 | `integration.command.connect` | POST | `/api/integration/{integrationID}/connect/command` |
 | `integration.command.status` | GET | `/api/integration/{integrationID}/connect/command/{attemptID}` |
 | `session.contextBreakdown` | GET | `/api/session/{sessionID}/context/breakdown` |
 | `mermaid.render` | POST | `/api/mermaid` |
 
-Deferred: 14 of 82 operations.
+Deferred: 11 of 87 operations.
 
 ## Kept events
 

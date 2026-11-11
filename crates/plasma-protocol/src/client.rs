@@ -8,15 +8,15 @@
 use crate::error::{Error, Result};
 use crate::location::{LocationQuery, encode_component};
 use crate::types::{
-    AclpDraft, AclpInfo, AclpProbe, AgentInfo, AttemptStatus, CommandAttempt, CommandInfo,
-    ConfigEntry, ContextBreakdown, DataEnvelope, FileDiff, FileEntry, FormAnswer, FormInfo,
-    GenerateAnswer, InboxUser, IntegrationInfo, InterruptResponse, LocationInfo, LocationList,
-    McpCandidate, McpConfig, McpDraft, McpImported, McpLogin, McpSaved, McpServer, MermaidDiagram,
-    MermaidRequest, MessagePage, ModelInfo, ModelRef, OAuthAttempt, PermissionReply,
-    PermissionRequest, ReferenceInfo, RetryResponse, ServerInfo, SessionExport, SessionInfo,
-    SessionPage, SkillInfo, StemInfo, StemPatch, StemRun, StemStarted, TaskInfo, VcsFileStatus,
-    VcsInfo, VcsResponse, WorkflowDefinition, WorkflowDetail, WorkflowRun, WorkflowScript,
-    WorkflowStep,
+    AclpDraft, AclpInfo, AclpProbe, AgentInfo, AttemptStatus, CapsuleChanged, CapsuleList,
+    CommandAttempt, CommandInfo, ConfigEntry, ContextBreakdown, DataEnvelope, FileDiff, FileEntry,
+    FormAnswer, FormInfo, GenerateAnswer, InboxUser, IntegrationInfo, InterruptResponse,
+    LocationInfo, LocationList, McpCandidate, McpConfig, McpDraft, McpImported, McpLogin, McpSaved,
+    McpServer, MermaidDiagram, MermaidRequest, MessagePage, ModelInfo, ModelRef, OAuthAttempt,
+    PermissionReply, PermissionRequest, ReferenceInfo, RetryResponse, ServerInfo, SessionExport,
+    SessionInfo, SessionPage, SkillInfo, SkillSettings, SkillSettingsPatch, StemInfo, StemPatch,
+    StemRun, StemStarted, TaskInfo, VcsFileStatus, VcsInfo, VcsResponse, WorkflowDefinition,
+    WorkflowDetail, WorkflowRun, WorkflowScript, WorkflowStep,
 };
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -938,6 +938,66 @@ operation!(
     &[]
 );
 operation!(
+    SKILL_SETTINGS_GET,
+    "skill.settings.get",
+    Get,
+    "/api/skill/settings",
+    Envelope,
+    200,
+    SchemaCheck::EnvelopeRef("Skill.Settings"),
+    &["enabled", "model"],
+    QUERY_NONE,
+    &[]
+);
+operation!(
+    SKILL_SETTINGS_SET,
+    "skill.settings.set",
+    Post,
+    "/api/skill/settings",
+    Envelope,
+    200,
+    SchemaCheck::EnvelopeRef("Skill.Settings"),
+    &["enabled", "model"],
+    QUERY_NONE,
+    &[]
+);
+operation!(
+    CAPSULE_LIST,
+    "capsule.list",
+    Get,
+    "/api/capsule",
+    Json,
+    200,
+    SchemaCheck::None,
+    &[],
+    QUERY_LOCATION,
+    &[]
+);
+operation!(
+    CAPSULE_SET,
+    "capsule.set",
+    Patch,
+    "/api/capsule/{name}",
+    Envelope,
+    200,
+    SchemaCheck::EnvelopeRef("Capsule.Changed"),
+    &["name"],
+    QUERY_LOCATION,
+    &["enabled"]
+);
+operation!(
+    CAPSULE_UPDATE,
+    "capsule.update",
+    Post,
+    "/api/capsule/update",
+    Envelope,
+    200,
+    SchemaCheck::None,
+    &[],
+    QUERY_LOCATION,
+    &[]
+);
+operation!(
     MCP_LIST,
     "mcp.list",
     Get,
@@ -1318,6 +1378,11 @@ pub const OPERATIONS: &[&OperationSpec] = &[
     &SESSION_WAIT,
     &SESSION_EXPORT,
     &SKILL_LIST,
+    &SKILL_SETTINGS_GET,
+    &SKILL_SETTINGS_SET,
+    &CAPSULE_LIST,
+    &CAPSULE_SET,
+    &CAPSULE_UPDATE,
     &MCP_LIST,
     &MCP_SERVER_GET,
     &MCP_SERVER_SET,
@@ -1350,8 +1415,6 @@ pub const OPERATIONS: &[&OperationSpec] = &[
 /// what only calls these; `tests/unsupported.rs` keeps the list equal to the
 /// server's.
 pub const UNSUPPORTED: &[&str] = &[
-    "session.command",
-    "command.list",
     "agent.save",
     "session.fork",
     "session.generate",
@@ -1359,7 +1422,6 @@ pub const UNSUPPORTED: &[&str] = &[
     "session.revert.clear",
     "session.contextBreakdown",
     "experimental.session.export",
-    "skill.list",
     "integration.command.connect",
     "integration.command.status",
     "mermaid.render",
@@ -2364,6 +2426,81 @@ impl Client {
         self.get::<LocationList<SkillInfo>>(&SKILL_LIST, SKILL_LIST.path, location_query(location))
             .await
             .map(|list| list.data)
+    }
+
+    /// `GET /api/skill/settings`.
+    pub async fn skill_settings(&self) -> Result<SkillSettings> {
+        self.get::<DataEnvelope<SkillSettings>>(&SKILL_SETTINGS_GET, SKILL_SETTINGS_GET.path, None)
+            .await
+            .map(|e| e.data)
+    }
+
+    /// `POST /api/skill/settings`: written to `~/.plasma/config.toml` and
+    /// applied at once.
+    pub async fn set_skill_settings(&self, patch: &SkillSettingsPatch) -> Result<SkillSettings> {
+        let response = self
+            .send(
+                &SKILL_SETTINGS_SET,
+                SKILL_SETTINGS_SET.path,
+                None,
+                Some(patch),
+            )
+            .await?;
+        decode_json::<DataEnvelope<SkillSettings>>(response)
+            .await
+            .map(|e| e.data)
+    }
+
+    /// `GET /api/capsule`.
+    pub async fn capsules(&self, location: Option<&LocationQuery>) -> Result<CapsuleList> {
+        self.get::<DataEnvelope<CapsuleList>>(
+            &CAPSULE_LIST,
+            CAPSULE_LIST.path,
+            location_query(location),
+        )
+        .await
+        .map(|e| e.data)
+    }
+
+    /// `PATCH /api/capsule/:name`.
+    pub async fn set_capsule(
+        &self,
+        name: &str,
+        enabled: bool,
+        location: Option<&LocationQuery>,
+    ) -> Result<CapsuleChanged> {
+        let path = render_path(CAPSULE_SET.path, &[name]);
+        let response = self
+            .send(
+                &CAPSULE_SET,
+                &path,
+                location_query(location),
+                Some(&serde_json::json!({ "enabled": enabled })),
+            )
+            .await?;
+        decode_json::<DataEnvelope<CapsuleChanged>>(response)
+            .await
+            .map(|e| e.data)
+    }
+
+    /// `POST /api/capsule/update`: every capsule fetched from its source
+    /// again. The server holds the request open until each fetch ends.
+    pub async fn update_capsules(
+        &self,
+        location: Option<&LocationQuery>,
+    ) -> Result<Vec<CapsuleChanged>> {
+        let response = self
+            .send_within(
+                &CAPSULE_UPDATE,
+                CAPSULE_UPDATE.path,
+                location_query(location),
+                Some(&serde_json::json!({})),
+                None,
+            )
+            .await?;
+        decode_json::<DataEnvelope<Vec<CapsuleChanged>>>(response)
+            .await
+            .map(|e| e.data)
     }
 
     /// `GET /api/mcp`.
