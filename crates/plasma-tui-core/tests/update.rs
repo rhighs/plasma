@@ -862,3 +862,177 @@ fn a_retry_clears_what_the_cut_off_attempt_streamed() -> Test {
     );
     Ok(())
 }
+
+fn skill_command(name: &str) -> Result<plasma_protocol::CommandInfo, Box<dyn std::error::Error>> {
+    Ok(serde_json::from_value(
+        serde_json::json!({ "name": name, "description": "Ship it", "args": "[version]" }),
+    )?)
+}
+
+#[test]
+fn a_skill_typed_before_any_session_creates_one_and_then_runs() -> Test {
+    let mut state = fresh();
+    state.unsupported = plasma_tui_core::Unsupported(&[]);
+    update(
+        &mut state,
+        Msg::CommandsLoaded(vec![skill_command("ship")?]),
+    );
+    let effects = submitted(&mut state, "/ship v1");
+    assert!(
+        matches!(effects.as_slice(), [Effect::CreateSession { text, .. }] if text == "/ship v1"),
+        "{effects:?}"
+    );
+    let effects = update(
+        &mut state,
+        Msg::SessionCreated {
+            info: Box::new(common::session_info("ses_new", None, "", 1000.0, 0.0)?),
+            text: "/ship v1".to_string(),
+        },
+    );
+    assert!(
+        effects.contains(&Effect::RunCommand {
+            session_id: "ses_new".into(),
+            name: "ship".into(),
+            text: "v1".into(),
+        }),
+        "{effects:?}"
+    );
+    assert_eq!(state.composer.outbox_len(), 0);
+    assert_eq!(
+        submitted(&mut state, "/ship v2"),
+        [Effect::RunCommand {
+            session_id: "ses_new".into(),
+            name: "ship".into(),
+            text: "v2".into(),
+        }]
+    );
+    Ok(())
+}
+
+#[test]
+fn settings_toggle_skills_and_capsules_and_update_capsules_reports_changes() -> Test {
+    let mut state = common::ready();
+    state.unsupported = plasma_tui_core::Unsupported(&[]);
+    assert_eq!(
+        submitted(&mut state, "/settings"),
+        [Effect::FetchSkillSettings, Effect::FetchCapsules]
+    );
+    update(
+        &mut state,
+        Msg::SkillSettingsLoaded {
+            settings: serde_json::from_value(
+                serde_json::json!({ "enabled": true, "model": false }),
+            )?,
+            saved: false,
+        },
+    );
+    update(
+        &mut state,
+        Msg::CapsulesLoaded(serde_json::from_value(serde_json::json!({
+            "capsules": [{ "name": "team", "scope": "global", "state": "enabled", "skills": ["a", "b"] }],
+            "sources": [{ "id": "codex", "label": "Codex", "scope": "global", "count": 3, "imported": false, "enabled": false }],
+        }))?),
+    );
+    let rows =
+        plasma_tui_core::surface_rows(&state, state.overlays.top_surface().ok_or("no settings")?)
+            .items()
+            .to_vec();
+    let row = |id: &str| rows.iter().find(|r| r.id == id).map(|r| r.detail.clone());
+    assert_eq!(row("skill:enabled"), Some(Some("on".into())));
+    assert_eq!(row("skill:model"), Some(Some("off".into())));
+    assert_eq!(
+        row("capsule:team"),
+        Some(Some("enabled · 2 skills · global".into()))
+    );
+    assert_eq!(
+        row("capsule:codex"),
+        Some(Some("not imported · 3 skills from Codex".into()))
+    );
+    let pick = |state: &mut plasma_tui_core::AppState, id: &str| {
+        let Some(surface) = state.overlays.top_surface() else {
+            return Vec::new();
+        };
+        let rows = plasma_tui_core::surface_rows(state, surface);
+        let at = rows
+            .items()
+            .iter()
+            .position(|r| r.id == id)
+            .unwrap_or_default();
+        let delta = at as isize - surface.selected() as isize;
+        update(state, Msg::OverlayMove { delta });
+        update(state, Msg::OverlayAccept)
+    };
+    assert_eq!(
+        pick(&mut state, "skill:model"),
+        [Effect::SetSkillSettings(
+            plasma_protocol::SkillSettingsPatch {
+                enabled: None,
+                model: Some(true),
+            }
+        )]
+    );
+    assert_eq!(
+        pick(&mut state, "capsule:team"),
+        [Effect::SetCapsule {
+            name: "team".into(),
+            enabled: false,
+        }]
+    );
+    assert_eq!(
+        pick(&mut state, "capsule:codex"),
+        [Effect::SetCapsule {
+            name: "codex".into(),
+            enabled: true,
+        }]
+    );
+
+    assert_eq!(
+        submitted(&mut state, "/update-capsules"),
+        [Effect::UpdateCapsules]
+    );
+    let effects = update(
+        &mut state,
+        Msg::CapsulesChanged(serde_json::from_value(serde_json::json!([
+            { "name": "team", "diff": { "added": ["c"], "removed": [], "changed": ["a"], "commands": ["c: !`ls`"] } },
+            { "name": "web", "error": "clone failed" },
+        ]))?),
+    );
+    assert_eq!(effects, [Effect::FetchCapsules, Effect::FetchCommands]);
+    let notice = state
+        .notice
+        .as_ref()
+        .map(|n| n.text.clone())
+        .unwrap_or_default();
+    assert_eq!(
+        notice,
+        "team +c ~a new commands: c: !`ls`; web failed: clone failed"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_skill_expansion_follows_the_typed_command_as_a_skill_block() -> Test {
+    let mut state = common::ready();
+    let typed: plasma_protocol::SessionMessage = serde_json::from_value(serde_json::json!({
+        "type": "user", "id": "msg_u", "time": { "created": 1000.0 }, "text": "/review HEAD~1"
+    }))?;
+    let expansion: plasma_protocol::SessionMessage = serde_json::from_value(serde_json::json!({
+        "type": "synthetic", "id": "msg_s", "time": { "created": 1001.0 },
+        "text": "Review code changes.", "description": "skill review",
+        "metadata": { "source": "skill", "name": "review" }
+    }))?;
+    common::load_messages(&mut state, "ses_1", vec![typed, expansion]);
+    let kinds: Vec<plasma_tui_core::BlockKind> =
+        state.blocks().into_iter().map(|b| b.kind.clone()).collect();
+    assert!(
+        matches!(
+            kinds.as_slice(),
+            [
+                plasma_tui_core::BlockKind::User { text },
+                plasma_tui_core::BlockKind::Skill { name, body },
+            ] if text == "/review HEAD~1" && name == "review" && body == "Review code changes."
+        ),
+        "{kinds:?}"
+    );
+    Ok(())
+}

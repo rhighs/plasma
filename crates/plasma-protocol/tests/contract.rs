@@ -382,7 +382,7 @@ fn optional_request_fields_the_client_sends_stay_in_the_document() -> Test {
         ("workflow.start", vec!["script", "path", "input"]),
         ("workflow.save", vec!["name", "scope"]),
         ("session.create", vec!["location", "agent", "model"]),
-        ("session.prompt", vec!["files", "skills", "id"]),
+        ("session.prompt", vec!["files", "id"]),
         ("session.update", vec!["title", "metadata"]),
         ("session.synthetic", vec!["description", "metadata"]),
         ("integration.custom.connect", vec!["key"]),

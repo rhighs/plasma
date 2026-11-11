@@ -236,7 +236,7 @@ enabled = true    # off: no skill commands, nothing loaded
 model = false     # on: the model may load skills itself with the `skill` tool
 ```
 
-`/settings` changes both and writes them here; they apply at once. The typed `/name args` stays in the transcript, with the expansion behind a `→ skill(name)` strip. Each `` !`cmd` `` in a skill runs in the session's directory under the session's permission rules (a prompt, or nothing with `--yolo`), and a denied command fails the turn. `$ARGUMENTS` and `$1`…`$9` are shell-quoted inside a command. The `skill` tool lists the first 50 skill names and leaves out skills marked `disable-model-invocation: true`.
+`/settings` changes both, writing them here, and they apply at once; it also lists each capsule and each harness not yet imported, and enter turns one on or off (importing it first). `/update-capsules` fetches every capsule from its source again. The typed `/name args` stays in the transcript, with the expansion behind a `→ skill(name)` strip. Each `` !`cmd` `` in a skill runs in the session's directory under the session's permission rules (a prompt, or nothing with `--yolo`), and a denied command fails the turn. `$ARGUMENTS` and `$1`…`$9` are shell-quoted inside a command. The `skill` tool lists the first 50 skill names and leaves out skills marked `disable-model-invocation: true`.
 
 ## Agents and workflows
 

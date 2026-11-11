@@ -583,7 +583,6 @@ async fn drive(
             &PromptRequest {
                 text,
                 files: Vec::new(),
-                skills: Vec::new(),
                 id: None,
                 resume: None,
             },

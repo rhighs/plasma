@@ -1358,6 +1358,7 @@ pub fn settings_rows(state: &AppState) -> Vec<Row> {
                 .state(RowState::Ready)
         })
         .collect();
+    rows.extend(skill_rows_for_settings(state));
     let modes = state.modes();
     let mut session: Vec<(&str, String)> = [
         ("model", "models"),
@@ -1424,6 +1425,57 @@ pub fn settings_rows(state: &AppState) -> Vec<Row> {
                 .state(RowState::Idle),
         )
     }));
+    rows
+}
+
+/// The `[skills]` toggles, then each capsule and each harness whose skills
+/// are not imported yet; enter or `←` `→` turns one on or off.
+fn skill_rows_for_settings(state: &AppState) -> Vec<Row> {
+    let Some(s) = state.skill_settings else {
+        return Vec::new();
+    };
+    let onoff = |on: bool| if on { "on" } else { "off" };
+    let mut rows = vec![
+        header("skills, saved to config.toml"),
+        Row::new("skill:enabled", "skills")
+            .detail(onoff(s.enabled))
+            .state(RowState::Ready),
+        Row::new("skill:model", "model loads skills")
+            .detail(onoff(s.model))
+            .state(RowState::Ready),
+    ];
+    let plural = |n: usize| if n == 1 { "" } else { "s" };
+    rows.extend(state.capsules.capsules.iter().map(|c| {
+        let n = c.skills.len();
+        let mut detail = format!("{} · {n} skill{} · {}", c.state, plural(n), c.scope);
+        if let Some(p) = &c.problem {
+            detail.push_str(&format!(" · {p}"));
+        }
+        Row::new(format!("capsule:{}", c.name), c.name.clone())
+            .detail(detail)
+            .state(match c.state.as_str() {
+                "enabled" => RowState::Ready,
+                "blocked" => RowState::Blocked,
+                _ => RowState::Idle,
+            })
+    }));
+    rows.extend(
+        state
+            .capsules
+            .sources
+            .iter()
+            .filter(|s| !s.imported)
+            .map(|s| {
+                Row::new(format!("capsule:{}", s.id), s.id.clone())
+                    .detail(format!(
+                        "not imported · {} skill{} from {}",
+                        s.count,
+                        plural(s.count),
+                        s.label
+                    ))
+                    .state(RowState::Idle)
+            }),
+    );
     rows
 }
 

@@ -148,7 +148,7 @@ pub fn footer(kind: plasma_tui_core::Overlay, theme: Theme) -> Line<'static> {
         Overlay::Workflows => Some("open"),
         Overlay::Palette => Some("run"),
         Overlay::Help => Some("use"),
-        Overlay::Skills => Some("mention"),
+        Overlay::Skills => Some("insert"),
         Overlay::Mcp => Some("connect or disconnect"),
         Overlay::Aclp => Some("details"),
         Overlay::Stems => Some("open the latest run"),

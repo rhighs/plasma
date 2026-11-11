@@ -198,7 +198,11 @@ fn slash_items(state: &AppState, query: &str, unknown: bool) -> Vec<PopupItem> {
             Slash::Server(command) => PopupItem {
                 value: command.name.clone(),
                 label: format!("/{}", command.name),
-                detail: command.description.clone(),
+                detail: match (&command.args, &command.description) {
+                    (Some(args), Some(d)) => Some(format!("{args} · {d}")),
+                    (Some(args), None) => Some(args.clone()),
+                    (None, d) => d.clone(),
+                },
                 known: true,
                 file: None,
                 mode: None,

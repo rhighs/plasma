@@ -259,7 +259,6 @@ impl Harness {
                 &PromptRequest {
                     text: text.into(),
                     files: Vec::new(),
-                    skills: Vec::new(),
                     id: Some(id.into()),
                     resume: None,
                 },
@@ -633,7 +632,6 @@ async fn attached_files_reach_the_model_and_a_missing_one_is_rejected() -> Test 
         let req = PromptRequest {
             text: format!("read @{name}"),
             files: file.into_iter().collect(),
-            skills: Vec::new(),
             id: Some(id.into()),
             resume: None,
         };

@@ -17,8 +17,8 @@ pub use client::{
     WorkflowSaveRequest, WorkflowStartRequest, basic_authorization,
 };
 pub use client::{
-    CommandRequest, Endpoint, PromptFile, PromptMention, PromptSkill, ResponseKind,
-    SessionCreateRequest, SessionUpdate, SyntheticRequest, UNSUPPORTED, supported,
+    CommandRequest, Endpoint, PromptFile, PromptMention, ResponseKind, SessionCreateRequest,
+    SessionUpdate, SyntheticRequest, UNSUPPORTED, supported,
 };
 pub use error::{Error, Result};
 pub use location::LocationQuery;

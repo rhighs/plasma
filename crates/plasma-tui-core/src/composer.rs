@@ -96,17 +96,6 @@ pub struct Submitted {
     pub text: String,
     pub shell: bool,
     pub files: Vec<AttachedFile>,
-    pub skills: Vec<AttachedSkill>,
-}
-
-/// A skill picked from `/skills` whose `@name` mention is in the prompt.
-/// `start` and `end` are char offsets of the mention, `@` included.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AttachedSkill {
-    pub id: String,
-    pub name: String,
-    pub start: usize,
-    pub end: usize,
 }
 
 /// A file picked from the `@` popup whose `@path` mention is in the prompt.
@@ -621,9 +610,6 @@ pub struct Composer {
     /// Files picked from the `@` popup: relative and absolute path. Only the
     /// ones still mentioned in the text are attached on submit.
     picked: Vec<(String, String)>,
-    /// Skills picked from `/skills`: name and id. Only the ones whose `@name`
-    /// mention is in the submitted text are attached.
-    picked_skills: Vec<(String, String)>,
     /// The text behind each `[Pasted text #N ...]` placeholder, kept while a
     /// draft or a history entry still shows it.
     pastes: BTreeMap<u64, String>,
@@ -747,20 +733,6 @@ impl Composer {
         self.drafts.get(session_id)
     }
 
-    /// Record a skill picked from `/skills` and mention it in the draft.
-    pub fn attach_skill(&mut self, name: String, id: String) {
-        let mention = format!("@{name} ");
-        let editor = &mut self.editor;
-        if !editor.text().is_empty() && !editor.text().ends_with(char::is_whitespace) {
-            editor.move_end();
-            editor.insert(" ");
-        }
-        editor.insert(&mention);
-        if !self.picked_skills.iter().any(|(picked, _)| *picked == name) {
-            self.picked_skills.push((name, id));
-        }
-    }
-
     /// Record a file picked from the `@` popup.
     pub fn attach_file(&mut self, path: String, absolute: String) {
         if !self.picked.iter().any(|(picked, _)| *picked == path) {
@@ -780,10 +752,8 @@ impl Composer {
         let text = self.expand(&shown);
         self.prune_pastes();
         let files = mentioned(&std::mem::take(&mut self.picked), &text);
-        let skills = skills_in(&std::mem::take(&mut self.picked_skills), &text);
         let mut submitted = self.enqueue(session_id, text, shell);
         submitted.files = files;
-        submitted.skills = skills;
         Some(submitted)
     }
 
@@ -815,14 +785,10 @@ impl Composer {
                 .insert(session_id.to_string(), editor.history);
         }
         let files = mentioned(&self.picked, &text);
-        let skills = skills_in(&self.picked_skills, &text);
-        self.picked_skills
-            .retain(|(name, _)| !skills.iter().any(|skill| skill.name == *name));
         self.picked
             .retain(|(path, _)| !files.iter().any(|file| file.path == *path));
         let mut submitted = self.enqueue(session_id, text, false);
         submitted.files = files;
-        submitted.skills = skills;
         submitted
     }
 
@@ -835,7 +801,6 @@ impl Composer {
             text: entry.text,
             shell,
             files: Vec::new(),
-            skills: Vec::new(),
         }
     }
 
@@ -905,19 +870,6 @@ fn mentioned(picked: &[(String, String)], text: &str) -> Vec<AttachedFile> {
                 start,
                 end: start + token.chars().count(),
             })
-        })
-        .collect()
-}
-
-/// The picked skills whose `@name` token is in `text`, with its char offsets.
-fn skills_in(picked: &[(String, String)], text: &str) -> Vec<AttachedSkill> {
-    mentioned(picked, text)
-        .into_iter()
-        .map(|file| AttachedSkill {
-            id: file.absolute,
-            name: file.path,
-            start: file.start,
-            end: file.end,
         })
         .collect()
 }

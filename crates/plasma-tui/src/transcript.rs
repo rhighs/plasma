@@ -647,6 +647,7 @@ impl Renderer {
                         | BlockKind::TaskNote { .. }
                         | BlockKind::Hook(_)
                         | BlockKind::Injection { .. }
+                        | BlockKind::Skill { .. }
                 )
             }
             Item::Spawner(_) | Item::Subagent(_) => true,
@@ -677,6 +678,7 @@ impl Renderer {
                     BlockKind::TaskNote { .. } => self.render_task_note(block, inner),
                     BlockKind::Hook(note) => self.render_hook(&block.id, note, inner),
                     BlockKind::Injection { .. } => self.render_injection(block, inner),
+                    BlockKind::Skill { .. } => self.render_skill(block, inner),
                     _ => (self.render_block(block, now, inner), Vec::new()),
                 },
                 Item::Subagent(block) => self.render_subagent(block, now, inner),
@@ -886,6 +888,7 @@ impl Renderer {
             }
             BlockKind::Hook(note) => self.render_hook(&block.id, note, width).0,
             BlockKind::Injection { .. } => self.render_injection(block, width).0,
+            BlockKind::Skill { .. } => self.render_skill(block, width).0,
             BlockKind::TaskNote { .. } => self.render_task_note(block, width).0,
             BlockKind::McpFailed { server, reason } => wrap_spans(
                 &[
@@ -1116,6 +1119,42 @@ impl Renderer {
         ];
         let mut rows = wrap_text(
             if body.trim().is_empty() { text } else { body },
+            width.saturating_sub(INDENT + 2).min(PROSE_WIDTH),
+            theme.style(TextRole::Dim),
+        );
+        rows.truncate(EXPANDED_LINES);
+        self.render_strip(&block.id, head, rows, width)
+    }
+
+    /// A skill's expansion as a `→ skill(name)` strip; its text once opened.
+    fn render_skill(
+        &self,
+        block: &Block,
+        width: u16,
+    ) -> (Vec<Line<'static>>, Vec<(Range<usize>, Fold)>) {
+        let BlockKind::Skill { name, body } = &block.kind else {
+            return (Vec::new(), Vec::new());
+        };
+        let theme = self.theme;
+        let n = body.lines().count();
+        let head = vec![
+            Span::styled(
+                format!("{} ", theme.flow()),
+                theme.style(TextRole::Injection),
+            ),
+            Span::styled(
+                format!("skill({}) ", sanitise(name)),
+                theme
+                    .style(TextRole::Injection)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                format!("{n} line{}", if n == 1 { "" } else { "s" }),
+                theme.style(TextRole::Faint),
+            ),
+        ];
+        let mut rows = wrap_text(
+            body,
             width.saturating_sub(INDENT + 2).min(PROSE_WIDTH),
             theme.style(TextRole::Dim),
         );

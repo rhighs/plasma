@@ -39,15 +39,8 @@ pub(crate) fn dispatch(state: &mut AppState) -> Option<Vec<Effect>> {
         return Some(run(state, spec, &arguments));
     }
     if is_known_command(&state.catalog.commands.items, &name) {
-        let Some(session_id) = session(state, &name) else {
-            return Some(Vec::new());
-        };
         state.composer.take_for_command();
-        return Some(vec![Effect::RunCommand {
-            session_id,
-            name,
-            text: arguments,
-        }]);
+        return Some(server_command(state, name, arguments));
     }
     let catalog: Vec<String> = state
         .catalog
@@ -85,14 +78,7 @@ pub(crate) fn run_named(state: &mut AppState, name: &str) -> Vec<Effect> {
 
 fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect> {
     if spec.scope == Scope::Server {
-        let Some(session_id) = session(state, spec.name) else {
-            return Vec::new();
-        };
-        return vec![Effect::RunCommand {
-            session_id,
-            name: spec.name.to_string(),
-            text: arguments.to_string(),
-        }];
+        return server_command(state, spec.name.to_string(), arguments.to_string());
     }
     match spec.name {
         "help" => push_overlay(state, Overlay::Help),
@@ -128,6 +114,10 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
         "models" => models(state, arguments),
         "agents" => agents(state, arguments),
         "skills" => push_overlay(state, Overlay::Skills),
+        "update-capsules" => {
+            tell(state, "updating skill capsules");
+            vec![Effect::UpdateCapsules]
+        }
         "inspect" => push_overlay(state, Overlay::Inspect),
         "mcp" => mcp(state, arguments),
         "stem" => stem(state, arguments),
@@ -164,6 +154,32 @@ pub(crate) fn warn(state: &mut AppState, text: &str) {
 
 fn notify(state: &mut AppState, notice: Notice) {
     state.notice = Some(notice);
+}
+
+/// A skill or server command runs in the active session, or in a new one
+/// that it starts.
+fn server_command(state: &mut AppState, name: String, text: String) -> Vec<Effect> {
+    if let Some(session_id) = state.active_session.clone() {
+        return vec![Effect::RunCommand {
+            session_id,
+            name,
+            text,
+        }];
+    }
+    if state.creating.is_some() {
+        return Vec::new();
+    }
+    let line = if text.is_empty() {
+        format!("/{name}")
+    } else {
+        format!("/{name} {text}")
+    };
+    state.creating = Some(line.clone());
+    vec![Effect::CreateSession {
+        text: line,
+        agent: state.carry.agent.clone(),
+        model: crate::update::new_session_model(state),
+    }]
 }
 
 /// The active session, or a notice that the command needs one.

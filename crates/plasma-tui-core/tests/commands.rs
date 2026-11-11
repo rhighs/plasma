@@ -283,7 +283,10 @@ fn agents_switches_the_primary_agent() -> Test {
 #[test]
 fn settings_change_and_persist_client_preferences() -> Test {
     let mut state = ready();
-    assert!(submitted(&mut state, "/settings").is_empty());
+    assert_eq!(
+        submitted(&mut state, "/settings"),
+        [Effect::FetchSkillSettings, Effect::FetchCapsules]
+    );
     assert_eq!(state.overlays.top(), Some(Overlay::Settings));
     // Row 0 is the screen.
     let effects = update(&mut state, Msg::OverlayAccept);
@@ -402,9 +405,7 @@ fn session_commands_without_a_session_say_so() {
         unsupported: Unsupported(&[]),
         ..AppState::default()
     };
-    for name in [
-        "/fork", "/compact", "/undo", "/btw hi", "/export", "/review",
-    ] {
+    for name in ["/fork", "/compact", "/undo", "/btw hi", "/export"] {
         assert!(submitted(&mut state, name).is_empty(), "{name}");
         assert!(
             state
@@ -545,34 +546,20 @@ fn connect_sends_a_key_that_never_enters_history() -> Test {
 }
 
 #[test]
-fn a_picked_skill_is_mentioned_and_attached_to_the_prompt() -> Test {
+fn a_picked_skill_starts_its_slash_command_in_the_draft() -> Test {
     let mut state = full();
     assert_eq!(submitted(&mut state, "/skills"), vec![Effect::FetchSkills]);
     update(
         &mut state,
         Msg::SkillsLoaded(vec![serde_json::from_value(json!({
-            "id": "skl_review",
+            "id": "review-code",
             "name": "review-code",
             "path": "/skills/review-code/SKILL.md",
             "scope": "user"
         }))?]),
     );
     update(&mut state, Msg::OverlayAccept);
-    assert_eq!(state.composer.draft(), "@review-code ");
-    state.composer.editor_mut().insert("the diff");
-    let effects = update(&mut state, Msg::SubmitPrompt);
-    let Some(Effect::AdmitPrompt { skills, .. }) = effects.first() else {
-        return Err(format!("expected an admission, got {effects:?}").into());
-    };
-    assert_eq!(
-        skills,
-        &vec![plasma_tui_core::AttachedSkill {
-            id: "skl_review".to_string(),
-            name: "review-code".to_string(),
-            start: 0,
-            end: 12,
-        }]
-    );
+    assert_eq!(state.composer.draft(), "/review-code ");
     Ok(())
 }
 

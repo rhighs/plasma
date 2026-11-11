@@ -106,6 +106,20 @@ fn slash_completion_matches_fuzzily_and_ranks_the_best_alignment_first() -> Test
 }
 
 #[test]
+fn a_skill_completion_shows_its_argument_hint() -> Test {
+    let mut state = ready();
+    let ship: plasma_protocol::CommandInfo = serde_json::from_value(serde_json::json!({
+        "name": "ship", "description": "Ship it", "args": "[version]"
+    }))?;
+    update(&mut state, Msg::CommandsLoaded(vec![ship]));
+    state.composer.set_draft("/shi");
+    let popup = composer::popup(&state, 0).ok_or("a slash popup opens")?;
+    let item = popup.selected_item().ok_or("an item is selected")?;
+    assert_eq!(item.detail.as_deref(), Some("[version] · Ship it"));
+    Ok(())
+}
+
+#[test]
 fn a_slash_mid_prompt_completes_only_its_token() -> Test {
     let mut state = ready();
     state.composer.set_draft("run /comp now");

@@ -2923,9 +2923,6 @@ pub struct PromptRequest {
     /// Files referenced with `@path`, sent as `file://` attachments.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<PromptFile>,
-    /// Skills picked with `/skills`, attached at their `@name` mention.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub skills: Vec<PromptSkill>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2955,13 +2952,6 @@ impl PromptFile {
             },
         })
     }
-}
-
-/// One `PromptInput.SkillAttachment`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct PromptSkill {
-    pub id: String,
-    pub mention: PromptMention,
 }
 
 /// Where a mention sits in the prompt text, in characters.

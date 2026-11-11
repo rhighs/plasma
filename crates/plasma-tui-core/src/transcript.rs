@@ -256,6 +256,11 @@ pub enum MessageKind {
         /// How the tasks of a `task` message ended, when known.
         status: Option<TaskStatus>,
     },
+    /// The expansion of a `/name args` skill, which the typed text precedes.
+    Skill {
+        name: String,
+        text: String,
+    },
     Notice {
         text: String,
     },
@@ -416,6 +421,29 @@ impl TranscriptMessage {
                         },
                         MessageKind::Hook,
                     ),
+                    local: false,
+                    revision: 0,
+                }
+            }
+            SessionMessage::Synthetic(synthetic)
+                if synthetic
+                    .metadata
+                    .as_ref()
+                    .is_some_and(|m| m.get("source") == Some(&serde_json::json!("skill"))) =>
+            {
+                Self {
+                    id: synthetic.id.clone(),
+                    created: synthetic.time.created,
+                    kind: MessageKind::Skill {
+                        name: synthetic
+                            .metadata
+                            .as_ref()
+                            .and_then(|m| m.get("name"))
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                        text: synthetic.text.clone(),
+                    },
                     local: false,
                     revision: 0,
                 }
@@ -756,6 +784,12 @@ pub enum BlockKind {
     /// that a file changed on disk: one line, its text behind a click.
     Injection {
         text: String,
+        body: String,
+    },
+    /// A skill's expansion: `skill(name)` on one line, its text behind a
+    /// click.
+    Skill {
+        name: String,
         body: String,
     },
     McpFailed {
@@ -1579,6 +1613,15 @@ fn message_blocks(message: &TranscriptMessage, reasoning_visible: bool) -> Vec<B
                 version: message.revision,
             });
         }
+        MessageKind::Skill { name, text } => blocks.push(Block {
+            id: BlockId::new(message.id.clone(), 0),
+            kind: BlockKind::Skill {
+                name: name.clone(),
+                body: text.clone(),
+            },
+            complete: !message.local,
+            version: message.revision,
+        }),
         // A notice carries no interactive affordance: a permission record,
         // a shell echo or a connection line is final as soon as it exists.
         MessageKind::Notice { text } => blocks.push(Block {

@@ -5,11 +5,10 @@
 //! re-reads the registration file before every reconnect so a restarted server
 //! is picked up without a restart of the UI.
 
-use plasma_protocol::PromptMention;
 use plasma_protocol::client::{
     ACLP_LIST, AgentSaveRequest, COMMAND_LIST, Client, CommandRequest, INTEGRATION_LIST,
     MCP_IMPORT_LIST, MCP_LIST, MERMAID_RENDER, MessageListQuery, Order, PromptFile, PromptRequest,
-    PromptSkill, SKILL_LIST, STEM_LIST, SessionCreateRequest, SessionListQuery, SessionUpdate,
+    SKILL_LIST, STEM_LIST, SessionCreateRequest, SessionListQuery, SessionUpdate,
     WorkflowRecentQuery, WorkflowSaveRequest, WorkflowStartRequest,
 };
 use plasma_protocol::sse::{EventClient, EventSource};
@@ -628,24 +627,12 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             session_id,
             text,
             files,
-            skills,
         } => {
             let request = PromptRequest {
                 files: files
                     .iter()
                     .filter_map(|file| {
                         PromptFile::local(&file.absolute, &file.path, file.start, file.end)
-                    })
-                    .collect(),
-                skills: skills
-                    .into_iter()
-                    .map(|skill| PromptSkill {
-                        mention: PromptMention {
-                            start: skill.start,
-                            end: skill.end,
-                            text: format!("@{}", skill.name),
-                        },
-                        id: skill.id,
                     })
                     .collect(),
                 text,
@@ -836,6 +823,35 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             .stem_remove(&name, location)
             .await
             .map_or_else(|error| failed(error.to_string()), |()| Msg::StemsChanged),
+        Effect::FetchSkillSettings => client.skill_settings().await.map_or_else(
+            |error| failed(error.to_string()),
+            |settings| Msg::SkillSettingsLoaded {
+                settings,
+                saved: false,
+            },
+        ),
+        Effect::SetSkillSettings(patch) => client.set_skill_settings(&patch).await.map_or_else(
+            |error| failed(error.to_string()),
+            |settings| Msg::SkillSettingsLoaded {
+                settings,
+                saved: true,
+            },
+        ),
+        Effect::FetchCapsules => client
+            .capsules(location)
+            .await
+            .map_or_else(|error| failed(error.to_string()), Msg::CapsulesLoaded),
+        Effect::SetCapsule { name, enabled } => client
+            .set_capsule(&name, enabled, location)
+            .await
+            .map_or_else(
+                |error| failed(error.to_string()),
+                |changed| Msg::CapsulesChanged(vec![changed]),
+            ),
+        Effect::UpdateCapsules => client
+            .update_capsules(location)
+            .await
+            .map_or_else(|error| failed(error.to_string()), Msg::CapsulesChanged),
         Effect::FetchAclp if !supported(ACLP_LIST.id) => Msg::AclpLoaded(Vec::new()),
         Effect::FetchAclp => client.aclp(location).await.map_or_else(
             |error| catalog_failed(CatalogPart::Aclp, error),
@@ -1230,6 +1246,9 @@ pub fn is_ordered(effect: &Effect) -> bool {
             | Effect::Generate { .. }
             | Effect::ExportSession { .. }
             | Effect::FetchSkills
+            | Effect::FetchSkillSettings
+            | Effect::FetchCapsules
+            | Effect::UpdateCapsules
             | Effect::FetchMcp
             | Effect::FetchStems
             | Effect::FetchAclp

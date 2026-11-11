@@ -176,7 +176,6 @@ async fn admission_sends_a_branded_stable_id_and_picked_files_as_uris() -> Test 
                 session_id: "ses_new".to_string(),
                 text: "read @src/main.rs please".to_string(),
                 files,
-                skills: Vec::new(),
             },
         )
         .await;

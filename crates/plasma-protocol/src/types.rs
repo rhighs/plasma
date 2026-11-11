@@ -1622,7 +1622,7 @@ pub struct SkillSettings {
 }
 
 /// What `skill.settings.set` changes.
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct SkillSettingsPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,

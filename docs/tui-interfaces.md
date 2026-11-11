@@ -63,7 +63,7 @@ Overlays are on a stack. Only the top overlay receives keys, and each overlay fi
 | help | `?` on an empty draft, `ctrl+g`, `f1`, `/help` | Every command by group with its live chord, the server's commands, then the fixed keys (`plasma_tui_core::help_rows`). `enter` on a command puts it in the draft. |
 | settings | `/settings` | Screen, reasoning, theme and tool calls (`compact` or `full`), each with every value it takes and the current one highlighted, saved to `state.toml`; `←` `→` step through the values, `enter` steps forward. Then what this session runs with: `enter` on model, effort or agent opens its picker, on fast, ultracode or reasoning here toggles it (`←` `→` too), on goal or directory starts `/goal ` or `/cd ` in the composer. The branch, the server's connection and configured model, and the command keys are set elsewhere, show faint, and `enter` says where. The cursor skips section titles. |
 | theme | `/theme` | The colour tiers; `enter` stores one. |
-| skills | `/skills` | Installed skills. `enter` mentions one as `@name` and attaches it to the next prompt. |
+| skills | `/skills` | Skills: built-in, then capsules. `enter` starts `/name ` in the draft. |
 | mcp servers | `/mcp` | Configured MCP servers and their state. `enter` connects or disconnects one. |
 | integrations | `/connect`, `/login` | Every provider cell that needs a credential, and `custom`. `enter` starts an OAuth login, or `/login <id> ` in the draft for a key or a custom URL. |
 | btw | `/btw <question>` | The side answer from `session.generate`; nothing is added to the session. |

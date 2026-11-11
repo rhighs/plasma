@@ -241,7 +241,6 @@ async fn turn(s: &Srv, text: &str) -> R<String> {
             &PromptRequest {
                 text: text.to_owned(),
                 files: Vec::new(),
-                skills: Vec::new(),
                 id: None,
                 resume: None,
             },

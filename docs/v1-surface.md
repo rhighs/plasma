@@ -210,8 +210,12 @@ None. A deferred surface emits no events because its emitters are deleted with i
 | `approvals` | client |
 | `ultracode` | client |
 | `compact` | client |
+| `review` | server skill |
+| `init` | server skill |
+| `skills` | client |
+| `update-capsules` | client |
 
-Kept: 31 commands.
+Kept: 35 commands.
 
 ## Deferred TUI commands
 
@@ -225,8 +229,5 @@ Kept: 31 commands.
 | `undo` | session revert is deferred |
 | `redo` | session revert is deferred |
 | `context` | context breakdown is deferred |
-| `review` | custom server commands are deferred |
-| `init` | custom server commands are deferred |
-| `skills` | skills are deferred |
 
-Deferred: 11 commands.
+Deferred: 8 commands.

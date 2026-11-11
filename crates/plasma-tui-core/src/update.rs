@@ -594,6 +594,9 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     (None, Some(id @ ("info:fast" | "info:ultracode" | "info:reasoning here"))) => {
                         session_setting(state, id)
                     }
+                    (None, Some(id)) if id.starts_with("skill:") || id.starts_with("capsule:") => {
+                        session_setting(state, id)
+                    }
                     _ => Vec::new(),
                 }
             }
@@ -638,6 +641,32 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.catalog.aclp.succeed(servers);
             settle(state, Overlay::Aclp);
             Vec::new()
+        }
+        Msg::SkillSettingsLoaded { settings, saved } => {
+            state.skill_settings = Some(settings);
+            if !saved {
+                return Vec::new();
+            }
+            let onoff = |on: bool| if on { "on" } else { "off" };
+            tell(
+                state,
+                &format!(
+                    "skills {}, model loading {}",
+                    onoff(settings.enabled),
+                    onoff(settings.model)
+                ),
+            );
+            state.catalog.commands.begin();
+            vec![Effect::FetchCommands]
+        }
+        Msg::CapsulesLoaded(list) => {
+            state.capsules = list;
+            Vec::new()
+        }
+        Msg::CapsulesChanged(changed) => {
+            capsules_changed(state, &changed);
+            state.catalog.commands.begin();
+            vec![Effect::FetchCapsules, Effect::FetchCommands]
         }
         Msg::AclpChanged => {
             if let Some(surface) = state.overlays.surface_mut(Overlay::Aclp) {
@@ -926,6 +955,40 @@ fn session_setting(state: &mut AppState, id: &str) -> Vec<Effect> {
             );
             Vec::new()
         }
+        "skill:enabled" | "skill:model" => {
+            let Some(cur) = state.skill_settings else {
+                return Vec::new();
+            };
+            let patch = if id == "skill:enabled" {
+                plasma_protocol::SkillSettingsPatch {
+                    enabled: Some(!cur.enabled),
+                    model: None,
+                }
+            } else {
+                plasma_protocol::SkillSettingsPatch {
+                    enabled: None,
+                    model: Some(!cur.model),
+                }
+            };
+            vec![Effect::SetSkillSettings(patch)]
+        }
+        id if id.starts_with("capsule:") => {
+            let name = &id["capsule:".len()..];
+            let on = state
+                .capsules
+                .capsules
+                .iter()
+                .find(|c| c.name == name)
+                .is_some_and(|c| c.state != "disabled");
+            tell(
+                state,
+                &format!("{} {name}", if on { "disabling" } else { "enabling" }),
+            );
+            vec![Effect::SetCapsule {
+                name: name.to_string(),
+                enabled: !on,
+            }]
+        }
         id if id.starts_with("key:") => {
             tell(
                 state,
@@ -934,6 +997,44 @@ fn session_setting(state: &mut AppState, id: &str) -> Vec<Effect> {
             Vec::new()
         }
         _ => Vec::new(),
+    }
+}
+
+/// One notice for what enabling or updating capsules changed.
+fn capsules_changed(state: &mut AppState, changed: &[plasma_protocol::CapsuleChanged]) {
+    if changed.is_empty() {
+        tell(state, "no capsules to update");
+        return;
+    }
+    let mut failed = false;
+    let lines: Vec<String> = changed
+        .iter()
+        .map(|c| {
+            if let Some(e) = &c.error {
+                failed = true;
+                return format!("{} failed: {e}", c.name);
+            }
+            let Some(d) = &c.diff else {
+                return format!("{} saved", c.name);
+            };
+            let mut parts: Vec<String> = d.added.iter().map(|s| format!("+{s}")).collect();
+            parts.extend(d.changed.iter().map(|s| format!("~{s}")));
+            parts.extend(d.removed.iter().map(|s| format!("-{s}")));
+            if !d.commands.is_empty() {
+                parts.push(format!("new commands: {}", d.commands.join(", ")));
+            }
+            if parts.is_empty() {
+                format!("{} unchanged", c.name)
+            } else {
+                format!("{} {}", c.name, parts.join(" "))
+            }
+        })
+        .collect();
+    let text = lines.join("; ");
+    if failed {
+        warn(state, &text);
+    } else {
+        tell(state, &text);
     }
 }
 
@@ -1162,8 +1263,21 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
                 effects.push(Effect::FetchCommands);
             }
         }
-        Overlay::Themes | Overlay::Settings | Overlay::Answer | Overlay::Form | Overlay::Import => {
+        Overlay::Settings => {
+            if !state
+                .unsupported
+                .blocks(plasma_protocol::client::SKILL_SETTINGS_GET.id)
+            {
+                effects.push(Effect::FetchSkillSettings);
+            }
+            if !state
+                .unsupported
+                .blocks(plasma_protocol::client::CAPSULE_LIST.id)
+            {
+                effects.push(Effect::FetchCapsules);
+            }
         }
+        Overlay::Themes | Overlay::Answer | Overlay::Form | Overlay::Import => {}
     }
     effects
 }
@@ -1235,18 +1349,8 @@ fn overlay_accept(state: &mut AppState) -> Vec<Effect> {
             slash::select_agent(state, &row.id)
         }
         Overlay::Skills => {
-            let Some(skill) = state
-                .catalog
-                .skills
-                .items
-                .iter()
-                .find(|skill| skill.name == row.id)
-                .cloned()
-            else {
-                return Vec::new();
-            };
             state.overlays.pop();
-            state.composer.attach_skill(skill.name, skill.id);
+            state.composer.set_draft(format!("/{} ", row.id));
             Vec::new()
         }
         Overlay::Form => crate::manage::accept_form(state, selected),
@@ -1906,6 +2010,20 @@ fn refetch_active(state: &mut AppState) -> Vec<Effect> {
     effects
 }
 
+/// The model a session the client creates starts with: the one carried from
+/// the last session, else the preferred one when the server has no default.
+pub(crate) fn new_session_model(state: &AppState) -> Option<plasma_protocol::ModelRef> {
+    state.carry.model.clone().or_else(|| {
+        state
+            .location
+            .config
+            .model
+            .is_none()
+            .then(|| state.preferred_model.clone())
+            .flatten()
+    })
+}
+
 fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
     if state.composer.mode() == Mode::Prompt
         && let Some(effects) = slash::dispatch(state)
@@ -1937,15 +2055,7 @@ fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
         return vec![Effect::CreateSession {
             text: draft,
             agent: state.carry.agent.clone(),
-            model: state.carry.model.clone().or_else(|| {
-                state
-                    .location
-                    .config
-                    .model
-                    .is_none()
-                    .then(|| state.preferred_model.clone())
-                    .flatten()
-            }),
+            model: new_session_model(state),
         }];
     };
     if state.composer.mode() == Mode::Shell {
@@ -1984,7 +2094,6 @@ fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
         session_id,
         text: submitted.text,
         files: submitted.files,
-        skills: submitted.skills,
     }]
 }
 
@@ -2018,6 +2127,16 @@ fn session_created(state: &mut AppState, info: &SessionInfo, text: String) -> Ve
     if let Some(draft) = carried {
         state.composer.editor_mut().restore(draft);
     }
+    // Only a skill or server command reaches a create as `/name args`; a
+    // typed prompt that starts with `/` is a command and never creates one.
+    if let Some((name, args)) = crate::composer::slash_command(&text) {
+        effects.push(Effect::RunCommand {
+            session_id: info.id.clone(),
+            name: name.to_string(),
+            text: args.to_string(),
+        });
+        return effects;
+    }
     let submitted = state.composer.submit_text(&info.id, text);
     let now = state.connection.now();
     state.transcript.upsert(
@@ -2039,7 +2158,6 @@ fn session_created(state: &mut AppState, info: &SessionInfo, text: String) -> Ve
         session_id: info.id.clone(),
         text: submitted.text,
         files: submitted.files,
-        skills: submitted.skills,
     });
     effects
 }
@@ -2123,7 +2241,6 @@ fn retry_prompt(state: &mut AppState, rejection_id: &str) -> Vec<Effect> {
         session_id,
         text: submitted.text,
         files: submitted.files,
-        skills: submitted.skills,
     }]
 }
 

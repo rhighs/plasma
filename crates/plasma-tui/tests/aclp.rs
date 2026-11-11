@@ -1,5 +1,5 @@
-//! ACLP decision and plasma injection strips: header, bounded body behind a
-//! fold, failure bursts, every colour and glyph tier.
+//! ACLP decision, plasma injection and skill strips: header, bounded body
+//! behind a fold, failure bursts, every colour and glyph tier.
 
 use plasma_tui::layout::measure;
 use plasma_tui::overlays::view;
@@ -293,4 +293,35 @@ fn every_injection_strip_opens_on_click_and_folds_on_a_second() -> Result<(), St
         );
     }
     Ok(())
+}
+
+#[test]
+fn a_skill_expansion_is_a_strip_that_opens_to_its_text_in_every_tier() {
+    let kind = || BlockKind::Skill {
+        name: "review".into(),
+        body: "Review code changes.\nInput: HEAD~1".into(),
+    };
+    for tier in TIERS {
+        for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let theme = Theme::new(tier, glyphs, true);
+            let shut: Vec<String> = lines(theme, kind(), false, 80).iter().map(text).collect();
+            let head = format!("{} skill(review) 2 lines", theme.flow());
+            assert_eq!(shut.len(), 1, "{shut:?}");
+            assert!(shut[0].contains(&head), "{tier:?} {glyphs:?}: {shut:?}");
+            let rows = lines(theme, kind(), true, 30);
+            let open: Vec<String> = rows.iter().map(text).collect();
+            assert!(open.iter().any(|l| l.contains("Input: HEAD~1")), "{open:?}");
+            assert!(open.iter().all(|l| measure(l) <= 30), "{open:?}");
+            if glyphs == GlyphTier::Ascii {
+                assert!(open.iter().all(|l| l.is_ascii()), "{open:?}");
+            }
+            let head_style = rows[0].spans.iter().find(|s| s.content.contains("skill("));
+            let want = theme.style(TextRole::Injection).fg;
+            assert_eq!(head_style.map(|s| s.style.fg), Some(want), "{tier:?}");
+            if tier == ColorTier::Mono {
+                let mut spans = rows.iter().flat_map(|l| l.spans.iter());
+                assert!(spans.all(|s| s.style.fg.is_none() && s.style.bg.is_none()));
+            }
+        }
+    }
 }

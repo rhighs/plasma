@@ -5,7 +5,7 @@
 //! executes them in order.
 
 use crate::app::{CatalogPart, ConnectionStatus};
-use crate::composer::{AttachedFile, AttachedSkill};
+use crate::composer::AttachedFile;
 use crate::config::ScreenMode;
 use crate::overlay::Overlay;
 use crate::settings::Settings;
@@ -347,6 +347,15 @@ pub enum Msg {
     AclpLoaded(Vec<plasma_protocol::AclpInfo>),
     /// An ACLP server was enabled or disabled; reread the list.
     AclpChanged,
+    /// The `[skills]` settings the server runs with; `saved` after a change.
+    SkillSettingsLoaded {
+        settings: plasma_protocol::SkillSettings,
+        saved: bool,
+    },
+    /// A `capsule.list` response.
+    CapsulesLoaded(plasma_protocol::CapsuleList),
+    /// What enabling, disabling or updating capsules did.
+    CapsulesChanged(Vec<plasma_protocol::CapsuleChanged>),
     /// An `aclp.server.test` answer, or why it failed.
     AclpTested {
         name: String,
@@ -534,7 +543,6 @@ pub enum Effect {
         session_id: String,
         text: String,
         files: Vec<AttachedFile>,
-        skills: Vec<AttachedSkill>,
     },
     /// Find files for the `@` popup.
     FindFiles {
@@ -629,6 +637,15 @@ pub enum Effect {
         format: ExportFormat,
     },
     FetchSkills,
+    FetchSkillSettings,
+    FetchCapsules,
+    SetSkillSettings(plasma_protocol::SkillSettingsPatch),
+    SetCapsule {
+        name: String,
+        enabled: bool,
+    },
+    /// `/update-capsules`: fetch every capsule from its source again.
+    UpdateCapsules,
     FetchMcp,
     FetchStems,
     RunStem {

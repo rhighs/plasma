@@ -158,7 +158,6 @@ async fn new() -> Result<u8, String> {
         &PromptRequest {
             text: "I want to create a stem.".to_owned(),
             files: Vec::new(),
-            skills: Vec::new(),
             id: None,
             resume: None,
         },
