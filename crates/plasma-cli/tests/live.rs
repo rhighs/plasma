@@ -171,11 +171,11 @@ async fn start() -> R<Srv> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()?;
-    let reg = home.join(".local/share/plasma/server.json");
+    let reg = home.join(".local/share/plasma/server.toml");
     let mut found = None;
     for _ in 0..200 {
         if let Ok(t) = std::fs::read_to_string(&reg)
-            && let Ok(v) = serde_json::from_str::<Value>(&t)
+            && let Ok(v) = toml::from_str::<Value>(&t)
         {
             found = Some((
                 v["url"].as_str().unwrap_or("").to_owned(),

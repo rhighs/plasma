@@ -18,7 +18,7 @@ pub struct Reg {
 }
 
 pub fn read(path: &Path) -> Option<Reg> {
-    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+    let v: serde_json::Value = toml::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
     Some(Reg {
         url: v["url"].as_str()?.to_owned(),
         password: v["password"].as_str()?.to_owned(),

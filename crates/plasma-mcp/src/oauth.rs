@@ -53,7 +53,7 @@ fn slug(name: &str) -> String {
 }
 
 fn file(dir: &Path, name: &str) -> PathBuf {
-    dir.join(format!("mcp-oauth-{}.json", slug(name)))
+    dir.join(format!("mcp-oauth-{}.toml", slug(name)))
 }
 
 pub(crate) fn forget(dir: &Path, name: &str) {
@@ -61,7 +61,7 @@ pub(crate) fn forget(dir: &Path, name: &str) {
 }
 
 fn read(p: &Path) -> Option<Saved> {
-    serde_json::from_slice(&std::fs::read(p).ok()?).ok()
+    toml::from_str(&std::fs::read_to_string(p).ok()?).ok()
 }
 
 #[cfg(unix)]
@@ -86,8 +86,8 @@ fn write(p: &Path, s: &Saved) -> std::io::Result<()> {
     if let Some(d) = p.parent() {
         std::fs::create_dir_all(d)?;
     }
-    let tmp = p.with_extension("json.tmp");
-    write_private(&tmp, &serde_json::to_vec(s).map_err(std::io::Error::other)?)?;
+    let tmp = p.with_extension("toml.tmp");
+    write_private(&tmp, toml::to_string(s).map_err(std::io::Error::other)?.as_bytes())?;
     std::fs::rename(&tmp, p)
 }
 

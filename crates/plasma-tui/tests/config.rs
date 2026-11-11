@@ -1,5 +1,5 @@
-//! `cli.json` stays read-only and every write lands in the Rust-owned
-//! `state.json` at mode 0600.
+//! `config.toml` stays read-only and every write lands in `state.toml` at
+//! mode 0600.
 
 use plasma_tui::config;
 use plasma_tui::keys::Chord;
@@ -32,23 +32,35 @@ fn mode(path: &std::path::Path) -> u32 {
 }
 
 #[test]
-fn a_jsonc_file_with_unknown_and_retired_keys_loads() -> Result<(), Box<dyn std::error::Error>> {
-    let text = r#"{
-      // the CLI writes JSONC
-      "theme": { "name": "brightened" },
-      "session": { "thinking": "hide", "markdown": "source", "verbosity": "low",
-                   "grouping": "none", "sidebar": "auto", },
-      "terminal": { "title": false, "kitty_keyboard": false, "copy": "select" },
-      "keybinds": {
-        "session.list": "ctrl+y",
-        "workflow.stop": false,
-        "session.child.next": "ctrl+n",
-        "which-key.toggle": "none",
-        "app.exit": ["ctrl+d", "<leader>q"],
-      },
-      /* an unknown top-level key is ignored */
-      "animations": true,
-    }"#;
+fn a_config_with_unknown_and_retired_keys_loads() -> Result<(), Box<dyn std::error::Error>> {
+    let text = r#"
+      model = "server/side"
+      # an unknown key is ignored
+      [tui]
+      animations = true
+
+      [tui.theme]
+      name = "brightened"
+
+      [tui.session]
+      thinking = "hide"
+      markdown = "source"
+      verbosity = "low"
+      grouping = "none"
+      sidebar = "auto"
+
+      [tui.terminal]
+      title = false
+      kitty_keyboard = false
+      copy = "select"
+
+      [tui.keybinds]
+      "session.list" = "ctrl+y"
+      "workflow.stop" = false
+      "session.child.next" = "ctrl+n"
+      "which-key.toggle" = "none"
+      "app.exit" = ["ctrl+d", "<leader>q"]
+    "#;
     let config = CliConfig::parse(text)?;
     assert_eq!(config.theme.as_deref(), Some("brightened"));
     assert_eq!(config.session.thinking, Some(false));
@@ -77,7 +89,7 @@ fn a_jsonc_file_with_unknown_and_retired_keys_loads() -> Result<(), Box<dyn std:
 #[test]
 fn a_missing_config_yields_defaults_without_a_warning() -> Result<(), Box<dyn std::error::Error>> {
     let directory = directory("missing")?;
-    let loaded = config::load_from(&directory.join("cli.json"));
+    let loaded = config::load_from(&directory.join("config.toml"));
     assert_eq!(loaded.config, CliConfig::default());
     assert_eq!(loaded.warning, None);
     let _ = std::fs::remove_dir_all(directory);
@@ -102,7 +114,7 @@ fn an_unreadable_config_names_the_path_and_continues() -> Result<(), Box<dyn std
 #[test]
 fn a_retired_keybind_id_is_ignored_by_the_keymap() -> Result<(), String> {
     let config = CliConfig::parse(
-        r#"{"keybinds":{"which-key.toggle":"ctrl+k","session.child.next":"ctrl+n"}}"#,
+        "[tui.keybinds]\n\"which-key.toggle\" = \"ctrl+k\"\n\"session.child.next\" = \"ctrl+n\"",
     )?;
     let map = plasma_tui::keys::KeyMap::from_config(&config);
     assert_eq!(map.sessions, Chord::Ctrl(KeyCode::Char('s')));
@@ -114,18 +126,18 @@ fn a_retired_keybind_id_is_ignored_by_the_keymap() -> Result<(), String> {
 }
 
 #[test]
-fn cli_json_is_never_modified_and_state_writes_are_owner_only()
+fn config_toml_is_never_modified_and_state_writes_are_owner_only()
 -> Result<(), Box<dyn std::error::Error>> {
     let directory = directory("ownership")?;
-    let cli = directory.join("cli.json");
-    let original = r#"{"theme":{"name":"console"},"session":{"thinking":"hide"}}"#;
+    let cli = directory.join("config.toml");
+    let original = "[tui.theme]\nname = \"console\"\n\n[tui.session]\nthinking = \"hide\"\n";
     std::fs::write(&cli, original)?;
     let before = std::fs::metadata(&cli)?.modified()?;
 
     let loaded = config::load_from(&cli);
     assert_eq!(loaded.config.theme.as_deref(), Some("console"));
 
-    let state_file = directory.join("state.json");
+    let state_file = directory.join("state.toml");
     let mut approvals = plasma_tui_core::Approvals::default();
     approvals.grant("/work/proj", "review", "digest");
     state::save_to(&state_file, &approvals)?;
@@ -140,7 +152,7 @@ fn cli_json_is_never_modified_and_state_writes_are_owner_only()
     assert_eq!(
         std::fs::metadata(&cli)?.modified()?,
         before,
-        "cli.json is read-only in Rust"
+        "config.toml is read-only to the client"
     );
     #[cfg(unix)]
     assert_eq!(mode(&state_file), 0o600);
@@ -158,7 +170,7 @@ fn cli_json_is_never_modified_and_state_writes_are_owner_only()
 #[test]
 fn a_picked_model_survives_a_restart_and_keeps_approvals_and_settings() -> Result<(), String> {
     let directory = std::env::temp_dir().join(format!("plasma-model-{}", std::process::id()));
-    let state_file = directory.join("state.json");
+    let state_file = directory.join("state.toml");
     let mut approvals = plasma_tui_core::Approvals::default();
     approvals.grant("/work/proj", "review", "digest");
     state::save_to(&state_file, &approvals)?;
@@ -188,22 +200,22 @@ fn a_config_directory_path_is_resolved_without_touching_the_environment() {
     let home = std::env::var_os("HOME");
     assert!(home.is_some(), "the test environment has a home directory");
     let resolved = config::path().unwrap_or_default();
-    assert!(resolved.ends_with("plasma/cli.json"), "{resolved:?}");
+    assert!(resolved.ends_with(".plasma/config.toml"), "{resolved:?}");
 }
 
 #[test]
-fn the_large_run_thresholds_come_from_cli_json() -> Result<(), String> {
-    let defaults = CliConfig::parse("{}")?.workflow.thresholds();
+fn the_large_run_thresholds_come_from_config() -> Result<(), String> {
+    let defaults = CliConfig::parse("")?.workflow.thresholds();
     assert_eq!(
         defaults,
         plasma_tui_core::LargeRunThresholds::default(),
         "an absent block keeps the defaults"
     );
-    let config = CliConfig::parse(r#"{"workflow":{"large_run":{"agents":4,"tokens":2000}}}"#)?;
+    let config = CliConfig::parse("[tui.workflow.large_run]\nagents = 4\ntokens = 2000")?;
     let thresholds = config.workflow.thresholds();
     assert_eq!(thresholds.agents, 4);
     assert_eq!(thresholds.tokens, 2000);
-    let partial = CliConfig::parse(r#"{"workflow":{"large_run":{"agents":0,"tokens":9}}}"#)?;
+    let partial = CliConfig::parse("[tui.workflow.large_run]\nagents = 0\ntokens = 9")?;
     assert_eq!(
         partial.workflow.thresholds().agents,
         plasma_tui_core::LARGE_RUN_AGENTS,
@@ -216,12 +228,12 @@ fn the_large_run_thresholds_come_from_cli_json() -> Result<(), String> {
 #[test]
 fn terminal_screen_selects_the_inline_viewport() -> Result<(), Box<dyn std::error::Error>> {
     use plasma_tui_core::ScreenMode;
-    let inline = CliConfig::parse(r#"{ "terminal": { "screen": "inline" } }"#)?;
+    let inline = CliConfig::parse("[tui.terminal]\nscreen = \"inline\"")?;
     assert_eq!(inline.terminal.screen, Some(ScreenMode::Inline));
-    let fullscreen = CliConfig::parse(r#"{ "terminal": { "screen": "fullscreen" } }"#)?;
+    let fullscreen = CliConfig::parse("[tui.terminal]\nscreen = \"fullscreen\"")?;
     assert_eq!(fullscreen.terminal.screen, Some(ScreenMode::Fullscreen));
     // An unknown value leaves the default rather than failing the file.
-    let unknown = CliConfig::parse(r#"{ "terminal": { "screen": "split" } }"#)?;
+    let unknown = CliConfig::parse("[tui.terminal]\nscreen = \"split\"")?;
     assert_eq!(unknown.terminal.screen, None);
     Ok(())
 }

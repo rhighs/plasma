@@ -189,7 +189,7 @@ fn untrusted_terminals_and_non_utf8_locales_fall_back_to_ascii_without_emoji() {
 }
 
 #[test]
-fn terminal_emoji_in_cli_json_turns_emoji_off_and_the_env_wins() {
+fn terminal_emoji_in_config_turns_emoji_off_and_the_env_wins() {
     let env = |pairs: &'static [(&'static str, &'static str)]| {
         move |key: &str| {
             pairs
@@ -198,7 +198,7 @@ fn terminal_emoji_in_cli_json_turns_emoji_off_and_the_env_wins() {
                 .map(|(_, value)| (*value).to_string())
         }
     };
-    let config = plasma_tui_core::CliConfig::parse(r#"{ "terminal": { "emoji": false } }"#)
+    let config = plasma_tui_core::CliConfig::parse("[tui.terminal]\nemoji = false")
         .unwrap_or_default();
     assert_eq!(config.terminal.emoji, Some(false));
     let off = Theme::from_config(None, config.terminal.emoji, env(&[("TERM", "xterm")]));

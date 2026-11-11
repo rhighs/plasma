@@ -21,7 +21,7 @@ ultra · implement · 4/9 agents · ━━━──── 44% · 1m12s · $0.31
 From left to right: the workflow name, the current phase in its phase colour, finished and total agents, a 7-cell bar, the percentage, the elapsed time and the run's cost. The cost is shown only when it is above zero. Two states replace the elapsed time:
 
 - **Waiting.** A waiting run shows `waiting · resumes in 2m`.
-- **Large run.** When the projection reaches 25 agents or 1.5M tokens, the line shows `large run · 31 agents · ~1.8M tokens` in the waiting colour. The server computes the projection. The thresholds are client settings: set `workflow.large_run.agents` and `workflow.large_run.tokens` in `cli.json` to change them.
+- **Large run.** When the projection reaches 25 agents or 1.5M tokens, the line shows `large run · 31 agents · ~1.8M tokens` in the waiting colour. The server computes the projection. The thresholds are client settings: set `agents` and `tokens` under `[tui.workflow.large_run]` to change them.
 
 The line needs a viewport taller than 9 rows. On a shorter terminal it is hidden, and `ctrl+w` still opens the run.
 
@@ -81,7 +81,7 @@ Launching a definition from the overlay asks for consent before the run starts. 
 | `d` | Deny: start nothing. A `launch of <name> denied` notice is added. |
 | `esc` | Back, without an answer. |
 
-An `always` answer is saved in the client's `state.json` (mode 0600, under `$XDG_STATE_HOME/plasma/`) as project → workflow → script digest. The next launch of the same workflow in the same project starts without the dialog, while the digest still matches. If the script changes, the digest changes and the dialog opens again. Approvals saved by an earlier client, which used a 64-bit digest, never match and ask again. A built-in that has no script file gets a digest of its definition. `/approvals`, or `a` in the workflow surfaces, lists the saved approvals for the current project. `x` or `d` revokes one. See [settings](settings.md#statejson).
+An `always` answer is saved in the client's `state.toml` (mode 0600, under `$XDG_STATE_HOME/plasma/`) as project → workflow → script digest. The next launch of the same workflow in the same project starts without the dialog, while the digest still matches. If the script changes, the digest changes and the dialog opens again. Approvals saved by an earlier client, which used a 64-bit digest, never match and ask again. A built-in that has no script file gets a digest of its definition. `/approvals`, or `a` in the workflow surfaces, lists the saved approvals for the current project. `x` or `d` revokes one. See [settings](settings.md#statetoml).
 
 Only launches from the TUI ask for consent. A workflow that the agent starts through its workflow tool runs without this dialog.
 

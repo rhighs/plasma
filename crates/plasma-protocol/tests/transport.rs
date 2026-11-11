@@ -105,7 +105,7 @@ const SERVER_INFO: &str =
 
 fn registration_path(name: &str) -> PathBuf {
     std::env::temp_dir().join(format!(
-        "plasma-protocol-{}-{name}.json",
+        "plasma-protocol-{}-{name}.toml",
         std::process::id()
     ))
 }
@@ -115,8 +115,10 @@ fn write_registration(
     url: &str,
     password: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let document = serde_json::json!({ "url": url, "pid": 1, "password": password });
-    std::fs::write(path, serde_json::to_string(&document)?)?;
+    std::fs::write(
+        path,
+        format!("url = {url:?}\npid = 1\npassword = {password:?}\n"),
+    )?;
     Ok(())
 }
 

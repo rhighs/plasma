@@ -1,7 +1,7 @@
 //! Configuration the client reads.
 //!
 //! [`Config`] is the server's location-scoped configuration. [`CliConfig`] is
-//! the CLI-owned `cli.json`, parsed here and never written: the CLI remains its
+//! `[tui]` in `config.toml`, parsed here and never written: the user remains its
 //! only writer. Unknown keys, including keybind ids the old renderer retired,
 //! are ignored so an existing file always loads.
 
@@ -54,7 +54,7 @@ fn selector_slug(selector: &ModelSelector) -> String {
     }
 }
 
-/// One key binding from `cli.json`, reduced to the chord spellings the client
+/// One key binding from `[tui]`, reduced to the chord spellings the client
 /// can parse. `Disabled` is what `false`, `"none"` and an unparsable value
 /// become: the id stays reserved, the key stays unbound.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,7 +74,7 @@ impl KeybindValue {
     }
 }
 
-/// Transcript preferences carried by `session` in `cli.json`.
+/// Transcript preferences carried by `session` in `[tui]`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SessionPreferences {
     /// `session.thinking`: show or hide reasoning by default.
@@ -109,7 +109,7 @@ pub enum Markdown {
     Rendered,
 }
 
-/// Terminal integration preferences carried by `terminal` in `cli.json`.
+/// Terminal integration preferences carried by `terminal` in `[tui]`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TerminalPreferences {
     /// `terminal.title`: update the window title.
@@ -144,7 +144,7 @@ impl ScreenMode {
     }
 }
 
-/// Workflow preferences carried by `workflow` in `cli.json`.
+/// Workflow preferences carried by `workflow` in `[tui]`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WorkflowPreferences {
     /// `workflow.large_run.agents`: the agent count that triggers the warning.
@@ -171,12 +171,12 @@ pub enum CopyMode {
     Select,
 }
 
-/// The subset of the CLI-owned `cli.json` the client honours.
+/// The subset of `[tui]` in `config.toml` the client honours.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CliConfig {
     /// `theme.name`. v1 ships one palette, so any name maps to Console.
     pub theme: Option<String>,
-    /// A model preference a user may write into `cli.json`.
+    /// A model preference a user may write under `[tui]`.
     pub model: Option<String>,
     pub keybinds: BTreeMap<String, KeybindValue>,
     pub session: SessionPreferences,
@@ -185,14 +185,16 @@ pub struct CliConfig {
 }
 
 impl CliConfig {
-    /// Parse a `cli.json` document. JSONC comments and trailing commas are
-    /// accepted because the CLI writes with `jsonc-parser`.
+    /// Parse the `[tui]` table of a `config.toml` document.
     pub fn parse(text: &str) -> Result<Self, String> {
-        let value: serde_json::Value =
-            serde_json::from_str(&strip_jsonc(text)).map_err(|error| error.to_string())?;
+        let mut doc: toml::Table = toml::from_str(text).map_err(|error| error.to_string())?;
+        let value = match doc.remove("tui") {
+            Some(tui) => serde_json::to_value(tui).map_err(|error| error.to_string())?,
+            None => serde_json::Value::Object(serde_json::Map::new()),
+        };
         let object = value
             .as_object()
-            .ok_or_else(|| "the configuration root is not an object".to_string())?;
+            .ok_or_else(|| "`tui` in config.toml is not a table".to_string())?;
         Ok(Self {
             theme: object
                 .get("theme")
@@ -371,98 +373,4 @@ fn binding_item(value: &serde_json::Value) -> Option<String> {
         }
         _ => None,
     }
-}
-
-/// Remove JSONC comments and trailing commas outside strings.
-pub fn strip_jsonc(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut chars = input.chars().peekable();
-    let mut in_string = false;
-    let mut escaped = false;
-    while let Some(ch) = chars.next() {
-        if in_string {
-            out.push(ch);
-            if escaped {
-                escaped = false;
-                continue;
-            }
-            if ch == '\\' {
-                escaped = true;
-                continue;
-            }
-            if ch == '"' {
-                in_string = false;
-            }
-            continue;
-        }
-        match ch {
-            '"' => {
-                in_string = true;
-                out.push(ch);
-            }
-            '/' if chars.peek() == Some(&'/') => {
-                chars.next();
-                for next in chars.by_ref() {
-                    if next == '\n' {
-                        out.push('\n');
-                        break;
-                    }
-                }
-            }
-            '/' if chars.peek() == Some(&'*') => {
-                chars.next();
-                let mut star = false;
-                for next in chars.by_ref() {
-                    if star && next == '/' {
-                        break;
-                    }
-                    star = next == '*';
-                }
-                out.push(' ');
-            }
-            _ => out.push(ch),
-        }
-    }
-    strip_trailing_commas(&out)
-}
-
-/// Drop a comma whose next non-whitespace character closes a container.
-fn strip_trailing_commas(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut in_string = false;
-    let mut escaped = false;
-    let mut chars = input.char_indices().peekable();
-    while let Some((_, ch)) = chars.next() {
-        if in_string {
-            out.push(ch);
-            if escaped {
-                escaped = false;
-                continue;
-            }
-            if ch == '\\' {
-                escaped = true;
-                continue;
-            }
-            if ch == '"' {
-                in_string = false;
-            }
-            continue;
-        }
-        if ch == '"' {
-            in_string = true;
-            out.push(ch);
-            continue;
-        }
-        if ch != ',' {
-            out.push(ch);
-            continue;
-        }
-        let mut lookahead = chars.clone().map(|(_, next)| next);
-        let closes = lookahead.find(|next| !next.is_whitespace());
-        if matches!(closes, Some('}' | ']')) {
-            continue;
-        }
-        out.push(ch);
-    }
-    out
 }

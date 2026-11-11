@@ -1,6 +1,6 @@
-//! Load the CLI-owned `cli.json` without ever writing it.
+//! Load `[tui]` from `~/.plasma/config.toml` without ever writing it.
 //!
-//! The CLI is the only writer. A missing file, a home directory that cannot be
+//! A missing file, a home directory that cannot be
 //! resolved or an unreadable file all still start the client: the unreadable
 //! case carries the path so the operator learns which file was skipped.
 
@@ -16,7 +16,7 @@ pub struct Loaded {
     pub warning: Option<String>,
 }
 
-/// Resolve and read `cli.json` from the environment, then the XDG config root.
+/// Read `PLASMA_CLI_CONFIG_CONTENT` when set, else `~/.plasma/config.toml`.
 pub fn load() -> Loaded {
     if let Some(content) = std::env::var_os("PLASMA_CLI_CONFIG_CONTENT") {
         let path = PathBuf::from("<PLASMA_CLI_CONFIG_CONTENT>");
@@ -26,24 +26,15 @@ pub fn load() -> Loaded {
     let Some(path) = path() else {
         return Loaded {
             config: CliConfig::default(),
-            path: PathBuf::from("cli.json"),
+            path: PathBuf::from("config.toml"),
             warning: None,
         };
     };
     load_from(&path)
 }
 
-/// `$PLASMA_CONFIG_DIR/cli.json`, else `$XDG_CONFIG_HOME/plasma/cli.json`,
-/// else `<home>/.config/plasma/cli.json`.
 pub fn path() -> Option<PathBuf> {
-    let root = std::env::var_os("PLASMA_CONFIG_DIR")
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("XDG_CONFIG_HOME")
-                .map(|directory| PathBuf::from(directory).join("plasma"))
-        })
-        .or_else(|| home().map(|home| home.join(".config").join("plasma")))?;
-    Some(root.join("cli.json"))
+    home().map(|home| home.join(".plasma").join("config.toml"))
 }
 
 /// `$HOME`, which Windows usually leaves unset in favour of `%USERPROFILE%`; the

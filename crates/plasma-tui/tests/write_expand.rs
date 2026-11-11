@@ -222,7 +222,7 @@ fn ctrl_o_toggles_expansion_and_rebinds_through_its_id() -> Result<(), Box<dyn s
     );
     assert!(plasma_tui::keys::bound_ids().contains(&"transcript.expand"));
     let config =
-        plasma_tui_core::CliConfig::parse(r#"{ "keybinds": { "transcript.expand": "none" } }"#)?;
+        plasma_tui_core::CliConfig::parse("[tui.keybinds]\n\"transcript.expand\" = \"none\"")?;
     assert_ne!(
         state.dispatch(event, &KeyMap::from_config(&config), &KeyContext::idle()),
         Some(Action::ToggleExpand)

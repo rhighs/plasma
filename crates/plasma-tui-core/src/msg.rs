@@ -333,7 +333,7 @@ pub enum Msg {
     VcsLoaded {
         branch: Option<String>,
     },
-    /// The settings stored in `state.json`.
+    /// The settings stored in `state.toml`.
     SettingsLoaded(Settings),
     /// A `skill.list` response.
     SkillsLoaded(Vec<SkillInfo>),
@@ -582,7 +582,7 @@ pub enum Effect {
     Quit,
     /// Clear the terminal and its scrollback. The runtime performs it.
     ClearScreen,
-    /// Store the settings in `state.json` and apply the theme. The runtime
+    /// Store the settings in `state.toml` and apply the theme. The runtime
     /// performs it.
     PersistSettings(Settings),
     /// Remember the model last picked, as `provider/model#variant`.

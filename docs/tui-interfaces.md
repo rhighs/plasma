@@ -43,7 +43,7 @@ Two operations write history again:
 ## Where things live
 
 - **Session switching.** `ctrl+s` opens the sessions overlay. It lists every session with its agent, its running or idle state, its cost and its last activity, newest first. `enter` switches. `ctrl+a` lists the children of the active session: loaded child sessions plus parented workflow tasks. `enter` on an empty draft opens the newest child session, and `esc` returns to the parent, one level for each press. There are no tabs and no sidebar.
-- **Running indication.** A running turn shows in the live tail: the running tool line uses the running colour and has an elapsed clock. The status line shows `N agents` while children run and `N waiting` while requests are pending. When the terminal has focus and output arrives, the status line shows `new output`. While a request waits, the terminal title changes to `plasma · input needed`. Set `terminal.title` to `false` in `cli.json` to stop the title updates.
+- **Running indication.** A running turn shows in the live tail: the running tool line uses the running colour and has an elapsed clock. The status line shows `N agents` while children run and `N waiting` while requests are pending. When the terminal has focus and output arrives, the status line shows `new output`. While a request waits, the terminal title changes to `plasma · input needed`. Set `title = false` under `[tui.terminal]` to stop the title updates.
 - **Cost.** Session cost is a status-line segment, for example `$0.42`. The sessions and agents overlays also show the cost of each row. A workflow run's cost is the last segment of its live line and of the progress view header.
 - **Context.** When the model's context window is known, the status line shows a 10-cell bar, `N%` and the window. A `│` in the bar marks where the next step compacts: the window less the `[compaction] buffer` the server reports through `config.get`; it is absent until the server reports one.
 
@@ -61,7 +61,7 @@ Overlays are on a stack. Only the top overlay receives keys, and each overlay fi
 | workflows | `ctrl+w`, `/workflows` | Runs across sessions, then the definitions you can launch. |
 | approvals | `a` in the progress view, `/approvals` | Saved `always` workflow approvals for this project. `x` or `d` revokes one. |
 | help | `?` on an empty draft, `ctrl+g`, `f1`, `/help` | Every command by group with its live chord, the server's commands, then the fixed keys (`plasma_tui_core::help_rows`). `enter` on a command puts it in the draft. |
-| settings | `/settings` | Screen, reasoning, theme and tool calls (`compact` or `full`), each with every value it takes and the current one highlighted, saved to `state.json`; `←` `→` step through the values, `enter` steps forward. Then what this session runs with: `enter` on model, effort or agent opens its picker, on fast, ultracode or reasoning here toggles it (`←` `→` too), on goal or directory starts `/goal ` or `/cd ` in the composer. The branch, the server's connection and configured model, and the command keys are set elsewhere, show faint, and `enter` says where. The cursor skips section titles. |
+| settings | `/settings` | Screen, reasoning, theme and tool calls (`compact` or `full`), each with every value it takes and the current one highlighted, saved to `state.toml`; `←` `→` step through the values, `enter` steps forward. Then what this session runs with: `enter` on model, effort or agent opens its picker, on fast, ultracode or reasoning here toggles it (`←` `→` too), on goal or directory starts `/goal ` or `/cd ` in the composer. The branch, the server's connection and configured model, and the command keys are set elsewhere, show faint, and `enter` says where. The cursor skips section titles. |
 | theme | `/theme` | The colour tiers; `enter` stores one. |
 | skills | `/skills` | Installed skills. `enter` mentions one as `@name` and attaches it to the next prompt. |
 | mcp servers | `/mcp` | Configured MCP servers and their state. `enter` connects or disconnects one. |
@@ -74,7 +74,7 @@ The input order is fixed (`keys::KeyState::dispatch`): a pending chord prefix, t
 
 ## Reasoning toggle
 
-`ctrl+x t` (keybind id `session.toggle.thinking`) shows or hides reasoning for the active session only. The client keeps the choice per session until the process exits. `session.thinking` in `cli.json` (`show` or `hide`) sets the default the first time a session is shown, unless you already toggled that session.
+`ctrl+x t` (keybind id `session.toggle.thinking`) shows or hides reasoning for the active session only. The client keeps the choice per session until the process exits. `thinking` under `[tui.session]` (`show` or `hide`) sets the default the first time a session is shown, unless you already toggled that session.
 
 The toggle changes rendering, not history. Blocks that are already committed keep the form they had when the client wrote them. To apply the toggle to history, press `ctrl+l`. While reasoning is hidden, the status line shows `reasoning off`. Reasoning text is dim italic and has no glyph.
 

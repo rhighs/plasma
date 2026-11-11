@@ -1,6 +1,6 @@
 # Theme and terminal tiers
 
-The Rust TUI v1 ships one palette, **Console**, defined in `crates/plasma-tui/src/theme.rs`. `/theme` (alias `/themes`) picks its colour tier, not another palette, and stores the choice in `state.json`; `auto` keeps the detection below. The client does not load custom theme files. On a light background the state and feedback roles take darker values (see [Light background](#light-background)). The 31 built-in themes of the earlier TypeScript client were removed with it.
+The Rust TUI v1 ships one palette, **Console**, defined in `crates/plasma-tui/src/theme.rs`. `/theme` (alias `/themes`) picks its colour tier, not another palette, and stores the choice in `state.toml`; `auto` keeps the detection below. The client does not load custom theme files. On a light background the state and feedback roles take darker values (see [Light background](#light-background)). The 31 built-in themes of the earlier TypeScript client were removed with it.
 
 Two independent tiers adapt Console to the terminal: a **colour tier** and a **glyph tier**. A tier changes only how a semantic role is painted. It never changes the layout: every tier keeps the same columns.
 
@@ -73,13 +73,13 @@ Assistant text wraps at 80 columns; code blocks and tables use the full width. `
 
 Links are clickable OSC 8 hyperlinks, with the host shown beside the text so a link never hides where it goes. `PLASMA_HYPERLINKS=on` or `off` wins; otherwise Terminal.app, tmux, screen, `TERM=dumb` and `TERM=linux` show the full URL instead.
 
-Role emoji are on only in the `blocks` tier. `terminal.emoji: false` in `cli.json`, or `PLASMA_EMOJI=off` (or `0`), turns them off and keeps the two-cell slot, so the columns do not move. `PLASMA_EMOJI=on` (or `1`) wins over `cli.json`.
+Role emoji are on only in the `blocks` tier. `emoji = false` under `[tui.terminal]`, or `PLASMA_EMOJI=off` (or `0`), turns them off and keeps the two-cell slot, so the columns do not move. `PLASMA_EMOJI=on` (or `1`) wins over `[tui.terminal]`.
 
 ![ASCII tier](screenshots/ascii.png)
 
-## Theme names in `cli.json`
+## Theme names in `[tui]`
 
-`theme.name` is accepted and mapped to Console (`Theme::from_config`). Every name gives the same palette, including the old ids (`darkened`, `brightened`, `catppuccin-mocha`, `tokyo-night`, `plasma-dark`, …) and names that never existed. The name is never rejected, so a `cli.json` from an earlier client starts without a warning. Only the environment changes the tiers.
+`theme.name` is accepted and mapped to Console (`Theme::from_config`). Every name gives the same palette, including the old ids (`darkened`, `brightened`, `catppuccin-mocha`, `tokyo-night`, `plasma-dark`, …) and names that never existed. The name is never rejected, so an old theme name starts without a warning. Only the environment changes the tiers.
 
 ## Light background
 

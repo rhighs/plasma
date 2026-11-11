@@ -26,7 +26,7 @@ plasma-tui ──HTTP + SSE──▶ plasma-server ──▶ plasma-kernel ─�
 
 Dependency direction: `plasma-protocol → plasma-tui-core → plasma-tui`, with no dependency on the server crates. `plasma-store`, `plasma-provider`, `plasma-tools` and `plasma-protocol` depend on no workspace crate; `plasma-workflow` depends on the store; `plasma-mcp` on no workspace crate; `plasma-kernel` on store, provider, tools, mcp and workflow; `plasma-server` on the kernel and the protocol types; `plasma-cli` on kernel, server, mcp, provider and store. The TUI is a separate process.
 
-Configuration is every `.plasma/` layer from `~/.plasma` down to the working directory, cells under `~/.config/plasma/cells/`, data under `~/.local/share/plasma`. The TUI reads `cli.json` for client settings and never writes it. See [settings](settings.md).
+Configuration is every `.plasma/` layer from `~/.plasma` down to the working directory, cells under `~/.config/plasma/cells/`, data under `~/.local/share/plasma`. The TUI reads `[tui]` of `~/.plasma/config.toml` for client settings and never writes it. See [settings](settings.md).
 
 ## Provider cells (Rust)
 
@@ -50,7 +50,7 @@ Configuration is every `.plasma/` layer from `~/.plasma` down to the working dir
   price = { input = 0.88, output = 0.88 }   # USD per million tokens
   ```
 
-- A key comes from the cell's env var, else from `<cred_dir>/<cell name>`; it is never logged. `Auth::ChatGpt` cells use the ChatGPT subscription login (`login_url`, `callback`, `complete_login`); its token lives in `<cred_dir>/chatgpt.json` (0600) and refreshes on demand. Anthropic is API-key only.
+- A key comes from the cell's env var, else from `<cred_dir>/<cell name>`; it is never logged. `Auth::ChatGpt` cells use the ChatGPT subscription login (`login_url`, `callback`, `complete_login`); its token lives in `<cred_dir>/chatgpt.toml` (0600) and refreshes on demand. Anthropic is API-key only.
 
 ## Step loop (Rust)
 
@@ -88,7 +88,7 @@ A turn runs steps until the model stops; one step is one model call (`crates/pla
 - Revisions: a server is probed with `server/discover`, carrying the 2026-07-28 per-request `_meta` (protocol version, client info, empty capabilities). A discover result, or a 2026-07-28 protocol error such as `UnsupportedProtocolVersionError`, marks a modern server. Any other answer, or silence, marks a legacy one, which gets the `initialize` handshake (2025-11-25 down to 2025-03-26) on the same connection. A failed connection, or over HTTP a 401, 403, 407 or 429, ends the connect instead. The era holds for the connection, and `plasma doctor` shows it per server.
 - 2026-07-28 over HTTP: every POST carries `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name` for `tools/call` and an `Mcp-Param-<name>` header for each `x-mcp-header` parameter (a tool with an invalid annotation is left out). There is no session, no GET stream and no DELETE. A `HeaderMismatch` error re-lists the tools and retries the call once. List changes arrive on a `subscriptions/listen` stream (tools only, when the server advertises `tools.listChanged`), reopened with a growing pause and a re-list after a drop.
 - A result without `resultType` counts as `complete`. An `input_required` result, where a server asks for sampling, elicitation or roots, is a tool error naming what it asked for; no such client capability is ever declared.
-- A remote server that answers 401 shows as `needs auth`; `plasma mcp login <name>` (or `l` in `/mcp`) runs the OAuth authorization-code flow with PKCE, discovery (RFC 9728, RFC 8414) and dynamic client registration, with a loopback redirect. Tokens live in `<data>/credentials/mcp-oauth-<name>.json` (0600), refresh one caller at a time (a rotated refresh token is saved before it is used again, and a transient failure keeps the login), and a rejected refresh token returns the server to `needs auth`.
+- A remote server that answers 401 shows as `needs auth`; `plasma mcp login <name>` (or `l` in `/mcp`) runs the OAuth authorization-code flow with PKCE, discovery (RFC 9728, RFC 8414) and dynamic client registration, with a loopback redirect. Tokens live in `<data>/credentials/mcp-oauth-<name>.toml` (0600), refresh one caller at a time (a rotated refresh token is saved before it is used again, and a transient failure keeps the login), and a rejected refresh token returns the server to `needs auth`.
 - Before each turn the kernel waits at most 2 seconds for servers still connecting; a slower one joins a later turn. When the set of tools changed since the session last looked, the next request carries a synthetic message naming what joined or left (`MCP tools changed. files: +mcp__files__write; git disconnected: -mcp__git__log.`), so the model learns of it without rewriting earlier turns.
 - Not implemented: resources, prompts, sampling, roots, elicitation, tasks, reconnecting a server that died on its own (`/mcp` connects it again by hand).
 
@@ -114,7 +114,7 @@ A turn runs steps until the model stops; one step is one model call (`crates/pla
 - The server answers the operations in `plasma_protocol::OPERATIONS` with the status codes the client expects; routing reads that table, so a path cannot drift from the client. Deferred operations, and kept ones the kernel cannot serve yet (workflow save and step skip, shell, move, inbox cancel, diff), answer 404 with a reason.
 - One SSE stream per connection. `server.connected` comes first. `GET /api/event?after=<stream_seq>` (or `Last-Event-ID`) replays durable events after the cursor, each frame carrying `id: <stream_seq>`, then continues live without a gap or duplicate; a cursor the store no longer holds, or a lagging subscriber, gets `stream.reset` and the client refetches. Live deltas are never replayed.
 - Kernel events are translated to the protocol's `session.*`, `permission.*` and `form.*` events; a question tool call is a form with one field per question.
-- `plasma` reads `config.toml` from every `.plasma/` layer, `~/.plasma` first (the TypeScript `plasma.jsonc` is not read), cells from `~/.config/plasma/cells`, and stores `kernel.db`, `credentials/` and `server.json` under `~/.local/share/plasma`:
+- `plasma` reads `config.toml` from every `.plasma/` layer, `~/.plasma` first, cells from `~/.config/plasma/cells`, and stores `kernel.db`, `credentials/` and `server.toml` under `~/.local/share/plasma`:
 
   ```toml
   model = "anthropic/claude-sonnet-4-5"   # or PLASMA_MODEL
@@ -126,7 +126,7 @@ A turn runs steps until the model stops; one step is one model call (`crates/pla
   action = "allow"                       # allow, ask or deny; deny wins
   ```
 
-- The server is its own process, detached with `setsid` (no controlling terminal, stdin null, output to `log/server.log`), so ending the TUI by any means leaves it and its running turns up. A launcher reads `server.json` (0600: `url`, `pid`, `password`, `yolo`, `exe`, `started`), attaches when the pid is alive and `/api/info` answers, else starts one. Simultaneous launchers each start a candidate; the store lock lets one win and the others attach to it. `plasma stop` signals the registered pid. Config is read at server start; `/reload` is unchanged.
+- The server is its own process, detached with `setsid` (no controlling terminal, stdin null, output to `log/server.log`), so ending the TUI by any means leaves it and its running turns up. A launcher reads `server.toml` (0600: `url`, `pid`, `password`, `yolo`, `exe`, `started`), attaches when the pid is alive and `/api/info` answers, else starts one. Simultaneous launchers each start a candidate; the store lock lets one win and the others attach to it. `plasma stop` signals the registered pid. Config is read at server start; `/reload` is unchanged.
 - `plasma serve [--port n]`, `plasma stop`, `plasma login chatgpt`, `plasma logout chatgpt` and `plasma doctor` cover the headless server, the subscription login and diagnostics.
 
 ## Context window (Rust)

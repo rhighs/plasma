@@ -927,7 +927,7 @@ fn session_setting(state: &mut AppState, id: &str) -> Vec<Effect> {
             Vec::new()
         }
         id if id.starts_with("key:") => {
-            tell(state, "rebind keys under keybinds in cli.json");
+            tell(state, "rebind keys under [tui.keybinds] in ~/.plasma/config.toml");
             Vec::new()
         }
         _ => Vec::new(),

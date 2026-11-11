@@ -1134,7 +1134,7 @@ pub struct AppState {
     /// scrolled away from its newest row: trimming the top would move the
     /// rows in view.
     pub scroll_hold: Option<String>,
-    /// The settings stored in `state.json`.
+    /// The settings stored in `state.toml`.
     pub settings: crate::settings::Settings,
     /// The screen the runtime draws on.
     pub screen: crate::config::ScreenMode,

@@ -576,7 +576,7 @@ impl TerminalSession {
         Self::start_with(true, false, ScreenMode::default())
     }
 
-    /// Enter the screen `mode` names. `kitty_keyboard` comes from `cli.json`;
+    /// Enter the screen `mode` names. `kitty_keyboard` comes from `[tui]`;
     /// the capability probe still has to succeed before the escape is sent,
     /// and it always runs before the input thread is spawned.
     ///

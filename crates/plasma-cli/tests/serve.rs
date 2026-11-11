@@ -76,11 +76,11 @@ impl Env {
     }
 
     fn registration(&self) -> PathBuf {
-        self.data().join("server.json")
+        self.data().join("server.toml")
     }
 
     fn reg(&self) -> R<Reg> {
-        let json: Value = serde_json::from_str(&std::fs::read_to_string(self.registration())?)?;
+        let json: Value = toml::from_str(&std::fs::read_to_string(self.registration())?)?;
         Ok(Reg {
             url: json["url"].as_str().ok_or("no url")?.to_owned(),
             password: json["password"].as_str().ok_or("no password")?.to_owned(),
@@ -593,9 +593,9 @@ fn a_registration_that_does_not_answer_is_not_handed_to_the_tui() -> R {
     let env = Env::new()?;
     let serve = env.plasma(&env.root.join("w"), "serve", &["serve"])?;
     until(|| env.registration().exists())?;
-    let mut reg: Value = serde_json::from_str(&std::fs::read_to_string(env.registration())?)?;
-    reg["password"] = "stale".into();
-    std::fs::write(env.registration(), reg.to_string())?;
+    let mut reg: toml::Table = toml::from_str(&std::fs::read_to_string(env.registration())?)?;
+    reg.insert("password".into(), "stale".into());
+    std::fs::write(env.registration(), toml::to_string(&reg)?)?;
     env.quit("client")?;
     let mut client = env.plasma(&env.root.join("w"), "client", &[])?;
     let (code, err) = wait(&mut client)?;

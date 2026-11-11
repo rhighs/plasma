@@ -118,7 +118,7 @@ impl Default for KeyMap {
 /// One keymap field, so the id table stays a value instead of a match.
 type Field = fn(&mut KeyMap) -> &mut Chord;
 
-/// The ids in `cli.json` that rebind this client. Everything else, including
+/// The `[tui.keybinds]` ids that rebind this client. Everything else, including
 /// ids the old renderer retired, parses but never reaches the keymap.
 const BINDINGS: &[(&str, Field)] = &[
     ("session.toggle.thinking", |map| &mut map.reasoning),
@@ -142,7 +142,7 @@ const BINDINGS: &[(&str, Field)] = &[
     ("session.page.down", |map| &mut map.page_down),
 ];
 
-/// The `cli.json` keybind ids this client reads, in table order.
+/// The `[tui.keybinds]` ids this client reads, in table order.
 pub fn bound_ids() -> Vec<&'static str> {
     BINDINGS.iter().map(|(id, _)| *id).collect()
 }
@@ -189,7 +189,7 @@ impl KeyMap {
 }
 
 impl KeyMap {
-    /// Apply the overrides `cli.json` carries over the fixed defaults.
+    /// Apply the overrides `[tui]` carries over the fixed defaults.
     ///
     /// Only ids this client actually binds are read. A retired id such as
     /// `which-key.toggle` stays in the file, parses, and is ignored; an id set

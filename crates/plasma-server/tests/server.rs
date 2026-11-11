@@ -1517,7 +1517,7 @@ async fn chatgpt_logs_in_through_the_browser_callback_or_a_pasted_url() -> Test 
     .await?;
     assert_eq!(client.integrations(None).await?[0].connections.len(), 1);
 
-    std::fs::remove_file(creds.join("chatgpt.json"))?;
+    std::fs::remove_file(creds.join("chatgpt.toml"))?;
     let attempt = client.connect_oauth(None, id, &method).await?;
     let state = attempt
         .url
@@ -1537,7 +1537,7 @@ async fn chatgpt_logs_in_through_the_browser_callback_or_a_pasted_url() -> Test 
             .status,
         "complete"
     );
-    assert!(creds.join("chatgpt.json").is_file());
+    assert!(creds.join("chatgpt.toml").is_file());
 
     stop.cancel();
     kernel.shutdown().await;

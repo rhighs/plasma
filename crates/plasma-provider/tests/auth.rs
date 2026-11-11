@@ -202,7 +202,7 @@ async fn chatgpt_login_exchanges_and_stores_a_private_credential() -> Test {
         !shown.contains("at-secret") && !shown.contains("rt-secret"),
         "{shown}"
     );
-    let file = dir.join("chatgpt.json");
+    let file = dir.join("chatgpt.toml");
     assert!(std::fs::read_to_string(&file)?.contains("rt-secret"));
     #[cfg(unix)]
     {
@@ -242,7 +242,7 @@ async fn a_wrong_state_or_provider_error_never_reaches_the_token_endpoint() -> T
     )
     .await;
     assert!(matches!(denied, Err(Error::Auth(m)) if m == "access_denied"));
-    assert!(!dir.join("chatgpt.json").exists());
+    assert!(!dir.join("chatgpt.toml").exists());
     Ok(())
 }
 
@@ -274,7 +274,7 @@ async fn an_expired_token_refreshes_exactly_once() -> Test {
         ]
     );
     assert_eq!(access(&http, &o, &dir).await?, Key::new("new"));
-    assert!(std::fs::read_to_string(dir.join("chatgpt.json"))?.contains("rt-1"));
+    assert!(std::fs::read_to_string(dir.join("chatgpt.toml"))?.contains("rt-1"));
     Ok(())
 }
 

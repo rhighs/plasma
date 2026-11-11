@@ -158,6 +158,9 @@ struct FileCfg {
     /// Read and validated by `plasma_kernel::bindings`.
     #[serde(default, rename = "aclp")]
     _aclp: Vec<serde::de::IgnoredAny>,
+    /// Read by the terminal client.
+    #[serde(default, rename = "tui")]
+    _tui: serde::de::IgnoredAny,
 }
 
 #[derive(Debug, Deserialize)]
@@ -246,7 +249,7 @@ impl Paths {
     }
 
     fn registration(&self) -> PathBuf {
-        self.data.join("server.json")
+        self.data.join("server.toml")
     }
 }
 
@@ -673,7 +676,7 @@ impl Running {
     async fn stop(self) {
         let ours = std::fs::read_to_string(&self.registration)
             .ok()
-            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .and_then(|t| toml::from_str::<serde_json::Value>(&t).ok())
             .is_some_and(|v| v["pid"].as_u64() == Some(u64::from(std::process::id())));
         if ours {
             let _ = std::fs::remove_file(&self.registration);
@@ -682,6 +685,17 @@ impl Running {
         let _ = self.server.await;
         self.kernel.shutdown().await;
     }
+}
+
+#[derive(serde::Serialize)]
+struct RegFile<'a> {
+    version: &'a str,
+    url: &'a str,
+    pid: u32,
+    password: &'a str,
+    yolo: bool,
+    exe: Option<String>,
+    started: u64,
 }
 
 /// Opens the store and serves it. `None` when another process holds the
@@ -720,16 +734,16 @@ async fn start(l: &Loaded, port: u16, yolo: bool) -> Result<Option<Running>, Str
     let registration = l.paths.registration();
     write_private(
         &registration,
-        &json!({
-            "version": VERSION,
-            "url": url,
-            "pid": std::process::id(),
-            "password": password,
-            "yolo": yolo,
-            "exe": std::env::current_exe().ok().map(|p| p.display().to_string()),
-            "started": now_ms(),
+        &toml::to_string(&RegFile {
+            version: VERSION,
+            url: &url,
+            pid: std::process::id(),
+            password: &password,
+            yolo,
+            exe: std::env::current_exe().ok().map(|p| p.display().to_string()),
+            started: now_ms(),
         })
-        .to_string(),
+        .map_err(|e| e.to_string())?,
     )?;
     let stop = CancellationToken::new();
     let (clients, watching) = watch::channel(0);
@@ -938,7 +952,7 @@ fn registered(path: &Path) -> Result<(String, String, bool), String> {
             path.display()
         )
     })?;
-    let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let v: serde_json::Value = toml::from_str(&text).map_err(|e| e.to_string())?;
     match (v["url"].as_str(), v["password"].as_str()) {
         (Some(u), Some(p)) => Ok((
             u.to_owned(),
@@ -1154,9 +1168,6 @@ async fn doctor() -> Result<u8, String> {
             plasma_kernel::prompt::estimate(&plasma_kernel::prompt::prefix(&system, &l.web))
         ),
     );
-    if let Some(hint) = legacy_model_hint(&l) {
-        row("hint", p.yellow(&hint));
-    }
     mcp_status(&l).await?;
     println!("{}", p.bold("cells:"));
     let http = plasma_provider::http_client().map_err(|e| e.to_string())?;
@@ -1267,74 +1278,6 @@ async fn mcp_status(l: &Loaded) -> Result<(), String> {
     );
     servers.shutdown().await;
     Ok(())
-}
-
-/// The TypeScript build's `plasma.jsonc` default model, when no cell serves
-/// its provider.
-fn legacy_model_hint(l: &Loaded) -> Option<String> {
-    let file = l.paths.config.join("plasma.jsonc");
-    let text = std::fs::read_to_string(&file).ok()?;
-    let v: serde_json::Value = serde_json::from_str(&jsonc(&text)).ok()?;
-    let model = v.get("model")?.as_str()?;
-    let (cell, _) = model.split_once('/')?;
-    if l.cells.iter().any(|c| c.name == cell) {
-        return None;
-    }
-    Some(format!(
-        "{} sets model `{model}`, but no cell `{cell}` is installed: add {} or set `model` in {}",
-        file.display(),
-        l.paths.cells().join(cell).join("cell.toml").display(),
-        l.paths.file().display()
-    ))
-}
-
-/// JSON with comments and trailing commas removed.
-fn jsonc(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut it = s.chars().peekable();
-    let mut in_str = false;
-    while let Some(c) = it.next() {
-        if in_str {
-            out.push(c);
-            match c {
-                '\\' => out.extend(it.next()),
-                '"' => in_str = false,
-                _ => {}
-            }
-            continue;
-        }
-        match (c, it.peek()) {
-            ('"', _) => {
-                in_str = true;
-                out.push(c);
-            }
-            ('/', Some('/')) => {
-                for n in it.by_ref() {
-                    if n == '\n' {
-                        out.push('\n');
-                        break;
-                    }
-                }
-            }
-            ('/', Some('*')) => {
-                it.next();
-                let mut prev = ' ';
-                for n in it.by_ref() {
-                    if prev == '*' && n == '/' {
-                        break;
-                    }
-                    prev = n;
-                }
-            }
-            (',', _) => {
-                if !matches!(it.clone().find(|n| !n.is_whitespace()), Some('}' | ']')) {
-                    out.push(c);
-                }
-            }
-            _ => out.push(c),
-        }
-    }
-    out
 }
 
 fn password() -> Result<String, String> {

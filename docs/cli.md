@@ -27,7 +27,7 @@ plasma --version
 
 | Command | Description |
 |---|---|
-| `plasma` | Open the TUI in the current directory, as a client of the persistent background server. It attaches to the server registered in `server.json` when one answers, else starts `plasma serve` detached (own session, no terminal, output appended to `~/.local/share/plasma/log/server.log`, rotated at 5 MB) and waits up to 15 s for it. Leaving the TUI by `/exit`, ctrl+c, SIGTERM, SIGHUP, closing the terminal or a crash never stops the server: running turns, subagents and workflows continue, and `plasma -s <id>` or the next `plasma` picks them up. |
+| `plasma` | Open the TUI in the current directory, as a client of the persistent background server. It attaches to the server registered in `server.toml` when one answers, else starts `plasma serve` detached (own session, no terminal, output appended to `~/.local/share/plasma/log/server.log`, rotated at 5 MB) and waits up to 15 s for it. Leaving the TUI by `/exit`, ctrl+c, SIGTERM, SIGHUP, closing the terminal or a crash never stops the server: running turns, subagents and workflows continue, and `plasma -s <id>` or the next `plasma` picks them up. |
 | `-c`, `--continue` | Continue the last session. |
 | `-s`, `--session <id>` | Continue a specific session. |
 | `--inline` | Draw an inline viewport instead of the alternate screen. The terminal's own selection copies raw cells there, borders included; fullscreen selects content only. |

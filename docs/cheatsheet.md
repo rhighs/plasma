@@ -5,23 +5,20 @@ Every key and slash command the Rust TUI implements. This page is built from two
 - `crates/plasma-tui/src/keys.rs`: the default chords (`KeyMap::default`), the ids that rebind them (`BINDINGS`), and the fixed keys of each surface.
 - `crates/plasma-tui/keybind-manifest.json`: the committed keybind manifest. The `cheatsheet` tests in `crates/plasma-tui/tests/keys.rs` (`cargo test -p plasma-tui --test keys`) check this page against it.
 
-The manifest lists 257 ids, because `cli.json` files written for earlier clients must still load. The Rust client binds 18 of them. The other ids parse and are ignored. See [Ids this client does not bind](#ids-this-client-does-not-bind).
+The manifest lists 257 ids, because keybinds written for earlier clients must still load. The Rust client binds 18 of them. The other ids parse and are ignored. See [Ids this client does not bind](#ids-this-client-does-not-bind).
 
 ## Reading this page
 
 - Modifiers are joined with `+`. A sequence is two keys separated by a space: `ctrl+x t` means press `ctrl+x`, release it, then press `t`.
-- The **client default** is what the Rust client binds when `cli.json` has no override. The manifest also has a default for each id. For most ids the two are different, because the manifest defaults belong to the earlier client. Only the client default applies.
-- Rebind an id in `~/.config/plasma/cli.json`. The CLI writes this file; the client only reads it. See [settings](settings.md).
+- The **client default** is what the Rust client binds when `[tui.keybinds]` has no override. The manifest also has a default for each id. For most ids the two are different, because the manifest defaults belong to the earlier client. Only the client default applies.
+- Rebind an id under `[tui.keybinds]` in `~/.plasma/config.toml`. The client only reads it. See [settings](settings.md#tui).
 
-  ```jsonc
-  {
-    "keybinds": {
-      "session.list": "ctrl+o",
-      "workflow.stop": "x",
-      "session.toggle.thinking": "<leader>r",
-      "model.list": "none"
-    }
-  }
+  ```toml
+  [tui.keybinds]
+  "session.list" = "ctrl+o"
+  "workflow.stop" = "x"
+  "session.toggle.thinking" = "<leader>r"
+  "model.list" = "none"
   ```
 
   A value is one chord, a comma-separated list (the first chord that parses is used), `"none"`, or `false`. `"none"` and `false` unbind the default. A chord that does not parse leaves the id unbound.
@@ -180,7 +177,7 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 |---|---|---|---|---|
 | `/help` |  | `ctrl+g` | client | Show every command and key. |
 | `/exit` | `/quit`, `/q` |  | client | Quit the client. |
-| `/settings` |  |  | client | Client settings, saved to state.json. |
+| `/settings` |  |  | client | Client settings, saved to state.toml. |
 | `/theme [auto\|truecolor\|256\|16\|mono]` | `/themes` |  | client | Pick the colour tier. |
 | `/mode [fullscreen\|inline]` |  |  | client | Switch between the fullscreen and the inline screen. |
 | `/fullscreen` |  |  | client | Draw on the alternate screen with a scrollable transcript. |
@@ -251,10 +248,10 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 Notes:
 
 - `/new` and `/clear` leave the session; the next prompt creates a new one with the agent and model of the session you left. `/clear` also clears the screen and its scrollback. Server data is never deleted.
-- `/settings` and `/theme` write the `settings` object under `preferences` in the Rust-owned `state.json` (`$XDG_STATE_HOME/plasma/state.json`); `cli.json` stays read-only. A `--screen` flag still wins over the stored screen.
+- `/settings` and `/theme` write the `settings` object under `preferences` in `state.toml` (`$XDG_STATE_HOME/plasma/state.toml`); `config.toml` stays read-only. A `--screen` flag still wins over the stored screen.
 - `/sessions` lists every session of every directory, newest first, with its directory (`~` for home, cut in the middle when long); `tab` limits the list to the current directory and back, and the filter matches directory text too. Picking a session from another directory moves the client to that directory (the footer, file mentions and tool calls follow the session); a session whose directory no longer exists is dimmed with `(missing)` and refuses with a notice.
 - `/cd <directory>` works at any time, mid-session too: the session moves, and the client's location follows it once the server reports the new directory. The model can run one command elsewhere with the `shell` tool's optional `cwd`; a `cwd` outside the project root asks even where `shell` is allowed.
-- A prompt rejected with "no model selected" opens the `/models` picker with the prompt kept, and sends it after the pick; with no connected provider it names `/connect chatgpt` and `/login <cell> <key>`. The pick is remembered in `state.json` and new sessions start on it.
+- A prompt rejected with "no model selected" opens the `/models` picker with the prompt kept, and sends it after the pick; with no connected provider it names `/connect chatgpt` and `/login <cell> <key>`. The pick is remembered in `state.toml` and new sessions start on it.
 - `/goal <text>` sets an active goal under the session metadata `goal`; `/goal pause` and `/goal resume` change its status; `/goal clear` removes it; `/goal status` shows it with the continuations used and, when paused, why. The status line shows the goal while it exists: `goal 3`, `goal paused` or `goal done` in the state's colour, then the text. A child session refuses `/goal`.
 - The kernel runs the goal, so any client gets the same loop. When a goal becomes active it admits a synthetic message that carries the goal text and its acceptance criteria and asks the model to end its reply with a line containing only `GOAL COMPLETE` once the goal is achieved and verified. When a turn ends normally with an active goal and no such line, the kernel admits one more synthetic continuation, shown as `Goal: continuing (n)`. A line `GOAL COMPLETE` sets the status to `completed`. The goal pauses, with the reason kept on the goal, after two continuations that called no tools, or when a turn is interrupted, fails or is denied; `/goal resume` starts it again. A prompt you queue runs before the next continuation.
 - `/undo` cancels the newest prompt while it is still queued; otherwise it interrupts a running turn, waits for idle and stages a revert at that prompt. The prompt text returns to the draft. `/redo` drops the staged revert; the next prompt commits it.
@@ -286,6 +283,6 @@ The TypeScript TUI removed in `5dca86a99f` had these commands. Each is left out 
 
 ## Ids this client does not bind
 
-**Tombstoned ids.** These ids are `reserved: true` in the manifest. They exist only so that older `cli.json` files still parse, and they have no command in any client: `session.tab.history.forward`, `session.child.next`, `session.child.previous`, `dialog.plugins.install`, `session.sidebar.toggle`, `which-key.toggle`, `which-key.layout.toggle`, `which-key.pending.toggle`, `which-key.group.previous`, `which-key.group.next`, `which-key.scroll.up`, `which-key.scroll.down`, `which-key.page.up`, `which-key.page.down`, `which-key.home`, `which-key.end`.
+**Tombstoned ids.** These ids are `reserved: true` in the manifest. They exist only so that older keybinds still parse, and they have no command in any client: `session.tab.history.forward`, `session.child.next`, `session.child.previous`, `dialog.plugins.install`, `session.sidebar.toggle`, `which-key.toggle`, `which-key.layout.toggle`, `which-key.pending.toggle`, `which-key.group.previous`, `which-key.group.next`, `which-key.scroll.up`, `which-key.scroll.down`, `which-key.page.up`, `which-key.page.down`, `which-key.home`, `which-key.end`.
 
 **Ids the Rust v1 client ignores.** All other manifest ids, for example `app.exit`, `plasma.settings`, `session.new`, `session.tab.*`, `session.quick_switch.*`, `terminal.toggle`, `mcp.list`, `diff.*`, `input.*`, `prompt.*` and `dialog.*`, parse and have no effect. Some of their features are slash commands here (`/exit`, `/settings`, `/new`, `/mcp`) without a rebindable key; tabs, the terminal pane, the diff viewer, the stash, the timeline and search are not in v1. The full list is in the manifest.

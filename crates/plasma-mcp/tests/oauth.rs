@@ -307,13 +307,13 @@ async fn echo(s: &Servers, text: &str) -> Result<String, CallError> {
 }
 
 fn file(dir: &std::path::Path) -> std::path::PathBuf {
-    dir.join("mcp-oauth-remote.json")
+    dir.join("mcp-oauth-remote.toml")
 }
 
 fn saved(dir: &std::path::Path) -> Value {
-    std::fs::read(file(dir))
+    std::fs::read_to_string(file(dir))
         .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
+        .and_then(|t| toml::from_str(&t).ok())
         .unwrap_or(Value::Null)
 }
 

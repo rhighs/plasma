@@ -54,7 +54,7 @@ pub struct CommandSpec {
     pub name: &'static str,
     pub aliases: &'static [&'static str],
     pub group: Group,
-    /// The `cli.json` keybind id whose chord also runs this command.
+    /// The `[tui.keybinds]` id whose chord also runs this command.
     pub keybind: Option<&'static str>,
     /// The client's default chord for `keybind`.
     pub chord: Option<&'static str>,
@@ -111,7 +111,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         &[],
         Group::App,
         "",
-        "Client settings, saved to state.json",
+        "Client settings, saved to state.toml",
     ),
     client(
         "theme",

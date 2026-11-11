@@ -246,7 +246,7 @@ fn stored(p: &Path) -> Result<Credential, Error> {
         std::io::ErrorKind::NotFound => Error::Auth("chatgpt is not logged in".into()),
         _ => io(p, e),
     })?;
-    serde_json::from_str(&text).map_err(|e| io(p, e))
+    toml::from_str(&text).map_err(|e| io(p, e))
 }
 
 /// Resolves the credential a cell sends: none, an API key, or the ChatGPT
@@ -362,15 +362,15 @@ fn random<const N: usize>() -> Result<[u8; N], Error> {
 }
 
 fn path(dir: &Path) -> PathBuf {
-    dir.join("chatgpt.json")
+    dir.join("chatgpt.toml")
 }
 
 fn save(p: &Path, cred: &Credential) -> Result<(), Error> {
     let dir = p.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir).map_err(|e| io(dir, e))?;
-    let tmp = p.with_extension("json.tmp");
-    let body = serde_json::to_vec(cred).map_err(|e| io(p, e))?;
-    write_private(&tmp, &body).map_err(|e| io(&tmp, e))?;
+    let tmp = p.with_extension("toml.tmp");
+    let body = toml::to_string(cred).map_err(|e| io(p, e))?;
+    write_private(&tmp, body.as_bytes()).map_err(|e| io(&tmp, e))?;
     std::fs::rename(&tmp, p).map_err(|e| io(p, e))
 }
 

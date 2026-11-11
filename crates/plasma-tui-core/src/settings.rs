@@ -1,7 +1,7 @@
 //! Client-owned settings the `/settings` and `/theme` overlays change.
 //!
-//! The runtime stores them in the Rust-owned `state.json`; `cli.json` stays
-//! read-only. An unset field leaves the `cli.json` value or detection in force.
+//! The runtime stores them in `state.toml`; `[tui]` stays
+//! read-only. An unset field leaves the `[tui]` value or detection in force.
 
 use crate::config::ScreenMode;
 use serde::{Deserialize, Serialize};

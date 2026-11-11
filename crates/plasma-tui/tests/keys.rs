@@ -289,7 +289,7 @@ fn ctrl_b_backgrounds_the_session_and_rebinds_through_its_id()
     );
     assert!(plasma_tui::keys::bound_ids().contains(&"session.background"));
     let config =
-        plasma_tui_core::CliConfig::parse(r#"{ "keybinds": { "session.background": "none" } }"#)?;
+        plasma_tui_core::CliConfig::parse("[tui.keybinds]\n\"session.background\" = \"none\"")?;
     let map = KeyMap::from_config(&config);
     assert_ne!(
         state.dispatch(ctrl(KeyCode::Char('b')), &map, &context),
@@ -497,7 +497,7 @@ mod cheatsheet {
 
     type Test = Result<(), Box<dyn Error>>;
 
-    /// `cli.json` settings the page names in backticks that are not keybinds.
+    /// `[tui]` settings the page names in backticks that are not keybinds.
     const SETTINGS: &[&str] = &[
         "terminal.kitty_keyboard",
         "terminal.title",
@@ -557,6 +557,7 @@ mod cheatsheet {
                 .chars()
                 .all(|value| value.is_ascii_lowercase() || matches!(value, '.' | '_' | '*' | '-'))
             && !span.ends_with(".json")
+            && !span.ends_with(".toml")
             && !span.ends_with(".md")
     }
 

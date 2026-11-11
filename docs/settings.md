@@ -1,16 +1,15 @@
 # Settings
 
-Settings are files. `plasma` reads `config.toml` and the cells directory; the terminal client reads `cli.json` and keeps its own `state.json`.
+Settings are TOML files. `plasma` reads `config.toml` and the cells directory; the terminal client reads `[tui]` from `~/.plasma/config.toml` and keeps its own `state.toml`.
 
 | File | Read by | Written by |
 |---|---|---|
-| `~/.plasma/config.toml`, `<dir>/.plasma/config.toml` | `plasma` | You, and `plasma init` |
+| `~/.plasma/config.toml`, `<dir>/.plasma/config.toml` | `plasma`, and `plasma-tui` (`[tui]` of `~/.plasma/config.toml`) | You, and `plasma init` |
 | `~/.config/plasma/cells/<name>/cell.toml` | `plasma` | You |
 | `~/.local/share/plasma/credentials/` | `plasma` | You, and `plasma login` |
-| `~/.config/plasma/cli.json` | `plasma-tui` | You |
-| `~/.local/state/plasma/state.json` | `plasma-tui` | `plasma-tui` |
+| `~/.local/state/plasma/state.toml` | `plasma-tui` | `plasma-tui` |
 | `~/.local/share/plasma/log/tui.log` | You | `plasma-tui` |
-| `~/.local/share/plasma/kernel.db`, `server.json` | `plasma` | `plasma` |
+| `~/.local/share/plasma/kernel.db`, `server.toml` | `plasma` | `plasma` |
 
 `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` replace the `~/.config`, `~/.local/share` and `~/.local/state` bases.
 
@@ -139,7 +138,7 @@ action = "allow"
 
 A server has either `command` or `url`. `${NAME}` in `env` and `headers` values reads the environment, and an unset variable is an error that names the server. `${file:PATH}` reads a secret file instead (`~/` is your home): it must be a regular file only you can read (mode 0600), else the server is refused with a message naming it; the value is the file's trimmed contents. A project layer that has not been trusted never reads a file. `plasma mcp add` and the `/mcp` form write that reference for you and keep what you type in `<data>/credentials`, so a secret never reaches `config.toml`. A server is a command to run, so tables apply only from `~/.plasma` and from trusted layers; `plasma config` counts the ones it ignored. Servers connect in the background; `plasma doctor` lists each with its tool count and the prompt tokens its tools add to every request. MCP tools ask by default; rules match `tool = "mcp"` and the pattern runs over `mcp__<server>__<tool>`. Plasma speaks MCP 2026-07-28 and falls back to the `initialize` revisions (2025-11-25, 2025-06-18, 2025-03-26) for a server that does not answer `server/discover`; `plasma doctor` shows the revision each server negotiated. Not supported: resources, prompts, sampling, roots, elicitation and tasks.
 
-A remote server that answers 401 with a `WWW-Authenticate` challenge is listed as `needs auth`. `plasma mcp login <name>` (or `l` in `/mcp`, or `/mcp login <name>`) finds the server's authorization server from its protected-resource metadata, registers plasma as a public client, opens the browser on the authorization page and waits on a loopback port for the redirect (PKCE S256; the server then connects). The server must offer dynamic client registration. Tokens are saved under `<data>/credentials/mcp-oauth-<name>.json` (mode 0600) and refresh themselves, one refresh at a time even with several sessions or plasma processes; a temporary failure of the token endpoint keeps the login, a rejected refresh token returns the server to `needs auth`. `plasma mcp logout <name>` (or `x` in `/mcp`) forgets the tokens. A server whose `headers` already set `Authorization` never uses OAuth. Without a running server, `plasma mcp login` runs the flow in its own process and the tokens are picked up on the next start.
+A remote server that answers 401 with a `WWW-Authenticate` challenge is listed as `needs auth`. `plasma mcp login <name>` (or `l` in `/mcp`, or `/mcp login <name>`) finds the server's authorization server from its protected-resource metadata, registers plasma as a public client, opens the browser on the authorization page and waits on a loopback port for the redirect (PKCE S256; the server then connects). The server must offer dynamic client registration. Tokens are saved under `<data>/credentials/mcp-oauth-<name>.toml` (mode 0600) and refresh themselves, one refresh at a time even with several sessions or plasma processes; a temporary failure of the token endpoint keeps the login, a rejected refresh token returns the server to `needs auth`. `plasma mcp logout <name>` (or `x` in `/mcp`) forgets the tokens. A server whose `headers` already set `Authorization` never uses OAuth. Without a running server, `plasma mcp login` runs the flow in its own process and the tokens are picked up on the next start.
 
 A turn waits at most 2 seconds for servers that are still connecting, so quick ones reach the first request and slow ones join a later turn. When tools joined or left since the session last looked (a server connected, disconnected or changed its list), the next request starts with one synthetic message naming them. There is one connection per server for the whole plasma server process, shared by every session and project, so there is no `pool` setting.
 
@@ -225,26 +224,34 @@ Built-in limits cover current Anthropic models (128K output, adaptive thinking; 
 
 A gateway that serves both endpoints, such as varco, returns no reasoning for `gpt-*` models on `/chat/completions` but does return summaries on `/responses`. Add a second cell for them, for example `~/.config/plasma/cells/varco-gpt/cell.toml` with `wire = "openai-responses"`, `base_url = "https://varco.example/v1"`, `discovery = "litellm"` and the same `[auth]`, and pick `varco-gpt/gpt-6-astra`. Summaries still depend on the model: a short question may return none.
 
-A cell's key comes from its environment variable, else from `~/.local/share/plasma/credentials/<cell name>`. Keys are never logged. `plasma login chatgpt` or `/login chatgpt` writes `credentials/chatgpt.json` (mode 0600) and refreshes it on demand. `/login <cell> <key>` writes `credentials/<cell>` (mode 0600); `/login custom <name> <base-url> [key]` also writes `cells/<name>/cell.toml`. Anthropic is API-key only. `plasma doctor` shows which cells have a credential.
+A cell's key comes from its environment variable, else from `~/.local/share/plasma/credentials/<cell name>`. Keys are never logged. `plasma login chatgpt` or `/login chatgpt` writes `credentials/chatgpt.toml` (mode 0600) and refreshes it on demand. `/login <cell> <key>` writes `credentials/<cell>` (mode 0600); `/login custom <name> <base-url> [key]` also writes `cells/<name>/cell.toml`. Anthropic is API-key only. `plasma doctor` shows which cells have a credential.
 
 ## Agents and workflows
 
 Agent definitions are markdown with frontmatter (`name`, `description`, `tools`, `model`) in the project's `.claude/agents/` and in `agents/` of every `.plasma` layer. Workflow scripts are `.js` files in `workflows/` of every `.plasma` layer. See [workflows](workflows.md).
 
-## `cli.json`
+## `[tui]`
 
-The client reads `cli.json` at startup and never writes it (`crates/plasma-tui/src/config.rs`). It looks in this order:
+The client reads the `[tui]` table of `~/.plasma/config.toml` at startup and never writes it (`crates/plasma-tui/src/config.rs`). `PLASMA_CLI_CONFIG_CONTENT`, when set, replaces the file's text. The server ignores `[tui]`, and a project's `.plasma/config.toml` does not change the client.
 
-1. The text of `PLASMA_CLI_CONFIG_CONTENT`, when set.
-2. `$PLASMA_CONFIG_DIR/cli.json`
-3. `$XDG_CONFIG_HOME/plasma/cli.json`
-4. `$HOME/.config/plasma/cli.json`
+```toml
+[tui.terminal]
+screen = "inline"
+title = true
 
-The file is JSONC: comments and trailing commas are accepted. If it is missing, the client uses defaults. If it cannot be read or decoded, the client prints `plasma-tui: <path>: <error>; using defaults`, logs the same line, and starts with defaults.
+[tui.session]
+thinking = "hide"
+
+[tui.keybinds]
+"session.list" = "ctrl+y"
+"workflow.stop" = "none"
+```
+
+If the file or the table is missing, the client uses defaults. If it cannot be read or decoded, the client prints `plasma-tui: <path>: <error>; using defaults`, logs the same line, and starts with defaults.
 
 ### Keys the Rust client honours
 
-| Key | Effect in the Rust client |
+| Key under `[tui]` | Effect in the Rust client |
 |---|---|
 | `keybinds.<id>` | Rebinds the 15 ids listed in the [cheatsheet](cheatsheet.md#rebindable-keys). `"none"` or `false` unbinds. |
 | `keybinds.leader` | The first key of a `<leader>` sequence. Only `session.toggle.thinking` accepts a sequence. |
@@ -261,18 +268,18 @@ The client parses `session.grouping`, `session.verbosity`, `session.markdown`, `
 
 ### Retired keybind ids
 
-`crates/plasma-tui/keybind-manifest.json` lists every keybind id older `cli.json` files can contain. Ids marked `reserved: true` are tombstones with no command. The client parses every id and binds only its 15; an unknown or retired id is ignored, never an error. The [cheatsheet](cheatsheet.md#ids-this-client-does-not-bind) lists both groups.
+`crates/plasma-tui/keybind-manifest.json` lists every keybind id earlier clients defined. Ids marked `reserved: true` are tombstones with no command. The client parses every id and binds only its 15; an unknown or retired id is ignored, never an error. The [cheatsheet](cheatsheet.md#ids-this-client-does-not-bind) lists both groups.
 
-## `state.json`
+## `state.toml`
 
-The Rust client keeps its own state in `state.json` (`crates/plasma-tui/src/state.rs`). It never writes to `cli.json`.
+The Rust client keeps its own state in `state.toml` (`crates/plasma-tui/src/state.rs`). It never writes to `config.toml`.
 
-- **Location.** `$XDG_STATE_HOME/plasma/state.json`, else `$HOME/.local/state/plasma/state.json`. This is the same directory as the service registration files.
-- **Permissions.** Each write creates a new temporary file with mode 0600, sets 0600 again, then renames it over `state.json`. The write never follows a symlink at the temporary path.
-- **Contents.** A versioned envelope (`"version": 1`) with:
+- **Location.** `$XDG_STATE_HOME/plasma/state.toml`, else `$HOME/.local/state/plasma/state.toml`.
+- **Permissions.** Each write creates a new temporary file with mode 0600, sets 0600 again, then renames it over `state.toml`. The write never follows a symlink at the temporary path.
+- **Contents.** A versioned envelope (`version = 1`) with:
   - `approvals`: workflow launch consent, as project directory → workflow name → script digest. An `always` answer in the launch dialog adds an entry. If the script changes, its digest changes, and the client asks again. `/approvals` lists the entries for the current project, and `x` revokes one. See [workflows](workflows.md#launch-approval).
   - `preferences`: `model`, the model last picked in `/models` as `provider/model#variant`, and `recent_models`, the last ten, newest first; a session created without a model starts on `model` unless `model` in `config.toml` names one. With neither, the footer shows `no model` and a prompt opens the picker. And `settings`, which `/settings` and `/theme` write:
-    - `screen`: `fullscreen` or `inline`. It wins over `terminal.screen` in `cli.json`; a `--screen` flag wins over it.
+    - `screen`: `fullscreen` or `inline`. It wins over `terminal.screen` in `[tui]`; a `--screen` flag wins over it.
     - `thinking`: whether reasoning shows in a newly opened session. It wins over `session.thinking`.
     - `theme`: `auto`, `truecolor`, `256`, `16` or `mono`, the colour tier. `auto` keeps the detection in [themes](themes.md#colour-tier).
 - **`/settings` view.** Below the three editable rows it lists the active session's state (model, effort, fast, ultracode, goal, agent, whether reasoning shows here, directory, branch) and the server's (connection, configured model), then the keys. Those rows are read-only; `/fast`, `/ultracode`, `/effort` and `/models` change them.

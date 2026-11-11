@@ -18,7 +18,7 @@ pub enum ColorTier {
     Mono,
 }
 
-/// The one palette v1 ships. `cli.json` names are accepted and mapped here.
+/// The one palette v1 ships. `[tui]` names are accepted and mapped here.
 pub const THEME_NAME: &str = "console";
 
 impl ColorTier {
@@ -521,7 +521,7 @@ impl Theme {
         self.light
     }
 
-    /// The palette `cli.json` selects. v1 ships one semantic palette, so every
+    /// The palette `[tui]` selects. v1 ships one semantic palette, so every
     /// theme name resolves to Console; the name is accepted, not rejected.
     /// `terminal.emoji` decides emoji when `PLASMA_EMOJI` does not.
     pub fn from_config(

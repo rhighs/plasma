@@ -1390,7 +1390,7 @@ impl Registration {
     pub fn read(path: &Path) -> Result<Self> {
         let text = std::fs::read_to_string(path)
             .map_err(|error| Error::Registration(format!("{}: {error}", path.display())))?;
-        serde_json::from_str(&text)
+        toml::from_str(&text)
             .map_err(|error| Error::Registration(format!("{}: {error}", path.display())))
     }
 

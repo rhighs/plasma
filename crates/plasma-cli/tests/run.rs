@@ -84,8 +84,8 @@ impl Env {
     }
 
     fn reg(&self) -> R<(String, String, u32)> {
-        let p = self.root.join("home/.local/share/plasma/server.json");
-        let v: Value = serde_json::from_str(&std::fs::read_to_string(p)?)?;
+        let p = self.root.join("home/.local/share/plasma/server.toml");
+        let v: Value = toml::from_str(&std::fs::read_to_string(p)?)?;
         Ok((
             v["url"].as_str().ok_or("no url")?.to_owned(),
             v["password"].as_str().ok_or("no password")?.to_owned(),

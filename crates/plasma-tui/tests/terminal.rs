@@ -136,15 +136,14 @@ fn a_mismatched_handshake_exits_non_zero_and_names_both_versions()
 #[test]
 fn keybindings_from_config_replace_or_unbind_the_defaults() -> Result<(), String> {
     let config = plasma_tui_core::CliConfig::parse(
-        r#"{
-          "keybinds": {
-            "session.list": "ctrl+y",
-            "workflow.stop": "none",
-            "session.toggle.thinking": "<leader>shift+t",
-            "which-key.toggle": "ctrl+k",
-            "session.child.next": "ctrl+n"
-          }
-        }"#,
+        r#"
+          [tui.keybinds]
+          "session.list" = "ctrl+y"
+          "workflow.stop" = "none"
+          "session.toggle.thinking" = "<leader>shift+t"
+          "which-key.toggle" = "ctrl+k"
+          "session.child.next" = "ctrl+n"
+        "#,
     )?;
     let map = KeyMap::from_config(&config);
     let mut keys = KeyState::default();

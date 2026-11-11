@@ -480,9 +480,9 @@ pub struct Runtime {
     dialog_rows: usize,
     /// The terminal area the inline viewport was last anchored in.
     last_area: Rect,
-    /// `terminal.title` from `cli.json`.
+    /// `terminal.title` from `[tui]`.
     terminal_title: bool,
-    /// `session.thinking` from `cli.json`, applied to a session the first time
+    /// `session.thinking` from `[tui]`, applied to a session the first time
     /// it is shown unless the operator toggled it in this process.
     reasoning_default: bool,
     reasoning_touched: BTreeSet<String>,
@@ -1517,7 +1517,7 @@ impl Runtime {
             self.emitted = None;
             self.view.popup = None;
             self.record_reload_state();
-            // `session.thinking` from `cli.json` is the default for a session
+            // `session.thinking` from `[tui]` is the default for a session
             // this process has not toggled yet. An explicit toggle wins and is
             // never overwritten by a later switch.
             if let Some(session_id) = &active_after

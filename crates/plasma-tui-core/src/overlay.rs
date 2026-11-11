@@ -1414,7 +1414,7 @@ pub fn settings_rows(state: &AppState) -> Vec<Row> {
                 .state(RowState::Idle)
         }));
     }
-    rows.push(header("keys, rebound in cli.json"));
+    rows.push(header("keys, rebound in [tui.keybinds]"));
     rows.extend(COMMANDS.iter().filter_map(|spec| {
         let (keybind, chord) = (spec.keybind?, spec.chord?);
         let label = chord_label(state, keybind, chord).unwrap_or_else(|| "unbound".to_string());

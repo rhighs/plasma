@@ -1,10 +1,9 @@
-//! The Rust-owned `state.json`: launch consent and client preferences. The
-//! file is always written with mode 0600 and never shares a file with the
-//! CLI's `cli.json`.
+//! `state.toml`: launch consent and client preferences, always written with
+//! mode 0600. `config.toml` stays read-only: anything the client must
+//! remember lives here instead.
 //!
 //! The core decides what an approval means; this module only loads and stores
-//! the map, so a replay never depends on the filesystem. `cli.json` stays
-//! read-only: anything the client must remember lives here instead.
+//! the map, so a replay never depends on the filesystem.
 
 use plasma_tui_core::{Approvals, Settings};
 use serde::{Deserialize, Serialize};
@@ -13,8 +12,7 @@ use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-/// Preferences the client owns. Model history is the TUI's, not the CLI's,
-/// because `cli.json` does not carry it.
+/// Preferences the client owns.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Preferences {
     /// The model last chosen in the picker.
@@ -54,17 +52,17 @@ impl Default for StateFile {
     }
 }
 
-/// `$XDG_STATE_HOME/plasma/state.json`, else
-/// `<home>/.local/state/plasma/state.json`.
+/// `$XDG_STATE_HOME/plasma/state.toml`, else
+/// `<home>/.local/state/plasma/state.toml`.
 pub fn path() -> Option<PathBuf> {
     if let Some(directory) = std::env::var_os("XDG_STATE_HOME") {
-        return Some(PathBuf::from(directory).join("plasma").join("state.json"));
+        return Some(PathBuf::from(directory).join("plasma").join("state.toml"));
     }
     crate::config::home().map(|home| {
         home.join(".local")
             .join("state")
             .join("plasma")
-            .join("state.json")
+            .join("state.toml")
     })
 }
 
@@ -145,7 +143,7 @@ pub fn save_model_to(path: &Path, slug: &str) -> Result<(), String> {
 
 fn read_document(path: &Path) -> Result<StateFile, String> {
     match std::fs::read_to_string(path) {
-        Ok(text) => serde_json::from_str::<StateFile>(&text)
+        Ok(text) => toml::from_str::<StateFile>(&text)
             .map_err(|error| format!("{}: {error}", path.display())),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(StateFile::default()),
         Err(error) => Err(format!("{}: {error}", path.display())),
@@ -164,7 +162,7 @@ fn write_document(path: &Path, document: &StateFile) -> Result<(), String> {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |duration| duration.as_nanos());
     let temporary = parent.join(format!(".state-{}-{unique}.tmp", std::process::id()));
-    let text = serde_json::to_string_pretty(document)
+    let text = toml::to_string(document)
         .map_err(|error| format!("could not encode state: {error}"))?;
     let write = || -> std::io::Result<()> {
         let mut options = std::fs::OpenOptions::new();
@@ -173,7 +171,6 @@ fn write_document(path: &Path, document: &StateFile) -> Result<(), String> {
         options.mode(0o600);
         let mut file = options.open(&temporary)?;
         file.write_all(text.as_bytes())?;
-        file.write_all(b"\n")?;
         file.sync_all()?;
         Ok(())
     };

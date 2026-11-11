@@ -1249,7 +1249,7 @@ fn launch_consent_is_stored_project_workflow_and_digest_at_0600() -> Test {
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     let directory = temp_directory("state")?;
-    let path = directory.join("state.json");
+    let path = directory.join("state.toml");
     let mut approvals = plasma_tui_core::Approvals::default();
     approvals.grant(
         "/work/proj",
@@ -1265,7 +1265,7 @@ fn launch_consent_is_stored_project_workflow_and_digest_at_0600() -> Test {
     );
     let text = std::fs::read_to_string(&path)?;
     assert!(text.contains("\"/work/proj\""));
-    assert!(text.contains("\"review\""));
+    assert!(text.contains("review"));
     assert!(text.contains(&plasma_tui_core::script_digest("script")));
     assert_eq!(plasma_tui::state::load_from(&path)?, approvals);
     std::fs::remove_dir_all(&directory)?;
