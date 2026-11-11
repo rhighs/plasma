@@ -234,14 +234,15 @@ fn a_long_context_is_cut_to_a_bounded_body_with_a_pointer_to_the_rest() {
 #[test]
 fn a_failure_burst_is_one_dim_line() {
     let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true);
-    let lines = render(
-        theme,
-        HookEffect::Failed {
+    let note = HookNote {
+        actor: "style".into(),
+        method: "input.submitted".into(),
+        effect: HookEffect::Failed {
             reason: "timed out".into(),
             count: 3,
         },
-        80,
-    );
+    };
+    let lines = self::lines(theme, BlockKind::Hook(note), false, 80);
     assert_eq!(lines.len(), 1);
     let t = text(&lines[0]);
     assert!(
@@ -322,6 +323,97 @@ fn the_aclp_overlay_lists_servers_with_state_stats_and_a_hint()
             .collect();
         assert!(hint.starts_with("enter details"), "{hint}");
         assert!(hint.contains("a add") && hint.contains("t test"), "{hint}");
+    }
+    Ok(())
+}
+
+fn strip(kind: BlockKind, width: u16) -> Result<(Vec<String>, Vec<String>), String> {
+    use plasma_tui::transcript::{Fold, sequence};
+    let block = Arc::new(Block {
+        id: BlockId::new("msg_strip_1", 0),
+        kind,
+        complete: true,
+        version: 1,
+    });
+    let blocks = [block];
+    let items = sequence(&blocks, &[]);
+    let mut renderer = Renderer::new(Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true));
+    renderer.set_clickable(true);
+    let view = |renderer: &mut Renderer| {
+        let total = renderer.measure(&items, 1000.0, width);
+        let rows: Vec<String> = renderer.rows(&items, 0..total).iter().map(text).collect();
+        (rows, renderer.targets(&items, 0..total))
+    };
+    let (closed, targets) = view(&mut renderer);
+    let Some(Some(fold @ Fold::Item(_))) = targets.first().cloned() else {
+        return Err(format!("the strip row is not clickable: {closed:?}"));
+    };
+    renderer.toggle(fold.clone());
+    let (open, targets) = view(&mut renderer);
+    if targets.first() != Some(&Some(fold.clone())) {
+        return Err(format!("the open strip keeps its click target: {open:?}"));
+    }
+    renderer.toggle(fold);
+    let (again, _) = view(&mut renderer);
+    if again != closed {
+        return Err(format!("a second click folds it again: {again:?}"));
+    }
+    Ok((closed, open))
+}
+
+#[test]
+fn every_injection_strip_opens_on_click_and_folds_on_a_second() -> Result<(), String> {
+    let hook = |effect| {
+        BlockKind::Hook(HookNote {
+            actor: "memory".into(),
+            method: "input.submitted".into(),
+            effect,
+        })
+    };
+    let cases = [
+        (
+            hook(context(&["prefer short answers"], 20)),
+            "prefer short answers",
+        ),
+        (hook(context(&[], 0)), "the server returned no context"),
+        (
+            hook(HookEffect::Failed {
+                reason: "ACLP transport failed: operation timed out".into(),
+                count: 1,
+            }),
+            "operation timed out",
+        ),
+        (
+            hook(HookEffect::Deny {
+                reason: "no shell in this repo".into(),
+            }),
+            "no shell in this repo",
+        ),
+        (hook(HookEffect::Allow), "the request continued unchanged"),
+        (
+            hook(HookEffect::Rewrite {
+                tool: Some("read".into()),
+                before: None,
+                after: "{}".into(),
+            }),
+            "+ {}",
+        ),
+        (
+            BlockKind::Injection {
+                text: "a.rs changed on disk".into(),
+                body: String::new(),
+            },
+            "a.rs changed on disk",
+        ),
+    ];
+    for (kind, shown) in cases {
+        let (closed, open) = strip(kind, 100)?;
+        assert_eq!(closed.len(), 1, "{closed:?}");
+        assert!(open.len() > 1, "{open:?}");
+        assert!(
+            open[1..].iter().any(|l| l.contains(shown)),
+            "{shown}: {open:?}"
+        );
     }
     Ok(())
 }

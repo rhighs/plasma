@@ -1023,7 +1023,12 @@ impl Renderer {
             ),
         };
         let mut body: Vec<Line<'static>> = Vec::new();
+        let note_row =
+            |text: &str| Line::from(Span::styled(text.to_owned(), theme.style(TextRole::Faint)));
         match &note.effect {
+            HookEffect::Context { lines, .. } if lines.is_empty() => {
+                body.push(note_row("the server returned no context"));
+            }
             HookEffect::Context {
                 lines, truncated, ..
             } => {
@@ -1051,7 +1056,13 @@ impl Renderer {
                     theme.style(TextRole::DiffAdded),
                 ));
             }
-            _ => {}
+            HookEffect::Deny { reason } => {
+                body.extend(wrap_text(reason, inner, theme.style(TextRole::Failed)));
+            }
+            HookEffect::Failed { reason, .. } => {
+                body.extend(wrap_text(reason, inner, theme.style(TextRole::Dim)));
+            }
+            HookEffect::Allow => body.push(note_row("the request continued unchanged")),
         }
         if body.len() > HOOK_BODY_ROWS {
             let more = body.len() - HOOK_BODY_ROWS;
@@ -1104,7 +1115,7 @@ impl Renderer {
             ),
         ];
         let mut rows = wrap_text(
-            body,
+            if body.trim().is_empty() { text } else { body },
             width.saturating_sub(INDENT + 2).min(PROSE_WIDTH),
             theme.style(TextRole::Dim),
         );
