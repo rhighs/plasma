@@ -28,6 +28,7 @@ Colour carries state only. Role identity, for example planner or reviewer, is an
 | `FeedbackError` | `#ef6f6b` | light red | A failure outcome: a failed command notice, a rejected prompt, a lost (`offline`) stream |
 | `Attention` | `#5fc8d8` | light cyan | The footer's `new output` marker while the view is scrolled or unfocused |
 | `ComposerCommand` | `#7aa7ff` | light blue | A recognized slash command in the draft; bold in mono |
+| `ComposerPaste` | `#a6adbb` | gray | A collapsed paste in the draft, `[Pasted text #1 +42 lines]`; italic in every tier |
 | `ModeOn` | `#6fd39a` | light green | A mode that is on in a completion or settings row; bold in mono |
 | `ModeValue` | `#a6adbb` | gray | The current value of a mode that is not a switch, such as the effort |
 | `FormSelected` | `#7aa7ff` | light blue | The highlighted or picked choice and its marker, in forms, the palette and completion popups |

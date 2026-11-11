@@ -148,6 +148,9 @@ pub enum TextRole {
     ComposerBorder,
     /// A recognized slash command in the draft.
     ComposerCommand,
+    /// A collapsed paste in the draft, `[Pasted text #1 +42 lines]`; italic
+    /// in every tier.
+    ComposerPaste,
     /// A mode that is on, in a completion or settings row; bold in mono.
     ModeOn,
     /// The current value of a mode that is not a switch, such as the effort.
@@ -248,7 +251,7 @@ impl TextRole {
             Self::DiagramEdge => (0x86, 0xc8, 0xb4),
             Self::Thinking => (0xb3, 0x9d, 0xf2),
             Self::Injection => (0xc0, 0x84, 0xfc),
-            Self::Info | Self::ModeValue => (0xa6, 0xad, 0xbb),
+            Self::Info | Self::ModeValue | Self::ComposerPaste => (0xa6, 0xad, 0xbb),
             Self::FeedbackWarning => (0xe5, 0xc0, 0x7b),
             Self::FeedbackError => (0xef, 0x6f, 0x6b),
             Self::Attention => (0x5f, 0xc8, 0xd8),
@@ -292,7 +295,7 @@ impl TextRole {
             Self::Prompt => (0xa6, 0x44, 0x00),
             Self::Blocked => (0x9a, 0x4a, 0x1f),
             Self::Attention => (0x00, 0x78, 0x8a),
-            Self::Info | Self::ModeValue => (0x5b, 0x62, 0x70),
+            Self::Info | Self::ModeValue | Self::ComposerPaste => (0x5b, 0x62, 0x70),
             Self::Thinking => (0x6b, 0x4f, 0xc4),
             Self::Injection => (0x7e, 0x22, 0xce),
             Self::DiffHunk => (0x3d, 0x5a, 0x99),
@@ -317,7 +320,8 @@ impl TextRole {
             | Self::ComposerBorder
             | Self::OverlayBorder
             | Self::Info
-            | Self::ModeValue => Color::Gray,
+            | Self::ModeValue
+            | Self::ComposerPaste => Color::Gray,
             Self::Attention => Color::LightCyan,
             Self::Prompt => Color::LightRed,
             Self::Warning => Color::LightYellow,
@@ -650,7 +654,7 @@ impl Theme {
             TextRole::DiffAddedEmphasis | TextRole::DiffRemovedEmphasis => {
                 style.add_modifier(Modifier::REVERSED)
             }
-            TextRole::Thinking => style.add_modifier(Modifier::ITALIC),
+            TextRole::Thinking | TextRole::ComposerPaste => style.add_modifier(Modifier::ITALIC),
             // Without colour the selection still stands out.
             TextRole::Selected
             | TextRole::ComposerCommand

@@ -16,6 +16,68 @@ use std::collections::BTreeMap;
 pub const PASTE_LIMIT: usize = 64 * 1024;
 /// How many submitted prompts are remembered.
 pub const HISTORY_LIMIT: usize = 100;
+/// A paste longer than this many characters, or with more lines than
+/// [`PASTE_LINES`], shows as one `[Pasted text #N ...]` placeholder.
+pub const PASTE_CHARS: usize = 800;
+pub const PASTE_LINES: usize = 10;
+
+const PLACEHOLDER: &str = "[Pasted text #";
+
+/// The char ranges of the paste placeholders in `text`, in order, each with
+/// its paste number.
+pub fn placeholders(text: &str) -> Vec<(usize, usize, u64)> {
+    let chars: Vec<char> = text.chars().collect();
+    let head: Vec<char> = PLACEHOLDER.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + head.len() <= chars.len() {
+        if chars[i..i + head.len()] != head[..] {
+            i += 1;
+            continue;
+        }
+        let digits = chars[i + head.len()..]
+            .iter()
+            .take_while(|c| c.is_ascii_digit())
+            .count();
+        let after = i + head.len() + digits;
+        let Some(close) = chars[after..].iter().position(|c| *c == ']') else {
+            break;
+        };
+        let tail: String = chars[after..after + close].iter().collect();
+        let id: String = chars[i + head.len()..after].iter().collect();
+        match id.parse::<u64>() {
+            Ok(id) if valid_tail(&tail) => {
+                out.push((i, after + close + 1, id));
+                i = after + close + 1;
+            }
+            _ => i += 1,
+        }
+    }
+    out
+}
+
+/// ` +42 lines`, ` +1200 chars` or nothing.
+fn valid_tail(tail: &str) -> bool {
+    if tail.is_empty() {
+        return true;
+    }
+    let Some(rest) = tail.strip_prefix(" +") else {
+        return false;
+    };
+    let Some((n, unit)) = rest.split_once(' ') else {
+        return false;
+    };
+    !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) && matches!(unit, "lines" | "chars")
+}
+
+fn placeholder(id: u64, text: &str) -> String {
+    let lines = text.lines().count();
+    if lines > 1 {
+        format!("{PLACEHOLDER}{id} +{lines} lines]")
+    } else {
+        format!("{PLACEHOLDER}{id} +{} chars]", text.chars().count())
+    }
+}
 
 /// Whether the editor submits a prompt or a shell command.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -184,6 +246,7 @@ impl Editor {
     pub fn set_cursor(&mut self, cursor: usize) {
         self.cursor = cursor.min(self.char_len());
         self.anchor = None;
+        self.snap(true);
     }
 
     /// Replace everything with empty text. History is kept.
@@ -231,10 +294,15 @@ impl Editor {
         if self.cursor == 0 {
             return;
         }
-        let start = self.byte_index(self.cursor - 1);
+        let from = self
+            .spans()
+            .into_iter()
+            .find(|&(_, end)| end == self.cursor)
+            .map_or(self.cursor - 1, |(start, _)| start);
+        let start = self.byte_index(from);
         let end = self.byte_index(self.cursor);
         self.text.replace_range(start..end, "");
-        self.cursor -= 1;
+        self.cursor = from;
     }
 
     pub fn delete_forward(&mut self) {
@@ -245,19 +313,26 @@ impl Editor {
         if self.cursor >= self.char_len() {
             return;
         }
+        let to = self
+            .spans()
+            .into_iter()
+            .find(|&(start, _)| start == self.cursor)
+            .map_or(self.cursor + 1, |(_, end)| end);
         let start = self.byte_index(self.cursor);
-        let end = self.byte_index(self.cursor + 1);
+        let end = self.byte_index(to);
         self.text.replace_range(start..end, "");
     }
 
     pub fn move_left(&mut self) {
         self.anchor = None;
         self.cursor = self.cursor.saturating_sub(1);
+        self.snap(false);
     }
 
     pub fn move_right(&mut self) {
         self.anchor = None;
         self.cursor = self.cursor.saturating_add(1).min(self.char_len());
+        self.snap(true);
     }
 
     /// Move to the start of the cursor's logical line.
@@ -286,6 +361,7 @@ impl Editor {
             .rposition(|value| *value == '\n')
             .map_or(0, |index| index + 1);
         self.cursor = (previous_start + column).min(previous_end);
+        self.snap(false);
     }
 
     /// Move one logical line down, keeping the column where possible.
@@ -302,18 +378,21 @@ impl Editor {
             .position(|value| *value == '\n')
             .map_or(self.char_len(), |index| next_start + index);
         self.cursor = (next_start + column).min(next_end);
+        self.snap(true);
     }
 
     /// Extend the selection one character left.
     pub fn select_left(&mut self) {
         self.start_selection();
         self.cursor = self.cursor.saturating_sub(1);
+        self.snap(false);
     }
 
     /// Extend the selection one character right.
     pub fn select_right(&mut self) {
         self.start_selection();
         self.cursor = self.cursor.saturating_add(1).min(self.char_len());
+        self.snap(true);
     }
 
     /// Extend the selection one line up.
@@ -456,6 +535,26 @@ impl Editor {
         self.reset_history_nav();
     }
 
+    /// The char ranges of the paste placeholders in the text.
+    fn spans(&self) -> Vec<(usize, usize)> {
+        placeholders(&self.text)
+            .into_iter()
+            .map(|(start, end, _)| (start, end))
+            .collect()
+    }
+
+    /// Move a cursor that sits inside a placeholder to its end, or to its
+    /// start when moving back, so a placeholder edits as one unit.
+    fn snap(&mut self, forward: bool) {
+        if let Some((start, end)) = self
+            .spans()
+            .into_iter()
+            .find(|&(start, end)| start < self.cursor && self.cursor < end)
+        {
+            self.cursor = if forward { end } else { start };
+        }
+    }
+
     fn start_selection(&mut self) {
         if self.anchor.is_none() {
             self.anchor = Some(self.cursor);
@@ -525,6 +624,10 @@ pub struct Composer {
     /// Skills picked from `/skills`: name and id. Only the ones whose `@name`
     /// mention is in the submitted text are attached.
     picked_skills: Vec<(String, String)>,
+    /// The text behind each `[Pasted text #N ...]` placeholder, kept while a
+    /// draft or a history entry still shows it.
+    pastes: BTreeMap<u64, String>,
+    next_paste: u64,
 }
 
 impl Composer {
@@ -546,6 +649,56 @@ impl Composer {
 
     pub fn editor_mut(&mut self) -> &mut Editor {
         &mut self.editor
+    }
+
+    /// Insert a cleaned paste. A long one goes in as a placeholder that
+    /// expands back to the paste when the prompt is sent.
+    pub fn paste(&mut self, text: &str) {
+        if text.chars().count() <= PASTE_CHARS && text.lines().count() <= PASTE_LINES {
+            self.editor.insert(text);
+            return;
+        }
+        self.next_paste += 1;
+        let id = self.next_paste;
+        self.editor.insert(&placeholder(id, text));
+        self.pastes.insert(id, text.to_string());
+    }
+
+    /// `text` with every known placeholder replaced by its paste.
+    pub fn expand(&self, text: &str) -> String {
+        let marks = placeholders(text);
+        if marks.is_empty() {
+            return text.to_string();
+        }
+        let chars: Vec<char> = text.chars().collect();
+        let mut out = String::with_capacity(text.len());
+        let mut at = 0;
+        for (start, end, id) in marks {
+            out.extend(&chars[at..start]);
+            match self.pastes.get(&id) {
+                Some(paste) => out.push_str(paste),
+                None => out.extend(&chars[start..end]),
+            }
+            at = end;
+        }
+        out.extend(&chars[at..]);
+        out
+    }
+
+    /// Drop pastes no draft or history entry shows any more.
+    fn prune_pastes(&mut self) {
+        if self.pastes.is_empty() {
+            return;
+        }
+        let mut used = std::collections::BTreeSet::new();
+        let texts = std::iter::once(self.editor.text())
+            .chain(self.editor.history.iter().map(String::as_str))
+            .chain(self.drafts.values().map(|d| d.text.as_str()))
+            .chain(self.histories.values().flatten().map(String::as_str));
+        for text in texts {
+            used.extend(placeholders(text).into_iter().map(|(_, _, id)| id));
+        }
+        self.pastes.retain(|id, _| used.contains(id));
     }
 
     pub fn mode(&self) -> Mode {
@@ -622,8 +775,10 @@ impl Composer {
             return None;
         }
         let shell = self.editor.mode() == Mode::Shell;
-        let text = self.editor.take();
-        self.editor.record_history(&text);
+        let shown = self.editor.take();
+        self.editor.record_history(&shown);
+        let text = self.expand(&shown);
+        self.prune_pastes();
         let files = mentioned(&std::mem::take(&mut self.picked), &text);
         let skills = skills_in(&std::mem::take(&mut self.picked_skills), &text);
         let mut submitted = self.enqueue(session_id, text, shell);
@@ -638,8 +793,10 @@ impl Composer {
         if self.editor.text().trim().is_empty() {
             return None;
         }
-        let text = self.editor.take();
-        self.editor.record_history(&text);
+        let shown = self.editor.take();
+        self.editor.record_history(&shown);
+        let text = self.expand(&shown);
+        self.prune_pastes();
         Some(text)
     }
 

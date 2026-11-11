@@ -76,7 +76,7 @@ These keys are fixed. They apply when no popup, request, workflow surface or ove
 | `backspace`, `delete` | Delete backward / forward. |
 | `tab` | Insert a tab. |
 
-A bracketed paste is inserted as text. Its control bytes are removed, so a paste cannot submit, approve or launch anything.
+A bracketed paste is inserted as text. Its control bytes are removed, so a paste cannot submit, approve or launch anything. A paste over 800 characters or 10 lines shows as one placeholder, `[Pasted text #1 +42 lines]` (or `+1200 chars` for one long line): backspace and delete remove it whole, the cursor steps over it, and the prompt sends the full text. History keeps the placeholder, and a recalled prompt sends the full text again.
 
 ## Mouse
 

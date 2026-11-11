@@ -317,6 +317,10 @@ fn groups(
     let cursor = editor.cursor().min(chars.len());
     let selection = editor.selection();
     let cmds = command_ranges(state, &chars);
+    let pastes: Vec<(usize, usize)> = plasma_tui_core::placeholders(editor.text())
+        .into_iter()
+        .map(|(start, end, _)| (start, end))
+        .collect();
     let mut out = Vec::new();
     let mut line_start = 0usize;
     while line_start <= chars.len() {
@@ -330,6 +334,7 @@ fn groups(
             cursor,
             selection,
             &cmds,
+            &pastes,
             theme,
         );
         let mut wrapped = wrap_spans(&spans, available);
@@ -490,6 +495,7 @@ fn line_spans(
     cursor: usize,
     selection: Option<(usize, usize)>,
     cmds: &[(usize, usize)],
+    pastes: &[(usize, usize)],
     theme: Theme,
 ) -> Vec<Span<'static>> {
     let text: String = line.iter().collect();
@@ -500,7 +506,12 @@ fn line_spans(
         let end = start + grapheme.chars().count();
         let under_cursor = cursor >= start && cursor < end;
         let selected = selection.is_some_and(|(from, to)| start < to && end > from);
-        let role = if cmds.iter().any(|&(from, to)| start >= from && start < to) {
+        let inside = |ranges: &[(usize, usize)]| {
+            ranges.iter().any(|&(from, to)| start >= from && start < to)
+        };
+        let role = if inside(pastes) {
+            TextRole::ComposerPaste
+        } else if inside(cmds) {
             TextRole::ComposerCommand
         } else {
             TextRole::ComposerText

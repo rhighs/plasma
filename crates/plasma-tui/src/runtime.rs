@@ -857,7 +857,7 @@ impl Runtime {
             }
             return;
         }
-        self.state.composer.editor_mut().insert(&text);
+        self.state.composer.paste(&text);
         self.view.popup_dismissed = false;
         self.refresh_popup();
         self.dirty = true;

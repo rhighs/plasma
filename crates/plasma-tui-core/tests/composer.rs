@@ -5,7 +5,8 @@ mod common;
 use common::{Test, ready};
 use plasma_protocol::CommandInfo;
 use plasma_tui_core::{
-    AppState, Composer, Editor, Effect, Mode, Msg, PASTE_LIMIT, prepare_paste, update,
+    AppState, Composer, Editor, Effect, Mode, Msg, PASTE_CHARS, PASTE_LIMIT, placeholders,
+    prepare_paste, update,
 };
 use serde_json::json;
 
@@ -343,4 +344,90 @@ fn a_rejection_restores_the_draft_only_when_nothing_new_was_typed() -> Test {
     composer.reject(&submitted.client_id);
     assert_eq!(composer.draft(), "new typing");
     Ok(())
+}
+
+fn long_paste(lines: usize) -> String {
+    (1..=lines)
+        .map(|n| format!("line {n}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn a_long_paste_shows_as_one_placeholder_and_sends_in_full() -> Test {
+    let mut composer = Composer::default();
+    composer.paste("short");
+    assert_eq!(composer.draft(), "short");
+    composer.editor_mut().insert(" ");
+    let pasted = long_paste(42);
+    composer.paste(&pasted);
+    composer.editor_mut().insert(" done");
+    assert_eq!(composer.draft(), "short [Pasted text #1 +42 lines] done");
+
+    let submitted = composer.submit("ses_1").ok_or("the draft submits")?;
+    assert_eq!(submitted.text, format!("short {pasted} done"));
+
+    composer.editor_mut().history_previous();
+    assert_eq!(composer.draft(), "short [Pasted text #1 +42 lines] done");
+    let again = composer
+        .submit("ses_1")
+        .ok_or("the recalled draft submits")?;
+    assert_eq!(again.text, format!("short {pasted} done"));
+    Ok(())
+}
+
+#[test]
+fn a_long_single_line_paste_counts_its_characters() {
+    let mut composer = Composer::default();
+    composer.paste(&"x".repeat(PASTE_CHARS + 1));
+    assert_eq!(
+        composer.draft(),
+        format!("[Pasted text #1 +{} chars]", PASTE_CHARS + 1)
+    );
+}
+
+#[test]
+fn a_placeholder_deletes_as_one_unit_and_the_cursor_steps_over_it() {
+    let mut composer = Composer::default();
+    composer.editor_mut().insert("a");
+    composer.paste(&long_paste(20));
+    composer.editor_mut().insert("b");
+    let label_end = composer.draft().chars().count() - 1;
+
+    let editor = composer.editor_mut();
+    editor.move_left();
+    assert_eq!(editor.cursor(), label_end);
+    editor.move_left();
+    assert_eq!(editor.cursor(), 1, "one step crosses the placeholder");
+    editor.move_right();
+    assert_eq!(editor.cursor(), label_end);
+    editor.set_cursor(5);
+    assert_eq!(editor.cursor(), label_end, "the cursor never lands inside");
+
+    editor.delete_backward();
+    assert_eq!(editor.text(), "ab");
+    assert_eq!(editor.cursor(), 1);
+
+    composer.paste(&long_paste(20));
+    let editor = composer.editor_mut();
+    editor.move_home();
+    editor.move_right();
+    editor.delete_forward();
+    assert_eq!(editor.text(), "ab");
+}
+
+#[test]
+fn a_shell_command_and_unknown_placeholders_are_left_as_typed() {
+    let mut composer = Composer::default();
+    composer.set_draft("echo [Pasted text #9 +3 lines]");
+    assert_eq!(
+        composer.take_for_command().as_deref(),
+        Some("echo [Pasted text #9 +3 lines]")
+    );
+    composer.paste(&long_paste(11));
+    assert_eq!(composer.take_for_command(), Some(long_paste(11)));
+    assert_eq!(
+        placeholders("[Pasted text #2 +5 lines] [Pasted text #x]").len(),
+        1
+    );
 }

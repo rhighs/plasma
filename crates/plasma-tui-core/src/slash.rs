@@ -18,7 +18,8 @@ use crate::update::{push_overlay, set_theme, switch_model};
 
 /// Run the slash command in the draft. `None` when the draft is not one.
 pub(crate) fn dispatch(state: &mut AppState) -> Option<Vec<Effect>> {
-    let (name, arguments) = slash_command(state.composer.draft())
+    let draft = state.composer.expand(state.composer.draft());
+    let (name, arguments) = slash_command(&draft)
         .map(|(name, arguments)| (name.to_string(), arguments.trim().to_string()))?;
     if let Some(spec) = commands::find(&name) {
         if spec.name == "connect" && !arguments.is_empty() {

@@ -1924,7 +1924,7 @@ fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
         if state.creating.is_some() {
             return Vec::new();
         }
-        let draft = state.composer.draft().trim().to_string();
+        let draft = state.composer.expand(state.composer.draft().trim());
         if draft.is_empty() || state.composer.mode() == Mode::Shell || draft.starts_with('/') {
             return Vec::new();
         }
