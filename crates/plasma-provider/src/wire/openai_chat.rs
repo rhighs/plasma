@@ -7,13 +7,37 @@ use crate::error::Error;
 use crate::sse::Frame;
 use crate::types::{Delta, Finish, ModelRequest, Part, Role, Style, Usage};
 
+/// The assistant message whose reasoning goes back as `reasoning_content`:
+/// the last one, when it follows the last user text and has reasoning. A
+/// model that thinks before each tool call otherwise plans every step from
+/// scratch; older steps stay without it so the input does not grow with
+/// every step's thinking.
+fn carried_reasoning(req: &ModelRequest, style: Style) -> Option<usize> {
+    if style == Style::Openrouter {
+        return None;
+    }
+    let i = req
+        .messages
+        .iter()
+        .rposition(|m| m.role == Role::Assistant)?;
+    let after_user = req.messages[i..]
+        .iter()
+        .all(|m| m.role == Role::Assistant || joined_text(&m.parts).is_empty());
+    let thought = req.messages[i]
+        .parts
+        .iter()
+        .any(|p| matches!(p, Part::Reasoning { text, .. } if !text.is_empty()));
+    (after_user && thought).then_some(i)
+}
+
 pub(super) fn body(req: &ModelRequest, style: Style) -> Value {
     let mut msgs: Vec<Value> = req
         .system
         .iter()
         .map(|s| json!({ "role": "system", "content": s }))
         .collect();
-    for m in &req.messages {
+    let carried = carried_reasoning(req, style);
+    for (i, m) in req.messages.iter().enumerate() {
         let text = joined_text(&m.parts);
         match m.role {
             Role::User => {
@@ -46,6 +70,17 @@ pub(super) fn body(req: &ModelRequest, style: Style) -> Value {
                     json!(text)
                 };
                 let mut msg = obj([("role", json!("assistant")), ("content", content)]);
+                if carried == Some(i) {
+                    let thought: String = m
+                        .parts
+                        .iter()
+                        .filter_map(|p| match p {
+                            Part::Reasoning { text, .. } => Some(text.as_str()),
+                            _ => None,
+                        })
+                        .collect();
+                    msg.insert("reasoning_content".into(), json!(thought));
+                }
                 if !calls.is_empty() {
                     msg.insert("tool_calls".into(), Value::Array(calls));
                 }

@@ -761,3 +761,81 @@ async fn chat_reasoning_details_stream_and_end_inline_think_parsing() -> Test {
     assert_eq!(plain_text(&out), "<think>kept");
     Ok(())
 }
+
+async fn chat_body(messages: Vec<Message>) -> Result<Value, Box<dyn std::error::Error>> {
+    let (url, server) = serve(SSE_HEAD, fixture("openai_chat.sse")?, Duration::ZERO).await?;
+    let req = ModelRequest {
+        messages,
+        ..request()
+    };
+    let s = stream(
+        &http_client()?,
+        &cell(Wire::OpenaiChat, &url),
+        Some(&Key::new("sk-test")),
+        &req,
+        IDLE,
+    )
+    .await?;
+    let _: Vec<_> = s.collect().await;
+    let raw = server.await??;
+    Ok(serde_json::from_str(
+        raw.split("\r\n\r\n").nth(1).ok_or("no body")?,
+    )?)
+}
+
+fn step(thought: &str, id: &str) -> [Message; 2] {
+    [
+        Message {
+            role: Role::Assistant,
+            parts: vec![
+                Part::Reasoning {
+                    text: thought.into(),
+                    signature: None,
+                },
+                Part::ToolCall {
+                    id: id.into(),
+                    name: "read".into(),
+                    input: json!({ "path": "b" }),
+                },
+            ],
+        },
+        Message {
+            role: Role::User,
+            parts: vec![Part::ToolResult {
+                id: id.into(),
+                output: "data".into(),
+                is_error: false,
+            }],
+        },
+    ]
+}
+
+#[tokio::test]
+async fn the_latest_steps_reasoning_goes_back_to_a_chat_model() -> Test {
+    let user = Message {
+        role: Role::User,
+        parts: vec![Part::Text("do it".into())],
+    };
+    let mut msgs = vec![user.clone()];
+    msgs.extend(step("plan one", "c0"));
+    msgs.extend(step("plan two", "c1"));
+    let body = chat_body(msgs.clone()).await?;
+    let carried: Vec<_> = body["messages"]
+        .as_array()
+        .ok_or("no messages")?
+        .iter()
+        .filter_map(|m| m.get("reasoning_content"))
+        .collect();
+    assert_eq!(carried, [&json!("plan two")], "{body}");
+
+    msgs.push(Message {
+        role: Role::User,
+        parts: vec![Part::Text("now something else".into())],
+    });
+    let body = chat_body(msgs).await?;
+    assert!(
+        !body.to_string().contains("reasoning_content"),
+        "a new prompt starts without it: {body}"
+    );
+    Ok(())
+}
