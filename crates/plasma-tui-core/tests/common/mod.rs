@@ -217,20 +217,3 @@ pub fn model(id: &str, provider: &str) -> Result<plasma_protocol::ModelInfo, Box
         "limit": { "context": 200000, "output": 8192 }
     }))?)
 }
-
-pub fn workflow_run(
-    id: &str,
-    session_id: &str,
-    name: &str,
-    status: &str,
-    updated: f64,
-) -> Result<plasma_protocol::WorkflowRun, Box<dyn Error>> {
-    Ok(serde_json::from_value(json!({
-        "id": id,
-        "sessionID": session_id,
-        "workflow": name,
-        "source": "project",
-        "status": status,
-        "time": { "created": updated - 1000.0, "updated": updated }
-    }))?)
-}

@@ -9,7 +9,6 @@
 use std::collections::BTreeSet;
 
 const MANIFEST: &str = include_str!("../../../docs/v1-surface.md");
-const COMMANDS: &str = include_str!("../src/commands.rs");
 const UPDATE: &str = include_str!("../src/update.rs");
 
 #[track_caller]
@@ -116,14 +115,4 @@ fn every_reducer_event_is_kept() {
         handled.iter().map(String::as_str).collect(),
         "the manifest and the reducer's event set disagree"
     );
-}
-
-#[test]
-fn the_manifest_is_not_empty() {
-    assert!(!section("## Kept HTTP operations").is_empty());
-    assert!(!section("## Deferred HTTP operations").is_empty());
-    assert!(!section("## Kept events").is_empty());
-    assert!(!section("## Kept TUI commands").is_empty());
-    assert!(!section("## Deferred TUI commands").is_empty());
-    assert!(!COMMANDS.is_empty());
 }

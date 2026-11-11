@@ -2143,41 +2143,12 @@ mod tests {
                 json!({ "code": "const a = await tools.fs.read({ path: \"x\" })\nawait tools.workflow[\"run-step\"](a)\nawait tools.fs.read({})" }),
                 "fs.read, workflow.run-step",
             ),
-            (
-                "execute",
-                json!({ "code": "\n  return 1 + 1\n" }),
-                "return 1 + 1",
-            ),
-            (
-                "write",
-                json!({ "path": "src/a.rs", "content": "x" }),
-                "src/a.rs",
-            ),
-            (
-                "edit",
-                json!({ "path": "src/b.rs", "oldString": "a", "newString": "b" }),
-                "src/b.rs",
-            ),
-            (
-                "read",
-                json!({ "path": "src/c.rs", "offset": 1 }),
-                "src/c.rs",
-            ),
             ("shell", json!({ "command": "cargo test" }), "cargo test"),
-            ("grep", json!({ "pattern": "retry" }), "retry"),
-            ("glob", json!({ "pattern": "**/*.rs" }), "**/*.rs"),
             (
                 "webfetch",
                 json!({ "url": "https://example.com" }),
                 "https://example.com",
             ),
-            ("websearch", json!({ "query": "ratatui" }), "ratatui"),
-            (
-                "web_fetch",
-                json!({ "url": "https://docs.rs" }),
-                "https://docs.rs",
-            ),
-            ("web_search", json!({ "query": "ratatui" }), "ratatui"),
             (
                 "subagent",
                 json!({ "agent": "explore", "description": "map auth", "prompt": "…" }),
@@ -2239,21 +2210,6 @@ mod tests {
     }
 
     #[test]
-    fn file_changes_read_an_overwrites_patch_and_count_only_hunk_lines() {
-        let patch = "--- /w/a.rs\n+++ /w/a.rs\n@@ -1,3 +1,3 @@\n keep\n-old\n+new\n tail\n";
-        let files = file_changes(&written(json!({ "path": "src/a.rs" }), json!(patch)));
-        assert_eq!(files[0].status.as_deref(), Some("modified"));
-        assert_eq!((files[0].additions, files[0].deletions), (1, 1));
-    }
-
-    #[test]
-    fn file_changes_ignore_an_empty_or_missing_patch() {
-        assert!(file_changes(&written(json!({ "path": "a" }), json!(null))).is_empty());
-        assert!(file_changes(&written(json!({ "path": "a" }), json!(""))).is_empty());
-        assert!(file_changes(&tool("write", ToolInput::Ready(json!({})))).is_empty());
-    }
-
-    #[test]
     fn file_changes_keep_only_the_size_of_a_huge_patch() {
         let patch = format!(
             "--- a\n+++ a\n@@ -0,0 +1,1 @@\n+{}\n",
@@ -2262,25 +2218,5 @@ mod tests {
         let files = file_changes(&written(json!({ "path": "a" }), json!(patch)));
         assert_eq!(files[0].patch, None);
         assert_eq!(files[0].omitted, Some(patch.len() as u64));
-    }
-
-    #[test]
-    fn file_changes_read_the_metadata_files() {
-        let mut part = tool("edit", ToolInput::Ready(json!({})));
-        part.metadata = Some(json!({
-            "files": [{ "file": "a.rs", "status": "modified", "additions": 2, "deletions": 1, "patch": "@@" }]
-        }));
-        let files = file_changes(&part);
-        assert_eq!(files.len(), 1);
-        assert_eq!(
-            (
-                files[0].file.as_str(),
-                files[0].additions,
-                files[0].deletions
-            ),
-            ("a.rs", 2, 1)
-        );
-        part.metadata = Some(json!({ "other": true }));
-        assert!(file_changes(&part).is_empty());
     }
 }

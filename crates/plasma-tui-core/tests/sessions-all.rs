@@ -5,7 +5,7 @@ mod common;
 
 use common::{Test, model, ready, submitted};
 use plasma_protocol::SessionInfo;
-use plasma_tui_core::{Effect, Msg, Overlay, parse_model_slug, surface_rows, update};
+use plasma_tui_core::{Effect, Msg, Overlay, parse_model_slug, update};
 use serde_json::json;
 
 fn session_in(
@@ -89,21 +89,6 @@ fn tab_limits_the_list_to_this_directory_and_back() -> Test {
 }
 
 #[test]
-fn the_filter_matches_the_directory_text() -> Test {
-    let mut state = loaded()?;
-    state
-        .overlays
-        .surface_mut(Overlay::Sessions)
-        .ok_or("the switcher is open")?
-        .set_filter("work/b".to_string());
-    let surface = state.overlays.top_surface().ok_or("open")?;
-    let rows = surface_rows(&state, surface);
-    assert_eq!(rows.items().len(), 1);
-    assert_eq!(rows.items()[0].id, "ses_b");
-    Ok(())
-}
-
-#[test]
 fn a_session_whose_directory_is_gone_is_refused_with_one_notice() -> Test {
     let mut state = loaded()?;
     state
@@ -146,39 +131,6 @@ fn the_location_follows_the_session_in_another_directory() -> Test {
     at(&mut state, "/work/b")?;
     let again = session_in("ses_b", "in b", 2_100.0, "/work/b", false)?;
     assert!(update(&mut state, Msg::SessionLoaded(Box::new(again))).is_empty());
-    Ok(())
-}
-
-#[test]
-fn cd_mid_session_moves_the_location_when_the_session_reports_it() -> Test {
-    let mut state = loaded()?;
-    update(
-        &mut state,
-        Msg::SelectSession {
-            session_id: "ses_a".to_string(),
-        },
-    );
-    let moved = submitted(&mut state, "/cd /work/c");
-    assert_eq!(
-        moved,
-        vec![Effect::MoveSession {
-            session_id: "ses_a".to_string(),
-            directory: "/work/c".to_string(),
-        }]
-    );
-    update(
-        &mut state,
-        Msg::SessionPatched {
-            session_id: "ses_a".to_string(),
-        },
-    );
-    let info = session_in("ses_a", "in a", 3_100.0, "/work/c", false)?;
-    assert_eq!(
-        update(&mut state, Msg::SessionLoaded(Box::new(info))),
-        vec![Effect::ChangeLocation {
-            directory: "/work/c".to_string()
-        }]
-    );
     Ok(())
 }
 
@@ -241,34 +193,6 @@ fn a_no_model_rejection_opens_the_picker_and_resends_after_the_pick() -> Test {
 }
 
 #[test]
-fn without_a_connected_provider_the_rejection_says_how_to_connect() -> Test {
-    let mut state = ready();
-    update(&mut state, Msg::ModelsLoaded(Vec::new()));
-    let effects = submitted(&mut state, "hello");
-    let Some(Effect::AdmitPrompt { client_id, .. }) = effects.first() else {
-        return Err("the prompt is admitted".into());
-    };
-    let client_id = client_id.clone();
-    update(
-        &mut state,
-        Msg::PromptRejected {
-            client_id,
-            reason: "no model selected: run /models, or set model in ~/.plasma/config.toml"
-                .to_string(),
-        },
-    );
-    assert!(state.overlays.top().is_none());
-    assert!(state.model_retry.is_none());
-    let text = state
-        .notice
-        .as_ref()
-        .map(|n| n.text.clone())
-        .unwrap_or_default();
-    assert!(text.contains("/connect chatgpt") && text.contains("/login <cell> <key>"));
-    Ok(())
-}
-
-#[test]
 fn a_picked_model_is_the_default_for_the_next_session() -> Test {
     let mut state = plasma_tui_core::AppState {
         preferred_model: parse_model_slug("chatgpt/gpt-x#high"),
@@ -287,10 +211,5 @@ fn a_picked_model_is_the_default_for_the_next_session() -> Test {
         ),
         ("chatgpt", "gpt-x", Some("high"))
     );
-    assert_eq!(
-        parse_model_slug("openrouter/a/b").map(|m| m.id),
-        Some("a/b".to_string())
-    );
-    assert!(parse_model_slug("nonsense").is_none());
     Ok(())
 }

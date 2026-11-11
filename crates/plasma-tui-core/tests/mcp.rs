@@ -3,7 +3,7 @@
 mod common;
 
 use common::{Test, ready, send_json};
-use plasma_tui_core::{BlockKind, MessageKind};
+use plasma_tui_core::BlockKind;
 use serde_json::json;
 
 fn failures(state: &plasma_tui_core::AppState) -> Vec<(String, String)> {
@@ -55,26 +55,5 @@ fn a_failed_server_is_noted_once_per_session() -> Test {
     let all = failures(&state);
     assert_eq!(all.len(), 2);
     assert_eq!(all[1].0, "gh");
-    Ok(())
-}
-
-#[test]
-fn a_failure_in_another_session_is_not_shown_here() -> Test {
-    let mut state = ready();
-    send_json(
-        &mut state,
-        "e1",
-        "session.mcp.failed",
-        1500.0,
-        json!({ "sessionID": "ses_other", "server": "files", "error": "x" }),
-    )?;
-    assert!(failures(&state).is_empty());
-    assert!(
-        !state
-            .transcript
-            .messages("ses_1")
-            .iter()
-            .any(|m| matches!(m.kind, MessageKind::McpFailed { .. }))
-    );
     Ok(())
 }

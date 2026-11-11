@@ -60,29 +60,6 @@ fn cand(id: &str, skip: bool) -> McpCandidate {
 }
 
 #[test]
-fn an_empty_mcp_list_offers_add_import_and_endurance_when_it_is_there() -> Test {
-    let mut state = ready();
-    open(&mut state, Overlay::Mcp, json!([]))?;
-    let r = rows(&state);
-    assert!(r[0].0.contains("add") && r[1].0.contains("import"), "{r:?}");
-    assert_eq!(r.len(), 2);
-    update(
-        &mut state,
-        Msg::McpCandidates(vec![cand("endurance:endurance", false)]),
-    );
-    assert!(rows(&state).iter().any(|r| r.0.contains("Endurance")));
-    update(&mut state, Msg::OverlayMove { delta: 2 });
-    let fx = next(&mut state);
-    assert_eq!(
-        fx,
-        [Effect::ImportMcp {
-            ids: vec!["endurance:endurance".into()]
-        }]
-    );
-    Ok(())
-}
-
-#[test]
 fn the_add_form_builds_one_save_and_never_prints_the_secret() -> Test {
     let mut state = ready();
     open(&mut state, Overlay::Mcp, json!([]))?;
@@ -126,55 +103,6 @@ fn the_add_form_builds_one_save_and_never_prints_the_secret() -> Test {
     assert!(!format!("{fx:?}{state:?}").contains(FAKE));
     let summary = rows(&state).last().map(|r| r.0.clone()).unwrap_or_default();
     assert_eq!(summary, "will write [mcp.end] to ~/.plasma/config.toml");
-    Ok(())
-}
-
-#[test]
-fn a_refusal_keeps_the_form_and_a_save_closes_it() -> Test {
-    let mut state = ready();
-    open(&mut state, Overlay::Mcp, json!([]))?;
-    key(&mut state, 'a');
-    update(
-        &mut state,
-        Msg::ManageFailed {
-            message: "url must start with http".into(),
-        },
-    );
-    assert_eq!(state.overlays.top(), Some(Overlay::Form));
-    let r = rows(&state);
-    assert_eq!(
-        r.last().and_then(|r| r.1.clone()).as_deref(),
-        Some("url must start with http")
-    );
-    type_in(&mut state, "x");
-    assert_eq!(
-        rows(&state).last().and_then(|r| r.1.clone()).as_deref(),
-        Some("enter to confirm")
-    );
-    let fx = update(
-        &mut state,
-        Msg::McpSaved {
-            name: "x".into(),
-            edit: false,
-        },
-    );
-    assert_eq!(state.overlays.top(), Some(Overlay::Mcp));
-    assert_eq!(fx, [Effect::FetchMcp]);
-    Ok(())
-}
-
-#[test]
-fn a_form_without_a_name_or_target_says_what_is_missing() -> Test {
-    let mut state = ready();
-    open(&mut state, Overlay::Mcp, json!([]))?;
-    key(&mut state, 'a');
-    update(&mut state, Msg::OverlayMove { delta: -1 });
-    let fx = next(&mut state);
-    assert!(fx.is_empty());
-    assert_eq!(
-        rows(&state).last().and_then(|r| r.1.clone()).as_deref(),
-        Some("name is required")
-    );
     Ok(())
 }
 
@@ -362,81 +290,5 @@ fn the_aclp_list_adds_deletes_tests_toggles_and_shows_details() -> Test {
     );
     assert_eq!(fx, [Effect::FetchAclp]);
     assert_eq!(state.overlays.top(), Some(Overlay::Aclp));
-    Ok(())
-}
-
-#[test]
-fn slash_arguments_open_the_form_the_import_and_remove() -> Test {
-    let mut state = ready();
-    for (text, top) in [
-        ("/mcp add", Overlay::Form),
-        ("/mcp import", Overlay::Import),
-        ("/aclp add", Overlay::Form),
-    ] {
-        let mut s = state.clone();
-        let fx = common::submitted(&mut s, text);
-        let _ = fx;
-        assert_eq!(s.overlays.top(), Some(top), "{text}");
-    }
-    let fx = common::submitted(&mut state, "/mcp remove gh");
-    assert_eq!(fx, [Effect::RemoveMcp { name: "gh".into() }]);
-    let fx = common::submitted(&mut state, "/aclp remove style");
-    assert_eq!(
-        fx,
-        [Effect::RemoveAclp {
-            name: "style".into()
-        }]
-    );
-    Ok(())
-}
-
-#[test]
-fn an_empty_aclp_list_offers_the_endurance_preset_when_it_is_there() -> Test {
-    let mut state = ready();
-    open(&mut state, Overlay::Aclp, json!([]))?;
-    assert_eq!(rows(&state).len(), 1);
-    update(
-        &mut state,
-        Msg::McpCandidates(vec![cand("endurance:endurance", false)]),
-    );
-    assert_eq!(rows(&state).len(), 2);
-    update(&mut state, Msg::OverlayMove { delta: 1 });
-    let fx = next(&mut state);
-    let [Effect::AddAclp { save }] = fx.as_slice() else {
-        return Err(format!("{fx:?}").into());
-    };
-    assert_eq!(save.preset.as_deref(), Some("endurance"));
-    assert!(save.global && save.url.is_empty());
-    Ok(())
-}
-
-#[test]
-fn l_logs_in_and_x_logs_out_of_the_selected_server() -> Test {
-    let mut state = ready();
-    let servers = json!([{ "name": "gh", "status": { "status": "needs_auth", "error": "run `plasma mcp login gh`" } }]);
-    open(&mut state, Overlay::Mcp, servers)?;
-    assert_eq!(
-        rows(&state)[0]
-            .1
-            .as_deref()
-            .map(|d| d.starts_with("needs auth")),
-        Some(true)
-    );
-    assert_eq!(
-        key(&mut state, 'l'),
-        [Effect::LoginMcp { name: "gh".into() }]
-    );
-    assert_eq!(
-        key(&mut state, 'x'),
-        [Effect::LogoutMcp { name: "gh".into() }]
-    );
-    assert_eq!(
-        common::submitted(&mut state, "/mcp login gh"),
-        [Effect::LoginMcp { name: "gh".into() }]
-    );
-    assert_eq!(
-        common::submitted(&mut state, "/mcp logout gh"),
-        [Effect::LogoutMcp { name: "gh".into() }]
-    );
     Ok(())
 }

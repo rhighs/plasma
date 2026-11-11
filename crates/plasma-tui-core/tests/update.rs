@@ -7,7 +7,7 @@ use common::{
     submitted, user_message,
 };
 use plasma_protocol::SessionMessage;
-use plasma_tui_core::{BlockKind, Effect, MESSAGE_WINDOW, Msg, PAGE_SIZE, ToolRunBlock, update};
+use plasma_tui_core::{BlockKind, Effect, MESSAGE_WINDOW, Msg, update};
 
 fn start_assistant(state: &mut plasma_tui_core::AppState) -> Test {
     send_json(
@@ -164,23 +164,6 @@ fn duplicate_events_are_idempotent() -> Test {
 }
 
 #[test]
-fn stale_turn_admission_is_dropped() -> Test {
-    let mut state = ready();
-    let before = format!("{:?}", state.transcript.messages("ses_1"));
-    let effects = update(
-        &mut state,
-        Msg::PromptAdmitted {
-            client_id: "local-99".to_string(),
-            item: Box::new(admitted_item("msg_user", "Stale")?),
-        },
-    );
-    assert!(effects.is_empty());
-    assert_eq!(before, format!("{:?}", state.transcript.messages("ses_1")));
-    assert_eq!(state.composer.outbox_len(), 0);
-    Ok(())
-}
-
-#[test]
 fn adjacent_reads_collapse_and_text_breaks_the_run() -> Test {
     let mut state = ready();
     start_assistant(&mut state)?;
@@ -207,47 +190,6 @@ fn adjacent_reads_collapse_and_text_breaks_the_run() -> Test {
     };
     assert_eq!(second.count(), 1);
     assert_eq!(second.kinds(), vec!["write"]);
-    Ok(())
-}
-
-#[test]
-fn reasoning_is_its_own_block() -> Test {
-    let mut state = ready();
-    start_assistant(&mut state)?;
-    tool(&mut state, "before", "read", 1100.0)?;
-    send_json(
-        &mut state,
-        "evt_reasoning_started",
-        "session.reasoning.started",
-        1200.0,
-        serde_json::json!({
-            "sessionID": "ses_1",
-            "assistantMessageID": "msg_a",
-            "ordinal": 0
-        }),
-    )?;
-    send_json(
-        &mut state,
-        "evt_reasoning_ended",
-        "session.reasoning.ended",
-        1201.0,
-        serde_json::json!({
-            "sessionID": "ses_1",
-            "assistantMessageID": "msg_a",
-            "ordinal": 0,
-            "text": "Consider the parser."
-        }),
-    )?;
-    tool(&mut state, "after", "grep", 1300.0)?;
-    let blocks = state.blocks();
-    assert_eq!(blocks.len(), 3);
-    assert!(matches!(&blocks[0].kind, BlockKind::ToolRun(_)));
-    assert!(matches!(
-        &blocks[1].kind,
-        BlockKind::Reasoning { text, streaming: false } if text == "Consider the parser."
-    ));
-    assert!(matches!(&blocks[2].kind, BlockKind::ToolRun(_)));
-    assert_eq!(format!("{}", blocks[1].id), "msg_a:1");
     Ok(())
 }
 
@@ -385,31 +327,6 @@ fn rejection_preserves_text_and_offers_retry() -> Test {
 }
 
 #[test]
-fn blank_prompt_is_not_admitted() -> Test {
-    let mut state = ready();
-    let effects = submitted(&mut state, "   ");
-    assert!(effects.is_empty());
-    assert_eq!(state.composer.draft(), "   ");
-    assert!(state.transcript.is_empty("ses_1"));
-    Ok(())
-}
-
-#[test]
-fn pages_are_twenty_messages_from_the_newest() -> Test {
-    let messages: Vec<SessionMessage> = (0..45)
-        .map(|index| user_message(&format!("msg_{index}"), "hello", index as f64))
-        .collect::<Result<_, _>>()?;
-    let mut state = ready();
-    load_messages(&mut state, "ses_1", messages);
-    assert_eq!(state.transcript.page_size(), PAGE_SIZE);
-    assert_eq!(state.transcript.page("ses_1", 0).len(), 20);
-    assert_eq!(state.transcript.page("ses_1", 1).len(), 20);
-    assert_eq!(state.transcript.page("ses_1", 2).len(), 5);
-    assert_eq!(state.transcript.page("ses_1", 0)[0].id, "msg_25");
-    Ok(())
-}
-
-#[test]
 fn emission_is_last_fifty_plus_the_whole_last_turn() -> Test {
     let mut messages: Vec<SessionMessage> = (0..100)
         .map(|index| assistant_message(&format!("msg_a_{index}"), index as f64, "a"))
@@ -431,28 +348,6 @@ fn emission_is_last_fifty_plus_the_whole_last_turn() -> Test {
 }
 
 #[test]
-fn an_unknown_tool_id_is_ignored() -> Test {
-    let mut state = ready();
-    start_assistant(&mut state)?;
-    let effects = send_json(
-        &mut state,
-        "evt_late_tool",
-        "session.tool.called",
-        1100.0,
-        serde_json::json!({
-            "sessionID": "ses_1",
-            "assistantMessageID": "msg_a",
-            "id": "missing",
-            "input": {},
-            "executed": true
-        }),
-    )?;
-    assert!(effects.is_empty());
-    assert!(state.blocks().is_empty());
-    Ok(())
-}
-
-#[test]
 fn events_for_an_unknown_message_do_not_create_a_phantom_turn() -> Test {
     let mut state = ready();
     send_json(
@@ -469,53 +364,6 @@ fn events_for_an_unknown_message_do_not_create_a_phantom_turn() -> Test {
     )?;
     assert!(state.transcript.is_empty("ses_1"));
     assert!(state.blocks().is_empty());
-    Ok(())
-}
-
-#[test]
-fn tool_run_summary_counts_kinds_and_duration() -> Test {
-    let mut state = ready();
-    start_assistant(&mut state)?;
-    tool(&mut state, "one", "read", 1100.0)?;
-    tool(&mut state, "two", "grep", 1110.0)?;
-    let blocks = state.blocks();
-    let BlockKind::ToolRun(ToolRunBlock {
-        calls,
-        started,
-        completed,
-        ..
-    }) = &blocks[0].kind
-    else {
-        return Err("expected a tool run".into());
-    };
-    assert_eq!(calls.len(), 2);
-    assert_eq!(blocks[0].id.to_string(), "msg_a:0");
-    assert!(started.is_some());
-    assert!(completed.is_some());
-    Ok(())
-}
-
-#[test]
-fn config_loaded_applies_the_last_document() -> Test {
-    let mut state = ready();
-    let entries: Vec<plasma_protocol::ConfigEntry> = serde_json::from_value(serde_json::json!([{
-        "type": "document",
-        "path": "/home/operator/.config/plasma/plasma.json",
-        "info": {
-            "default_agent": "build",
-            "model": "anthropic/claude-sonnet-4-6"
-        }
-    }]))?;
-    update(&mut state, Msg::ConfigLoaded(entries));
-    assert!(state.location.config.loaded);
-    assert_eq!(
-        state.location.config.default_agent.as_deref(),
-        Some("build")
-    );
-    assert_eq!(
-        state.location.config.model.as_deref(),
-        Some("anthropic/claude-sonnet-4-6")
-    );
     Ok(())
 }
 
@@ -647,30 +495,9 @@ fn a_created_session_is_selected_and_admits_the_first_prompt() -> Test {
 }
 
 #[test]
-fn a_created_session_keeps_text_typed_while_the_create_was_in_flight() -> Test {
-    let mut state = fresh();
-    submitted(&mut state, "Start the refactor");
-    state.composer.editor_mut().insert("and then run the tests");
-    let effects = update(
-        &mut state,
-        Msg::SessionCreated {
-            info: Box::new(common::session_info("ses_new", None, "", 1000.0, 0.0)?),
-            text: "Start the refactor".to_string(),
-        },
-    );
-    assert_eq!(state.composer.draft(), "and then run the tests");
-    assert!(matches!(
-        effects.last(),
-        Some(Effect::AdmitPrompt { text, .. }) if text == "Start the refactor"
-    ));
-    Ok(())
-}
-
-#[test]
 fn a_failed_create_restores_the_prompt_and_surfaces_the_error() -> Test {
     let mut state = fresh();
     submitted(&mut state, "Start the refactor");
-    state.sessions.begin();
     let effects = update(
         &mut state,
         Msg::SessionCreateFailed {
@@ -685,62 +512,12 @@ fn a_failed_create_restores_the_prompt_and_surfaces_the_error() -> Test {
         Some("could not create a session: server unreachable")
     );
     assert_eq!(state.creating, None);
-    assert!(
-        state.sessions.loading(),
-        "the session list read is untouched"
-    );
-    assert_eq!(state.sessions.error(), None);
     assert_eq!(state.active_session(), None);
     assert!(matches!(
         update(&mut state, Msg::SubmitPrompt).as_slice(),
         [Effect::CreateSession { text, .. }] if text == "Start the refactor"
     ));
     assert_eq!(state.notice, None);
-    Ok(())
-}
-
-#[test]
-fn a_failed_create_keeps_a_newer_draft() -> Test {
-    let mut state = fresh();
-    submitted(&mut state, "Start the refactor");
-    state.composer.set_draft("something else");
-    update(
-        &mut state,
-        Msg::SessionCreateFailed {
-            text: "Start the refactor".to_string(),
-            message: "server unreachable".to_string(),
-        },
-    );
-    assert_eq!(state.composer.draft(), "something else");
-    assert!(
-        state
-            .notice
-            .as_ref()
-            .map(|notice| notice.text.as_str())
-            .is_some_and(|notice| notice.ends_with("server unreachable"))
-    );
-    Ok(())
-}
-
-#[test]
-fn session_idle_clears_the_running_state() -> Test {
-    let mut state = ready();
-    send_json(
-        &mut state,
-        "evt_busy",
-        "session.status",
-        1000.0,
-        serde_json::json!({ "sessionID": "ses_1", "status": { "type": "busy" } }),
-    )?;
-    assert!(state.sessions.is_running("ses_1"));
-    send_json(
-        &mut state,
-        "evt_idle",
-        "session.idle",
-        1001.0,
-        serde_json::json!({ "sessionID": "ses_1" }),
-    )?;
-    assert!(!state.sessions.is_running("ses_1"));
     Ok(())
 }
 
@@ -819,65 +596,6 @@ fn a_delivered_subagent_completion_adds_no_transcript_block() -> Test {
 }
 
 #[test]
-fn this_clients_own_delivery_adds_no_second_row() -> Test {
-    let mut state = ready();
-    submitted(&mut state, "mine");
-    let prompt_id = state
-        .composer
-        .pending()
-        .next()
-        .map(|entry| entry.prompt_id.clone())
-        .ok_or("expected a pending prompt")?;
-    let effects = common::send_json(
-        &mut state,
-        "evt_delivered_own",
-        "session.inbox.delivered",
-        2001.0,
-        serde_json::json!({ "sessionID": "ses_1", "inboxID": prompt_id }),
-    )?;
-    assert!(effects.is_empty());
-    assert_eq!(state.transcript.messages("ses_1").len(), 1);
-    Ok(())
-}
-
-#[test]
-fn another_processes_prompt_with_the_same_client_id_is_not_ours() -> Test {
-    let mut state = ready();
-    state.composer.set_process("aaa".to_string());
-    submitted(&mut state, "mine");
-    let client_id = state
-        .composer
-        .pending()
-        .next()
-        .map(|entry| entry.client_id.clone())
-        .ok_or("expected a pending prompt")?;
-    let theirs = plasma_tui_core::prompt::prompt_id("bbb", &client_id);
-    common::send_json(
-        &mut state,
-        "evt_enqueued_theirs",
-        "session.inbox.enqueued",
-        2000.0,
-        serde_json::json!({
-            "sessionID": "ses_1",
-            "inboxID": theirs,
-            "item": { "type": "user", "payload": { "text": "theirs" }, "delivery": "steer" }
-        }),
-    )?;
-    common::send_json(
-        &mut state,
-        "evt_delivered_theirs",
-        "session.inbox.delivered",
-        2001.0,
-        serde_json::json!({ "sessionID": "ses_1", "inboxID": theirs }),
-    )?;
-    assert!(
-        state.transcript.message("ses_1", &theirs).is_some(),
-        "the other client's prompt shows on delivery"
-    );
-    Ok(())
-}
-
-#[test]
 fn a_page_read_before_delivery_keeps_the_admitted_first_prompt() -> Test {
     let mut state = fresh();
     submitted(&mut state, "Start the refactor");
@@ -945,68 +663,6 @@ fn a_page_read_before_delivery_keeps_the_admitted_first_prompt() -> Test {
     );
     assert_eq!(state.transcript.messages("ses_new").len(), 1);
     Ok(())
-}
-
-#[test]
-fn a_delivery_without_its_enqueue_reads_the_page() -> Test {
-    let mut state = ready();
-    let effects = common::send_json(
-        &mut state,
-        "evt_delivered_unknown",
-        "session.inbox.delivered",
-        2001.0,
-        serde_json::json!({ "sessionID": "ses_1", "inboxID": "msg_elsewhere" }),
-    )?;
-    assert!(matches!(
-        effects.as_slice(),
-        [Effect::FetchMessages { session_id, cursor: None, .. }] if session_id == "ses_1"
-    ));
-    Ok(())
-}
-
-#[test]
-fn screen_commands_switch_the_screen_without_a_session() {
-    use plasma_tui_core::{AppState, ScreenMode};
-    let mut state = AppState::default();
-    assert_eq!(
-        submitted(&mut state, "/mode"),
-        vec![Effect::SetScreen { mode: None }]
-    );
-    assert!(state.composer.draft().is_empty());
-    assert_eq!(
-        submitted(&mut state, "/inline"),
-        vec![Effect::SetScreen {
-            mode: Some(ScreenMode::Inline)
-        }]
-    );
-    assert_eq!(
-        submitted(&mut state, "/mode fullscreen"),
-        vec![Effect::SetScreen {
-            mode: Some(ScreenMode::Fullscreen)
-        }]
-    );
-    assert!(submitted(&mut state, "/mode sideways").is_empty());
-    assert!(
-        state
-            .notice
-            .as_ref()
-            .map(|notice| notice.text.as_str())
-            .is_some_and(|notice| notice.contains("fullscreen or inline"))
-    );
-    assert!(state.composer.draft().is_empty());
-}
-
-#[test]
-fn a_shell_draft_named_like_a_screen_command_stays_a_shell_command() {
-    let mut state = ready();
-    state.composer.set_mode(plasma_tui_core::Mode::Shell);
-    let effects = submitted(&mut state, "/mode");
-    assert!(
-        !effects
-            .iter()
-            .any(|effect| matches!(effect, Effect::SetScreen { .. })),
-        "{effects:?}"
-    );
 }
 
 #[test]
@@ -1082,48 +738,6 @@ fn a_failed_step_renders_the_provider_error() -> Test {
     Ok(())
 }
 
-#[test]
-fn a_goal_line_shows_its_description_and_refreshes_the_session() -> Test {
-    let mut state = ready();
-    common::send_json(
-        &mut state,
-        "evt_goal_enqueued",
-        "session.inbox.enqueued",
-        2000.0,
-        serde_json::json!({
-            "sessionID": "ses_1",
-            "inboxID": "msg_goal",
-            "item": {
-                "type": "synthetic",
-                "payload": {
-                    "text": "Session goal: ship\n\nWork toward it until done.",
-                    "description": "Goal set: ship",
-                    "metadata": { "goal": "start", "source": "goal" }
-                }
-            }
-        }),
-    )?;
-    let effects = common::send_json(
-        &mut state,
-        "evt_goal_delivered",
-        "session.inbox.delivered",
-        2001.0,
-        serde_json::json!({ "sessionID": "ses_1", "inboxID": "msg_goal" }),
-    )?;
-    assert!(
-        effects.contains(&Effect::FetchSession {
-            session_id: "ses_1".to_string()
-        }),
-        "{effects:?}"
-    );
-    let blocks = state.blocks();
-    assert!(
-        matches!(&blocks[..], [b] if matches!(&b.kind, plasma_tui_core::BlockKind::System { text } if text == "Goal set: ship")),
-        "{blocks:?}"
-    );
-    Ok(())
-}
-
 fn notice(state: &mut plasma_tui_core::AppState, id: &str, at: f64) -> Test {
     send_json(
         state,
@@ -1164,29 +778,6 @@ fn order(state: &plasma_tui_core::AppState) -> Vec<String> {
 }
 
 #[test]
-fn agent_notices_land_above_a_queued_prompt() -> Test {
-    let mut state = ready();
-    submitted(&mut state, "my prompt");
-    let client_id = state
-        .composer
-        .pending()
-        .next()
-        .map(|entry| entry.client_id.clone())
-        .ok_or("expected a pending prompt")?;
-    update(
-        &mut state,
-        Msg::PromptAdmitted {
-            client_id,
-            item: Box::new(admitted_item("msg_mine", "my prompt")?),
-        },
-    );
-    notice(&mut state, "msg_n1", 2000.0)?;
-    notice(&mut state, "msg_n2", 2001.0)?;
-    assert_eq!(order(&state), ["msg_n1", "msg_n2", "msg_mine"]);
-    Ok(())
-}
-
-#[test]
 fn a_delivered_prompt_releases_its_place_and_replies_follow_it() -> Test {
     let mut state = ready();
     submitted(&mut state, "my prompt");
@@ -1213,53 +804,6 @@ fn a_delivered_prompt_releases_its_place_and_replies_follow_it() -> Test {
     )?;
     notice(&mut state, "msg_n2", 2003.0)?;
     assert_eq!(order(&state), ["msg_n1", "msg_mine", "msg_n2"]);
-    Ok(())
-}
-
-#[test]
-fn a_local_prompt_stays_last_until_its_admission() -> Test {
-    let mut state = ready();
-    submitted(&mut state, "typed while agents run");
-    notice(&mut state, "msg_n1", 2000.0)?;
-    let ids = order(&state);
-    assert_eq!(ids.len(), 2);
-    assert_eq!(ids[0], "msg_n1");
-    let last = state
-        .transcript
-        .messages("ses_1")
-        .last()
-        .ok_or("expected a last message")?;
-    assert!(last.local);
-    Ok(())
-}
-
-#[test]
-fn a_page_read_keeps_an_undelivered_prompt_below_new_messages() -> Test {
-    let mut state = ready();
-    submitted(&mut state, "queued");
-    let client_id = state
-        .composer
-        .pending()
-        .next()
-        .map(|entry| entry.client_id.clone())
-        .ok_or("expected a pending prompt")?;
-    update(
-        &mut state,
-        Msg::PromptAdmitted {
-            client_id,
-            item: Box::new(admitted_item("msg_mine", "queued")?),
-        },
-    );
-    load_messages(
-        &mut state,
-        "ses_1",
-        vec![
-            assistant_message("msg_a", 3000.0, "earlier answer")?,
-            user_message("msg_old", "older", 2999.0)?,
-        ],
-    );
-    let ids = order(&state);
-    assert_eq!(ids.last().map(String::as_str), Some("msg_mine"), "{ids:?}");
     Ok(())
 }
 

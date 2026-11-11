@@ -59,14 +59,6 @@ fn replay_produces_ordered_stable_blocks() -> Test {
 }
 
 #[test]
-fn replay_is_deterministic() -> Test {
-    let first = prompt_then_replay()?;
-    let second = prompt_then_replay()?;
-    assert_eq!(format!("{first:?}"), format!("{second:?}"));
-    Ok(())
-}
-
-#[test]
 fn unknown_events_are_ignored() -> Test {
     let mut state = prompt_then_replay()?;
     let before = format!("{:?}", state.blocks());

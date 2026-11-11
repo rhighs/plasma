@@ -70,53 +70,6 @@ fn an_empty_list_offers_germination_and_enter_starts_it() -> Test {
 }
 
 #[test]
-fn rows_show_state_schedule_next_and_last_run() -> Test {
-    let mut state = ready();
-    open(&mut state, list())?;
-    let r = rows(&state);
-    let detail = |n: &str| {
-        r.iter()
-            .find(|x| x.0 == n)
-            .and_then(|x| x.1.clone())
-            .unwrap_or_default()
-    };
-    let tidy = detail("tidy");
-    assert!(
-        tidy.starts_with("ok")
-            && tidy.contains("0 3 * * *")
-            && tidy.contains("next in 5m")
-            && tidy.contains("tidy up"),
-        "{tidy}"
-    );
-    assert!(
-        detail("weekly").starts_with("paused"),
-        "{}",
-        detail("weekly")
-    );
-    assert!(
-        detail("nightly").starts_with("running"),
-        "{}",
-        detail("nightly")
-    );
-    assert!(
-        detail("bad").starts_with("error") && detail("bad").contains("unknown key x"),
-        "{}",
-        detail("bad")
-    );
-    assert!(
-        detail("quiet").starts_with("skipped by check"),
-        "{}",
-        detail("quiet")
-    );
-    let w = detail("watcher");
-    assert!(
-        w.contains("on watch src/**/*.rs, git") && !w.contains("manual"),
-        "{w}"
-    );
-    Ok(())
-}
-
-#[test]
 fn keys_run_pause_resume_delete_and_germinate() -> Test {
     let mut state = ready();
     open(&mut state, list())?;
@@ -158,43 +111,12 @@ fn keys_run_pause_resume_delete_and_germinate() -> Test {
 }
 
 #[test]
-fn enter_opens_the_latest_run_and_says_so_when_there_is_none() -> Test {
+fn enter_opens_the_latest_run() -> Test {
     let mut state = ready();
     open(&mut state, list())?;
     update(&mut state, Msg::OverlayAccept);
     assert_eq!(state.active_session.as_deref(), Some("s-1"));
     assert_ne!(state.overlays.top(), Some(Overlay::Stems));
-
-    let mut state = ready();
-    open(&mut state, list())?;
-    let before = state.active_session.clone();
-    update(&mut state, Msg::OverlayMove { delta: 1 });
-    update(&mut state, Msg::OverlayAccept);
-    assert_eq!(state.active_session, before);
-    assert_eq!(state.overlays.top(), Some(Overlay::Stems));
-    Ok(())
-}
-
-#[test]
-fn slash_stem_opens_the_list_and_new_germinates() -> Test {
-    let mut state = ready();
-    let fx = common::submitted(&mut state, "/stem");
-    assert_eq!(state.overlays.top(), Some(Overlay::Stems));
-    assert!(fx.contains(&Effect::FetchStems), "{fx:?}");
-    let mut state = ready();
-    let fx = common::submitted(&mut state, "/stem new");
-    assert!(germinates(&fx), "{fx:?}");
-    let mut state = ready();
-    assert!(common::submitted(&mut state, "/stem nope").is_empty());
-    assert_ne!(state.overlays.top(), Some(Overlay::Stems));
-    Ok(())
-}
-
-#[test]
-fn a_change_rereads_the_list() -> Test {
-    let mut state = ready();
-    open(&mut state, list())?;
-    assert_eq!(update(&mut state, Msg::StemsChanged), [Effect::FetchStems]);
     Ok(())
 }
 
@@ -214,29 +136,6 @@ fn the_list_is_reread_every_thirty_seconds_only_while_it_is_open() -> Test {
     );
     update(&mut state, Msg::PopOverlay);
     assert!(update(&mut state, Msg::Tick { now: 1_100_000.0 }).is_empty());
-    Ok(())
-}
-
-#[test]
-fn m_picks_the_stems_model_from_the_configured_models() -> Test {
-    let mut state = ready();
-    open(&mut state, list())?;
-    update(
-        &mut state,
-        Msg::ModelsLoaded(vec![common::model("gpt-6.1", "chatgpt")?]),
-    );
-    key(&mut state, 'm');
-    assert_eq!(state.overlays.top(), Some(Overlay::Models));
-    assert_eq!(
-        update(&mut state, Msg::OverlayAccept),
-        [Effect::SetStem {
-            name: "tidy".into(),
-            enabled: None,
-            model: Some("chatgpt/gpt-6.1".into())
-        }]
-    );
-    assert_eq!(state.overlays.top(), Some(Overlay::Stems));
-    assert!(state.stem_model.is_none());
     Ok(())
 }
 

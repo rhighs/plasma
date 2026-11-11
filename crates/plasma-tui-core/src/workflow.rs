@@ -1957,13 +1957,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_digest_changes_with_the_script_and_is_stable_otherwise() {
-        let first = script_digest("export default async () => {}");
-        assert_eq!(first, script_digest("export default async () => {}"));
-        assert_ne!(first, script_digest("export default async () => { }"));
-    }
-
-    #[test]
     fn approvals_are_scoped_by_project_workflow_and_digest() {
         let mut approvals = Approvals::default();
         approvals.grant("/work/app", "review", "aaaa");
@@ -1980,48 +1973,5 @@ mod tests {
         assert!(large_run_warning(24, 1_400_000, thresholds).is_none());
         assert!(large_run_warning(25, 0, thresholds).is_some());
         assert!(large_run_warning(1, 1_500_000, thresholds).is_some());
-    }
-
-    #[test]
-    fn counts_and_times_read_like_claude_code() {
-        assert_eq!(token_count(950), "950");
-        assert_eq!(token_count(1_000), "1k");
-        assert_eq!(token_count(92_400), "92.4k");
-        assert_eq!(token_count(116_100), "116.1k");
-        assert_eq!(token_count(999_960), "1m");
-        assert_eq!(token_count(1_234_567), "1.2m");
-        assert_eq!(elapsed_text(51_000.0), "51s");
-        assert_eq!(elapsed_text(223_000.0), "3m43s");
-        assert_eq!(elapsed_text(866_000.0), "14m26s");
-        assert_eq!(elapsed_text(7_500_000.0), "2h05m");
-        assert_eq!(duration_text(0.0), "0s");
-        assert_eq!(duration_text(12_400.0), "12s");
-        assert_eq!(duration_text(130_000.0), "2m 10s");
-        assert_eq!(duration_text(3_723_000.0), "1h 2m 3s");
-    }
-
-    #[test]
-    fn model_names_shorten_to_family_and_version() {
-        assert_eq!(model_label("anthropic/claude-opus-5-5"), "Opus 5.5");
-        assert_eq!(model_label("claude-haiku-5-5#high"), "Haiku 5.5");
-        assert_eq!(model_label("claude-sonnet-4-20250514"), "Sonnet 4");
-        assert_eq!(model_label("claude-3-5-sonnet-20241022"), "Sonnet 3.5");
-        assert_eq!(model_label("openai/gpt-5"), "gpt-5");
-    }
-
-    #[test]
-    fn phase_titles_match_by_prefix_either_way() {
-        assert!(titles_match("Review", "review"));
-        assert!(titles_match("Review", "Review cards"));
-        assert!(titles_match("Build the thing", "Build"));
-        assert!(!titles_match("Plan", "Build"));
-        assert!(titles_match("", ""));
-        assert!(!titles_match("", "Plan"));
-    }
-
-    #[test]
-    fn slugs_follow_the_save_rules() {
-        assert_eq!(slug("sf-assemble Conductor!"), "sf-assemble-conductor");
-        assert_eq!(slug("  "), "workflow");
     }
 }

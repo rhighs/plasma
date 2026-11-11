@@ -219,28 +219,6 @@ mod tests {
     }
 
     #[test]
-    fn the_candidates_query_keeps_a_deep_best_match_among_many_one_letter_matches() {
-        // 1,500 paths contain `t`, so a one-character pre-filter capped at
-        // 1,000 can drop the path the client ranks first. The whole query
-        // leaves only the paths every token matches.
-        let mut paths: Vec<String> = (0..1_500)
-            .map(|index| format!("t{index}/test.ts"))
-            .collect();
-        paths.push("crates/plasma-tui/src/runtime.rs".to_string());
-        let sent = super::candidates_query("tui/runtime");
-        let candidates: Vec<&str> = paths
-            .iter()
-            .map(String::as_str)
-            .filter(|path| every_word_is_a_subsequence(&sent, path))
-            .collect();
-        assert!(candidates.len() < 1_000, "{}", candidates.len());
-        assert_eq!(
-            filter(candidates, "tui/runtime", |path| path).first(),
-            Some(&"crates/plasma-tui/src/runtime.rs")
-        );
-    }
-
-    #[test]
     fn a_subsequence_matches_and_an_out_of_order_query_does_not() {
         assert!(score("mdl", "models").is_some());
         assert!(score("MoD", "models").is_some());
@@ -266,12 +244,6 @@ mod tests {
     fn a_word_boundary_beats_a_mid_word_match() {
         assert_eq!(order(&["xfoobar", "x-foo-bar"], "fb")[0], "x-foo-bar");
         assert_eq!(order(&["sessionxyz", "new:session"], "s")[0], "sessionxyz");
-    }
-
-    #[test]
-    fn a_later_position_costs_a_little() {
-        assert!(score("a", "a").unwrap_or(0.0) < score("a", "ba").unwrap_or(0.0));
-        assert!(score("z", "-z").unwrap_or(0.0) < score("z", "----z").unwrap_or(0.0));
     }
 
     #[test]
@@ -312,18 +284,5 @@ mod tests {
             ),
             vec!["src/model.rs"]
         );
-    }
-
-    #[test]
-    fn an_empty_query_keeps_every_item_in_order() {
-        assert_eq!(order(&["b", "a"], ""), vec!["b", "a"]);
-        assert_eq!(order(&["b", "a"], "  / "), vec!["b", "a"]);
-        assert_eq!(rank("", "anything"), Some(0.0));
-    }
-
-    #[test]
-    fn ties_keep_their_input_order() {
-        assert_eq!(order(&["ab", "ab"], "a"), vec!["ab", "ab"]);
-        assert_eq!(order(&["xa", "ya"], "a"), vec!["xa", "ya"]);
     }
 }

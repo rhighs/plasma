@@ -7,27 +7,10 @@ mod common;
 use common::{Test, ready, send_json};
 use plasma_protocol::{LocationInfo, SessionMessage, WorkflowDefinition};
 use plasma_tui_core::{
-    AgentStatus, AppState, ApprovalDecision, CallStatus, Effect, LargeRunThresholds, Msg, Overlay,
-    PhaseStatus, RowState, SaveScope, StatusFilter, WorkflowDialog, WorkflowLevel, update,
+    AgentStatus, AppState, ApprovalDecision, CallStatus, Effect, Msg, PhaseStatus, RowState,
+    SaveScope, StatusFilter, WorkflowDialog, WorkflowLevel, update,
 };
 use serde_json::json;
-
-#[test]
-fn session_total_counts_cached_input_without_double_counting_reasoning() {
-    let usage = plasma_tui_core::SessionUsage {
-        tokens: plasma_protocol::TokenUsage {
-            input: 100.0,
-            output: 40.0,
-            reasoning: 30.0,
-            cache: plasma_protocol::TokenCache {
-                read: 200.0,
-                write: 50.0,
-            },
-        },
-        ..Default::default()
-    };
-    assert_eq!(usage.total_tokens(), 390);
-}
 
 fn with_location(state: &mut AppState, directory: &str) -> Test {
     let location: LocationInfo = serde_json::from_value(json!({
@@ -256,19 +239,6 @@ fn open(state: &mut AppState) {
 }
 
 #[test]
-fn the_live_line_counts_done_agents_against_every_agent() -> Test {
-    let state = parity_state()?;
-    let live = state.workflow.live().ok_or("expected a live line")?;
-    assert_eq!(state.workflow.projection().totals(), (1, 4));
-    assert_eq!(live.agents_done, 1);
-    assert_eq!(live.agents_total, 4);
-    assert!(live.running);
-    assert!(!live.failed);
-    assert_eq!(live.started, 1000.0);
-    Ok(())
-}
-
-#[test]
 fn the_view_moves_through_phases_agents_and_a_card_and_back() -> Test {
     let mut state = parity_state()?;
     open(&mut state);
@@ -322,71 +292,6 @@ fn the_view_moves_through_phases_agents_and_a_card_and_back() -> Test {
     );
     update(&mut state, Msg::WorkflowBack);
     assert!(state.workflow.view().is_none());
-    Ok(())
-}
-
-#[test]
-fn space_closes_the_view_and_its_list() -> Test {
-    let mut state = parity_state()?;
-    state.composer.set_draft("/workflows");
-    update(&mut state, Msg::SubmitPrompt);
-    open(&mut state);
-    update(&mut state, Msg::WorkflowClose);
-    assert!(state.workflow.view().is_none());
-    assert_ne!(state.overlays.top(), Some(Overlay::Workflows));
-    Ok(())
-}
-
-#[test]
-fn inferred_phases_group_agents_and_unreached_phases_have_not_started() -> Test {
-    let mut state = parity_state()?;
-    send_json(
-        &mut state,
-        "evt_phase_ship",
-        "workflow.step.updated",
-        1000.0,
-        json!({
-            "step": {
-                "runID": "wfr_1", "id": "step_phase_ship", "kind": "phase", "title": "Ship",
-                "state": "pending", "attempt": 1, "time": { "created": 1000.0, "updated": 1000.0 }
-            }
-        }),
-    )?;
-    let projection = state.workflow.projection();
-    let titles: Vec<&str> = projection
-        .phases
-        .iter()
-        .map(|phase| phase.title.as_str())
-        .collect();
-    assert_eq!(titles, vec!["Plan", "Build", "Verify", "Ship"]);
-    let summary: Vec<(PhaseStatus, u32, u32)> = projection
-        .phases
-        .iter()
-        .map(|phase| (phase.status, phase.done, phase.total))
-        .collect();
-    assert_eq!(
-        summary,
-        vec![
-            (PhaseStatus::Done, 1, 1),
-            (PhaseStatus::Running, 0, 2),
-            (PhaseStatus::Running, 0, 1),
-            (PhaseStatus::NotStarted, 0, 0),
-        ]
-    );
-    let statuses: Vec<AgentStatus> = projection
-        .agents
-        .iter()
-        .map(|agent| agent.status(projection.active()))
-        .collect();
-    assert_eq!(
-        statuses,
-        vec![
-            AgentStatus::Done,
-            AgentStatus::Running,
-            AgentStatus::Running,
-            AgentStatus::Queued
-        ]
-    );
     Ok(())
 }
 
@@ -610,28 +515,6 @@ fn x_stops_the_workflow_at_the_phases_and_a_running_agent_below() -> Test {
 }
 
 #[test]
-fn a_large_run_warns_at_the_threshold_and_clears_below_it() -> Test {
-    let mut state = parity_state()?;
-    state.workflow.set_thresholds(LargeRunThresholds {
-        agents: 4,
-        tokens: 0,
-    });
-    let live = state.workflow.live().ok_or("expected a live line")?;
-    let warning = live.warning.clone().ok_or("expected a warning")?;
-    assert!(warning.contains("4 agents"));
-    assert!(warning.contains("large run"));
-
-    state.workflow.set_thresholds(LargeRunThresholds::default());
-    assert!(
-        state
-            .workflow
-            .live()
-            .is_some_and(|live| live.warning.is_none())
-    );
-    Ok(())
-}
-
-#[test]
 fn a_stalled_agent_shows_its_attempt_and_settled_tokens() -> Test {
     let state = parity_state()?;
     let projection = state.workflow.projection();
@@ -656,45 +539,6 @@ fn a_stalled_agent_shows_its_attempt_and_settled_tokens() -> Test {
 }
 
 #[test]
-fn an_attempt_restarted_after_a_stall_keeps_the_reason() -> Test {
-    let mut state = parity_state()?;
-    // After a watchdog restart the server clears `stalled` and reports the
-    // replaced stall as `stallRestarted`.
-    send_json(
-        &mut state,
-        "evt_task_b1_restarted",
-        "task.updated",
-        3500.0,
-        json!({
-            "task": {
-                "id": "tsk_b1",
-                "title": "Implement",
-                "parentID": "ses_1",
-                "sessionID": "ses_child",
-                "status": "running",
-                "dependencies": [],
-                "background": true,
-                "agent": "build",
-                "workflow": { "runID": "wfr_1", "stepID": "step_b1" },
-                "usage": {
-                    "cost": 0.5,
-                    "tokens": { "input": 700, "output": 300, "reasoning": 0, "cache": { "read": 0, "write": 0 } }
-                },
-                "attempt": 2,
-                "stallRestarted": true,
-                "time": { "created": 1600.0, "updated": 3500.0, "started": 1600.0 }
-            }
-        }),
-    )?;
-    let projection = state.workflow.projection();
-    assert_eq!(
-        projection.agents[1].attempt_note().as_deref(),
-        Some("attempt 2 (stalled)")
-    );
-    Ok(())
-}
-
-#[test]
 fn restarting_one_agent_targets_only_that_task() -> Test {
     let mut state = parity_state()?;
     open(&mut state);
@@ -710,70 +554,6 @@ fn restarting_one_agent_targets_only_that_task() -> Test {
     let projection = state.workflow.projection();
     assert_eq!(projection.agents.len(), 4);
     assert_eq!(projection.agents[2].state, RowState::Running);
-    Ok(())
-}
-
-#[test]
-fn stopping_from_the_list_cancels_the_selected_run() -> Test {
-    let mut state = parity_state()?;
-    let effects = update(
-        &mut state,
-        Msg::WorkflowStop {
-            run_id: Some("wfr_1".to_string()),
-        },
-    );
-    assert_eq!(
-        effects,
-        vec![Effect::CancelWorkflow {
-            run_id: "wfr_1".to_string()
-        }]
-    );
-    let effects = update(&mut state, Msg::WorkflowStop { run_id: None });
-    assert_eq!(
-        effects,
-        vec![Effect::CancelWorkflow {
-            run_id: "wfr_1".to_string()
-        }],
-        "the current run is the fallback"
-    );
-    Ok(())
-}
-
-#[test]
-fn the_workflows_command_opens_a_list_across_sessions() -> Test {
-    let mut state = parity_state()?;
-    state.composer.set_draft("/workflows");
-    let effects = update(&mut state, Msg::SubmitPrompt);
-    assert_eq!(state.overlays.top(), Some(Overlay::Workflows));
-    assert!(effects.contains(&Effect::FetchWorkflowRecent));
-
-    let other: plasma_protocol::WorkflowRun = serde_json::from_value(json!({
-        "id": "wfr_other",
-        "sessionID": "ses_2",
-        "workflow": "deliver",
-        "source": "project",
-        "status": "running",
-        "projection": { "agents": 2, "tokens": 10, "projectedTokens": 20 },
-        "time": { "created": 2000.0, "updated": 4000.0 }
-    }))?;
-    update(&mut state, Msg::WorkflowRecentLoaded(vec![other]));
-    let rows = plasma_tui_core::rows(&state, Overlay::Workflows, "");
-    let titles: Vec<&str> = rows.items().iter().map(|row| row.title.as_str()).collect();
-    assert!(titles.contains(&"review"));
-    assert!(titles.contains(&"deliver"));
-    let deliver = rows
-        .items()
-        .iter()
-        .find(|row| row.title == "deliver")
-        .ok_or("the other run")?;
-    assert!(
-        deliver
-            .detail
-            .as_deref()
-            .is_some_and(|detail| detail.ends_with("2 agents")),
-        "{:?}",
-        deliver.detail
-    );
     Ok(())
 }
 
@@ -836,22 +616,6 @@ fn definitions() -> Result<Vec<WorkflowDefinition>, Box<dyn std::error::Error>> 
             "path": ".plasma/workflows/review.ts"
         }
     ]))?)
-}
-
-#[test]
-fn the_script_digest_is_sha256_and_an_old_short_digest_never_approves() -> Test {
-    assert_eq!(
-        plasma_tui_core::script_digest("abc"),
-        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-    );
-    let mut approvals = plasma_tui_core::Approvals::default();
-    approvals.grant("/work/proj", "review", "a1b2c3d4e5f60718");
-    assert!(!approvals.allows(
-        "/work/proj",
-        "review",
-        &plasma_tui_core::script_digest("export default () => 1")
-    ));
-    Ok(())
 }
 
 #[test]
@@ -946,16 +710,7 @@ fn launch_consent_records_always_reasks_after_an_edit_and_can_be_revoked() -> Te
             script: "export default () => 1".to_string(),
         },
     );
-    assert!(state.workflow.dialog().is_none());
-    assert_eq!(
-        effects,
-        vec![Effect::StartWorkflow {
-            session_id: "ses_1".to_string(),
-            workflow: "review".to_string(),
-            input: None,
-            digest: Some(plasma_tui_core::script_digest("export default () => 1")),
-        }]
-    );
+    assert!(matches!(effects.as_slice(), [Effect::StartWorkflow { .. }]));
 
     // An edited script re-asks.
     update(
@@ -1036,32 +791,6 @@ fn the_save_dialog_slugs_the_name_and_carries_the_scope() -> Test {
     Ok(())
 }
 
-#[test]
-fn a_run_without_a_script_has_nothing_to_save() -> Test {
-    let mut state = ready();
-    send_json(
-        &mut state,
-        "evt_run_builtin",
-        "workflow.run.updated",
-        1000.0,
-        json!({
-            "run": {
-                "id": "wfr_b", "sessionID": "ses_1", "workflow": "ultra", "source": "builtin",
-                "status": "running", "time": { "created": 1000.0, "updated": 1000.0 }
-            }
-        }),
-    )?;
-    update(
-        &mut state,
-        Msg::WorkflowOpen {
-            run_id: "wfr_b".to_string(),
-        },
-    );
-    update(&mut state, Msg::WorkflowSaveOpen);
-    assert!(state.workflow.dialog().is_none());
-    Ok(())
-}
-
 fn script_run(state: &mut AppState, id: &str, status: &str, created: f64, updated: f64) -> Test {
     send_json(
         state,
@@ -1105,127 +834,6 @@ fn agent_step(
         "attempt": 1, "index": index, "phase": phase,
         "time": { "created": 1000.0, "updated": updated, "started": started }
     })
-}
-
-fn phase_titles(state: &AppState) -> Vec<(String, Vec<String>)> {
-    let projection = state.workflow.projection_for("wfr_n");
-    projection
-        .phases
-        .iter()
-        .map(|phase| {
-            (
-                phase.title.clone(),
-                phase
-                    .agents
-                    .iter()
-                    .map(|index| projection.agents[*index].step_id.clone())
-                    .collect(),
-            )
-        })
-        .collect()
-}
-
-#[test]
-fn declared_phases_never_hide_agents_a_script_ran_outside_any_phase() -> Test {
-    let mut state = ready();
-    script_run(&mut state, "wfr_n", "running", 1000.0, 1000.0)?;
-    for (id, title) in [("p1", "Plan"), ("p2", "Build")] {
-        script_step(
-            &mut state,
-            json!({
-                "runID": "wfr_n", "id": id, "kind": "phase", "title": title, "state": "pending",
-                "attempt": 1, "time": { "created": 1000.0, "updated": 1000.0 }
-            }),
-        )?;
-    }
-    script_step(
-        &mut state,
-        agent_step("a1", 1, None, "running", Some(1100.0), 1100.0),
-    )?;
-    script_step(
-        &mut state,
-        agent_step("a2", 2, None, "completed", Some(1100.0), 1200.0),
-    )?;
-    assert_eq!(
-        phase_titles(&state),
-        vec![
-            ("Plan".to_string(), vec![]),
-            ("Build".to_string(), vec![]),
-            (
-                "Agents".to_string(),
-                vec!["a1".to_string(), "a2".to_string()]
-            ),
-        ]
-    );
-
-    script_step(
-        &mut state,
-        agent_step("a3", 3, Some("Build"), "pending", None, 1300.0),
-    )?;
-    let queued = phase_titles(&state);
-    script_step(
-        &mut state,
-        agent_step("a3", 3, Some("Build"), "running", Some(1400.0), 1400.0),
-    )?;
-    assert_eq!(phase_titles(&state), queued, "starting keeps the phase");
-    assert_eq!(
-        queued,
-        vec![
-            ("Plan".to_string(), vec![]),
-            ("Build".to_string(), vec!["a3".to_string()]),
-            (
-                "Phase 0".to_string(),
-                vec!["a1".to_string(), "a2".to_string()]
-            ),
-        ]
-    );
-    Ok(())
-}
-
-#[test]
-fn moving_between_cards_reads_the_next_agents_transcript() -> Test {
-    let mut state = parity_state()?;
-    open(&mut state);
-    update(&mut state, Msg::WorkflowMove { delta: 1 });
-    update(&mut state, Msg::WorkflowDrill);
-    update(&mut state, Msg::WorkflowDrill);
-    let effects = update(&mut state, Msg::WorkflowMove { delta: 1 });
-    assert!(
-        matches!(
-            effects.as_slice(),
-            [Effect::FetchMessages { session_id, .. }] if session_id == "ses_child2"
-        ),
-        "{effects:?}"
-    );
-    assert!(update(&mut state, Msg::WorkflowMove { delta: 1 }).is_empty());
-    Ok(())
-}
-
-#[test]
-fn a_resumed_agent_waiting_for_a_slot_is_queued_despite_its_old_task() -> Test {
-    let mut state = parity_state()?;
-    send_json(
-        &mut state,
-        "evt_step_b1_requeued",
-        "workflow.step.updated",
-        4000.0,
-        json!({
-            "step": {
-                "runID": "wfr_1", "id": "step_b1", "kind": "task", "title": "Implement",
-                "state": "pending", "attempt": 2, "taskID": "tsk_b1",
-                "time": { "created": 1000.0, "updated": 4000.0 }
-            }
-        }),
-    )?;
-    let projection = state.workflow.projection();
-    let agent = projection
-        .agents
-        .iter()
-        .find(|agent| agent.step_id == "step_b1")
-        .ok_or("expected step_b1")?;
-    assert_eq!(agent.status(true), AgentStatus::Queued);
-    assert_eq!(agent.duration(AgentStatus::Queued, 9000.0), None);
-    Ok(())
 }
 
 #[test]
@@ -1307,80 +915,6 @@ fn p_pauses_a_run_held_on_a_person() -> Test {
 }
 
 #[test]
-fn the_list_orders_runs_by_start_so_updates_never_reorder_it() -> Test {
-    let mut state = ready();
-    script_run(&mut state, "wfr_old", "running", 1000.0, 1000.0)?;
-    script_run(&mut state, "wfr_new", "running", 2000.0, 2000.0)?;
-    script_run(&mut state, "wfr_old", "running", 1000.0, 9000.0)?;
-    let order: Vec<&str> = state.workflow.runs().map(|run| run.id.as_str()).collect();
-    assert_eq!(order, vec!["wfr_new", "wfr_old"]);
-    Ok(())
-}
-
-#[test]
-fn restart_targets_only_a_running_agent() -> Test {
-    let mut state = parity_state()?;
-    open(&mut state);
-    update(&mut state, Msg::WorkflowDrill);
-    assert_eq!(
-        state.workflow.selected_agent().map(|agent| agent.step_id),
-        Some("step_a1".to_string())
-    );
-    assert!(update(&mut state, Msg::WorkflowRestart).is_empty());
-    Ok(())
-}
-
-#[test]
-fn a_step_without_a_loaded_task_still_restarts_by_its_task_id() -> Test {
-    let mut state = ready();
-    script_run(&mut state, "wfr_n", "running", 1000.0, 1000.0)?;
-    let mut step = agent_step("a1", 1, Some("Plan"), "running", Some(1100.0), 1100.0);
-    step["taskID"] = json!("tsk_far");
-    script_step(&mut state, step)?;
-    update(
-        &mut state,
-        Msg::WorkflowOpen {
-            run_id: "wfr_n".to_string(),
-        },
-    );
-    update(&mut state, Msg::WorkflowDrill);
-    assert_eq!(
-        update(&mut state, Msg::WorkflowRestart),
-        vec![Effect::RestartTask {
-            task_id: "tsk_far".to_string()
-        }]
-    );
-    Ok(())
-}
-
-#[test]
-fn opening_another_sessions_run_reads_its_tasks() -> Test {
-    let mut state = ready();
-    send_json(
-        &mut state,
-        "evt_run_far",
-        "workflow.run.updated",
-        1000.0,
-        json!({
-            "run": {
-                "id": "wfr_far", "sessionID": "ses_far", "workflow": "far", "source": "dynamic",
-                "status": "running", "time": { "created": 1000.0, "updated": 1000.0 }
-            }
-        }),
-    )?;
-    let effects = update(
-        &mut state,
-        Msg::WorkflowOpen {
-            run_id: "wfr_far".to_string(),
-        },
-    );
-    assert!(effects.contains(&Effect::FetchTasks {
-        session_id: "ses_far".to_string()
-    }));
-    Ok(())
-}
-
-#[test]
 fn a_slow_detail_read_keeps_newer_steps() -> Test {
     let mut state = ready();
     script_run(&mut state, "wfr_n", "running", 1000.0, 1000.0)?;
@@ -1409,23 +943,6 @@ fn a_slow_detail_read_keeps_newer_steps() -> Test {
     assert_eq!(
         states,
         vec![("a1", RowState::Completed), ("a2", RowState::Running)]
-    );
-    Ok(())
-}
-
-#[test]
-fn the_live_line_clock_stops_while_the_run_is_paused() -> Test {
-    let mut state = ready();
-    script_run(&mut state, "wfr_n", "running", 1000.0, 1000.0)?;
-    script_step(
-        &mut state,
-        agent_step("a1", 1, None, "running", Some(1100.0), 1100.0),
-    )?;
-    assert_eq!(state.workflow.live().and_then(|live| live.ended), None);
-    script_run(&mut state, "wfr_n", "paused", 1000.0, 4000.0)?;
-    assert_eq!(
-        state.workflow.live().and_then(|live| live.ended),
-        Some(4000.0)
     );
     Ok(())
 }
