@@ -386,12 +386,12 @@ impl Hook for Aclp {
                 return ev
                     .notify(&self.client)
                     .map(|()| Outcome::Noop)
-                    .map_err(|e| e.to_string());
+                    .map_err(|e| causes(&e));
             }
             ev.request(&self.client, &self.schema)
                 .await
                 .map(|v| reply(&v, &self.b.name))
-                .map_err(|e| format!("ACLP endpoint {} failed: {e}", self.b.name))
+                .map_err(|e| format!("ACLP endpoint {} failed: {}", self.b.name, causes(&e)))
         })
     }
 
@@ -423,6 +423,22 @@ impl Hook for Aclp {
     fn restore(&self, s: Stats) {
         *self.stats.lock().unwrap_or_else(PoisonError::into_inner) = s;
     }
+}
+
+/// An error and its sources: aclp's transport error hides a timeout or a
+/// refused connection in its source.
+fn causes(e: &dyn std::error::Error) -> String {
+    let mut out = e.to_string();
+    let mut cur = e.source();
+    while let Some(c) = cur {
+        let c_msg = c.to_string();
+        if !out.contains(&c_msg) {
+            out.push_str(": ");
+            out.push_str(&c_msg);
+        }
+        cur = c.source();
+    }
+    out
 }
 
 fn reply(v: &Value, name: &str) -> Outcome {

@@ -1112,11 +1112,12 @@ async fn an_unreachable_aclp_request_endpoint_fails_closed() -> Test {
 }
 
 /// A turn that writes `b.txt` with one unreachable ACLP endpoint bound to
-/// `event`; returns whether the write ran and how the turn ended.
+/// `event`; returns whether the write ran, how the turn ended and the hook
+/// decisions it recorded.
 async fn dead_endpoint(
     event: &str,
     on_error: Option<OnError>,
-) -> Result<(bool, Value), Box<dyn std::error::Error>> {
+) -> Result<(bool, Value, String), Box<dyn std::error::Error>> {
     let e = env()?;
     let (url, _) = serve(vec![
         tool("call_1", "write", json!({"path": "b.txt", "content": "x"})),
@@ -1140,19 +1141,23 @@ async fn dead_endpoint(
     until(&mut rx, kind::TURN_FINISHED).await?;
     let evs = events(&k, &sid).await?;
     let reason = of(&evs, kind::TURN_FINISHED)[0].data["reason"].clone();
+    let decisions = of(&evs, kind::HOOK_DECISION)
+        .iter()
+        .map(|d| d.data.to_string())
+        .collect();
     k.shutdown().await;
-    Ok((e.work.join("b.txt").exists(), reason))
+    Ok((e.work.join("b.txt").exists(), reason, decisions))
 }
 
 #[tokio::test]
 async fn a_dead_endpoint_fails_open_on_a_prompt_and_closed_only_where_configured() -> Test {
-    assert_eq!(
-        dead_endpoint("input.submitted", None).await?,
-        (true, json!("stop"))
-    );
-    assert_eq!(
-        dead_endpoint("input.submitted", Some(OnError::Deny)).await?,
-        (false, json!("denied"))
+    let (ran, reason, _) = dead_endpoint("input.submitted", None).await?;
+    assert_eq!((ran, reason), (true, json!("stop")));
+    let (ran, reason, decisions) = dead_endpoint("input.submitted", Some(OnError::Deny)).await?;
+    assert_eq!((ran, reason), (false, json!("denied")));
+    assert!(
+        decisions.contains("ACLP transport failed: ") && decisions.contains("onnect"),
+        "the reason names the cause: {decisions}"
     );
     assert!(
         dead_endpoint("tool.requested", Some(OnError::Allow))

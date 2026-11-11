@@ -135,6 +135,41 @@ fn details(choice: &Value) -> String {
         .collect()
 }
 
+/// An error frame in an open stream. A gateway that already answered 200
+/// reports an upstream rate limit or overload here, so those stay retryable.
+fn stream_error(e: &Value) -> Error {
+    let msg = e
+        .get("message")
+        .and_then(Value::as_str)
+        .map_or_else(|| e.to_string(), str::to_owned);
+    let kind = e.get("type").and_then(Value::as_str).unwrap_or_default();
+    let code = match e.get("code") {
+        Some(Value::String(c)) => c.clone(),
+        Some(Value::Number(n)) => n.to_string(),
+        _ => String::new(),
+    };
+    let detail = [kind, code.as_str()]
+        .into_iter()
+        .filter(|d| !d.is_empty() && !msg.contains(*d))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let msg = if detail.is_empty() {
+        msg
+    } else {
+        format!("{msg} ({detail})")
+    };
+    let busy = matches!(code.as_str(), "429" | "500" | "502" | "503" | "529")
+        || matches!(
+            kind,
+            "rate_limit_error" | "throttling_error" | "overloaded_error"
+        );
+    if busy {
+        Error::Overloaded(msg)
+    } else {
+        Error::Provider(msg)
+    }
+}
+
 impl State {
     pub fn frame(&mut self, f: &Frame, out: &mut VecDeque<Delta>) -> Result<bool, Error> {
         if f.data == "[DONE]" {
@@ -143,11 +178,7 @@ impl State {
         }
         let v = json(&f.data)?;
         if let Some(e) = v.get("error") {
-            let msg = e
-                .get("message")
-                .and_then(Value::as_str)
-                .map_or_else(|| e.to_string(), str::to_owned);
-            return Err(Error::Provider(msg));
+            return Err(stream_error(e));
         }
         if let Some(u) = v.get("usage").filter(|u| u.is_object()) {
             let cached = num(u, "/prompt_tokens_details/cached_tokens");

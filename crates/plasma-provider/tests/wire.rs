@@ -504,6 +504,34 @@ async fn provider_error_event() -> Test {
 }
 
 #[tokio::test]
+async fn a_gateway_error_frame_names_its_type_and_a_rate_limit_retries() -> Test {
+    let frame = |kind: &str, code: &str| {
+        format!("data: {{\"error\": {{\"message\": \"Error processing stream start\", \"type\": \"{kind}\", \"param\": null, \"code\": \"{code}\"}}}}\n\ndata: [DONE]\n\n").into_bytes()
+    };
+    for (kind, code, retry) in [
+        ("rate_limit_error", "429", true),
+        ("invalid_request_error", "400", false),
+    ] {
+        let (url, _server) = serve(SSE_HEAD, vec![frame(kind, code)], Duration::ZERO).await?;
+        let s = stream(
+            &http_client()?,
+            &cell(Wire::OpenaiChat, &url),
+            None,
+            &request(),
+            IDLE,
+        )
+        .await?;
+        let out: Vec<_> = s.collect().await;
+        let want = format!("Error processing stream start ({kind} {code})");
+        assert!(
+            matches!(out.as_slice(), [Err(e)] if e.retryable() == retry && e.to_string().ends_with(&want)),
+            "{out:?}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_rate_limit_is_retryable_after_its_delay() -> Test {
     let head = "HTTP/1.1 429 Too Many Requests\r\nretry-after: 7\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
     let (url, _server) = serve(head, Vec::new(), Duration::ZERO).await?;
