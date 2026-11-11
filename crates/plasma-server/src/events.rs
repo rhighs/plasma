@@ -147,8 +147,14 @@ impl Translator {
                     "interrupted" => "session.execution.interrupted",
                     _ => "session.execution.succeeded",
                 };
+                let mut body = json!({ "sessionID": sid });
+                if ended == "session.execution.failed"
+                    && let Some(e) = d.get("error").filter(|e| !e.is_null())
+                {
+                    body["error"] = e.clone();
+                }
                 vec![
-                    (ended, json!({ "sessionID": sid })),
+                    (ended, body),
                     (
                         "session.status",
                         json!({ "sessionID": sid, "status": { "type": "idle" } }),

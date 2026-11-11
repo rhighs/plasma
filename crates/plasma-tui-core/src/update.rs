@@ -2531,10 +2531,18 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         },
         "session.execution.succeeded"
         | "session.execution.failed"
-        | "session.execution.interrupted" => match decode::<SessionRef>(event) {
+        | "session.execution.interrupted" => match decode::<TurnEnded>(event) {
             Some(data) => {
                 live_status(state, &data.session_id, SessionStatus::Idle);
                 state.transcript.clear_active_retry(&data.session_id);
+                if let Some(err) = data.error {
+                    let err = err.as_str().map_or_else(|| err.to_string(), str::to_owned);
+                    state.transcript.append_notice(
+                        &data.session_id,
+                        event.created,
+                        &format!("turn failed: {err}"),
+                    );
+                }
                 Vec::new()
             }
             None => Vec::new(),
@@ -2727,6 +2735,14 @@ struct InboxItem {
 struct SessionRef {
     #[serde(rename = "sessionID")]
     session_id: String,
+}
+
+#[derive(Deserialize)]
+struct TurnEnded {
+    #[serde(rename = "sessionID")]
+    session_id: String,
+    #[serde(default)]
+    error: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]

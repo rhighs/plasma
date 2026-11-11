@@ -296,3 +296,28 @@ fn a_refetch_keeps_client_notices_in_time_order() -> Test {
     assert_eq!(ids, ["msg_u1", notice.as_str(), "msg_u2"]);
     Ok(())
 }
+
+#[test]
+fn a_turn_that_fails_outside_a_step_says_why_in_the_transcript() -> Test {
+    let mut state = ready();
+    send(
+        &mut state,
+        event(
+            "evt_failed",
+            "session.execution.failed",
+            2000.0,
+            serde_json::json!({ "sessionID": "ses_1", "error": "unable to open database file" }),
+        )?,
+    );
+    let notices: Vec<String> = state
+        .transcript
+        .messages("ses_1")
+        .iter()
+        .filter_map(|m| match &m.kind {
+            MessageKind::Notice { text } => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(notices, ["turn failed: unable to open database file"]);
+    Ok(())
+}
