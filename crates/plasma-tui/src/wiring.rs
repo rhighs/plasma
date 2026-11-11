@@ -988,11 +988,14 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             .map_or_else(
                 |error| failed(error.to_string()),
                 |attempt| {
-                    let opener = if cfg!(target_os = "macos") {
-                        "open"
-                    } else {
-                        "xdg-open"
-                    };
+                    let opener = std::env::var("BROWSER").unwrap_or_else(|_| {
+                        if cfg!(target_os = "macos") {
+                            "open"
+                        } else {
+                            "xdg-open"
+                        }
+                        .to_owned()
+                    });
                     let _ = tokio::process::Command::new(opener)
                         .arg(&attempt.url)
                         .stdin(std::process::Stdio::null())

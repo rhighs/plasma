@@ -748,7 +748,9 @@ async fn start(l: &Loaded, port: u16, yolo: bool) -> Result<Option<Running>, Str
             pid: std::process::id(),
             password: &password,
             yolo,
-            exe: std::env::current_exe().ok().map(|p| p.display().to_string()),
+            exe: std::env::current_exe()
+                .ok()
+                .map(|p| p.display().to_string()),
             started: now_ms(),
         })
         .map_err(|e| e.to_string())?,
@@ -1061,17 +1063,7 @@ async fn login(sub: Option<&str>) -> Result<u8, String> {
         "Open this URL to log in, or paste the redirect URL here:\n\n  {}\n",
         login.url
     );
-    let opener = if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    let _ = tokio::process::Command::new(opener)
-        .arg(&login.url)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .await;
+    plasma_kernel::open_url(&login.url);
     let mut line = String::new();
     let mut stdin = BufReader::new(tokio::io::stdin());
     let input = tokio::select! {

@@ -50,13 +50,16 @@ pub use hooks::{
 };
 pub use plasma_mcp::Status as McpStatus;
 
-/// Opens `url` in the default browser; no answer is waited for.
+/// Opens `url` with `$BROWSER`, else the default browser; no answer is waited for.
 pub fn open_url(url: &str) {
-    let tool = if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
+    let tool = std::env::var("BROWSER").unwrap_or_else(|_| {
+        if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        }
+        .to_owned()
+    });
     let _ = std::process::Command::new(tool)
         .arg(url)
         .stdin(std::process::Stdio::null())
