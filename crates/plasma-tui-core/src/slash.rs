@@ -66,6 +66,22 @@ pub(crate) fn dispatch(state: &mut AppState) -> Option<Vec<Effect>> {
     Some(Vec::new())
 }
 
+/// Runs `/name` with no arguments, as a `/settings` row does, without
+/// touching the draft or the prompt history.
+pub(crate) fn run_named(state: &mut AppState, name: &str) -> Vec<Effect> {
+    let Some(spec) = commands::find(name) else {
+        return Vec::new();
+    };
+    if !commands::available(state.unsupported, spec.name) {
+        tell(
+            state,
+            &format!("/{} is not available in this build", spec.name),
+        );
+        return Vec::new();
+    }
+    run(state, spec, "")
+}
+
 fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect> {
     if spec.scope == Scope::Server {
         let Some(session_id) = session(state, spec.name) else {

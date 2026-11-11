@@ -1,6 +1,7 @@
 //! `/settings`: each setting with all its values and the current one marked,
 //! then what this session and the server run with and the command keys, in
-//! two columns under section titles.
+//! two columns under section titles. A value `enter` can change is in the
+//! value hue; one set elsewhere is faint.
 
 use crate::layout::clip_line;
 use crate::overlays::marker;
@@ -60,8 +61,20 @@ fn line(row: &Row, chosen: bool, width: u16, theme: Theme) -> Line<'static> {
         }
         None => spans.push(Span::styled(
             one_line(value),
-            theme.style(TextRole::ModeValue),
+            theme.style(if read_only(&row.id) {
+                TextRole::Faint
+            } else {
+                TextRole::ModeValue
+            }),
         )),
     }
     clip_line(Line::from(spans), width, theme)
+}
+
+/// Rows `enter` only explains: the branch, the server and the keys.
+fn read_only(id: &str) -> bool {
+    matches!(
+        id,
+        "info:branch" | "info:connection" | "info:configured model"
+    ) || id.starts_with("key:")
 }

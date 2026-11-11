@@ -482,6 +482,74 @@ fn settings_change_and_persist_client_preferences() -> Test {
     Ok(())
 }
 
+/// Moves the `/settings` cursor onto the row `id`.
+fn select_setting(state: &mut AppState, id: &str) -> Test {
+    for _ in 0..64 {
+        let at = state
+            .overlays
+            .top_surface()
+            .and_then(|s| {
+                plasma_tui_core::surface_rows(state, s)
+                    .items()
+                    .get(s.selected())
+                    .map(|row| row.id.clone())
+            })
+            .ok_or("no settings")?;
+        if at == id {
+            return Ok(());
+        }
+        update(state, Msg::OverlayMove { delta: 1 });
+    }
+    Err(format!("no row {id}").into())
+}
+
+#[test]
+fn every_settings_row_changes_or_says_where_it_is_set() -> Test {
+    let mut state = ready();
+    assert!(submitted(&mut state, "/settings").is_empty());
+
+    select_setting(&mut state, "info:fast")?;
+    let effects = update(&mut state, Msg::OverlayAccept);
+    assert!(
+        matches!(effects.as_slice(), [Effect::UpdateSession { metadata: Some(m), .. }] if m["fast"] == true),
+        "{effects:?}"
+    );
+    let effects = update(&mut state, Msg::OverlaySideways { delta: 1 });
+    assert!(
+        matches!(effects.as_slice(), [Effect::UpdateSession { metadata: Some(m), .. }] if m["fast"] == false),
+        "right toggles it back: {effects:?}"
+    );
+
+    select_setting(&mut state, "info:reasoning here")?;
+    update(&mut state, Msg::OverlayAccept);
+    assert!(!state.overlays.reasoning_visible("ses_1"));
+
+    select_setting(&mut state, "info:goal")?;
+    update(&mut state, Msg::OverlayAccept);
+    assert_ne!(state.overlays.top(), Some(Overlay::Settings));
+    assert_eq!(
+        state.composer.draft(),
+        "/goal ",
+        "the goal row starts the command"
+    );
+
+    state.composer.set_draft("");
+    update(
+        &mut state,
+        Msg::PushOverlay {
+            overlay: Overlay::Settings,
+        },
+    );
+    select_setting(&mut state, "info:connection")?;
+    update(&mut state, Msg::OverlayAccept);
+    assert!(
+        last_notice(&state).contains("restart the server"),
+        "{}",
+        last_notice(&state)
+    );
+    Ok(())
+}
+
 #[test]
 fn theme_picks_a_tier_by_name_or_from_the_list() {
     let mut state = ready();

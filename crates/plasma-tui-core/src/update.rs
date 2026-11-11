@@ -584,9 +584,17 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     .top_surface()
                     .and_then(|s| surface_rows(state, s).items().get(s.selected()).cloned())
                     .and_then(|row| Setting::from_id(&row.id));
-                match setting {
-                    Some(setting) => change_setting(state, setting, delta.signum()),
-                    None => Vec::new(),
+                let id = state
+                    .overlays
+                    .top_surface()
+                    .and_then(|s| surface_rows(state, s).items().get(s.selected()).cloned())
+                    .map(|row| row.id);
+                match (setting, id.as_deref()) {
+                    (Some(setting), _) => change_setting(state, setting, delta.signum()),
+                    (None, Some(id @ ("info:fast" | "info:ultracode" | "info:reasoning here"))) => {
+                        session_setting(state, id)
+                    }
+                    _ => Vec::new(),
                 }
             }
             _ => Vec::new(),
@@ -878,6 +886,54 @@ pub(crate) fn set_theme(state: &mut AppState, name: &str) -> Vec<Effect> {
 }
 
 /// Change one setting and store the result.
+/// A `/settings` row below the client settings: it opens what changes it,
+/// toggles it in place, or says where it is set.
+fn session_setting(state: &mut AppState, id: &str) -> Vec<Effect> {
+    let draft = |state: &mut AppState, text: &str| {
+        state.overlays.close(Overlay::Settings);
+        state.composer.set_draft(text);
+        Vec::new()
+    };
+    match id {
+        "info:model" => slash::run_named(state, "models"),
+        "info:effort" => slash::run_named(state, "effort"),
+        "info:agent" => slash::run_named(state, "agents"),
+        "info:fast" => slash::run_named(state, "fast"),
+        "info:ultracode" => slash::run_named(state, "ultracode"),
+        "info:reasoning here" => {
+            if let Some(session_id) = state.active_session.clone() {
+                state.overlays.toggle_reasoning(&session_id);
+            }
+            Vec::new()
+        }
+        "info:goal" => draft(state, "/goal "),
+        "info:directory" => draft(state, "/cd "),
+        "info:branch" => {
+            tell(state, "switch branches with git; the status line follows");
+            Vec::new()
+        }
+        "info:configured model" => {
+            tell(
+                state,
+                "set it with plasma config set model <cell>/<model>, then plasma stop and plasma",
+            );
+            Vec::new()
+        }
+        "info:connection" => {
+            tell(
+                state,
+                "the client reconnects on its own; plasma stop and plasma restart the server",
+            );
+            Vec::new()
+        }
+        id if id.starts_with("key:") => {
+            tell(state, "rebind keys under keybinds in cli.json");
+            Vec::new()
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// Moves on past a section title of `/settings`, which only names the rows
 /// under it.
 fn skip_titles(state: &mut AppState, delta: isize, rows: usize) {
@@ -1306,7 +1362,7 @@ fn overlay_accept(state: &mut AppState) -> Vec<Effect> {
         }
         Overlay::Settings => match Setting::from_id(&row.id) {
             Some(setting) => change_setting(state, setting, 1),
-            None => Vec::new(),
+            None => session_setting(state, &row.id),
         },
         Overlay::Answer => {
             state.overlays.pop();
