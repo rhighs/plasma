@@ -192,13 +192,7 @@ impl State {
                 out.push_back(Delta::Finish(self.finish.take().unwrap_or(Finish::Stop)));
                 return Ok(true);
             }
-            "error" => {
-                let msg = text(&v, "/error/message").to_owned();
-                return Err(match text(&v, "/error/type") {
-                    "overloaded_error" | "rate_limit_error" => Error::Overloaded(msg),
-                    _ => Error::Provider(msg),
-                });
-            }
+            "error" => return Err(super::openai_chat::stream_error(&v["error"])),
             _ => {}
         }
         Ok(false)

@@ -292,7 +292,7 @@ async fn error_frames_and_truncation_are_classified() -> Test {
     let overloaded = b"event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n".to_vec();
     let (out, _) = replay(Wire::Anthropic, vec![overloaded], &request()).await?;
     assert!(
-        matches!(out.as_slice(), [Err(e @ Error::Overloaded(m))] if m == "Overloaded" && e.retryable()),
+        matches!(out.as_slice(), [Err(e @ Error::Overloaded(m))] if m == "Overloaded (overloaded_error)" && e.retryable()),
         "{out:?}"
     );
 
