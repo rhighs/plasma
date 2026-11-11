@@ -306,7 +306,12 @@ async fn fetch(
                 };
                 listed(
                     &m["id"],
-                    first(&["context_length", "context_window", "max_input_tokens", "max_model_len"]),
+                    first(&[
+                        "context_length",
+                        "context_window",
+                        "max_input_tokens",
+                        "max_model_len",
+                    ]),
                     first(&["max_output_tokens", "max_completion_tokens"]),
                 )
             })
@@ -390,6 +395,44 @@ mod tests {
             }
         });
         Ok(url)
+    }
+
+    #[tokio::test]
+    async fn a_gateway_reports_its_context_under_any_common_name()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let url = serve(vec![(
+            "GET /v1/models",
+            json!({ "data": [
+                { "id": "a", "max_input_tokens": 200000, "max_output_tokens": 64000 },
+                { "id": "b", "context_length": 128000 },
+                { "id": "c" },
+            ] }),
+        )])
+        .await?;
+        let c = Cell {
+            name: "g".into(),
+            wire: Wire::OpenaiChat,
+            base_url: format!("{url}/v1"),
+            auth: Auth::None,
+            headers: Vec::new(),
+            models: Vec::new(),
+            reasoning: crate::Reasoning::default(),
+        };
+        let http = crate::http_client()?;
+        let got = fetch(&http, &c, None, "gateway.test").await?;
+        let sizes: Vec<_> = got
+            .iter()
+            .map(|m| (m.id.as_str(), m.context, m.output))
+            .collect();
+        assert_eq!(
+            sizes,
+            [
+                ("a", Some(200_000), Some(64_000)),
+                ("b", Some(128_000), None),
+                ("c", None, None)
+            ]
+        );
+        Ok(())
     }
 
     #[tokio::test]
