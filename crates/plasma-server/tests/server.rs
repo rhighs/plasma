@@ -549,7 +549,7 @@ async fn a_subagent_task_decodes_as_task_info_over_http_and_sse() -> Test {
         tool(
             "call_a",
             "agent",
-            json!({"subagent_type": "general-purpose", "description": "scan", "prompt": "look"}),
+            json!({"description": "scan", "prompt": "look"}),
         ),
         text(&["found it"]),
         text(&["done"]),
@@ -583,7 +583,7 @@ async fn a_subagent_task_decodes_as_task_info_over_http_and_sse() -> Test {
     assert_eq!(tasks.len(), 1);
     let t = &tasks[0];
     assert_eq!(t.parent_id, sid);
-    assert_eq!(t.agent.as_deref(), Some("general-purpose"));
+    assert_eq!(t.agent.as_deref(), Some("build"));
     assert_eq!(t.title, "scan");
     assert_eq!(t.result.as_deref(), Some("found it"));
     assert_eq!(t.usage.as_ref().map(|u| u.tokens.output), Some(3.0));
@@ -599,9 +599,9 @@ async fn a_subagent_task_decodes_as_task_info_over_http_and_sse() -> Test {
     );
     let agents = h.client.agents(None).await?;
     assert!(
-        agents
-            .iter()
-            .any(|a| a.name == "general-purpose" && a.mode == plasma_protocol::AgentMode::Subagent)
+        agents.iter().any(
+            |a| a.name == "harness-optimizer" && a.mode == plasma_protocol::AgentMode::Subagent
+        )
     );
     assert!(!agents.iter().any(|a| a.name == "explore"));
     let err = h.client.task("task_missing").await.err().ok_or("found")?;

@@ -191,7 +191,7 @@ pub fn prefix(system: &str, web: &plasma_tools::Web) -> String {
 }
 
 fn agent_spec() -> serde_json::Value {
-    let (desc, schema) = crate::agent::spec(&crate::agent::builtins());
+    let (desc, schema) = crate::agent::spec();
     serde_json::json!({ "name": crate::agent::NAME, "description": desc, "input_schema": schema })
 }
 

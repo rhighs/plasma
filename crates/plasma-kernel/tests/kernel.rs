@@ -1442,12 +1442,11 @@ fn tool_names(body: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn agent_call(kind: &str, background: bool) -> Script {
+fn agent_call(background: bool) -> Script {
     tool(
         "call_a",
         "agent",
         json!({
-            "subagent_type": kind,
             "description": "look around",
             "prompt": "find the thing",
             "run_in_background": background,
@@ -1506,7 +1505,7 @@ async fn a_child_step_cut_off_mid_stream_is_retried_and_the_task_completes() -> 
         hang: false,
     };
     let (url, bodies) = serve(vec![
-        agent_call("general-purpose", false),
+        agent_call(false),
         cut,
         text("child answer"),
         text("parent done"),
@@ -1531,7 +1530,7 @@ async fn a_child_step_cut_off_mid_stream_is_retried_and_the_task_completes() -> 
 async fn a_foreground_agent_returns_the_child_answer() -> Test {
     let e = env()?;
     let (url, bodies) = serve(vec![
-        agent_call("general-purpose", false),
+        agent_call(false),
         text("child answer"),
         text("parent done"),
     ])
@@ -1559,7 +1558,7 @@ async fn a_foreground_agent_returns_the_child_answer() -> Test {
         .val
         .ok_or("no child")?;
     assert_eq!(child.parent_id.as_deref(), Some(sid.as_str()));
-    assert_eq!(child.agent.as_deref(), Some("general-purpose"));
+    assert_eq!((child.agent.as_deref(), t.agent.as_str()), (None, "build"));
     let b = bodies.lock().map_err(|_| "poisoned")?.clone();
     assert!(tool_names(&b[0]).contains(&"agent".to_owned()));
     assert!(!tool_names(&b[1]).contains(&"agent".to_owned()));
@@ -1572,7 +1571,7 @@ async fn a_foreground_agent_returns_the_child_answer() -> Test {
 async fn a_background_agent_notifies_the_parent() -> Test {
     let e = env()?;
     let (url, bodies) = serve(vec![
-        agent_call("general-purpose", true),
+        agent_call(true),
         text("same"),
         text("same"),
         text("noted"),
@@ -1632,7 +1631,7 @@ async fn a_background_agent_does_not_block_and_resumes_an_idle_parent() -> Test 
         tool(
             "call_a",
             "agent",
-            json!({"subagent_type": "general-purpose", "description": "slow", "prompt": "work", "model": "child/m1", "run_in_background": true}),
+            json!({"description": "slow", "prompt": "work", "model": "child/m1", "run_in_background": true}),
         ),
         text("parent finished"),
         text("unused"),
@@ -1684,7 +1683,7 @@ async fn a_background_agent_does_not_block_and_resumes_an_idle_parent() -> Test 
 }
 
 #[tokio::test]
-async fn an_agent_definition_restricts_the_child_tools() -> Test {
+async fn a_mentioned_agent_runs_the_prompt_with_its_definition() -> Test {
     let e = env()?;
     let dir = e.work.join(".plasma/agents");
     std::fs::create_dir_all(&dir)?;
@@ -1693,7 +1692,6 @@ async fn an_agent_definition_restricts_the_child_tools() -> Test {
         "---\nname: explore\ndescription: Reads code\ntools: Read, Grep\n---\nOnly read files.\n",
     )?;
     let (url, bodies) = serve(vec![
-        agent_call("explore", false),
         tool("call_w", "write", json!({"path": "x.txt", "content": "no"})),
         text("read only"),
         text("ok"),
@@ -1702,16 +1700,26 @@ async fn an_agent_definition_restricts_the_child_tools() -> Test {
     let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
     let sid = session(&k, &e).await?;
     let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "delegate").await?;
+    k.prompt(&sid, "r1", "@explore, find the thing").await?;
     until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
 
     let b = bodies.lock().map_err(|_| "poisoned")?.clone();
-    assert_eq!(tool_names(&b[1]), ["read", "grep"]);
-    let system = b[1]["messages"][0]["content"].as_str().unwrap_or_default();
+    assert_eq!(b.len(), 2, "the parent model does not run");
+    assert_eq!(tool_names(&b[0]), ["read", "grep"]);
+    let system = b[0]["messages"][0]["content"].as_str().unwrap_or_default();
     assert!(system.ends_with("Only read files."), "{system}");
     assert!(!e.work.join("x.txt").exists());
-    let child = &k.tasks(&sid)?[0].session_id;
-    let write = tool_data(&k, child).await?;
+    let t = &k.tasks(&sid)?[0];
+    assert_eq!(
+        (t.agent.as_str(), t.prompt.as_str(), t.status.as_str()),
+        ("explore", "@explore, find the thing", "completed")
+    );
+    let call = tool_data(&k, &sid).await?;
+    assert_eq!(
+        (&call["name"], &call["output"]),
+        (&json!("agent"), &json!("read only"))
+    );
+    let write = tool_data(&k, &t.session_id).await?;
     assert_eq!(write["status"], "error");
     assert!(
         write["output"]
@@ -1719,10 +1727,20 @@ async fn an_agent_definition_restricts_the_child_tools() -> Test {
             .is_some_and(|o| o.contains("unknown tool")),
         "{write}"
     );
+
+    k.prompt(&sid, "r2", "thanks").await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    let b = bodies.lock().map_err(|_| "poisoned")?.clone();
+    let parent = b[2].to_string();
+    assert!(parent.contains("read only"), "the parent sees the result");
+    let spec = b[2]["tools"]
+        .as_array()
+        .and_then(|ts| ts.iter().find(|t| t["function"]["name"] == "agent"))
+        .ok_or("no agent tool")?
+        .to_string();
     assert!(
-        plasma_kernel::agent::defs(&e.work)
-            .iter()
-            .any(|d| d.name == "explore")
+        !spec.contains("explore") && !spec.contains("subagent_type"),
+        "{spec}"
     );
     k.shutdown().await;
     Ok(())
@@ -1732,7 +1750,7 @@ async fn an_agent_definition_restricts_the_child_tools() -> Test {
 async fn a_child_permission_is_answered_in_the_child() -> Test {
     let e = env()?;
     let (url, _) = serve(vec![
-        agent_call("general-purpose", false),
+        agent_call(false),
         tool("call_w", "write", json!({"path": "c.txt", "content": "x"})),
         text("child wrote"),
         text("parent done"),
@@ -1765,11 +1783,7 @@ async fn a_child_permission_is_answered_in_the_child() -> Test {
 #[tokio::test]
 async fn interrupting_the_parent_cancels_its_foreground_child() -> Test {
     let e = env()?;
-    let (url, _) = serve(vec![
-        agent_call("general-purpose", false),
-        hang(&["partial"]),
-    ])
-    .await?;
+    let (url, _) = serve(vec![agent_call(false), hang(&["partial"])]).await?;
     let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
     let sid = session(&k, &e).await?;
     let mut rx = k.subscribe();
@@ -1798,12 +1812,7 @@ async fn interrupting_the_parent_cancels_its_foreground_child() -> Test {
 #[tokio::test]
 async fn a_restart_marks_a_running_task_interrupted_and_restart_reruns_it() -> Test {
     let e = env()?;
-    let (url, _) = serve(vec![
-        agent_call("general-purpose", true),
-        hang(&[]),
-        hang(&[]),
-    ])
-    .await?;
+    let (url, _) = serve(vec![agent_call(true), hang(&[]), hang(&[])]).await?;
     let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
     let sid = session(&k, &e).await?;
     let mut rx = k.subscribe();
@@ -1848,31 +1857,6 @@ fn a_claude_code_agent_file_parses() {
         })
     );
     assert_eq!(plasma_kernel::agent::parse("no frontmatter"), None);
-}
-
-#[test]
-fn the_agent_tool_lists_each_type_by_its_first_description_line() -> Test {
-    let d = plasma_kernel::agent::parse(&format!(
-        "---\nname: long\ndescription: Use this agent to review.\\n\\n<example>{}</example>\n---\nbody\n",
-        "x".repeat(400)
-    ))
-    .ok_or("no def")?;
-    let wide = plasma_kernel::agent::Def {
-        name: "wide".into(),
-        description: "y".repeat(200),
-        ..d.clone()
-    };
-    let (desc, _) = plasma_kernel::agent::spec(&[d, wide]);
-    assert!(
-        desc.contains("\n- long: Use this agent to review.\n"),
-        "{desc}"
-    );
-    assert!(
-        desc.ends_with(&format!("- wide: {}…", "y".repeat(120))),
-        "{desc}"
-    );
-    assert!(!desc.contains("<example>") && !desc.contains("body"));
-    Ok(())
 }
 
 #[tokio::test]
@@ -2010,7 +1994,7 @@ async fn queued_prompts_and_notifications_survive_a_full_queue_and_a_restart() -
             (
                 "call_a",
                 "agent",
-                json!({"subagent_type": "general-purpose", "description": "bg", "prompt": "work", "run_in_background": true}),
+                json!({"description": "bg", "prompt": "work", "run_in_background": true}),
             ),
             ("call_p", "write", json!({"path": "p.txt", "content": "p"})),
         ]),
@@ -2067,8 +2051,7 @@ async fn queued_prompts_and_notifications_survive_a_full_queue_and_a_restart() -
 #[tokio::test]
 async fn foreground_agents_of_one_step_run_together() -> Test {
     let e = env()?;
-    let spec =
-        |d: &str| json!({"subagent_type": "general-purpose", "description": d, "prompt": "work"});
+    let spec = |d: &str| json!({"description": d, "prompt": "work"});
     let (url, _) = serve(vec![
         calls(&[
             ("call_a", "agent", spec("a")),
@@ -2840,7 +2823,7 @@ async fn token_breakdown_of_a_subagent_turn() -> Test {
             Some((
                 "toolu_a",
                 "agent",
-                json!({"subagent_type": "general-purpose", "description": "find parse callers", "prompt": "List every caller of parse and parse_all with path:line."}),
+                json!({"description": "find parse callers", "prompt": "List every caller of parse and parse_all with path:line."}),
             )),
         ),
         step(
@@ -2872,11 +2855,7 @@ async fn token_breakdown_of_a_subagent_turn() -> Test {
         &[b[0].clone(), b[3].clone()],
         &[AGENTS_MD],
     );
-    let child = report(
-        "subagent turn: general-purpose child",
-        &b[1..3],
-        &[AGENTS_MD],
-    );
+    let child = report("subagent turn: child", &b[1..3], &[AGENTS_MD]);
     assert!(parent > 0 && child > 0);
     k.shutdown().await;
     Ok(())
@@ -3825,7 +3804,7 @@ fn shell_cfg(e: &Env, url: &str, action: Action) -> Result<Config, Box<dyn std::
 }
 
 fn bg_agent(d: &str) -> (&'static str, &'static str, Value) {
-    let spec = json!({"subagent_type": "general-purpose", "description": d, "prompt": "work", "run_in_background": true});
+    let spec = json!({"description": d, "prompt": "work", "run_in_background": true});
     (if d == "a" { "call_a" } else { "call_b" }, "agent", spec)
 }
 

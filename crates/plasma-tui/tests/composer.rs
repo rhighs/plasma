@@ -92,9 +92,11 @@ fn an_unknown_slash_command_is_marked_and_not_accepted() -> Test {
 #[test]
 fn an_at_popup_completes_agents_and_references() -> Test {
     let mut state = ready();
+    let mut build = fixture::agent("build");
+    build.mode = plasma_protocol::AgentMode::Primary;
     update(
         &mut state,
-        Msg::AgentsLoaded(vec![fixture::agent("explore")]),
+        Msg::AgentsLoaded(vec![fixture::agent("explore"), build]),
     );
     update(
         &mut state,
@@ -115,6 +117,12 @@ fn an_at_popup_completes_agents_and_references() -> Test {
     assert_eq!(
         popup.selected_item().map(|item| item.label.as_str()),
         Some("@guide")
+    );
+
+    state.composer.set_draft("@build");
+    assert!(
+        composer::popup(&state, 0).is_none_or(|p| p.items.iter().all(|i| i.value != "build")),
+        "the primary agent is not an agent type to mention"
     );
     Ok(())
 }

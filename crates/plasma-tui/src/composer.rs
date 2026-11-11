@@ -237,7 +237,10 @@ fn mention_items(state: &AppState, query: &str) -> Vec<PopupItem> {
     let mut seen = BTreeSet::new();
     let mut named: Vec<PopupItem> = Vec::new();
     for agent in &state.catalog.agents.items {
-        if agent.hidden || !seen.insert(agent.id.clone()) {
+        if agent.hidden
+            || agent.mode == plasma_protocol::AgentMode::Primary
+            || !seen.insert(agent.id.clone())
+        {
             continue;
         }
         named.push(PopupItem {

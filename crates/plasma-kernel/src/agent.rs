@@ -1,5 +1,7 @@
-//! Subagent definitions: built-ins plus markdown files with frontmatter, read
-//! the way Claude Code reads `.claude/agents/*.md`.
+//! Agent types: built-ins plus markdown files with frontmatter, read the way
+//! Claude Code reads `.claude/agents/*.md`. Only the operator picks one, by
+//! mentioning `@name` in a prompt; the model's `agent` tool runs plain
+//! subagents.
 
 use std::path::Path;
 
@@ -19,28 +21,19 @@ pub struct Def {
 }
 
 pub fn builtins() -> Vec<Def> {
-    vec![
-        Def {
-            name: "general-purpose".into(),
-            description: "Multi-step research and code changes.".into(),
-            tools: None,
-            model: None,
-            prompt: String::new(),
-        },
-        Def {
-            name: "harness-optimizer".into(),
-            description: "Find wasted tokens in past sessions; propose prompt and harness edits."
-                .into(),
-            tools: Some(vec![
-                "read".into(),
-                "glob".into(),
-                "grep".into(),
-                "shell".into(),
-            ]),
-            model: None,
-            prompt: OPTIMIZER.into(),
-        },
-    ]
+    vec![Def {
+        name: "harness-optimizer".into(),
+        description: "Find wasted tokens in past sessions; propose prompt and harness edits."
+            .into(),
+        tools: Some(vec![
+            "read".into(),
+            "glob".into(),
+            "grep".into(),
+            "shell".into(),
+        ]),
+        model: None,
+        prompt: OPTIMIZER.into(),
+    }]
 }
 
 const OPTIMIZER: &str = "You cut the tokens Plasma wastes, using its own session history.
@@ -145,38 +138,26 @@ pub fn find<'a>(defs: &'a [Def], name: &str) -> Option<&'a Def> {
     defs.iter().find(|d| d.name == name)
 }
 
-/// The model-visible `agent` tool. Agent types are listed in the description
-/// in definition order, so the prefix stays stable for one project. Each
-/// lists only its description's first line, at most `LINE` characters:
-/// Claude Code agent files often carry pages of examples there, paid on
-/// every step.
-pub fn spec(defs: &[Def]) -> (String, Value) {
-    const LINE: usize = 120;
-    let types: Vec<String> = defs
-        .iter()
-        .map(|d| {
-            let first = d.description.split("\\n").next().unwrap_or_default().trim();
-            match first.char_indices().nth(LINE) {
-                Some((cut, _)) => format!("- {}: {}…", d.name, &first[..cut]),
-                None => format!("- {}: {first}", d.name),
-            }
-        })
-        .collect();
-    let desc = format!(
-        "Run a subagent and return its final answer. Delegate broad searches and self-contained tasks whose intermediate output you do not need. The subagent sees none of this conversation: give it a complete prompt. Independent agent calls in one response run in parallel. With run_in_background it returns at once and you are notified when it finishes.\nAgent types:\n{}",
-        types.join("\n")
-    );
+/// The first agent type `text` mentions as `@name`.
+pub fn mentioned<'a>(defs: &'a [Def], text: &str) -> Option<&'a Def> {
+    text.split_whitespace()
+        .filter_map(|w| w.strip_prefix('@'))
+        .find_map(|n| find(defs, n.trim_end_matches([',', '.', ':', ';', '!', '?'])))
+}
+
+/// The model-visible `agent` tool.
+pub fn spec() -> (String, Value) {
+    let desc = "Run a subagent and return its final answer. Delegate broad searches and self-contained tasks whose intermediate output you do not need. The subagent sees none of this conversation: give it a complete prompt. Independent agent calls in one response run in parallel. With run_in_background it returns at once and you are notified when it finishes.";
     let s = json!({ "type": "string" });
     let schema = json!({
         "type": "object",
         "properties": {
-            "subagent_type": s,
             "description": { "type": "string", "description": "3-5 words" },
             "prompt": s,
             "run_in_background": { "type": "boolean" },
             "model": s,
         },
-        "required": ["subagent_type", "description", "prompt"],
+        "required": ["description", "prompt"],
     });
-    (desc, schema)
+    (desc.to_owned(), schema)
 }

@@ -228,7 +228,7 @@ A cell's key comes from its environment variable, else from `~/.local/share/plas
 
 ## Agents and workflows
 
-Agent definitions are markdown with frontmatter (`name`, `description`, `tools`, `model`) in the project's `.claude/agents/` and in `agents/` of every `.plasma` layer. Workflow scripts are `.js` files in `workflows/` of every `.plasma` layer. See [workflows](workflows.md).
+Agent definitions are markdown with frontmatter (`name`, `description`, `tools`, `model`) in the project's `.claude/agents/` and in `agents/` of every `.plasma` layer. Only you run one, by mentioning `@name` in a prompt or naming it in a workflow script; subagents the model starts are plain copies of the session's `build` agent. Workflow scripts are `.js` files in `workflows/` of every `.plasma` layer. See [workflows](workflows.md).
 
 ## `[tui]`
 

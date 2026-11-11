@@ -325,6 +325,9 @@ struct Job {
     compact: Option<String>,
     /// A message a client or the kernel wrote, shown by its description.
     synthetic: Option<Synthetic>,
+    /// The agent type an operator prompt mentions; it runs instead of a
+    /// model turn.
+    agent: Option<String>,
     done: Option<oneshot::Sender<()>>,
 }
 
@@ -758,6 +761,11 @@ impl Kernel {
                 .is_some_and(|r| r.queue.len() >= self.inner.cfg.queue)
         {
             return Err(Error::QueueFull(sid.to_owned()));
+        }
+        if job.synthetic.is_none() && s.parent_id.is_none() {
+            job.agent = agent::mentioned(&agent::defs(Path::new(&s.directory)), text)
+                .map(|d| d.name.clone());
+            job.steer &= job.agent.is_none();
         }
         let mut data = json!({ "request_id": request_id, "text": text });
         if let Some(s) = &job.synthetic {

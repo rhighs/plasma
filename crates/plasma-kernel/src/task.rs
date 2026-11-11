@@ -42,6 +42,9 @@ pub struct Task {
     pub completed: Option<i64>,
 }
 
+/// The agent of a plain subagent, as of every top-level session.
+const DEFAULT: &str = "build";
+
 fn agent_kind() -> String {
     "agent".into()
 }
@@ -54,7 +57,8 @@ impl Task {
 
 #[derive(Debug, Clone, Default)]
 pub struct AgentSpec {
-    pub subagent_type: String,
+    /// An agent type the operator picked; `None` runs a plain subagent.
+    pub agent: Option<String>,
     pub description: String,
     pub prompt: String,
     pub model: Option<String>,
@@ -170,7 +174,7 @@ impl Kernel {
         Ok(t)
     }
 
-    /// The `agent` tool. A failed or cancelled child is the call's error.
+    /// The `agent` tool: a plain subagent.
     pub(crate) async fn agent_tool(
         &self,
         parent: &str,
@@ -179,19 +183,31 @@ impl Kernel {
     ) -> std::result::Result<plasma_tools::Output, plasma_tools::Error> {
         let str_of = |k: &str| input.get(k).and_then(Value::as_str).map(str::to_owned);
         let spec = AgentSpec {
-            subagent_type: str_of("subagent_type")
-                .ok_or_else(|| plasma_tools::Error::Args("subagent_type is required".into()))?,
+            agent: None,
             description: str_of("description").unwrap_or_default(),
             prompt: str_of("prompt")
                 .ok_or_else(|| plasma_tools::Error::Args("prompt is required".into()))?,
             model: str_of("model"),
         };
+        let bg = input.get("run_in_background").and_then(Value::as_bool) == Some(true);
+        self.delegate(parent, spec, bg, cancel).await
+    }
+
+    /// Runs a subagent as a tool call. A failed or cancelled child is the
+    /// call's error.
+    pub(crate) async fn delegate(
+        &self,
+        parent: &str,
+        spec: AgentSpec,
+        bg: bool,
+        cancel: &CancellationToken,
+    ) -> std::result::Result<plasma_tools::Output, plasma_tools::Error> {
         let fail = |e: Error| plasma_tools::Error::Failed(e.to_string());
         let output = |text| plasma_tools::Output {
             text,
             ..plasma_tools::Output::default()
         };
-        if input.get("run_in_background").and_then(Value::as_bool) == Some(true) {
+        if bg {
             let (t, token) = self
                 .start_task(parent, spec, true, None)
                 .await
@@ -262,15 +278,15 @@ impl Kernel {
     ) -> Result<(Task, CancellationToken)> {
         let p = self.session(parent)?;
         let defs = agent::defs(Path::new(&p.directory));
-        let def = agent::find(&defs, &spec.subagent_type).ok_or_else(|| {
-            let names: Vec<&str> = defs.iter().map(|d| d.name.as_str()).collect();
-            Error::Agent(format!(
-                "unknown agent type `{}`; available: {}",
-                spec.subagent_type,
-                names.join(", ")
-            ))
-        })?;
-        let model = [spec.model.as_deref(), def.model.as_deref()]
+        let def = spec
+            .agent
+            .as_deref()
+            .map(|a| {
+                agent::find(&defs, a)
+                    .ok_or_else(|| Error::Agent(format!("unknown agent type `{a}`")))
+            })
+            .transpose()?;
+        let model = [spec.model.as_deref(), def.and_then(|d| d.model.as_deref())]
             .into_iter()
             .flatten()
             .find(|m| m.contains('/'))
@@ -281,7 +297,7 @@ impl Kernel {
                 title: spec.description.clone(),
                 directory: p.directory,
                 model: model.clone(),
-                agent: Some(def.name.clone()),
+                agent: def.map(|d| d.name.clone()),
                 parent_id: Some(parent.to_owned()),
             })
             .await?;
@@ -290,7 +306,7 @@ impl Kernel {
             id: id("task"),
             parent_id: parent.to_owned(),
             session_id: child,
-            agent: def.name.clone(),
+            agent: def.map_or(DEFAULT, |d| &d.name).to_owned(),
             kind: agent_kind(),
             title: spec.description,
             prompt: spec.prompt,

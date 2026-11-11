@@ -23,8 +23,8 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    Error, Job, Kernel, Lifecycle, Pending, Resolved, Result, agent, compact, ev, history, id,
-    kind, model_ref, prompt,
+    AgentSpec, Error, Job, Kernel, Lifecycle, Pending, Resolved, Result, agent, compact, ev,
+    history, id, kind, model_ref, prompt,
 };
 
 /// Retries of a step that failed with a retryable error. Nothing of a failed
@@ -194,7 +194,7 @@ impl Kernel {
                 session_id: sid.to_owned(),
                 run_id: Some(turn_id.clone()),
                 agent_id: None,
-                input: job.text.map(|t| InputPayload {
+                input: job.text.clone().map(|t| InputPayload {
                     content: vec![ContentBlock::Text { text: t }],
                     structured_content: None,
                 }),
@@ -202,7 +202,11 @@ impl Kernel {
             }),
         );
         let mut out = Outcome::default();
-        let (reason, err) = match self.steps(sid, &turn_id, cancel, &mut out).await {
+        let res = match (&job.agent, &job.text) {
+            (Some(a), Some(t)) => self.mentioned_agent(sid, &turn_id, a, t, cancel).await,
+            _ => self.steps(sid, &turn_id, cancel, &mut out).await,
+        };
+        let (reason, err) = match res {
             Ok(r) => (r, None),
             Err(e) => ("failed", Some(e)),
         };
@@ -457,7 +461,7 @@ impl Kernel {
                 }),
         );
         if s0.parent_id.is_none() {
-            let (description, schema) = agent::spec(&defs);
+            let (description, schema) = agent::spec();
             tools.push(Tool {
                 name: agent::NAME.to_owned(),
                 description,
@@ -1180,6 +1184,74 @@ impl Kernel {
         ])
         .await?;
         Ok(())
+    }
+
+    /// Runs the agent type an operator prompt mentions as the turn's one
+    /// `agent` call, with the prompt as its task, instead of a model step.
+    async fn mentioned_agent(
+        &self,
+        sid: &str,
+        turn_id: &str,
+        agent: &str,
+        text: &str,
+        cancel: &CancellationToken,
+    ) -> Result<&'static str> {
+        let s = self.session(sid)?;
+        let model = s
+            .model
+            .or_else(|| self.inner.cfg.model.clone())
+            .unwrap_or_default();
+        let mid = id("msg");
+        let call = Call {
+            id: id("call"),
+            name: agent::NAME.into(),
+            args: String::new(),
+        };
+        let input = json!({ "description": agent, "prompt": text });
+        self.append(vec![
+            ev(
+                sid,
+                kind::STEP_STARTED,
+                json!({ "turn_id": turn_id, "step": 1, "message_id": mid, "model": model }),
+            ),
+            ev(
+                sid,
+                kind::MESSAGE_CREATED,
+                json!({ "id": mid, "role": "assistant", "turn_id": turn_id, "step": 1, "model": model }),
+            ),
+            tool_part(sid, &mid, &call, &input, "pending", None),
+        ])
+        .await?;
+        let spec = AgentSpec {
+            agent: Some(agent.to_owned()),
+            description: agent.to_owned(),
+            prompt: text.to_owned(),
+            model: None,
+        };
+        let res = self.delegate(sid, spec, false, cancel).await;
+        let interrupted = cancel.is_cancelled();
+        let done = match &res {
+            Ok(o) => tool_part(sid, &mid, &call, &input, "completed", Some(&o.text)),
+            Err(_) if interrupted => {
+                tool_part(sid, &mid, &call, &input, "error", Some("interrupted"))
+            }
+            Err(e) => tool_part(sid, &mid, &call, &input, "error", Some(&e.to_string())),
+        };
+        let step = if interrupted {
+            ev(
+                sid,
+                kind::STEP_FAILED,
+                json!({ "turn_id": turn_id, "step": 1, "message_id": mid, "error": "Step interrupted", "aborted": true, "retryable": false }),
+            )
+        } else {
+            ev(
+                sid,
+                kind::STEP_FINISHED,
+                json!({ "turn_id": turn_id, "step": 1, "message_id": mid, "model": model, "finish": "stop" }),
+            )
+        };
+        self.append(vec![done, step]).await?;
+        Ok(if interrupted { "interrupted" } else { "stop" })
     }
 
     /// Requests a cancelled tool left open are resolved as cancelled.

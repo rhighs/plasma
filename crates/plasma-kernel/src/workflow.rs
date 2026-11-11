@@ -17,7 +17,6 @@ use crate::notify::Note;
 use crate::{AgentSpec, Kernel, Result, ev, id, kind};
 
 const PARALLEL: usize = 4;
-const AGENT: &str = "general-purpose";
 
 struct Flow {
     k: Kernel,
@@ -39,7 +38,7 @@ impl wf::Runner for Flow {
                 None => call.prompt,
             };
             let spec = AgentSpec {
-                subagent_type: call.subagent_type.unwrap_or_else(|| AGENT.into()),
+                agent: call.subagent_type,
                 description: call.label,
                 prompt,
                 model: call.model,
