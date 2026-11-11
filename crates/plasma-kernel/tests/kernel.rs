@@ -2078,8 +2078,68 @@ async fn a_rate_limited_step_retries_after_the_delay() -> Test {
     k.prompt(&sid, "r1", "hi").await?;
     let done = until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
     assert_eq!(done.data["reason"], "stop");
-    assert!(of(&events(&k, &sid).await?, kind::STEP_FAILED).is_empty());
+    let evs = events(&k, &sid).await?;
+    assert!(of(&evs, kind::STEP_FAILED).is_empty());
+    let retried = of(&evs, kind::STEP_RETRYING);
+    assert_eq!(retried.len(), 1);
+    assert_eq!(retried[0].data["attempt"], 1);
+    assert_eq!(retried[0].data["wait_ms"], 0);
     assert_eq!(bodies.lock().map_err(|_| "poisoned")?.len(), 2);
+    k.shutdown().await;
+    Ok(())
+}
+
+fn too_many(retry_after: Option<u64>) -> Script {
+    let after = retry_after.map_or_else(String::new, |s| format!("retry-after: {s}\r\n"));
+    Script {
+        head: Box::leak(
+            format!("HTTP/1.1 429 Too Many Requests\r\n{after}content-length: 0\r\nconnection: close\r\n\r\n")
+                .into_boxed_str(),
+        ),
+        chunks: Vec::new(),
+        hang: false,
+    }
+}
+
+#[tokio::test]
+async fn retry_now_ends_the_backoff_of_a_waiting_step() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![too_many(None), text("ok")]).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    assert!(!k.retry_now(&sid), "nothing waits yet");
+    k.prompt(&sid, "r1", "hi").await?;
+    let waiting = until_in(&mut rx, &sid, kind::STEP_RETRYING).await?;
+    assert_eq!(waiting.data["wait_ms"], 2000, "the first backoff is 2 s");
+    let started = std::time::Instant::now();
+    while !k.retry_now(&sid) {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let done = until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    assert_eq!(done.data["reason"], "stop");
+    assert!(
+        started.elapsed() < Duration::from_millis(1500),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(bodies.lock().map_err(|_| "poisoned")?.len(), 2);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_retry_after_beyond_five_minutes_fails_the_step() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![too_many(Some(3600)), text("unused")]).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "hi").await?;
+    let done = until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    assert_eq!(done.data["reason"], "failed");
+    assert!(of(&events(&k, &sid).await?, kind::STEP_RETRYING).is_empty());
+    assert_eq!(bodies.lock().map_err(|_| "poisoned")?.len(), 1);
     k.shutdown().await;
     Ok(())
 }

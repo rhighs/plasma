@@ -588,7 +588,9 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
             Ok(json!({ "interrupted": app.k.interrupt(sid()) }))
         }
         "session.retry" => {
-            app.k.retry(sid()).await?;
+            if !app.k.retry_now(sid()) {
+                app.k.retry(sid()).await?;
+            }
             Ok(json!({ "retried": true }))
         }
         "session.compact" => {

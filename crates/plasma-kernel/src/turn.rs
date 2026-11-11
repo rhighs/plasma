@@ -27,13 +27,23 @@ use crate::{
     kind, model_ref, prompt,
 };
 
-/// Waits before each retry of a step that failed with a retryable error
-/// before any output, unless the provider sent `Retry-After`.
-const BACKOFF: [Duration; 3] = [
-    Duration::from_secs(1),
-    Duration::from_secs(4),
-    Duration::from_secs(10),
-];
+/// Retries of a step that failed with a retryable error before any output.
+const RETRIES: u32 = 8;
+
+/// The first wait before a retry; each later one doubles, up to [`MAX_WAIT`].
+const FIRST_WAIT: Duration = Duration::from_secs(2);
+
+const MAX_WAIT: Duration = Duration::from_secs(30);
+
+/// A `Retry-After` longer than this is a quota window, not a blip: the step
+/// fails instead of waiting it out.
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(300);
+
+fn backoff(tries: u32) -> Duration {
+    FIRST_WAIT
+        .saturating_mul(2u32.saturating_pow(tries))
+        .min(MAX_WAIT)
+}
 
 /// Read-only calls and foreground agents running at once within one step.
 const PARALLEL: usize = 10;
@@ -576,7 +586,7 @@ impl Kernel {
                     break (acc, end);
                 };
                 let quiet = acc.text.is_empty() && acc.reasoning.is_empty() && acc.calls.is_empty();
-                if tries == BACKOFF.len() || !(quiet || s.parent_id.is_some()) || !e.retryable() {
+                if tries == RETRIES || !(quiet || s.parent_id.is_some()) || !e.retryable() {
                     break (acc, end);
                 }
                 let wait = match e {
@@ -584,12 +594,40 @@ impl Kernel {
                         retry_after: Some(d),
                         ..
                     } => *d,
-                    _ => BACKOFF[tries],
+                    _ => backoff(tries),
                 };
+                if wait > MAX_RETRY_AFTER {
+                    break (acc, end);
+                }
                 tries += 1;
-                tokio::select! {
-                    () = cancel.cancelled() => break (acc, End::Cancelled),
-                    () = tokio::time::sleep(wait) => {}
+                let wait_ms = i64::try_from(wait.as_millis()).unwrap_or(i64::MAX);
+                self.append(vec![ev(
+                    sid,
+                    kind::STEP_RETRYING,
+                    json!({
+                        "model_call_id": mid,
+                        "attempt": tries,
+                        "of": RETRIES,
+                        "wait_ms": wait_ms,
+                        "next_at": crate::now().saturating_add(wait_ms),
+                        "error": e.to_string(),
+                    }),
+                )])
+                .await?;
+                let wake = Arc::new(tokio::sync::Notify::new());
+                if let Some(r) = self.runs().get_mut(sid) {
+                    r.wake = Some(Arc::clone(&wake));
+                }
+                let cancelled = tokio::select! {
+                    () = cancel.cancelled() => true,
+                    () = tokio::time::sleep(wait) => false,
+                    () = wake.notified() => false,
+                };
+                if let Some(r) = self.runs().get_mut(sid) {
+                    r.wake = None;
+                }
+                if cancelled {
+                    break (acc, End::Cancelled);
                 }
             };
             self.emit(sid, model_finished(sid, turn_id, &mid, &m.full, &acc, &end));

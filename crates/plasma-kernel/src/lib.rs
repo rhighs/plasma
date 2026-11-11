@@ -80,6 +80,7 @@ pub mod kind {
     pub const STEP_STARTED: &str = "step.started";
     pub const STEP_FINISHED: &str = "step.finished";
     pub const STEP_FAILED: &str = "step.failed";
+    pub const STEP_RETRYING: &str = "step.retrying";
     pub const REQUEST_OPENED: &str = "request.opened";
     pub const REQUEST_RESOLVED: &str = "request.resolved";
     pub const PART_DELTA: &str = "part.delta";
@@ -296,6 +297,8 @@ struct Run {
     deleting: bool,
     /// Cancels the idle cache-warming pings.
     warm: Option<CancellationToken>,
+    /// Present while a step waits out its retry backoff; notifying it retries now.
+    wake: Option<Arc<tokio::sync::Notify>>,
 }
 
 /// An open permission or question request, answered through `reply`.
@@ -925,6 +928,16 @@ impl Kernel {
             return Err(Error::Busy(sid.to_owned()));
         }
         self.admit(sid, Job::default())
+    }
+
+    /// Ends the backoff of a step waiting to retry a failed model request.
+    /// Returns false when no step is waiting.
+    pub fn retry_now(&self, sid: &str) -> bool {
+        let Some(w) = self.runs().get_mut(sid).and_then(|r| r.wake.take()) else {
+            return false;
+        };
+        w.notify_one();
+        true
     }
 
     /// True while a turn runs or a queued job waits to start.

@@ -96,6 +96,17 @@ impl Translator {
                     json!({ "sessionID": sid, "status": { "type": "busy" } }),
                 ),
             ],
+            kind::STEP_RETRYING => vec![(
+                "session.status",
+                json!({ "sessionID": sid, "status": {
+                    "type": "retry",
+                    "attempt": d.get("attempt"),
+                    "of": d.get("of"),
+                    "message": d.get("error"),
+                    "next": d.get("next_at"),
+                    "wait": d.get("wait_ms"),
+                } }),
+            )],
             kind::STEP_STARTED => vec![(
                 "session.step.started",
                 json!({

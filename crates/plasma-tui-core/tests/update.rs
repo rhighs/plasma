@@ -537,10 +537,14 @@ fn session_status_marks_a_running_turn() -> Test {
         1001.0,
         serde_json::json!({
             "sessionID": "ses_1",
-            "status": { "type": "retry", "attempt": 1, "message": "limited", "next": 2000 }
+            "status": { "type": "retry", "attempt": 1, "of": 8, "message": "limited", "next": 2000, "wait": 3500 }
         }),
     )?;
     assert!(state.sessions.is_running("ses_1"));
+    assert_eq!(
+        state.notice.as_ref().map(|n| n.text.as_str()),
+        Some("retrying in 4s · attempt 1 of 8 · /retry now: limited")
+    );
     send_json(
         &mut state,
         "evt_idle",

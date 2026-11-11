@@ -927,7 +927,10 @@ fn session_setting(state: &mut AppState, id: &str) -> Vec<Effect> {
             Vec::new()
         }
         id if id.starts_with("key:") => {
-            tell(state, "rebind keys under [tui.keybinds] in ~/.plasma/config.toml");
+            tell(
+                state,
+                "rebind keys under [tui.keybinds] in ~/.plasma/config.toml",
+            );
             Vec::new()
         }
         _ => Vec::new(),
@@ -2391,6 +2394,11 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         },
         "session.status" => match decode::<SessionStatusRef>(event) {
             Some(data) => {
+                if let Some(text) = data.status.retry_notice()
+                    && state.active_session() == Some(data.session_id.as_str())
+                {
+                    slash::tell(state, &text);
+                }
                 live_status(
                     state,
                     &data.session_id,
@@ -2755,11 +2763,34 @@ struct SessionStatusRef {
 struct SessionStatusBody {
     #[serde(rename = "type")]
     kind: String,
+    attempt: Option<u32>,
+    of: Option<u32>,
+    message: Option<String>,
+    wait: Option<u64>,
 }
 
 impl SessionStatusBody {
     fn running(&self) -> bool {
         matches!(self.kind.as_str(), "busy" | "retry")
+    }
+
+    /// `retrying in 4s · attempt 2 of 8 · /retry now: <error>`.
+    fn retry_notice(&self) -> Option<String> {
+        if self.kind != "retry" {
+            return None;
+        }
+        let secs = self.wait.unwrap_or(0).div_ceil(1000);
+        let attempt = match (self.attempt, self.of) {
+            (Some(a), Some(n)) => format!(" · attempt {a} of {n}"),
+            (Some(a), None) => format!(" · attempt {a}"),
+            _ => String::new(),
+        };
+        let why = self
+            .message
+            .as_deref()
+            .map(|m| format!(": {m}"))
+            .unwrap_or_default();
+        Some(format!("retrying in {secs}s{attempt} · /retry now{why}"))
     }
 }
 
