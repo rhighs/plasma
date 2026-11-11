@@ -83,3 +83,23 @@ fn joined_text(parts: &[Part]) -> String {
 fn obj(pairs: impl IntoIterator<Item = (&'static str, Value)>) -> Map<String, Value> {
     pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()
 }
+
+/// A tool schema OpenAI accepts: its validator rejects regex lookaround, so a
+/// `pattern` using one is dropped rather than failing every request.
+fn portable(schema: &Value) -> Value {
+    match schema {
+        Value::Object(m) => Value::Object(
+            m.iter()
+                .filter(|(k, v)| {
+                    !(k.as_str() == "pattern"
+                        && v.as_str().is_some_and(|p| {
+                            ["(?=", "(?!", "(?<=", "(?<!"].iter().any(|l| p.contains(l))
+                        }))
+                })
+                .map(|(k, v)| (k.clone(), portable(v)))
+                .collect(),
+        ),
+        Value::Array(a) => Value::Array(a.iter().map(portable).collect()),
+        v => v.clone(),
+    }
+}

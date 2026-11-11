@@ -482,3 +482,29 @@ async fn responses_get_back_this_turns_encrypted_reasoning() -> Test {
     assert_eq!(items[0]["summary"][0]["text"], "summary");
     Ok(())
 }
+
+#[tokio::test]
+async fn openai_drops_lookaround_patterns_and_names_a_nested_error() -> Test {
+    let mut req = request();
+    req.tools = vec![plasma_provider::Tool {
+        name: "invite".into(),
+        description: String::new(),
+        schema: json!({ "type": "object", "properties": {
+            "email": { "type": "string", "pattern": "^(?!.*\\.\\.)[^@]+@[^@]+$" },
+            "id": { "type": "string", "pattern": "^[a-z]+$" },
+        } }),
+    }];
+    for wire in [Wire::OpenaiResponses, Wire::OpenaiChat] {
+        let body = sent(wire, &req).await?;
+        let tools = body["tools"].to_string();
+        assert!(!tools.contains("(?!"), "{tools}");
+        assert!(tools.contains("^[a-z]+$"), "{tools}");
+    }
+    let frame = b"event: error\ndata: {\"type\":\"error\",\"error\":{\"message\":\"Invalid JSON schema\",\"type\":\"invalid_request_error\",\"code\":\"invalid_json_schema\"}}\n\n".to_vec();
+    let (out, _) = replay(Wire::OpenaiResponses, vec![frame], &request()).await?;
+    assert!(
+        matches!(out.as_slice(), [Err(e)] if e.to_string() == "provider error: Invalid JSON schema (invalid_request_error invalid_json_schema)"),
+        "{out:?}"
+    );
+    Ok(())
+}

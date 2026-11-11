@@ -76,7 +76,7 @@ pub(super) fn body(req: &ModelRequest) -> Value {
         let tools = req
             .tools
             .iter()
-            .map(|t| json!({ "type": "function", "name": t.name, "description": t.description, "parameters": t.schema }))
+            .map(|t| json!({ "type": "function", "name": t.name, "description": t.description, "parameters": super::portable(&t.schema) }))
             .collect();
         b.insert("tools".into(), tools);
     }
@@ -183,7 +183,14 @@ impl State {
                     e
                 }));
             }
-            "error" => return Err(super::openai_chat::stream_error(&v)),
+            "error" => {
+                let e = &v["error"];
+                return Err(super::openai_chat::stream_error(if e.is_object() {
+                    e
+                } else {
+                    &v
+                }));
+            }
             _ => {}
         }
         Ok(false)

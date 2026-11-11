@@ -104,7 +104,7 @@ pub(super) fn body(req: &ModelRequest, style: Style) -> Value {
             .map(|t| {
                 json!({
                     "type": "function",
-                    "function": { "name": t.name, "description": t.description, "parameters": t.schema },
+                    "function": { "name": t.name, "description": t.description, "parameters": super::portable(&t.schema) },
                 })
             })
             .collect();
