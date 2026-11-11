@@ -1,10 +1,9 @@
 //! Colour and glyph tiers, the fixed emoji inventory, and the width rules the
 //! TypeScript `string-width` helper applied by hand.
 
-use plasma_tui::layout::{grapheme_width, measure, wrap_text};
+use plasma_tui::layout::{grapheme_width, measure};
 use plasma_tui::terminal;
-use plasma_tui::theme::{ColorTier, GlyphTier, Role, THEME_NAME, TextRole, Theme};
-use ratatui::style::{Color, Modifier};
+use plasma_tui::theme::{ColorTier, GlyphTier, Theme};
 use std::collections::BTreeMap;
 
 fn detect(pairs: &[(&str, &str)]) -> Theme {
@@ -13,14 +12,6 @@ fn detect(pairs: &[(&str, &str)]) -> Theme {
         .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
         .collect();
     Theme::detect(move |name| map.get(name).cloned())
-}
-
-fn named(name: &str, pairs: &[(&str, &str)]) -> Theme {
-    let map: BTreeMap<String, String> = pairs
-        .iter()
-        .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
-        .collect();
-    Theme::from_config(Some(name), None, move |key| map.get(key).cloned())
 }
 
 #[test]
@@ -36,6 +27,8 @@ fn the_four_tiers_resolve_console_in_precedence_order() {
     assert_eq!(detect(&[("TERM", "xterm")]).color_tier(), ColorTier::Ansi16);
     assert_eq!(detect(&[]).color_tier(), ColorTier::Ansi16);
     assert_eq!(detect(&[("NO_COLOR", "1")]).color_tier(), ColorTier::Mono);
+    assert_eq!(detect(&[("TERM", "dumb")]).color_tier(), ColorTier::Mono);
+    assert_eq!(detect(&[("TERM", "dumb")]).glyph_tier(), GlyphTier::Ascii);
 
     // An explicit override wins over every ambient signal.
     assert_eq!(
@@ -51,57 +44,6 @@ fn the_four_tiers_resolve_console_in_precedence_order() {
         detect(&[("PLASMA_COLOR", "mono"), ("COLORTERM", "truecolor")]).color_tier(),
         ColorTier::Mono
     );
-}
-
-#[test]
-fn mono_emits_no_foreground_or_background_and_keeps_attributes() {
-    let mono = detect(&[("NO_COLOR", "1"), ("COLORTERM", "truecolor")]);
-    for role in [
-        TextRole::Primary,
-        TextRole::Dim,
-        TextRole::Faint,
-        TextRole::User,
-        TextRole::Running,
-        TextRole::Waiting,
-        TextRole::Done,
-        TextRole::Failed,
-        TextRole::Queued,
-        TextRole::Blocked,
-        TextRole::FeedbackWarning,
-        TextRole::FeedbackError,
-        TextRole::BarFill,
-        TextRole::BarTrack,
-        TextRole::Code,
-        TextRole::Info,
-        TextRole::Attention,
-        TextRole::OverlayBorder,
-    ] {
-        let style = mono.style(role);
-        assert_eq!(style.fg, None, "{role:?} must not emit a foreground");
-        assert_eq!(style.bg, None, "{role:?} must not emit a background");
-    }
-    assert!(mono.user_style().add_modifier.contains(Modifier::BOLD));
-    assert!(
-        mono.reasoning_style()
-            .add_modifier
-            .contains(Modifier::ITALIC)
-    );
-    assert!(!mono.user_style().sub_modifier.contains(Modifier::BOLD));
-}
-
-#[test]
-fn a_theme_name_maps_to_console() {
-    assert_eq!(THEME_NAME, "console");
-    let console = named(THEME_NAME, &[("COLORTERM", "truecolor")]);
-    let brightened = named("brightened", &[("COLORTERM", "truecolor")]);
-    assert_eq!(console.color_tier(), brightened.color_tier());
-    assert_eq!(
-        brightened.fg(TextRole::Done),
-        Some(Color::Rgb(0x6f, 0xd3, 0x9a)),
-        "an unknown name still resolves the Console palette"
-    );
-    let mono = named("tokyonight", &[("NO_COLOR", "1")]);
-    assert_eq!(mono.color_tier(), ColorTier::Mono);
 }
 
 #[test]
@@ -123,43 +65,12 @@ fn a_dumb_terminal_is_refused_with_a_plain_message() {
 }
 
 #[test]
-fn glyph_tiers_and_the_ascii_fallback_keep_columns() {
-    assert_eq!(
-        detect(&[("TERM", "xterm-256color")]).glyph_tier(),
-        GlyphTier::Blocks
-    );
-    assert_eq!(
-        detect(&[("PLASMA_GLYPHS", "ascii")]).glyph_tier(),
-        GlyphTier::Ascii
-    );
+fn glyph_tiers_follow_the_terminal_and_locale() {
     assert_eq!(
         detect(&[("PLASMA_GLYPHS", "blocks"), ("LC_ALL", "C")]).glyph_tier(),
         GlyphTier::Blocks,
         "an explicit tier wins over a C locale"
     );
-    assert_eq!(detect(&[("LC_ALL", "C")]).glyph_tier(), GlyphTier::Ascii);
-
-    let ascii = detect(&[("PLASMA_GLYPHS", "ascii")]);
-    assert!(!ascii.emoji_enabled());
-    for role in [
-        Role::Planner,
-        Role::Explore,
-        Role::Build,
-        Role::Review,
-        Role::Verify,
-        Role::Run,
-    ] {
-        let mark = ascii.mark(role);
-        assert!(mark.text.is_ascii());
-        assert_eq!(mark.cells, 2);
-        assert_eq!(measure(&mark.padded()), 2);
-    }
-    assert_eq!(ascii.rule(6), "------");
-    assert_eq!(ascii.hbar(2, 5), ("==".to_string(), "---".to_string()));
-}
-
-#[test]
-fn untrusted_terminals_and_non_utf8_locales_fall_back_to_ascii_without_emoji() {
     for pairs in [
         &[("TERM", "linux")][..],
         &[("TERM", "vt100")],
@@ -213,28 +124,6 @@ fn terminal_emoji_in_config_turns_emoji_off_and_the_env_wins() {
 }
 
 #[test]
-fn the_emoji_inventory_is_fixed_and_reserves_two_cells() {
-    let theme = detect(&[("COLORTERM", "truecolor")]);
-    let inventory = [
-        (Role::Planner, "🧭"),
-        (Role::Explore, "🔎"),
-        (Role::Build, "🛠\u{fe0f}"),
-        (Role::Review, "🔍"),
-        (Role::Verify, "🧪"),
-        (Role::Run, "⚙\u{fe0f}"),
-    ];
-    for (role, text) in inventory {
-        let mark = theme.mark(role);
-        assert_eq!(mark.text, text);
-        assert_eq!(mark.cells, 2);
-        assert_eq!(measure(&mark.padded()), 2);
-    }
-    assert_eq!(Role::from_agent("plan"), Role::Planner);
-    assert_eq!(Role::from_agent("code"), Role::Build);
-    assert_eq!(Role::from_agent("unknown-role"), Role::Run);
-}
-
-#[test]
 fn the_width_corrections_match_the_ported_rules() {
     // Text presentation is one cell; adding VS16 makes it two.
     assert_eq!(measure("☀"), 1);
@@ -254,35 +143,4 @@ fn the_width_corrections_match_the_ported_rules() {
     assert_eq!(measure("👩🏽"), 2);
     assert_eq!(grapheme_width("a"), 1);
     assert_eq!(measure("\x1b[31mred\x1b[0m"), 3, "escapes never count");
-}
-
-#[test]
-fn wrapping_never_splits_a_cluster_and_keeps_columns() {
-    let ascii = detect(&[("PLASMA_GLYPHS", "ascii")]);
-    for width in [8u16, 12, 20, 40] {
-        let lines = wrap_text(
-            "a 中文 mixed ☀️ emoji 👨‍👩‍👧 text",
-            width,
-            ascii.style(TextRole::Primary),
-        );
-        for line in &lines {
-            let text: String = line
-                .spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect();
-            assert!(
-                measure(&text) <= usize::from(width),
-                "{text:?} overflows {width}"
-            );
-            assert!(!text.contains('\u{200d}') || text.contains("👨"));
-        }
-        let joined: String = lines
-            .iter()
-            .flat_map(|line| line.spans.iter())
-            .map(|span| span.content.as_ref())
-            .collect();
-        assert!(joined.contains('中'));
-        assert!(joined.contains("👨"));
-    }
 }

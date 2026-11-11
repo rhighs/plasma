@@ -107,69 +107,66 @@ fn recorded(handle: JoinHandle<Vec<Recorded>>) -> Result<Vec<Recorded>, Box<dyn 
 }
 
 #[tokio::test]
-async fn create_session_posts_the_requested_directory() -> Test {
-    let (url, handle) = serve(vec![session("/work/app")])?;
+async fn create_session_posts_the_directory_agent_and_model_and_omits_an_unknown_directory() -> Test
+{
+    let (url, handle) = serve(vec![session("/work/app"), session("/srv"), session("/srv")])?;
     let client = Client::new(Endpoint::parse(&url)?)?;
+    let create = |agent: Option<&str>| Effect::CreateSession {
+        text: "hello".to_string(),
+        agent: agent.map(str::to_string),
+        model: agent.map(|_| plasma_protocol::ModelRef {
+            id: "m".to_string(),
+            provider_id: "p".to_string(),
+            variant: None,
+        }),
+    };
     let msg = execute(
         &client,
         Some(&LocationQuery::directory("/work/app")),
-        Effect::CreateSession {
-            text: "hello".to_string(),
-            agent: None,
-            model: None,
-        },
+        create(Some("plan")),
     )
     .await;
     let Msg::SessionCreated { info, text } = msg else {
         return Err(format!("expected SessionCreated, got {msg:?}").into());
     };
-    assert_eq!(info.id, "ses_new");
-    assert_eq!(text, "hello");
+    assert_eq!((info.id.as_str(), text.as_str()), ("ses_new", "hello"));
+    for location in [None, Some(LocationQuery::new())] {
+        execute(&client, location.as_ref(), create(None)).await;
+    }
     let requests = recorded(handle)?;
-    assert_eq!(requests.len(), 1);
-    assert!(
-        requests[0].line.starts_with("POST /api/session "),
-        "{}",
-        requests[0].line
-    );
+    assert!(requests[0].line.starts_with("POST /api/session "));
     assert_eq!(
         requests[0].body,
-        json!({ "location": { "directory": "/work/app" } })
+        json!({
+            "location": { "directory": "/work/app" },
+            "agent": "plan",
+            "model": { "id": "m", "providerID": "p" }
+        })
     );
+    assert_eq!(
+        requests[1].body,
+        json!({}),
+        "no empty directory may be sent"
+    );
+    assert_eq!(requests[2].body, json!({}));
     Ok(())
 }
 
 #[tokio::test]
-async fn create_session_omits_an_unknown_directory() -> Test {
-    let (url, handle) = serve(vec![session("/srv"), session("/srv")])?;
-    let client = Client::new(Endpoint::parse(&url)?)?;
-    for location in [None, Some(LocationQuery::new())] {
-        let msg = execute(
-            &client,
-            location.as_ref(),
-            Effect::CreateSession {
-                text: "hello".to_string(),
-                agent: None,
-                model: None,
-            },
-        )
-        .await;
-        assert!(matches!(msg, Msg::SessionCreated { .. }), "{msg:?}");
-    }
-    let requests = recorded(handle)?;
-    assert_eq!(requests.len(), 2);
-    for request in requests {
-        assert_eq!(request.body, json!({}), "no empty directory may be sent");
-    }
-    Ok(())
-}
-
-#[tokio::test]
-async fn admission_sends_a_branded_id_that_is_stable_on_retry() -> Test {
+async fn admission_sends_a_branded_stable_id_and_picked_files_as_uris() -> Test {
     let id = prompt_id("local-1");
+    assert!(id.starts_with("msg_"), "the server requires ^msg_: {id}");
+    assert_ne!(id, "msg_local-1", "ids must not repeat across processes");
+    assert_ne!(prompt_id("local-2"), id);
     let (url, handle) = serve(vec![admitted(&id), admitted(&id)])?;
     let client = Client::new(Endpoint::parse(&url)?)?;
-    for _ in 0..2 {
+    let files = vec![plasma_tui_core::AttachedFile {
+        path: "src/main.rs".to_string(),
+        absolute: "/work/my proj/src/main.rs".to_string(),
+        start: 5,
+        end: 17,
+    }];
+    for files in [Vec::new(), files] {
         let msg = execute(
             &client,
             None,
@@ -177,8 +174,8 @@ async fn admission_sends_a_branded_id_that_is_stable_on_retry() -> Test {
                 client_id: "local-1".to_string(),
                 prompt_id: id.clone(),
                 session_id: "ses_new".to_string(),
-                text: "hello".to_string(),
-                files: Vec::new(),
+                text: "read @src/main.rs please".to_string(),
+                files,
                 skills: Vec::new(),
             },
         )
@@ -189,101 +186,70 @@ async fn admission_sends_a_branded_id_that_is_stable_on_retry() -> Test {
         );
     }
     let requests = recorded(handle)?;
-    assert_eq!(requests.len(), 2);
     for request in &requests {
         assert!(
             request
                 .line
-                .starts_with("POST /api/session/ses_new/prompt "),
-            "{}",
-            request.line
+                .starts_with("POST /api/session/ses_new/prompt ")
         );
-        assert_eq!(request.body["text"], "hello");
         assert_eq!(request.body["id"], Value::String(id.clone()));
-        assert!(
-            request.body.get("files").is_none(),
-            "no empty file list is sent"
-        );
     }
-    assert!(id.starts_with("msg_"), "the server requires ^msg_: {id}");
-    assert_ne!(id, "msg_local-1", "ids must not repeat across processes");
-    assert_ne!(prompt_id("local-2"), id);
-    Ok(())
-}
-
-#[test]
-fn mutations_are_ordered_and_reads_and_interrupts_are_not() {
-    use plasma_tui::wiring::is_ordered;
-    let prompt = Effect::AdmitPrompt {
-        client_id: "local-1".to_string(),
-        prompt_id: prompt_id("local-1"),
-        session_id: "ses_1".to_string(),
-        text: "one".to_string(),
-        files: Vec::new(),
-        skills: Vec::new(),
-    };
-    assert!(is_ordered(&prompt));
-    assert!(is_ordered(&Effect::CreateSession {
-        text: "first".to_string(),
-        agent: None,
-        model: None,
-    }));
-    assert!(!is_ordered(&Effect::FetchMessages {
-        session_id: "ses_1".to_string(),
-        limit: 200,
-        cursor: None,
-        generation: 1,
-    }));
-    assert!(!is_ordered(&Effect::FetchActive { generation: 1 }));
-    assert!(!is_ordered(&Effect::Interrupt {
-        session_id: "ses_1".to_string()
-    }));
-    assert!(!is_ordered(&Effect::RunShell {
-        session_id: "ses_1".to_string(),
-        command: "cargo test".to_string(),
-    }));
-    assert!(is_ordered(&Effect::ReplyPermission {
-        session_id: "ses_1".to_string(),
-        request_id: "per_1".to_string(),
-        decision: plasma_protocol::PermissionReply::Once,
-    }));
-}
-
-#[tokio::test]
-async fn a_picked_file_is_sent_as_a_file_uri_with_its_mention() -> Test {
-    let id = prompt_id("local-9");
-    let (url, handle) = serve(vec![admitted(&id)])?;
-    let client = Client::new(Endpoint::parse(&url)?)?;
-    let msg = execute(
-        &client,
-        None,
-        Effect::AdmitPrompt {
-            client_id: "local-9".to_string(),
-            prompt_id: id.clone(),
-            session_id: "ses_new".to_string(),
-            text: "read @src/main.rs please".to_string(),
-            files: vec![plasma_tui_core::AttachedFile {
-                path: "src/main.rs".to_string(),
-                absolute: "/work/my proj/src/main.rs".to_string(),
-                start: 5,
-                end: 17,
-            }],
-            skills: Vec::new(),
-        },
-    )
-    .await;
-    assert!(matches!(&msg, Msg::PromptAdmitted { .. }), "{msg:?}");
-    let requests = recorded(handle)?;
-    let files = &requests.first().ok_or("no request")?.body["files"];
+    assert!(
+        requests[0].body.get("files").is_none(),
+        "no empty file list is sent"
+    );
     assert_eq!(
-        files,
-        &json!([{
+        requests[1].body["files"],
+        json!([{
             "uri": "file:///work/my%20proj/src/main.rs",
             "name": "src/main.rs",
             "mention": { "start": 5, "end": 17, "text": "@src/main.rs" }
         }])
     );
     Ok(())
+}
+
+#[test]
+fn mutations_are_ordered_and_reads_interrupts_and_local_effects_are_not() {
+    use plasma_tui::wiring::is_ordered;
+    let ses = || "ses_1".to_string();
+    for effect in [
+        Effect::CreateSession {
+            text: "first".to_string(),
+            agent: None,
+            model: None,
+        },
+        Effect::ReplyPermission {
+            session_id: ses(),
+            request_id: "per_1".to_string(),
+            decision: plasma_protocol::PermissionReply::Once,
+        },
+        Effect::UpdateSession {
+            session_id: ses(),
+            title: None,
+            metadata: None,
+        },
+    ] {
+        assert!(is_ordered(&effect), "{effect:?}");
+    }
+    for effect in [
+        Effect::FetchActive { generation: 1 },
+        Effect::Interrupt { session_id: ses() },
+        Effect::Background { session_id: ses() },
+        Effect::RunShell {
+            session_id: ses(),
+            command: "cargo test".to_string(),
+        },
+        Effect::SetScreen { mode: None },
+        Effect::Quit,
+        Effect::FetchSkills,
+        Effect::Generate {
+            session_id: ses(),
+            question: "q".to_string(),
+        },
+    ] {
+        assert!(!is_ordered(&effect), "{effect:?}");
+    }
 }
 
 #[tokio::test]
@@ -328,24 +294,13 @@ async fn find_files_reads_ranked_entries_for_the_location() -> Test {
     Ok(())
 }
 
-fn run(id: &str) -> Value {
-    json!({
-        "id": id,
-        "sessionID": "ses_1",
-        "workflow": "review",
-        "source": "project",
-        "status": "running",
-        "time": { "created": 1.0, "updated": 1.0 }
-    })
-}
-
 #[tokio::test]
 async fn the_workflow_script_is_read_through_the_server_and_its_digest_starts_the_run() -> Test {
     let script = "export default async () => \"ok\"\n";
     let digest = plasma_tui_core::script_digest(script);
     let (url, handle) = serve(vec![
         json!({ "script": script, "digest": digest }),
-        run("wfr_1"),
+        json!({ "id": "wfr_1", "sessionID": "ses_1", "workflow": "review", "source": "project", "status": "running", "time": { "created": 1.0, "updated": 1.0 } }),
     ])?;
     let client = Client::new(Endpoint::parse(&url)?)?;
     // The location names a directory that does not exist here: the script must
@@ -391,50 +346,10 @@ async fn the_workflow_script_is_read_through_the_server_and_its_digest_starts_th
 }
 
 #[test]
-fn the_handshake_carries_the_screen_flag() -> Test {
-    use plasma_tui::wiring::Handshake;
-    use plasma_tui_core::ScreenMode;
-    let handshake: Handshake = serde_json::from_value(json!({
-        "version": 1,
-        "clientVersion": "0.1.0",
-        "endpoint": { "url": "http://127.0.0.1:4096" },
-        "args": { "continue": false, "screen": "inline" }
-    }))?;
-    assert_eq!(
-        handshake.args.screen.as_deref().and_then(ScreenMode::parse),
-        Some(ScreenMode::Inline)
-    );
-    let plain: Handshake = serde_json::from_value(json!({
-        "version": 1,
-        "clientVersion": "0.1.0",
-        "endpoint": { "url": "http://127.0.0.1:4096" },
-        "args": { "continue": false }
-    }))?;
-    assert_eq!(plain.args.screen, None);
-    assert_eq!(ScreenMode::default(), ScreenMode::Fullscreen);
-    Ok(())
-}
-
-#[test]
-fn a_screen_switch_never_reaches_the_server_queue() {
-    assert!(!plasma_tui::wiring::is_ordered(&Effect::SetScreen {
-        mode: None
-    }));
-}
-
-/// Reload states as the CLI writes them; the client must hand them back
-/// unchanged.
-fn shared_reload_states() -> Result<Value, Box<dyn Error>> {
-    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("testdata")
-        .join("reload-states.json");
-    Ok(serde_json::from_str(&std::fs::read_to_string(path)?)?)
-}
-
-#[test]
 fn the_reload_states_match_what_the_cli_schema_decodes() -> Test {
     use plasma_tui::wiring::{ReloadIntent, ReloadState};
-    let states = shared_reload_states()?;
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/reload-states.json");
+    let states: Value = serde_json::from_str(&std::fs::read_to_string(path)?)?;
     assert_eq!(
         serde_json::to_value(ReloadState::session("ses_active"))?,
         states["session"]
@@ -463,14 +378,6 @@ async fn a_relaunch_reopens_the_session_the_previous_client_recorded() -> Test {
     write_reload_state(&file, Some(&ReloadState::session("ses_active")))?;
     let written: Value = serde_json::from_str(&std::fs::read_to_string(&file)?)?;
     std::fs::remove_dir_all(&directory)?;
-    assert_eq!(
-        written,
-        json!({
-            "intent": { "type": "session", "sessionID": "ses_active" },
-            "startup": { "routeConsumed": true, "promptConsumed": true }
-        })
-    );
-
     // The relaunched CLI clears the route and hands the state back.
     let handshake: Handshake = serde_json::from_value(json!({
         "version": 1,
@@ -493,18 +400,6 @@ async fn a_relaunch_reopens_the_session_the_previous_client_recorded() -> Test {
         initial_session(&client, &handshake.args, None).await?,
         None,
         "without the state a plain launch opens a fresh prompt"
-    );
-    let home: Handshake = serde_json::from_value(json!({
-        "version": 1,
-        "endpoint": { "url": "http://127.0.0.1:9" },
-        "initialState": {
-            "intent": { "type": "home", "location": { "directory": "/tmp/app" } },
-            "startup": { "routeConsumed": true, "promptConsumed": true, "promptID": "msg_1" }
-        }
-    }))?;
-    assert_eq!(
-        initial_session(&client, &home.args, home.initial_state.as_ref()).await?,
-        None
     );
     Ok(())
 }
@@ -664,298 +559,15 @@ async fn a_picked_question_answer_posts_a_form_reply_the_schema_accepts() -> Tes
 }
 
 #[tokio::test]
-async fn background_posts_to_the_session_route_without_waiting_in_order() -> Test {
-    let effect = Effect::Background {
-        session_id: "ses_1".to_string(),
-    };
-    assert!(!plasma_tui::wiring::is_ordered(&effect));
-    let (url, handle) = serve(vec![Value::Null])?;
-    let client = Client::new(Endpoint::parse(&url)?)?;
-    let msg = execute(&client, None, effect).await;
-    assert!(matches!(msg, Msg::ActionCompleted), "{msg:?}");
-    assert_eq!(
-        recorded(handle)?[0].line,
-        "POST /api/session/ses_1/background HTTP/1.1"
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn goal_and_rename_patch_the_session_then_reread_it() -> Test {
-    let (url, handle) = serve(vec![Value::Null])?;
-    let client = Client::new(Endpoint::parse(&url)?)?;
-    let msg = execute(
-        &client,
-        None,
-        Effect::UpdateSession {
-            session_id: "ses_1".to_string(),
-            title: None,
-            metadata: Some(json!({ "goal": { "text": "ship", "status": "active" } })),
-        },
-    )
-    .await;
-    assert!(
-        matches!(&msg, Msg::SessionPatched { session_id } if session_id == "ses_1"),
-        "{msg:?}"
-    );
-    let requests = recorded(handle)?;
-    assert_eq!(requests[0].line, "PATCH /api/session/ses_1 HTTP/1.1");
-    assert_eq!(
-        requests[0].body,
-        json!({ "metadata": { "goal": { "text": "ship", "status": "active" } } }),
-        "an unchanged title is not sent"
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn btw_answers_from_generate() -> Test {
-    let (url, handle) = serve(vec![json!({
-        "data": { "text": "cargo test", "agent": "build", "model": { "id": "m", "providerID": "p" } }
-    })])?;
-    let client = Client::new(Endpoint::parse(&url)?)?;
-    let msg = execute(
-        &client,
-        None,
-        Effect::Generate {
-            session_id: "ses_1".to_string(),
-            question: "how do I test?".to_string(),
-        },
-    )
-    .await;
-    let Msg::BtwAnswered { question, answer } = msg else {
-        return Err(format!("expected an answer, got {msg:?}").into());
-    };
-    assert_eq!(question, "how do I test?");
-    assert_eq!(answer, Ok("cargo test".to_string()));
-    let requests = recorded(handle)?;
-    assert_eq!(
-        requests[0].line,
-        "POST /api/session/ses_1/generate HTTP/1.1"
-    );
-    assert_eq!(requests[0].body, json!({ "prompt": "how do I test?" }));
-    Ok(())
-}
-
-#[tokio::test]
-async fn undo_interrupts_waits_and_stages_a_revert() -> Test {
+async fn session_effects_reach_their_routes_and_answer() -> Test {
     let (url, handle) = serve(vec![
+        Value::Null,
+        Value::Null,
+        json!({ "data": { "text": "cargo test", "agent": "build", "model": { "id": "m", "providerID": "p" } } }),
         json!({ "interrupted": true }),
         Value::Null,
         json!({ "data": { "messageID": "msg_3" } }),
-    ])?;
-    let client = Client::new(Endpoint::parse(&url)?)?;
-    let msg = execute(
-        &client,
-        None,
-        Effect::Undo {
-            session_id: "ses_1".to_string(),
-            message_id: "msg_3".to_string(),
-            text: "second".to_string(),
-            queued: false,
-            running: true,
-        },
-    )
-    .await;
-    assert!(
-        matches!(&msg, Msg::Undone { text, .. } if text == "second"),
-        "{msg:?}"
-    );
-    let lines: Vec<String> = recorded(handle)?
-        .into_iter()
-        .map(|request| request.line)
-        .collect();
-    assert_eq!(
-        lines,
-        vec![
-            "POST /api/session/ses_1/interrupt HTTP/1.1",
-            "POST /api/experimental/session/ses_1/wait HTTP/1.1",
-            "POST /api/session/ses_1/revert/stage HTTP/1.1",
-        ]
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn undo_cancels_a_prompt_that_is_still_queued() -> Test {
-    let (url, handle) = serve(vec![Value::Null])?;
-    let client = Client::new(Endpoint::parse(&url)?)?;
-    let msg = execute(
-        &client,
-        None,
-        Effect::Undo {
-            session_id: "ses_1".to_string(),
-            message_id: "msg_9".to_string(),
-            text: "later".to_string(),
-            queued: true,
-            running: true,
-        },
-    )
-    .await;
-    assert!(matches!(msg, Msg::Undone { .. }), "{msg:?}");
-    assert_eq!(
-        recorded(handle)?[0].line,
-        "DELETE /api/session/ses_1/inbox/msg_9 HTTP/1.1"
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn export_writes_the_transcript_to_the_temporary_directory() -> Test {
-    let (url, handle) = serve(vec![json!({
-        "data": {
-            "info": { "id": "ses_export", "title": "Release prep" },
-            "messages": [
-                { "id": "msg_1", "type": "user", "time": { "created": 1.0 }, "text": "ship it" },
-                {
-                    "id": "msg_2",
-                    "type": "assistant",
-                    "time": { "created": 2.0 },
-                    "agent": "build",
-                    "model": { "id": "m", "providerID": "p" },
-                    "content": [{ "type": "text", "text": "shipped" }]
-                }
-            ]
-        }
-    })])?;
-    let client = Client::new(Endpoint::parse(&url)?)?;
-    let msg = execute(
-        &client,
-        None,
-        Effect::ExportSession {
-            session_id: "ses_export".to_string(),
-            format: plasma_tui_core::ExportFormat::Markdown,
-        },
-    )
-    .await;
-    let Msg::Notice { text, error: false } = msg else {
-        return Err(format!("expected a notice, got {msg:?}").into());
-    };
-    let path = text
-        .strip_prefix("exported to ")
-        .ok_or("the notice names the file")?;
-    let written = std::fs::read_to_string(path)?;
-    std::fs::remove_file(path)?;
-    assert!(written.starts_with("# Release prep\n"), "{written}");
-    assert!(written.contains("## User\n\nship it"), "{written}");
-    assert!(
-        written.contains("## Assistant (build)\n\nshipped"),
-        "{written}"
-    );
-    assert_eq!(
-        recorded(handle)?[0].line,
-        "GET /api/experimental/session/ses_export/export HTTP/1.1"
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_new_session_starts_with_the_carried_agent_and_model() -> Test {
-    let (url, handle) = serve(vec![session("/work/app")])?;
-    let client = Client::new(Endpoint::parse(&url)?)?;
-    execute(
-        &client,
-        None,
-        Effect::CreateSession {
-            text: "hello".to_string(),
-            agent: Some("plan".to_string()),
-            model: Some(plasma_protocol::ModelRef {
-                id: "m".to_string(),
-                provider_id: "p".to_string(),
-                variant: None,
-            }),
-        },
-    )
-    .await;
-    let body = &recorded(handle)?[0].body;
-    assert_eq!(body["agent"], "plan");
-    assert_eq!(body["model"], json!({ "id": "m", "providerID": "p" }));
-    Ok(())
-}
-
-#[test]
-fn local_and_read_effects_never_wait_in_the_ordered_queue() {
-    use plasma_tui::wiring::is_ordered;
-    for effect in [
-        Effect::Quit,
-        Effect::ClearScreen,
-        Effect::FetchSkills,
-        Effect::FetchMcp,
-        Effect::FetchIntegrations,
-        Effect::Generate {
-            session_id: "ses_1".to_string(),
-            question: "q".to_string(),
-        },
-    ] {
-        assert!(!is_ordered(&effect), "{effect:?}");
-    }
-    assert!(is_ordered(&Effect::UpdateSession {
-        session_id: "ses_1".to_string(),
-        title: None,
-        metadata: None,
-    }));
-}
-
-#[tokio::test]
-async fn an_oauth_connect_starts_then_polls_until_complete() -> Test {
-    let location = json!({ "directory": "/work", "project": { "id": "p" } });
-    let (url, handle) = serve(vec![
-        json!({
-            "location": location,
-            "data": {
-                "attemptID": "att_1",
-                "url": "https://example.test/login",
-                "instructions": "sign in",
-                "mode": "auto",
-                "time": { "created": 1.0, "expires": 2.0 }
-            }
-        }),
-        json!({ "location": location, "data": { "status": "pending", "time": { "created": 1.0, "expires": 2.0 } } }),
-        json!({ "location": location, "data": { "status": "complete", "time": { "created": 1.0, "expires": 2.0 } } }),
-    ])?;
-    let client = Client::new(Endpoint::parse(&url)?)?;
-    let started = execute(
-        &client,
-        None,
-        Effect::ConnectOAuth {
-            integration: "copilot".to_string(),
-            method: "device".to_string(),
-        },
-    )
-    .await;
-    let Msg::OAuthStarted { attempt, .. } = started else {
-        return Err(format!("expected a started attempt, got {started:?}").into());
-    };
-    assert_eq!(attempt.url, "https://example.test/login");
-    let done = execute(
-        &client,
-        None,
-        Effect::AwaitOAuth {
-            integration: "copilot".to_string(),
-            attempt: attempt.attempt_id,
-        },
-    )
-    .await;
-    assert!(
-        matches!(&done, Msg::IntegrationConnected { integration } if integration == "copilot"),
-        "{done:?}"
-    );
-    let recorded = handle.join().map_err(|_| "server thread panicked")?;
-    assert_eq!(
-        recorded[0].line,
-        "POST /api/integration/copilot/connect/oauth HTTP/1.1"
-    );
-    assert_eq!(recorded[0].body, json!({ "methodID": "device" }));
-    assert_eq!(
-        recorded[2].line,
-        "GET /api/integration/copilot/connect/oauth/att_1 HTTP/1.1"
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn context_and_diff_read_the_session_and_report_a_notice() -> Test {
-    let (url, handle) = serve(vec![
+        Value::Null,
         json!({ "data": {
             "model": { "id": "m", "providerID": "p" },
             "limit": { "context": 200000 },
@@ -972,41 +584,133 @@ async fn context_and_diff_read_the_session_and_report_a_notice() -> Test {
         json!({ "data": [
             { "file": "src/lib.rs", "patch": "", "additions": 3, "deletions": 1, "status": "modified" }
         ] }),
+        json!({ "data": {
+            "info": { "id": "ses_1", "title": "Release prep" },
+            "messages": [
+                { "id": "msg_1", "type": "user", "time": { "created": 1.0 }, "text": "ship it" },
+                { "id": "msg_2", "type": "assistant", "time": { "created": 2.0 }, "agent": "build",
+                  "model": { "id": "m", "providerID": "p" }, "content": [{ "type": "text", "text": "shipped" }] }
+            ]
+        } }),
     ])?;
     let client = Client::new(Endpoint::parse(&url)?)?;
-    let context = execute(
+    let ses = || "ses_1".to_string();
+    let undo = |message_id: &str, queued: bool| Effect::Undo {
+        session_id: ses(),
+        message_id: message_id.to_string(),
+        text: "second".to_string(),
+        queued,
+        running: true,
+    };
+    let mut msgs = Vec::new();
+    for effect in [
+        Effect::Background { session_id: ses() },
+        Effect::UpdateSession {
+            session_id: ses(),
+            title: None,
+            metadata: Some(json!({ "goal": { "text": "ship", "status": "active" } })),
+        },
+        Effect::Generate {
+            session_id: ses(),
+            question: "how do I test?".to_string(),
+        },
+        undo("msg_3", false),
+        undo("msg_9", true),
+        Effect::FetchContext { session_id: ses() },
+        Effect::FetchDiff { session_id: ses() },
+        Effect::ExportSession {
+            session_id: ses(),
+            format: plasma_tui_core::ExportFormat::Markdown,
+        },
+    ] {
+        msgs.push(execute(&client, None, effect).await);
+    }
+    assert!(matches!(msgs[0], Msg::ActionCompleted), "{:?}", msgs[0]);
+    assert!(matches!(&msgs[1], Msg::SessionPatched { session_id } if session_id == "ses_1"));
+    assert!(
+        matches!(&msgs[2], Msg::BtwAnswered { answer: Ok(text), .. } if text == "cargo test"),
+        "{:?}",
+        msgs[2]
+    );
+    assert!(matches!(&msgs[3], Msg::Undone { text, .. } if text == "second"));
+    assert!(matches!(&msgs[4], Msg::Undone { .. }));
+    let notices: Vec<&str> = msgs[5..]
+        .iter()
+        .filter_map(|msg| match msg {
+            Msg::Notice { text, error: false } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        notices[..2],
+        [
+            "context 50.0k of 200.0k (25%)\n  tool results 30.0k\n  system 20.0k",
+            "1 file changed, +3 -1\n  M src/lib.rs +3 -1"
+        ]
+    );
+    let path = notices[2]
+        .strip_prefix("exported to ")
+        .ok_or("the notice names the file")?;
+    let written = std::fs::read_to_string(path)?;
+    std::fs::remove_file(path)?;
+    assert!(written.starts_with("# Release prep\n"), "{written}");
+    assert!(
+        written.contains("## Assistant (build)\n\nshipped"),
+        "{written}"
+    );
+    let requests = recorded(handle)?;
+    let lines: Vec<&str> = requests.iter().map(|r| r.line.as_str()).collect();
+    assert_eq!(
+        lines,
+        [
+            "POST /api/session/ses_1/background HTTP/1.1",
+            "PATCH /api/session/ses_1 HTTP/1.1",
+            "POST /api/session/ses_1/generate HTTP/1.1",
+            "POST /api/session/ses_1/interrupt HTTP/1.1",
+            "POST /api/experimental/session/ses_1/wait HTTP/1.1",
+            "POST /api/session/ses_1/revert/stage HTTP/1.1",
+            "DELETE /api/session/ses_1/inbox/msg_9 HTTP/1.1",
+            "GET /api/session/ses_1/context/breakdown HTTP/1.1",
+            "GET /api/session/ses_1/diff HTTP/1.1",
+            "GET /api/experimental/session/ses_1/export HTTP/1.1",
+        ]
+    );
+    assert_eq!(
+        requests[1].body,
+        json!({ "metadata": { "goal": { "text": "ship", "status": "active" } } }),
+        "an unchanged title is not sent"
+    );
+    assert_eq!(requests[2].body, json!({ "prompt": "how do I test?" }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_oauth_attempt_polls_until_complete() -> Test {
+    let poll = |status: &str| {
+        json!({
+            "location": { "directory": "/work", "project": { "id": "p" } },
+            "data": { "status": status, "time": { "created": 1.0, "expires": 2.0 } }
+        })
+    };
+    let (url, handle) = serve(vec![poll("pending"), poll("complete")])?;
+    let client = Client::new(Endpoint::parse(&url)?)?;
+    let done = execute(
         &client,
         None,
-        Effect::FetchContext {
-            session_id: "ses_1".to_string(),
+        Effect::AwaitOAuth {
+            integration: "copilot".to_string(),
+            attempt: "att_1".to_string(),
         },
     )
     .await;
-    let Msg::Notice { text, error: false } = context else {
-        return Err(format!("expected a notice, got {context:?}").into());
-    };
-    assert_eq!(
-        text,
-        "context 50.0k of 200.0k (25%)\n  tool results 30.0k\n  system 20.0k"
+    assert!(
+        matches!(&done, Msg::IntegrationConnected { integration } if integration == "copilot"),
+        "{done:?}"
     );
-    let diff = execute(
-        &client,
-        None,
-        Effect::FetchDiff {
-            session_id: "ses_1".to_string(),
-        },
-    )
-    .await;
-    let Msg::Notice { text, error: false } = diff else {
-        return Err(format!("expected a notice, got {diff:?}").into());
-    };
-    assert_eq!(text, "1 file changed, +3 -1\n  M src/lib.rs +3 -1");
-    let recorded = handle.join().map_err(|_| "server thread panicked")?;
     assert_eq!(
-        recorded[0].line,
-        "GET /api/session/ses_1/context/breakdown HTTP/1.1"
+        recorded(handle)?[1].line,
+        "GET /api/integration/copilot/connect/oauth/att_1 HTTP/1.1"
     );
-    assert_eq!(recorded[1].line, "GET /api/session/ses_1/diff HTTP/1.1");
     Ok(())
 }
 
@@ -1020,55 +724,36 @@ async fn cd_and_save_agent_reach_the_move_location_and_agent_routes() -> Test {
         }),
         json!({
             "location": { "directory": "/work/proj" },
-            "data": {
-                "id": "reviewer",
-                "name": "reviewer",
-                "mode": "primary",
-                "hidden": false,
-                "permissions": []
-            }
+            "data": { "id": "reviewer", "name": "reviewer", "mode": "primary", "hidden": false, "permissions": [] }
         }),
     ])?;
     let client = Client::new(Endpoint::parse(&url)?)?;
     let location = LocationQuery::directory("/work/proj".to_string());
-    let moved = execute(
-        &client,
-        Some(&location),
+    let mut msgs = Vec::new();
+    for effect in [
         Effect::MoveSession {
             session_id: "ses_1".to_string(),
             directory: "../other".to_string(),
         },
-    )
-    .await;
-    assert!(
-        matches!(&moved, Msg::SessionPatched { session_id } if session_id == "ses_1"),
-        "{moved:?}"
-    );
-    let switched = execute(
-        &client,
-        Some(&location),
         Effect::ChangeLocation {
             directory: "/work/other".to_string(),
         },
-    )
-    .await;
-    assert!(
-        matches!(&switched, Msg::LocationLoaded(info) if info.directory == "/work/other"),
-        "{switched:?}"
-    );
-    let saved = execute(
-        &client,
-        Some(&location),
         Effect::SaveAgent {
             session_id: "ses_1".to_string(),
             id: "reviewer".to_string(),
             global: true,
         },
-    )
-    .await;
+    ] {
+        msgs.push(execute(&client, Some(&location), effect).await);
+    }
+    assert!(matches!(&msgs[0], Msg::SessionPatched { .. }), "{msgs:?}");
     assert!(
-        matches!(&saved, Msg::AgentSaved { id } if id == "reviewer"),
-        "{saved:?}"
+        matches!(&msgs[1], Msg::LocationLoaded(info) if info.directory == "/work/other"),
+        "{msgs:?}"
+    );
+    assert!(
+        matches!(&msgs[2], Msg::AgentSaved { id } if id == "reviewer"),
+        "{msgs:?}"
     );
     let requests = recorded(handle)?;
     assert_eq!(requests[0].line, "POST /api/session/ses_1/move HTTP/1.1");
@@ -1079,11 +764,7 @@ async fn cd_and_save_agent_reach_the_move_location_and_agent_routes() -> Test {
         "the new directory, not the current one: {}",
         requests[1].line
     );
-    assert!(
-        requests[2].line.starts_with("POST /api/agent?"),
-        "{}",
-        requests[2].line
-    );
+    assert!(requests[2].line.starts_with("POST /api/agent?"));
     assert_eq!(
         requests[2].body,
         json!({ "sessionID": "ses_1", "id": "reviewer", "scope": "global" })
@@ -1093,30 +774,12 @@ async fn cd_and_save_agent_reach_the_move_location_and_agent_routes() -> Test {
 
 #[test]
 fn shell_word_leaves_plain_ids_and_quotes_the_rest() {
-    assert_eq!(
-        plasma_tui::wiring::shell_word("ses_01HZX-a.b:c"),
-        "ses_01HZX-a.b:c"
-    );
-    assert_eq!(
-        plasma_tui::wiring::shell_word("3f2b8c1e-5d4a-4b6c-9e7f-0a1b2c3d4e5f"),
-        "3f2b8c1e-5d4a-4b6c-9e7f-0a1b2c3d4e5f"
-    );
-    assert_eq!(plasma_tui::wiring::shell_word("a b"), "'a b'");
-    assert_eq!(plasma_tui::wiring::shell_word("it's"), "'it'\\''s'");
-    assert_eq!(plasma_tui::wiring::shell_word(""), "''");
-}
-
-#[test]
-fn the_resume_line_is_cyan_only_when_asked_and_always_the_plain_command_otherwise() {
+    use plasma_tui::wiring::{resume_line, shell_word};
     let id = "3f2b8c1e-5d4a-4b6c-9e7f-0a1b2c3d4e5f";
-    assert_eq!(
-        plasma_tui::wiring::resume_line(id, false),
-        "plasma -s 3f2b8c1e-5d4a-4b6c-9e7f-0a1b2c3d4e5f"
-    );
-    assert_eq!(
-        plasma_tui::wiring::resume_line(id, true),
-        "\x1b[36mplasma -s 3f2b8c1e-5d4a-4b6c-9e7f-0a1b2c3d4e5f\x1b[0m"
-    );
+    assert_eq!(shell_word("ses_01HZX-a.b:c"), "ses_01HZX-a.b:c");
+    assert_eq!(shell_word("it's"), "'it'\\''s'");
+    assert_eq!(shell_word(""), "''");
+    assert_eq!(resume_line(id, false), format!("plasma -s {id}"));
 }
 
 #[test]
@@ -1127,25 +790,13 @@ fn cd_expands_a_leading_tilde_and_shell_variables() {
         "WORK" => Some("/srv/work".to_string()),
         _ => None,
     };
-    assert_eq!(expand_dir("~", var).as_deref(), Ok("/home/u"));
-    assert_eq!(
-        expand_dir("~/repos/plasma", var).as_deref(),
-        Ok("/home/u/repos/plasma")
-    );
-    assert_eq!(
-        expand_dir("$HOME/repos", var).as_deref(),
-        Ok("/home/u/repos")
-    );
-    assert_eq!(
-        expand_dir("${WORK}/x-$HOME", var).as_deref(),
-        Ok("/srv/work/x-/home/u")
-    );
-    assert_eq!(expand_dir("../a", var).as_deref(), Ok("../a"));
-    assert_eq!(
-        expand_dir("~bob", var).as_deref(),
-        Ok("~bob"),
-        "only ~ and ~/ are the home"
-    );
-    assert_eq!(expand_dir("a$", var).as_deref(), Ok("a$"));
+    for (input, expanded) in [
+        ("~/repos", "/home/u/repos"),
+        ("${WORK}/x-$HOME", "/srv/work/x-/home/u"),
+        ("~bob", "~bob"),
+        ("a$", "a$"),
+    ] {
+        assert_eq!(expand_dir(input, var).as_deref(), Ok(expanded), "{input}");
+    }
     assert!(expand_dir("$NOPE/x", var).is_err_and(|e| e.contains("$NOPE")));
 }

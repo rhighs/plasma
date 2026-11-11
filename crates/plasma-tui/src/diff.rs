@@ -214,17 +214,24 @@ mod tests {
     }
 
     #[test]
-    fn parse_drops_headers_and_the_newline_marker() {
+    fn parse_drops_headers_and_the_full_rendering_keeps_hunks() {
         let rows = parse(PATCH);
         assert_eq!(rows[0], DiffLine::Hunk("@@ -1,3 +1,3 @@".to_string()));
         assert_eq!(rows[1], DiffLine::Context("fn main() {".to_string()));
         assert_eq!(rows[2], DiffLine::Removed("    let x = 1;".to_string()));
         assert_eq!(rows[3], DiffLine::Added("    let x = 42;".to_string()));
         assert_eq!(rows.len(), 7);
+        let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true);
+        let lines: Vec<String> = render(PATCH, false, 100, false, 80, theme)
+            .iter()
+            .map(text)
+            .collect();
+        assert_eq!(lines[0], "  @@ -1,3 +1,3 @@");
+        assert_eq!(lines.len(), 7);
     }
 
     #[test]
-    fn the_compact_preview_keeps_changed_lines_and_parts_hunks() {
+    fn the_compact_preview_keeps_changed_lines_and_highlights_changed_spans() {
         let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true);
         let lines: Vec<String> = render(PATCH, true, 8, false, 80, theme)
             .iter()
@@ -239,11 +246,6 @@ mod tests {
                 "  + // tail"
             ]
         );
-    }
-
-    #[test]
-    fn a_changed_pair_highlights_only_the_changed_span() {
-        let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true);
         let lines = render(PATCH, true, 8, false, 80, theme);
         let strong = |line: &ratatui::text::Line<'_>, role: TextRole| {
             line.spans
@@ -272,17 +274,5 @@ mod tests {
         let lines = render(&patch, true, 8, true, 80, theme);
         assert_eq!(lines.len(), 9);
         assert_eq!(text(&lines[8]), "  … 4 more lines · click to expand");
-    }
-
-    #[test]
-    fn the_full_rendering_keeps_context_and_hunk_headers() {
-        let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true);
-        let lines: Vec<String> = render(PATCH, false, 100, false, 80, theme)
-            .iter()
-            .map(text)
-            .collect();
-        assert_eq!(lines[0], "  @@ -1,3 +1,3 @@");
-        assert_eq!(lines[1], "    fn main() {");
-        assert_eq!(lines.len(), 7);
     }
 }

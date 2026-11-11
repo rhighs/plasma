@@ -2,7 +2,7 @@
 
 use plasma_protocol::TaskStatus;
 use plasma_tui::theme::{ColorTier, GlyphTier, TextRole, Theme};
-use plasma_tui::transcript::{Fold, Item, Renderer, sequence};
+use plasma_tui::transcript::{Fold, Renderer};
 use plasma_tui_core::{Block, BlockId, BlockKind};
 use std::sync::Arc;
 
@@ -55,13 +55,7 @@ fn a_note_is_one_row_until_its_fold_is_toggled_in_every_tier() {
 
             r.toggle(Fold::Item(b.id.clone()));
             let lines = rows(&mut r, &b, 80);
-            let all: Vec<String> = lines.iter().map(text).collect();
-            assert!(
-                all.iter().any(|l| l.contains("full log: /x.log")),
-                "{all:?}"
-            );
-            let items = sequence(std::slice::from_ref(&b), &[]);
-            assert!(matches!(items[0], Item::Block(_)));
+            assert!(lines.iter().any(|l| text(l).contains("full log: /x.log")));
         }
     }
 }

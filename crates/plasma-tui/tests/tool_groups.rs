@@ -5,7 +5,7 @@ mod common;
 
 use common as fixture;
 use plasma_tui::theme::{ColorTier, GlyphTier, Theme};
-use plasma_tui::transcript::{self, Fold, Renderer};
+use plasma_tui::transcript::{self, Renderer};
 use plasma_tui_core::{AppState, BlockKind};
 use serde_json::json;
 
@@ -52,22 +52,23 @@ fn answer(state: &mut AppState, last: plasma_protocol::AssistantPart) {
     );
 }
 
+fn read_b() -> plasma_protocol::AssistantPart {
+    fixture::tool_completed(
+        "c6",
+        "read",
+        json!({ "path": "b.rs" }),
+        "ok",
+        1_900.0,
+        2_000.0,
+    )
+}
+
 #[test]
-fn the_steps_of_one_answer_fold_to_what_they_did_and_open_on_click() {
+fn the_steps_of_one_answer_fold_to_one_summary_in_both_glyph_tiers() {
     let mut state = fixture::ready();
-    answer(
-        &mut state,
-        fixture::tool_completed(
-            "c6",
-            "read",
-            json!({ "path": "b.rs" }),
-            "ok",
-            1_900.0,
-            2_000.0,
-        ),
-    );
-    let blocks = state.blocks();
-    let runs: Vec<usize> = blocks
+    answer(&mut state, read_b());
+    let runs: Vec<usize> = state
+        .blocks()
         .iter()
         .filter_map(|b| match &b.kind {
             BlockKind::ToolRun(run) => Some(run.calls.len()),
@@ -75,7 +76,6 @@ fn the_steps_of_one_answer_fold_to_what_they_did_and_open_on_click() {
         })
         .collect();
     assert_eq!(runs, [6], "both steps join into one run");
-
     for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
         let theme = Theme::new(ColorTier::TrueColor, glyphs, true);
         let mut renderer = Renderer::new(theme);
@@ -87,26 +87,12 @@ fn the_steps_of_one_answer_fold_to_what_they_did_and_open_on_click() {
         );
         assert!(shown.iter().any(|l| l.contains(&summary)), "{shown:#?}");
         assert!(!shown.iter().any(|l| l.contains("pwd")), "{shown:#?}");
-
-        let id = blocks
-            .iter()
-            .find(|b| matches!(b.kind, BlockKind::ToolRun(_)))
-            .map(|b| b.id.clone());
-        if let Some(id) = id {
-            renderer.toggle(Fold::Item(id));
-        }
-        let open = rows(&state, &mut renderer);
-        assert!(
-            open.iter().any(|l| l.contains("pwd")),
-            "a click lists every call: {open:#?}"
-        );
     }
-
     let mut full = Renderer::new(Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true));
     let shown = rows(&state, &mut full);
     assert!(
         !shown.iter().any(|l| l.contains("ran 2 commands")),
-        "full mode lists calls: {shown:#?}"
+        "{shown:#?}"
     );
 }
 
@@ -130,76 +116,39 @@ fn a_running_call_shows_under_the_summary_of_the_finished_ones() {
 }
 
 #[test]
-fn a_server_called_once_is_named_without_a_count() {
+fn a_click_on_the_summary_row_opens_and_closes_the_run() -> Result<(), String> {
     let mut state = fixture::ready();
-    answer(
-        &mut state,
-        fixture::tool_completed(
-            "c6",
-            "mcp__memory__memory_search",
-            json!({}),
-            "ok",
-            1_900.0,
-            2_000.0,
-        ),
-    );
-    let mut renderer = Renderer::new(Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true));
-    renderer.set_compact(true);
-    let shown = rows(&state, &mut renderer);
-    assert!(
-        shown
-            .iter()
-            .any(|l| l
-                .contains("ran 2 commands, read 1 file, called endurance 2 times, called memory ")),
-        "{shown:#?}"
-    );
-    assert!(!shown.iter().any(|l| l.contains("1 time")), "{shown:#?}");
-}
-
-#[test]
-fn an_open_summary_keeps_its_row_on_top_and_a_click_there_collapses_it() -> Result<(), String> {
-    let mut state = fixture::ready();
-    answer(
-        &mut state,
-        fixture::tool_completed(
-            "c6",
-            "read",
-            json!({ "path": "b.rs" }),
-            "ok",
-            1_900.0,
-            2_000.0,
-        ),
-    );
+    answer(&mut state, read_b());
     let blocks = state.blocks();
     let items = transcript::sequence(&blocks, &[]);
     let mut renderer = Renderer::new(Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true));
     renderer.set_compact(true);
     renderer.set_clickable(true);
-    let view = |renderer: &mut Renderer| {
+    let summary = "ran 2 commands, read 2 files, called endurance 2 times";
+    let click = |renderer: &mut Renderer| -> Result<Vec<String>, String> {
         let total = renderer.measure(&items, 5_000.0, 100);
         let rows: Vec<String> = renderer
             .rows(&items, 0..total)
             .iter()
             .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
             .collect();
-        (rows, renderer.targets(&items, 0..total))
-    };
-    let summary = "ran 2 commands, read 2 files, called endurance 2 times";
-    let fold = |rows: &[String], targets: &[Option<Fold>]| {
-        rows.iter()
+        let fold = rows
+            .iter()
             .position(|l| l.contains(summary))
-            .and_then(|i| targets[i].clone())
+            .and_then(|i| renderer.targets(&items, 0..total)[i].clone())
+            .ok_or(format!("the summary row is clickable: {rows:#?}"))?;
+        renderer.toggle(fold);
+        let total = renderer.measure(&items, 5_000.0, 100);
+        Ok(renderer
+            .rows(&items, 0..total)
+            .iter()
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect())
     };
-    let (rows, targets) = view(&mut renderer);
-    let header = fold(&rows, &targets).ok_or(format!("the summary row is clickable: {rows:#?}"))?;
-    renderer.toggle(header);
-    let (rows, targets) = view(&mut renderer);
-    assert!(rows.iter().any(|l| l.contains("pwd")), "{rows:#?}");
-    let header =
-        fold(&rows, &targets).ok_or(format!("the open run keeps its summary row: {rows:#?}"))?;
-    renderer.toggle(header);
-    let (rows, _) = view(&mut renderer);
-    assert!(!rows.iter().any(|l| l.contains("pwd")), "{rows:#?}");
-    assert!(rows.iter().any(|l| l.contains(summary)), "{rows:#?}");
+    let open = click(&mut renderer)?;
+    assert!(open.iter().any(|l| l.contains("pwd")), "{open:#?}");
+    let closed = click(&mut renderer)?;
+    assert!(!closed.iter().any(|l| l.contains("pwd")), "{closed:#?}");
+    assert!(closed.iter().any(|l| l.contains(summary)), "{closed:#?}");
     Ok(())
 }

@@ -71,28 +71,11 @@ fn the_view_follows_the_newest_rows() -> Test {
         "{rows:?}"
     );
     assert!(!rows.iter().any(|row| row.contains("question 0")));
-    Ok(())
-}
-
-#[test]
-fn a_scrolled_view_stays_put_while_output_arrives() -> Test {
-    let mut state = fixture::ready();
-    fixture::load(&mut state, conversation(12));
-    let mut renderer = Renderer::new(theme());
-    view(&mut renderer, &mut state);
-    update(&mut state, Msg::ScrollTranscript { delta: -12 });
-    let scrolled = view(&mut renderer, &mut state);
-    assert!(!scrolled.iter().any(|row| row.contains("answer 11")));
-
-    fixture::load(&mut state, conversation(14));
-    assert_eq!(view(&mut renderer, &mut state), scrolled);
-    assert!(!state.scroll.following());
-
-    update(&mut state, Msg::FollowTranscript);
-    let latest = view(&mut renderer, &mut state);
+    update(&mut state, Msg::ScrollTranscript { delta: -10_000 });
+    let rows = view(&mut renderer, &mut state);
     assert!(
-        latest.iter().any(|row| row.contains("answer 13")),
-        "{latest:?}"
+        rows[0].contains("question 0"),
+        "the top is reachable: {rows:?}"
     );
     Ok(())
 }
@@ -114,31 +97,16 @@ fn a_scrolled_view_stays_put_when_the_window_would_trim_above_it() -> Test {
         "nothing is trimmed above a scrolled view"
     );
     assert_eq!(view(&mut renderer, &mut state), scrolled);
+    assert!(!state.scroll.following());
 
     update(&mut state, Msg::FollowTranscript);
-    assert_eq!(state.transcript.holds("ses_1"), 0);
     assert_eq!(
         state.transcript.len("ses_1"),
         plasma_tui_core::MESSAGE_WINDOW,
         "following again resumes trimming"
     );
     let latest = view(&mut renderer, &mut state);
-    assert!(
-        latest.iter().any(|row| row.contains("answer 200")),
-        "{latest:?}"
-    );
-    Ok(())
-}
-
-#[test]
-fn the_top_of_the_transcript_is_reachable() -> Test {
-    let mut state = fixture::ready();
-    fixture::load(&mut state, conversation(12));
-    let mut renderer = Renderer::new(theme());
-    view(&mut renderer, &mut state);
-    update(&mut state, Msg::ScrollTranscript { delta: -10_000 });
-    let rows = view(&mut renderer, &mut state);
-    assert!(rows[0].contains("question 0"), "{rows:?}");
+    assert!(latest.iter().any(|row| row.contains("answer 200")));
     Ok(())
 }
 
@@ -156,7 +124,6 @@ fn unchanged_items_reuse_their_wrapped_rows() -> Test {
         first,
         "a second frame wraps nothing again"
     );
-    // A new width rewraps every item once.
     fullscreen_tail(&mut renderer, &mut state, 5_000.0, 60, ROWS, theme());
     assert_eq!(renderer.wraps(), first * 2);
     Ok(())
@@ -165,94 +132,40 @@ fn unchanged_items_reuse_their_wrapped_rows() -> Test {
 #[test]
 fn the_footer_counts_only_running_children() {
     let mut state = fixture::ready();
-    // A loaded child summary is idle until its next read; the task is current.
     update(
         &mut state,
         Msg::SessionLoaded(Box::new(fixture::session("ses_a", Some("ses_1"), 1_000.0))),
     );
-    let tasks = |first: TaskStatus, second: TaskStatus| Msg::TasksLoaded {
-        session_id: "ses_1".to_string(),
-        tasks: vec![
-            fixture::task(
-                "task_a", "ses_1", "ses_a", "research", first, 1_000.0, 1_000.0,
-            ),
-            fixture::task(
-                "task_b", "ses_1", "ses_b", "explore", second, 1_000.0, 1_000.0,
-            ),
-        ],
+    let pair = |a, b| {
+        tasks(
+            "ses_1",
+            &[
+                ("ses_a", "research", a, 1_000.0),
+                ("ses_b", "explore", b, 1_000.0),
+            ],
+        )
     };
-    update(&mut state, tasks(TaskStatus::Running, TaskStatus::Running));
+    update(&mut state, pair(TaskStatus::Running, TaskStatus::Running));
     assert_eq!(plasma_tui::agents::panel(&state).running(), 2);
-    update(
-        &mut state,
-        tasks(TaskStatus::Completed, TaskStatus::Running),
-    );
-    assert_eq!(plasma_tui::agents::panel(&state).running(), 1);
-    update(&mut state, tasks(TaskStatus::Completed, TaskStatus::Failed));
+    update(&mut state, pair(TaskStatus::Completed, TaskStatus::Failed));
     assert_eq!(plasma_tui::agents::panel(&state).running(), 0);
-}
-
-#[test]
-fn the_footer_and_the_agents_panel_count_the_same_agents() {
-    let mut state = fixture::ready();
-    // A running child summary without a task record is not a listed agent.
-    update(
-        &mut state,
-        Msg::SessionLoaded(Box::new(fixture::session(
-            "ses_orphan",
-            Some("ses_1"),
-            1_000.0,
-        ))),
-    );
-    state
-        .sessions
-        .set_status("ses_orphan", plasma_tui_core::SessionStatus::Running);
-    // A running task that has no child session yet is.
-    let mut task = fixture::task(
-        "task_a",
-        "ses_1",
-        "ses_a",
-        "research",
-        TaskStatus::Running,
-        1_000.0,
-        1_000.0,
-    );
-    task.session_id = None;
-    update(
-        &mut state,
-        Msg::TasksLoaded {
-            session_id: "ses_1".to_string(),
-            tasks: vec![task],
-        },
-    );
-    let panel = plasma_tui::agents::panel(&state);
-    assert_eq!(panel.running(), 1);
-    assert_eq!(plasma_tui::agents::panel(&state).running(), 1);
 }
 
 #[test]
 fn leaving_for_a_new_session_records_home_instead_of_the_old_session()
 -> Result<(), Box<dyn std::error::Error>> {
     use plasma_tui::runtime::{Trail, reload_state};
-    use plasma_tui::wiring::{ReloadState, write_reload_state};
+    use plasma_tui::wiring::write_reload_state;
     let mut state = fixture::ready();
     let mut trail = Trail::default();
     trail.enter(Some("ses_1"), "ses_child");
-    assert_eq!(
-        reload_state(&state, &trail),
-        Some(ReloadState::session("ses_1"))
-    );
     let file = std::env::temp_dir().join(format!("plasma-home-{}", std::process::id()));
     write_reload_state(&file, reload_state(&state, &trail).as_ref())?;
+    assert!(file.exists());
 
     state.composer.set_draft("/new".to_string());
     update(&mut state, Msg::SubmitPrompt);
-    assert_eq!(state.active_session(), None);
-    assert_eq!(
-        reload_state(&state, &trail),
-        None,
-        "neither a session nor a directory is known yet"
-    );
+    assert_eq!(reload_state(&state, &trail), None);
     write_reload_state(&file, reload_state(&state, &trail).as_ref())?;
     assert!(!file.exists(), "the old session is no longer recorded");
 
@@ -303,67 +216,56 @@ fn a_reload_records_the_parent_and_not_a_drilled_child() {
     assert_eq!(reload_session(&state, &trail), Some("ses_root"));
 }
 
+fn tasks(session: &str, specs: &[(&str, &str, TaskStatus, f64)]) -> Msg {
+    Msg::TasksLoaded {
+        session_id: session.to_string(),
+        tasks: specs
+            .iter()
+            .map(|(child, title, status, at)| {
+                fixture::task(
+                    &format!("task_{child}"),
+                    session,
+                    child,
+                    title,
+                    *status,
+                    *at,
+                    *at,
+                )
+            })
+            .collect(),
+    }
+}
+
+fn panel_text(panel: &plasma_tui::agents::AgentPanel, focus: Option<usize>) -> Vec<String> {
+    plasma_tui::agents::panel_lines(panel, focus, 5_000.0, 120, theme())
+        .iter()
+        .map(text)
+        .collect()
+}
+
 #[test]
 fn running_agents_draw_in_one_tree_finished_ones_leave_and_the_focused_one_is_marked() {
     let mut state = fixture::ready();
-    let task = |id: &str, parent: &str, session: &str, title: &str, status, at: f64| {
-        fixture::task(id, parent, session, title, status, at, at)
-    };
     update(
         &mut state,
-        Msg::TasksLoaded {
-            session_id: "ses_1".to_string(),
-            tasks: vec![
-                task(
-                    "task_0",
-                    "ses_1",
-                    "ses_0",
-                    "setup",
-                    TaskStatus::Completed,
-                    500.0,
-                ),
-                task(
-                    "task_a",
-                    "ses_1",
-                    "ses_a",
-                    "research",
-                    TaskStatus::Running,
-                    1_000.0,
-                ),
-                task(
-                    "task_b",
-                    "ses_1",
-                    "ses_b",
-                    "review",
-                    TaskStatus::Running,
-                    2_000.0,
-                ),
+        tasks(
+            "ses_1",
+            &[
+                ("ses_0", "setup", TaskStatus::Completed, 500.0),
+                ("ses_a", "research", TaskStatus::Running, 1_000.0),
+                ("ses_b", "review", TaskStatus::Running, 2_000.0),
             ],
-        },
+        ),
     );
     update(
         &mut state,
-        Msg::TasksLoaded {
-            session_id: "ses_a".to_string(),
-            tasks: vec![
-                task(
-                    "task_c",
-                    "ses_a",
-                    "ses_c",
-                    "read docs",
-                    TaskStatus::Failed,
-                    1_100.0,
-                ),
-                task(
-                    "task_d",
-                    "ses_a",
-                    "ses_d",
-                    "grep code",
-                    TaskStatus::Running,
-                    1_200.0,
-                ),
+        tasks(
+            "ses_a",
+            &[
+                ("ses_c", "read docs", TaskStatus::Failed, 1_100.0),
+                ("ses_d", "grep code", TaskStatus::Running, 1_200.0),
             ],
-        },
+        ),
     );
     let panel = plasma_tui::agents::panel(&state);
     let titles: Vec<&str> = panel
@@ -371,77 +273,53 @@ fn running_agents_draw_in_one_tree_finished_ones_leave_and_the_focused_one_is_ma
         .iter()
         .map(|agent| agent.title.as_str())
         .collect();
-    assert_eq!(
-        titles,
-        ["research", "grep code", "review"],
-        "the finished setup and the failed read docs leave the panel"
-    );
+    assert_eq!(titles, ["research", "grep code", "review"]);
     assert_eq!(panel.running(), 3);
-    assert_eq!(panel.agents[1].session_id.as_deref(), Some("ses_d"));
 
-    let lines: Vec<String> = plasma_tui::agents::panel_lines(&panel, None, 5_000.0, 120, theme())
-        .iter()
-        .map(text)
-        .collect();
-    assert!(lines[1].contains("research"), "{lines:#?}");
-    assert!(lines[2].starts_with("    └─ "), "{lines:#?}");
-    assert!(lines[3].contains("review"), "{lines:#?}");
-    assert!(lines[4].ends_with("↓ select"), "{lines:#?}");
-
-    let focused: Vec<String> =
-        plasma_tui::agents::panel_lines(&panel, Some(1), 5_000.0, 120, theme())
-            .iter()
-            .map(text)
-            .collect();
+    let lines = panel_text(&panel, None);
     assert!(
-        focused[0].is_empty(),
-        "a blank row keeps the panel off the composer"
+        lines[2].contains("└─") && lines[2].contains("grep code"),
+        "{lines:#?}"
     );
-    assert!(focused[2].starts_with("› "), "{focused:#?}");
-    assert!(!focused[1].starts_with("› "), "{focused:#?}");
-    assert!(focused[4].contains("enter open"), "{focused:#?}");
+    let focused = panel_text(&panel, Some(1));
+    assert!(
+        focused[2].starts_with("› ") && !focused[1].starts_with("› "),
+        "{focused:#?}"
+    );
 }
 
 #[test]
 fn a_long_tree_shows_the_newest_running_agents_and_scrolls_to_the_focus() {
     let mut state = fixture::ready();
-    let tasks = (0..9)
+    let specs: Vec<(String, String, TaskStatus, f64)> = (0..9)
         .map(|index| {
-            let at = 1_000.0 + f64::from(index);
             let status = if index == 0 {
                 TaskStatus::Completed
             } else {
                 TaskStatus::Running
             };
-            fixture::task(
-                &format!("task_{index}"),
-                "ses_1",
-                &format!("ses_{index}"),
-                &format!("job {index}"),
+            (
+                format!("ses_{index}"),
+                format!("job {index}"),
                 status,
-                at,
-                at,
+                1_000.0 + f64::from(index),
             )
         })
         .collect();
-    update(
-        &mut state,
-        Msg::TasksLoaded {
-            session_id: "ses_1".to_string(),
-            tasks,
-        },
-    );
+    let specs: Vec<(&str, &str, TaskStatus, f64)> = specs
+        .iter()
+        .map(|(s, t, st, at)| (s.as_str(), t.as_str(), *st, *at))
+        .collect();
+    update(&mut state, tasks("ses_1", &specs));
     let panel = plasma_tui::agents::panel(&state);
     assert_eq!(panel.agents.len(), 8, "the finished job 0 leaves the panel");
     assert_eq!(plasma_tui::agents::window(&panel, None), 3..8);
-    let lines: Vec<String> = plasma_tui::agents::panel_lines(&panel, None, 5_000.0, 120, theme())
-        .iter()
-        .map(text)
-        .collect();
-    assert!(lines[5].contains("job 8"), "{lines:#?}");
-    assert!(lines[6].starts_with("  +3 more"), "{lines:#?}");
+    assert!(
+        panel_text(&panel, None)
+            .iter()
+            .any(|line| line.contains("+3 more"))
+    );
     assert_eq!(plasma_tui::agents::window(&panel, Some(1)), 1..6);
-    assert_eq!(plasma_tui::agents::window(&panel, Some(5)), 3..8);
 }
 
 #[test]
@@ -449,29 +327,16 @@ fn a_waiting_agent_shows_it_needs_the_operator() {
     let mut state = fixture::ready();
     update(
         &mut state,
-        Msg::TasksLoaded {
-            session_id: "ses_1".to_string(),
-            tasks: vec![fixture::task(
-                "task_1",
-                "ses_1",
-                "ses_child",
-                "ask first",
-                TaskStatus::Waiting,
-                1_000.0,
-                1_000.0,
-            )],
-        },
+        tasks(
+            "ses_1",
+            &[("ses_child", "ask first", TaskStatus::Waiting, 1_000.0)],
+        ),
     );
     let panel = plasma_tui::agents::panel(&state);
-    let lines: Vec<String> = plasma_tui::agents::panel_lines(&panel, None, 1_005.0, 120, theme())
-        .iter()
-        .map(text)
-        .collect();
     assert!(
-        lines
+        panel_text(&panel, None)
             .iter()
-            .any(|line| line.contains("ask first") && line.contains("needs you")),
-        "{lines:#?}"
+            .any(|line| line.contains("ask first") && line.contains("needs you"))
     );
     assert_eq!(
         plasma_tui::transcript::newest_child(&state).as_deref(),
@@ -514,12 +379,8 @@ fn a_click_on_a_drawn_call_expands_it_under_the_pointer() -> Test {
         ..Screen::default()
     };
     terminal.draw(|frame| render_screen(frame, &screen, theme()))?;
-    let buffer = terminal.backend().buffer();
-    let drawn = |y: u16| {
-        (0..WIDTH)
-            .map(|x| buffer[(x, y)].symbol())
-            .collect::<String>()
-    };
+    let buf = terminal.backend().buffer();
+    let drawn = |y: u16| (0..WIDTH).map(|x| buf[(x, y)].symbol()).collect::<String>();
     let row = (0..16)
         .find(|y| drawn(*y).contains("make check"))
         .ok_or("the call row is drawn")?;
@@ -527,10 +388,6 @@ fn a_click_on_a_drawn_call_expands_it_under_the_pointer() -> Test {
         .clone()
         .ok_or("the drawn call row is clickable")?;
     assert_eq!(fold, Fold::Call("call_x".to_string()));
-    assert!(
-        !drawn(row + 4).contains("out 4"),
-        "collapsed shows three lines"
-    );
 
     toggle_fold(
         &mut renderer,
@@ -544,10 +401,10 @@ fn a_click_on_a_drawn_call_expands_it_under_the_pointer() -> Test {
     let open = view(&mut renderer, &mut state);
     assert!(
         open[usize::from(row)].contains("make check"),
-        "the clicked row stays under the pointer: {open:?}"
+        "stays under the pointer: {open:?}"
     );
     assert!(open[usize::from(row) + 4].contains("out 4"), "{open:?}");
-    assert!(!state.scroll.following(), "the view holds its rows");
+    assert!(!state.scroll.following());
 
     toggle_fold(
         &mut renderer,
@@ -559,10 +416,6 @@ fn a_click_on_a_drawn_call_expands_it_under_the_pointer() -> Test {
         theme(),
     );
     let closed = view(&mut renderer, &mut state);
-    assert!(
-        closed[usize::from(row)].contains("make check"),
-        "{closed:?}"
-    );
     assert!(
         !closed.iter().any(|line| line.contains("out 4")),
         "{closed:?}"

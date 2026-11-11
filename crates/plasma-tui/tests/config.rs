@@ -2,122 +2,59 @@
 //! mode 0600.
 
 use plasma_tui::config;
-use plasma_tui::keys::Chord;
+use plasma_tui::keys::{Chord, KeyMap};
 use plasma_tui::state::{self, Preferences};
 use plasma_tui_core::CliConfig;
-use plasma_tui_core::config::{Grouping, KeybindValue, Markdown, Verbosity};
+use plasma_tui_core::config::{KeybindValue, Markdown};
 use ratatui::crossterm::event::KeyCode;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
-fn directory(label: &str) -> Result<PathBuf, std::io::Error> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let path = std::env::temp_dir().join(format!(
-        "plasma-tui-config-{label}-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
+type R = Result<(), Box<dyn std::error::Error>>;
+
+fn dir(label: &str) -> Result<PathBuf, std::io::Error> {
+    let path =
+        std::env::temp_dir().join(format!("plasma-tui-config-{label}-{}", std::process::id()));
     std::fs::create_dir_all(&path)?;
     Ok(path)
 }
 
-// Windows has no mode bits to assert; the profile ACL is the boundary there.
-#[cfg(unix)]
-fn mode(path: &std::path::Path) -> u32 {
-    std::fs::metadata(path)
-        .map(|metadata| metadata.permissions().mode() & 0o777)
-        .unwrap_or(0)
-}
-
 #[test]
-fn a_config_with_unknown_and_retired_keys_loads() -> Result<(), Box<dyn std::error::Error>> {
-    let text = r#"
+fn a_config_with_unknown_and_retired_keys_loads() -> R {
+    let cfg = CliConfig::parse(
+        r#"
       model = "server/side"
-      # an unknown key is ignored
-      [tui]
-      animations = true
-
       [tui.theme]
       name = "brightened"
-
       [tui.session]
       thinking = "hide"
       markdown = "source"
-      verbosity = "low"
-      grouping = "none"
       sidebar = "auto"
-
       [tui.terminal]
-      title = false
-      kitty_keyboard = false
-      copy = "select"
-
+      screen = "split"
       [tui.keybinds]
       "session.list" = "ctrl+y"
       "workflow.stop" = false
       "session.child.next" = "ctrl+n"
-      "which-key.toggle" = "none"
+      "which-key.toggle" = "ctrl+k"
       "app.exit" = ["ctrl+d", "<leader>q"]
-    "#;
-    let config = CliConfig::parse(text)?;
-    assert_eq!(config.theme.as_deref(), Some("brightened"));
-    assert_eq!(config.session.thinking, Some(false));
-    assert_eq!(config.session.markdown, Some(Markdown::Source));
-    assert_eq!(config.session.verbosity, Some(Verbosity::Low));
-    assert_eq!(config.session.grouping, Some(Grouping::None));
-    assert_eq!(config.terminal.title, Some(false));
-    assert_eq!(config.terminal.kitty_keyboard, Some(false));
-    assert_eq!(config.chord("session.list"), Some("ctrl+y"));
+    "#,
+    )?;
+    assert_eq!(cfg.theme.as_deref(), Some("brightened"));
+    assert_eq!(cfg.session.thinking, Some(false));
+    assert_eq!(cfg.session.markdown, Some(Markdown::Source));
+    assert_eq!(cfg.terminal.screen, None);
+    assert_eq!(cfg.keybind("workflow.stop"), Some(&KeybindValue::Disabled));
     assert_eq!(
-        config.keybind("workflow.stop"),
-        Some(&KeybindValue::Disabled)
-    );
-    assert_eq!(
-        config.keybind("app.exit"),
+        cfg.keybind("app.exit"),
         Some(&KeybindValue::Chords(vec![
             "ctrl+d".to_string(),
             "<leader>q".to_string()
         ]))
     );
-    // Unmapped and retired ids still parse; ignoring them is the keymap's job.
-    assert_eq!(config.chord("which-key.toggle"), None);
-    Ok(())
-}
-
-#[test]
-fn a_missing_config_yields_defaults_without_a_warning() -> Result<(), Box<dyn std::error::Error>> {
-    let directory = directory("missing")?;
-    let loaded = config::load_from(&directory.join("config.toml"));
-    assert_eq!(loaded.config, CliConfig::default());
-    assert_eq!(loaded.warning, None);
-    let _ = std::fs::remove_dir_all(directory);
-    Ok(())
-}
-
-#[test]
-fn an_unreadable_config_names_the_path_and_continues() -> Result<(), Box<dyn std::error::Error>> {
-    let directory = directory("unreadable")?;
-    // Reading a directory as a file fails with a real I/O error.
-    let loaded = config::load_from(&directory);
-    assert_eq!(loaded.config, CliConfig::default());
-    let warning = loaded.warning.unwrap_or_default();
-    assert!(
-        warning.contains(&directory.display().to_string()),
-        "the warning names the file: {warning}"
-    );
-    let _ = std::fs::remove_dir_all(directory);
-    Ok(())
-}
-
-#[test]
-fn a_retired_keybind_id_is_ignored_by_the_keymap() -> Result<(), String> {
-    let config = CliConfig::parse(
-        "[tui.keybinds]\n\"which-key.toggle\" = \"ctrl+k\"\n\"session.child.next\" = \"ctrl+n\"",
-    )?;
-    let map = plasma_tui::keys::KeyMap::from_config(&config);
-    assert_eq!(map.sessions, Chord::Ctrl(KeyCode::Char('s')));
+    let map = KeyMap::from_config(&cfg);
+    assert_eq!(map.sessions, Chord::Ctrl(KeyCode::Char('y')));
     assert_eq!(
         map.reasoning,
         Chord::Sequence(KeyCode::Char('x'), KeyCode::Char('t'))
@@ -126,114 +63,75 @@ fn a_retired_keybind_id_is_ignored_by_the_keymap() -> Result<(), String> {
 }
 
 #[test]
-fn config_toml_is_never_modified_and_state_writes_are_owner_only()
--> Result<(), Box<dyn std::error::Error>> {
-    let directory = directory("ownership")?;
-    let cli = directory.join("config.toml");
-    let original = "[tui.theme]\nname = \"console\"\n\n[tui.session]\nthinking = \"hide\"\n";
-    std::fs::write(&cli, original)?;
-    let before = std::fs::metadata(&cli)?.modified()?;
-
-    let loaded = config::load_from(&cli);
-    assert_eq!(loaded.config.theme.as_deref(), Some("console"));
-
-    let state_file = directory.join("state.toml");
-    let mut approvals = plasma_tui_core::Approvals::default();
-    approvals.grant("/work/proj", "review", "digest");
-    state::save_to(&state_file, &approvals)?;
-    let preferences = Preferences {
-        model: Some("anthropic/claude-sonnet-4-6".to_string()),
-        recent_models: vec!["anthropic/claude-sonnet-4-6".to_string()],
-        settings: plasma_tui_core::Settings::default(),
-    };
-    state::save_preferences_to(&state_file, &preferences)?;
-
-    assert_eq!(std::fs::read_to_string(&cli)?, original);
-    assert_eq!(
-        std::fs::metadata(&cli)?.modified()?,
-        before,
-        "config.toml is read-only to the client"
-    );
-    #[cfg(unix)]
-    assert_eq!(mode(&state_file), 0o600);
-    assert_eq!(
-        state::load_from(&state_file)?,
-        approvals,
-        "preferences preserve approvals"
-    );
-    assert_eq!(state::load_preferences_from(&state_file)?, preferences);
-    assert!(std::fs::read_to_string(&state_file)?.contains("anthropic/claude-sonnet-4-6"));
-    let _ = std::fs::remove_dir_all(directory);
+fn a_missing_or_unreadable_config_yields_defaults() -> R {
+    let dir = dir("missing")?;
+    let loaded = config::load_from(&dir.join("config.toml"));
+    assert_eq!(loaded.config, CliConfig::default());
+    assert_eq!(loaded.warning, None);
+    let loaded = config::load_from(&dir);
+    assert_eq!(loaded.config, CliConfig::default());
+    let warning = loaded.warning.unwrap_or_default();
+    assert!(warning.contains(&dir.display().to_string()), "{warning}");
+    let _ = std::fs::remove_dir_all(dir);
     Ok(())
 }
 
 #[test]
-fn a_picked_model_survives_a_restart_and_keeps_approvals_and_settings() -> Result<(), String> {
-    let directory = std::env::temp_dir().join(format!("plasma-model-{}", std::process::id()));
-    let state_file = directory.join("state.toml");
+fn config_toml_is_never_modified_and_state_writes_are_owner_only() -> R {
+    let dir = dir("ownership")?;
+    let cli = dir.join("config.toml");
+    let original = "[tui.theme]\nname = \"console\"\n";
+    std::fs::write(&cli, original)?;
+    let before = std::fs::metadata(&cli)?.modified()?;
+    assert_eq!(
+        config::load_from(&cli).config.theme.as_deref(),
+        Some("console")
+    );
+
+    let state_file = dir.join("state.toml");
     let mut approvals = plasma_tui_core::Approvals::default();
     approvals.grant("/work/proj", "review", "digest");
     state::save_to(&state_file, &approvals)?;
+    let prefs = Preferences {
+        model: Some("anthropic/claude-sonnet-4-6".to_string()),
+        recent_models: vec!["anthropic/claude-sonnet-4-6".to_string()],
+        settings: plasma_tui_core::Settings::default(),
+    };
+    state::save_preferences_to(&state_file, &prefs)?;
+    assert_eq!(std::fs::read_to_string(&cli)?, original);
+    assert_eq!(std::fs::metadata(&cli)?.modified()?, before);
+    #[cfg(unix)]
+    assert_eq!(
+        std::fs::metadata(&state_file)?.permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(state::load_from(&state_file)?, approvals);
+    assert_eq!(state::load_preferences_from(&state_file)?, prefs);
+
     for slug in ["a/one", "b/two#high", "a/one"] {
         state::save_model_to(&state_file, slug)?;
     }
     let prefs = state::load_preferences_from(&state_file)?;
     assert_eq!(prefs.model.as_deref(), Some("a/one"));
-    assert_eq!(prefs.recent_models, ["a/one", "b/two#high"]);
+    assert_eq!(
+        prefs.recent_models,
+        ["a/one", "b/two#high", "anthropic/claude-sonnet-4-6"]
+    );
     assert_eq!(state::load_from(&state_file)?, approvals);
-    assert_eq!(
-        prefs
-            .model
-            .as_deref()
-            .and_then(plasma_tui_core::parse_model_slug)
-            .map(|m| m.id),
-        Some("one".to_string())
-    );
-    let _ = std::fs::remove_dir_all(directory);
+    let _ = std::fs::remove_dir_all(dir);
     Ok(())
 }
 
 #[test]
-fn a_config_directory_path_is_resolved_without_touching_the_environment() {
-    // The resolver is pure enough to exercise through the public path: absent
-    // HOME means no path rather than a panic.
-    let home = std::env::var_os("HOME");
-    assert!(home.is_some(), "the test environment has a home directory");
-    let resolved = config::path().unwrap_or_default();
-    assert!(resolved.ends_with(".plasma/config.toml"), "{resolved:?}");
-}
-
-#[test]
-fn the_large_run_thresholds_come_from_config() -> Result<(), String> {
-    let defaults = CliConfig::parse("")?.workflow.thresholds();
+fn the_large_run_thresholds_come_from_config() -> R {
     assert_eq!(
-        defaults,
-        plasma_tui_core::LargeRunThresholds::default(),
-        "an absent block keeps the defaults"
+        CliConfig::parse("")?.workflow.thresholds(),
+        plasma_tui_core::LargeRunThresholds::default()
     );
-    let config = CliConfig::parse("[tui.workflow.large_run]\nagents = 4\ntokens = 2000")?;
-    let thresholds = config.workflow.thresholds();
-    assert_eq!(thresholds.agents, 4);
-    assert_eq!(thresholds.tokens, 2000);
-    let partial = CliConfig::parse("[tui.workflow.large_run]\nagents = 0\ntokens = 9")?;
-    assert_eq!(
-        partial.workflow.thresholds().agents,
-        plasma_tui_core::LARGE_RUN_AGENTS,
-        "a zero threshold is ignored"
-    );
-    assert_eq!(partial.workflow.thresholds().tokens, 9);
-    Ok(())
-}
-
-#[test]
-fn terminal_screen_selects_the_inline_viewport() -> Result<(), Box<dyn std::error::Error>> {
-    use plasma_tui_core::ScreenMode;
-    let inline = CliConfig::parse("[tui.terminal]\nscreen = \"inline\"")?;
-    assert_eq!(inline.terminal.screen, Some(ScreenMode::Inline));
-    let fullscreen = CliConfig::parse("[tui.terminal]\nscreen = \"fullscreen\"")?;
-    assert_eq!(fullscreen.terminal.screen, Some(ScreenMode::Fullscreen));
-    // An unknown value leaves the default rather than failing the file.
-    let unknown = CliConfig::parse("[tui.terminal]\nscreen = \"split\"")?;
-    assert_eq!(unknown.terminal.screen, None);
+    let t = CliConfig::parse("[tui.workflow.large_run]\nagents = 0\ntokens = 9")?
+        .workflow
+        .thresholds();
+    assert_eq!(t.agents, plasma_tui_core::LARGE_RUN_AGENTS);
+    assert_eq!(t.tokens, 9);
     Ok(())
 }

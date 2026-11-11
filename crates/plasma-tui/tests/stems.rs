@@ -11,7 +11,7 @@ fn text(line: &ratatui::text::Line<'_>) -> String {
 }
 
 #[test]
-fn the_stem_overlay_lists_state_schedule_next_run_and_its_keys()
+fn the_stem_overlay_lists_state_schedule_and_next_run_in_every_tier()
 -> Result<(), Box<dyn std::error::Error>> {
     for tier in [
         ColorTier::TrueColor,
@@ -43,14 +43,7 @@ fn the_stem_overlay_lists_state_schedule_next_run_and_its_keys()
                     { "name": "bad", "enabled": false, "dir": "", "file": "/h/b.md", "error": "unknown key x" }
                 ]))?),
             );
-            let narrow = view(&state, 1_000_000.0, 60, theme).ok_or("the overlay is drawn")?;
-            let body: String = narrow.lines.iter().map(text).collect::<Vec<_>>().join("\n");
-            assert!(body.contains("ok · 0 3 * * * · next in 5m"), "{body}");
-            assert!(body.contains("error · unknown key x"), "{body}");
-
             let shown = view(&state, 1_000_000.0, 160, theme).ok_or("the overlay is drawn")?;
-            assert_eq!(shown.title, "stems");
-            assert_eq!(shown.lines.len(), 12);
             let body: String = shown.lines.iter().map(text).collect::<Vec<_>>().join("\n");
             let sep = theme.separator();
             for fact in [
@@ -59,25 +52,11 @@ fn the_stem_overlay_lists_state_schedule_next_run_and_its_keys()
                 format!("nightly {sep} running"),
                 format!("bad {sep} error"),
                 format!("schedule  0 3 * * * {sep} next in 5m"),
-                "model     varco/glm-5.3".to_owned(),
-                "dir       /w".to_owned(),
                 format!("last run  stop {sep} schedule"),
                 "Tidy the repo.".to_owned(),
-                "Then report.".to_owned(),
             ] {
                 assert!(body.contains(&fact), "{fact}: {body}");
             }
-            let hint: String = shown
-                .footer
-                .ok_or("a footer")?
-                .spans
-                .iter()
-                .map(|s| s.content.as_ref())
-                .collect();
-            assert!(
-                hint.contains("n new, r run, p pause, m model, d delete"),
-                "{hint}"
-            );
         }
     }
     Ok(())

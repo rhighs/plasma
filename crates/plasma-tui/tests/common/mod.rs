@@ -113,29 +113,6 @@ pub fn assistant(
     })
 }
 
-pub fn streaming(id: &str, created: f64, content: Vec<AssistantPart>) -> SessionMessage {
-    SessionMessage::Assistant(AssistantMessage {
-        id: id.to_string(),
-        time: AssistantTime {
-            created,
-            streamed: None,
-            completed: None,
-        },
-        agent: "build".to_string(),
-        model: ModelRef {
-            id: "claude".to_string(),
-            provider_id: "anthropic".to_string(),
-            variant: None,
-        },
-        content,
-        finish: None,
-        cost: None,
-        tokens: None,
-        error: None,
-        retry: None,
-    })
-}
-
 pub fn text(text: &str) -> AssistantPart {
     AssistantPart::Text {
         text: text.to_string(),
@@ -190,35 +167,6 @@ pub fn tool_running(id: &str, name: &str, input: Value, created: f64) -> Assista
         time: MessageTime {
             created,
             completed: None,
-        },
-    }
-}
-
-pub fn tool_failed(
-    id: &str,
-    name: &str,
-    input: Value,
-    message: &str,
-    created: f64,
-    completed: f64,
-) -> AssistantPart {
-    AssistantPart::Tool {
-        id: id.to_string(),
-        name: name.to_string(),
-        executed: Some(true),
-        state: ToolState::Error {
-            input,
-            error: plasma_protocol::StructuredError {
-                kind: "tool".to_string(),
-                message: message.to_string(),
-                status: None,
-            },
-            content: Vec::new(),
-            metadata: None,
-        },
-        time: MessageTime {
-            created,
-            completed: Some(completed),
         },
     }
 }

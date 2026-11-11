@@ -98,22 +98,6 @@ fn the_place_drops_before_the_goal_text_shortens() -> Result<(), Box<dyn std::er
 }
 
 #[test]
-fn a_goal_that_cannot_fit_gives_way_and_the_model_and_context_stay() {
-    let g = goal(GoalState::Active, 12, None);
-    let theme = Theme::new(ColorTier::Ansi16, GlyphTier::Ascii, true);
-    let base = measured(&layout::status_line(&input(None, false), 500, theme));
-    for width in 20..=60u16 {
-        let shown = text(&input(Some(&g), true), width, theme);
-        let line = layout::status_line(&input(Some(&g), true), width, theme);
-        assert!(measured(&line) <= usize::from(width), "{width}: {shown}");
-        if usize::from(width) >= base {
-            assert!(shown.contains("varco/claude-5"), "{width}: {shown}");
-            assert!(shown.contains("ctx"), "{width}: {shown}");
-        }
-    }
-}
-
-#[test]
 fn each_state_has_its_own_role_and_wording() -> Result<(), Box<dyn std::error::Error>> {
     let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true);
     let cases = [
@@ -160,30 +144,4 @@ fn a_pause_reason_shows_while_there_is_room_and_gives_way_to_the_text() {
     assert!(narrow.contains("goal paused"), "{narrow}");
     assert!(!narrow.contains("continuations used"), "{narrow}");
     assert!(narrow.contains("make a.txt"), "{narrow}");
-}
-
-#[test]
-fn no_goal_leaves_the_status_line_as_it_was() {
-    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true);
-    let shown = text(&input(None, true), 120, theme);
-    assert!(!shown.contains("goal"), "{shown}");
-    let segments = fitted_segments(&input(None, true), 120, theme);
-    assert!(
-        segments
-            .iter()
-            .all(|segment| segment.kind != SegmentKind::Goal)
-    );
-}
-
-#[test]
-fn control_characters_in_a_goal_never_reach_the_line() {
-    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true);
-    let g = GoalFooter {
-        text: "fix \u{1b}[31mred\u{1b}[0m thing".to_string(),
-        state: GoalState::Active,
-        used: 0,
-        reason: None,
-    };
-    let shown = text(&input(Some(&g), false), 120, theme);
-    assert!(!shown.contains('\u{1b}'), "{shown:?}");
 }

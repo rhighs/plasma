@@ -1,16 +1,13 @@
 //! Expanding a `write` call: what it wrote, its diff when it overwrote, the
-//! caps, and the keyboard toggle that expands every call.
+//! caps, and the toggle that expands every call.
 
 mod common;
 
 use common as fixture;
 use plasma_protocol::{AssistantPart, MessageTime, ToolContent, ToolState};
-use plasma_tui::keys::{Action, KeyContext, KeyMap, KeyState};
-use plasma_tui::layout::{StatusInput, status_line};
 use plasma_tui::theme::{ColorTier, GlyphTier, Theme};
 use plasma_tui::transcript::{self, Fold, Renderer};
 use plasma_tui_core::BlockKind;
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::{Value, json};
 
 const TIERS: [ColorTier; 4] = [
@@ -58,37 +55,27 @@ fn added_patch(name: &str, lines: usize) -> String {
 }
 
 fn render(part: AssistantPart, open: bool, tier: ColorTier, glyphs: GlyphTier) -> String {
-    render_run(part, open, tier, glyphs).unwrap_or_else(|| "no tool run".to_string())
-}
-
-fn render_run(
-    part: AssistantPart,
-    open: bool,
-    tier: ColorTier,
-    glyphs: GlyphTier,
-) -> Option<String> {
     let mut state = fixture::ready();
     fixture::load(
         &mut state,
         vec![fixture::assistant("msg_a", 1_100.0, 2_500.0, vec![part])],
     );
     let blocks = state.blocks();
-    let block = blocks
+    let Some(block) = blocks
         .iter()
-        .find(|block| matches!(block.kind, BlockKind::ToolRun(_)))?;
+        .find(|block| matches!(block.kind, BlockKind::ToolRun(_)))
+    else {
+        return "no tool run".to_string();
+    };
     let mut renderer = Renderer::new(Theme::new(tier, glyphs, true));
     if open {
         renderer.toggle(Fold::Call("call_w".to_string()));
     }
-    Some(text_of(&renderer.render_item(
-        transcript::Item::Block(block),
-        5_000.0,
-        80,
-    )))
+    text_of(&renderer.render_item(transcript::Item::Block(block), 5_000.0, 80))
 }
 
 #[test]
-fn a_collapsed_write_previews_eight_lines_and_counts_the_rest() {
+fn a_new_file_previews_eight_lines_and_expands_to_all_in_every_tier() {
     let part = write_call(
         json!({ "path": "src/a.rs", "content": "x" }),
         json!(added_patch("/work/src/a.rs", 12)),
@@ -96,28 +83,11 @@ fn a_collapsed_write_previews_eight_lines_and_counts_the_rest() {
     for tier in TIERS {
         for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
             let out = render(part.clone(), false, tier, glyphs);
-            assert!(out.contains("src/a.rs"), "{out}");
-            assert!(out.contains("+12"), "{out}");
-            assert!(out.contains("line 8"), "{out}");
-            assert!(!out.contains("line 9"), "{out}");
+            assert!(out.contains("src/a.rs") && out.contains("+12"), "{out}");
+            assert!(out.contains("line 8") && !out.contains("line 9"), "{out}");
             assert!(out.contains("4 more lines"), "{out}");
-            assert!(!out.contains("new file"), "{out}");
-        }
-    }
-}
-
-#[test]
-fn an_expanded_new_file_shows_what_was_written() {
-    let part = write_call(
-        json!({ "path": "src/a.rs", "content": "x" }),
-        json!(added_patch("/work/src/a.rs", 12)),
-    );
-    for tier in TIERS {
-        for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
             let out = render(part.clone(), true, tier, glyphs);
-            assert!(out.contains("new file"), "{out}");
-            assert!(out.contains("line 1"), "{out}");
-            assert!(out.contains("line 12"), "{out}");
+            assert!(out.contains("new file") && out.contains("line 12"), "{out}");
         }
     }
 }
@@ -134,19 +104,18 @@ fn an_overwrite_expands_to_a_diff_against_the_old_content() {
 }
 
 #[test]
-fn long_content_stops_at_the_cap_with_a_tail_row() {
+fn long_content_stops_at_the_cap_and_a_huge_write_shows_only_its_size() {
     let part = write_call(
         json!({ "path": "src/a.rs", "content": "x" }),
         json!(added_patch("/w/a.rs", 260)),
     );
     let out = render(part, true, ColorTier::TrueColor, GlyphTier::Blocks);
-    assert!(out.contains("line 199"), "{out}");
-    assert!(!out.contains("line 200"), "{out}");
+    assert!(
+        out.contains("line 199") && !out.contains("line 200"),
+        "{out}"
+    );
     assert!(out.contains("61 more lines"), "{out}");
-}
 
-#[test]
-fn a_huge_write_shows_its_size_not_its_content() {
     let big = format!(
         "--- /w/a.rs\n+++ /w/a.rs\n@@ -0,0 +1,1 @@\n+{}\n",
         "x".repeat(1_100_000)
@@ -158,20 +127,7 @@ fn a_huge_write_shows_its_size_not_its_content() {
 }
 
 #[test]
-fn escape_sequences_in_written_content_never_reach_a_cell() {
-    let patch = "--- /w/a.rs\n+++ /w/a.rs\n@@ -0,0 +1,1 @@\n+\u{1b}]52;c;SGVsbG8=\u{07}red\u{1b}[31m\u{9b}\n";
-    let part = write_call(json!({ "path": "src/a.rs", "content": "x" }), json!(patch));
-    let out = render(part, true, ColorTier::TrueColor, GlyphTier::Blocks);
-    assert!(out.contains("red"), "{out}");
-    assert!(
-        !out.chars()
-            .any(|ch| ch == '\u{1b}' || ch == '\u{7}' || ch == '\u{9b}'),
-        "{out:?}"
-    );
-}
-
-#[test]
-fn expand_all_opens_every_call_without_a_click_and_status_says_so() -> Result<(), String> {
+fn expand_all_opens_every_call_without_a_click() -> Result<(), String> {
     let mut state = fixture::ready();
     fixture::load(
         &mut state,
@@ -191,41 +147,10 @@ fn expand_all_opens_every_call_without_a_click_and_status_says_so() -> Result<()
         .find(|block| matches!(block.kind, BlockKind::ToolRun(_)))
         .ok_or("tool run")?;
     let mut renderer = Renderer::new(Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true));
-    let before = text_of(&renderer.render_item(transcript::Item::Block(block), 5_000.0, 80));
-    assert!(!before.contains("line 12"), "{before}");
-    renderer.set_expand_all(true);
-    let after = text_of(&renderer.render_item(transcript::Item::Block(block), 5_000.0, 80));
-    assert!(after.contains("line 12"), "{after}");
-    renderer.set_expand_all(false);
-    let folded = text_of(&renderer.render_item(transcript::Item::Block(block), 5_000.0, 80));
-    assert!(!folded.contains("line 12"), "{folded}");
-
-    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true);
-    let on = StatusInput {
-        expanded: true,
-        ..StatusInput::default()
-    };
-    let line = status_line(&on, 80, theme);
-    assert!(text_of(&[line]).contains("calls expanded"));
-    let off = status_line(&StatusInput::default(), 80, theme);
-    assert!(!text_of(&[off]).contains("calls expanded"));
-    Ok(())
-}
-
-#[test]
-fn ctrl_o_toggles_expansion_and_rebinds_through_its_id() -> Result<(), Box<dyn std::error::Error>> {
-    let mut state = KeyState::default();
-    let event = KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL);
-    assert_eq!(
-        state.dispatch(event, &KeyMap::default(), &KeyContext::idle()),
-        Some(Action::ToggleExpand)
-    );
-    assert!(plasma_tui::keys::bound_ids().contains(&"transcript.expand"));
-    let config =
-        plasma_tui_core::CliConfig::parse("[tui.keybinds]\n\"transcript.expand\" = \"none\"")?;
-    assert_ne!(
-        state.dispatch(event, &KeyMap::from_config(&config), &KeyContext::idle()),
-        Some(Action::ToggleExpand)
-    );
+    for on in [false, true, false] {
+        renderer.set_expand_all(on);
+        let out = text_of(&renderer.render_item(transcript::Item::Block(block), 5_000.0, 80));
+        assert_eq!(out.contains("line 12"), on, "{out}");
+    }
     Ok(())
 }

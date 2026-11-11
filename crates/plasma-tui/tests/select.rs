@@ -97,78 +97,21 @@ fn tail_lines(rows: &[&str]) -> Vec<Line<'static>> {
 }
 
 #[test]
-fn a_drag_over_a_wrapped_draft_copies_the_draft_and_nothing_else() -> Test {
+fn a_drag_over_a_wrapped_draft_copies_and_highlights_only_the_draft() -> Test {
+    let draft = "first line\nsecond line is long enough to wrap over two rows\n\nfourth";
     for theme in themes() {
-        let f = frame(theme, DRAFT, tail_lines(&["transcript row"]), Vec::new())?;
-        let rows = u16::try_from(f.screen.prompt.len()).unwrap_or(0);
-        assert!(rows >= 2, "the draft wraps over rows");
-        let mut selection = Selection::start(&f.map, 4, f.prompt_top).ok_or("chrome")?;
-        selection.drag(&f.map, WIDTH - 1, f.prompt_top + rows - 1);
-        let copied = selection.text(&f.map, &f.buffer);
-        assert_eq!(copied, DRAFT, "{theme:?}");
-        for glyph in ['│', '›', '>', '▊', '╭', '╰'] {
-            assert!(!copied.contains(glyph), "{theme:?} {glyph}");
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn chrome_starts_no_selection() -> Test {
-    for theme in themes() {
-        let f = frame(theme, DRAFT, tail_lines(&["transcript row"]), Vec::new())?;
+        let mut f = frame(theme, draft, tail_lines(&["transcript row"]), Vec::new())?;
         let top = f.prompt_top;
-        for column in [0, 1, 2, 3, WIDTH - 2, WIDTH - 1] {
-            assert!(
-                Selection::start(&f.map, column, top).is_none(),
-                "{theme:?} border, padding or marker at column {column}"
-            );
-        }
-        assert!(
-            Selection::start(&f.map, 10, top - 1).is_none(),
-            "the top border"
-        );
-        assert!(
-            Selection::start(&f.map, 4, HEIGHT - 1).is_none(),
-            "the status row"
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn a_drag_stays_inside_the_region_it_started_in() -> Test {
-    for theme in themes() {
-        let f = frame(
-            theme,
-            DRAFT,
-            tail_lines(&["first row", "second row"]),
-            Vec::new(),
-        )?;
-        let last = f.prompt_top + u16::try_from(f.screen.prompt.len()).unwrap_or(1) - 1;
-        let mut selection = Selection::start(&f.map, 6, last).ok_or("chrome")?;
-        selection.drag(&f.map, 0, 0);
-        let copied = selection.text(&f.map, &f.buffer);
-        assert!(!copied.contains("row"), "{theme:?} {copied}");
-        assert!(DRAFT.contains(copied.trim()), "{theme:?} {copied}");
-
-        let mut selection = Selection::start(&f.map, 0, 0).ok_or("chrome")?;
-        selection.drag(&f.map, 20, HEIGHT - 1);
-        let copied = selection.text(&f.map, &f.buffer);
-        assert!(copied.contains("first row"), "{theme:?} {copied}");
-        assert!(!copied.contains("alpha"), "{theme:?} {copied}");
-        assert!(!copied.contains("status"), "{theme:?} {copied}");
-    }
-    Ok(())
-}
-
-#[test]
-fn the_highlight_covers_only_the_copied_cells() -> Test {
-    for theme in themes() {
-        let mut f = frame(theme, DRAFT, tail_lines(&["transcript row"]), Vec::new())?;
         let rows = u16::try_from(f.screen.prompt.len()).unwrap_or(0);
-        let mut selection = Selection::start(&f.map, 4, f.prompt_top).ok_or("chrome")?;
-        selection.drag(&f.map, WIDTH - 1, f.prompt_top + rows - 1);
+        for x in [0, 1, 2, 3, WIDTH - 2, WIDTH - 1] {
+            assert!(Selection::start(&f.map, x, top).is_none(), "{theme:?} {x}");
+        }
+        assert!(Selection::start(&f.map, 10, top - 1).is_none());
+        assert!(Selection::start(&f.map, 4, HEIGHT - 1).is_none());
+
+        let mut selection = Selection::start(&f.map, 4, top).ok_or("chrome")?;
+        selection.drag(&f.map, WIDTH - 1, top + rows - 1);
+        assert_eq!(selection.text(&f.map, &f.buffer), draft, "{theme:?}");
         selection.paint(&f.map, &mut f.buffer);
         let reversed = |x: u16, y: u16| {
             f.buffer[(x, y)]
@@ -176,14 +119,33 @@ fn the_highlight_covers_only_the_copied_cells() -> Test {
                 .add_modifier
                 .contains(Modifier::REVERSED)
         };
-        for y in f.prompt_top..f.prompt_top + rows {
+        for y in top..top + rows {
             for x in [0, 1, 2, 3, WIDTH - 2, WIDTH - 1] {
                 assert!(!reversed(x, y), "{theme:?} chrome cell {x},{y}");
             }
         }
-        assert!(reversed(4, f.prompt_top), "{theme:?} the first letter");
-        assert!(!reversed(1, 0), "{theme:?} transcript untouched");
+        assert!(reversed(4, top), "{theme:?}");
+        assert!(!reversed(1, 0), "{theme:?}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_drag_stays_inside_the_region_it_started_in() -> Test {
+    let theme = Theme::new(ColorTier::Mono, GlyphTier::Ascii, true);
+    let f = frame(theme, DRAFT, tail_lines(&["first row"]), Vec::new())?;
+    let last = f.prompt_top + u16::try_from(f.screen.prompt.len()).unwrap_or(1) - 1;
+    let mut selection = Selection::start(&f.map, 6, last).ok_or("chrome")?;
+    selection.drag(&f.map, 0, 0);
+    let copied = selection.text(&f.map, &f.buffer);
+    assert!(
+        !copied.contains("row") && DRAFT.contains(copied.trim()),
+        "{copied}"
+    );
+
+    let mut selection = Selection::start(&f.map, 0, 0).ok_or("chrome")?;
+    selection.drag(&f.map, 20, HEIGHT - 1);
+    assert_eq!(selection.text(&f.map, &f.buffer).trim(), "first row");
     Ok(())
 }
 
@@ -222,32 +184,13 @@ fn transcript_copy_skips_the_gutter_and_marks_but_keeps_text_and_blank_lines() -
         ]),
     ];
     let f = frame(theme, "", tail, Vec::new())?;
-    assert!(
-        Selection::start(&f.map, 0, 0).is_none(),
-        "the gutter cell starts nothing"
-    );
-    assert!(
-        Selection::start(&f.map, 1, 0).is_none(),
-        "the mark cell starts nothing"
-    );
+    assert!(Selection::start(&f.map, 0, 0).is_none());
+    assert!(Selection::start(&f.map, 1, 0).is_none());
     let mut selection = Selection::start(&f.map, 3, 0).ok_or("chrome")?;
     selection.drag(&f.map, WIDTH - 1, 4);
     assert_eq!(
         selection.text(&f.map, &f.buffer),
         "question one\n\nan answer line\n1. numbered item\ncode in a block"
     );
-    Ok(())
-}
-
-#[test]
-fn real_newlines_stay_and_wrapped_rows_rejoin() -> Test {
-    let draft = "first line\nsecond line is long enough to wrap over two rows\n\nfourth";
-    for theme in themes() {
-        let f = frame(theme, draft, tail_lines(&["t"]), Vec::new())?;
-        let rows = u16::try_from(f.screen.prompt.len()).unwrap_or(0);
-        let mut selection = Selection::start(&f.map, 4, f.prompt_top).ok_or("chrome")?;
-        selection.drag(&f.map, WIDTH - 1, f.prompt_top + rows - 1);
-        assert_eq!(selection.text(&f.map, &f.buffer), draft, "{theme:?}");
-    }
     Ok(())
 }
