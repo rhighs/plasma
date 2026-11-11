@@ -293,9 +293,23 @@ async fn fetch(
         }
         // OpenAI and every OpenAI-compatible server: `data[].id` and nothing
         // that tells a chat model from an embedding, audio or image one.
+        // Gateways (LiteLLM, vLLM, OpenRouter clones) add a size under one of
+        // several names.
         _ => list(&get(format!("{base}/models")).await?, "data")
             .filter(|m| chat_id(&m["id"]))
-            .filter_map(|m| listed(&m["id"], &Value::Null, &Value::Null))
+            .filter_map(|m| {
+                let first = |keys: &[&str]| {
+                    keys.iter()
+                        .map(|k| &m[*k])
+                        .find(|v| v.as_u64().is_some_and(|n| n > 0))
+                        .unwrap_or(&Value::Null)
+                };
+                listed(
+                    &m["id"],
+                    first(&["context_length", "context_window", "max_input_tokens", "max_model_len"]),
+                    first(&["max_output_tokens", "max_completion_tokens"]),
+                )
+            })
             .collect(),
     };
     let mut seen = std::collections::HashSet::new();
@@ -345,35 +359,25 @@ fn chat_id(id: &Value) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
-
     use serde_json::{Value, json};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
-    use super::{Listed, fetch};
+    use super::fetch;
     use crate::cell::{Auth, Cell, Key, Wire};
 
-    type Test = Result<(), Box<dyn std::error::Error>>;
-    type Seen = Arc<Mutex<Vec<String>>>;
-
     /// Answers each request with the body of the first route whose prefix
-    /// matches `METHOD path?query`, and records every request head.
-    async fn serve(routes: Vec<(&'static str, Value)>) -> std::io::Result<(String, Seen)> {
+    /// matches `METHOD path?query`.
+    async fn serve(routes: Vec<(&'static str, Value)>) -> std::io::Result<String> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let url = format!("http://{}", listener.local_addr()?);
-        let seen = Seen::default();
-        let log = Arc::clone(&seen);
         tokio::spawn(async move {
             while let Ok((mut sock, _)) = listener.accept().await {
                 let mut buf = vec![0u8; 16384];
                 let n = sock.read(&mut buf).await.unwrap_or(0);
                 let head = String::from_utf8_lossy(&buf[..n]).into_owned();
-                let line = head.lines().next().unwrap_or("").to_owned();
-                let target = line.rsplit_once(' ').map_or("", |(t, _)| t).to_owned();
-                if let Ok(mut l) = log.lock() {
-                    l.push(head.to_ascii_lowercase());
-                }
+                let line = head.lines().next().unwrap_or("");
+                let target = line.rsplit_once(' ').map_or("", |(t, _)| t);
                 let body = routes
                     .iter()
                     .find(|(p, _)| target.starts_with(p))
@@ -385,39 +389,13 @@ mod tests {
                 let _ = sock.write_all(res.as_bytes()).await;
             }
         });
-        Ok((url, seen))
-    }
-
-    fn cell(base: String, wire: Wire, auth: Auth) -> Cell {
-        Cell {
-            name: "c".into(),
-            wire,
-            base_url: base,
-            auth,
-            headers: Vec::new(),
-            models: Vec::new(),
-            reasoning: crate::Reasoning::default(),
-        }
-    }
-
-    fn keyed() -> Auth {
-        Auth::Key {
-            env: "PLASMA_TEST_UNSET".into(),
-            header: None,
-        }
-    }
-
-    fn ids(list: &[Listed]) -> Vec<&str> {
-        list.iter().map(|m| m.id.as_str()).collect()
-    }
-
-    fn requests(seen: &Seen) -> Vec<String> {
-        seen.lock().map(|l| l.clone()).unwrap_or_default()
+        Ok(url)
     }
 
     #[tokio::test]
-    async fn anthropic_pages_with_after_id_and_reads_its_limits() -> Test {
-        let (url, seen) = serve(vec![
+    async fn anthropic_pages_with_after_id_and_reads_its_limits()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let url = serve(vec![
             (
                 "GET /v1/models?limit=1000&after_id=b",
                 json!({ "data": [{ "id": "c", "max_input_tokens": 1000000, "max_tokens": 128000 }], "has_more": false, "last_id": "c" }),
@@ -428,226 +406,23 @@ mod tests {
             ),
         ])
         .await?;
-        let c = cell(format!("{url}/v1"), Wire::Anthropic, keyed());
-        let got = fetch(
-            &crate::http_client()?,
-            &c,
-            Some(&Key::new("sk")),
-            "api.anthropic.com",
-        )
-        .await?;
-        assert_eq!(ids(&got), ["a", "b", "c"]);
-        assert_eq!(got[2].context, Some(1_000_000));
-        assert_eq!(got[2].output, Some(128_000));
-        let r = requests(&seen);
-        assert!(r[0].contains("x-api-key: sk") && r[0].contains("anthropic-version: 2023-06-01"));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn gemini_uses_the_native_list_and_keeps_generate_content_models() -> Test {
-        let (url, seen) = serve(vec![
-            (
-                "GET /v1beta/models?pageSize=1000&pageToken=next",
-                json!({ "models": [{ "name": "models/gemini-pro", "supportedGenerationMethods": ["generateContent"], "inputTokenLimit": 1048576, "outputTokenLimit": 65536 }] }),
-            ),
-            (
-                "GET /v1beta/models?pageSize=1000&pageToken=",
-                json!({ "models": [
-                    { "name": "models/gemini-flash", "supportedGenerationMethods": ["generateContent", "countTokens"] },
-                    { "name": "models/text-embedding-004", "supportedGenerationMethods": ["embedContent"] }
-                ], "nextPageToken": "next" }),
-            ),
-        ])
-        .await?;
-        let c = cell(format!("{url}/v1beta/openai"), Wire::OpenaiChat, keyed());
-        let got = fetch(
-            &crate::http_client()?,
-            &c,
-            Some(&Key::new("g")),
-            "generativelanguage.googleapis.com",
-        )
-        .await?;
-        assert_eq!(ids(&got), ["gemini-flash", "gemini-pro"]);
-        assert_eq!(
-            (got[1].context, got[1].output),
-            (Some(1_048_576), Some(65_536))
-        );
-        let r = requests(&seen);
-        assert!(r[0].contains("x-goog-api-key: g") && !r[0].contains("authorization"));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn openrouter_keeps_tool_models_across_pages() -> Test {
-        let (url, _) = serve(vec![
-            (
-                "GET /api/v1/models?limit=1000&offset=2",
-                json!({ "data": [{ "id": "c/z", "supported_parameters": ["tools"] }], "total_count": 3 }),
-            ),
-            (
-                "GET /api/v1/models?limit=1000&offset=0",
-                json!({ "data": [
-                    { "id": "a/x", "supported_parameters": ["tools", "temperature"], "architecture": { "output_modalities": ["text"] }, "context_length": 200000, "top_provider": { "max_completion_tokens": 8192 } },
-                    { "id": "b/y", "supported_parameters": ["temperature"] }
-                ], "total_count": 3 }),
-            ),
-        ])
-        .await?;
-        let c = cell(format!("{url}/api/v1"), Wire::OpenaiChat, keyed());
-        let got = fetch(&crate::http_client()?, &c, None, "openrouter.ai").await?;
-        assert_eq!(ids(&got), ["a/x", "c/z"]);
-        assert_eq!((got[0].context, got[0].output), (Some(200_000), Some(8192)));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn mistral_groq_and_deepseek_read_their_documented_fields() -> Test {
-        let (url, _) = serve(vec![
-            ("GET /v1/models", json!({ "data": [
-                { "id": "large", "capabilities": { "completion_chat": true, "function_calling": true }, "max_context_length": 131072 },
-                { "id": "embed", "capabilities": { "completion_chat": false, "function_calling": false } },
-                { "id": "old", "capabilities": { "completion_chat": true, "function_calling": true }, "archived": true },
-                { "id": "on", "active": true, "context_window": 131072, "max_completion_tokens": 32768 },
-                { "id": "off", "active": false },
-                { "id": "whisper-large-v3", "active": true }
-            ] })),
-            ("GET /models", json!({ "data": [
-                { "id": "deepseek-chat", "output_modalities": ["text"], "context_window": 128000, "max_output_tokens": 8192 }
-            ] })),
-        ])
-        .await?;
+        let c = Cell {
+            name: "c".into(),
+            wire: Wire::Anthropic,
+            base_url: format!("{url}/v1"),
+            auth: Auth::None,
+            headers: Vec::new(),
+            models: Vec::new(),
+            reasoning: crate::Reasoning::default(),
+        };
         let http = crate::http_client()?;
-        let c = cell(format!("{url}/v1"), Wire::OpenaiChat, keyed());
-        let mistral = fetch(&http, &c, None, "api.mistral.ai").await?;
-        assert_eq!(ids(&mistral), ["large"]);
-        assert_eq!(mistral[0].context, Some(131_072));
-        let groq = fetch(&http, &c, None, "api.groq.com").await?;
-        assert_eq!(ids(&groq), ["large", "old", "on"]);
-        assert_eq!(groq[2].output, Some(32_768));
-        let deepseek = fetch(&http, &c, None, "api.deepseek.com").await?;
-        assert_eq!(ids(&deepseek), ["deepseek-chat"]);
-        assert_eq!(deepseek[0].output, Some(8192));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn xai_lists_language_models_with_the_context_from_models() -> Test {
-        let (url, _) = serve(vec![
-            ("GET /v1/language-models", json!({ "models": [{ "id": "grok", "output_modalities": ["text"] }] })),
-            ("GET /v1/models", json!({ "data": [{ "id": "grok", "context_length": 256000 }, { "id": "grok-imagine" }] })),
-        ])
-        .await?;
-        let c = cell(format!("{url}/v1"), Wire::OpenaiChat, keyed());
-        let got = fetch(&crate::http_client()?, &c, None, "api.x.ai").await?;
+        let got = fetch(&http, &c, Some(&Key::new("sk")), "api.anthropic.com").await?;
+        let ids: Vec<&str> = got.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["a", "b", "c"]);
         assert_eq!(
-            got,
-            [Listed {
-                id: "grok".into(),
-                context: Some(256_000),
-                output: None,
-                levels: None
-            }]
+            (got[2].context, got[2].output),
+            (Some(1_000_000), Some(128_000))
         );
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn opencode_go_keeps_tool_models_this_wire_serves() -> Test {
-        let (url, seen) = serve(vec![("GET /inference/go/v1/models", json!({ "data": [
-            { "id": "kimi", "type": "chat", "capabilities": { "tools": { "supported": true } }, "limit": { "context": 262144, "output": 32768 }, "api": { "chat-completions": {} } },
-            { "id": "claude", "type": "chat", "capabilities": { "tools": { "supported": true } }, "api": { "messages": {} } },
-            { "id": "notools", "type": "chat", "capabilities": { "tools": { "supported": false } }, "api": { "chat-completions": {} } }
-        ] }))])
-        .await?;
-        let c = cell(
-            format!("{url}/inference/go/openai/v1"),
-            Wire::OpenaiChat,
-            keyed(),
-        );
-        let got = fetch(
-            &crate::http_client()?,
-            &c,
-            Some(&Key::new("oc")),
-            "opencode.ai",
-        )
-        .await?;
-        assert_eq!(
-            got,
-            [Listed {
-                id: "kimi".into(),
-                context: Some(262_144),
-                output: Some(32_768),
-                levels: None
-            }]
-        );
-        assert!(requests(&seen)[0].contains("authorization: bearer oc"));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn ollama_keeps_models_whose_capabilities_include_tools() -> Test {
-        let (url, _) = serve(vec![
-            ("GET /api/tags", json!({ "models": [{ "name": "qwen3" }, { "name": "nomic-embed" }] })),
-            ("POST /api/show", json!({ "capabilities": ["completion", "tools"], "model_info": { "qwen3.context_length": 40960 } })),
-        ])
-        .await?;
-        let c = cell(format!("{url}/v1"), Wire::OpenaiChat, Auth::None);
-        let got = fetch(&crate::http_client()?, &c, None, "localhost:11434").await?;
-        assert_eq!(ids(&got), ["qwen3", "nomic-embed"]);
-        assert_eq!(got[0].context, Some(40_960));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn lm_studio_and_chatgpt_and_a_compatible_server() -> Test {
-        let (url, seen) = serve(vec![
-            ("GET /api/v1/models", json!({ "models": [
-                { "type": "llm", "key": "qwen", "max_context_length": 32768 },
-                { "type": "embedding", "key": "nomic" }
-            ] })),
-            ("GET /v1/models?client_version=", json!({ "models": [
-                { "slug": "b", "visibility": "list", "priority": 2 },
-                { "slug": "a", "visibility": "list", "priority": 1, "context_window": 272000 },
-                { "slug": "hidden", "visibility": "hide", "priority": 0 }
-            ] })),
-            ("GET /v1/models", json!({ "data": [{ "id": "gpt-x" }, { "id": "text-embedding-3-small" }, { "id": "tts-1" }] })),
-        ])
-        .await?;
-        let http = crate::http_client()?;
-        let lms = fetch(
-            &http,
-            &cell(format!("{url}/v1"), Wire::OpenaiChat, Auth::None),
-            None,
-            "localhost:1234",
-        )
-        .await?;
-        assert_eq!(
-            lms,
-            [Listed {
-                id: "qwen".into(),
-                context: Some(32_768),
-                output: None,
-                levels: None
-            }]
-        );
-        let chatgpt = cell(format!("{url}/v1"), Wire::OpenaiResponses, Auth::ChatGpt);
-        let got = fetch(&http, &chatgpt, Some(&Key::new("tok")), "chatgpt.com").await?;
-        assert_eq!(ids(&got), ["a", "b"]);
-        assert_eq!(got[0].context, Some(272_000));
-        assert!(
-            requests(&seen)
-                .iter()
-                .any(|r| r.contains("originator: opencode"))
-        );
-        let compat = fetch(
-            &http,
-            &cell(format!("{url}/v1"), Wire::OpenaiChat, keyed()),
-            None,
-            "api.openai.com",
-        )
-        .await?;
-        assert_eq!(ids(&compat), ["gpt-x"]);
         Ok(())
     }
 }

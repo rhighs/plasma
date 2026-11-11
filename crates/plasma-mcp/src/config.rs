@@ -215,7 +215,7 @@ mod tests {
     }
 
     #[test]
-    fn header_values_resolve_environment_references() -> Result<(), String> {
+    fn header_values_resolve_environment_references_and_name_a_missing_one() -> Result<(), String> {
         let s =
             parse("gh", http(&[("Authorization", "Bearer ${TOKEN}")]), &env)?.ok_or("disabled")?;
         assert_eq!(
@@ -226,11 +226,6 @@ mod tests {
             }
         );
         assert_eq!(s.timeout, Duration::from_secs(60));
-        Ok(())
-    }
-
-    #[test]
-    fn a_missing_variable_is_an_error_naming_the_server_and_the_variable() {
         let err = parse("gh", http(&[("Authorization", "${NOPE}")]), &env)
             .err()
             .unwrap_or_default();
@@ -239,6 +234,7 @@ mod tests {
             err.contains("headers.Authorization") && err.contains("NOPE"),
             "{err}"
         );
+        Ok(())
     }
 
     #[test]

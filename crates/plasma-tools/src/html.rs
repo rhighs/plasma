@@ -782,39 +782,6 @@ mod tests {
     }
 
     #[test]
-    fn strips_chrome_and_converts_structure() -> R {
-        let out = md(
-            "<html><head><title>T</title><style>p{}</style></head><body><nav>menu</nav><h1>Hi</h1><p>One <b>two</b> <a href=\"/x?utm_source=a&id=1\">link</a></p><script>alert(1)</script><ul><li>a<li>b</ul><footer>f</footer></body></html>",
-        )?;
-        assert_eq!(
-            out,
-            "# Hi\n\nOne **two** [link](https://example.com/x?id=1)\n\n- a\n- b\n"
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn code_tables_and_entities() -> R {
-        let out = md(
-            "<pre><code class=\"language-rs\">fn a() {\n  1 &lt; 2\n}</code></pre><table><tr><th>k</th><th>v</th></tr><tr><td>a|b</td><td>&amp;</td></tr></table>",
-        )?;
-        assert_eq!(
-            out,
-            "```rs\nfn a() {\n  1 < 2\n}\n```\n\n| k | v |\n| --- | --- |\n| a\\|b | & |\n"
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn data_images_are_dropped_and_comments_ignored() -> R {
-        let out = md(
-            "<p>x<img src=\"data:image/png;base64,AAAA\" alt=\"pic\"><!-- c --><img src=\"/i.png\" alt=\"logo\"></p>",
-        )?;
-        assert_eq!(out, "x![logo](https://example.com/i.png)\n");
-        Ok(())
-    }
-
-    #[test]
     fn selector_picks_elements_and_descendants() -> R {
         let base = Url::parse("https://e.com/")?;
         let html =

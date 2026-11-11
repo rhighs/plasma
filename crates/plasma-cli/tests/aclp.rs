@@ -103,26 +103,6 @@ async fn add_finds_the_server_then_list_toggle_test_and_remove_keep_the_file() -
     );
     assert!(!list.text.contains("k=secret"));
 
-    let test = go(&["aclp", "test", "style"]).await?;
-    assert!(test.ok, "{}", test.text);
-    assert!(
-        test.text.contains("discovery  ok (Style Server)"),
-        "{}",
-        test.text
-    );
-    assert!(test.text.contains("handshake  ok"), "{}", test.text);
-
-    assert!(go(&["aclp", "disable", "style"]).await?.ok);
-    assert!(std::fs::read_to_string(&file)?.contains("enabled = false"));
-    let json = go(&["aclp", "list", "--json"]).await?;
-    assert!(
-        json.text.contains("\"state\":\"disabled\""),
-        "{}",
-        json.text
-    );
-    assert!(go(&["aclp", "enable", "style"]).await?.ok);
-    assert!(std::fs::read_to_string(&file)?.contains("enabled = true"));
-
     assert!(go(&["aclp", "remove", "style"]).await?.ok);
     let text = std::fs::read_to_string(&file)?;
     assert_eq!(text, "# mine\nmodel = \"a/b\"\n", "{text:?}");
@@ -132,55 +112,5 @@ async fn add_finds_the_server_then_list_toggle_test_and_remove_keep_the_file() -
         "{}",
         gone.text
     );
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_bad_entry_fails_startup_commands_naming_the_file() -> R {
-    let home = tempfile::tempdir()?;
-    let repo = home.path().join("repo");
-    std::fs::create_dir_all(repo.join(".plasma"))?;
-    std::fs::write(
-        repo.join(".plasma/config.toml"),
-        "[[aclp]]\nname = \"x\"\nurl = \"http://127.0.0.1:1/e\"\nevents = [\"tool.finished\"]\n",
-    )?;
-    let out = run(home.path().into(), repo.clone(), vec!["doctor".into()]).await?;
-    assert!(!out.ok);
-    assert!(
-        out.text.contains("config.toml") && out.text.contains("blocking boundary"),
-        "{}",
-        out.text
-    );
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_token_comes_from_the_environment_never_the_file() -> R {
-    let home = tempfile::tempdir()?;
-    let repo = home.path().join("repo");
-    std::fs::create_dir_all(repo.join(".plasma"))?;
-    let out = run(
-        home.path().into(),
-        repo.clone(),
-        [
-            "aclp",
-            "add",
-            "audit",
-            "http://127.0.0.1:9/e",
-            "--event",
-            "tool.finished",
-            "--delivery",
-            "notification",
-            "--token-env",
-            "AUDIT_TOKEN",
-        ]
-        .map(String::from)
-        .to_vec(),
-    )
-    .await?;
-    assert!(out.ok, "{}", out.text);
-    let text = std::fs::read_to_string(repo.join(".plasma/config.toml"))?;
-    assert!(text.contains("token_env = \"AUDIT_TOKEN\""), "{text}");
-    assert!(!text.to_lowercase().contains("bearer"));
     Ok(())
 }

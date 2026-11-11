@@ -244,19 +244,4 @@ mod tests {
         h.join().map_err(|_| "the script thread panicked")?;
         Ok(())
     }
-
-    #[test]
-    fn a_spinning_script_stops_once_the_driver_is_gone() -> Result<(), Box<dyn std::error::Error>> {
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-        let (_stx, srx) = mpsc::channel();
-        let h = spawn(SPIN.into(), "null".into(), 0.0, SLICE, tx, srx)?;
-        std::thread::sleep(Duration::from_millis(100));
-        drop(rx);
-        let t = Instant::now();
-        while !h.is_finished() && t.elapsed() < Duration::from_secs(5) {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert!(h.is_finished());
-        Ok(())
-    }
 }

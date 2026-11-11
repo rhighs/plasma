@@ -23,7 +23,6 @@ tokio = { version = "1", features = ["macros", "net", "process", "rt", "sync", "
 tokio-util = { version = "0.7", default-features = false }
 
 [dev-dependencies]
-aclp = "0.1"
 plasma-mcp = { path = "../plasma-mcp" }
 reqwest = { version = "0.13", default-features = false, features = ["stream"] }
 tempfile = "3"

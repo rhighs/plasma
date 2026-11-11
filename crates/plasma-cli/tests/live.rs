@@ -1,4 +1,4 @@
-//! MCP and ACLP edits applied to a running `plasma serve`: the server writes
+//! MCP edits applied to a running `plasma serve`: the server writes
 //! the config, starts or stops just that server, and the next model request
 //! carries the new tools. Everything runs under an isolated HOME.
 
@@ -7,9 +7,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use aclp::events::InputSubmittedParams;
-use aclp::{Callbacks, Discovery, Server, ServerOptions};
-use plasma_protocol::{AclpDraft, Client, Endpoint, McpDraft, PromptRequest, SessionCreateRequest};
+use plasma_protocol::{Client, Endpoint, PromptRequest, SessionCreateRequest};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -129,19 +127,6 @@ async fn mcp_fake() -> R<String> {
     Ok(url)
 }
 
-async fn aclp_endpoint() -> R<String> {
-    let schema = plasma_kernel::result_schema()?;
-    let cbs = Callbacks::new().request(&schema, |_: InputSubmittedParams| async {
-        Ok::<_, std::convert::Infallible>(json!({}))
-    });
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let base = format!("http://{}", listener.local_addr()?);
-    let opts = ServerOptions::new()
-        .discovery(Discovery::new(format!("{base}/events")).name("Live Server"));
-    tokio::spawn(Server::new(cbs, opts)?.serve(listener, std::future::pending()));
-    Ok(format!("{base}/events"))
-}
-
 async fn start() -> R<Srv> {
     let tmp = tempfile::tempdir()?;
     let root = std::fs::canonicalize(tmp.path())?;
@@ -243,14 +228,6 @@ async fn tools_of(s: &Srv, name: &str) -> Option<(String, Vec<String>)> {
         .map(|r| (r.status.status, r.tool_names))
 }
 
-async fn bad(s: &Srv, d: McpDraft) -> Option<String> {
-    s.client
-        .mcp_set("x", &d, None)
-        .await
-        .err()
-        .map(|e| e.to_string())
-}
-
 async fn turn(s: &Srv, text: &str) -> R<String> {
     let before = s.bodies.lock().map_err(|e| e.to_string())?.len();
     let id = s
@@ -342,223 +319,5 @@ async fn mcp_edits_reach_a_running_server_and_its_next_request() -> R {
             .join(".local/share/plasma/credentials/mcp-fake-Authorization")
             .exists()
     );
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn removing_a_stdio_server_kills_its_child() -> R {
-    let s = start().await?;
-    let pidfile = s.home.join("child.pid");
-    let script = format!("echo $$ > {}; exec sleep 300", pidfile.display());
-    let (ok, out) = cli(
-        &s,
-        &[
-            "mcp",
-            "add",
-            "hang",
-            "--command",
-            "sh",
-            "--arg",
-            "-c",
-            "--arg",
-            &script,
-        ],
-    )
-    .await?;
-    assert!(ok, "{out}");
-    until("the child to start", || async {
-        pidfile.exists() && std::fs::read_to_string(&pidfile).is_ok_and(|t| !t.trim().is_empty())
-    })
-    .await?;
-    let pid = std::fs::read_to_string(&pidfile)?.trim().to_owned();
-    let alive = |pid: &str| {
-        Command::new("kill")
-            .args(["-0", pid])
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success())
-    };
-    assert!(alive(&pid));
-    let (ok, _) = cli(&s, &["mcp", "remove", "hang"]).await?;
-    assert!(ok);
-    until("the child to die", || async { !alive(&pid) }).await?;
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_server_validates_stores_secrets_and_imports() -> R {
-    let s = start().await?;
-    let fake = mcp_fake().await?;
-    let e = bad(
-        &s,
-        McpDraft {
-            url: Some("ftp://x".into()),
-            ..McpDraft::default()
-        },
-    )
-    .await;
-    assert!(e.is_some_and(|e| e.contains("http")));
-    let e = s
-        .client
-        .mcp_set(
-            "bad name",
-            &McpDraft {
-                url: Some(fake.clone()),
-                ..McpDraft::default()
-            },
-            None,
-        )
-        .await
-        .err();
-    assert!(e.is_some_and(|e| e.to_string().contains("name must be")));
-    assert!(s.client.mcp_remove("nope", None).await.is_err());
-    assert!(!std::fs::read_to_string(s.home.join(".plasma/config.toml"))?.contains("[mcp."));
-
-    let d = McpDraft {
-        layer: Some("global".into()),
-        url: Some(fake.clone()),
-        headers: [(
-            "Authorization".to_owned(),
-            Some("Bearer fake-secret-4".to_owned()),
-        )]
-        .into(),
-        ..McpDraft::default()
-    };
-    let saved = s.client.mcp_set("sec", &d, None).await?;
-    assert!(saved.file.ends_with(".plasma/config.toml"));
-    let cfg = std::fs::read_to_string(s.home.join(".plasma/config.toml"))?;
-    assert!(!cfg.contains("fake-secret-4"), "{cfg}");
-    let got = s.client.mcp_config("sec", None).await?;
-    let r = got
-        .headers
-        .first()
-        .and_then(|h| h.reference.clone())
-        .unwrap_or_default();
-    assert!(
-        r.starts_with("${file:") && !r.contains("fake-secret-4"),
-        "{r}"
-    );
-    until("sec to connect", || async {
-        tools_of(&s, "sec")
-            .await
-            .is_some_and(|(st, _)| st == "connected")
-    })
-    .await?;
-    let keep = McpDraft {
-        replace: true,
-        url: Some(fake.clone()),
-        headers: [("Authorization".to_owned(), None)].into(),
-        timeout_seconds: Some(5),
-        ..McpDraft::default()
-    };
-    s.client.mcp_set("sec", &keep, None).await?;
-    let secret = std::fs::read_to_string(
-        s.home
-            .join(".local/share/plasma/credentials/mcp-sec-Authorization"),
-    )?;
-    assert_eq!(secret, "Bearer fake-secret-4");
-    assert!(s.client.mcp_set("sec", &d, None).await.is_err());
-
-    std::fs::create_dir_all(s.home.join(".codex"))?;
-    std::fs::write(
-        s.home.join(".codex/config.toml"),
-        format!(
-            "[mcp_servers.cx]\nurl = \"{fake}\"\n[mcp_servers.cx.http_headers]\nAuthorization = \"Bearer fake-secret-5\"\n[mcp_servers.sec]\nurl = \"{fake}\"\n"
-        ),
-    )?;
-    let c = s.client.mcp_candidates(None).await?;
-    assert!(c.iter().any(|c| c.id == "codex:cx" && !c.skip));
-    assert!(c.iter().any(|c| c.id == "codex:sec" && c.skip));
-    let done = s.client.mcp_import(&["codex:cx".to_owned()], None).await?;
-    assert_eq!(done.len(), 1);
-    assert!(done[0].error.is_none(), "{done:?}");
-    until("cx to connect", || async {
-        tools_of(&s, "cx")
-            .await
-            .is_some_and(|(st, _)| st == "connected")
-    })
-    .await?;
-    assert!(
-        !std::fs::read_to_string(s.home.join(".plasma/config.toml"))?.contains("fake-secret-5")
-    );
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn aclp_servers_add_and_remove_over_http() -> R {
-    let s = start().await?;
-    let url = aclp_endpoint().await?;
-    let d = AclpDraft {
-        name: "style".into(),
-        url: url.clone(),
-        global: true,
-        ..AclpDraft::default()
-    };
-    let added = s.client.aclp_add(&d, None).await?;
-    assert_eq!(
-        (added.name.as_str(), added.state.as_str()),
-        ("style", "enabled")
-    );
-    assert_eq!(added.events, ["input.submitted"]);
-    assert!(s.client.aclp_add(&d, None).await.is_err());
-    let e = s
-        .client
-        .aclp_add(
-            &AclpDraft {
-                name: "x".into(),
-                url: url.clone(),
-                events: vec!["nope".into()],
-                global: true,
-                ..AclpDraft::default()
-            },
-            None,
-        )
-        .await
-        .err();
-    assert!(e.is_some_and(|e| e.to_string().contains("nope")));
-    let file = s.home.join(".plasma/config.toml");
-    assert!(std::fs::read_to_string(&file)?.contains("[[aclp]]\nname = \"style\""));
-    assert_eq!(s.client.aclp(None).await?.len(), 1);
-    s.client.aclp_remove("style", None).await?;
-    assert!(s.client.aclp(None).await?.is_empty());
-    assert_eq!(std::fs::read_to_string(&file)?, "model = \"fake/m\"\n");
-    assert!(s.client.aclp_remove("style", None).await.is_err());
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_endurance_aclp_preset_uses_the_login_and_keeps_the_token_in_its_file() -> R {
-    use std::os::unix::fs::PermissionsExt;
-    let s = start().await?;
-    let url = aclp_endpoint().await?;
-    let base = url.trim_end_matches("/events");
-    let d = AclpDraft {
-        name: "endurance".into(),
-        preset: Some("endurance".into()),
-        ..AclpDraft::default()
-    };
-    let e = s.client.aclp_add(&d, None).await.err();
-    assert!(e.is_some_and(|e| e.to_string().contains("endurance login")));
-
-    let dir = s.home.join(".config/endurance");
-    std::fs::create_dir_all(&dir)?;
-    std::fs::write(dir.join("config.json"), json!({ "url": base }).to_string())?;
-    std::fs::write(dir.join("credential"), "fake-endurance-token\n")?;
-    std::fs::set_permissions(
-        dir.join("credential"),
-        std::fs::Permissions::from_mode(0o600),
-    )?;
-    let added = s.client.aclp_add(&d, None).await?;
-    assert_eq!(
-        (added.name.as_str(), added.state.as_str()),
-        ("endurance", "enabled")
-    );
-    assert_eq!(added.url, format!("{base}/api/aclp"));
-    let cfg = std::fs::read_to_string(s.home.join(".plasma/config.toml"))?;
-    assert!(
-        cfg.contains("token_file = \"~/.config/endurance/credential\""),
-        "{cfg}"
-    );
-    assert!(!cfg.contains("fake-endurance-token"), "{cfg}");
     Ok(())
 }

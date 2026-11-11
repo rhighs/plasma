@@ -1,60 +1,23 @@
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use plasma_mcp::{CallError, ServerCfg, Servers, Transport};
+use plasma_mcp::{CallError, Servers, Transport};
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
+#[path = "support/common.rs"]
+mod common;
 #[path = "support/logic.rs"]
 mod logic;
 
-type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
-
-fn client() -> R<reqwest::Client> {
-    Ok(plasma_provider::http_client()?)
-}
-
-fn stdio(name: &str, env: &Value) -> ServerCfg {
-    ServerCfg {
-        name: name.to_owned(),
-        transport: Transport::Stdio {
-            command: env!("CARGO_BIN_EXE_plasma-mcp-fake").to_owned(),
-            args: Vec::new(),
-            env: vec![("FAKE_MCP".to_owned(), env.to_string())],
-            cwd: None,
-        },
-        tools: None,
-        timeout: Duration::from_secs(20),
-    }
-}
-
-async fn start(cfgs: Vec<ServerCfg>) -> R<Servers> {
-    let s = Servers::start(cfgs, &client()?, std::env::temp_dir());
-    s.settled(Duration::from_secs(30)).await;
-    Ok(s)
-}
-
-async fn call(s: &Servers, name: &str, args: Value) -> Result<String, CallError> {
-    s.call(name, args, &CancellationToken::new()).await
-}
-
-async fn until(what: &str, mut ok: impl FnMut() -> bool) -> R {
-    for _ in 0..100 {
-        if ok() {
-            return Ok(());
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    Err(format!("timed out waiting for {what}").into())
-}
+use common::{R, Seen, call, http_cfg, read_req, reply, start, stdio, until};
 
 #[tokio::test]
-async fn a_stdio_server_lists_its_tools_as_namespaced_names() -> R {
-    let s = start(vec![stdio("fake", &json!({}))]).await?;
+async fn a_stdio_server_lists_its_paged_tools_as_namespaced_names() -> R {
+    let s = start(vec![stdio("fake", &json!({ "page": 3 }))]).await?;
     let tools = s.tools();
     let names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(names.len(), 8);
@@ -72,18 +35,36 @@ async fn a_stdio_server_lists_its_tools_as_namespaced_names() -> R {
     let st = s.status();
     assert_eq!((st[0].state, st[0].tools), ("ready", 8));
     assert!(st[0].tokens > 0);
+    assert_eq!(st[0].tool_names.len(), 8);
+    assert!(st[0].transport.starts_with("stdio "), "{}", st[0].transport);
+    assert!(!st[0].transport.contains("FAKE_MCP"));
     Ok(())
 }
 
-#[tokio::test]
-async fn tools_list_pagination_is_followed() -> R {
-    let s = start(vec![stdio("fake", &json!({ "page": 3 }))]).await?;
-    assert_eq!(s.tools().len(), 8);
-    Ok(())
+#[test]
+fn transport_labels_carry_no_secrets() {
+    let t = |url: &str| {
+        Transport::Http {
+            url: url.into(),
+            headers: vec![("Authorization".into(), "Bearer sekret".into())],
+        }
+        .label()
+    };
+    assert_eq!(
+        t("https://user:pw@mcp.example.com:8443/v1/mcp?key=sekret#x"),
+        "mcp.example.com:8443"
+    );
+    let stdio = Transport::Stdio {
+        command: "/usr/local/bin/server".into(),
+        args: vec!["--token=sekret".into()],
+        env: vec![("API_KEY".into(), "sekret".into())],
+        cwd: None,
+    };
+    assert_eq!(stdio.label(), "stdio server");
 }
 
 #[tokio::test]
-async fn a_text_result_comes_back_and_an_error_result_fails() -> R {
+async fn results_errors_and_list_changes_come_back() -> R {
     let s = start(vec![stdio("fake", &json!({}))]).await?;
     assert_eq!(
         call(&s, "mcp__fake__echo", json!({ "text": "hi" })).await?,
@@ -97,13 +78,7 @@ async fn a_text_result_comes_back_and_an_error_result_fails() -> R {
         call(&s, "mcp__fake__nope", json!({})).await,
         Err(CallError::Unknown("mcp__fake__nope".into()))
     );
-    Ok(())
-}
-
-#[tokio::test]
-async fn structured_content_images_and_large_results_stay_small() -> R {
     // `structured` declares an outputSchema its result does not match.
-    let s = start(vec![stdio("fake", &json!({}))]).await?;
     assert_eq!(
         call(&s, "mcp__fake__structured", json!({})).await?,
         r#"{"n":3}"#
@@ -115,7 +90,8 @@ async fn structured_content_images_and_large_results_stay_small() -> R {
     let big = call(&s, "mcp__fake__big", json!({})).await?;
     assert!(big.ends_with("\n[truncated: showing 25000 of 30000 characters]"));
     assert_eq!(big.chars().filter(|&c| c == 'y').count(), 25_000);
-    Ok(())
+    call(&s, "mcp__fake__echo", json!({ "text": "shrink" })).await?;
+    until("the tool list to shrink", || s.tools().len() == 2).await
 }
 
 #[tokio::test]
@@ -163,44 +139,6 @@ async fn a_server_that_dies_mid_call_fails_the_call_and_the_server() -> R {
     Ok(())
 }
 
-fn alive(pid: &str) -> bool {
-    std::process::Command::new("kill")
-        .args(["-0", pid])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
-}
-
-#[tokio::test]
-async fn dropping_the_servers_kills_the_whole_process_group() -> R {
-    let dir = tempfile::tempdir()?;
-    let pidfile = dir.path().join("pid");
-    let cfg = ServerCfg {
-        name: "fake".into(),
-        transport: Transport::Stdio {
-            command: "sh".into(),
-            args: vec![
-                "-c".into(),
-                format!(
-                    "sleep 300 & echo $! > '{}'; exec '{}'",
-                    pidfile.display(),
-                    env!("CARGO_BIN_EXE_plasma-mcp-fake")
-                ),
-            ],
-            env: Vec::new(),
-            cwd: None,
-        },
-        tools: None,
-        timeout: Duration::from_secs(20),
-    };
-    let s = start(vec![cfg]).await?;
-    assert_eq!(s.tools().len(), 8);
-    let pid = std::fs::read_to_string(&pidfile)?.trim().to_owned();
-    assert!(alive(&pid));
-    drop(s);
-    until("the background child to die", || !alive(&pid)).await
-}
-
 #[tokio::test]
 async fn an_allowlist_keeps_only_the_named_tools() -> R {
     let mut cfg = stdio("fake", &json!({}));
@@ -221,126 +159,65 @@ async fn colliding_names_and_unsupported_versions_fail_the_server_only() -> R {
     ])
     .await?;
     let st = s.status();
+    let err = |i: usize| st[i].error.clone().unwrap_or_default();
     assert_eq!(st[0].state, "failed");
-    assert!(
-        st[0]
-            .error
-            .as_deref()
-            .is_some_and(|e| e.contains("two tools are named"))
-    );
+    assert!(err(0).contains("two tools are named"));
     assert_eq!(st[1].state, "failed");
-    assert!(
-        st[1]
-            .error
-            .as_deref()
-            .is_some_and(|e| e.contains("plasma speaks"))
-    );
+    assert!(err(1).contains("plasma speaks"));
     assert_eq!((st[2].state, st[2].tools), ("ready", 8));
     assert_eq!(s.tools().len(), 8);
     Ok(())
 }
 
-fn sleeper(name: &str, pidfile: &std::path::Path) -> ServerCfg {
-    ServerCfg {
-        name: name.into(),
-        transport: Transport::Stdio {
-            command: "sh".into(),
-            args: vec![
-                "-c".into(),
-                format!(
-                    "sleep 300 & echo $! > '{}'; exec '{}'",
-                    pidfile.display(),
-                    env!("CARGO_BIN_EXE_plasma-mcp-fake")
-                ),
-            ],
-            env: Vec::new(),
-            cwd: None,
-        },
-        tools: None,
-        timeout: Duration::from_secs(20),
-    }
+fn alive(pid: &str) -> bool {
+    std::process::Command::new("kill")
+        .args(["-0", pid])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
 }
 
 #[tokio::test]
 async fn disconnect_kills_one_server_and_its_tools_leave_and_connect_brings_them_back() -> R {
     let dir = tempfile::tempdir()?;
     let pidfile = dir.path().join("pid");
-    let s = start(vec![sleeper("a", &pidfile), stdio("b", &json!({}))]).await?;
+    let mut a = stdio("a", &json!({}));
+    a.transport = Transport::Stdio {
+        command: "sh".into(),
+        args: vec![
+            "-c".into(),
+            format!(
+                "sleep 300 & echo $! > '{}'; exec '{}'",
+                pidfile.display(),
+                env!("CARGO_BIN_EXE_plasma-mcp-fake")
+            ),
+        ],
+        env: Vec::new(),
+        cwd: None,
+    };
+    let s = start(vec![a, stdio("b", &json!({}))]).await?;
     assert_eq!(s.tools().len(), 16);
     let pid = std::fs::read_to_string(&pidfile)?.trim().to_owned();
     assert!(alive(&pid));
 
     assert!(s.disconnect("a").await);
     until("the child of a to die", || !alive(&pid)).await?;
-    assert_eq!(s.tools().len(), 8);
     assert!(s.tools().iter().all(|t| t.name.starts_with("mcp__b__")));
     let st = s.status();
-    assert_eq!(st[0].state, "off");
-    assert_eq!(st[0].tools, 0);
+    assert_eq!((st[0].state, st[0].tools), ("off", 0));
     assert_eq!(st[1].state, "ready");
     assert!(s.take_failures().is_empty());
 
     assert!(s.connect("a"));
     s.settled(Duration::from_secs(30)).await;
     assert_eq!(s.tools().len(), 16);
-    assert_eq!(s.status()[0].state, "ready");
-    assert!(s.connect("a"));
     assert!(!s.connect("nope"));
     assert!(!s.disconnect("nope").await);
     Ok(())
 }
 
 #[tokio::test]
-async fn a_failed_server_reconnects_and_is_reported_again_when_it_fails_again() -> R {
-    let mut cfg = stdio("gone", &json!({}));
-    cfg.transport = Transport::Stdio {
-        command: "/nonexistent/mcp-server".into(),
-        args: Vec::new(),
-        env: Vec::new(),
-        cwd: None,
-    };
-    let s = start(vec![cfg]).await?;
-    assert_eq!(s.take_failures().len(), 1);
-    assert!(s.connect("gone"));
-    s.settled(Duration::from_secs(30)).await;
-    assert_eq!(s.status()[0].state, "failed");
-    assert_eq!(s.take_failures().len(), 1);
-    Ok(())
-}
-
-#[tokio::test]
-async fn status_names_the_tools_and_labels_the_transport_without_secrets() -> R {
-    let s = start(vec![stdio("fake", &json!({}))]).await?;
-    let st = &s.status()[0];
-    assert_eq!(st.tool_names.len(), 8);
-    assert!(st.tool_names.iter().all(|n| n.starts_with("mcp__fake__")));
-    assert!(st.transport.starts_with("stdio "), "{}", st.transport);
-    assert!(!st.transport.contains("FAKE_MCP"));
-
-    let t = |url: &str| {
-        Transport::Http {
-            url: url.into(),
-            headers: vec![("Authorization".into(), "Bearer sekret".into())],
-        }
-        .label()
-    };
-    assert_eq!(
-        t("https://user:pw@mcp.example.com:8443/v1/mcp?key=sekret#x"),
-        "mcp.example.com:8443"
-    );
-    assert_eq!(t("http://127.0.0.1:9000/mcp"), "127.0.0.1:9000");
-    let stdio = Transport::Stdio {
-        command: "/usr/local/bin/server".into(),
-        args: vec!["--token=sekret".into()],
-        env: vec![("API_KEY".into(), "sekret".into())],
-        cwd: None,
-    };
-    assert_eq!(stdio.label(), "stdio server");
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_server_that_cannot_start_is_reported() -> R {
+async fn a_server_that_cannot_start_is_reported_again_after_a_reconnect() -> R {
     let mut cfg = stdio("gone", &json!({}));
     cfg.transport = Transport::Stdio {
         command: "/nonexistent/mcp-server".into(),
@@ -352,43 +229,11 @@ async fn a_server_that_cannot_start_is_reported() -> R {
     let f = s.take_failures();
     assert_eq!(f.len(), 1);
     assert!(f[0].1.contains("cannot start"), "{}", f[0].1);
+    assert!(s.connect("gone"));
+    s.settled(Duration::from_secs(30)).await;
+    assert_eq!(s.status()[0].state, "failed");
+    assert_eq!(s.take_failures().len(), 1);
     Ok(())
-}
-
-#[tokio::test]
-async fn server_requests_other_than_ping_get_method_not_found() -> R {
-    let dir = tempfile::tempdir()?;
-    let log = dir.path().join("log");
-    let _s = start(vec![stdio(
-        "fake",
-        &json!({ "roots_probe": true, "log": log.to_string_lossy() }),
-    )])
-    .await?;
-    until("the roots/list answer", || {
-        std::fs::read_to_string(&log).is_ok_and(|t| t.contains("-32601") && t.contains("900"))
-    })
-    .await
-}
-
-#[tokio::test]
-async fn list_changed_relists_the_tools() -> R {
-    let s = start(vec![stdio("fake", &json!({}))]).await?;
-    assert_eq!(s.tools().len(), 8);
-    call(&s, "mcp__fake__echo", json!({ "text": "shrink" })).await?;
-    until("the tool list to shrink", || s.tools().len() == 2).await
-}
-
-#[tokio::test]
-async fn a_server_without_a_tools_capability_has_no_tools() -> R {
-    let s = start(vec![stdio("fake", &json!({ "no_tools_cap": true }))]).await?;
-    assert_eq!(s.status()[0].state, "ready");
-    Ok(())
-}
-
-struct Seen {
-    method: String,
-    headers: HashMap<String, String>,
-    body: Value,
 }
 
 struct Http {
@@ -396,174 +241,170 @@ struct Http {
     seen: Arc<Mutex<Vec<Seen>>>,
 }
 
+impl Http {
+    fn all(&self) -> Vec<Seen> {
+        self.seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn posts(&self, method: &str) -> Vec<Seen> {
+        self.all()
+            .into_iter()
+            .filter(|r| r.body["method"] == method)
+            .collect()
+    }
+}
+
 #[derive(Clone, Default)]
 struct Mode {
+    modern: bool,
     sse: bool,
-    get_stream: bool,
     token: Option<String>,
     expire: bool,
+    versions: Option<Vec<String>>,
 }
 
-async fn read_req(sock: &mut TcpStream) -> Option<Seen> {
-    let mut buf = Vec::new();
-    let mut chunk = [0u8; 4096];
-    let end = loop {
-        let n = sock.read(&mut chunk).await.ok().filter(|&n| n > 0)?;
-        buf.extend_from_slice(&chunk[..n]);
-        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            break i + 4;
+fn mismatch(why: &str) -> String {
+    json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32020, "message": why } }).to_string()
+}
+
+async fn handle(
+    mode: &Mode,
+    sc: &Mutex<logic::Scenario>,
+    tx: &broadcast::Sender<String>,
+    req: Seen,
+    sock: &mut TcpStream,
+) {
+    let (headers, body) = (req.headers, req.body);
+    if let Some(t) = &mode.token
+        && headers.get("authorization") != Some(t)
+    {
+        return reply(sock, "401 Unauthorized", &[], "no").await;
+    }
+    match req.method.as_str() {
+        "DELETE" => return reply(sock, "200 OK", &[], "").await,
+        "GET" => return reply(sock, "405 Method Not Allowed", &[], "").await,
+        _ => {}
+    }
+    let m = body["method"].as_str().unwrap_or("");
+    let json = [("content-type", "application/json")];
+    if mode.modern {
+        let want = body["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"].as_str();
+        let hdr = |k: &str| headers.get(k).map(String::as_str);
+        if hdr("mcp-protocol-version") != want
+            || hdr("mcp-method") != Some(m)
+            || (m == "tools/call" && hdr("mcp-name") != body["params"]["name"].as_str())
+            || (m == "tools/call"
+                && body["params"]["arguments"]["text"].is_string()
+                && hdr("mcp-param-text").is_none())
+        {
+            return reply(sock, "400 Bad Request", &json, &mismatch("header mismatch")).await;
         }
-    };
-    let head = String::from_utf8_lossy(&buf[..end]).into_owned();
-    let mut lines = head.lines();
-    let method = lines.next()?.split(' ').next()?.to_owned();
-    let headers: HashMap<String, String> = lines
-        .filter_map(|l| l.split_once(':'))
-        .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_owned()))
-        .collect();
-    let len: usize = headers
-        .get("content-length")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
-    while buf.len() < end + len {
-        let n = sock.read(&mut chunk).await.ok().filter(|&n| n > 0)?;
-        buf.extend_from_slice(&chunk[..n]);
+        if m == "subscriptions/listen" {
+            let ack = json!({
+                "jsonrpc": "2.0",
+                "method": "notifications/subscriptions/acknowledged",
+                "params": { "_meta": { "io.modelcontextprotocol/subscriptionId": body["id"] } }
+            });
+            let head = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n: ok\n\ndata: {ack}\n\n"
+            );
+            let mut rx = tx.subscribe();
+            let _ = sock.write_all(head.as_bytes()).await;
+            while let Ok(n) = rx.recv().await {
+                if sock
+                    .write_all(format!("data: {n}\n\n").as_bytes())
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+            }
+            return;
+        }
+    } else if m != "initialize"
+        && headers.get("mcp-session-id").map(String::as_str) != Some("sess-1")
+    {
+        return reply(sock, "400 Bad Request", &[], "no session").await;
+    } else if mode.expire && m == "tools/call" {
+        return reply(sock, "404 Not Found", &[], "gone").await;
     }
-    let body = serde_json::from_slice(&buf[end..end + len]).unwrap_or(Value::Null);
-    Some(Seen {
-        method,
-        headers,
-        body,
-    })
-}
-
-async fn reply(sock: &mut TcpStream, status: &str, headers: &[(&str, &str)], body: &str) {
-    let mut out = format!(
-        "HTTP/1.1 {status}\r\nconnection: close\r\ncontent-length: {}\r\n",
-        body.len()
+    let out = logic::handle(
+        &mut sc.lock().unwrap_or_else(PoisonError::into_inner),
+        &body,
     );
-    for (k, v) in headers {
-        out.push_str(&format!("{k}: {v}\r\n"));
+    if body.get("id").is_none() {
+        return reply(sock, "202 Accepted", &[], "").await;
     }
-    out.push_str("\r\n");
-    out.push_str(body);
-    let _ = sock.write_all(out.as_bytes()).await;
+    let (resp, notes): (Vec<Value>, Vec<Value>) = out
+        .send
+        .into_iter()
+        .partition(|v| v.get("method").is_none());
+    for n in notes {
+        let _ = tx.send(n.to_string());
+    }
+    let first = resp.first().cloned().unwrap_or(Value::Null);
+    let status = if first["error"]["code"] == -32022 {
+        "400 Bad Request"
+    } else {
+        "200 OK"
+    };
+    let mut h = vec![(
+        "content-type",
+        if mode.sse {
+            "text/event-stream"
+        } else {
+            "application/json"
+        },
+    )];
+    if !mode.modern && m == "initialize" {
+        h.push(("mcp-session-id", "sess-1"));
+    }
+    let b = if mode.sse {
+        format!(
+            "data: {{\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{{}}}}\n\nevent: message\ndata: {first}\n\n"
+        )
+    } else {
+        first.to_string()
+    };
+    reply(sock, status, &h, &b).await;
 }
 
 async fn serve(mode: Mode) -> R<Http> {
     let ln = TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("http://{}/mcp", ln.local_addr()?);
     let seen: Arc<Mutex<Vec<Seen>>> = Arc::default();
-    let (push, _) = broadcast::channel::<String>(16);
-    let sc = Arc::new(Mutex::new(logic::Scenario::default()));
-    let (log, tx) = (Arc::clone(&seen), push);
+    let (tx, _) = broadcast::channel::<String>(16);
+    let sc = Arc::new(Mutex::new(logic::Scenario {
+        modern: mode.modern,
+        mirror: mode.modern,
+        bad_mirror: mode.modern,
+        versions: mode.versions.clone(),
+        ..logic::Scenario::default()
+    }));
+    let log = Arc::clone(&seen);
     tokio::spawn(async move {
-        loop {
-            let Ok((mut sock, _)) = ln.accept().await else {
-                return;
-            };
+        while let Ok((mut sock, _)) = ln.accept().await {
             let (mode, seen, sc, tx) =
                 (mode.clone(), Arc::clone(&log), Arc::clone(&sc), tx.clone());
             tokio::spawn(async move {
                 let Some(req) = read_req(&mut sock).await else {
                     return;
                 };
-                let (method, headers, body) =
-                    (req.method.clone(), req.headers.clone(), req.body.clone());
                 seen.lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .push(req);
-                if let Some(t) = &mode.token
-                    && headers.get("authorization").map(String::as_str) != Some(t.as_str())
-                {
-                    return reply(&mut sock, "401 Unauthorized", &[], "no").await;
-                }
-                match method.as_str() {
-                    "DELETE" => reply(&mut sock, "200 OK", &[], "").await,
-                    "GET" if mode.get_stream => {
-                        let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n: ok\n\n";
-                        let _ = sock.write_all(head.as_bytes()).await;
-                        let mut rx = tx.subscribe();
-                        while let Ok(m) = rx.recv().await {
-                            if sock
-                                .write_all(format!("data: {m}\n\n").as_bytes())
-                                .await
-                                .is_err()
-                            {
-                                return;
-                            }
-                        }
-                    }
-                    "GET" => reply(&mut sock, "405 Method Not Allowed", &[], "").await,
-                    _ => {
-                        let m = body["method"].as_str().unwrap_or("");
-                        if m != "initialize"
-                            && headers.get("mcp-session-id").map(String::as_str) != Some("sess-1")
-                        {
-                            return reply(&mut sock, "400 Bad Request", &[], "no session").await;
-                        }
-                        if mode.expire && m == "tools/call" {
-                            return reply(&mut sock, "404 Not Found", &[], "gone").await;
-                        }
-                        let out = {
-                            let mut g =
-                                sc.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                            logic::handle(&mut g, &body)
-                        };
-                        if body.get("id").is_none() {
-                            return reply(&mut sock, "202 Accepted", &[], "").await;
-                        }
-                        let sess: &[(&str, &str)] = if m == "initialize" {
-                            &[("mcp-session-id", "sess-1")]
-                        } else {
-                            &[]
-                        };
-                        let (resp, notes): (Vec<Value>, Vec<Value>) = out
-                            .send
-                            .into_iter()
-                            .partition(|v| v.get("method").is_none());
-                        if mode.sse {
-                            let mut b = String::new();
-                            b.push_str("data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{}}\n\n");
-                            for v in notes.iter().chain(resp.iter()) {
-                                b.push_str(&format!("event: message\ndata: {v}\n\n"));
-                            }
-                            let mut h = vec![("content-type", "text/event-stream")];
-                            h.extend_from_slice(sess);
-                            reply(&mut sock, "200 OK", &h, &b).await;
-                        } else {
-                            for n in notes {
-                                let _ = tx.send(n.to_string());
-                            }
-                            let first = resp.first().map(Value::to_string).unwrap_or_default();
-                            let mut h = vec![("content-type", "application/json")];
-                            h.extend_from_slice(sess);
-                            reply(&mut sock, "200 OK", &h, &first).await;
-                        }
-                    }
-                }
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(req.clone());
+                handle(&mode, &sc, &tx, req, &mut sock).await;
             });
         }
     });
     Ok(Http { url, seen })
 }
 
-fn http_cfg(url: &str, token: Option<&str>) -> ServerCfg {
-    ServerCfg {
-        name: "web".into(),
-        transport: Transport::Http {
-            url: url.to_owned(),
-            headers: token
-                .map(|t| vec![("Authorization".to_owned(), t.to_owned())])
-                .unwrap_or_default(),
-        },
-        tools: None,
-        timeout: Duration::from_secs(20),
-    }
-}
-
 #[tokio::test]
-async fn streamable_http_json_and_sse_responses_both_work() -> R {
+async fn streamable_http_probes_then_initialises_and_json_and_sse_both_work() -> R {
     for sse in [false, true] {
         let h = serve(Mode {
             sse,
@@ -573,23 +414,24 @@ async fn streamable_http_json_and_sse_responses_both_work() -> R {
         .await?;
         let s = start(vec![http_cfg(&h.url, Some("Bearer t"))]).await?;
         assert_eq!(s.tools().len(), 8, "sse={sse}");
+        assert_eq!(s.status()[0].protocol, "2025-11-25");
         assert_eq!(
             call(&s, "mcp__web__echo", json!({ "text": "yo" })).await?,
             "echo:yo"
         );
         s.shutdown().await;
-        let seen = h.seen.lock().map_err(|e| e.to_string())?;
+        let seen = h.all();
+        let hdr = |r: &Seen, k: &str| r.headers.get(k).cloned().unwrap_or_default();
         let post = |m: &str| seen.iter().find(|r| r.body["method"] == m);
+        let first = seen.first().ok_or("no request")?;
+        assert_eq!(first.body["method"], "server/discover");
+        assert_eq!(hdr(first, "mcp-protocol-version"), "2026-07-28");
+        let init = post("initialize").ok_or("no initialize")?;
+        assert!(init.body["params"].get("_meta").is_none());
+        assert!(hdr(init, "mcp-method").is_empty());
         let list = post("tools/list").ok_or("no tools/list")?;
-        assert_eq!(
-            list.headers.get("mcp-session-id").map(String::as_str),
-            Some("sess-1")
-        );
-        assert_eq!(
-            list.headers.get("mcp-protocol-version").map(String::as_str),
-            Some("2025-11-25")
-        );
-        assert!(list.headers["accept"].contains("text/event-stream"));
+        assert_eq!(hdr(list, "mcp-session-id"), "sess-1");
+        assert_eq!(hdr(list, "mcp-protocol-version"), "2025-11-25");
         assert!(post("notifications/initialized").is_some());
         assert!(
             seen.iter().any(|r| r.method == "DELETE"),
@@ -600,19 +442,7 @@ async fn streamable_http_json_and_sse_responses_both_work() -> R {
 }
 
 #[tokio::test]
-async fn a_rejected_request_and_an_expired_session_are_reported() -> R {
-    let h = serve(Mode {
-        token: Some("Bearer t".into()),
-        ..Mode::default()
-    })
-    .await?;
-    let s = start(vec![http_cfg(&h.url, Some("Bearer wrong"))]).await?;
-    assert!(
-        s.status()[0]
-            .error
-            .as_deref()
-            .is_some_and(|e| e.contains("401"))
-    );
+async fn an_expired_session_fails_the_call() -> R {
     let h = serve(Mode {
         expire: true,
         ..Mode::default()
@@ -624,54 +454,6 @@ async fn a_rejected_request_and_an_expired_session_are_reported() -> R {
         matches!(&res, Err(CallError::Failed(m)) if m.contains("session expired")),
         "{res:?}"
     );
-    Ok(())
-}
-
-#[tokio::test]
-async fn http_list_changed_arrives_on_the_get_stream() -> R {
-    let h = serve(Mode {
-        get_stream: true,
-        ..Mode::default()
-    })
-    .await?;
-    let s = start(vec![http_cfg(&h.url, None)]).await?;
-    assert_eq!(s.tools().len(), 8);
-    until("the GET stream", || {
-        h.seen
-            .lock()
-            .is_ok_and(|g| g.iter().any(|r| r.method == "GET"))
-    })
-    .await?;
-    call(&s, "mcp__web__echo", json!({ "text": "shrink" })).await?;
-    until("the tool list to shrink", || s.tools().len() == 2).await
-}
-
-#[tokio::test]
-async fn a_legacy_http_server_is_probed_with_discover_then_initialised() -> R {
-    let h = serve(Mode::default()).await?;
-    let s = start(vec![http_cfg(&h.url, None)]).await?;
-    assert_eq!(s.tools().len(), 8);
-    assert_eq!(s.status()[0].protocol, "2025-11-25");
-    let seen = h.seen.lock().map_err(|e| e.to_string())?;
-    let first = seen.first().ok_or("no request")?;
-    assert_eq!(first.body["method"], "server/discover");
-    assert_eq!(
-        first.headers.get("mcp-method").map(String::as_str),
-        Some("server/discover")
-    );
-    assert_eq!(
-        first
-            .headers
-            .get("mcp-protocol-version")
-            .map(String::as_str),
-        Some("2026-07-28")
-    );
-    let init = seen
-        .iter()
-        .find(|r| r.body["method"] == "initialize")
-        .ok_or("no initialize")?;
-    assert!(init.body["params"].get("_meta").is_none());
-    assert!(!init.headers.contains_key("mcp-method"));
     Ok(())
 }
 
@@ -728,7 +510,7 @@ fn a_catalog_change_is_one_short_line_and_no_change_is_none() {
 async fn a_slow_server_does_not_hold_the_wait_and_joins_when_ready() -> R {
     let s = Servers::start(
         vec![stdio("slow", &json!({ "start_ms": 3000 }))],
-        &client()?,
+        &plasma_provider::http_client()?,
         std::env::temp_dir(),
     );
     let t = std::time::Instant::now();
@@ -738,5 +520,159 @@ async fn a_slow_server_does_not_hold_the_wait_and_joins_when_ready() -> R {
     assert_eq!(s.status()[0].state, "connecting");
     s.settled(Duration::from_secs(30)).await;
     assert_eq!(s.catalog().get("slow").map(Vec::len), Some(8));
+    Ok(())
+}
+
+const MODERN: &str = "2026-07-28";
+
+fn lines(path: &std::path::Path) -> Vec<Value> {
+    std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect()
+}
+
+fn count(log: &std::path::Path, method: &str) -> usize {
+    lines(log).iter().filter(|m| m["method"] == method).count()
+}
+
+#[tokio::test]
+async fn a_2026_stdio_server_is_discovered_carries_meta_and_listens_for_list_changes() -> R {
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("req");
+    let s = start(vec![stdio(
+        "fake",
+        &json!({ "modern": true, "reqlog": log.to_string_lossy() }),
+    )])
+    .await?;
+    assert_eq!(s.tools().len(), 8);
+    assert_eq!(s.status()[0].protocol, MODERN);
+    until("the listen request", || {
+        count(&log, "subscriptions/listen") == 1
+    })
+    .await?;
+    let sent = lines(&log);
+    let reqs: Vec<&Value> = sent.iter().filter(|m| m["method"].is_string()).collect();
+    assert_eq!(reqs[0]["method"], "server/discover");
+    for m in &reqs {
+        let meta = &m["params"]["_meta"];
+        assert!(
+            meta["io.modelcontextprotocol/protocolVersion"] == MODERN
+                && meta["io.modelcontextprotocol/clientCapabilities"] == json!({})
+                && meta["io.modelcontextprotocol/clientInfo"]["name"] == "plasma",
+            "{m}"
+        );
+    }
+    for gone in ["initialize", "notifications/initialized", "ping"] {
+        assert_eq!(count(&log, gone), 0, "{gone}");
+    }
+    let listen = reqs
+        .iter()
+        .find(|m| m["method"] == "subscriptions/listen")
+        .ok_or("no listen")?;
+    assert_eq!(
+        listen["params"]["notifications"],
+        json!({ "toolsListChanged": true })
+    );
+    call(&s, "mcp__fake__echo", json!({ "text": "shrink" })).await?;
+    until("the tool list to shrink", || s.tools().len() == 2).await?;
+    call(&s, "mcp__fake__echo", json!({ "text": "dropsub" })).await?;
+    until("a second listen request", || {
+        count(&log, "subscriptions/listen") == 2
+    })
+    .await?;
+    until("the missed change to be listed", || s.tools().len() == 3).await
+}
+
+#[tokio::test]
+async fn a_2026_http_server_gets_standard_and_mirrored_headers_a_listen_stream_and_no_session() -> R
+{
+    let h = serve(Mode {
+        modern: true,
+        ..Mode::default()
+    })
+    .await?;
+    let s = start(vec![http_cfg(&h.url, None)]).await?;
+    assert_eq!(s.status()[0].protocol, MODERN);
+    assert_eq!(
+        s.tools().len(),
+        7,
+        "the tool with a number-typed header is left out"
+    );
+    assert!(s.tools().iter().all(|t| t.name != "mcp__web__image"));
+    assert_eq!(
+        call(&s, "mcp__web__echo", json!({ "text": "héllo", "ms": 7 })).await?,
+        "echo:héllo"
+    );
+    call(&s, "mcp__web__echo", json!({ "text": "plain" })).await?;
+    until("the listen request", || {
+        !h.posts("subscriptions/listen").is_empty()
+    })
+    .await?;
+    call(&s, "mcp__web__echo", json!({ "text": "shrink" })).await?;
+    until("the tool list to shrink", || s.tools().len() == 2).await?;
+    s.shutdown().await;
+    for r in &h.all() {
+        assert_eq!(r.method, "POST", "no GET stream and no DELETE");
+        assert_eq!(
+            r.headers.get("mcp-protocol-version").map(String::as_str),
+            Some(MODERN)
+        );
+        assert_eq!(
+            r.headers.get("mcp-method"),
+            r.body["method"].as_str().map(str::to_owned).as_ref()
+        );
+        assert!(!r.headers.contains_key("mcp-session-id"));
+        assert!(r.headers["accept"].contains("text/event-stream"));
+        assert!(
+            r.body["method"]
+                .as_str()
+                .is_some_and(|m| !m.starts_with("notifications/"))
+        );
+    }
+    let c = h.posts("tools/call");
+    let hdr = |i: usize, k: &str| c[i].headers.get(k).cloned();
+    assert_eq!(hdr(0, "mcp-name").as_deref(), Some("echo"));
+    assert_eq!(
+        hdr(0, "mcp-param-text").as_deref(),
+        Some("=?base64?aMOpbGxv?=")
+    );
+    assert_eq!(hdr(0, "mcp-param-ms").as_deref(), Some("7"));
+    assert_eq!(hdr(1, "mcp-param-text").as_deref(), Some("plain"));
+    assert_eq!(hdr(1, "mcp-param-ms"), None);
+    assert!(h.posts("initialize").is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn refused_credentials_and_a_modern_error_body_do_not_fall_back_to_initialize() -> R {
+    let h = serve(Mode {
+        modern: true,
+        token: Some("Bearer t".into()),
+        ..Mode::default()
+    })
+    .await?;
+    let s = start(vec![http_cfg(&h.url, Some("Bearer wrong"))]).await?;
+    assert!(
+        s.status()[0]
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("401"))
+    );
+    assert!(h.posts("initialize").is_empty());
+    let h = serve(Mode {
+        modern: true,
+        versions: Some(vec!["2027-01-01".into()]),
+        ..Mode::default()
+    })
+    .await?;
+    let s = start(vec![http_cfg(&h.url, None)]).await?;
+    let why = s.status()[0].error.clone().unwrap_or_default();
+    assert!(
+        why.contains("2027-01-01") && why.contains("plasma speaks") && why.contains(MODERN),
+        "{why}"
+    );
+    assert!(h.posts("initialize").is_empty());
     Ok(())
 }

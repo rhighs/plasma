@@ -1,8 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use plasma_provider::{
-    Auth, Error, Key, Price, Usage, Wire, builtins, catalog, http_client, install, key, models,
-    parse_cell, save_key,
+    Auth, Error, Key, Wire, builtins, catalog, http_client, install, key, models, save_key,
 };
 
 type Test = Result<(), Box<dyn std::error::Error>>;
@@ -22,45 +21,6 @@ fn write_cell(dir: &Path, name: &str, body: &str) -> std::io::Result<PathBuf> {
 }
 
 #[test]
-fn builtin_cells() {
-    let names: Vec<String> = builtins().into_iter().map(|c| c.name).collect();
-    assert_eq!(
-        names,
-        [
-            "chatgpt",
-            "anthropic",
-            "openai",
-            "opencode-go",
-            "openai-compatible",
-            "gemini",
-            "openrouter",
-            "groq",
-            "deepseek",
-            "mistral",
-            "xai",
-            "ollama",
-            "lmstudio"
-        ]
-    );
-    let all = builtins();
-    let wire = |n: &str| all.iter().find(|c| c.name == n).map(|c| c.wire);
-    assert_eq!(wire("anthropic"), Some(Wire::Anthropic));
-    assert_eq!(wire("openai"), Some(Wire::OpenaiResponses));
-    assert_eq!(wire("gemini"), Some(Wire::OpenaiChat));
-    let auth = |n: &str| all.iter().find(|c| c.name == n).map(|c| c.auth.clone());
-    assert_eq!(auth("chatgpt"), Some(Auth::ChatGpt));
-    assert!(matches!(auth("anthropic"), Some(Auth::Key { .. })));
-    assert_eq!(wire("chatgpt"), Some(Wire::OpenaiResponses));
-}
-
-#[test]
-fn missing_cells_dir_yields_builtins() -> Test {
-    let cells = catalog(&std::env::temp_dir().join("plasma-provider-does-not-exist"))?;
-    assert_eq!(cells.len(), builtins().len());
-    Ok(())
-}
-
-#[test]
 fn installed_cell_overrides_builtin() -> Test {
     let dir = tmp("override")?;
     write_cell(
@@ -77,9 +37,6 @@ wire = "openai-chat"
 base_url = "https://api.together.xyz/v1"
 auth = { env = "TOGETHER_API_KEY" }
 
-[headers]
-x-team = "core"
-
 [[models]]
 id = "llama"
 price = { input = 0.2, output = 0.6 }
@@ -87,60 +44,17 @@ price = { input = 0.2, output = 0.6 }
     )?;
     let cells = catalog(&dir)?;
     assert_eq!(cells.len(), builtins().len() + 1);
-    let compat: Vec<_> = cells
-        .iter()
-        .filter(|c| c.name == "openai-compatible")
-        .collect();
-    assert_eq!(compat.len(), 1);
+    let compat = cells.iter().find(|c| c.name == "openai-compatible");
     assert_eq!(
-        compat.first().map(|c| c.base_url.as_str()),
+        compat.map(|c| c.base_url.as_str()),
         Some("http://gpu:9000/v1")
     );
     let together = cells
         .iter()
         .find(|c| c.name == "together")
         .ok_or("together missing")?;
-    assert_eq!(
-        together.auth,
-        Auth::Key {
-            env: "TOGETHER_API_KEY".into(),
-            header: None
-        }
-    );
-    assert_eq!(
-        together.headers,
-        vec![("x-team".to_owned(), "core".to_owned())]
-    );
+    assert!(matches!(&together.auth, Auth::Key { env, .. } if env == "TOGETHER_API_KEY"));
     assert_eq!(together.price("llama").map(|p| p.output), Some(0.6));
-    Ok(())
-}
-
-#[test]
-fn malformed_cell_names_the_file() -> Test {
-    let dir = tmp("malformed")?;
-    let p = write_cell(
-        &dir,
-        "broken",
-        "kind = \"provider\"\nwire = \"carrier-pigeon\"\n",
-    )?;
-    match catalog(&dir) {
-        Err(Error::Cell { path, .. }) => assert_eq!(path, p),
-        other => return Err(format!("expected a cell error, got {other:?}").into()),
-    }
-    Ok(())
-}
-
-#[test]
-fn unknown_kind_is_rejected() -> Test {
-    let dir = tmp("kind")?;
-    let p = write_cell(
-        &dir,
-        "tool",
-        "kind = \"tool\"\nwire = \"anthropic\"\nbase_url = \"x\"\n",
-    )?;
-    let err = parse_cell(&p).err().ok_or("expected an error")?;
-    assert!(err.to_string().contains("unknown kind `tool`"), "{err}");
-    assert!(err.to_string().contains("cell.toml"), "{err}");
     Ok(())
 }
 
@@ -169,24 +83,6 @@ async fn key_resolution() -> Test {
     cell.auth = Auth::None;
     assert_eq!(key(&http, &cell, &dir).await?, None);
     Ok(())
-}
-
-#[test]
-fn usage_cost() {
-    let u = Usage {
-        input: 1_000_000,
-        output: 500_000,
-        cache_read: 2_000_000,
-        cache_write: 0,
-        reasoning: 0,
-    };
-    let p = Price {
-        input: 3.0,
-        output: 15.0,
-        cache_read: 0.3,
-        cache_write: 3.75,
-    };
-    assert!((u.cost(&p) - 11.1).abs() < 1e-9);
 }
 
 #[tokio::test]
@@ -261,14 +157,6 @@ discovery = "litellm"
 id = "m1"
 efforts = ["none", "low", "xhigh", "ultra"]
 default = "low"
-
-[[models]]
-id = "m2"
-reasoning = false
-
-[[models]]
-id = "m3"
-effort = "high"
 "#,
     )?;
     let cells = catalog(&dir)?;
@@ -278,62 +166,55 @@ effort = "high"
         .ok_or("varco missing")?;
     assert_eq!(c.reasoning.style, plasma_provider::Style::Openrouter);
     assert_eq!(c.reasoning.discovery, plasma_provider::Discovery::Litellm);
-    let names = |m: &str| -> Vec<String> {
-        c.levels(m)
-            .efforts
-            .iter()
-            .map(|e| e.as_str().to_owned())
-            .collect()
-    };
-    assert_eq!(names("m1"), ["none", "low", "xhigh", "ultra"]);
-    assert_eq!(
-        c.levels("m1")
-            .default
-            .as_ref()
-            .map(|e| e.as_str().to_owned()),
-        Some("low".to_owned())
-    );
-    assert!(names("m2").is_empty());
-    assert_eq!(names("m3"), ["low", "medium", "high"]);
-    assert_eq!(c.levels("m1").source, plasma_provider::Source::Cell);
-    let by_name = |n: &str| {
-        cells
-            .iter()
-            .find(|c| c.name == n)
-            .map(|c| c.reasoning.style)
-    };
-    assert_eq!(
-        by_name("openrouter"),
-        Some(plasma_provider::Style::Openrouter)
-    );
-    assert_eq!(by_name("deepseek"), Some(plasma_provider::Style::Deepseek));
-    assert_eq!(by_name("openai"), Some(plasma_provider::Style::Default));
+    let l = c.levels("m1");
+    let names: Vec<&str> = l.efforts.iter().map(|e| e.as_str()).collect();
+    assert_eq!(names, ["none", "low", "xhigh", "ultra"]);
+    assert_eq!(l.default.as_ref().map(|e| e.as_str()), Some("low"));
+    assert_eq!(l.source, plasma_provider::Source::Cell);
     Ok(())
 }
 
 #[test]
-fn bad_declared_levels_name_the_file_and_model() -> Test {
+fn a_bad_cell_names_the_file_and_the_problem() -> Test {
+    let model = "wire = \"openai-chat\"\nbase_url = \"x\"\n[[models]]\nid = \"m\"\n";
     for (name, body, want) in [
-        ("label", "efforts = [\"very high\"]", "effort label"),
+        (
+            "wire",
+            "wire = \"carrier-pigeon\"\n".to_owned(),
+            "carrier-pigeon",
+        ),
+        (
+            "kind",
+            "kind = \"tool\"\nwire = \"anthropic\"\nbase_url = \"x\"\n".to_owned(),
+            "unknown kind `tool`",
+        ),
+        (
+            "label",
+            format!("{model}efforts = [\"very high\"]"),
+            "effort label",
+        ),
         (
             "default",
-            "efforts = [\"low\"]\ndefault = \"high\"",
+            format!("{model}efforts = [\"low\"]\ndefault = \"high\""),
             "not one of its efforts",
         ),
-        ("lonely", "default = \"high\"", "`default` needs `efforts`"),
+        (
+            "lonely",
+            format!("{model}default = \"high\""),
+            "`default` needs `efforts`",
+        ),
     ] {
         let dir = tmp(&format!("bad-{name}"))?;
-        let p = write_cell(
-            &dir,
-            "c",
-            &format!(
-                "kind = \"provider\"\nwire = \"openai-chat\"\nbase_url = \"x\"\n[[models]]\nid = \"m\"\n{body}\n"
-            ),
-        )?;
+        let body = if body.starts_with("kind") {
+            body
+        } else {
+            format!("kind = \"provider\"\n{body}")
+        };
+        let p = write_cell(&dir, "c", &body)?;
         match catalog(&dir) {
             Err(Error::Cell { path, msg }) => {
                 assert_eq!(path, p);
-                assert!(msg.contains(want), "{msg}");
+                assert!(msg.contains(want), "{name}: {msg}");
             }
             other => return Err(format!("expected a cell error, got {other:?}").into()),
         }

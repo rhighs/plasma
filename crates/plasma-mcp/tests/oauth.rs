@@ -7,11 +7,15 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use plasma_mcp::{CallError, ServerCfg, Servers, Transport};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_util::sync::CancellationToken;
 
-type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
+#[path = "support/common.rs"]
+mod common;
+#[path = "support/logic.rs"]
+mod logic;
+
+use common::{R, read_req, reply, until};
 
 #[derive(Default)]
 struct St {
@@ -42,63 +46,10 @@ impl Oauth {
     }
 }
 
-struct Req {
-    method: String,
-    path: String,
-    auth: String,
-    body: String,
-}
-
-async fn read_req(sock: &mut TcpStream) -> Option<Req> {
-    let mut buf = Vec::new();
-    let mut tmp = [0u8; 4096];
-    let (head_end, len) = loop {
-        let n = sock.read(&mut tmp).await.ok()?;
-        if n == 0 {
-            return None;
-        }
-        buf.extend_from_slice(&tmp[..n]);
-        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            let head = String::from_utf8_lossy(&buf[..i]).to_ascii_lowercase();
-            let len = head
-                .lines()
-                .find_map(|l| l.strip_prefix("content-length:"))
-                .and_then(|v| v.trim().parse::<usize>().ok())
-                .unwrap_or(0);
-            break (i + 4, len);
-        }
-    };
-    while buf.len() < head_end + len {
-        let n = sock.read(&mut tmp).await.ok()?;
-        if n == 0 {
-            return None;
-        }
-        buf.extend_from_slice(&tmp[..n]);
-    }
-    let head = String::from_utf8_lossy(&buf[..head_end]).into_owned();
-    let mut first = head.lines().next()?.split_whitespace();
-    let (method, path) = (first.next()?.to_owned(), first.next()?.to_owned());
-    let auth = head
-        .lines()
-        .find(|l| l.to_ascii_lowercase().starts_with("authorization:"))
-        .and_then(|l| l.split_once(':'))
-        .map(|(_, v)| v.trim().trim_start_matches("Bearer ").to_owned())
-        .unwrap_or_default();
-    let body = String::from_utf8_lossy(&buf[head_end..head_end + len]).into_owned();
-    Some(Req {
-        method,
-        path,
-        auth,
-        body,
-    })
-}
-
-async fn reply(sock: &mut TcpStream, status: &str, extra: &str, body: &str) {
-    let out = format!(
-        "HTTP/1.1 {status}\r\ncontent-type: application/json\r\n{extra}connection: close\r\ncontent-length: {}\r\n\r\n{body}",
-        body.len()
-    );
-    let _ = sock.write_all(out.as_bytes()).await;
+async fn send(sock: &mut TcpStream, status: &str, extra: &[(&str, &str)], body: &str) {
+    let mut h = vec![("content-type", "application/json")];
+    h.extend_from_slice(extra);
+    reply(sock, status, &h, body).await;
 }
 
 fn form(body: &str) -> HashMap<String, String> {
@@ -107,19 +58,20 @@ fn form(body: &str) -> HashMap<String, String> {
         .collect()
 }
 
-fn rpc(id: &Value, result: &Value) -> String {
-    json!({ "jsonrpc": "2.0", "id": id, "result": result }).to_string()
-}
-
 async fn handle(base: &str, st: &Mutex<St>, mut sock: TcpStream) {
     let Some(r) = read_req(&mut sock).await else {
         return;
     };
     let path = r.path.split('?').next().unwrap_or("").to_owned();
+    let auth = r
+        .headers
+        .get("authorization")
+        .map_or("", |v| v.trim_start_matches("Bearer "))
+        .to_owned();
     match (r.method.as_str(), path.as_str()) {
         ("GET", "/.well-known/oauth-protected-resource") => {
             let b = json!({ "resource": format!("{base}/mcp"), "authorization_servers": [base] });
-            reply(&mut sock, "200 OK", "", &b.to_string()).await;
+            send(&mut sock, "200 OK", &[], &b.to_string()).await;
         }
         ("GET", "/.well-known/oauth-authorization-server") => {
             let b = json!({
@@ -129,20 +81,19 @@ async fn handle(base: &str, st: &Mutex<St>, mut sock: TcpStream) {
                 "registration_endpoint": format!("{base}/register"),
                 "code_challenge_methods_supported": ["S256"],
             });
-            reply(&mut sock, "200 OK", "", &b.to_string()).await;
+            send(&mut sock, "200 OK", &[], &b.to_string()).await;
         }
         ("POST", "/register") => {
-            let v: Value = serde_json::from_str(&r.body).unwrap_or(Value::Null);
-            let redirect = v["redirect_uris"][0].as_str().unwrap_or("").to_owned();
+            let redirect = r.body["redirect_uris"][0].as_str().unwrap_or("").to_owned();
             st.lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .redirect = redirect;
-            reply(&mut sock, "201 Created", "", r#"{"client_id":"cid"}"#).await;
+            send(&mut sock, "201 Created", &[], r#"{"client_id":"cid"}"#).await;
         }
-        ("POST", "/token") => token(st, &r.body, &mut sock).await,
-        ("POST", "/mcp") => mcp(base, st, &r, &mut sock).await,
-        ("DELETE", "/mcp") => reply(&mut sock, "200 OK", "", "{}").await,
-        _ => reply(&mut sock, "405 Method Not Allowed", "", "{}").await,
+        ("POST", "/token") => token(st, &r.raw, &mut sock).await,
+        ("POST", "/mcp") => mcp(base, st, &auth, &r.body, &mut sock).await,
+        ("DELETE", "/mcp") => send(&mut sock, "200 OK", &[], "{}").await,
+        _ => send(&mut sock, "405 Method Not Allowed", &[], "{}").await,
     }
 }
 
@@ -182,50 +133,30 @@ async fn token(st: &Mutex<St>, body: &str, sock: &mut TcpStream) {
     match out {
         Ok((at, rt)) => {
             let b = json!({ "access_token": at, "refresh_token": rt, "expires_in": 3600 });
-            reply(sock, "200 OK", "", &b.to_string()).await;
+            send(sock, "200 OK", &[], &b.to_string()).await;
         }
-        Err(400) => reply(sock, "400 Bad Request", "", r#"{"error":"invalid_grant"}"#).await,
-        Err(c) => reply(sock, &format!("{c} Error"), "", "{}").await,
+        Err(400) => send(sock, "400 Bad Request", &[], r#"{"error":"invalid_grant"}"#).await,
+        Err(c) => send(sock, &format!("{c} Error"), &[], "{}").await,
     }
 }
 
-async fn mcp(base: &str, st: &Mutex<St>, r: &Req, sock: &mut TcpStream) {
+async fn mcp(base: &str, st: &Mutex<St>, auth: &str, v: &Value, sock: &mut TcpStream) {
     let ok = st
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .access
-        .contains(&r.auth);
+        .contains(auth);
     if !ok {
-        let h = format!(
-            "www-authenticate: Bearer resource_metadata=\"{base}/.well-known/oauth-protected-resource\"\r\n"
-        );
-        return reply(sock, "401 Unauthorized", &h, "{}").await;
+        let h = format!("Bearer resource_metadata=\"{base}/.well-known/oauth-protected-resource\"");
+        return send(sock, "401 Unauthorized", &[("www-authenticate", &h)], "{}").await;
     }
-    let v: Value = serde_json::from_str(&r.body).unwrap_or(Value::Null);
-    let id = v["id"].clone();
-    let body = match v["method"].as_str().unwrap_or("") {
-        "initialize" => rpc(
-            &id,
-            &json!({ "protocolVersion": "2025-11-25", "capabilities": { "tools": {} }, "serverInfo": { "name": "t", "version": "1" } }),
-        ),
-        "tools/list" => rpc(
-            &id,
-            &json!({ "tools": [{ "name": "echo", "description": "echo", "inputSchema": { "type": "object" } }] }),
-        ),
-        "tools/call" => {
-            let text = v["params"]["arguments"]["text"].as_str().unwrap_or("");
-            rpc(
-                &id,
-                &json!({ "content": [{ "type": "text", "text": format!("echo:{text}") }] }),
-            )
-        }
-        m if m.starts_with("notifications/") => {
-            return reply(sock, "202 Accepted", "", "").await;
-        }
-        _ => json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "method not found" } })
-            .to_string(),
-    };
-    reply(sock, "200 OK", "", &body).await;
+    match logic::handle(&mut logic::Scenario::default(), v)
+        .send
+        .first()
+    {
+        Some(r) => send(sock, "200 OK", &[], &r.to_string()).await,
+        None => send(sock, "202 Accepted", &[], "").await,
+    }
 }
 
 async fn serve() -> R<Oauth> {
@@ -263,16 +194,6 @@ async fn start(o: &Oauth, dir: &std::path::Path) -> R<Servers> {
     );
     s.settled(Duration::from_secs(20)).await;
     Ok(s)
-}
-
-async fn until(what: &str, mut ok: impl FnMut() -> bool) -> R {
-    for _ in 0..200 {
-        if ok() {
-            return Ok(());
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    Err(format!("timed out waiting for {what}").into())
 }
 
 async fn browse(o: &Oauth, url: &str) -> R {
@@ -318,7 +239,7 @@ fn saved(dir: &std::path::Path) -> Value {
 }
 
 #[tokio::test]
-async fn a_401_needs_a_login_and_the_browser_round_trip_connects_it() -> R {
+async fn a_401_needs_a_login_and_the_saved_login_outlives_the_process_until_logout() -> R {
     let o = serve().await?;
     let dir = tempfile::tempdir()?;
     let s = start(&o, dir.path()).await?;
@@ -333,26 +254,19 @@ async fn a_401_needs_a_login_and_the_browser_round_trip_connects_it() -> R {
         let mode = std::fs::metadata(file(dir.path()))?.permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
     }
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_refused_token_is_refreshed_once_and_the_rotated_refresh_token_is_saved() -> R {
-    let o = serve().await?;
-    let dir = tempfile::tempdir()?;
+    drop(s);
     let s = start(&o, dir.path()).await?;
-    login(&o, &s).await?;
-    o.expire();
-    assert_eq!(echo(&s, "a").await?, "echo:a");
-    assert_eq!(o.st().refreshes, 1);
-    assert_eq!(saved(dir.path())["refresh"], "rt2");
-    assert_eq!(echo(&s, "b").await?, "echo:b");
-    assert_eq!(o.st().refreshes, 1);
+    assert_eq!(s.status()[0].state, "ready");
+    assert_eq!(echo(&s, "x").await?, "echo:x");
+    assert!(s.logout("remote").await);
+    assert!(!file(dir.path()).exists());
+    until("needs_auth", || s.status()[0].state == "needs_auth").await?;
+    assert!(!s.logout("nope").await);
     Ok(())
 }
 
 #[tokio::test]
-async fn concurrent_calls_share_one_refresh() -> R {
+async fn concurrent_refused_calls_share_one_refresh_and_save_the_rotated_token() -> R {
     let o = serve().await?;
     let dir = tempfile::tempdir()?;
     let s = start(&o, dir.path()).await?;
@@ -366,13 +280,14 @@ async fn concurrent_calls_share_one_refresh() -> R {
     for (i, r) in all.into_iter().enumerate() {
         assert_eq!(r?, format!("echo:{i}"));
     }
-    assert_eq!(o.st().refreshes, 1);
     assert_eq!(saved(dir.path())["refresh"], "rt2");
+    assert_eq!(echo(&s, "b").await?, "echo:b");
+    assert_eq!(o.st().refreshes, 1);
     Ok(())
 }
 
 #[tokio::test]
-async fn a_transient_refresh_failure_keeps_the_login_for_the_next_try() -> R {
+async fn a_transient_refresh_failure_keeps_the_login_and_a_rejected_one_drops_it() -> R {
     let o = serve().await?;
     let dir = tempfile::tempdir()?;
     let s = start(&o, dir.path()).await?;
@@ -389,18 +304,9 @@ async fn a_transient_refresh_failure_keeps_the_login_for_the_next_try() -> R {
     assert_eq!(saved(dir.path())["refresh"], "rt1");
     assert_eq!(echo(&s, "b").await?, "echo:b");
     assert_eq!(saved(dir.path())["refresh"], "rt2");
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_rejected_refresh_token_sends_the_server_back_to_needs_auth() -> R {
-    let o = serve().await?;
-    let dir = tempfile::tempdir()?;
-    let s = start(&o, dir.path()).await?;
-    login(&o, &s).await?;
     o.expire();
     o.st().invalid_grant = true;
-    let err = echo(&s, "a").await.err().map(|e| e.to_string());
+    let err = echo(&s, "c").await.err().map(|e| e.to_string());
     assert!(
         err.as_deref()
             .is_some_and(|e| e.contains("plasma mcp login remote")),
@@ -409,31 +315,5 @@ async fn a_rejected_refresh_token_sends_the_server_back_to_needs_auth() -> R {
     assert_eq!(s.status()[0].state, "needs_auth");
     assert!(s.tools().is_empty());
     assert!(!file(dir.path()).exists());
-    Ok(())
-}
-
-#[tokio::test]
-async fn logout_forgets_the_tokens_and_asks_for_a_login_again() -> R {
-    let o = serve().await?;
-    let dir = tempfile::tempdir()?;
-    let s = start(&o, dir.path()).await?;
-    login(&o, &s).await?;
-    assert!(s.logout("remote").await);
-    assert!(!file(dir.path()).exists());
-    until("needs_auth", || s.status()[0].state == "needs_auth").await?;
-    assert!(!s.logout("nope").await);
-    Ok(())
-}
-
-#[tokio::test]
-async fn tokens_on_disk_are_used_by_a_new_process_without_a_login() -> R {
-    let o = serve().await?;
-    let dir = tempfile::tempdir()?;
-    let first = start(&o, dir.path()).await?;
-    login(&o, &first).await?;
-    drop(first);
-    let again = start(&o, dir.path()).await?;
-    assert_eq!(again.status()[0].state, "ready");
-    assert_eq!(echo(&again, "x").await?, "echo:x");
     Ok(())
 }

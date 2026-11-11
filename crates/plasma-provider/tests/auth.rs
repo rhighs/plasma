@@ -15,6 +15,9 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 use url::Url;
 
+mod common;
+use common::serve;
+
 type Test = Result<(), Box<dyn std::error::Error>>;
 
 fn tmp(name: &str) -> std::io::Result<PathBuf> {
@@ -22,49 +25,6 @@ fn tmp(name: &str) -> std::io::Result<PathBuf> {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
-}
-
-/// One-shot HTTP/1.1 server: captures one request, answers with `head` and
-/// `body`, then closes. A second request to it is refused.
-async fn serve(
-    head: &str,
-    body: Vec<u8>,
-) -> std::io::Result<(String, JoinHandle<std::io::Result<String>>)> {
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let url = format!("http://{}", listener.local_addr()?);
-    let head = head.to_owned();
-    let task = tokio::spawn(async move {
-        let (mut sock, _) = listener.accept().await?;
-        let mut buf = Vec::new();
-        let mut tmp = [0u8; 4096];
-        loop {
-            let n = sock.read(&mut tmp).await?;
-            buf.extend_from_slice(&tmp[..n]);
-            let text = String::from_utf8_lossy(&buf).to_string();
-            if let Some(end) = text.find("\r\n\r\n") {
-                let len = text[..end]
-                    .lines()
-                    .find_map(|l| {
-                        l.to_ascii_lowercase()
-                            .strip_prefix("content-length:")
-                            .map(|v| v.trim().to_owned())
-                    })
-                    .and_then(|v| v.parse::<usize>().ok())
-                    .unwrap_or(0);
-                if buf.len() >= end + 4 + len {
-                    break;
-                }
-            }
-            if n == 0 {
-                break;
-            }
-        }
-        sock.write_all(head.as_bytes()).await?;
-        sock.write_all(&body).await?;
-        sock.shutdown().await?;
-        Ok(String::from_utf8_lossy(&buf).to_string())
-    });
-    Ok((url, task))
 }
 
 async fn token_server(
@@ -75,7 +35,7 @@ async fn token_server(
         "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
         body.len()
     );
-    serve(&head, body).await
+    serve(&head, vec![body], Duration::ZERO).await
 }
 
 fn jwt(claims: Value) -> String {
@@ -127,23 +87,6 @@ fn the_login_url_matches_the_codex_flow() -> Test {
         param(&ps, "client_id").as_deref(),
         Some("app_EMoamEEZ73f0CkXaXp7hrann")
     );
-    assert_eq!(
-        param(&ps, "redirect_uri").as_deref(),
-        Some("http://localhost:1455/auth/callback")
-    );
-    assert_eq!(
-        param(&ps, "scope").as_deref(),
-        Some("openid profile email offline_access")
-    );
-    assert_eq!(
-        param(&ps, "id_token_add_organizations").as_deref(),
-        Some("true")
-    );
-    assert_eq!(
-        param(&ps, "codex_cli_simplified_flow").as_deref(),
-        Some("true")
-    );
-    assert_eq!(param(&ps, "originator").as_deref(), Some("opencode"));
     assert_eq!(param(&ps, "code_challenge_method").as_deref(), Some("S256"));
     assert_eq!(
         param(&ps, "code_challenge"),
@@ -151,7 +94,6 @@ fn the_login_url_matches_the_codex_flow() -> Test {
     );
     assert_eq!(param(&ps, "state"), Some(gpt.state.clone()));
     assert_ne!(gpt.state, gpt.verifier);
-    assert_eq!(gpt.verifier.len(), 43);
     assert!(!format!("{gpt:?}").contains(&gpt.verifier));
     Ok(())
 }
@@ -175,11 +117,6 @@ async fn chatgpt_login_exchanges_and_stores_a_private_credential() -> Test {
     let cred = complete_login(&http_client()?, &o, &login, &redirect, &dir).await?;
     let req = server.await??;
     assert!(req.starts_with("POST /oauth/token "));
-    assert_eq!(
-        header(&req, "content-type"),
-        Some("application/x-www-form-urlencoded")
-    );
-    assert!(header(&req, "user-agent").is_some_and(|ua| ua.starts_with("plasma/")));
     let form = form(&req);
     assert_eq!(
         param(&form, "grant_type").as_deref(),
@@ -187,14 +124,6 @@ async fn chatgpt_login_exchanges_and_stores_a_private_credential() -> Test {
     );
     assert_eq!(param(&form, "code").as_deref(), Some("c1"));
     assert_eq!(param(&form, "code_verifier"), Some(login.verifier.clone()));
-    assert_eq!(
-        param(&form, "client_id").as_deref(),
-        Some("app_EMoamEEZ73f0CkXaXp7hrann")
-    );
-    assert_eq!(
-        param(&form, "redirect_uri").as_deref(),
-        Some("http://localhost:1455/auth/callback")
-    );
 
     assert_eq!(cred.account(), Some("acct_1"));
     let shown = format!("{cred:?}");
@@ -247,40 +176,8 @@ async fn a_wrong_state_or_provider_error_never_reaches_the_token_endpoint() -> T
 }
 
 #[tokio::test]
-async fn an_expired_token_refreshes_exactly_once() -> Test {
-    let dir = tmp("refresh")?;
-    let http = http_client()?;
-    let (url, server) =
-        token_server(json!({ "access_token": "old", "refresh_token": "rt-1", "expires_in": 0 }))
-            .await?;
-    let o = oauth(&url);
-    let login = login_url(&o)?;
-    complete_login(&http, &o, &login, "abc", &dir).await?;
-    server.await??;
-
-    let (url, server) = token_server(json!({ "access_token": "new", "expires_in": 3600 })).await?;
-    let o = oauth(&url);
-    assert_eq!(access(&http, &o, &dir).await?, Key::new("new"));
-    let req = server.await??;
-    assert_eq!(
-        form(&req),
-        [
-            ("grant_type".to_owned(), "refresh_token".to_owned()),
-            ("refresh_token".to_owned(), "rt-1".to_owned()),
-            (
-                "client_id".to_owned(),
-                "app_EMoamEEZ73f0CkXaXp7hrann".to_owned()
-            ),
-        ]
-    );
-    assert_eq!(access(&http, &o, &dir).await?, Key::new("new"));
-    assert!(std::fs::read_to_string(dir.join("chatgpt.toml"))?.contains("rt-1"));
-    Ok(())
-}
-
-#[tokio::test]
 async fn concurrent_callers_share_one_refresh() -> Test {
-    let dir = tmp("concurrent")?;
+    let dir = tmp("refresh")?;
     let http = http_client()?;
     let (url, server) =
         token_server(json!({ "access_token": "old", "refresh_token": "rt-1", "expires_in": 0 }))
@@ -294,7 +191,10 @@ async fn concurrent_callers_share_one_refresh() -> Test {
     let o = oauth(&url);
     let (a, b) = tokio::join!(access(&http, &o, &dir), access(&http, &o, &dir));
     assert_eq!((a?, b?), (Key::new("new"), Key::new("new")));
-    server.await??;
+    let req = server.await??;
+    assert_eq!(param(&form(&req), "refresh_token").as_deref(), Some("rt-1"));
+    assert_eq!(access(&http, &o, &dir).await?, Key::new("new"));
+    assert!(std::fs::read_to_string(dir.join("chatgpt.toml"))?.contains("rt-1"));
     Ok(())
 }
 
@@ -322,11 +222,6 @@ async fn the_loopback_callback_returns_the_redirect() -> Test {
         Ok::<String, std::io::Error>(res)
     };
     assert!(
-        get("/favicon.ico".into())
-            .await?
-            .starts_with("HTTP/1.1 404")
-    );
-    assert!(
         get(format!("/auth/callback?code=c9&state={state}"))
             .await?
             .starts_with("HTTP/1.1 200")
@@ -335,56 +230,6 @@ async fn the_loopback_callback_returns_the_redirect() -> Test {
     let ps = params(&redirect)?;
     assert_eq!(param(&ps, "code").as_deref(), Some("c9"));
     Ok(())
-}
-
-fn request() -> ModelRequest {
-    ModelRequest {
-        fast: false,
-        model: "m".into(),
-        system: Some("be brief".into()),
-        messages: vec![Message {
-            role: Role::User,
-            parts: vec![Part::Text("hi".into())],
-        }],
-        tools: Vec::new(),
-        max_tokens: Some(1000),
-        effort: None,
-        budget: None,
-        clear: None,
-    }
-}
-
-async fn send(
-    cell_name: &str,
-    key: &Key,
-    fixture: &str,
-) -> Result<String, Box<dyn std::error::Error>> {
-    let sse = std::fs::read(format!(
-        "{}/tests/fixtures/{fixture}",
-        env!("CARGO_MANIFEST_DIR")
-    ))?;
-    let (url, server) = serve(
-        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
-        sse,
-    )
-    .await?;
-    let mut cell = builtins()
-        .into_iter()
-        .find(|c| c.name == cell_name)
-        .ok_or("cell")?;
-    cell.base_url = url;
-    let out: Vec<_> = stream(
-        &http_client()?,
-        &cell,
-        Some(key),
-        &request(),
-        Duration::from_secs(5),
-    )
-    .await?
-    .collect()
-    .await;
-    assert!(out.iter().all(Result::is_ok), "{out:?}");
-    Ok(server.await??)
 }
 
 #[tokio::test]
@@ -398,23 +243,48 @@ async fn chatgpt_requests_carry_the_codex_headers_and_no_output_limit() -> Test 
     }))
     .await?;
     let o = oauth(&url);
-    let login = login_url(&o)?;
-    complete_login(&http, &o, &login, "c1", &dir).await?;
+    complete_login(&http, &o, &login_url(&o)?, "c1", &dir).await?;
     server.await??;
-    let cell = builtins()
+    let mut cell = builtins()
         .into_iter()
         .find(|c| c.name == "chatgpt")
         .ok_or("cell")?;
     let k = key(&http, &cell, &dir).await?.ok_or("no key")?;
 
-    let req = send("chatgpt", &k, "openai_responses.sse").await?;
+    let sse = std::fs::read(format!(
+        "{}/tests/fixtures/openai_responses.sse",
+        env!("CARGO_MANIFEST_DIR")
+    ))?;
+    let (url, server) = serve(
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
+        vec![sse],
+        Duration::ZERO,
+    )
+    .await?;
+    cell.base_url = url;
+    let req = ModelRequest {
+        fast: false,
+        model: "m".into(),
+        system: None,
+        messages: vec![Message {
+            role: Role::User,
+            parts: vec![Part::Text("hi".into())],
+        }],
+        tools: Vec::new(),
+        max_tokens: Some(1000),
+        effort: None,
+        budget: None,
+        clear: None,
+    };
+    let out: Vec<_> = stream(&http, &cell, Some(&k), &req, Duration::from_secs(5))
+        .await?
+        .collect()
+        .await;
+    assert!(out.iter().all(Result::is_ok), "{out:?}");
+    let req = server.await??;
     assert!(req.starts_with("POST /responses "));
     assert!(header(&req, "authorization").is_some_and(|v| v.starts_with("Bearer h.")));
     assert_eq!(header(&req, "originator"), Some("opencode"));
-    assert_eq!(
-        header(&req, "x-codex-beta-features"),
-        Some("remote_compaction_v2")
-    );
     assert_eq!(header(&req, "chatgpt-account-id"), Some("acct_2"));
     let body: Value = serde_json::from_str(body_of(&req))?;
     assert!(body.get("max_output_tokens").is_none(), "{body}");

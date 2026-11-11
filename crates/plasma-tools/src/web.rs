@@ -594,71 +594,49 @@ mod tests {
 
     #[test]
     fn private_and_reserved_addresses_are_blocked() {
-        for a in [
-            "127.0.0.1",
-            "10.1.2.3",
-            "172.16.0.1",
-            "192.168.1.1",
-            "169.254.169.254",
-            "100.64.0.1",
-            "0.0.0.0",
-            "224.0.0.1",
-            "255.255.255.255",
-            "198.18.0.1",
-            "::1",
-            "::",
-            "fe80::1",
-            "fc00::1",
-            "fd00:ec2::254",
-            "ff02::1",
-            "::ffff:127.0.0.1",
-            "::ffff:169.254.169.254",
-            "64:ff9b::7f00:1",
-            "2002:7f00:1::",
-            "2001:db8::1",
-        ] {
+        let blocked_ips = "127.0.0.1 10.1.2.3 172.16.0.1 192.168.1.1 169.254.169.254 100.64.0.1 0.0.0.0 \
+            224.0.0.1 255.255.255.255 198.18.0.1 ::1 :: fe80::1 fc00::1 fd00:ec2::254 ff02::1 \
+            ::ffff:127.0.0.1 ::ffff:169.254.169.254 64:ff9b::7f00:1 2002:7f00:1:: 2001:db8::1";
+        for a in blocked_ips.split_whitespace() {
             assert!(ip(a), "{a}");
         }
-        for a in [
-            "8.8.8.8",
-            "1.1.1.1",
-            "140.82.112.3",
-            "2606:4700::1111",
-            "::ffff:8.8.8.8",
-        ] {
+        for a in "8.8.8.8 1.1.1.1 140.82.112.3 2606:4700::1111 ::ffff:8.8.8.8".split_whitespace() {
             assert!(!ip(a), "{a}");
         }
     }
 
     #[test]
     fn github_urls_are_rewritten() {
-        let at = |s: &str| {
-            Url::parse(s)
+        let api = "https://api.github.com/repos/o/r";
+        for (from, to) in [
+            (
+                "https://github.com/o/r/blob/main/src/a.rs?plain=1#L3",
+                Some((
+                    "https://raw.githubusercontent.com/o/r/main/src/a.rs".into(),
+                    false,
+                )),
+            ),
+            (
+                "https://github.com/o/r/pull/12/files",
+                Some((format!("{api}/issues/12"), true)),
+            ),
+            (
+                "https://github.com/o/r/issues/7",
+                Some((format!("{api}/issues/7"), true)),
+            ),
+            (
+                "https://github.com/o/r",
+                Some((format!("{api}/readme"), false)),
+            ),
+            ("https://github.com/o/r/issues", None),
+            ("https://gitlab.com/o/r", None),
+        ] {
+            let got = Url::parse(from)
                 .ok()
                 .and_then(|u| rewrite(&u))
-                .map(|r| (r.url.to_string(), r.issue))
-        };
-        assert_eq!(
-            at("https://github.com/o/r/blob/main/src/a.rs?plain=1#L3"),
-            Some((
-                "https://raw.githubusercontent.com/o/r/main/src/a.rs".into(),
-                false
-            ))
-        );
-        assert_eq!(
-            at("https://github.com/o/r/pull/12/files"),
-            Some(("https://api.github.com/repos/o/r/issues/12".into(), true))
-        );
-        assert_eq!(
-            at("https://github.com/o/r/issues/7"),
-            Some(("https://api.github.com/repos/o/r/issues/7".into(), true))
-        );
-        assert_eq!(
-            at("https://github.com/o/r"),
-            Some(("https://api.github.com/repos/o/r/readme".into(), false))
-        );
-        assert_eq!(at("https://github.com/o/r/issues"), None);
-        assert_eq!(at("https://gitlab.com/o/r"), None);
+                .map(|r| (r.url.to_string(), r.issue));
+            assert_eq!(got, to, "{from}");
+        }
     }
 
     #[test]

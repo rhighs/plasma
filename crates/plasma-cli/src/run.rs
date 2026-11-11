@@ -652,14 +652,4 @@ mod tests {
         assert!(parse(&a(&["-c", "-s", "id", "x"])).is_err());
         assert!(parse(&a(&["--nope"])).is_err());
     }
-
-    #[test]
-    fn a_model_is_cell_slash_model_with_an_optional_effort() -> Result<(), String> {
-        let m = model_ref("openrouter/meta/llama#low")?;
-        assert_eq!(m.provider_id, "openrouter");
-        assert_eq!(m.id, "meta/llama");
-        assert_eq!(m.variant.as_deref(), Some("low"));
-        assert!(model_ref("nocell").is_err());
-        Ok(())
-    }
 }

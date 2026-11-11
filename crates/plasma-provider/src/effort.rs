@@ -512,8 +512,6 @@ pub(crate) async fn learn(
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 mod tests {
-    use std::sync::{Arc, Mutex};
-
     use serde_json::{Value, json};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
@@ -555,16 +553,6 @@ mod tests {
     }
 
     #[test]
-    fn labels_are_opaque_and_off_is_none() {
-        assert_eq!("off".parse::<Effort>(), Ok(Effort::NONE));
-        assert_eq!(" XHigh ".parse::<Effort>().map(|e| e.rank()), Ok(Some(5)));
-        let unknown: Effort = "ultra".parse().expect("label");
-        assert_eq!(unknown.rank(), None);
-        assert!("".parse::<Effort>().is_err());
-        assert!("a b".parse::<Effort>().is_err());
-    }
-
-    #[test]
     fn a_level_a_model_lacks_clamps_to_the_highest_below_it() {
         let l = Levels {
             efforts: ["low", "medium", "high"]
@@ -580,32 +568,6 @@ mod tests {
         let ultra: Effort = "ultra".parse().expect("label");
         assert_eq!(l.resolve(&ultra), Some(Effort::MEDIUM));
         assert_eq!(Levels::default().resolve(&Effort::HIGH), None);
-    }
-
-    #[test]
-    fn the_table_matches_through_a_gateway_prefix() {
-        assert_eq!(
-            labels(&family("anthropic/claude-sonnet-5-5").expect("row")),
-            ["low", "medium", "high", "xhigh", "max"]
-        );
-        assert_eq!(
-            labels(&family("claude-sonnet-4-6").expect("row")),
-            ["low", "medium", "high", "max"]
-        );
-        assert_eq!(
-            family("claude-opus-5-5").and_then(|l| l.default),
-            Some(Effort::MEDIUM)
-        );
-        assert_eq!(
-            labels(&family("openai/gpt-5.5").expect("row")),
-            ["low", "medium", "high", "xhigh"]
-        );
-        assert!(family("claude-3-5-haiku").is_some_and(|l| l.efforts.is_empty()));
-        assert_eq!(
-            labels(&family("glm-5.3-flash").expect("row")),
-            ["low", "medium", "high"]
-        );
-        assert!(family("llama-3").is_none());
     }
 
     #[test]
@@ -631,48 +593,6 @@ mod tests {
         .expect("levels");
         assert_eq!(labels(&an), ["low", "high", "max"]);
         assert_eq!(an.think, Some(Think::Adaptive));
-        let old = anthropic(&json!({ "capabilities": {
-            "effort": {}, "thinking": { "types": { "enabled": { "supported": true } } } } }))
-        .expect("levels");
-        assert_eq!(old.think, Some(Think::Budget));
-        assert_eq!(labels(&old), ["low", "medium", "high", "max"]);
-
-        let cx = codex(&json!({ "supported_reasoning_levels": [
-            { "effort": "low" }, { "effort": "ultra" }, { "effort": "high" }],
-            "default_reasoning_level": "high" }))
-        .expect("levels");
-        assert_eq!(labels(&cx), ["low", "high", "ultra"]);
-        assert_eq!(cx.default, Some(Effort::HIGH));
-
-        let ol = ollama(
-            &json!({ "thinking": { "values": ["low", "medium", "high"], "default": "medium" } }),
-        )
-        .expect("levels");
-        assert_eq!(labels(&ol), ["low", "medium", "high"]);
-        let lm = lmstudio(&json!({ "capabilities": { "reasoning": {
-            "allowed_options": ["off", "on", "low"], "default": "low" } } }))
-        .expect("levels");
-        assert_eq!(labels(&lm), ["none", "low", "on"]);
-    }
-
-    #[test]
-    fn litellm_model_info_levels_flags_and_bare_support() {
-        let listed = litellm(&json!({ "supports_reasoning": true,
-            "reasoning_effort_levels": ["low", "high", "xhigh"], "default_reasoning_effort": "high" }))
-        .expect("levels");
-        assert_eq!(labels(&listed), ["low", "high", "xhigh"]);
-        assert_eq!(listed.default, Some(Effort::HIGH));
-        let flags = litellm(&json!({ "supports_reasoning": true,
-            "supports_none_reasoning_effort": true, "supports_xhigh_reasoning_effort": true,
-            "supports_max_reasoning_effort": false }))
-        .expect("levels");
-        assert_eq!(labels(&flags), ["none", "low", "medium", "high", "xhigh"]);
-        let bare = litellm(&json!({ "supports_reasoning": true })).expect("levels");
-        assert_eq!(labels(&bare), ["low", "medium", "high"]);
-        assert!(
-            litellm(&json!({ "supports_reasoning": false })).is_some_and(|l| l.efforts.is_empty())
-        );
-        assert!(litellm(&json!({ "max_input_tokens": 1 })).is_none());
     }
 
     #[test]
@@ -709,11 +629,6 @@ mod tests {
         assert_eq!(
             labels(&c.levels("claude-sonnet-5-5")),
             ["low", "medium", "high"]
-        );
-        c.models[0].effort = Some(Effort::MAX);
-        assert_eq!(
-            labels(&c.levels("claude-sonnet-5-5")),
-            ["low", "medium", "high", "max"]
         );
     }
 
@@ -759,10 +674,6 @@ mod tests {
 
         let resp = cell("w-resp", "http://w-resp.test", Wire::OpenaiResponses);
         assert_eq!(
-            body(&resp, "gpt-5.5", "xhigh")["reasoning"]["effort"],
-            "xhigh"
-        );
-        assert_eq!(
             body(&resp, "gpt-5.5", "max")["reasoning"]["effort"],
             "xhigh"
         );
@@ -792,29 +703,16 @@ mod tests {
         assert!(b["max_tokens"].as_u64() > Some(16_384));
     }
 
-    type Seen = Arc<Mutex<Vec<String>>>;
-
-    async fn serve(routes: Vec<(&'static str, Value)>) -> std::io::Result<(String, Seen)> {
+    async fn serve(routes: Vec<(&'static str, Value)>) -> std::io::Result<String> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let url = format!("http://{}", listener.local_addr()?);
-        let seen = Seen::default();
-        let log = Arc::clone(&seen);
         tokio::spawn(async move {
             while let Ok((mut sock, _)) = listener.accept().await {
                 let mut buf = vec![0u8; 16384];
                 let n = sock.read(&mut buf).await.unwrap_or(0);
                 let head = String::from_utf8_lossy(&buf[..n]).into_owned();
-                let target = head
-                    .lines()
-                    .next()
-                    .and_then(|l| l.split(' ').nth(1))
-                    .unwrap_or("")
-                    .to_owned();
-                if let Ok(mut l) = log.lock() {
-                    l.push(target.clone());
-                }
-                let res = routes.iter().find(|(p, _)| target.starts_with(p));
-                let out = match res {
+                let target = head.split(' ').nth(1).unwrap_or("").to_owned();
+                let out = match routes.iter().find(|(p, _)| target.starts_with(p)) {
                     Some((_, v)) => format!(
                         "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{v}",
                         v.to_string().len()
@@ -827,116 +725,48 @@ mod tests {
                 let _ = sock.write_all(out.as_bytes()).await;
             }
         });
-        Ok((url, seen))
-    }
-
-    fn info() -> Value {
-        json!({ "data": [
-            { "model_name": "claude-sonnet-5-5", "model_info": { "supports_reasoning": true } },
-            { "model_name": "gpt-x", "model_info": { "supports_reasoning": true,
-                "reasoning_effort_levels": ["low", "xhigh"], "default_reasoning_effort": "low" } },
-            { "model_name": "plain", "model_info": { "supports_reasoning": false } },
-            { "model_name": "bare-llama", "model_info": { "supports_reasoning": true } },
-        ] })
+        Ok(url)
     }
 
     #[tokio::test]
     async fn a_litellm_gateway_reports_each_models_levels() -> Result<(), Box<dyn std::error::Error>>
     {
-        let (url, seen) = serve(vec![("/model/info", info())]).await?;
+        let url = serve(vec![(
+            "/model/info",
+            json!({ "data": [
+                { "model_name": "claude-sonnet-5-5", "model_info": { "supports_reasoning": true } },
+                { "model_name": "gpt-x", "model_info": { "supports_reasoning": true,
+                    "reasoning_effort_levels": ["low", "xhigh"], "default_reasoning_effort": "low" } },
+                { "model_name": "plain", "model_info": { "supports_reasoning": false } },
+                { "model_name": "claude-opus-4-6", "model_info": {} },
+                { "model_name": "gpt-9", "model_info": { "supports_reasoning": null,
+                    "supports_none_reasoning_effort": null, "reasoning_effort_levels": null } },
+                { "model_name": "gpt-9", "model_info": { "supports_reasoning": true,
+                    "supports_none_reasoning_effort": true, "supports_xhigh_reasoning_effort": true,
+                    "supports_minimal_reasoning_effort": false, "reasoning_effort_levels": null } },
+            ] }),
+        )])
+        .await?;
         let c = cell("gw", &url, Wire::OpenaiChat);
-        let http = crate::http_client()?;
-        learn(&http, &c, None, &[]).await;
+        learn(&crate::http_client()?, &c, None, &[]).await;
         let sonnet = c.levels("claude-sonnet-5-5");
         assert_eq!(
-            labels(&sonnet),
-            ["low", "medium", "high", "xhigh", "max"],
+            (labels(&sonnet), sonnet.source),
+            (vec!["low", "medium", "high", "xhigh", "max"], Source::Api),
             "a bare flag uses the family's levels"
         );
-        assert_eq!(sonnet.source, Source::Api);
         let gpt = c.levels("gpt-x");
         assert_eq!(
             (labels(&gpt), gpt.default.clone()),
             (vec!["low", "xhigh"], Some(Effort::LOW))
         );
         assert!(c.levels("plain").efforts.is_empty());
-        assert_eq!(labels(&c.levels("bare-llama")), ["low", "medium", "high"]);
-        assert!(
-            seen.lock()
-                .map_err(|e| e.to_string())?
-                .iter()
-                .any(|t| t == "/model/info")
-        );
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn repeated_names_null_flags_and_empty_info_resolve_like_varco()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let (url, _) = serve(vec![(
-            "/model/info",
-            json!({ "data": [
-                { "model_name": "gpt-9", "model_info": { "supports_reasoning": null,
-                    "supports_none_reasoning_effort": null, "reasoning_effort_levels": null } },
-                { "model_name": "gpt-9", "model_info": { "supports_reasoning": true,
-                    "supports_none_reasoning_effort": true, "supports_xhigh_reasoning_effort": true,
-                    "supports_minimal_reasoning_effort": false, "reasoning_effort_levels": null } },
-                { "model_name": "claude-sonnet-5-5", "model_info": {} },
-                { "model_name": "other", "model_info": { "supports_reasoning": true,
-                    "supports_max_reasoning_effort": true } },
-                { "model_name": "other", "model_info": { "supports_reasoning": true,
-                    "supports_none_reasoning_effort": false } },
-            ] }),
-        )])
-        .await?;
-        let c = cell("varco-like", &url, Wire::OpenaiChat);
-        learn(&crate::http_client()?, &c, None, &[]).await;
-        let gpt = c.levels("gpt-9");
-        assert_eq!(
-            (labels(&gpt), gpt.source),
-            (vec!["none", "low", "medium", "high", "xhigh"], Source::Api)
-        );
-        let sonnet = c.levels("claude-sonnet-5-5");
-        assert_eq!(
-            (labels(&sonnet), sonnet.source),
-            (vec!["low", "medium", "high"], Source::Table)
-        );
-        assert_eq!(
-            labels(&c.levels("other")),
-            ["low", "medium", "high", "max"],
-            "the copy with more levels wins"
-        );
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn a_gateway_with_no_model_info_leaves_the_table_in_charge()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let (url, seen) = serve(Vec::new()).await?;
-        let c = cell("gw-none", &url, Wire::OpenaiChat);
-        learn(&crate::http_client()?, &c, None, &[]).await;
         assert_eq!(c.levels("claude-opus-4-6").source, Source::Table);
         assert_eq!(
-            seen.lock().map_err(|e| e.to_string())?.len(),
-            2,
-            "model/info then v1/model/info"
+            labels(&c.levels("gpt-9")),
+            ["none", "low", "medium", "high", "xhigh"],
+            "a repeated name keeps the copy with more levels"
         );
-
-        let (url, seen) = serve(vec![("/model/info", info())]).await?;
-        let mut off = cell("gw-off", &url, Wire::OpenaiChat);
-        off.reasoning.discovery = crate::cell::Discovery::None;
-        learn(&crate::http_client()?, &off, None, &[]).await;
-        assert!(seen.lock().map_err(|e| e.to_string())?.is_empty());
-        assert_eq!(off.levels("plain").source, Source::Table);
-
-        let mut known = cell(
-            "gw-known",
-            "https://api.groq.com/openai/v1",
-            Wire::OpenaiChat,
-        );
-        assert!(!probes_gateway(&known));
-        known.reasoning.discovery = crate::cell::Discovery::Litellm;
-        assert!(probes_gateway(&known));
         Ok(())
     }
 

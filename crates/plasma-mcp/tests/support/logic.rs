@@ -5,18 +5,12 @@ use serde_json::{Value, json};
 pub struct Scenario {
     pub version: Option<String>,
     pub page: usize,
-    pub roots_probe: bool,
-    pub no_tools_cap: bool,
     pub count: usize,
     pub dup: bool,
     pub modern: bool,
-    pub dual: bool,
     pub versions: Option<Vec<String>>,
-    pub no_result_type: bool,
-    pub ask: bool,
     pub mirror: bool,
     pub bad_mirror: bool,
-    pub silent: bool,
     pub listen_id: Option<Value>,
 }
 
@@ -74,21 +68,17 @@ fn text(s: &str) -> Value {
     json!({ "content": [{ "type": "text", "text": s }] })
 }
 
-fn finish(sc: &Scenario, modern_req: bool, mut result: Value) -> Value {
-    if modern_req && !sc.no_result_type {
+fn finish(modern_req: bool, mut result: Value) -> Value {
+    if modern_req {
         result["resultType"] = json!("complete");
     }
     result
 }
 
 fn versions(sc: &Scenario) -> Vec<String> {
-    sc.versions.clone().unwrap_or_else(|| {
-        let mut v = vec!["2026-07-28".to_owned()];
-        if sc.dual {
-            v.push("2025-11-25".to_owned());
-        }
-        v
-    })
+    sc.versions
+        .clone()
+        .unwrap_or_else(|| vec!["2026-07-28".to_owned()])
 }
 
 pub fn handle(sc: &mut Scenario, msg: &Value) -> Out {
@@ -104,8 +94,7 @@ pub fn handle(sc: &mut Scenario, msg: &Value) -> Out {
     let err = |code: i64, message: &str, data: Value| json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message, "data": data } });
     let meta = &msg["params"]["_meta"];
     let modern_req = meta["io.modelcontextprotocol/protocolVersion"].is_string();
-    let era = sc.modern || sc.dual;
-    if era && id.is_some() && method != "initialize" && modern_req {
+    if sc.modern && id.is_some() && method != "initialize" && modern_req {
         let want = meta["io.modelcontextprotocol/protocolVersion"]
             .as_str()
             .unwrap_or("");
@@ -124,12 +113,12 @@ pub fn handle(sc: &mut Scenario, msg: &Value) -> Out {
             return out;
         }
     }
-    if sc.modern && !sc.dual && id.is_some() && method != "initialize" && !modern_req {
+    if sc.modern && id.is_some() && method != "initialize" && !modern_req {
         out.send.push(err(-32602, "missing _meta", Value::Null));
         return out;
     }
     match method {
-        "server/discover" if era => {
+        "server/discover" if sc.modern => {
             let sup = versions(sc);
             out.send.push(reply(json!({
                 "resultType": "complete",
@@ -140,13 +129,12 @@ pub fn handle(sc: &mut Scenario, msg: &Value) -> Out {
                 "cacheScope": "public"
             })));
         }
-        "server/discover" if sc.silent => {}
-        "initialize" if sc.modern && !sc.dual => out.send.push(err(
+        "initialize" if sc.modern => out.send.push(err(
             -32601,
             "method not found: this server speaks MCP 2026-07-28",
             Value::Null,
         )),
-        "subscriptions/listen" if era => {
+        "subscriptions/listen" if sc.modern => {
             sc.listen_id = id.cloned();
             out.send.push(json!({
                 "jsonrpc": "2.0",
@@ -164,20 +152,11 @@ pub fn handle(sc: &mut Scenario, msg: &Value) -> Out {
                     .unwrap_or("2025-11-25")
                     .to_owned()
             });
-            let caps = if sc.no_tools_cap {
-                json!({})
-            } else {
-                json!({ "tools": { "listChanged": true } })
-            };
             out.send.push(reply(json!({
                 "protocolVersion": v,
-                "capabilities": caps,
+                "capabilities": { "tools": { "listChanged": true } },
                 "serverInfo": { "name": "fake", "version": "0" }
             })));
-        }
-        "notifications/initialized" if sc.roots_probe => {
-            out.send
-                .push(json!({ "jsonrpc": "2.0", "id": 900, "method": "roots/list" }));
         }
         "tools/list" => {
             let from: usize = msg["params"]["cursor"]
@@ -200,7 +179,7 @@ pub fn handle(sc: &mut Scenario, msg: &Value) -> Out {
                 page["ttlMs"] = json!(0);
                 page["cacheScope"] = json!("public");
             }
-            out.send.push(reply(finish(sc, modern_req, page)));
+            out.send.push(reply(finish(modern_req, page)));
         }
         "tools/call" => {
             let name = msg["params"]["name"].as_str().unwrap_or("");
@@ -208,17 +187,6 @@ pub fn handle(sc: &mut Scenario, msg: &Value) -> Out {
             match name {
                 "echo" => {
                     let said = args["text"].as_str().unwrap_or("");
-                    if said == "ask" && sc.ask && modern_req {
-                        out.send.push(reply(json!({
-                            "resultType": "input_required",
-                            "inputRequests": {
-                                "q": { "method": "elicitation/create", "params": { "message": "name?" } },
-                                "s": { "method": "sampling/createMessage", "params": {} }
-                            },
-                            "requestState": "st"
-                        })));
-                        return out;
-                    }
                     if said == "shrink" || said == "dropsub" {
                         sc.count = if said == "shrink" { 2 } else { 3 };
                     }
@@ -241,13 +209,12 @@ pub fn handle(sc: &mut Scenario, msg: &Value) -> Out {
                         }));
                     }
                     out.send
-                        .push(reply(finish(sc, modern_req, text(&format!("echo:{said}")))));
+                        .push(reply(finish(modern_req, text(&format!("echo:{said}")))));
                 }
                 "big" => out
                     .send
-                    .push(reply(finish(sc, modern_req, text(&"y".repeat(30_000))))),
+                    .push(reply(finish(modern_req, text(&"y".repeat(30_000))))),
                 "image" => out.send.push(reply(finish(
-                    sc,
                     modern_req,
                     json!({ "content": [
                     { "type": "text", "text": "a chart" },
@@ -255,21 +222,19 @@ pub fn handle(sc: &mut Scenario, msg: &Value) -> Out {
                 ] }),
                 ))),
                 "structured" => out.send.push(reply(finish(
-                    sc,
                     modern_req,
                     json!({ "content": [], "structuredContent": { "n": 3 } }),
                 ))),
                 "fail" => out.send.push(reply(finish(
-                    sc,
                     modern_req,
                     json!({ "content": [{ "type": "text", "text": "boom" }], "isError": true }),
                 ))),
                 "slow" => {
                     out.delay_ms = args["ms"].as_u64().unwrap_or(0);
-                    out.send.push(reply(finish(sc, modern_req, text("slept"))));
+                    out.send.push(reply(finish(modern_req, text("slept"))));
                 }
                 "crash" => out.exit = true,
-                "odd name!" => out.send.push(reply(finish(sc, modern_req, text("odd")))),
+                "odd name!" => out.send.push(reply(finish(modern_req, text("odd")))),
                 _ => out.send.push(json!({
                     "jsonrpc": "2.0", "id": id,
                     "error": { "code": -32602, "message": format!("unknown tool {name}") }

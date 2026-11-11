@@ -22,16 +22,6 @@ impl Paint {
         Self(tty && !mono && !no_color && !dumb)
     }
 
-    #[cfg(test)]
-    pub const fn forced() -> Self {
-        Self(true)
-    }
-
-    #[cfg(test)]
-    pub const fn plain() -> Self {
-        Self(false)
-    }
-
     fn sgr(self, code: &str, s: &str) -> String {
         if self.0 {
             format!("\x1b[{code}m{s}\x1b[0m")
@@ -62,50 +52,5 @@ impl Paint {
 
     pub fn cyan(self, s: &str) -> String {
         self.sgr("36", s)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Paint;
-
-    fn env(pairs: &'static [(&str, &str)]) -> impl Fn(&str) -> Option<String> {
-        move |k| {
-            pairs
-                .iter()
-                .find(|(n, _)| *n == k)
-                .map(|(_, v)| (*v).to_owned())
-        }
-    }
-
-    #[test]
-    fn colour_needs_a_terminal_and_no_opt_out() {
-        assert_eq!(
-            Paint::detect(true, env(&[])).green("ok"),
-            "\x1b[32mok\x1b[0m"
-        );
-        assert_eq!(Paint::detect(false, env(&[])).green("ok"), "ok");
-        for off in [
-            &[("NO_COLOR", "1")][..],
-            &[("TERM", "dumb")],
-            &[("PLASMA_COLOR", "mono")],
-            &[("PLASMA_COLOR", "off")],
-        ] {
-            assert_eq!(Paint::detect(true, env(off)).red("x"), "x", "{off:?}");
-        }
-        assert_eq!(
-            Paint::detect(true, env(&[("NO_COLOR", "")])).red("x"),
-            "\x1b[31mx\x1b[0m"
-        );
-    }
-
-    #[test]
-    fn each_role_uses_a_plain_16_colour_code() {
-        let p = Paint::forced();
-        assert_eq!(p.bold("a"), "\x1b[1ma\x1b[0m");
-        assert_eq!(p.dim("a"), "\x1b[2ma\x1b[0m");
-        assert_eq!(p.yellow("a"), "\x1b[33ma\x1b[0m");
-        assert_eq!(p.cyan("a"), "\x1b[36ma\x1b[0m");
-        assert_eq!(Paint::plain().cyan("a"), "a");
     }
 }

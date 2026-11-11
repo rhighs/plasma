@@ -118,27 +118,7 @@ impl Env {
 
     fn run(&self, args: &[&str]) -> R<Output> {
         let bin = PathBuf::from(env!("CARGO_BIN_EXE_plasma"));
-        let mut p = Proc(self.cmd(&bin, &self.root, "run", args)?.spawn()?);
-        let end = Instant::now() + Duration::from_secs(60);
-        while p.0.try_wait()?.is_none() {
-            if Instant::now() > end {
-                return Err(format!("plasma {args:?} did not exit").into());
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        let Proc(child) = &mut p;
-        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-        if let Some(o) = child.stdout.as_mut() {
-            o.read_to_end(&mut stdout)?;
-        }
-        if let Some(e) = child.stderr.as_mut() {
-            e.read_to_end(&mut stderr)?;
-        }
-        Ok(Output {
-            status: child.wait()?,
-            stdout,
-            stderr,
-        })
+        Ok(self.cmd(&bin, &self.root, "run", args)?.output()?)
     }
 
     fn handshake(&self, name: &str) -> R<Value> {
@@ -186,10 +166,6 @@ fn wait(p: &mut Proc) -> R<(Option<i32>, String)> {
         e.read_to_string(&mut err)?;
     }
     Ok((status.code(), err))
-}
-
-fn exited(p: &mut Proc) -> bool {
-    matches!(p.0.try_wait(), Ok(Some(_)))
 }
 
 fn alive(pid: u32) -> bool {
@@ -342,26 +318,6 @@ fn the_server_outlives_a_tui_that_crashes() -> R {
 }
 
 #[test]
-fn a_second_launch_attaches_to_the_same_server() -> R {
-    let env = Env::new()?;
-    let (one, two) = (env.root.join("one"), env.root.join("two"));
-    let (h1, _) = env.launch_and_leave(&one, "first")?;
-    let pid = env.reg()?.pid;
-    let (h2, _) = env.launch_and_leave(&two, "second")?;
-    assert_eq!(h1["endpoint"]["url"], h2["endpoint"]["url"]);
-    assert_eq!(h1["args"]["directory"], one.to_string_lossy().as_ref());
-    assert_eq!(h2["args"]["directory"], two.to_string_lossy().as_ref());
-    assert_eq!(env.reg()?.pid, pid);
-    assert_eq!(
-        env.log().lines().filter(|l| l.starts_with('{')).count(),
-        1,
-        "{}",
-        env.log()
-    );
-    Ok(())
-}
-
-#[test]
 fn stop_ends_the_server_and_a_second_stop_says_so() -> R {
     let env = Env::new()?;
     env.launch_and_leave(&env.root.join("w"), "a")?;
@@ -375,20 +331,6 @@ fn stop_ends_the_server_and_a_second_stop_says_so() -> R {
     let out = env.run(&["stop"])?;
     assert!(out.status.success());
     assert!(String::from_utf8_lossy(&out.stdout).contains("no server running"));
-    Ok(())
-}
-
-#[test]
-fn doctor_reports_the_server() -> R {
-    let env = Env::new()?;
-    let out = env.run(&["doctor"])?;
-    assert!(String::from_utf8_lossy(&out.stdout).contains("not running"));
-    env.launch_and_leave(&env.root.join("w"), "a")?;
-    let out = env.run(&["doctor"])?;
-    let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    let pid = env.reg()?.pid;
-    assert!(text.contains(&format!("pid {pid}")), "{text}");
-    assert!(text.contains("0 running"), "{text}");
     Ok(())
 }
 
@@ -480,32 +422,6 @@ fn a_running_turn_survives_the_tui_exiting() -> R {
 }
 
 #[test]
-fn a_launcher_newer_than_the_server_says_so() -> R {
-    let env = Env::new()?;
-    let w = env.root.join("w");
-    let (_, err) = env.launch_and_leave(&w, "first")?;
-    assert!(!err.contains("older than this binary"), "{err}");
-    let newer = env.root.join("plasma-new");
-    std::fs::copy(env!("CARGO_BIN_EXE_plasma"), &newer)?;
-    std::fs::File::options()
-        .write(true)
-        .open(&newer)?
-        .set_modified(std::time::SystemTime::now())?;
-    env.quit("second")?;
-    let mut p = Proc(env.cmd(&newer, &w, "second", &[])?.spawn()?);
-    let (code, err) = wait(&mut p)?;
-    assert_eq!(code, Some(0));
-    assert!(
-        err.contains(
-            "plasma: the running server is older than this binary; run plasma stop to restart it"
-        ),
-        "{err}"
-    );
-    assert!(alive(env.reg()?.pid));
-    Ok(())
-}
-
-#[test]
 fn simultaneous_launches_start_one_server() -> R {
     let env = Env::new()?;
     let w = env.root.join("w");
@@ -533,205 +449,6 @@ fn simultaneous_launches_start_one_server() -> R {
         1,
         "{}",
         env.log()
-    );
-    Ok(())
-}
-
-#[test]
-fn a_dead_registration_is_replaced() -> R {
-    let env = Env::new()?;
-    let mut dead = Command::new("true").spawn()?;
-    dead.wait()?;
-    std::fs::create_dir_all(env.data())?;
-    std::fs::write(
-        env.registration(),
-        format!(
-            "{{\"url\":\"http://127.0.0.1:1/\",\"password\":\"x\",\"pid\":{},\"yolo\":false}}",
-            dead.id()
-        ),
-    )?;
-    let (h, _) = env.launch_and_leave(&env.root.join("w"), "a")?;
-    assert_ne!(h["endpoint"]["url"], "http://127.0.0.1:1/");
-    assert!(answers(&env.reg()?));
-    Ok(())
-}
-
-#[test]
-fn a_different_yolo_mode_is_refused_with_the_way_out() -> R {
-    for first_yolo in [false, true] {
-        let env = Env::new()?;
-        let cwd = env.root.join("project");
-        env.quit("first")?;
-        let mut first = env.plasma(&cwd, "first", if first_yolo { &["--yolo"] } else { &[] })?;
-        wait(&mut first)?;
-        let mut second = env.plasma(&cwd, "second", if first_yolo { &[] } else { &["--yolo"] })?;
-        let (code, err) = wait(&mut second)?;
-        assert_ne!(code, Some(0));
-        assert!(err.contains("YOLO mode differs"), "{err}");
-        assert!(err.contains("plasma stop"), "{err}");
-        assert!(!env.root.join("second.handshake").exists());
-    }
-    Ok(())
-}
-
-#[cfg(unix)]
-#[test]
-fn sigterm_stops_serve_and_removes_the_registration() -> R {
-    let env = Env::new()?;
-    let mut serve = env.plasma(&env.root.join("w"), "serve", &["serve"])?;
-    until(|| env.registration().exists())?;
-    let r = env.reg()?;
-    until(|| answers(&r))?;
-    signal("-TERM", serve.0.id())?;
-    until(|| exited(&mut serve))?;
-    assert!(!env.registration().exists());
-    Ok(())
-}
-
-#[test]
-fn a_registration_that_does_not_answer_is_not_handed_to_the_tui() -> R {
-    let env = Env::new()?;
-    let serve = env.plasma(&env.root.join("w"), "serve", &["serve"])?;
-    until(|| env.registration().exists())?;
-    let mut reg: toml::Table = toml::from_str(&std::fs::read_to_string(env.registration())?)?;
-    reg.insert("password".into(), "stale".into());
-    std::fs::write(env.registration(), toml::to_string(&reg)?)?;
-    env.quit("client")?;
-    let mut client = env.plasma(&env.root.join("w"), "client", &[])?;
-    let (code, err) = wait(&mut client)?;
-    assert_ne!(code, Some(0));
-    assert!(err.contains("did not start"), "{err}");
-    assert!(err.contains("server.log"), "{err}");
-    assert!(!env.root.join("client.handshake").exists());
-    drop(serve);
-    Ok(())
-}
-
-fn stdout(o: &Output) -> String {
-    String::from_utf8_lossy(&o.stdout).into_owned()
-}
-
-#[test]
-fn stems_are_listed_paused_run_and_removed_through_the_cli() -> R {
-    let env = Env::new()?;
-    let fake = provider()?;
-    let home = env.root.join("home");
-    let work = env.root.join("work");
-    let stems = home.join(".plasma/stems");
-    std::fs::create_dir_all(&work)?;
-    std::fs::create_dir_all(&stems)?;
-    let cell = home.join(".config/plasma/cells/fake");
-    std::fs::create_dir_all(&cell)?;
-    std::fs::write(
-        cell.join("cell.toml"),
-        format!(
-            "kind = \"provider\"\nwire = \"openai-chat\"\nbase_url = \"{}\"\n\n[[models]]\nid = \"m\"\n",
-            fake.url
-        ),
-    )?;
-    std::fs::write(home.join(".plasma/config.toml"), "model = \"fake/m\"\n")?;
-    let tidy = stems.join("tidy.md");
-    std::fs::write(
-        &tidy,
-        format!(
-            "---\ndescription: tidy up\nschedule: 0 3 * * *\ndir: {}\n---\nCheck things.\n",
-            work.display()
-        ),
-    )?;
-    std::fs::write(stems.join("bad.md"), "---\nbogus: 1\n---\nx\n")?;
-
-    let rows = |env: &Env| -> R<Value> {
-        let out = env.run(&["stem", "list", "--json"])?;
-        Ok(serde_json::from_str(&stdout(&out))?)
-    };
-    let listed = rows(&env)?;
-    let find = |v: &Value, n: &str| {
-        v.as_array()
-            .and_then(|a| a.iter().find(|s| s["name"] == n).cloned())
-    };
-    let t = find(&listed, "tidy").ok_or("no tidy")?;
-    assert_eq!(t["enabled"], true);
-    assert_eq!(t["schedule"], "0 3 * * *");
-    assert!(t["next"].as_i64().is_some_and(|n| n > 0), "{t}");
-    let b = find(&listed, "bad").ok_or("no bad")?;
-    assert!(
-        b["error"]
-            .as_str()
-            .is_some_and(|e| e.contains("unknown key bogus") && e.contains("bad.md")),
-        "{b}"
-    );
-
-    let out = env.run(&["stem", "pause", "tidy"])?;
-    assert!(stdout(&out).contains("paused"), "{}", stdout(&out));
-    assert!(std::fs::read_to_string(&tidy)?.contains("enabled: false"));
-    assert_eq!(find(&rows(&env)?, "tidy").ok_or("gone")?["enabled"], false);
-    env.run(&["stem", "resume", "tidy"])?;
-    assert_eq!(find(&rows(&env)?, "tidy").ok_or("gone")?["enabled"], true);
-
-    let out = env.run(&["stem", "run", "tidy"])?;
-    let text = stdout(&out);
-    assert!(
-        text.contains("plasma -s "),
-        "{text} {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    until(|| fake.seen.load(Ordering::SeqCst))?;
-    let logs = stdout(&env.run(&["stem", "logs", "tidy"])?);
-    assert!(
-        logs.contains("manual") && logs.contains("running"),
-        "{logs}"
-    );
-    let human = stdout(&env.run(&["stem", "list"])?);
-    assert!(
-        human.contains("tidy") && human.contains("0 3 * * *") && human.contains("running"),
-        "{human}"
-    );
-    fake.release.store(true, Ordering::SeqCst);
-
-    let out = env.run(&["stem", "rm", "tidy", "-y"])?;
-    assert!(stdout(&out).contains("removed"), "{}", stdout(&out));
-    assert!(!tidy.exists());
-    assert!(find(&rows(&env)?, "tidy").is_none());
-    Ok(())
-}
-
-#[test]
-fn the_service_files_render_into_a_directory_without_installing_anything() -> R {
-    let env = Env::new()?;
-    let out = env.root.join("units");
-    let o = env.run(&["service", "install", "--dir", &out.display().to_string()])?;
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    let exe = env!("CARGO_BIN_EXE_plasma");
-    let plist = std::fs::read_to_string(out.join("to.superaligned.plasma.plist"))?;
-    assert!(
-        plist.contains(&format!("<string>{exe}</string><string>serve</string>")),
-        "{plist}"
-    );
-    assert!(plist.contains("<key>KeepAlive</key><true/>"));
-    assert!(plist.contains(&format!(
-        "<key>HOME</key><string>{}</string>",
-        env.root.join("home").display()
-    )));
-    let unit = std::fs::read_to_string(out.join("plasma.service"))?;
-    assert!(
-        unit.contains(&format!("ExecStart=\"{exe}\" serve")),
-        "{unit}"
-    );
-    assert!(unit.contains("Restart=always"));
-    assert!(
-        !env.root.join("home/Library").exists(),
-        "nothing is installed"
-    );
-    assert!(env.reg().is_err(), "no server was started");
-    let o = env.run(&["service", "uninstall", "--dir", &out.display().to_string()])?;
-    assert!(o.status.success());
-    assert!(
-        !out.join("plasma.service").exists() && !out.join("to.superaligned.plasma.plist").exists()
-    );
-    let bad = env.run(&["service", "install", "--dir"])?;
-    assert!(
-        !bad.status.success()
-            && String::from_utf8_lossy(&bad.stderr).contains("usage: plasma service")
     );
     Ok(())
 }

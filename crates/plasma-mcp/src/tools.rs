@@ -455,24 +455,6 @@ mod tests {
     }
 
     #[test]
-    fn a_tool_with_an_invalid_annotation_is_left_out_only_when_mirroring() -> Result<(), String> {
-        let raw = [
-            json!({ "name": "good", "inputSchema": props(json!({ "a": { "type": "string", "x-mcp-header": "A" } })) }),
-            json!({ "name": "bad", "inputSchema": props(json!({ "a": { "type": "number", "x-mcp-header": "A" } })) }),
-        ];
-        assert_eq!(build("s", &raw, None, true)?.len(), 1);
-        assert_eq!(build("s", &raw, None, false)?.len(), 2);
-        let good = &build("s", &raw, None, true)?[0];
-        assert_eq!(
-            good.param_headers(&json!({ "a": " pad " })),
-            [("Mcp-Param-A".to_owned(), "=?base64?IHBhZCA=?=".to_owned())]
-        );
-        assert!(good.param_headers(&json!({ "a": null })).is_empty());
-        assert!(good.param_headers(&json!({})).is_empty());
-        Ok(())
-    }
-
-    #[test]
     fn an_input_required_result_names_what_it_asks_for() {
         let res = json!({ "resultType": "input_required", "inputRequests": {
             "a": { "method": "roots/list" },

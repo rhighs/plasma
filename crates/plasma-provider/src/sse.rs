@@ -63,7 +63,7 @@ mod tests {
     fn splits_frames_across_chunks() -> Result<(), Error> {
         let mut d = Decoder::default();
         assert!(d.push(b"event: a\r\ndata: {\"x\"")?.is_empty());
-        let frames = d.push(b":1}\r\n\r\n: comment\n\ndata: [DONE]\n\n")?;
+        let frames = d.push(b":1}\r\n\r\n: comment\n\ndata: a\ndata: b\n\n")?;
         assert_eq!(
             frames,
             vec![
@@ -73,25 +73,11 @@ mod tests {
                 },
                 Frame {
                     event: None,
-                    data: "[DONE]".into()
+                    data: "a\nb".into()
                 },
             ]
         );
         assert_eq!(d.finish(), None);
-        Ok(())
-    }
-
-    #[test]
-    fn joins_multiline_data() -> Result<(), Error> {
-        let mut d = Decoder::default();
-        let frames = d.push(b"data: a\ndata: b\n\n")?;
-        assert_eq!(
-            frames,
-            vec![Frame {
-                event: None,
-                data: "a\nb".into()
-            }]
-        );
         Ok(())
     }
 }

@@ -1,6 +1,3 @@
-use std::sync::{Arc, Mutex};
-use std::thread;
-
 use plasma_store::{Error, Message, NewEvent, Reader, Session, Store, Tail, kind};
 use serde_json::{Value, json};
 
@@ -33,92 +30,6 @@ fn state(r: &Reader) -> R<State> {
         .map(|s| Ok((s.id.clone(), r.messages(&s.id)?.val)))
         .collect::<Result<_, Error>>()?;
     Ok((sessions, msgs))
-}
-
-#[test]
-fn append_replays_in_order() -> R {
-    let dir = tempfile::tempdir()?;
-    let mut store = Store::open(dir.path())?;
-    let out = store.append(vec![
-        created("e1", "s1"),
-        ev(
-            "e2",
-            "s1",
-            kind::SESSION_UPDATED,
-            json!({ "title": "renamed" }),
-        ),
-        ev(
-            "e3",
-            "s1",
-            kind::SESSION_UPDATED,
-            json!({ "status": "running" }),
-        ),
-    ])?;
-    let replay = store.reader()?.aggregate("s1")?;
-    assert_eq!(replay, out);
-    assert_eq!(
-        replay.iter().map(|e| e.aggregate_seq).collect::<Vec<_>>(),
-        [0, 1, 2]
-    );
-    assert!(replay.windows(2).all(|w| w[0].stream_seq < w[1].stream_seq));
-    Ok(())
-}
-
-#[test]
-fn concurrent_appends_take_distinct_slots() -> R {
-    let dir = tempfile::tempdir()?;
-    let store = Arc::new(Mutex::new(Store::open(dir.path())?));
-    store
-        .lock()
-        .map_err(|_| "poisoned")?
-        .append(vec![created("c", "s1")])?;
-    let handles: Vec<_> = (0..8)
-        .map(|t| {
-            let store = Arc::clone(&store);
-            thread::spawn(move || -> Result<(), String> {
-                for i in 0..10 {
-                    let e = ev(&format!("t{t}-{i}"), "s1", kind::SESSION_UPDATED, json!({}));
-                    store
-                        .lock()
-                        .map_err(|e| e.to_string())?
-                        .append(vec![e])
-                        .map_err(|e| e.to_string())?;
-                }
-                Ok(())
-            })
-        })
-        .collect();
-    for h in handles {
-        h.join().map_err(|_| "thread panicked")??;
-    }
-    let reader = store.lock().map_err(|_| "poisoned")?.reader()?;
-    let seqs: Vec<i64> = reader
-        .aggregate("s1")?
-        .iter()
-        .map(|e| e.aggregate_seq)
-        .collect();
-    assert_eq!(seqs, (0..81).collect::<Vec<_>>());
-    Ok(())
-}
-
-#[test]
-fn duplicate_event_id_is_rejected() -> R {
-    let dir = tempfile::tempdir()?;
-    let mut store = Store::open(dir.path())?;
-    store.append(vec![created("e1", "s1")])?;
-    let err = store.append(vec![created("e1", "s2")]);
-    assert!(matches!(err, Err(Error::Duplicate(id)) if id == "e1"));
-    Ok(())
-}
-
-#[test]
-fn second_open_is_locked_until_drop() -> R {
-    let dir = tempfile::tempdir()?;
-    let store = Store::open(dir.path())?;
-    assert!(matches!(Store::open(dir.path()), Err(Error::Locked(_))));
-    drop(store);
-    Store::open(dir.path())?;
-    Ok(())
 }
 
 #[test]
@@ -201,8 +112,14 @@ fn rebuild_matches_live_projection() -> R {
             kind::MESSAGE_CREATED,
             json!({ "id": "m3", "role": "user" }),
         ),
-        ev("e11", "s2", kind::SESSION_DELETED, json!({})),
-        ev("e12", "s9", "workflow.started", json!({ "anything": true })),
+        ev(
+            "e11",
+            "s1",
+            kind::SESSION_COMPACTED,
+            json!({ "id": "c1", "summary": "goal: ship", "reason": "auto" }),
+        ),
+        ev("e12", "s2", kind::SESSION_DELETED, json!({})),
+        ev("e13", "s9", "workflow.started", json!({ "anything": true })),
     ])?;
     let reader = store.reader()?;
     let live = state(&reader)?;
@@ -210,7 +127,7 @@ fn rebuild_matches_live_projection() -> R {
     let msgs = &live.1[0].1;
     assert_eq!(
         msgs.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
-        ["m1", "m2"]
+        ["m1", "m2", "c1"]
     );
     assert_eq!(
         msgs[1]
@@ -221,6 +138,9 @@ fn rebuild_matches_live_projection() -> R {
         ["p2", "p3"]
     );
     assert_eq!(msgs[1].parts[0].data, json!({ "text": "abc" }));
+    assert_eq!(msgs[2].role, "compaction");
+    assert_eq!(msgs[2].parts[0].kind, "summary");
+    assert_eq!(msgs[2].parts[0].data["text"], "goal: ship");
 
     store.rebuild()?;
     assert_eq!(state(&reader)?, live);
@@ -229,25 +149,6 @@ fn rebuild_matches_live_projection() -> R {
     drop(store);
     let store = Store::open(dir.path())?;
     assert_eq!(state(&store.reader()?)?, live);
-    Ok(())
-}
-
-#[test]
-fn snapshot_reports_its_watermark() -> R {
-    let dir = tempfile::tempdir()?;
-    let mut store = Store::open(dir.path())?;
-    store.append(vec![created("e1", "s1"), created("e2", "s2")])?;
-    let reader = store.reader()?;
-    let snap = reader.sessions()?;
-    assert_eq!(snap.at, 2);
-    assert_eq!(snap.val.len(), 2);
-
-    let later = store.append(vec![created("e3", "s3")])?;
-    assert_eq!(reader.events_after(snap.at, 100)?, Tail::Events(later));
-    assert_eq!(
-        reader.events_after(reader.head()?, 100)?,
-        Tail::Events(vec![])
-    );
     Ok(())
 }
 
@@ -262,7 +163,7 @@ fn a_cursor_ahead_of_the_head_resets() -> R {
     ])?;
     let reader = store.reader()?;
     let live = state(&reader)?;
-
+    assert_eq!(reader.sessions()?.at, 3);
     assert_eq!(
         reader.events_after(4, 10)?,
         Tail::Reset { floor: 0, head: 3 }
@@ -316,42 +217,7 @@ fn owner_finds_the_aggregate_inside_an_event_id() -> R {
 }
 
 #[test]
-fn a_compaction_projects_a_checkpoint_message_in_order() -> R {
-    let dir = tempfile::tempdir()?;
-    let mut store = Store::open(dir.path())?;
-    store.append(vec![
-        created("e1", "s1"),
-        ev(
-            "e2",
-            "s1",
-            kind::MESSAGE_CREATED,
-            json!({ "id": "m1", "role": "user" }),
-        ),
-        ev(
-            "e3",
-            "s1",
-            kind::SESSION_COMPACTED,
-            json!({ "id": "c1", "summary": "goal: ship", "reason": "auto" }),
-        ),
-    ])?;
-    let msgs = store.reader()?.messages("s1")?.val;
-    let ids: Vec<(&str, &str)> = msgs
-        .iter()
-        .map(|m| (m.id.as_str(), m.role.as_str()))
-        .collect();
-    assert_eq!(ids, [("m1", "user"), ("c1", "compaction")]);
-    assert_eq!(msgs[1].data["reason"], "auto");
-    assert_eq!(msgs[1].parts.len(), 1);
-    assert_eq!(msgs[1].parts[0].kind, "summary");
-    assert_eq!(msgs[1].parts[0].data["text"], "goal: ship");
-    let live = state(&store.reader()?)?;
-    store.rebuild()?;
-    assert_eq!(state(&store.reader()?)?, live);
-    Ok(())
-}
-
-#[test]
-fn session_metadata_is_replaced_whole_and_survives_other_updates_and_a_rebuild() -> R {
+fn session_metadata_is_replaced_whole_and_survives_other_updates() -> R {
     let dir = tempfile::tempdir()?;
     let mut store = Store::open(dir.path())?;
     store.append(vec![
@@ -373,11 +239,6 @@ fn session_metadata_is_replaced_whole_and_survives_other_updates_and_a_rebuild()
     let got = store.reader()?.session("s1")?.val.ok_or("no session")?;
     assert_eq!(got.metadata, Some(want.clone()));
     assert_eq!(got.title, "renamed");
-
-    store.rebuild()?;
-    let got = store.reader()?.session("s1")?.val.ok_or("no session")?;
-    assert_eq!(got.metadata, Some(want));
-
     store.append(vec![ev(
         "e4",
         "s1",

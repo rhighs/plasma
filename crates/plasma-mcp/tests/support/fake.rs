@@ -1,8 +1,7 @@
 //! A scripted MCP server over stdio for the tests: `FAKE_MCP` is a JSON
-//! object with `version`, `page`, `roots_probe`, `no_tools_cap`, `modern`,
-//! `dual`, `versions`, `no_result_type`, `ask`, `mirror`, `bad_mirror`,
-//! `silent`, `count`, `dup` and `start_ms` (a pause before the first reply); `log` and `reqlog` name files that record the
-//! client's responses and every request.
+//! object with `version`, `page`, `modern`, `versions`, `mirror`,
+//! `bad_mirror`, `count`, `dup` and `start_ms` (a pause before the
+//! first reply); `reqlog` names a file that records every request.
 use std::io::{BufRead, Write};
 
 use serde_json::Value;
@@ -18,22 +17,16 @@ fn main() {
     let mut sc = logic::Scenario {
         version: env["version"].as_str().map(str::to_owned),
         page: env["page"].as_u64().map_or(0, |n| n as usize),
-        roots_probe: env["roots_probe"].as_bool().unwrap_or(false),
-        no_tools_cap: env["no_tools_cap"].as_bool().unwrap_or(false),
         count: env["count"].as_u64().map_or(0, |n| n as usize),
         dup: env["dup"].as_bool().unwrap_or(false),
         modern: env["modern"].as_bool().unwrap_or(false),
-        dual: env["dual"].as_bool().unwrap_or(false),
         versions: env["versions"].as_array().map(|a| {
             a.iter()
                 .filter_map(|v| v.as_str().map(str::to_owned))
                 .collect()
         }),
-        no_result_type: env["no_result_type"].as_bool().unwrap_or(false),
-        ask: env["ask"].as_bool().unwrap_or(false),
         mirror: env["mirror"].as_bool().unwrap_or(false),
         bad_mirror: env["bad_mirror"].as_bool().unwrap_or(false),
-        silent: env["silent"].as_bool().unwrap_or(false),
         listen_id: None,
     };
     if let Some(path) = env["reqlog"].as_str()
@@ -53,14 +46,6 @@ fn main() {
             continue;
         };
         if msg.get("method").is_none() {
-            if let Some(path) = env["log"].as_str()
-                && let Ok(mut f) = std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(path)
-            {
-                let _ = writeln!(f, "{line}");
-            }
             continue;
         }
         if let Some(path) = env["reqlog"].as_str()

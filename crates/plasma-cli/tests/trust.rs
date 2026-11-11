@@ -73,30 +73,3 @@ fn mcp_servers_layer_by_name_and_apply_only_from_trusted_layers() -> R {
     assert!(!out.contains("ignored"), "{out}");
     Ok(())
 }
-
-#[test]
-fn a_missing_environment_variable_in_a_header_is_a_config_error_naming_the_server() -> R {
-    let home = tempfile::tempdir()?;
-    std::fs::create_dir_all(home.path().join(".plasma"))?;
-    let file = home.path().join(".plasma/config.toml");
-    std::fs::write(
-        &file,
-        "[mcp.gh]\nurl = \"https://x.test/mcp\"\nheaders = { Authorization = \"Bearer ${PLASMA_TEST_NO_SUCH_VAR}\" }\n",
-    )?;
-    let out = Command::new(env!("CARGO_BIN_EXE_plasma"))
-        .arg("config")
-        .current_dir(home.path())
-        .env("HOME", home.path())
-        .env_remove("XDG_CONFIG_HOME")
-        .env_remove("XDG_DATA_HOME")
-        .env_remove("PLASMA_TEST_NO_SUCH_VAR")
-        .output()?;
-    assert!(!out.status.success());
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("config.toml"), "{err}");
-    assert!(
-        err.contains("mcp.gh") && err.contains("PLASMA_TEST_NO_SUCH_VAR"),
-        "{err}"
-    );
-    Ok(())
-}

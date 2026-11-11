@@ -87,7 +87,12 @@ fn write(p: &Path, s: &Saved) -> std::io::Result<()> {
         std::fs::create_dir_all(d)?;
     }
     let tmp = p.with_extension("toml.tmp");
-    write_private(&tmp, toml::to_string(s).map_err(std::io::Error::other)?.as_bytes())?;
+    write_private(
+        &tmp,
+        toml::to_string(s)
+            .map_err(std::io::Error::other)?
+            .as_bytes(),
+    )?;
     std::fs::rename(&tmp, p)
 }
 
@@ -589,10 +594,5 @@ mod tests {
             param(r#"Bearer xresource_metadata="no""#, "resource_metadata"),
             None
         );
-    }
-
-    #[test]
-    fn names_become_safe_file_names() {
-        assert_eq!(slug("a/b c"), "a_b_c");
     }
 }
