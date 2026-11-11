@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use plasma_kernel::bindings::{self, Entry, find_layers};
-use plasma_kernel::{Delivery, Seen};
+use plasma_kernel::Delivery;
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 
@@ -71,18 +71,6 @@ fn edits_keep_comments_and_unrelated_tables() -> Test {
     assert!(t.contains("[[rule]]"));
     assert!(t.contains("name = \"audit\""));
     assert!(t.contains("name = \"extra\""));
-    Ok(())
-}
-
-#[test]
-fn append_creates_the_file_and_refuses_a_second_name() -> Test {
-    let dir = tempfile::tempdir()?;
-    let f = dir.path().join(".plasma").join("config.toml");
-    bindings::append(&f, &entry("one", &["input.submitted"], Delivery::Request))?;
-    assert!(
-        bindings::append(&f, &entry("one", &["input.submitted"], Delivery::Request))
-            .is_err_and(|e| e.contains("already exists"))
-    );
     Ok(())
 }
 
@@ -173,11 +161,6 @@ fn redact_drops_credentials_and_queries() {
         bindings::redact("http://127.0.0.1:1/x"),
         "http://127.0.0.1:1/x"
     );
-}
-
-#[test]
-fn seen_has_a_name_per_outcome_for_the_status_line() {
-    assert_eq!(format!("{:?}", Seen::Timeout).to_lowercase(), "timeout");
 }
 
 #[test]

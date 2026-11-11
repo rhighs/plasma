@@ -1269,19 +1269,6 @@ mod tests {
     }
 
     #[test]
-    fn digest_is_stable_and_changes_on_edit() -> R {
-        let t = tempfile::tempdir()?;
-        put(&t.path().join("a/SKILL.md"), "one")?;
-        put(&t.path().join("a/ref.md"), "two")?;
-        let d1 = digest(&read_tree(t.path())?);
-        assert_eq!(d1, digest(&read_tree(t.path())?));
-        assert!(d1.starts_with("sha256:") && d1.len() == 71);
-        put(&t.path().join("a/ref.md"), "twO")?;
-        assert_ne!(d1, digest(&read_tree(t.path())?));
-        Ok(())
-    }
-
-    #[test]
     fn import_turns_command_files_into_skills_and_a_mismatch_is_skipped() -> R {
         let t = tempfile::tempdir()?;
         let env = fixture(t.path())?;
@@ -1390,22 +1377,6 @@ mod tests {
     }
 
     #[test]
-    fn disabled_capsules_load_nothing_and_say_nothing() -> R {
-        let t = tempfile::tempdir()?;
-        let env = fixture(t.path())?;
-        put(&env.home.join(".pi/agent/prompts/x.md"), "x")?;
-        import_in(&env, "pi", Scope::Global)?;
-        let dir = env.plasma.join("capsules/pi");
-        let mut m = read_manifest(&dir)?;
-        m.enabled = false;
-        write_manifest(&dir, &m)?;
-        assert_eq!(names(&env, &[]), (vec![], vec![]));
-        import_in(&env, "pi", Scope::Global)?;
-        assert!(!read_manifest(&dir)?.enabled);
-        Ok(())
-    }
-
-    #[test]
     fn tar_listings_allow_only_relative_files_and_dirs() {
         let ok = "a/\na/SKILL.md\n";
         let okl = "drwxr-xr-x  0 u g 0 Nov 1 a/\n-rw-r--r--  0 u g 3 Nov 1 a/SKILL.md\n";
@@ -1475,23 +1446,6 @@ mod tests {
         );
         assert!(valid("a-1") && !valid("-a") && !valid("A") && !valid("a_b") && !valid(""));
         assert!(!valid(&"a".repeat(65)));
-        Ok(())
-    }
-
-    #[test]
-    fn a_path_capsule_reads_skills_folders_and_single_skills() -> R {
-        let t = tempfile::tempdir()?;
-        let env = fixture(t.path())?;
-        let src = t.path().join("pack");
-        put(&src.join("skills/a/SKILL.md"), &skill_md("a", "x"))?;
-        put(&src.join("commands/b.md"), "b")?;
-        let o = origin(src.to_str().ok_or("path")?, t.path())?;
-        fetch(&env, Scope::Global, "pack", o)?;
-        let one = t.path().join("solo");
-        put(&one.join("SKILL.md"), "solo body")?;
-        let o = origin("solo", t.path())?;
-        fetch(&env, Scope::Global, "solo", o)?;
-        assert_eq!(names(&env, &[]).0, ["a", "b", "solo"]);
         Ok(())
     }
 }

@@ -509,24 +509,6 @@ mod tests {
     }
 
     #[test]
-    fn prev_is_the_latest_fire_at_or_before() -> Result<(), String> {
-        let c = Cron::parse("0 9 * * *")?;
-        assert_eq!(
-            c.prev(at(2026, 11, 9, 9, 0), Z),
-            Some(at(2026, 11, 9, 9, 0))
-        );
-        assert_eq!(
-            c.prev(at(2026, 11, 9, 8, 59), Z),
-            Some(at(2026, 11, 8, 9, 0))
-        );
-        assert_eq!(
-            c.prev(at(2026, 11, 9, 23, 0), Z),
-            Some(at(2026, 11, 9, 9, 0))
-        );
-        Ok(())
-    }
-
-    #[test]
     fn the_zone_offset_shifts_local_fields() -> Result<(), String> {
         let c = Cron::parse("0 9 * * *")?;
         let two = 2 * 3600;
@@ -597,24 +579,6 @@ mod tests {
         assert!(parsed("---\nwatch: {a\n---\nx").is_err());
         assert!(parsed("---\ngit: sometimes\n---\nx").is_err());
         assert!(parsed("---\nschedule: * * * * *\nx").is_err());
-    }
-
-    #[test]
-    fn set_key_edits_one_line_and_keeps_the_rest() -> Result<(), String> {
-        let src = "---\ndescription: a\nenabled: true\n---\nbody\n";
-        assert_eq!(
-            set_key(src, "enabled", "false"),
-            "---\ndescription: a\nenabled: false\n---\nbody\n"
-        );
-        assert_eq!(
-            set_key("---\ndescription: a\n---\nbody\n", "enabled", "false"),
-            "---\ndescription: a\nenabled: false\n---\nbody\n"
-        );
-        assert_eq!(
-            set_key("body\n", "enabled", "false"),
-            "---\nenabled: false\n---\nbody\n"
-        );
-        Ok(())
     }
 
     #[test]

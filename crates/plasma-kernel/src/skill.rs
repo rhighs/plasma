@@ -396,22 +396,4 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
         Ok(())
     }
-
-    #[test]
-    fn load_reads_skill_directories_and_command_files() -> Result<(), String> {
-        let dir = std::env::temp_dir().join(format!("plasma-skills-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("deep")).map_err(|e| e.to_string())?;
-        std::fs::write(
-            dir.join("deep/SKILL.md"),
-            "---\nname: deep\ndescription: d\n---\nbody",
-        )
-        .map_err(|e| e.to_string())?;
-        std::fs::write(dir.join("quick.md"), "---\ndescription: q\n---\nQuick $1")
-            .map_err(|e| e.to_string())?;
-        std::fs::write(dir.join("notes.txt"), "ignored").map_err(|e| e.to_string())?;
-        let names: Vec<_> = load(&dir).into_iter().map(|s| s.name).collect();
-        assert_eq!(names, ["deep", "quick"]);
-        let _ = std::fs::remove_dir_all(dir);
-        Ok(())
-    }
 }

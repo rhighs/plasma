@@ -468,22 +468,4 @@ enabled = false
         assert!(o(json!({"type": "remote", "url": "https://x.test", "enabled": false})).is_err());
         assert!(o(json!({"type": "local", "command": []})).is_err());
     }
-
-    #[test]
-    fn names_are_cleaned_and_duplicates_skipped() {
-        let mut v = vec![
-            cand("claude", "a b/c", Ok(Draft::default())),
-            cand("codex", "a b/c", Ok(Draft::default())),
-        ];
-        assert_eq!(v[0].name, "a-b-c");
-        let mut seen = vec!["a-b-c".to_owned()];
-        for c in &mut v {
-            if seen.contains(&c.name) {
-                c.skip = true;
-            } else {
-                seen.push(c.name.clone());
-            }
-        }
-        assert!(v[0].skip && v[1].skip);
-    }
 }

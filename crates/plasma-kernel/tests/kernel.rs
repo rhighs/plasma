@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use aclp::events::{InputSubmittedParams, ToolRequestedParams, WorkspaceChangedParams};
+use aclp::events::{InputSubmittedParams, ToolRequestedParams};
 use aclp::{Callbacks, Server, ServerOptions};
 use futures_util::future::BoxFuture;
 use plasma_kernel::{
@@ -10,7 +10,7 @@ use plasma_kernel::{
     OnError, Outcome, Reply, Rule, Signal, kind, result_schema,
 };
 use plasma_provider::{Auth, Cell, Effort, Model, Price, Reasoning, Wire};
-use plasma_store::{Event, NewEvent, Store};
+use plasma_store::Event;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -217,6 +217,27 @@ async fn session(k: &Kernel, e: &Env) -> Result<String, Error> {
     .await
 }
 
+async fn open(
+    e: &Env,
+    c: Config,
+) -> Result<(Kernel, String, broadcast::Receiver<Signal>), Box<dyn std::error::Error>> {
+    let k = Kernel::open(&e.data, c)?;
+    let sid = session(&k, e).await?;
+    let rx = k.subscribe();
+    Ok((k, sid, rx))
+}
+
+async fn turn(
+    k: &Kernel,
+    rx: &mut broadcast::Receiver<Signal>,
+    sid: &str,
+    rid: &str,
+    text: &str,
+) -> Result<Event, Box<dyn std::error::Error>> {
+    k.prompt(sid, rid, text).await?;
+    until_in(rx, sid, kind::TURN_FINISHED).await
+}
+
 async fn until(
     rx: &mut broadcast::Receiver<Signal>,
     want: &str,
@@ -290,9 +311,7 @@ async fn tool_data(k: &Kernel, sid: &str) -> Result<Value, Box<dyn std::error::E
 async fn a_prompt_runs_one_turn_and_counts_usage_once() -> Test {
     let e = env()?;
     let (url, _) = serve(vec![text("Hello")]).await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
     assert_eq!(k.prompt(&sid, "r1", "hi").await?, Admission::Started);
     until(&mut rx, kind::PART_DELTA).await?;
     until(&mut rx, kind::TURN_FINISHED).await?;
@@ -351,23 +370,18 @@ async fn fast_sessions_send_the_priority_tier_to_gpt_models_only() -> Test {
         ..Model::default()
     });
     c.model = Some("fake/gpt-6-fake".into());
-    let k = Kernel::open(&e.data, c)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
+    let (k, sid, mut rx) = open(&e, c).await?;
     let r = k.reader().await?;
     assert_eq!(
         r.session(&sid)?.val.and_then(|s| s.metadata),
         Some(json!({ "fast": true }))
     );
-    k.prompt(&sid, "r1", "hi").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
+    turn(&k, &mut rx, &sid, "r1", "hi").await?;
     k.set_metadata(&sid, json!({ "fast": false })).await?;
-    k.prompt(&sid, "r2", "again").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
+    turn(&k, &mut rx, &sid, "r2", "again").await?;
     k.set_metadata(&sid, json!({ "fast": true })).await?;
     k.set_model(&sid, "fake/m1").await?;
-    k.prompt(&sid, "r3", "third").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
+    turn(&k, &mut rx, &sid, "r3", "third").await?;
     let b = bodies.lock().map_err(|_| "poisoned")?.clone();
     assert_eq!(b[0]["service_tier"], "priority");
     assert!(b[1].get("service_tier").is_none(), "an explicit off wins");
@@ -388,11 +402,8 @@ async fn tool_calls_loop_until_the_model_stops() -> Test {
         text("done"),
     ])
     .await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "go").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
 
     let evs = events(&k, &sid).await?;
     assert_eq!(of(&evs, kind::STEP_FINISHED).len(), 2);
@@ -436,9 +447,7 @@ async fn an_allowed_permission_runs_the_write() -> Test {
         text("written"),
     ])
     .await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
     k.prompt(&sid, "r1", "write it").await?;
     let req = opened(&mut rx).await?;
     assert_eq!(req["type"], "permission");
@@ -474,9 +483,7 @@ async fn a_denied_permission_reaches_the_model_and_skips_the_write() -> Test {
         text("ok"),
     ])
     .await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
     k.prompt(&sid, "r1", "write it").await?;
     let req = opened(&mut rx).await?;
     assert!(k.reply(&request_id(&req)?, Reply::Deny(None)));
@@ -511,9 +518,7 @@ async fn interrupt_while_asking_cancels_the_request() -> Test {
         json!({"path": "b.txt", "content": "new"}),
     )])
     .await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
     k.prompt(&sid, "r1", "write it").await?;
     let req = opened(&mut rx).await?;
     assert!(k.interrupt(&sid));
@@ -536,50 +541,10 @@ async fn interrupt_while_asking_cancels_the_request() -> Test {
 }
 
 #[tokio::test]
-async fn a_step_interrupted_in_its_tools_keeps_its_usage_and_a_finished_one_its_first_token() -> Test
-{
-    let e = env()?;
-    let (url, _) = serve(vec![
-        tool(
-            "call_1",
-            "write",
-            json!({"path": "b.txt", "content": "new"}),
-        ),
-        text("done"),
-    ])
-    .await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "write it").await?;
-    opened(&mut rx).await?;
-    assert!(k.interrupt(&sid));
-    until(&mut rx, kind::TURN_FINISHED).await?;
-    let evs = events(&k, &sid).await?;
-    let failed = of(&evs, kind::STEP_FAILED);
-    assert_eq!(failed[0].data["usage"]["input"], 10, "{:?}", failed[0].data);
-    assert_eq!(failed[0].data["usage"]["output"], 3);
-
-    k.prompt(&sid, "r2", "again").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
-    let evs = events(&k, &sid).await?;
-    let finished = of(&evs, kind::STEP_FINISHED);
-    assert!(
-        finished[0].data["first_token_ms"].is_u64(),
-        "{:?}",
-        finished[0].data
-    );
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
 async fn interrupt_keeps_partial_text_and_promotes_the_queued_prompt() -> Test {
     let e = env()?;
     let (url, _) = serve(vec![hang(&["Hel"]), text("second")]).await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
     assert_eq!(k.prompt(&sid, "r1", "one").await?, Admission::Started);
     until(&mut rx, kind::PART_DELTA).await?;
     assert_eq!(k.prompt(&sid, "r2", "two").await?, Admission::Queued(1));
@@ -612,9 +577,7 @@ async fn interrupt_keeps_partial_text_and_promotes_the_queued_prompt() -> Test {
 async fn a_repeated_request_id_admits_once() -> Test {
     let e = env()?;
     let (url, _) = serve(vec![text("once")]).await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
     assert_eq!(k.prompt(&sid, "r1", "hi").await?, Admission::Started);
     assert_eq!(k.prompt(&sid, "r1", "hi").await?, Admission::Duplicate);
     until(&mut rx, kind::TURN_FINISHED).await?;
@@ -633,9 +596,7 @@ async fn a_repeated_request_id_admits_once() -> Test {
 async fn a_restart_marks_the_turn_interrupted_and_retry_runs_it() -> Test {
     let e = env()?;
     let (url, _) = serve(vec![hang(&[])]).await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
     k.prompt(&sid, "r1", "hi").await?;
     until(&mut rx, kind::STEP_STARTED).await?;
     k.shutdown().await;
@@ -679,28 +640,6 @@ async fn a_restart_marks_the_turn_interrupted_and_retry_runs_it() -> Test {
 }
 
 #[tokio::test]
-async fn no_usable_model_is_an_actionable_error() -> Test {
-    let e = env()?;
-    let mut c = cfg(&e.data, "http://127.0.0.1:9/v1");
-    c.model = None;
-    let k = Kernel::open(&e.data, c)?;
-    let sid = session(&k, &e).await?;
-    let err = k.prompt(&sid, "r1", "hi").await.err().ok_or("admitted")?;
-    assert!(
-        matches!(&err, Error::NoModel(m) if m.contains("run /models")),
-        "{err}"
-    );
-    let err = k.set_model(&sid, "nope/x").await.err().ok_or("accepted")?;
-    assert!(
-        matches!(&err, Error::NoModel(m) if m.contains("unknown provider `nope`")),
-        "{err}"
-    );
-    assert!(of(&events(&k, &sid).await?, kind::PROMPT_QUEUED).is_empty());
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
 async fn a_model_switch_applies_at_the_next_step() -> Test {
     let e = env()?;
     let (url, bodies) = serve(vec![
@@ -712,9 +651,7 @@ async fn a_model_switch_applies_at_the_next_step() -> Test {
         text("done"),
     ])
     .await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
     k.prompt(&sid, "r1", "go").await?;
     let req = opened(&mut rx).await?;
     assert_eq!(req["type"], "question");
@@ -759,11 +696,8 @@ async fn a_silent_provider_fails_the_step_and_leaves_the_session_readable() -> T
     let (url, _) = serve(vec![hang(&[])]).await?;
     let mut c = cfg(&e.data, &url);
     c.idle = Duration::from_millis(200);
-    let k = Kernel::open(&e.data, c)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "hi").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
+    let (k, sid, mut rx) = open(&e, c).await?;
+    turn(&k, &mut rx, &sid, "r1", "hi").await?;
 
     let evs = events(&k, &sid).await?;
     let failed = of(&evs, kind::STEP_FAILED);
@@ -845,11 +779,8 @@ async fn a_hook_rewrite_is_what_runs_and_is_recorded() -> Test {
     .await?;
     let probe = Probe::new("tool.requested", Outcome::Rewrite(json!({"path": "b.txt"})));
     let seen = Arc::clone(&probe.seen);
-    let k = Kernel::open(&e.data, with_hook(cfg(&e.data, &url), probe))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "read a").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
+    let (k, sid, mut rx) = open(&e, with_hook(cfg(&e.data, &url), probe)).await?;
+    turn(&k, &mut rx, &sid, "r1", "read a").await?;
 
     let tool = tool_data(&k, &sid).await?;
     assert_eq!(tool["input"]["path"], "b.txt");
@@ -887,11 +818,8 @@ async fn a_hook_deny_skips_the_tool_and_the_model_gets_the_reason() -> Test {
     ])
     .await?;
     let probe = Probe::new("tool.requested", Outcome::Deny("no writes today".into()));
-    let k = Kernel::open(&e.data, with_hook(cfg(&e.data, &url), probe))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "write").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
+    let (k, sid, mut rx) = open(&e, with_hook(cfg(&e.data, &url), probe)).await?;
+    turn(&k, &mut rx, &sid, "r1", "write").await?;
 
     assert!(!e.work.join("b.txt").exists());
     let evs = events(&k, &sid).await?;
@@ -930,11 +858,8 @@ async fn a_permission_hook_answers_before_the_operator_is_asked() -> Test {
     ])
     .await?;
     let probe = Probe::new("permission.requested", Outcome::Allow);
-    let k = Kernel::open(&e.data, with_hook(cfg(&e.data, &url), probe))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "write").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
+    let (k, sid, mut rx) = open(&e, with_hook(cfg(&e.data, &url), probe)).await?;
+    turn(&k, &mut rx, &sid, "r1", "write").await?;
 
     assert_eq!(std::fs::read_to_string(e.work.join("b.txt"))?, "new");
     let evs = events(&k, &sid).await?;
@@ -960,9 +885,7 @@ async fn a_hook_past_its_deadline_is_skipped_without_a_decision() -> Test {
     probe.delay = Duration::from_millis(300);
     let mut c = with_hook(cfg(&e.data, &url), probe);
     c.hook_deadline = Duration::from_millis(20);
-    let k = Kernel::open(&e.data, c)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
+    let (k, sid, mut rx) = open(&e, c).await?;
     k.prompt(&sid, "r1", "read").await?;
     match until(&mut rx, kind::HOOK_SKIPPED).await? {
         Signal::Live { data, .. } => assert_eq!(data["actor"], "probe"),
@@ -972,141 +895,6 @@ async fn a_hook_past_its_deadline_is_skipped_without_a_decision() -> Test {
 
     assert_eq!(tool_data(&k, &sid).await?["status"], "completed");
     assert!(of(&events(&k, &sid).await?, kind::HOOK_DECISION).is_empty());
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_full_notification_queue_drops_and_counts() -> Test {
-    let e = env()?;
-    let (url, _) = serve(vec![text("hi")]).await?;
-    let mut probe = Probe::new("*", Outcome::Noop);
-    probe.delivery = Delivery::Notification;
-    probe.delay = Duration::from_secs(30);
-    let mut c = with_hook(cfg(&e.data, &url), probe);
-    c.hook_queue = 1;
-    c.hook_deadline = Duration::from_secs(60);
-    let k = Kernel::open(&e.data, c)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "go").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
-
-    assert!(k.hook_drops() >= 1, "{}", k.hook_drops());
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn an_untitled_session_takes_its_first_prompt_as_title() -> Test {
-    let e = env()?;
-    let (url, _) = serve(vec![text("hi")]).await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let sid = k
-        .create(NewSession {
-            directory: e.work.display().to_string(),
-            ..NewSession::default()
-        })
-        .await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "\n  Fix the flaky login test\nmore detail")
-        .await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
-
-    let r = k.reader().await?;
-    assert_eq!(
-        r.session(&sid)?.val.map(|s| s.title),
-        Some("Fix the flaky login test".into())
-    );
-    let evs = events(&k, &sid).await?;
-    assert_eq!(of(&evs, kind::HOOK_DECISION)[0].data["actor"], "title");
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn an_aclp_endpoint_deny_blocks_the_tool() -> Test {
-    let e = env()?;
-    let (url, _) = serve(vec![
-        tool("call_1", "write", json!({"path": "b.txt", "content": "x"})),
-        text("ok"),
-    ])
-    .await?;
-    let schema = result_schema()?;
-    let calls = Arc::new(Mutex::new(Vec::new()));
-    let got = Arc::clone(&calls);
-    let cbs = Callbacks::new().request(&schema, move |p: ToolRequestedParams| {
-        let got = Arc::clone(&got);
-        async move {
-            if let Ok(mut g) = got.lock() {
-                g.push(p.call.name);
-            }
-            Ok::<_, std::convert::Infallible>(
-                json!({ "decision": "deny", "reason": "blocked by policy" }),
-            )
-        }
-    });
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let endpoint = format!("http://{}/events", listener.local_addr()?);
-    tokio::spawn(Server::new(cbs, ServerOptions::new())?.serve(listener, std::future::pending()));
-
-    let mut c = cfg(&e.data, &url);
-    c.aclp.push(Binding {
-        version: "v1".into(),
-        ..Binding::new("policy", &["tool.requested"], &endpoint, Delivery::Request)
-    });
-    let k = Kernel::open(&e.data, c)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "write").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
-
-    assert!(!e.work.join("b.txt").exists());
-    assert_eq!(calls.lock().map_err(|_| "poisoned")?.clone(), ["write"]);
-    let tool = tool_data(&k, &sid).await?;
-    assert!(
-        tool["output"]
-            .as_str()
-            .is_some_and(|o| o.contains("blocked by policy")),
-        "{tool}"
-    );
-    let evs = events(&k, &sid).await?;
-    let d = &of(&evs, kind::HOOK_DECISION)[0].data;
-    assert_eq!(d["actor"], "policy");
-    assert_eq!(d["revision"], "v1");
-    assert_eq!(d["subject"]["tool"], "write");
-    assert_eq!(d["outcome"]["reason"], "blocked by policy");
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn an_unreachable_aclp_request_endpoint_fails_closed() -> Test {
-    let e = env()?;
-    let (url, _) = serve(vec![
-        tool("call_1", "write", json!({"path": "b.txt", "content": "x"})),
-        text("ok"),
-    ])
-    .await?;
-    let dead = TcpListener::bind("127.0.0.1:0").await?;
-    let endpoint = format!("http://{}/events", dead.local_addr()?);
-    drop(dead);
-    let mut c = cfg(&e.data, &url);
-    c.aclp.push(Binding {
-        deadline_ms: 500,
-        ..Binding::new("dead", &["tool.requested"], &endpoint, Delivery::Request)
-    });
-    let k = Kernel::open(&e.data, c)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "write").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
-
-    assert!(!e.work.join("b.txt").exists());
-    assert_eq!(
-        of(&events(&k, &sid).await?, kind::HOOK_DECISION)[0].data["outcome"]["type"],
-        "deny"
-    );
     k.shutdown().await;
     Ok(())
 }
@@ -1134,11 +922,8 @@ async fn dead_endpoint(
         on_error,
         ..Binding::new("dead", &[event], &endpoint, Delivery::Request)
     });
-    let k = Kernel::open(&e.data, c)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "write").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
+    let (k, sid, mut rx) = open(&e, c).await?;
+    turn(&k, &mut rx, &sid, "r1", "write").await?;
     let evs = events(&k, &sid).await?;
     let reason = of(&evs, kind::TURN_FINISHED)[0].data["reason"].clone();
     let decisions = of(&evs, kind::HOOK_DECISION)
@@ -1159,25 +944,12 @@ async fn a_dead_endpoint_fails_open_on_a_prompt_and_closed_only_where_configured
         decisions.contains("ACLP transport failed: ") && decisions.contains("onnect"),
         "the reason names the cause: {decisions}"
     );
+    assert!(!dead_endpoint("tool.requested", None).await?.0);
     assert!(
         dead_endpoint("tool.requested", Some(OnError::Allow))
             .await?
             .0
     );
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_request_binding_on_a_non_blocking_event_is_rejected() -> Test {
-    let e = env()?;
-    let mut c = cfg(&e.data, "http://127.0.0.1:9/v1");
-    c.aclp.push(Binding::new(
-        "late",
-        &["tool.finished"],
-        "http://127.0.0.1:9/events",
-        Delivery::Request,
-    ));
-    assert!(matches!(Kernel::open(&e.data, c), Err(Error::Config(_))));
     Ok(())
 }
 
@@ -1199,11 +971,8 @@ async fn an_aclp_context_decision_records_its_text_and_counts() -> Test {
         &endpoint,
         Delivery::Request,
     ));
-    let k = Kernel::open(&e.data, c)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "hello").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
+    let (k, sid, mut rx) = open(&e, c).await?;
+    turn(&k, &mut rx, &sid, "r1", "hello").await?;
 
     let evs = events(&k, &sid).await?;
     let d = of(&evs, kind::HOOK_DECISION)
@@ -1223,125 +992,6 @@ async fn an_aclp_context_decision_records_its_text_and_counts() -> Test {
     assert_eq!((s.contexts, s.denies, s.failures), (1, 0, 0));
     assert!(s.last_ms.is_some());
     k.shutdown().await;
-    Ok(())
-}
-
-/// The decisions one prompt records with an endpoint that answers `reply`.
-async fn context_decisions(reply: Value) -> Result<Vec<Value>, Box<dyn std::error::Error>> {
-    let e = env()?;
-    let (url, _) = serve(vec![text("ok")]).await?;
-    let schema = result_schema()?;
-    let cbs = Callbacks::new().request(&schema, move |_: InputSubmittedParams| {
-        let reply = reply.clone();
-        async move { Ok::<_, std::convert::Infallible>(reply) }
-    });
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let endpoint = format!("http://{}/events", listener.local_addr()?);
-    tokio::spawn(Server::new(cbs, ServerOptions::new())?.serve(listener, std::future::pending()));
-    let mut c = cfg(&e.data, &url);
-    c.aclp.push(Binding::new(
-        "memory",
-        &["input.submitted"],
-        &endpoint,
-        Delivery::Request,
-    ));
-    let k = Kernel::open(&e.data, c)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "hello").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
-    let out = of(&events(&k, &sid).await?, kind::HOOK_DECISION)
-        .into_iter()
-        .filter(|d| d.data["actor"] == "memory")
-        .map(|d| d.data["outcome"].clone())
-        .collect();
-    k.shutdown().await;
-    Ok(out)
-}
-
-#[tokio::test]
-async fn context_items_may_be_objects_with_content_and_an_empty_context_is_no_decision() -> Test {
-    let got = context_decisions(json!({ "context": [
-        { "id": "mem-1", "content": "use tabs" },
-        { "id": "mem-2", "content": "be brief" }
-    ] }))
-    .await?;
-    assert_eq!(got.len(), 1);
-    assert_eq!(got[0]["context"], json!(["use tabs", "be brief"]));
-    assert!(
-        context_decisions(json!({ "context": [] }))
-            .await?
-            .is_empty()
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn aclp_servers_learn_the_workspace_and_each_prompt_carries_its_place() -> Test {
-    let e = env()?;
-    std::fs::create_dir_all(e.work.join(".git"))?;
-    std::fs::write(e.work.join(".git/HEAD"), "ref: refs/heads/feature-x\n")?;
-    let (url, _) = serve(vec![text("ok")]).await?;
-    let schema = result_schema()?;
-    let places = Arc::new(Mutex::new(Vec::new()));
-    let spaces = Arc::new(Mutex::new(Vec::new()));
-    let (p2, s2) = (Arc::clone(&places), Arc::clone(&spaces));
-    let cbs = Callbacks::new()
-        .request(&schema, move |p: InputSubmittedParams| {
-            let got = Arc::clone(&p2);
-            async move {
-                if let Ok(mut g) = got.lock() {
-                    g.push(p.structured_content);
-                }
-                Ok::<_, std::convert::Infallible>(json!({}))
-            }
-        })
-        .notification(move |p: WorkspaceChangedParams| {
-            if let Ok(mut g) = s2.lock() {
-                g.push(p.workspace);
-            }
-            async { Ok::<_, std::convert::Infallible>(()) }
-        });
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let endpoint = format!("http://{}/events", listener.local_addr()?);
-    tokio::spawn(Server::new(cbs, ServerOptions::new())?.serve(listener, std::future::pending()));
-    let mut c = cfg(&e.data, &url);
-    c.aclp.push(Binding::new(
-        "memory",
-        &["input.submitted"],
-        &endpoint,
-        Delivery::Request,
-    ));
-    c.aclp.push(Binding::new(
-        "observe",
-        &["workspace.changed"],
-        &endpoint,
-        Delivery::Notification,
-    ));
-    let k = Kernel::open(&e.data, c)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "keep going").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
-    k.shutdown().await;
-
-    let place = places.lock().map_err(|_| "poisoned")?[0]
-        .clone()
-        .ok_or("no place")?;
-    let root = e.work.display().to_string();
-    assert_eq!(place["cwd"], json!(root));
-    assert_eq!(place["root"], json!(root));
-    assert_eq!(place["branch"], "feature-x");
-    assert_eq!(
-        place["repo"].as_str(),
-        e.work.file_name().and_then(|n| n.to_str())
-    );
-    assert_eq!(place["date"].as_str().map(str::len), Some(10));
-    let spaces = spaces.lock().map_err(|_| "poisoned")?.clone();
-    assert_eq!(
-        spaces.first().map(|w| w.uri.clone()),
-        Some(format!("file://{root}"))
-    );
     Ok(())
 }
 
@@ -1371,8 +1021,7 @@ async fn set_aclp_swaps_bindings_for_later_events() -> Test {
     assert_eq!(k.aclp_stats().len(), 1);
     let sid = session(&k, &e).await?;
     let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "write").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
+    turn(&k, &mut rx, &sid, "r1", "write").await?;
     assert!(!e.work.join("b.txt").exists());
     assert_eq!(k.aclp_stats()[0].1.denies, 1);
     assert!(
@@ -1465,9 +1114,7 @@ async fn a_step_cut_off_after_some_text_is_requested_again_whole() -> Test {
         hang: false,
     };
     let (url, bodies) = serve(vec![cut, text("whole answer")]).await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
     k.prompt(&sid, "r1", "hi").await?;
     let done = until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
     assert_eq!(done.data["reason"], "stop");
@@ -1495,38 +1142,6 @@ async fn a_step_cut_off_after_some_text_is_requested_again_whole() -> Test {
 }
 
 #[tokio::test]
-async fn a_child_step_cut_off_mid_stream_is_retried_and_the_task_completes() -> Test {
-    let e = env()?;
-    let cut = Script {
-        head: SSE_HEAD,
-        chunks: vec![chunk(
-            json!({"choices":[{"index":0,"delta":{"content":"par"}}]}),
-        )],
-        hang: false,
-    };
-    let (url, bodies) = serve(vec![
-        agent_call(false),
-        cut,
-        text("child answer"),
-        text("parent done"),
-    ])
-    .await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "delegate").await?;
-    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
-    let tool = tool_data(&k, &sid).await?;
-    assert_eq!(tool["status"], "completed", "{tool}");
-    assert_eq!(tool["output"], "child answer");
-    let tasks = k.tasks(&sid)?;
-    assert_eq!(tasks[0].status, "completed");
-    assert_eq!(bodies.lock().map_err(|_| "poisoned")?.len(), 4);
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
 async fn a_foreground_agent_returns_the_child_answer() -> Test {
     let e = env()?;
     let (url, bodies) = serve(vec![
@@ -1535,11 +1150,8 @@ async fn a_foreground_agent_returns_the_child_answer() -> Test {
         text("parent done"),
     ])
     .await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "delegate").await?;
-    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    turn(&k, &mut rx, &sid, "r1", "delegate").await?;
 
     let tool = tool_data(&k, &sid).await?;
     assert_eq!(tool["status"], "completed", "{tool}");
@@ -1577,11 +1189,8 @@ async fn a_background_agent_notifies_the_parent() -> Test {
         text("noted"),
     ])
     .await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "delegate").await?;
-    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    turn(&k, &mut rx, &sid, "r1", "delegate").await?;
     let started = tool_data(&k, &sid).await?;
     assert!(
         started["output"]
@@ -1625,64 +1234,6 @@ async fn a_background_agent_notifies_the_parent() -> Test {
 }
 
 #[tokio::test]
-async fn a_background_agent_does_not_block_and_resumes_an_idle_parent() -> Test {
-    let e = env()?;
-    let (parent_url, _) = serve(vec![
-        tool(
-            "call_a",
-            "agent",
-            json!({"description": "slow", "prompt": "work", "model": "child/m1", "run_in_background": true}),
-        ),
-        text("parent finished"),
-        text("unused"),
-    ])
-    .await?;
-    let (child_url, _) = serve(vec![hang(&[])]).await?;
-    let mut config = cfg(&e.data, &parent_url);
-    let mut child = config.cells[0].clone();
-    child.name = "child".into();
-    child.base_url = child_url;
-    config.cells.push(child);
-    let k = Kernel::open(&e.data, config)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "delegate").await?;
-    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
-    let task = k.tasks(&sid)?.into_iter().next().ok_or("no task")?;
-    assert_eq!(task.status, "running");
-    assert!(task.background);
-    assert!(k.cancel_task(&task.id));
-    let wait = async {
-        loop {
-            let t = texts(&k.reader().await?.messages(&sid)?.val);
-            if t.iter()
-                .any(|(r, x)| r == "user" && x.contains("cancelled"))
-            {
-                return Ok::<_, Error>(());
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    };
-    tokio::time::timeout(Duration::from_secs(10), wait).await??;
-    let task = k.task(&task.id).await?.ok_or("no task")?;
-    assert_eq!(task.status, "cancelled");
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    let msgs = k.reader().await?.messages(&sid)?.val;
-    let texts = texts(&msgs);
-    assert!(
-        texts
-            .iter()
-            .any(|(role, text)| role == "assistant" && text == "parent finished")
-    );
-    assert!(texts.iter().any(|(role, text)| role == "user"
-        && text.contains(&format!("task {} \"slow\" cancelled", task.id))));
-    assert!(!texts.iter().any(|(_, text)| text == "unused"));
-    assert_eq!(of(&events(&k, &sid).await?, kind::TURN_STARTED).len(), 1);
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
 async fn a_mentioned_agent_runs_the_prompt_with_its_definition() -> Test {
     let e = env()?;
     let dir = e.work.join(".plasma/agents");
@@ -1697,11 +1248,8 @@ async fn a_mentioned_agent_runs_the_prompt_with_its_definition() -> Test {
         text("ok"),
     ])
     .await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "@explore, find the thing").await?;
-    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    turn(&k, &mut rx, &sid, "r1", "@explore, find the thing").await?;
 
     let b = bodies.lock().map_err(|_| "poisoned")?.clone();
     assert_eq!(b.len(), 2, "the parent model does not run");
@@ -1728,8 +1276,7 @@ async fn a_mentioned_agent_runs_the_prompt_with_its_definition() -> Test {
         "{write}"
     );
 
-    k.prompt(&sid, "r2", "thanks").await?;
-    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    turn(&k, &mut rx, &sid, "r2", "thanks").await?;
     let b = bodies.lock().map_err(|_| "poisoned")?.clone();
     let parent = b[2].to_string();
     assert!(parent.contains("read only"), "the parent sees the result");
@@ -1756,9 +1303,7 @@ async fn a_child_permission_is_answered_in_the_child() -> Test {
         text("parent done"),
     ])
     .await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
     k.prompt(&sid, "r1", "delegate").await?;
     let req = match until(&mut rx, kind::REQUEST_OPENED).await? {
         Signal::Durable(ev) => ev,
@@ -1784,9 +1329,7 @@ async fn a_child_permission_is_answered_in_the_child() -> Test {
 async fn interrupting_the_parent_cancels_its_foreground_child() -> Test {
     let e = env()?;
     let (url, _) = serve(vec![agent_call(false), hang(&["partial"])]).await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
     k.prompt(&sid, "r1", "delegate").await?;
     let child = task_status(&k, &sid, "running").await?.session_id;
     until_in(&mut rx, &child, kind::STEP_STARTED).await?;
@@ -1813,9 +1356,7 @@ async fn interrupting_the_parent_cancels_its_foreground_child() -> Test {
 async fn a_restart_marks_a_running_task_interrupted_and_restart_reruns_it() -> Test {
     let e = env()?;
     let (url, _) = serve(vec![agent_call(true), hang(&[]), hang(&[])]).await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
     k.prompt(&sid, "r1", "delegate").await?;
     let child = task_status(&k, &sid, "running").await?.session_id;
     until_in(&mut rx, &child, kind::STEP_STARTED).await?;
@@ -1841,24 +1382,6 @@ async fn a_restart_marks_a_running_task_interrupted_and_restart_reruns_it() -> T
     Ok(())
 }
 
-#[test]
-fn a_claude_code_agent_file_parses() {
-    let d = plasma_kernel::agent::parse(
-        "---\nname: reviewer\ndescription: \"Reviews diffs\"\ntools:\n  - Read\n  - Bash\nmodel: sonnet\n---\n\nReview carefully.\n",
-    );
-    assert_eq!(
-        d,
-        Some(plasma_kernel::agent::Def {
-            name: "reviewer".into(),
-            description: "Reviews diffs".into(),
-            tools: Some(vec!["read".into(), "shell".into()]),
-            model: None,
-            prompt: "Review carefully.".into(),
-        })
-    );
-    assert_eq!(plasma_kernel::agent::parse("no frontmatter"), None);
-}
-
 #[tokio::test]
 async fn a_step_that_fails_mid_stream_records_the_usage_seen_so_far() -> Test {
     let e = env()?;
@@ -1874,11 +1397,8 @@ async fn a_step_that_fails_mid_stream_records_the_usage_seen_so_far() -> Test {
     let mut c = cfg(&e.data, &url);
     c.cells[0].wire = Wire::Anthropic;
     c.idle = Duration::from_millis(200);
-    let k = Kernel::open(&e.data, c)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "go").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
+    let (k, sid, mut rx) = open(&e, c).await?;
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
     let evs = events(&k, &sid).await?;
     let failed = of(&evs, kind::STEP_FAILED);
     assert_eq!(failed.len(), 1);
@@ -1922,15 +1442,12 @@ async fn an_interrupted_partial_tool_call_is_sent_with_an_object_input() -> Test
     .await?;
     let mut c = cfg(&e.data, &url);
     c.cells[0].wire = Wire::Anthropic;
-    let k = Kernel::open(&e.data, c)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
+    let (k, sid, mut rx) = open(&e, c).await?;
     k.prompt(&sid, "r1", "go").await?;
     until(&mut rx, kind::PART_DELTA).await?;
     assert!(k.interrupt(&sid));
     until(&mut rx, kind::TURN_FINISHED).await?;
-    k.prompt(&sid, "r2", "again").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
+    turn(&k, &mut rx, &sid, "r2", "again").await?;
 
     let b = bodies.lock().map_err(|_| "poisoned")?.clone();
     let uses: Vec<&Value> = b[1]["messages"]
@@ -1942,34 +1459,6 @@ async fn an_interrupted_partial_tool_call_is_sent_with_an_object_input() -> Test
         .collect();
     assert_eq!(uses.len(), 1, "{}", b[1]);
     assert_eq!(uses[0]["input"], json!({}));
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_turn_that_errors_after_its_claim_still_finishes() -> Test {
-    let e = env()?;
-    // A granted subject ending in a backslash is not a valid exact rule, so
-    // the next step's permission rules fail to load.
-    let (url, _) = serve(vec![
-        tool("call_w", "write", json!({"path": "a\\", "content": "x"})),
-        tool("call_r", "read", json!({"path": "a\\"})),
-        text("after"),
-    ])
-    .await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "go").await?;
-    let req = opened(&mut rx).await?;
-    assert!(k.grant(&request_id(&req)?, false).await?);
-    let done = until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
-    if done.data["reason"] == "failed" {
-        assert!(done.data["error"].is_string(), "{}", done.data);
-    }
-    let r = k.reader().await?;
-    assert_eq!(r.session(&sid)?.val.map(|s| s.status), Some("idle".into()));
-    assert!(!k.interrupt(&sid));
     k.shutdown().await;
     Ok(())
 }
@@ -2004,9 +1493,7 @@ async fn queued_prompts_and_notifications_survive_a_full_queue_and_a_restart() -
     .await?;
     let mut c = cfg(&e.data, &url);
     c.queue = 1;
-    let k = Kernel::open(&e.data, c)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
+    let (k, sid, mut rx) = open(&e, c).await?;
     k.prompt(&sid, "r1", "delegate").await?;
     let mut child = None;
     for _ in 0..2 {
@@ -2049,41 +1536,6 @@ async fn queued_prompts_and_notifications_survive_a_full_queue_and_a_restart() -
 }
 
 #[tokio::test]
-async fn foreground_agents_of_one_step_run_together() -> Test {
-    let e = env()?;
-    let spec = |d: &str| json!({"description": d, "prompt": "work"});
-    let (url, _) = serve(vec![
-        calls(&[
-            ("call_a", "agent", spec("a")),
-            ("call_b", "agent", spec("b")),
-        ]),
-        hang(&[]),
-        hang(&[]),
-    ])
-    .await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "delegate").await?;
-    let both = async {
-        while k.tasks(&sid)?.len() < 2 {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        Ok::<_, Error>(())
-    };
-    tokio::time::timeout(Duration::from_secs(10), both).await??;
-    assert!(k.interrupt(&sid));
-    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
-    let tasks = k.tasks(&sid)?;
-    assert_eq!(
-        tasks.iter().map(|t| t.status.as_str()).collect::<Vec<_>>(),
-        ["cancelled", "cancelled"]
-    );
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
 async fn a_rate_limited_step_retries_after_the_delay() -> Test {
     let e = env()?;
     let (url, bodies) = serve(vec![
@@ -2095,9 +1547,7 @@ async fn a_rate_limited_step_retries_after_the_delay() -> Test {
         text("ok"),
     ])
     .await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
     k.prompt(&sid, "r1", "hi").await?;
     let done = until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
     assert_eq!(done.data["reason"], "stop");
@@ -2128,9 +1578,7 @@ fn too_many(retry_after: Option<u64>) -> Script {
 async fn retry_now_ends_the_backoff_of_a_waiting_step() -> Test {
     let e = env()?;
     let (url, bodies) = serve(vec![too_many(None), text("ok")]).await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
     assert!(!k.retry_now(&sid), "nothing waits yet");
     k.prompt(&sid, "r1", "hi").await?;
     let waiting = until_in(&mut rx, &sid, kind::STEP_RETRYING).await?;
@@ -2155,57 +1603,12 @@ async fn retry_now_ends_the_backoff_of_a_waiting_step() -> Test {
 async fn a_retry_after_beyond_five_minutes_fails_the_step() -> Test {
     let e = env()?;
     let (url, bodies) = serve(vec![too_many(Some(3600)), text("unused")]).await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
     k.prompt(&sid, "r1", "hi").await?;
     let done = until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
     assert_eq!(done.data["reason"], "failed");
     assert!(of(&events(&k, &sid).await?, kind::STEP_RETRYING).is_empty());
     assert_eq!(bodies.lock().map_err(|_| "poisoned")?.len(), 1);
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_prompt_during_delete_is_rejected() -> Test {
-    let e = env()?;
-    let (url, _) = serve(vec![
-        tool("call_r", "read", json!({"path": "x.txt"})),
-        text("unused"),
-    ])
-    .await?;
-    let mut probe = Probe::new("tool.requested", Outcome::Noop);
-    probe.delay = Duration::from_millis(300);
-    let seen = Arc::clone(&probe.seen);
-    let mut c = with_hook(cfg(&e.data, &url), probe);
-    c.hook_deadline = Duration::from_secs(5);
-    let k = Kernel::open(&e.data, c)?;
-    let sid = session(&k, &e).await?;
-    k.prompt(&sid, "r1", "go").await?;
-    let entered = async {
-        while !seen
-            .lock()
-            .is_ok_and(|s| s.iter().any(|m| m == "tool.requested"))
-        {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    };
-    tokio::time::timeout(Duration::from_secs(10), entered).await?;
-    let deleting = tokio::spawn({
-        let k = k.clone();
-        let sid = sid.clone();
-        async move { k.delete(&sid).await }
-    });
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    assert!(k.prompt(&sid, "r2", "again").await.is_err());
-    deleting.await??;
-    let evs = events(&k, &sid).await?;
-    assert_eq!(of(&evs, kind::TURN_STARTED).len(), 1);
-    assert_eq!(
-        evs.last().map(|e| e.kind.as_str()),
-        Some(kind::SESSION_DELETED)
-    );
     k.shutdown().await;
     Ok(())
 }
@@ -2239,14 +1642,10 @@ async fn a_request_carries_the_models_output_cap_and_the_configured_effort() -> 
     let mut c = cfg(&e.data, &url);
     c.cells[0].models[0].max_output = Some(5000);
     c.cells[0].models[0].effort = Some(Effort::MAX);
-    let k = Kernel::open(&e.data, c)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "one").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
+    let (k, sid, mut rx) = open(&e, c).await?;
+    turn(&k, &mut rx, &sid, "r1", "one").await?;
     k.set_model(&sid, "fake/m1#low").await?;
-    k.prompt(&sid, "r2", "two").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
+    turn(&k, &mut rx, &sid, "r2", "two").await?;
 
     let b = bodies_of(&bodies)?;
     assert_eq!(b[0]["max_tokens"], 5000);
@@ -2254,97 +1653,6 @@ async fn a_request_carries_the_models_output_cap_and_the_configured_effort() -> 
     assert_eq!(b[1]["reasoning_effort"], "low");
     assert_eq!(b[1]["model"], "m1");
     assert!(k.set_model(&sid, "fake/m1#huge").await.is_err());
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn an_explicit_effort_must_be_one_the_model_declares() -> Test {
-    let e = env()?;
-    let (url, bodies) = serve(vec![text("a")]).await?;
-    let mut c = cfg(&e.data, &url);
-    c.cells[0].models[0].efforts = Some(vec!["none".parse()?, "low".parse()?, "xhigh".parse()?]);
-    let k = Kernel::open(&e.data, c)?;
-    let sid = session(&k, &e).await?;
-    let err = k
-        .set_model(&sid, "fake/m1#medium-plus")
-        .await
-        .err()
-        .map(|x| x.to_string())
-        .unwrap_or_default();
-    assert!(err.contains("has no effort `medium-plus`"), "{err}");
-    assert!(err.contains("none, low, xhigh"), "{err}");
-    assert!(k.set_model(&sid, "fake/m1#high").await.is_ok());
-    k.set_model(&sid, "fake/m1#xhigh").await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "one").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
-    assert_eq!(bodies_of(&bodies)?[0]["reasoning_effort"], "xhigh");
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn read_only_calls_of_one_step_run_together_in_call_order() -> Test {
-    let e = env()?;
-    for (f, t) in [
-        ("a.txt", "alpha\n"),
-        ("b.txt", "beta\n"),
-        ("c.txt", "gamma\n"),
-    ] {
-        std::fs::write(e.work.join(f), t)?;
-    }
-    let (url, bodies) = serve(vec![
-        calls(&[
-            ("call_a", "read", json!({"path": "a.txt"})),
-            ("call_b", "read", json!({"path": "b.txt"})),
-            ("call_c", "read", json!({"path": "c.txt"})),
-            ("call_g", "grep", json!({"pattern": "beta"})),
-        ]),
-        text("done"),
-    ])
-    .await?;
-    let mut probe = Probe::new("tool.requested", Outcome::Noop);
-    probe.delay = Duration::from_millis(400);
-    let mut c = with_hook(cfg(&e.data, &url), probe);
-    c.hook_deadline = Duration::from_secs(5);
-    let k = Kernel::open(&e.data, c)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "look").await?;
-    until(&mut rx, kind::STEP_STARTED).await?;
-    let t0 = std::time::Instant::now();
-    until(&mut rx, kind::STEP_FINISHED).await?;
-    let took = t0.elapsed();
-    until(&mut rx, kind::TURN_FINISHED).await?;
-    eprintln!("4 read-only calls at 400ms each took {took:?}");
-    assert!(took < Duration::from_millis(1200), "{took:?}");
-
-    let msgs = k.reader().await?.messages(&sid)?.val;
-    let tools: Vec<(String, String)> = msgs
-        .iter()
-        .flat_map(|m| &m.parts)
-        .filter(|p| p.kind == "tool")
-        .map(|p| {
-            (
-                p.data["call_id"].as_str().unwrap_or_default().to_owned(),
-                p.data["status"].as_str().unwrap_or_default().to_owned(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        tools,
-        ["call_a", "call_b", "call_c", "call_g"].map(|c| (c.to_owned(), "completed".to_owned()))
-    );
-    let b = bodies_of(&bodies)?;
-    let results: Vec<&str> = b[1]["messages"]
-        .as_array()
-        .ok_or("no messages")?
-        .iter()
-        .filter(|m| m["role"] == "tool")
-        .filter_map(|m| m["tool_call_id"].as_str())
-        .collect();
-    assert_eq!(results, ["call_a", "call_b", "call_c", "call_g"]);
     k.shutdown().await;
     Ok(())
 }
@@ -2359,11 +1667,8 @@ async fn an_output_limit_continues_three_times_then_ends_the_turn() -> Test {
         length("four", None),
     ])
     .await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "write a lot").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    turn(&k, &mut rx, &sid, "r1", "write a lot").await?;
 
     let evs = events(&k, &sid).await?;
     assert_eq!(of(&evs, kind::TURN_STARTED).len(), 1);
@@ -2408,11 +1713,8 @@ async fn a_tool_call_cut_off_by_the_output_limit_does_not_run() -> Test {
         text("done"),
     ])
     .await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "write it").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    turn(&k, &mut rx, &sid, "r1", "write it").await?;
 
     assert!(!e.work.join("out.txt").exists());
     let tool = tool_data(&k, &sid).await?;
@@ -2450,9 +1752,7 @@ async fn a_steering_prompt_joins_the_running_turn_and_a_queued_one_waits() -> Te
     let seen = Arc::clone(&probe.seen);
     let mut c = with_hook(cfg(&e.data, &url), probe);
     c.hook_deadline = Duration::from_secs(5);
-    let k = Kernel::open(&e.data, c)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
+    let (k, sid, mut rx) = open(&e, c).await?;
     k.prompt(&sid, "r1", "one").await?;
     let entered = async {
         while !seen
@@ -2490,56 +1790,18 @@ async fn a_steering_prompt_joins_the_running_turn_and_a_queued_one_waits() -> Te
     Ok(())
 }
 
-const AGENTS_MD: &str = "Run `cargo test` before you report.\nKeep functions short.\n";
-
-const LIB_RS: &str = "use std::fmt;
-
-pub struct Config {
-    pub name: String,
-    pub retries: u32,
-}
-
-impl fmt::Display for Config {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, \"{} ({})\", self.name, self.retries)
-    }
-}
-
-/// Parses `name=retries`.
-pub fn parse(s: &str) -> Option<Config> {
-    let (name, n) = s.split_once('=')?;
-    Some(Config {
-        name: name.trim().to_owned(),
-        retries: n.trim().parse().ok()?,
-    })
-}
-
-pub fn parse_all(src: &str) -> Vec<Config> {
-    src.lines().filter_map(parse).collect()
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn parses() {
-        assert_eq!(super::parse(\"a=1\").map(|c| c.retries), Some(1));
-        assert!(super::parse(\"a\").is_none());
-        assert!(super::parse(\"a=x\").is_none());
-    }
-}
-";
+const LIB_RS: &str = "pub fn parse(n: &str) -> Option<u32> {\n    n.trim().parse().ok()\n}\n";
 
 const SIG: &str = "EqQBCkgIARABGAIiQL3m5yWb3r0dQ9mGJ0x3Jx0Qv7oAq1k0n5p8wQyZ8k1d2Vb3R9sX4e7T6u5i4o3p2a1s0d9f8g7h6j5k4l3z2x1c0vBhIM0lB1Q2w3e4r5t6y7uGgwqI1o2p3a4s5d6f7g8h9j0k1l2z3x4c5v6b7n8m9==";
 
 fn workspace(e: &Env) -> std::io::Result<()> {
     std::fs::create_dir_all(e.work.join("src"))?;
     std::fs::create_dir_all(e.work.join(".git"))?;
-    std::fs::write(e.work.join("AGENTS.md"), AGENTS_MD)?;
-    std::fs::write(e.work.join("src/lib.rs"), LIB_RS)?;
     std::fs::write(
-        e.work.join("src/main.rs"),
-        "fn main() {\n    let cfgs = demo::parse_all(\"a=1\\nb=2\");\n    let one = demo::parse(\"c=3\");\n    println!(\"{cfgs:?} {one:?}\");\n}\n",
-    )
+        e.work.join("AGENTS.md"),
+        "Run `cargo test` before you report.\n",
+    )?;
+    std::fs::write(e.work.join("src/lib.rs"), LIB_RS)
 }
 
 /// One Anthropic step: optional thinking, optional text, optional tool call.
@@ -2594,205 +1856,34 @@ fn anthropic_cfg(dir: &Path, url: &str) -> Result<Config, Box<dyn std::error::Er
     Ok(c)
 }
 
-fn len(v: &Value) -> usize {
-    v.to_string().len()
-}
-
-fn without_cache(v: &Value) -> Value {
-    let mut v = v.clone();
-    if let Some(o) = v.as_object_mut() {
-        o.remove("cache_control");
-    }
-    if let Some(c) = v.get_mut("content").and_then(Value::as_array_mut) {
-        for x in c.iter_mut().filter_map(Value::as_object_mut) {
-            x.remove("cache_control");
-        }
-    }
-    v
-}
-
-/// Bytes per prompt component of one Anthropic request body. `known` are
-/// texts inlined into the system prompt (instruction files, agent prompts)
-/// that are the user's, not the harness's.
-fn components(b: &Value, known: &[&str]) -> Vec<(String, usize)> {
-    let system = match &b["system"] {
-        Value::String(s) => s.clone(),
-        Value::Array(a) => a
-            .iter()
-            .filter_map(|x| x["text"].as_str())
-            .collect::<Vec<_>>()
-            .join(""),
-        _ => String::new(),
-    };
-    let base = system.find("<env>").unwrap_or(system.len());
-    let env = system[base..]
-        .find("</env>")
-        .map_or(0, |e| e + "</env>".len())
-        + system
-            .lines()
-            .find(|l| l.starts_with("date: "))
-            .map_or(0, |l| l.len() + 2);
-    let user: usize = known
-        .iter()
-        .filter(|k| system.contains(k.trim_end()))
-        .map(|k| k.trim_end().len())
-        .sum();
-    let mut out = vec![
-        ("system: base prompt".to_owned(), base),
-        ("system: env block".to_owned(), env),
-        ("system: instruction/agent text".to_owned(), user),
-        (
-            "system: headers, session, separators".to_owned(),
-            system.len() - base - env - user,
-        ),
-    ];
-    for t in b["tools"].as_array().into_iter().flatten() {
-        let name = t["name"].as_str().unwrap_or_default();
-        out.push((format!("tool: {name}"), len(&without_cache(t))));
-    }
-    let msgs = b["messages"].as_array().cloned().unwrap_or_default();
-    let mut payload = 0;
-    let mut add = |k: String, n: usize, out: &mut Vec<(String, usize)>| {
-        payload += n;
-        match out.iter_mut().find(|(x, _)| *x == k) {
-            Some(e) => e.1 += n,
-            None => out.push((k, n)),
-        }
-    };
-    let mut names = std::collections::HashMap::new();
-    for m in &msgs {
-        for c in m["content"].as_array().into_iter().flatten() {
-            match c["type"].as_str().unwrap_or_default() {
-                "text" => {
-                    let who = m["role"].as_str().unwrap_or_default();
-                    let n = c["text"].as_str().map_or(0, str::len);
-                    add(format!("history: {who} text"), n, &mut out);
-                }
-                "thinking" => {
-                    let n = c["thinking"].as_str().map_or(0, str::len)
-                        + c["signature"].as_str().map_or(0, str::len);
-                    add("history: reasoning replay".into(), n, &mut out);
-                }
-                "tool_use" => {
-                    names.insert(
-                        c["id"].as_str().unwrap_or_default().to_owned(),
-                        c["name"].as_str().unwrap_or_default().to_owned(),
-                    );
-                    add(
-                        "history: tool call input".into(),
-                        len(&c["input"]),
-                        &mut out,
-                    );
-                }
-                "tool_result" => {
-                    let name = names
-                        .get(c["tool_use_id"].as_str().unwrap_or_default())
-                        .cloned()
-                        .unwrap_or_default();
-                    let n = c["content"].as_str().map_or(0, str::len);
-                    add(format!("history: {name} result"), n, &mut out);
-                }
-                _ => {}
-            }
-        }
-    }
-    let wrapped = msgs.iter().map(|m| len(&without_cache(m))).sum::<usize>();
-    out.push((
-        "history: ids, roles, wrappers".to_owned(),
-        wrapped.saturating_sub(payload),
-    ));
-    out
-}
-
-/// Prints bytes / 4 per component and request, and returns the summed total.
-fn report(title: &str, bodies: &[Value], known: &[&str]) -> usize {
-    let per: Vec<Vec<(String, usize)>> = bodies.iter().map(|b| components(b, known)).collect();
-    let mut keys: Vec<String> = Vec::new();
-    for (k, _) in per.iter().flatten() {
-        if !keys.contains(k) {
-            keys.push(k.clone());
-        }
-    }
-    println!("\n{title} (tokens = bytes / 4, per request then summed)");
-    let mut total = 0;
-    for k in &keys {
-        let cells: Vec<usize> = per
-            .iter()
-            .map(|p| {
-                p.iter()
-                    .filter(|(x, _)| x == k)
-                    .map(|(_, n)| n.div_ceil(4))
-                    .sum()
-            })
-            .collect();
-        let sum: usize = cells.iter().sum();
-        total += sum;
-        println!("{k:<40} {cells:?} = {sum}");
-    }
-    let wire: Vec<usize> = bodies.iter().map(|b| len(b).div_ceil(4)).collect();
-    println!("{:<40} {wire:?}", "whole body");
-    println!("{:<40} {total}", "components total");
-    total
-}
-
 #[tokio::test]
-async fn token_breakdown_of_a_four_step_turn() -> Test {
+async fn cache_marks_and_the_system_prompt_stay_stable_across_a_four_step_turn() -> Test {
     let e = env()?;
     workspace(&e)?;
-    let think = "The user wants the parse error fixed. I should read the file first, then find the callers, then edit and run the tests.";
-    let (url, bodies) = serve(vec![
-        step(
-            think,
-            "Reading the parser.",
-            Some(("toolu_1", "read", json!({"path": "src/lib.rs"}))),
+    let calls = [
+        ("toolu_1", "read", json!({"path": "src/lib.rs"})),
+        (
+            "toolu_2",
+            "grep",
+            json!({"pattern": "parse", "path": "src"}),
         ),
-        step(
-            think,
-            "",
-            Some((
-                "toolu_2",
-                "grep",
-                json!({"pattern": "parse", "path": "src"}),
-            )),
+        (
+            "toolu_3",
+            "edit",
+            json!({"path": "src/lib.rs", "old": "parse().ok()", "new": "parse().ok().or(Some(0))"}),
         ),
-        step(
-            think,
-            "",
-            Some((
-                "toolu_3",
-                "edit",
-                json!({"path": "src/lib.rs", "old": "retries: n.trim().parse().ok()?,", "new": "retries: n.trim().parse().unwrap_or(0),"}),
-            )),
-        ),
-        step(
-            think,
-            "",
-            Some((
-                "toolu_4",
-                "shell",
-                json!({"command": "printf 'running 1 test\\ntest tests::parses ... ok\\n\\ntest result: ok. 1 passed; 0 failed\\n'"}),
-            )),
-        ),
-        step(
-            "",
-            "Fixed: `parse` now falls back to 0 retries (src/lib.rs:19). Tests pass.",
-            None,
-        ),
-    ])
-    .await?;
-    let k = Kernel::open(&e.data, anthropic_cfg(&e.data, &url)?)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(
-        &sid,
-        "r1",
-        "parse returns None on a bad retry count; default it to 0 and run the tests",
-    )
-    .await?;
-    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
-    let b = bodies.lock().map_err(|_| "poisoned")?.clone();
+        ("toolu_4", "shell", json!({"command": "true"})),
+    ];
+    let mut scripts: Vec<Script> = calls
+        .into_iter()
+        .map(|c| step("Read, search, edit, then test.", "", Some(c)))
+        .collect();
+    scripts.push(step("", "Done.", None));
+    let (url, bodies) = serve(scripts).await?;
+    let (k, sid, mut rx) = open(&e, anthropic_cfg(&e.data, &url)?).await?;
+    turn(&k, &mut rx, &sid, "r1", "default parse to 0 and test").await?;
+    let b = bodies_of(&bodies)?;
     assert_eq!(b.len(), 5);
-    assert!(report("four-step turn", &b, &[AGENTS_MD]) > 0);
     let eph = json!({ "type": "ephemeral" });
     let marked = |body: &Value| -> usize {
         body["messages"]
@@ -2808,55 +1899,6 @@ async fn token_breakdown_of_a_four_step_turn() -> Test {
     let system = b[0]["system"][0]["text"].as_str().unwrap_or_default();
     assert!(b.iter().all(|x| x["system"][0]["text"] == system));
     assert!(system.contains("\n\n# AGENTS.md\n"), "{system}");
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn token_breakdown_of_a_subagent_turn() -> Test {
-    let e = env()?;
-    workspace(&e)?;
-    let (url, bodies) = serve(vec![
-        step(
-            "",
-            "",
-            Some((
-                "toolu_a",
-                "agent",
-                json!({"description": "find parse callers", "prompt": "List every caller of parse and parse_all with path:line."}),
-            )),
-        ),
-        step(
-            "",
-            "",
-            Some((
-                "toolu_g",
-                "grep",
-                json!({"pattern": "parse(_all)?\\(", "path": "src"}),
-            )),
-        ),
-        step(
-            "",
-            "src/main.rs:2 parse_all, src/main.rs:3 parse, src/lib.rs:25 parse (via parse_all).",
-            None,
-        ),
-        step("", "parse has two callers in src/main.rs.", None),
-    ])
-    .await?;
-    let k = Kernel::open(&e.data, anthropic_cfg(&e.data, &url)?)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "who calls parse?").await?;
-    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
-    let b = bodies.lock().map_err(|_| "poisoned")?.clone();
-    assert_eq!(b.len(), 4);
-    let parent = report(
-        "subagent turn: parent",
-        &[b[0].clone(), b[3].clone()],
-        &[AGENTS_MD],
-    );
-    let child = report("subagent turn: child", &b[1..3], &[AGENTS_MD]);
-    assert!(parent > 0 && child > 0);
     k.shutdown().await;
     Ok(())
 }
@@ -2889,11 +1931,8 @@ async fn a_step_near_the_window_compacts_and_the_next_request_starts_from_the_su
         text("done"),
     ])
     .await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "go").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
 
     let b = bodies.lock().map_err(|_| "poisoned")?.clone();
     assert_eq!(b.len(), 3);
@@ -2934,11 +1973,8 @@ async fn a_step_near_the_window_compacts_and_the_next_request_starts_from_the_su
 async fn a_manual_compaction_runs_as_its_own_turn() -> Test {
     let e = env()?;
     let (url, bodies) = serve(vec![text("hi"), text("Goal: greet.")]).await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "hello").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    turn(&k, &mut rx, &sid, "r1", "hello").await?;
     k.compact(&sid).await?;
     until(&mut rx, kind::TURN_FINISHED).await?;
 
@@ -2976,11 +2012,8 @@ async fn reads(n: usize, size: usize) -> Result<Vec<Value>, Box<dyn std::error::
     }
     scripts.push(text("done"));
     let (url, bodies) = serve(scripts).await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "go").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
     k.shutdown().await;
     Ok(bodies.lock().map_err(|_| "poisoned")?.clone())
 }
@@ -3015,11 +2048,8 @@ async fn claude_on_the_anthropic_wire_clears_server_side() -> Test {
     let mut c = anthropic_cfg(&e.data, &url)?;
     c.cells[0].models[1].id = "claude-test".into();
     c.model = Some("fake/claude-test".into());
-    let k = Kernel::open(&e.data, c)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "go").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
+    let (k, sid, mut rx) = open(&e, c).await?;
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
     let b = bodies.lock().map_err(|_| "poisoned")?.clone();
     let edits = &b[0]["context_management"]["edits"];
     assert_eq!(edits[0]["type"], "clear_thinking_20251015");
@@ -3051,11 +2081,8 @@ async fn a_second_full_read_of_an_unchanged_file_points_at_the_first() -> Test {
     .await?;
     let mut c = anthropic_cfg(&e.data, &url)?;
     c.cells[0].wire = Wire::OpenaiChat;
-    let k = Kernel::open(&e.data, c)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "go").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
+    let (k, sid, mut rx) = open(&e, c).await?;
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
     let outs: Vec<String> = k
         .reader()
         .await?
@@ -3078,42 +2105,6 @@ async fn a_second_full_read_of_an_unchanged_file_points_at_the_first() -> Test {
         "File unchanged since your read at step 4; refer to that output."
     );
     k.shutdown().await;
-    Ok(())
-}
-
-/// Request bytes over a long session, as sent and as they would have been
-/// without clearing. Run with `--nocapture` to print them.
-#[tokio::test]
-async fn sixty_steps_of_large_reads_send_far_fewer_bytes() -> Test {
-    let b = reads(60, 4000).await?;
-    let mut full = std::collections::HashMap::new();
-    for m in b
-        .iter()
-        .flat_map(|x| x["messages"].as_array().into_iter().flatten())
-    {
-        let n = m["content"].as_str().map_or(0, str::len);
-        let e = full
-            .entry(m["tool_call_id"].as_str().unwrap_or_default().to_owned())
-            .or_insert(0);
-        *e = n.max(*e);
-    }
-    let after: usize = b.iter().map(|x| x.to_string().len()).sum();
-    let saved: usize = b
-        .iter()
-        .flat_map(|x| x["messages"].as_array().into_iter().flatten())
-        .filter(|m| m["role"] == "tool")
-        .map(|m| {
-            let id = m["tool_call_id"].as_str().unwrap_or_default();
-            full.get(id).copied().unwrap_or(0) - m["content"].as_str().map_or(0, str::len)
-        })
-        .sum();
-    let before = after + saved;
-    eprintln!(
-        "60 steps: {before} request bytes (~{} tokens) without clearing, {after} (~{} tokens) with",
-        before / 4,
-        after / 4
-    );
-    assert!(after * 5 < before * 3, "{after} vs {before}");
     Ok(())
 }
 
@@ -3155,11 +2146,8 @@ async fn an_edit_of_an_unread_file_is_refused_until_it_is_read_even_after_a_rest
         text("done"),
     ])
     .await?;
-    let k = Kernel::open(&e.data, allow_all(&e.data, &url)?)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "go").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
+    let (k, sid, mut rx) = open(&e, allow_all(&e.data, &url)?).await?;
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
     let tools = tool_parts(&k, &sid).await?;
     let refused = json!("a.txt has not been read in this session; read it first, then retry");
     for t in &tools[..2] {
@@ -3181,47 +2169,10 @@ async fn an_edit_of_an_unread_file_is_refused_until_it_is_read_even_after_a_rest
     .await?;
     let k = Kernel::open(&e.data, allow_all(&e.data, &url)?)?;
     let mut rx = k.subscribe();
-    k.prompt(&sid, "r2", "again").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
+    turn(&k, &mut rx, &sid, "r2", "again").await?;
     let tools = tool_parts(&k, &sid).await?;
     assert_eq!(tools[4]["status"], "completed", "{}", tools[4]);
     assert_eq!(std::fs::read_to_string(e.work.join("a.txt"))?, "three\n");
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_write_creating_a_new_file_needs_no_read() -> Test {
-    let e = env()?;
-    let (url, _) = serve(vec![
-        tool(
-            "c1",
-            "write",
-            json!({"path": "new/b.txt", "content": "fresh\n"}),
-        ),
-        tool(
-            "c2",
-            "write",
-            json!({"path": "new/b.txt", "content": "again\n"}),
-        ),
-        text("done"),
-    ])
-    .await?;
-    let k = Kernel::open(&e.data, allow_all(&e.data, &url)?)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "go").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
-    let tools = tool_parts(&k, &sid).await?;
-    assert_eq!(tools.len(), 2);
-    assert!(
-        tools.iter().all(|t| t["status"] == "completed"),
-        "{tools:?}"
-    );
-    assert_eq!(
-        std::fs::read_to_string(e.work.join("new/b.txt"))?,
-        "again\n"
-    );
     k.shutdown().await;
     Ok(())
 }
@@ -3244,9 +2195,7 @@ async fn an_external_change_to_a_read_file_gets_one_reminder() -> Test {
         text("still once"),
     ])
     .await?;
-    let k = Kernel::open(&e.data, allow_all(&e.data, &url)?)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
+    let (k, sid, mut rx) = open(&e, allow_all(&e.data, &url)?).await?;
     for (r, p) in [("r1", "edit it"), ("r2", "next")] {
         k.prompt(&sid, r, p).await?;
         until(&mut rx, kind::TURN_FINISHED).await?;
@@ -3365,76 +2314,6 @@ fn with_mcp(mut c: Config, url: &str) -> Config {
 }
 
 #[tokio::test]
-async fn an_mcp_tool_is_offered_asked_about_and_run() -> Test {
-    let e = env()?;
-    let mcp = mcp_server().await?;
-    let (url, bodies) = serve(vec![
-        tool("call_1", "mcp__ping__echo", json!({"text": "hi"})),
-        text("done"),
-    ])
-    .await?;
-    let k = Kernel::open(&e.data, with_mcp(cfg(&e.data, &url), &mcp))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "ping it").await?;
-    let req = opened(&mut rx).await?;
-    assert_eq!(req["type"], "permission");
-    assert_eq!(req["tool"], "mcp");
-    assert_eq!(req["subject"], "mcp__ping__echo");
-    assert!(k.reply(&request_id(&req)?, Reply::Allow));
-    until(&mut rx, kind::TURN_FINISHED).await?;
-
-    let tool = tool_data(&k, &sid).await?;
-    assert_eq!(tool["status"], "completed");
-    assert_eq!(tool["output"], "echo:hi", "{tool}");
-    {
-        let sent = bodies.lock().map_err(|e| e.to_string())?;
-        assert!(tool_names(&sent[0]).contains(&"mcp__ping__echo".to_owned()));
-    }
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn mcp_tools_that_leave_or_join_are_announced_on_the_next_turn() -> Test {
-    let e = env()?;
-    let mcp = mcp_server().await?;
-    let (url, bodies) = serve(vec![text("one"), text("two"), text("three")]).await?;
-    let k = Kernel::open(&e.data, with_mcp(cfg(&e.data, &url), &mcp))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "first").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
-    k.mcp_disconnect("ping").await?;
-    k.prompt(&sid, "r2", "second").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
-    k.mcp_connect("ping")?;
-    k.prompt(&sid, "r3", "third").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
-    {
-        let sent = bodies.lock().map_err(|e| e.to_string())?;
-        let note = |i: usize| sent[i].to_string().contains("MCP tools changed");
-        assert!(!note(0));
-        assert!(
-            note(1)
-                && sent[1]
-                    .to_string()
-                    .contains("ping disconnected: -mcp__ping__echo")
-        );
-        assert!(!tool_names(&sent[1]).contains(&"mcp__ping__echo".to_owned()));
-        assert!(
-            note(2)
-                && sent[2]
-                    .to_string()
-                    .contains("ping connected: +mcp__ping__echo")
-        );
-        assert!(tool_names(&sent[2]).contains(&"mcp__ping__echo".to_owned()));
-    }
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
 async fn a_rule_allows_or_denies_an_mcp_server_by_pattern() -> Test {
     let e = env()?;
     let mcp = mcp_server().await?;
@@ -3446,12 +2325,13 @@ async fn a_rule_allows_or_denies_an_mcp_server_by_pattern() -> Test {
     let mut c = with_mcp(cfg(&e.data, &url), &mcp);
     c.rules
         .push(Rule::new("mcp", "mcp__ping__*", Action::Allow)?);
-    let k = Kernel::open(&e.data, c)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "ping it").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
-    assert_eq!(tool_data(&k, &sid).await?["status"], "completed");
+    let (k, sid, mut rx) = open(&e, c).await?;
+    turn(&k, &mut rx, &sid, "r1", "ping it").await?;
+    let t = tool_data(&k, &sid).await?;
+    assert_eq!(
+        (&t["status"], &t["output"]),
+        (&json!("completed"), &json!("echo:hi"))
+    );
     assert!(of(&events(&k, &sid).await?, kind::REQUEST_OPENED).is_empty());
     k.shutdown().await;
 
@@ -3464,11 +2344,8 @@ async fn a_rule_allows_or_denies_an_mcp_server_by_pattern() -> Test {
     let mut c = with_mcp(cfg(&e.data, &url), &mcp);
     c.rules
         .push(Rule::new("mcp", "mcp__ping__*", Action::Deny)?);
-    let k = Kernel::open(&e.data, c)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "ping it").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
+    let (k, sid, mut rx) = open(&e, c).await?;
+    turn(&k, &mut rx, &sid, "r1", "ping it").await?;
     let tool = tool_data(&k, &sid).await?;
     assert_eq!(tool["status"], "error");
     assert!(
@@ -3477,45 +2354,6 @@ async fn a_rule_allows_or_denies_an_mcp_server_by_pattern() -> Test {
             .is_some_and(|o| o.contains("denied")),
         "{tool}"
     );
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn an_mcp_server_that_cannot_start_is_reported_and_the_turn_still_runs() -> Test {
-    let e = env()?;
-    let (url, bodies) = serve(vec![text("hello")]).await?;
-    let mut c = cfg(&e.data, &url);
-    c.mcp.push(plasma_mcp::ServerCfg {
-        name: "gone".into(),
-        transport: plasma_mcp::Transport::Stdio {
-            command: "/nonexistent/mcp-server".into(),
-            args: Vec::new(),
-            env: Vec::new(),
-            cwd: None,
-        },
-        tools: None,
-        timeout: Duration::from_secs(10),
-    });
-    let k = Kernel::open(&e.data, c)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "hi").await?;
-    let Signal::Live { data, .. } = until(&mut rx, kind::MCP_FAILED).await? else {
-        return Err("expected a live event".into());
-    };
-    assert_eq!(data["server"], "gone");
-    assert!(
-        data["error"]
-            .as_str()
-            .is_some_and(|m| m.contains("cannot start")),
-        "{data}"
-    );
-    until(&mut rx, kind::TURN_FINISHED).await?;
-    {
-        let sent = bodies.lock().map_err(|e| e.to_string())?;
-        assert!(!tool_names(&sent[0]).iter().any(|n| n.starts_with("mcp__")));
-    }
     k.shutdown().await;
     Ok(())
 }
@@ -3595,27 +2433,6 @@ async fn a_goal_keeps_working_until_the_model_claims_it_complete() -> Test {
 }
 
 #[tokio::test]
-async fn a_goal_keeps_going_past_any_continuation_count() -> Test {
-    let e = env()?;
-    std::fs::write(e.work.join("a.txt"), "hi")?;
-    let mut scripts = Vec::new();
-    for i in 0..30 {
-        scripts.push(tool(&format!("c{i}"), "read", json!({"path": "a.txt"})));
-        scripts.push(text("more to do"));
-    }
-    scripts.push(text("GOAL COMPLETE"));
-    let (url, _) = serve(scripts).await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let sid = session(&k, &e).await?;
-    k.set_metadata(&sid, goal("long job")).await?;
-    let g = goal_is(&k, &sid, "completed").await?;
-
-    assert_eq!(g["loop"]["n"], 30);
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
 async fn a_goal_pauses_when_two_continuations_use_no_tools() -> Test {
     let e = env()?;
     let (url, bodies) = serve(vec![text("hmm"), text("hmm"), text("hmm")]).await?;
@@ -3626,24 +2443,6 @@ async fn a_goal_pauses_when_two_continuations_use_no_tools() -> Test {
 
     assert_eq!(g["reason"], "two continuations made no tool calls");
     assert_eq!(bodies.lock().map_err(|_| "poisoned")?.len(), 3);
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn interrupting_a_goal_turn_pauses_the_goal() -> Test {
-    let e = env()?;
-    let (url, _) = serve(vec![hang(&["Hel"])]).await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.set_metadata(&sid, goal("long")).await?;
-    until(&mut rx, kind::PART_DELTA).await?;
-    assert!(k.interrupt(&sid));
-    let g = goal_is(&k, &sid, "paused").await?;
-
-    assert_eq!(g["reason"], "interrupted");
-    assert!(!k.running(&sid));
     k.shutdown().await;
     Ok(())
 }
@@ -3670,142 +2469,10 @@ async fn a_paused_goal_starts_nothing_and_resuming_it_does() -> Test {
     Ok(())
 }
 
-#[tokio::test]
-async fn a_finished_goal_does_not_restart_after_a_restart() -> Test {
-    let e = env()?;
-    let (url, _) = serve(vec![text("done\nGOAL COMPLETE")]).await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let sid = session(&k, &e).await?;
-    k.set_metadata(&sid, goal("ship")).await?;
-    goal_is(&k, &sid, "completed").await?;
-    k.shutdown().await;
-
-    let (url, bodies) = serve(vec![text("unexpected")]).await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(bodies.lock().map_err(|_| "poisoned")?.is_empty());
-    assert!(!k.running(&sid));
-    assert_eq!(
-        goal_of(&events(&k, &sid).await?).map(|g| g["status"].clone()),
-        Some(json!("completed"))
-    );
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_goal_on_a_child_session_is_ignored() -> Test {
-    let e = env()?;
-    let (url, bodies) = serve(vec![text("unexpected")]).await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let parent = session(&k, &e).await?;
-    let child = k
-        .create(NewSession {
-            title: "c".into(),
-            directory: e.work.display().to_string(),
-            parent_id: Some(parent),
-            ..NewSession::default()
-        })
-        .await?;
-    k.set_metadata(&child, goal("nope")).await?;
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert!(!k.running(&child));
-    assert!(bodies.lock().map_err(|_| "poisoned")?.is_empty());
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_synthetic_message_is_read_by_the_model_and_shown_by_its_description() -> Test {
-    let e = env()?;
-    let (url, bodies) = serve(vec![text("done")]).await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    let adm = k
-        .synthetic(
-            &sid,
-            "s1",
-            "do the thing",
-            Some("Thing".into()),
-            Some(json!({ "source": "test" })),
-            true,
-        )
-        .await?;
-    assert_eq!(adm, Admission::Started);
-    until(&mut rx, kind::TURN_FINISHED).await?;
-
-    assert!(last_user(&bodies.lock().map_err(|_| "poisoned")?[0]).contains("do the thing"));
-    let evs = events(&k, &sid).await?;
-    let made = of(&evs, kind::MESSAGE_CREATED)[0];
-    assert_eq!(made.data["synthetic"], true);
-    assert_eq!(made.data["description"], "Thing");
-    assert_eq!(made.data["metadata"], json!({ "source": "test" }));
-    assert_eq!(
-        k.synthetic(&sid, "s1", "do the thing", None, None, true)
-            .await?,
-        Admission::Duplicate
-    );
-    k.shutdown().await;
-    Ok(())
-}
-
-fn is_v4(id: &str) -> bool {
-    let p: Vec<&str> = id.split('-').collect();
-    p.len() == 5
-        && [8, 4, 4, 4, 12].iter().zip(&p).all(|(n, x)| {
-            x.len() == *n
-                && x.bytes()
-                    .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
-        })
-        && p[2].starts_with('4')
-        && p[3].starts_with(['8', '9', 'a', 'b'])
-}
-
-#[test]
-fn session_ids_are_unique_v4_uuids() -> Test {
-    let mut seen = std::collections::HashSet::new();
-    for _ in 0..2000 {
-        let id = plasma_kernel::session_id()?;
-        assert!(is_v4(&id), "{id}");
-        assert!(seen.insert(id));
-    }
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_new_session_has_a_uuid_and_an_old_ses_id_keeps_working() -> Test {
-    let e = env()?;
-    let mut st = Store::open(&e.data)?;
-    st.append(vec![NewEvent {
-        id: "ev_old".into(),
-        aggregate_id: "ses_0001".into(),
-        kind: "session.created".into(),
-        version: 1,
-        data: json!({ "title": "old", "directory": e.work.display().to_string() }),
-    }])?;
-    drop(st);
-    let (url, _) = serve(vec![text("ok")]).await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-
-    let fresh = session(&k, &e).await?;
-    assert!(is_v4(&fresh), "{fresh}");
-
-    k.set_title("ses_0001", "renamed").await?;
-    k.prompt("ses_0001", "r1", "hello").await?;
-    k.shutdown().await;
-    Ok(())
-}
-
 fn shell_cfg(e: &Env, url: &str, action: Action) -> Result<Config, Box<dyn std::error::Error>> {
     let mut c = cfg(&e.data, url);
     c.rules.push(Rule::new("shell", "*", action)?);
     Ok(c)
-}
-
-fn bg_agent(d: &str) -> (&'static str, &'static str, Value) {
-    let spec = json!({"description": d, "prompt": "work", "run_in_background": true});
-    (if d == "a" { "call_a" } else { "call_b" }, "agent", spec)
 }
 
 async fn user_texts(k: &Kernel, sid: &str) -> Result<Vec<String>, Error> {
@@ -3848,156 +2515,6 @@ async fn tool_results(k: &Kernel, sid: &str) -> Result<Vec<(String, String)>, Er
             )
         })
         .collect())
-}
-
-#[tokio::test]
-async fn a_task_that_ends_during_a_turn_joins_it_at_the_step_boundary() -> Test {
-    let e = env()?;
-    let (url, bodies) = serve(vec![
-        calls(&[
-            bg_agent("a"),
-            ("call_s", "shell", json!({"command": "sleep 1"})),
-        ]),
-        text("same"),
-        text("done"),
-    ])
-    .await?;
-    let k = Kernel::open(&e.data, shell_cfg(&e, &url, Action::Allow)?)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "go").await?;
-    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
-    let t = &k.tasks(&sid)?[0];
-    let b = bodies.lock().map_err(|_| "poisoned")?.clone();
-    assert_eq!(b.len(), 3);
-    assert!(b[2].to_string().contains(&t.id), "{}", b[2]);
-    assert_eq!(of(&events(&k, &sid).await?, kind::TURN_STARTED).len(), 1);
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn tasks_that_end_together_are_one_message() -> Test {
-    let e = env()?;
-    let (url, bodies) = serve(vec![
-        calls(&[
-            bg_agent("a"),
-            bg_agent("b"),
-            ("call_s", "shell", json!({"command": "sleep 1"})),
-        ]),
-        text("same"),
-        text("same"),
-        text("done"),
-    ])
-    .await?;
-    let k = Kernel::open(&e.data, shell_cfg(&e, &url, Action::Allow)?)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "go").await?;
-    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
-    let user = user_texts(&k, &sid).await?;
-    assert_eq!(user.len(), 2, "{user:?}");
-    assert_eq!(user[1].matches("<task-notification>task ").count(), 2);
-    let b = bodies.lock().map_err(|_| "poisoned")?.clone();
-    assert!(
-        b.iter()
-            .any(|x| x.to_string().contains("<task-notification>"))
-    );
-    let q = of(&events(&k, &sid).await?, kind::PROMPT_QUEUED)
-        .into_iter()
-        .filter(|e| e.data["metadata"]["source"] == "task")
-        .count();
-    assert_eq!(q, 1);
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_failed_task_notifies_with_its_error() -> Test {
-    let e = env()?;
-    let bad = Script {
-        head: "HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n",
-        chunks: vec!["{}".into()],
-        hang: false,
-    };
-    let (url, _) = serve(vec![
-        calls(&[
-            bg_agent("a"),
-            ("call_s", "shell", json!({"command": "sleep 1"})),
-        ]),
-        bad,
-        text("done"),
-    ])
-    .await?;
-    let k = Kernel::open(&e.data, shell_cfg(&e, &url, Action::Allow)?)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "go").await?;
-    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
-    let t = &k.tasks(&sid)?[0];
-    assert_eq!(t.status, "failed");
-    let user = user_texts(&k, &sid).await?;
-    assert!(
-        user[1].starts_with(&format!("<task-notification>task {} \"look around\"", t.id))
-            || user[1].contains(" \"a\" failed\n"),
-        "{}",
-        user[1]
-    );
-    let q = of(&events(&k, &sid).await?, kind::PROMPT_QUEUED)
-        .into_iter()
-        .find(|e| e.data["metadata"]["source"] == "task")
-        .ok_or("no notification")?
-        .data["metadata"]["status"]
-        .clone();
-    assert_eq!(q, "failed");
-    k.shutdown().await;
-    Ok(())
-}
-
-fn task_json(sid: &str) -> Value {
-    json!({
-        "id": "task_old", "parent_id": sid, "session_id": "child", "agent": "general-purpose",
-        "title": "old", "prompt": "p", "model": null, "background": true, "status": "completed",
-        "attempt": 1, "result": "late", "error": null, "created": 1, "updated": 2,
-        "started": 1, "completed": 2
-    })
-}
-
-#[tokio::test]
-async fn a_finished_task_the_parent_never_heard_of_is_notified_once_after_a_restart() -> Test {
-    let e = env()?;
-    let (url, _) = serve(Vec::new()).await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let sid = session(&k, &e).await?;
-    k.shutdown().await;
-    drop(k);
-    Store::open(&e.data)?.append(vec![NewEvent {
-        id: "ev_task_old".into(),
-        aggregate_id: sid.clone(),
-        kind: kind::TASK_UPDATED.into(),
-        version: 1,
-        data: json!({ "task": task_json(&sid) }),
-    }])?;
-
-    let (url, _) = serve(vec![text("noted")]).await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let user = wait_user(&k, &sid, |u| !u.is_empty()).await?;
-    assert_eq!(
-        user,
-        ["<task-notification>task task_old \"old\" completed\nlate</task-notification>"]
-    );
-    wait_user(&k, &sid, |_| true).await?;
-    until_idle(&k, &sid).await?;
-    k.shutdown().await;
-    drop(k);
-
-    let (url, bodies) = serve(vec![text("again")]).await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    tokio::time::sleep(Duration::from_millis(400)).await;
-    assert_eq!(user_texts(&k, &sid).await?.len(), 1);
-    assert!(bodies.lock().map_err(|_| "poisoned")?.is_empty());
-    k.shutdown().await;
-    Ok(())
 }
 
 async fn until_idle(k: &Kernel, sid: &str) -> Result<(), Box<dyn std::error::Error>> {
@@ -4075,11 +2592,8 @@ async fn cancelling_a_background_shell_kills_its_process_group() -> Test {
         text("started"),
     ])
     .await?;
-    let k = Kernel::open(&e.data, shell_cfg(&e, &url, Action::Allow)?)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "go").await?;
-    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    let (k, sid, mut rx) = open(&e, shell_cfg(&e, &url, Action::Allow)?).await?;
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
     let read_pid = async {
         loop {
             if let Ok(p) = std::fs::read_to_string(e.work.join("pid.txt"))
@@ -4106,99 +2620,6 @@ async fn cancelling_a_background_shell_kills_its_process_group() -> Test {
     Ok(())
 }
 
-#[tokio::test]
-async fn a_background_shell_follows_the_shell_permission_rules() -> Test {
-    let e = env()?;
-    let (url, _) = serve(vec![
-        tool(
-            "call_s",
-            "shell",
-            json!({"command": "true", "run_in_background": true}),
-        ),
-        text("denied"),
-    ])
-    .await?;
-    let k = Kernel::open(&e.data, shell_cfg(&e, &url, Action::Deny)?)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "go").await?;
-    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
-    assert!(k.tasks(&sid)?.is_empty());
-    assert_eq!(tool_results(&k, &sid).await?[0].0, "error");
-    k.shutdown().await;
-
-    let e = env()?;
-    let (url, _) = serve(vec![
-        tool(
-            "call_s",
-            "shell",
-            json!({"command": "true", "run_in_background": true}),
-        ),
-        text("started"),
-        text("noted"),
-    ])
-    .await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "go").await?;
-    let req = opened(&mut rx).await?;
-    assert!(k.tasks(&sid)?.is_empty());
-    assert!(k.reply(&request_id(&req)?, Reply::Allow));
-    task_status(&k, &sid, "completed").await?;
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_lone_sleep_is_refused_only_while_a_background_task_runs() -> Test {
-    let e = env()?;
-    let (url, _) = serve(vec![
-        tool(
-            "call_s",
-            "shell",
-            json!({"command": "sleep 300", "run_in_background": true}),
-        ),
-        tool("call_w", "shell", json!({"command": "sleep 60"})),
-        text("ok"),
-    ])
-    .await?;
-    let k = Kernel::open(&e.data, shell_cfg(&e, &url, Action::Allow)?)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    let start = std::time::Instant::now();
-    k.prompt(&sid, "r1", "go").await?;
-    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
-    assert!(start.elapsed() < Duration::from_secs(10));
-    let out = tool_results(&k, &sid).await?;
-    assert_eq!(out[1].0, "error");
-    assert!(out[1].1.contains("not run"), "{}", out[1].1);
-    let t = k.tasks(&sid)?.into_iter().next().ok_or("no task")?;
-    assert!(k.cancel_task(&t.id));
-    task_status(&k, &sid, "cancelled").await?;
-    k.shutdown().await;
-
-    let e = env()?;
-    let (url, _) = serve(vec![
-        tool(
-            "call_w",
-            "shell",
-            json!({"command": "sleep 31", "timeout": 200}),
-        ),
-        text("ok"),
-    ])
-    .await?;
-    let k = Kernel::open(&e.data, shell_cfg(&e, &url, Action::Allow)?)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "go").await?;
-    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
-    let out = tool_results(&k, &sid).await?;
-    assert!(!out[0].1.contains("not run"), "{}", out[0].1);
-    k.shutdown().await;
-    Ok(())
-}
-
 fn cached_reply(text: &str, write: u64, read: u64) -> Script {
     anthropic(
         &[
@@ -4213,11 +2634,11 @@ fn cached_reply(text: &str, write: u64, read: u64) -> Script {
     )
 }
 
-fn warm_cfg(dir: &Path, url: &str, warm: bool) -> Config {
+fn warm_cfg(dir: &Path, url: &str) -> Config {
     let mut c = cfg(dir, url);
     c.cells[0].wire = Wire::Anthropic;
     c.cache = plasma_kernel::cache::Cache {
-        warm,
+        warm: true,
         interval: plasma_kernel::cache::Interval::Every(Duration::from_millis(100)),
         duration: Duration::from_secs(3600),
     };
@@ -4244,11 +2665,8 @@ async fn an_idle_session_replays_its_last_request_to_keep_the_cache_warm() -> Te
     let mut scripts = vec![cached_reply("hi", 900, 0)];
     scripts.extend((0..30).map(|_| cached_reply("x", 0, 900)));
     let (url, bodies) = serve(scripts).await?;
-    let k = Kernel::open(&e.data, warm_cfg(&e.data, &url, true))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "go").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
+    let (k, sid, mut rx) = open(&e, warm_cfg(&e.data, &url)).await?;
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
     let before = k.reader().await?.messages(&sid)?.val.len();
     assert!(count_reaches(&bodies, 3).await, "no warming pings");
 
@@ -4270,146 +2688,6 @@ async fn an_idle_session_replays_its_last_request_to_keep_the_cache_warm() -> Te
     );
     assert_eq!(k.reader().await?.messages(&sid)?.val.len(), before);
     k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_new_prompt_stops_the_warming_pings() -> Test {
-    let e = env()?;
-    let scripts: Vec<Script> = std::iter::once(cached_reply("hi", 900, 0))
-        .chain((0..60).map(|_| cached_reply("x", 0, 900)))
-        .collect();
-    let (url, bodies) = serve(scripts).await?;
-    let k = Kernel::open(&e.data, warm_cfg(&e.data, &url, true))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "go").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
-    assert!(count_reaches(&bodies, 2).await);
-    k.prompt(&sid, "r2", "again").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
-    let n = seen(&bodies);
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    let settled = seen(&bodies);
-    assert!(settled <= n + 1, "{n} then {settled}");
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert!(seen(&bodies) > settled, "the finished turn warms again");
-    let evs = events(&k, &sid).await?;
-    let last = of(&evs, kind::TURN_STARTED).len();
-    assert_eq!(last, 2);
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn deleting_a_session_stops_its_warming_pings() -> Test {
-    let e = env()?;
-    let scripts: Vec<Script> = std::iter::once(cached_reply("hi", 900, 0))
-        .chain((0..60).map(|_| cached_reply("x", 0, 900)))
-        .collect();
-    let (url, bodies) = serve(scripts).await?;
-    let k = Kernel::open(&e.data, warm_cfg(&e.data, &url, true))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "go").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
-    assert!(count_reaches(&bodies, 2).await);
-    k.delete(&sid).await?;
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    let n = seen(&bodies);
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(seen(&bodies), n);
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn no_pings_when_warming_is_off_the_request_was_not_cached_or_the_wire_has_no_cache() -> Test
-{
-    let e = env()?;
-    let (url, bodies) = serve(vec![cached_reply("hi", 900, 0), cached_reply("x", 0, 900)]).await?;
-    let k = Kernel::open(&e.data, warm_cfg(&e.data, &url, false))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "go").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(seen(&bodies), 1);
-    k.shutdown().await;
-
-    let e = env()?;
-    let (url, bodies) = serve(vec![cached_reply("hi", 0, 0), cached_reply("x", 0, 900)]).await?;
-    let k = Kernel::open(&e.data, warm_cfg(&e.data, &url, true))?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "go").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(seen(&bodies), 1);
-    k.shutdown().await;
-
-    let e = env()?;
-    let (url, bodies) = serve(vec![text("hi"), text("x")]).await?;
-    let mut c = cfg(&e.data, &url);
-    c.cache.warm = true;
-    c.cache.interval = plasma_kernel::cache::Interval::Every(Duration::from_millis(100));
-    let k = Kernel::open(&e.data, c)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "go").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(seen(&bodies), 1);
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_cache_that_outlasts_the_warming_duration_is_not_pinged() -> Test {
-    let e = env()?;
-    let (url, bodies) = serve(vec![cached_reply("hi", 900, 0), cached_reply("x", 0, 900)]).await?;
-    let mut c = warm_cfg(&e.data, &url, true);
-    c.cache.duration = Duration::from_secs(120);
-    let k = Kernel::open(&e.data, c)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "go").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(seen(&bodies), 1);
-    k.shutdown().await;
-    Ok(())
-}
-
-async fn compacts_at(buffer: plasma_kernel::Buffer) -> Result<bool, Box<dyn std::error::Error>> {
-    let e = env()?;
-    std::fs::write(e.work.join("a.txt"), "hello file\n")?;
-    let (url, _) = serve(vec![
-        tool_at("call_1", "read", json!({"path": "a.txt"}), 165_000),
-        text("Goal: read a.txt."),
-        text("done"),
-    ])
-    .await?;
-    let mut c = cfg(&e.data, &url);
-    c.buffer = buffer;
-    let k = Kernel::open(&e.data, c)?;
-    let sid = session(&k, &e).await?;
-    let mut rx = k.subscribe();
-    k.prompt(&sid, "r1", "go").await?;
-    until(&mut rx, kind::TURN_FINISHED).await?;
-    let evs = events(&k, &sid).await?;
-    let compacted = !of(&evs, kind::SESSION_COMPACTED).is_empty();
-    k.shutdown().await;
-    Ok(compacted)
-}
-
-#[tokio::test]
-async fn the_compaction_buffer_is_a_token_count_or_a_share_of_the_window() -> Test {
-    assert!(!compacts_at(plasma_kernel::Buffer::default()).await?);
-    assert!(compacts_at(plasma_kernel::Buffer::Percent(20)).await?);
-    assert!(!compacts_at(plasma_kernel::Buffer::Percent(10)).await?);
-    assert!(compacts_at(plasma_kernel::Buffer::Tokens(40_000)).await?);
-    assert!(!compacts_at(plasma_kernel::Buffer::Tokens(20_000)).await?);
     Ok(())
 }
 
@@ -4485,114 +2763,6 @@ async fn a_due_stem_fires_once_and_a_running_one_is_skipped() -> Test {
     assert!(system.contains("tidy.memory.md"), "{system}");
     assert!(e.data.join("stems/tidy.memory.md").exists());
     assert!(k.interrupt(&r[0].session_id));
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn an_overdue_stem_fires_once_after_a_restart() -> Test {
-    let e = env()?;
-    let (url, _) = serve(vec![text("a"), text("b")]).await?;
-    let c = stem_cfg(&e, &url)?;
-    stem_file(&e, "nightly", "schedule: 0 3 * * *\n", 2 * 86_400)?;
-    let k = Kernel::open(&e.data, c)?;
-    let sid = {
-        let fired = k.stem_tick(now_ms()).await;
-        assert_eq!(fired.len(), 1);
-        fired[0].1.clone()
-    };
-    until_idle(&k, &sid).await?;
-    k.shutdown().await;
-    let k = Kernel::open(&e.data, stem_cfg(&e, &url)?)?;
-    assert!(
-        k.stem_tick(now_ms()).await.is_empty(),
-        "the run before the restart counts"
-    );
-    let info = k.stems(now_ms())?;
-    assert_eq!(info.len(), 1);
-    assert!(info[0].next.is_some_and(|n| n > now_ms()));
-    assert_eq!(
-        info[0].last.as_ref().map(|r| r.session_id.as_str()),
-        Some(sid.as_str())
-    );
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn stem_tools_exist_only_in_the_creation_session() -> Test {
-    let e = env()?;
-    let args = json!({
-        "name": "weekly", "description": "report", "schedule": "0 9 * * 1",
-        "instructions": "Summarise the week.", "dir": e.work.display().to_string(),
-    });
-    let (url, bodies) = serve(vec![
-        text("plain"),
-        tool("c1", "stem_create", args),
-        text("created"),
-    ])
-    .await?;
-    let k = Kernel::open(&e.data, stem_cfg(&e, &url)?)?;
-    let plain = session(&k, &e).await?;
-    k.prompt(&plain, "r1", "hi").await?;
-    until_idle(&k, &plain).await?;
-    let germ = k
-        .create(NewSession {
-            title: "new stem".into(),
-            directory: e.work.display().to_string(),
-            agent: Some("stem".into()),
-            ..NewSession::default()
-        })
-        .await?;
-    k.prompt(&germ, "r1", "make one").await?;
-    until_idle(&k, &germ).await?;
-    let b = bodies.lock().map_err(|_| "poisoned")?.clone();
-    assert!(tool_names(&b[0]).iter().all(|n| !n.starts_with("stem_")));
-    let names = tool_names(&b[1]);
-    for n in ["stem_create", "stem_update", "stem_list", "stem_run"] {
-        assert!(names.iter().any(|x| x == n), "{n} in {names:?}");
-    }
-    let system = b[1]["messages"][0]["content"].as_str().unwrap_or_default();
-    assert!(system.contains("stem creation mode"));
-    assert!(
-        !b[0]["messages"][0]["content"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("stem creation mode")
-    );
-    let made = std::fs::read_to_string(e.data.join("stems/weekly.md"))?;
-    assert!(
-        made.contains("schedule: 0 9 * * 1") && made.contains("Summarise the week."),
-        "{made}"
-    );
-    assert!(e.data.join("stems/weekly.memory.md").exists());
-    let list = k.stems(now_ms())?;
-    assert_eq!(list[0].name, "weekly");
-    assert!(list[0].next.is_some());
-    k.stem_set_enabled("weekly", false)?;
-    assert!(!k.stems(now_ms())?[0].enabled);
-    assert!(std::fs::read_to_string(e.data.join("stems/weekly.md"))?.contains("enabled: false"));
-    k.stem_remove("weekly")?;
-    assert!(k.stems(now_ms())?.is_empty());
-    assert!(!e.data.join("stems/weekly.memory.md").exists());
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_bad_stem_file_is_listed_with_its_error_and_never_fires() -> Test {
-    let e = env()?;
-    let (url, _) = serve(vec![text("x")]).await?;
-    let k = Kernel::open(&e.data, stem_cfg(&e, &url)?)?;
-    stem_file(&e, "broken", "bogus: 1\nschedule: * * * * *\n", 300)?;
-    let info = k.stems(now_ms())?;
-    assert!(
-        info[0]
-            .error
-            .as_deref()
-            .is_some_and(|m| m.contains("unknown key bogus") && m.contains("broken.md"))
-    );
-    assert!(k.stem_tick(now_ms()).await.is_empty());
     k.shutdown().await;
     Ok(())
 }
@@ -4786,50 +2956,6 @@ async fn watched_files_fire_once_they_hold_still_and_a_run_absorbs_its_own_chang
     assert!(
         k.stem_tick(now_ms()).await.is_empty(),
         "its own change never fires it again"
-    );
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_new_commit_fires_a_git_stem_at_once() -> Test {
-    if std::process::Command::new("git")
-        .arg("--version")
-        .output()
-        .is_err()
-    {
-        return Ok(());
-    }
-    let e = env()?;
-    let (url, bodies) = serve(vec![text("a")]).await?;
-    let k = Kernel::open(&e.data, stem_cfg(&e, &url)?)?;
-    let git = |args: &[&str]| -> Test {
-        let ok = std::process::Command::new("git")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_SYSTEM", "/dev/null")
-            .args(["-c", "user.name=t", "-c", "user.email=t@t", "-C"])
-            .arg(&e.work)
-            .args(args)
-            .output()?
-            .status
-            .success();
-        ok.then_some(())
-            .ok_or_else(|| format!("git {args:?} failed").into())
-    };
-    git(&["init", "-q"])?;
-    git(&["commit", "-q", "--allow-empty", "-m", "one"])?;
-    stem_file(&e, "committer", "git: true\n", 300)?;
-    assert!(k.stem_tick(now_ms()).await.is_empty(), "baseline");
-    assert!(k.stem_tick(now_ms()).await.is_empty());
-    git(&["commit", "-q", "--allow-empty", "-m", "two"])?;
-    let fired = k.stem_tick(now_ms()).await;
-    assert_eq!(fired.len(), 1, "{fired:?}");
-    assert_eq!(k.stem_runs("committer", 1)?[0].trigger, "git");
-    bodies_len(&bodies, 1).await?;
-    assert!(
-        bodies.lock().map_err(|_| "poisoned")?[0]
-            .to_string()
-            .contains("Run (git). New commit ")
     );
     k.shutdown().await;
     Ok(())

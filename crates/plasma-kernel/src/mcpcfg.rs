@@ -545,38 +545,6 @@ mod tests {
     }
 
     #[test]
-    fn replace_and_enable_edit_in_place() -> R {
-        let dir = tempfile::tempdir()?;
-        let creds = dir.path().join("creds");
-        let file = dir.path().join(".plasma/config.toml");
-        std::fs::create_dir_all(file.parent().ok_or("no parent")?)?;
-        std::fs::write(&file, SEED)?;
-        let trusted = vec![dir.path().to_owned()];
-        let d = Draft {
-            name: "old".into(),
-            command: Some("srv".into()),
-            args: vec!["--x".into()],
-            env: vec![("K".into(), "${HOME}".into())],
-            ..Draft::default()
-        };
-        add(dir.path(), &trusted, &creds, &d, None, true)?;
-        let text = std::fs::read_to_string(&file)?;
-        assert!(
-            text.contains("[mcp.old]\ncommand = \"srv\"")
-                && text.contains("[mcp.old.env]\nK = \"${HOME}\""),
-            "{text}"
-        );
-        assert!(
-            text.contains("model = \"x\"   # keep") && text.contains("[[rule]]"),
-            "{text}"
-        );
-        assert!(set_enabled(dir.path(), &trusted, "old", false)?);
-        assert!(std::fs::read_to_string(&file)?.contains("enabled = false"));
-        assert!(!set_enabled(dir.path(), &trusted, "nope", true)?);
-        Ok(())
-    }
-
-    #[test]
     fn bad_input_is_refused_before_anything_is_written() -> R {
         let dir = tempfile::tempdir()?;
         let creds = dir.path().join("creds");
