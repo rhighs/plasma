@@ -485,7 +485,6 @@ impl WorkflowProjection {
     }
 }
 
-/// One level of the workflow view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WorkflowLevel {
     /// The phase list beside the selected phase's agents.
@@ -1033,7 +1032,6 @@ impl WorkflowState {
         true
     }
 
-    /// Close the workflow view.
     pub fn close_view(&mut self) {
         self.view = None;
         self.dialog = None;

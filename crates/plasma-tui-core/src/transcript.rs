@@ -237,7 +237,6 @@ impl Assistant {
     }
 }
 
-/// The kind of one transcript message.
 #[derive(Debug, Clone)]
 pub enum MessageKind {
     User {
@@ -710,7 +709,6 @@ impl ToolRunBlock {
     }
 }
 
-/// The render kind of one block.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BlockKind {
     User {

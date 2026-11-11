@@ -249,7 +249,6 @@ pub struct KeyContext {
     pub form: bool,
     /// The active session has a turn in flight.
     pub running: bool,
-    /// The draft is empty.
     pub draft_empty: bool,
     /// The editor is in shell mode.
     pub shell: bool,

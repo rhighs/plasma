@@ -499,7 +499,6 @@ impl Requests {
         }
     }
 
-    /// The focused field of a form.
     pub fn focused_field(&self, form_id: &str) -> Option<&FormField> {
         let form = self.forms.iter().find(|form| form.id == form_id)?;
         let focus = self.inputs.get(form_id).map_or(0, FormInput::focus);

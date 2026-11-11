@@ -729,7 +729,6 @@ impl Theme {
         }
     }
 
-    /// The user prompt mark.
     pub fn user_mark(self) -> &'static str {
         match self.glyph {
             GlyphTier::Blocks => "✦",

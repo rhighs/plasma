@@ -140,7 +140,6 @@ pub struct TokenCache {
 /// Money in US dollars.
 pub type Cost = f64;
 
-/// A page of sessions.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionPage {
@@ -213,7 +212,6 @@ pub struct SessionTime {
     pub archived: Option<f64>,
 }
 
-/// A page of messages.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MessagePage {
@@ -340,7 +338,6 @@ pub enum ToolState {
     },
 }
 
-/// Tool output content.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum ToolContent {
@@ -456,7 +453,6 @@ pub enum ShellStatus {
     Killed,
 }
 
-/// Captured shell output.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShellOutput {
@@ -614,7 +610,6 @@ pub struct SkillAttachment {
     pub name: String,
 }
 
-/// A pending permission request.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PermissionRequest {
@@ -640,7 +635,6 @@ pub enum PermissionReply {
     Reject,
 }
 
-/// One permission rule.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PermissionRule {
@@ -1068,7 +1062,6 @@ pub enum TaskStatus {
     TimedOut,
 }
 
-/// Task isolation mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TaskIsolation {
@@ -1119,7 +1112,6 @@ pub struct WorkflowProjectionInfo {
     pub projected_tokens: u64,
 }
 
-/// A workflow run summary.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowRun {
@@ -1187,7 +1179,6 @@ pub struct WorkflowTime {
     pub completed: Option<f64>,
 }
 
-/// One step of a workflow run.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowStep {

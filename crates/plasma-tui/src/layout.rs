@@ -30,7 +30,6 @@ pub const AGENT_ROWS: u16 = 7;
 /// padding cell on both sides.
 pub const COMPOSER_INSET: u16 = 4;
 
-/// The height of the inline viewport for a terminal height.
 pub fn inline_height(total: u16) -> u16 {
     let preferred = (total / 3).clamp(MIN_VIEWPORT, MAX_VIEWPORT);
     preferred.min(total.saturating_sub(1).max(1))
@@ -738,7 +737,6 @@ fn fit_end(text: &str, room: usize, overflow: &str) -> String {
     out
 }
 
-/// The status line for one width.
 pub fn status_line(input: &StatusInput<'_>, width: u16, theme: Theme) -> Line<'static> {
     let segments = fitted_segments(input, width, theme);
     let rendered = render_segments(&segments, theme);

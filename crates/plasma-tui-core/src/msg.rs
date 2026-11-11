@@ -194,7 +194,6 @@ pub enum Msg {
     WorkflowSaveBackspace,
     /// Toggle the save scope between project and personal.
     WorkflowSaveScope,
-    /// Submit the save dialog.
     WorkflowSaveSubmit,
     /// Answer the launch consent dialog.
     WorkflowApproval {
@@ -243,7 +242,6 @@ pub enum Msg {
     ReplyForm {
         form_id: String,
     },
-    /// Cancel one pending form.
     CancelForm {
         form_id: String,
     },
