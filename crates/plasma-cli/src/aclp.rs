@@ -6,13 +6,7 @@ use crate::paint::Paint;
 use plasma_kernel::bindings::{self, Entry, Found, Handshake};
 use plasma_kernel::{Binding, Delivery, OnError, prompt};
 
-pub const USAGE: &str = "usage: plasma aclp list [--json]
-       plasma aclp add <name> <url> [--event <e>]... [--delivery request|notification]
-                       [--deadline-ms <n>] [--on-error allow|deny]
-                       [--token-env <VAR> | --token-file <path>]
-                       [--global]
-       plasma aclp endurance [--person]
-       plasma aclp remove|enable|disable|test <name>";
+pub const USAGE: &str = "usage: plasma aclp list|add|endurance|remove|enable|disable|test";
 
 fn found() -> Result<(PathBuf, Vec<Found>), String> {
     let cwd =

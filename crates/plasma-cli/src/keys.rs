@@ -5,11 +5,7 @@ use std::path::PathBuf;
 
 use crate::paint::Paint;
 
-pub const USAGE: &str = "usage: plasma config get <key>
-       plasma config set <key> <value>
-       plasma config path
-keys: model, effort, yolo, web.allow_private, web.search.provider,
-      web.search.key_env, web.search.url";
+pub const USAGE: &str = "usage: plasma config get <key> | set <key> <value> | path";
 
 const KEYS: [&str; 7] = [
     "model",

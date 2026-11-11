@@ -1794,6 +1794,7 @@ dependencies = [
  "plasma-provider",
  "plasma-server",
  "plasma-store",
+ "plasma-workflow",
  "serde",
  "serde_json",
  "tempfile",

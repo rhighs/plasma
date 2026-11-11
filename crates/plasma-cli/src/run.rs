@@ -13,10 +13,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::paint::Paint;
 
-pub const USAGE: &str = "usage: plasma run [--model <cell>/<model>[#effort]] [--dir <path>]
-                  [-w|--worktree[=<name>]] [--archived] [-c|--continue]
-                  [-s|--session <id>] [--json] [--yolo] [<prompt>... | -]
-the prompt is read from stdin when it is `-` or missing";
+pub const USAGE: &str = "usage: plasma run [options] [<prompt>... | -]";
 
 const START_WAIT: Duration = Duration::from_secs(30);
 const SETTLE: Duration = Duration::from_millis(1500);
@@ -33,6 +30,8 @@ struct Opts {
     session: Option<String>,
     json: bool,
     yolo: bool,
+    max_chars: Option<usize>,
+    schema: Option<String>,
     prompt: Vec<String>,
 }
 
@@ -63,6 +62,16 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "-c" | "--continue" => o.cont = true,
             "--json" => o.json = true,
             "--yolo" => o.yolo = true,
+            "--max-chars" => {
+                let v = val(k, inline, &mut it)?;
+                o.max_chars = Some(
+                    v.parse()
+                        .ok()
+                        .filter(|n| *n > 0)
+                        .ok_or("--max-chars is a positive number")?,
+                );
+            }
+            "--json-schema" => o.schema = Some(val(k, inline, &mut it)?),
             "-" => o.prompt.push(a.clone()),
             f if f.starts_with('-') => {
                 return Err(format!("unknown argument `{f}`\n{USAGE}"));
@@ -216,6 +225,8 @@ struct Run {
     owned: HashMap<String, bool>,
     at_line_start: bool,
     started: bool,
+    quiet: bool,
+    reply: String,
 }
 
 fn terminal(s: TaskStatus) -> bool {
@@ -250,11 +261,17 @@ fn detail(input: &Value) -> String {
 
 impl Run {
     fn note(&self, line: &str) {
-        eprintln!("{}", self.paint.dim(line));
+        if !self.quiet {
+            eprintln!("{}", self.paint.dim(line));
+        }
     }
 
     fn text(&mut self, s: &str) {
         if s.is_empty() {
+            return;
+        }
+        if self.quiet {
+            self.reply.push_str(s);
             return;
         }
         let mut o = std::io::stdout().lock();
@@ -417,6 +434,7 @@ impl Run {
                 }
             }
             "session.tool.called" => {
+                self.reply.clear();
                 let id = d.get("id").and_then(Value::as_str).unwrap_or("");
                 let name = self.names.get(id).map_or("tool", String::as_str);
                 let input = d.get("input").unwrap_or(&Value::Null);
@@ -484,9 +502,7 @@ pub async fn exec(_: &[String]) -> Result<u8, String> {
 }
 
 #[cfg(unix)]
-pub async fn exec(args: &[String]) -> Result<u8, String> {
-    let o = parse(args)?;
-    let text = prompt_text(&o.prompt)?;
+async fn open(o: &Opts, quiet: bool) -> Result<(Run, mpsc::Receiver<Event>), String> {
     let model = o.model.as_deref().map(model_ref).transpose()?;
     let cwd =
         std::env::current_dir().map_err(|e| format!("cannot read the working directory: {e}"))?;
@@ -528,15 +544,13 @@ pub async fn exec(args: &[String]) -> Result<u8, String> {
         archive(&client, &sid).await?;
     }
 
-    let sig = interrupted();
-    tokio::pin!(sig);
-    let (mut rx, ready) = spawn_events(ep)?;
+    let (rx, ready) = spawn_events(ep)?;
     ready
         .await
         .map_err(|_| "cannot open the event stream".to_owned())?;
-    let mut st = Run {
+    let st = Run {
         client,
-        sid: sid.clone(),
+        sid,
         json: o.json,
         approve,
         paint: Paint::stderr(),
@@ -544,9 +558,26 @@ pub async fn exec(args: &[String]) -> Result<u8, String> {
         owned: HashMap::new(),
         at_line_start: true,
         started: false,
+        quiet,
+        reply: String::new(),
     };
-    let sent = st
-        .client
+    Ok((st, rx))
+}
+
+/// Sends `text` and waits until the session settles; `Some(code)` when the
+/// user interrupted it.
+#[cfg(unix)]
+async fn drive(
+    st: &mut Run,
+    rx: &mut mpsc::Receiver<Event>,
+    text: String,
+) -> Result<Option<u8>, String> {
+    let sid = st.sid.clone();
+    let sig = interrupted();
+    tokio::pin!(sig);
+    st.started = false;
+    st.reply.clear();
+    st.client
         .prompt(
             &sid,
             &PromptRequest {
@@ -557,12 +588,8 @@ pub async fn exec(args: &[String]) -> Result<u8, String> {
                 resume: None,
             },
         )
-        .await;
-    if let Err(e) = sent {
-        eprintln!("plasma -s {sid}");
-        return Err(e.to_string());
-    }
-
+        .await
+        .map_err(err)?;
     let begun = Instant::now();
     let mut idle_since: Option<Instant> = None;
     let mut tick = tokio::time::interval(TICK);
@@ -570,10 +597,7 @@ pub async fn exec(args: &[String]) -> Result<u8, String> {
         tokio::select! {
             e = rx.recv() => match e {
                 Some(e) => st.event(e).await,
-                None => {
-                    eprintln!("plasma -s {sid}");
-                    return Err("the event stream was lost".into());
-                }
+                None => return Err("the event stream was lost".into()),
             },
             _ = tick.tick() => {
                 if st.busy().await? {
@@ -585,7 +609,6 @@ pub async fn exec(args: &[String]) -> Result<u8, String> {
                         break None;
                     }
                     if !st.started && begun.elapsed() > START_WAIT {
-                        eprintln!("plasma -s {sid}");
                         return Err("the turn did not start".into());
                     }
                 }
@@ -593,9 +616,24 @@ pub async fn exec(args: &[String]) -> Result<u8, String> {
             code = &mut sig => break Some(code),
         }
     };
-    if let Some(code) = code {
+    if code.is_some() {
         st.cancel().await;
-        eprintln!("plasma -s {sid}");
+    }
+    Ok(code)
+}
+
+#[cfg(unix)]
+pub async fn exec(args: &[String]) -> Result<u8, String> {
+    let o = parse(args)?;
+    if o.max_chars.is_some() || o.schema.is_some() {
+        return Err("--max-chars and --json-schema belong to plasma ask".into());
+    }
+    let text = prompt_text(&o.prompt)?;
+    let (mut st, mut rx) = open(&o, false).await?;
+    let sid = st.sid.clone();
+    let res = drive(&mut st, &mut rx, text).await;
+    eprintln!("plasma -s {sid}");
+    if let Some(code) = res? {
         return Ok(code);
     }
     if !st.at_line_start && !o.json {
@@ -613,8 +651,99 @@ pub async fn exec(args: &[String]) -> Result<u8, String> {
             json!({ "type": "run.finished", "sessionID": sid, "outcome": label })
         );
     }
-    eprintln!("plasma -s {sid}");
     Ok(code)
+}
+
+pub const ASK_USAGE: &str =
+    "usage: plasma ask [--model <m>] [--max-chars <n>] [--json-schema <json|path>] <prompt>";
+
+const CORRECTIONS: usize = 2;
+
+#[cfg(not(unix))]
+pub async fn ask(_: &[String]) -> Result<u8, String> {
+    Err("plasma ask needs a Unix server".into())
+}
+
+#[cfg(unix)]
+pub async fn ask(args: &[String]) -> Result<u8, String> {
+    let mut o = parse(args)?;
+    if o.json || o.cont || o.session.is_some() || o.worktree.is_some() {
+        return Err(format!("plasma ask takes a fresh prompt only\n{ASK_USAGE}"));
+    }
+    o.archived = true;
+    let schema = o.schema.as_deref().map(load_schema).transpose()?;
+    let text = ask_prompt(&prompt_text(&o.prompt)?, o.max_chars, schema.as_ref());
+    let (mut st, mut rx) = open(&o, true).await?;
+    let mut text = text;
+    for n in 0..=CORRECTIONS {
+        if let Some(code) = drive(&mut st, &mut rx, text).await? {
+            return Ok(code);
+        }
+        let outcome = st.client.session(&st.sid).await.map_err(err)?.outcome;
+        if outcome == Some(SessionOutcome::Failed) {
+            return Err(format!("the turn failed; see plasma -s {}", st.sid));
+        }
+        let problem = match check(st.reply.trim(), o.max_chars, schema.as_ref()) {
+            Ok(out) => {
+                println!("{out}");
+                return Ok(0);
+            }
+            Err(e) => e,
+        };
+        if n == CORRECTIONS {
+            return Err(format!("{problem}; see plasma -s {}", st.sid));
+        }
+        text = format!(
+            "Your previous reply was rejected: {problem}. Reply again with only the corrected answer."
+        );
+    }
+    Ok(1)
+}
+
+fn load_schema(s: &str) -> Result<Value, String> {
+    let src = if s.trim_start().starts_with('{') {
+        s.to_owned()
+    } else {
+        std::fs::read_to_string(s).map_err(|e| format!("cannot read --json-schema {s}: {e}"))?
+    };
+    serde_json::from_str(&src).map_err(|e| format!("--json-schema is not JSON: {e}"))
+}
+
+fn ask_prompt(text: &str, max: Option<usize>, schema: Option<&Value>) -> String {
+    let mut out = text.to_owned();
+    if let Some(s) = schema {
+        out.push_str(&format!(
+            "\n\nReply with only a JSON value matching this JSON Schema, no prose or code fence:\n{s}"
+        ));
+    }
+    if let Some(n) = max {
+        out.push_str(&format!("\n\nKeep the whole reply under {n} characters."));
+    }
+    out
+}
+
+/// The reply to print, or why it is not acceptable. Prose over the limit is
+/// cut; JSON over it is rejected, since a cut would break it.
+fn check(reply: &str, max: Option<usize>, schema: Option<&Value>) -> Result<String, String> {
+    if reply.is_empty() {
+        return Err("the reply was empty".into());
+    }
+    let Some(s) = schema else {
+        return Ok(match max {
+            Some(n) if reply.chars().count() > n => reply.chars().take(n).collect(),
+            _ => reply.to_owned(),
+        });
+    };
+    let v = plasma_workflow::reply(None, reply)?;
+    plasma_workflow::validate(s, &v).map_err(|e| format!("it does not match the schema: {e}"))?;
+    let out = v.to_string();
+    match max {
+        Some(n) if out.chars().count() > n => Err(format!(
+            "it is {} characters, over the {n} limit",
+            out.chars().count()
+        )),
+        _ => Ok(out),
+    }
 }
 
 #[cfg(test)]
@@ -651,5 +780,19 @@ mod tests {
         assert!(parse(&a(&["--worktree", "-s", "id", "x"])).is_err());
         assert!(parse(&a(&["-c", "-s", "id", "x"])).is_err());
         assert!(parse(&a(&["--nope"])).is_err());
+    }
+
+    #[test]
+    fn ask_cuts_prose_and_checks_json_against_schema_and_limit() {
+        assert_eq!(check("héllo world", Some(5), None), Ok("héllo".into()));
+        assert!(check("", None, None).is_err());
+        let schema = json!({ "type": "object", "properties": { "n": { "type": "integer" } }, "required": ["n"] });
+        assert_eq!(
+            check("```json\n{ \"n\": 3 }\n```", None, Some(&schema)),
+            Ok("{\"n\":3}".into())
+        );
+        assert!(check("{\"n\":\"x\"}", None, Some(&schema)).is_err());
+        assert!(check("{\"n\":12345}", Some(5), Some(&schema)).is_err());
+        assert!(parse(&a(&["--max-chars", "0", "hi"])).is_err());
     }
 }

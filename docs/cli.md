@@ -3,6 +3,7 @@
 ```text
 plasma [-c|--continue] [-s|--session <id>] [--inline] [--yolo]
 plasma run [--model <cell>/<model>[#effort]] [--dir <path>] [-w|--worktree[=<name>]] [--archived] [-c|--continue] [-s|--session <id>] [--json] [--yolo] [<prompt>... | -]
+plasma ask [--model <cell>/<model>[#effort]] [--max-chars <n>] [--json-schema <json|path>] [--yolo] [<prompt>... | -]
 plasma serve [--port <n>] [--yolo]
 plasma stop [--force]
 plasma login chatgpt
@@ -21,6 +22,10 @@ plasma capsule add <dir|git-url|https-tarball-url[#sha256=<hex>]> [--project]
 plasma capsule import <source-id> [--project]
 plasma capsule enable|disable|approve|remove <name>
 plasma capsule update [<name>]
+plasma stem list [--json] | new | run|logs|pause|resume|edit <name> | rm <name> [-y]
+plasma service install|uninstall [--dir <path>] | status
+plasma init
+plasma trust [--list]
 plasma config [--prompt]
 plasma config get <key> | set <key> <value> | path
 plasma doctor
@@ -37,6 +42,7 @@ plasma --version
 | `-s`, `--session <id>` | Continue a specific session. |
 | `--inline` | Draw an inline viewport instead of the alternate screen. The terminal's own selection copies raw cells there, borders included; fullscreen selects content only. |
 | `plasma run <prompt>` | Run one prompt without the TUI against the same background server (started when none runs). The answer streams to stdout; reasoning and tool calls are terse lines on stderr, and the last stderr line is `plasma -s <id>`. The prompt is read from stdin when it is `-` or missing. `--model` and `--dir` (default: the current directory) pick the model and where the session runs; `-c` and `-s` resume. It waits for the turn and for the background shells, subagents and workflow runs it started (their notifications start follow-up turns) until the session has stayed idle for 1.5 s, then exits 0, or 1 when the last turn failed. SIGINT or SIGTERM interrupts the session and cancels its tasks (exit 130 or 143). `--json` prints every event of the session as one JSON line and ends with `{"type":"run.finished","outcome":...}`. `-w` runs in a new detached git worktree, a sibling directory `<repo>-<name>` (default name `run-<ms>`) that is kept; it cannot be combined with `-c` or `-s`. `--archived` marks the session archived so `session.list` (the `/sessions` list) hides it unless `archived=true` is asked for. A run has no one to ask: a permission ask is denied with a line on stderr, and a question is cancelled, unless `--yolo` (or a `yolo` server) approves them; deny rules and safety checks still apply. |
+| `plasma ask <prompt>` | Like `run` in an archived session, but prints only the final reply to stdout and nothing else. `--max-chars <n>` asks for a reply under `n` characters and cuts prose that runs over. `--json-schema` (inline JSON or a file) asks for JSON matching the schema, validates it, sends up to two corrections, and prints the compact JSON; it fails when the reply never matches or is over `--max-chars`. |
 | `plasma serve [--port <n>]` | Run the server in the foreground without the TUI. It ends on ctrl+c or SIGTERM (running work stops, the registration is removed), never because clients disconnect. |
 | `plasma stop [--force]` | SIGTERM the background server and wait up to 15 s for it to end, which stops every session it runs. `--force` sends SIGKILL. Says `no server running` and exits 0 when there is none. |
 | `plasma login chatgpt` | Log in with a ChatGPT subscription (browser and localhost callback, or paste the redirect URL). `/login chatgpt` does the same inside the TUI. |

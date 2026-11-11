@@ -7,12 +7,8 @@ use std::path::PathBuf;
 use crate::paint::Paint;
 use plasma_kernel::capsule::{self, Diff, Scope};
 
-pub const USAGE: &str = "usage: plasma capsule list [--json]
-       plasma capsule add <dir|git-url|https-tarball-url[#sha256=<hex>]> [--project]
-       plasma capsule import <source-id> [--project]
-       plasma capsule enable|disable|approve|remove <name>
-       plasma capsule update [<name>]
-sources: agents, claude-code, codex, opencode, pi";
+pub const USAGE: &str =
+    "usage: plasma capsule list|add|import|enable|disable|approve|remove|update";
 
 fn cwd() -> Result<PathBuf, String> {
     std::env::current_dir().map_err(|e| format!("cannot read the working directory: {e}"))

@@ -16,6 +16,7 @@ getrandom = "0.3"
 plasma-kernel = { path = "../plasma-kernel" }
 plasma-mcp = { path = "../plasma-mcp" }
 plasma-protocol = { path = "../plasma-protocol" }
+plasma-workflow = { path = "../plasma-workflow" }
 plasma-provider = { path = "../plasma-provider" }
 plasma-server = { path = "../plasma-server" }
 plasma-store = { path = "../plasma-store" }

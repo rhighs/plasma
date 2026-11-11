@@ -1,11 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub const USAGE: &str = "usage: plasma service install [--dir <path>]
-       plasma service uninstall [--dir <path>]
-       plasma service status
-keeps `plasma serve` running at login and restarts it if it dies, so stems run
-without a terminal open; --dir only writes or removes the files there";
+pub const USAGE: &str = "usage: plasma service install|uninstall|status";
 
 const LABEL: &str = "to.superaligned.plasma";
 const UNIT: &str = "plasma.service";

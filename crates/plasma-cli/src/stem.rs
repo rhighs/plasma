@@ -6,11 +6,7 @@ use plasma_protocol::{
     StemRun,
 };
 
-pub const USAGE: &str = "usage: plasma stem list [--json]
-       plasma stem new
-       plasma stem run|logs|pause|resume|edit <name>
-       plasma stem rm <name> [-y]
-a stem is a markdown file in ~/.plasma/stems; the server runs it on its schedule";
+pub const USAGE: &str = "usage: plasma stem list|new|run|logs|pause|resume|edit|rm";
 
 async fn client(timeout: Duration) -> Result<Client, String> {
     let (url, password) = crate::daemon::connect().await?;

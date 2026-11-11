@@ -9,14 +9,8 @@ use crate::paint::Paint;
 use plasma_kernel::mcpcfg::{self, Draft, Layer};
 use plasma_kernel::{mcpimport, prompt};
 
-pub const USAGE: &str = "usage: plasma mcp list [--json]
-       plasma mcp add <name> (--url <url> [--header 'Name: value']... |
-                              --command <cmd> [--arg <a>]... [--env K=V]...)
-                      [--global|--project] [--tools a,b] [--timeout-s <n>]
-       plasma mcp remove|enable|disable|test|login|logout <name>
-       plasma mcp import [--from claude|codex|opencode|endurance|all] [--yes]
-       plasma mcp endurance [--person]
-a value is a ${VAR} reference, @file:PATH, or a literal kept in a private file";
+pub const USAGE: &str =
+    "usage: plasma mcp list|add|remove|enable|disable|test|login|logout|import|endurance";
 
 fn cwd() -> Result<PathBuf, String> {
     std::env::current_dir().map_err(|e| format!("cannot read the working directory: {e}"))

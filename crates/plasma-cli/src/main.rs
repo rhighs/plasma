@@ -34,35 +34,11 @@ mod stem;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const HELP: &str = "plasma {v}
-
-Usage:
   plasma [-c|--continue] [-s|--session <id>] [--inline] [--yolo]
-  plasma run [--model <cell>/<model>] [--dir <path>] [-w] [--archived] [--json] [--yolo] <prompt>
-                                   run one prompt without the TUI; plasma run --help
-  plasma serve [--port <n>] [--yolo]        run the server in the foreground, without the TUI
-  plasma stop [--force]            stop the background server and every session it runs
-  plasma login chatgpt             log in with a ChatGPT subscription
-  plasma logout chatgpt
-  plasma init                      create .plasma/config.toml in this directory
-  plasma config [--prompt]         show the project's effective settings, or its system prompt
-  plasma config get|set|path       read or change one setting of ~/.plasma/config.toml; plasma config get
-  plasma mcp <list|add|remove|enable|disable|test|import|endurance>
-                                   manage MCP servers; plasma mcp --help
-  plasma stem <list|new|run|logs|pause|resume|edit|rm>
-                                   scheduled agents kept as files in ~/.plasma/stems; plasma stem --help
-  plasma service <install|uninstall|status>
-                                   keep the server running at login (launchd or systemd --user); plasma service --help
-  plasma trust [--list]            let this project's .plasma allow rules and ACLP servers apply, or list trusted projects
-  plasma aclp <list|add|remove|enable|disable|test>
-                                   manage ACLP servers; plasma aclp --help
-  plasma capsule <list|add|import|enable|disable|update|approve|remove>
-                                   manage skill capsules; plasma capsule --help
-  plasma doctor                    print paths, cells and the default model
-  plasma sessions [--limit <n>]    past sessions with usage, newest first
-  plasma trace <id|last>           one session's steps, tool calls and subagents
-  plasma insights [--since 7d] [--dir <path>]
-                                   where tokens are wasted; all three take --json
-  plasma --version";
+  plasma run|ask [--model <cell>/<model>] <prompt>
+  plasma serve|stop|init|trust|doctor|sessions|trace|insights
+  plasma config|login|logout|mcp|aclp|capsule|stem|service <subcommand>
+docs: docs/cli.md";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -80,15 +56,15 @@ fn main() -> ExitCode {
                 println!("plasma {VERSION}");
                 Ok(0)
             }
-            Some("--help" | "-h") => {
+            Some(a)
+                if matches!(a, "--help" | "-h")
+                    || matches!(args.get(1).map(String::as_str), Some("--help" | "-h")) =>
+            {
                 println!("{}", HELP.replace("{v}", VERSION));
                 Ok(0)
             }
-            Some("run") if matches!(args.get(1).map(String::as_str), Some("--help" | "-h")) => {
-                println!("{}", run::USAGE);
-                Ok(0)
-            }
             Some("run") => run::exec(&args[1..]).await,
+            Some("ask") => run::ask(&args[1..]).await,
             Some("serve") => serve(&args[1..]).await,
             Some("stop") => stop(&args[1..]).await,
             Some("login") => login(args.get(1).map(String::as_str)).await,
@@ -105,30 +81,10 @@ fn main() -> ExitCode {
             }
             Some("config") => config(args.get(1).map(String::as_str)),
             Some("trust") => trust(args.get(1).map(String::as_str)),
-            Some("aclp") if matches!(args.get(1).map(String::as_str), Some("--help" | "-h")) => {
-                println!("{}", aclp::USAGE);
-                Ok(0)
-            }
             Some("aclp") => aclp::run(&args[1..]).await,
-            Some("mcp") if matches!(args.get(1).map(String::as_str), Some("--help" | "-h")) => {
-                println!("{}", mcp::USAGE);
-                Ok(0)
-            }
             Some("mcp") => mcp::run(&args[1..]).await,
-            Some("capsule") if matches!(args.get(1).map(String::as_str), Some("--help" | "-h")) => {
-                println!("{}", capsule::USAGE);
-                Ok(0)
-            }
             Some("capsule") => capsule::run(&args[1..]).await,
-            Some("service") if matches!(args.get(1).map(String::as_str), Some("--help" | "-h")) => {
-                println!("{}", service::USAGE);
-                Ok(0)
-            }
             Some("service") => service::main(&args[1..]).await,
-            Some("stem") if matches!(args.get(1).map(String::as_str), Some("--help" | "-h")) => {
-                println!("{}", stem::USAGE);
-                Ok(0)
-            }
             Some("stem") => stem::run(&args[1..]).await,
             Some("sessions") => insights::sessions(&Paths::get()?.data, &args[1..]),
             Some("trace") => insights::trace(&Paths::get()?.data, &args[1..]),

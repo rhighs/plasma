@@ -21,7 +21,7 @@ pub use project::{
     Detail, Projection, Run, RunTime, Source, Status, Step, StepKind, StepState, StepTime, fold,
 };
 pub use run::{Control, End, Start, recover, run, started};
-pub use schema::validate;
+pub use schema::{reply, validate};
 
 /// Reason a restart leaves on a run that was in flight.
 pub const RESTARTED: &str = "The server restarted while the workflow ran";
