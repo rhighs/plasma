@@ -51,7 +51,7 @@ fn client() -> Option<plasma_protocol::Client> {
     plasma_protocol::Client::new(ep.with_password(reg.password)).ok()
 }
 
-async fn live() {
+pub(crate) async fn live() {
     let p = Paint::stdout();
     let Some(client) = client() else {
         return;

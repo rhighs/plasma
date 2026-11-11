@@ -21,6 +21,7 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 mod aclp;
+mod capsule;
 #[cfg(unix)]
 mod daemon;
 mod insights;
@@ -54,6 +55,8 @@ Usage:
   plasma trust [--list]            let this project's .plasma allow rules and ACLP servers apply, or list trusted projects
   plasma aclp <list|add|remove|enable|disable|test>
                                    manage ACLP servers; plasma aclp --help
+  plasma capsule <list|add|import|enable|disable|update|approve|remove>
+                                   manage skill capsules; plasma capsule --help
   plasma doctor                    print paths, cells and the default model
   plasma sessions [--limit <n>]    past sessions with usage, newest first
   plasma trace <id|last>           one session's steps, tool calls and subagents
@@ -112,6 +115,11 @@ fn main() -> ExitCode {
                 Ok(0)
             }
             Some("mcp") => mcp::run(&args[1..]).await,
+            Some("capsule") if matches!(args.get(1).map(String::as_str), Some("--help" | "-h")) => {
+                println!("{}", capsule::USAGE);
+                Ok(0)
+            }
+            Some("capsule") => capsule::run(&args[1..]).await,
             Some("service") if matches!(args.get(1).map(String::as_str), Some("--help" | "-h")) => {
                 println!("{}", service::USAGE);
                 Ok(0)

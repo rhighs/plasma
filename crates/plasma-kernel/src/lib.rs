@@ -6,6 +6,7 @@ pub mod agent;
 mod bgshell;
 pub mod bindings;
 pub mod cache;
+pub mod capsule;
 mod compact;
 mod goal;
 mod history;
