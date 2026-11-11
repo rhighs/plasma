@@ -142,13 +142,6 @@ pub const COMMANDS: &[CommandSpec] = &[
         "Draw an inline viewport under the terminal's scrollback",
     ),
     client(
-        "reload",
-        &[],
-        Group::App,
-        "",
-        "Reload the location's configuration",
-    ),
-    client(
         "new",
         &[],
         Group::Session,

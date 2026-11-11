@@ -789,13 +789,6 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             |error| failed(error.to_string()),
             |()| Msg::Redone { session_id },
         ),
-        Effect::ReloadLocation => client.reload_location().await.map_or_else(
-            |error| failed(error.to_string()),
-            |()| Msg::Notice {
-                text: "reloading the location".to_string(),
-                error: false,
-            },
-        ),
         Effect::ExportSession { session_id, format } => {
             match client.export_session(&session_id).await {
                 Ok(export) => match crate::export::write(&session_id, &export, format) {

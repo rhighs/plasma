@@ -624,7 +624,6 @@ pub enum Effect {
     Redo {
         session_id: String,
     },
-    ReloadLocation,
     ExportSession {
         session_id: String,
         format: ExportFormat,

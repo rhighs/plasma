@@ -146,59 +146,79 @@ fn mid_prompt(state: &AppState, start: usize) -> bool {
         .any(|value| !value.is_whitespace())
 }
 
+/// A slash candidate before it becomes a popup row: names are scored first,
+/// so labels, usage and mode strings are built only for the matches.
+enum Slash<'a> {
+    Server(&'a plasma_protocol::CommandInfo),
+    Builtin(&'static plasma_tui_core::CommandSpec, &'static str),
+}
+
+impl Slash<'_> {
+    fn name(&self) -> &str {
+        match self {
+            Self::Server(command) => &command.name,
+            Self::Builtin(_, name) => name,
+        }
+    }
+}
+
 fn slash_items(state: &AppState, query: &str, unknown: bool) -> Vec<PopupItem> {
-    let modes = state.modes();
+    let server = state
+        .catalog
+        .commands
+        .items
+        .iter()
+        .filter(|command| commands::find(&command.name).is_none())
+        .map(Slash::Server);
+    let builtin = COMMANDS
+        .iter()
+        .filter(|spec| commands::available(state.unsupported, spec.name))
+        .flat_map(|spec| {
+            std::iter::once(Slash::Builtin(spec, spec.name)).chain(
+                spec.aliases
+                    .iter()
+                    .map(move |alias| Slash::Builtin(spec, alias)),
+            )
+        });
+    let matched = fuzzy::filter(server.chain(builtin).collect(), query, Slash::name);
+    let modes = if matched.iter().any(|c| matches!(c, Slash::Builtin(..))) {
+        state.modes()
+    } else {
+        Vec::new()
+    };
     let mode_of = |name: &str| {
         modes
             .iter()
             .find(|(command, _)| *command == name)
             .map(|(_, mode)| mode.clone())
     };
-    let listed = state
-        .catalog
-        .commands
-        .items
-        .iter()
-        .map(|command| PopupItem {
-            value: command.name.clone(),
-            label: format!("/{}", command.name),
-            detail: command.description.clone(),
-            known: true,
-            file: None,
-            mode: None,
-        })
-        .filter(|item| commands::find(&item.value).is_none())
-        .chain(
-            COMMANDS
-                .iter()
-                .filter(|spec| commands::available(state.unsupported, spec.name))
-                .flat_map(|spec| {
-                    let usage = if spec.args.is_empty() {
-                        spec.description.to_string()
-                    } else {
-                        format!("{} · {}", spec.args, spec.description)
-                    };
-                    let mode = mode_of(spec.name);
-                    std::iter::once(PopupItem {
-                        value: spec.name.to_string(),
-                        label: format!("/{}", spec.name),
-                        detail: Some(usage),
-                        known: true,
-                        file: None,
-                        mode: mode.clone(),
-                    })
-                    .chain(spec.aliases.iter().map(move |alias| PopupItem {
-                        value: (*alias).to_string(),
-                        label: format!("/{alias}"),
-                        detail: Some(format!("alias of /{}", spec.name)),
-                        known: true,
-                        file: None,
-                        mode: mode.clone(),
-                    }))
+    let mut items: Vec<PopupItem> = matched
+        .into_iter()
+        .map(|candidate| match candidate {
+            Slash::Server(command) => PopupItem {
+                value: command.name.clone(),
+                label: format!("/{}", command.name),
+                detail: command.description.clone(),
+                known: true,
+                file: None,
+                mode: None,
+            },
+            Slash::Builtin(spec, name) => PopupItem {
+                value: name.to_string(),
+                label: format!("/{name}"),
+                detail: Some(if name != spec.name {
+                    format!("alias of /{}", spec.name)
+                } else if spec.args.is_empty() {
+                    spec.description.to_string()
+                } else {
+                    format!("{} · {}", spec.args, spec.description)
                 }),
-        )
+                known: true,
+                file: None,
+                mode: mode_of(spec.name),
+            },
+        })
         .collect();
-    let mut items = fuzzy::filter(listed, query, |item| item.value.as_str());
     let exact = items.iter().any(|item| item.value == query);
     if unknown && items.is_empty() && !query.is_empty() && !exact {
         items.push(PopupItem {

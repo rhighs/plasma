@@ -96,7 +96,8 @@ Only the fullscreen screen reports the mouse. Inline mode leaves the wheel, sele
 
 | Key | Action |
 |---|---|
-| `enter`, `tab` | Accept the selected item. |
+| `tab` | Accept the selected item. |
+| `enter` | In the slash popup, submit the draft as typed; in the mention popup, accept the selected item. |
 | `esc` | Dismiss. |
 | `↑` / `↓` | Previous / next item. |
 | `←` `→` `home` `end` `backspace` `delete`, typing | Edit the draft. The popup filters as you type. |
@@ -182,7 +183,6 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 | `/mode [fullscreen\|inline]` |  |  | client | Switch between the fullscreen and the inline screen. |
 | `/fullscreen` |  |  | client | Draw on the alternate screen with a scrollable transcript. |
 | `/inline` |  |  | client | Draw an inline viewport under the terminal's scrollback. |
-| `/reload` |  |  | client | Reload the location's configuration. |
 
 ### Session
 

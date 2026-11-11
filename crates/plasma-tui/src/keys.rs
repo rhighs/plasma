@@ -239,6 +239,8 @@ pub enum WorkflowInput {
 pub struct KeyContext {
     /// A slash or `@` popup is open.
     pub popup: bool,
+    /// The open popup lists slash commands: Tab completes, Enter submits.
+    pub slash_popup: bool,
     /// An overlay is on top of the stack.
     pub overlay: bool,
     /// The top overlay takes `←` `→`: `/inspect` and `/settings`.
@@ -391,8 +393,10 @@ impl KeyState {
             return None;
         }
 
-        // 1. The completion popup owns every key while it is open.
-        if context.popup {
+        // 1. The completion popup owns every key while it is open, except a
+        // plain Enter over slash commands, which submits what is typed.
+        let submits = context.slash_popup && key.code == KeyCode::Enter && key.modifiers.is_empty();
+        if context.popup && !submits {
             return popup_key(key);
         }
         // 2. A pending request owns the request zone; the draft is untouched.

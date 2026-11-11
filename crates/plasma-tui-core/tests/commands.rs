@@ -1149,10 +1149,6 @@ fn the_screen_commands_switch_without_a_session() {
         vec![Effect::SetScreen { mode: None }]
     );
     assert!(submitted(&mut state, "/mode sideways").is_empty());
-    assert_eq!(
-        submitted(&mut state, "/reload"),
-        vec![Effect::ReloadLocation]
-    );
 }
 
 #[test]

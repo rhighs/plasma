@@ -129,6 +129,31 @@ fn shift(code: KeyCode) -> KeyEvent {
 }
 
 #[test]
+fn over_slash_commands_enter_submits_and_only_tab_completes() {
+    let map = KeyMap::default();
+    let mut state = KeyState::default();
+    let context = KeyContext {
+        popup: true,
+        slash_popup: true,
+        draft_empty: false,
+        ..KeyContext::default()
+    };
+    assert_eq!(
+        state.dispatch(key(KeyCode::Enter), &map, &context),
+        Some(Action::Submit),
+        "one Enter runs what is typed"
+    );
+    assert_eq!(
+        state.dispatch(key(KeyCode::Tab), &map, &context),
+        Some(Action::PopupAccept)
+    );
+    assert_eq!(
+        state.dispatch(key(KeyCode::Down), &map, &context),
+        Some(Action::PopupNext)
+    );
+}
+
+#[test]
 fn the_popup_owns_enter_and_escape_before_the_draft() {
     let map = KeyMap::default();
     let mut state = KeyState::default();

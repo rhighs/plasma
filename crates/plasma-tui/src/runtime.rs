@@ -137,6 +137,7 @@ pub fn key_context(state: &AppState, popup: bool, workflow: WorkflowInput) -> Ke
         // A request drawn in the draft's place owns the keys; the popup of the
         // hidden draft waits until it is answered.
         popup: popup && !permission && !form,
+        slash_popup: false,
         overlay,
         sideways: matches!(
             state.overlays.top(),
@@ -804,11 +805,18 @@ impl Runtime {
     }
 
     fn context(&self) -> KeyContext {
-        key_context(
+        let mut context = key_context(
             &self.state,
             self.view.popup.is_some(),
             self.workflow_input(),
-        )
+        );
+        context.slash_popup = context.popup
+            && self
+                .view
+                .popup
+                .as_ref()
+                .is_some_and(|popup| popup.kind == composer::PopupKind::Slash);
+        context
     }
 
     fn workflow_input(&self) -> WorkflowInput {

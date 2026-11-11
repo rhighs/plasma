@@ -129,7 +129,7 @@ A turn runs steps until the model stops; one step is one model call (`crates/pla
   action = "allow"                       # allow, ask or deny; deny wins
   ```
 
-- The server is its own process, detached with `setsid` (no controlling terminal, stdin null, output to `log/server.log`), so ending the TUI by any means leaves it and its running turns up. A launcher reads `server.toml` (0600: `url`, `pid`, `password`, `yolo`, `exe`, `started`), attaches when the pid is alive and `/api/info` answers, else starts one. Simultaneous launchers each start a candidate; the store lock lets one win and the others attach to it. `plasma stop` signals the registered pid. Config is read at server start; `/reload` is unchanged.
+- The server is its own process, detached with `setsid` (no controlling terminal, stdin null, output to `log/server.log`), so ending the TUI by any means leaves it and its running turns up. A launcher reads `server.toml` (0600: `url`, `pid`, `password`, `yolo`, `exe`, `started`), attaches when the pid is alive and `/api/info` answers, else starts one. Simultaneous launchers each start a candidate; the store lock lets one win and the others attach to it. `plasma stop` signals the registered pid. Config is read at server start; `plasma stop` then `plasma` applies a change.
 - `plasma serve [--port n]`, `plasma stop`, `plasma login chatgpt`, `plasma logout chatgpt` and `plasma doctor` cover the headless server, the subscription login and diagnostics.
 
 ## Context window (Rust)

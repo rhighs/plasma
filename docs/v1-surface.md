@@ -182,7 +182,6 @@ None. A deferred surface emits no events because its emitters are deleted with i
 | `mode` | client |
 | `fullscreen` | client |
 | `inline` | client |
-| `reload` | client |
 | `new` | client |
 | `clear` | client |
 | `sessions` | client |

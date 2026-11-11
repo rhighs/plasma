@@ -100,7 +100,6 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
         "settings" => push_overlay(state, Overlay::Settings),
         "theme" => theme(state, arguments),
         "mode" | "fullscreen" | "inline" => screen(state, spec.name, arguments),
-        "reload" => vec![Effect::ReloadLocation],
         "new" => new_session(state, false),
         "clear" => new_session(state, true),
         "sessions" => push_overlay(state, Overlay::Sessions),
