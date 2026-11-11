@@ -452,3 +452,27 @@ fn simultaneous_launches_start_one_server() -> R {
     );
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn login_stores_a_provider_key_through_the_server_and_logout_removes_it() -> R {
+    let env = Env::new()?;
+    let bin = PathBuf::from(env!("CARGO_BIN_EXE_plasma"));
+    let mut c = env.cmd(&bin, &env.root, "login", &["login", "gemini"])?;
+    let mut p = c.stdin(Stdio::piped()).spawn()?;
+    p.stdin.take().ok_or("stdin")?.write_all(b"sk-gem\n")?;
+    let out = p.wait_with_output()?;
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let key = env.data().join("credentials/gemini");
+    assert_eq!(std::fs::read_to_string(&key)?, "sk-gem");
+    let out = env.run(&["login", "nope"])?;
+    assert!(!out.status.success());
+    assert!(env.run(&["logout", "gemini"])?.status.success());
+    assert!(!key.exists());
+    env.run(&["stop"])?;
+    Ok(())
+}

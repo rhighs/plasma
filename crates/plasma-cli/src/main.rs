@@ -1009,8 +1009,9 @@ fn now_ms() -> u64 {
 }
 
 async fn login(sub: Option<&str>) -> Result<u8, String> {
-    if sub != Some("chatgpt") {
-        return Err("usage: plasma login chatgpt (Anthropic uses ANTHROPIC_API_KEY)".into());
+    let cell = sub.ok_or("usage: plasma login <provider>")?;
+    if cell != "chatgpt" {
+        return login_key(cell).await;
     }
     let paths = Paths::get()?;
     let oauth = plasma_provider::OAuth::default();
@@ -1042,12 +1043,76 @@ async fn login(sub: Option<&str>) -> Result<u8, String> {
     Ok(0)
 }
 
-fn logout(sub: Option<&str>) -> Result<u8, String> {
-    if sub != Some("chatgpt") {
-        return Err("usage: plasma logout chatgpt".into());
+#[cfg(unix)]
+async fn login_key(cell: &str) -> Result<u8, String> {
+    let key = read_secret(&format!("{cell} API key: "))?;
+    if key.is_empty() {
+        return Err("no key given".into());
     }
-    plasma_provider::logout(&Paths::get()?.creds()).map_err(|e| e.to_string())?;
-    println!("Logged out of chatgpt.");
+    let l = load()?;
+    let (url, password) = daemon::ensure(&l, l.yolo).await?;
+    let ep = plasma_protocol::Endpoint::parse(&url)
+        .map_err(|e| e.to_string())?
+        .with_password(password);
+    plasma_protocol::Client::new(ep)
+        .map_err(|e| e.to_string())?
+        .connect_key(None, cell, &key)
+        .await
+        .map_err(|e| e.to_string())?;
+    println!("logged in to {cell}");
+    Ok(0)
+}
+
+#[cfg(not(unix))]
+async fn login_key(_: &str) -> Result<u8, String> {
+    Err("plasma login <provider> needs a Unix server".into())
+}
+
+/// A line from stdin; typed without echo when stdin is a terminal.
+fn read_secret(label: &str) -> Result<String, String> {
+    use std::io::{BufRead, IsTerminal, Write};
+    let tty = std::io::stdin().is_terminal();
+    let stty = |arg: &str| {
+        let _ = std::process::Command::new("stty")
+            .arg(arg)
+            .stdin(std::process::Stdio::inherit())
+            .status();
+    };
+    if tty {
+        eprint!("{label}");
+        let _ = std::io::stderr().flush();
+        stty("-echo");
+    }
+    let mut line = String::new();
+    let res = std::io::stdin().lock().read_line(&mut line);
+    if tty {
+        stty("echo");
+        eprintln!();
+    }
+    res.map_err(|e| format!("cannot read the key: {e}"))?;
+    Ok(line.trim().to_owned())
+}
+
+fn logout(sub: Option<&str>) -> Result<u8, String> {
+    let cell = sub.ok_or("usage: plasma logout <provider>")?;
+    let creds = Paths::get()?.creds();
+    if cell == "chatgpt" {
+        plasma_provider::logout(&creds).map_err(|e| e.to_string())?;
+    } else {
+        if !cell
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        {
+            return Err(format!("no provider named {cell}"));
+        }
+        match std::fs::remove_file(creds.join(cell)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(format!("cannot remove the {cell} key: {e}"));
+            }
+            _ => {}
+        }
+    }
+    println!("logged out of {cell}");
     Ok(0)
 }
 
