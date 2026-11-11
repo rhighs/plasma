@@ -1172,10 +1172,15 @@ impl Renderer {
             );
         }
         let shown = if open { run.calls.len() } else { CALL_ROWS };
+        let header = self.compact && open && run.calls.len() > 1;
         let mut lines = Vec::new();
         let mut targets = Vec::new();
+        if header {
+            lines.extend(summary_line(run, width, theme));
+            targets.push((0..lines.len(), fold()));
+        }
         for (index, call) in run.calls.iter().take(shown).enumerate() {
-            if index > 0 {
+            if index > 0 || !lines.is_empty() {
                 lines.push(Line::default());
             }
             let start = lines.len();
@@ -1185,7 +1190,7 @@ impl Renderer {
             targets.push((start..lines.len(), Fold::Call(call.id.clone())));
         }
         let separator = theme.separator();
-        let footer = if run.calls.len() <= CALL_ROWS {
+        let footer = if header || run.calls.len() <= CALL_ROWS {
             None
         } else if open {
             Some(format!(
@@ -1226,55 +1231,9 @@ impl Renderer {
         width: u16,
     ) -> (Vec<Line<'static>>, Vec<(Range<usize>, Fold)>) {
         let theme = self.theme;
-        let running =
-            |call: &&ToolCall| matches!(call.status, ToolStatus::Running | ToolStatus::Streaming);
-        let done: Vec<ToolCall> = run.calls.iter().filter(|c| !running(c)).cloned().collect();
-        let failed = done
-            .iter()
-            .filter(|c| c.status == ToolStatus::Error)
-            .count();
-        let mut lines = Vec::new();
-        if !done.is_empty() {
-            let (glyph, tone) = if failed > 0 {
-                (theme.cross(), TextRole::Failed)
-            } else {
-                (theme.check(), TextRole::Done)
-            };
-            let mut spans = vec![
-                Span::styled(format!("{glyph} "), theme.style(tone)),
-                Span::styled(one_line(&did_text(&done)), theme.style(TextRole::Primary)),
-            ];
-            let (added, removed) = done
-                .iter()
-                .flat_map(|call| &call.files)
-                .fold((0, 0), |(a, r), f| (a + f.additions, r + f.deletions));
-            if added > 0 || removed > 0 {
-                spans.push(Span::styled(
-                    format!(" +{added}"),
-                    theme.style(TextRole::DiffAdded),
-                ));
-                spans.push(Span::styled(
-                    format!(" {}{removed}", theme.minus()),
-                    theme.style(TextRole::DiffRemoved),
-                ));
-            }
-            let separator = theme.separator();
-            if failed > 0 {
-                spans.push(Span::styled(
-                    format!(" {separator} {failed} failed"),
-                    theme.style(TextRole::Failed),
-                ));
-            }
-            if let Some(elapsed) = run.duration().filter(|e| *e >= SHOWN_DURATION && !run.live) {
-                spans.push(Span::styled(
-                    format!(" {separator} {}", duration(elapsed)),
-                    theme.style(TextRole::Faint),
-                ));
-            }
-            lines.push(clip_line(Line::from(spans), width, theme));
-        }
+        let mut lines: Vec<Line<'static>> = summary_line(run, width, theme).into_iter().collect();
         let mut targets = vec![(0..lines.len(), Fold::Item(id.clone()))];
-        for call in run.calls.iter().filter(running) {
+        for call in run.calls.iter().filter(|c| running(c)) {
             let start = lines.len();
             lines.extend(call_line(call, false, now, width, theme));
             lines.extend(call_body(call, false, self.clickable, width, theme));
@@ -1891,6 +1850,58 @@ fn kind_word(kind: &str, count: usize) -> String {
         (kind, 1) => kind.to_string(),
         (kind, _) => format!("{kind}s"),
     }
+}
+fn running(call: &ToolCall) -> bool {
+    matches!(call.status, ToolStatus::Running | ToolStatus::Streaming)
+}
+
+/// What the finished calls of a run did, `✓ ran 2 commands, read 3 files · 4.1s`.
+fn summary_line(run: &ToolRunBlock, width: u16, theme: Theme) -> Option<Line<'static>> {
+    let done: Vec<ToolCall> = run.calls.iter().filter(|c| !running(c)).cloned().collect();
+    if done.is_empty() {
+        return None;
+    }
+    let failed = done
+        .iter()
+        .filter(|c| c.status == ToolStatus::Error)
+        .count();
+    let (glyph, tone) = if failed > 0 {
+        (theme.cross(), TextRole::Failed)
+    } else {
+        (theme.check(), TextRole::Done)
+    };
+    let mut spans = vec![
+        Span::styled(format!("{glyph} "), theme.style(tone)),
+        Span::styled(one_line(&did_text(&done)), theme.style(TextRole::Primary)),
+    ];
+    let (added, removed) = done
+        .iter()
+        .flat_map(|call| &call.files)
+        .fold((0, 0), |(a, r), f| (a + f.additions, r + f.deletions));
+    if added > 0 || removed > 0 {
+        spans.push(Span::styled(
+            format!(" +{added}"),
+            theme.style(TextRole::DiffAdded),
+        ));
+        spans.push(Span::styled(
+            format!(" {}{removed}", theme.minus()),
+            theme.style(TextRole::DiffRemoved),
+        ));
+    }
+    let separator = theme.separator();
+    if failed > 0 {
+        spans.push(Span::styled(
+            format!(" {separator} {failed} failed"),
+            theme.style(TextRole::Failed),
+        ));
+    }
+    if let Some(elapsed) = run.duration().filter(|e| *e >= SHOWN_DURATION && !run.live) {
+        spans.push(Span::styled(
+            format!(" {separator} {}", duration(elapsed)),
+            theme.style(TextRole::Faint),
+        ));
+    }
+    Some(clip_line(Line::from(spans), width, theme))
 }
 
 /// What a set of calls did, in the order each kind first ran:

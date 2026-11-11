@@ -155,3 +155,51 @@ fn a_server_called_once_is_named_without_a_count() {
     );
     assert!(!shown.iter().any(|l| l.contains("1 time")), "{shown:#?}");
 }
+
+#[test]
+fn an_open_summary_keeps_its_row_on_top_and_a_click_there_collapses_it() -> Result<(), String> {
+    let mut state = fixture::ready();
+    answer(
+        &mut state,
+        fixture::tool_completed(
+            "c6",
+            "read",
+            json!({ "path": "b.rs" }),
+            "ok",
+            1_900.0,
+            2_000.0,
+        ),
+    );
+    let blocks = state.blocks();
+    let items = transcript::sequence(&blocks, &[]);
+    let mut renderer = Renderer::new(Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true));
+    renderer.set_compact(true);
+    renderer.set_clickable(true);
+    let view = |renderer: &mut Renderer| {
+        let total = renderer.measure(&items, 5_000.0, 100);
+        let rows: Vec<String> = renderer
+            .rows(&items, 0..total)
+            .iter()
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect();
+        (rows, renderer.targets(&items, 0..total))
+    };
+    let summary = "ran 2 commands, read 2 files, called endurance 2 times";
+    let fold = |rows: &[String], targets: &[Option<Fold>]| {
+        rows.iter()
+            .position(|l| l.contains(summary))
+            .and_then(|i| targets[i].clone())
+    };
+    let (rows, targets) = view(&mut renderer);
+    let header = fold(&rows, &targets).ok_or(format!("the summary row is clickable: {rows:#?}"))?;
+    renderer.toggle(header);
+    let (rows, targets) = view(&mut renderer);
+    assert!(rows.iter().any(|l| l.contains("pwd")), "{rows:#?}");
+    let header =
+        fold(&rows, &targets).ok_or(format!("the open run keeps its summary row: {rows:#?}"))?;
+    renderer.toggle(header);
+    let (rows, _) = view(&mut renderer);
+    assert!(!rows.iter().any(|l| l.contains("pwd")), "{rows:#?}");
+    assert!(rows.iter().any(|l| l.contains(summary)), "{rows:#?}");
+    Ok(())
+}
