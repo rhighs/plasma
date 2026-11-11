@@ -1262,3 +1262,59 @@ fn a_page_read_keeps_an_undelivered_prompt_below_new_messages() -> Test {
     assert_eq!(ids.last().map(String::as_str), Some("msg_mine"), "{ids:?}");
     Ok(())
 }
+
+#[test]
+fn a_retry_clears_what_the_cut_off_attempt_streamed() -> Test {
+    let mut state = ready();
+    send_json(
+        &mut state,
+        "evt_step",
+        "session.step.started",
+        1000.0,
+        serde_json::json!({
+            "sessionID": "ses_1",
+            "assistantMessageID": "msg_a",
+            "agent": "build",
+            "model": { "id": "m", "providerID": "p" },
+            "started": 1000.0
+        }),
+    )?;
+    send_json(
+        &mut state,
+        "evt_text_started",
+        "session.text.started",
+        1001.0,
+        serde_json::json!({ "sessionID": "ses_1", "assistantMessageID": "msg_a", "ordinal": 0 }),
+    )?;
+    send_json(
+        &mut state,
+        "evt_text_delta",
+        "session.text.delta",
+        1002.0,
+        serde_json::json!({
+            "sessionID": "ses_1",
+            "assistantMessageID": "msg_a",
+            "ordinal": 0,
+            "delta": "partial answer"
+        }),
+    )?;
+    let shown =
+        |state: &plasma_tui_core::AppState| format!("{:?}", state.transcript.messages("ses_1"));
+    assert!(shown(&state).contains("partial answer"));
+    send_json(
+        &mut state,
+        "evt_retry",
+        "session.status",
+        1003.0,
+        serde_json::json!({
+            "sessionID": "ses_1",
+            "status": { "type": "retry", "messageID": "msg_a", "attempt": 1, "of": 8, "wait": 2000 }
+        }),
+    )?;
+    assert!(
+        !shown(&state).contains("partial answer"),
+        "{}",
+        shown(&state)
+    );
+    Ok(())
+}

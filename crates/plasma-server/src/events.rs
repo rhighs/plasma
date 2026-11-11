@@ -96,9 +96,13 @@ impl Translator {
                     json!({ "sessionID": sid, "status": { "type": "busy" } }),
                 ),
             ],
-            kind::STEP_RETRYING => vec![(
-                "session.status",
-                json!({ "sessionID": sid, "status": {
+            kind::STEP_RETRYING => {
+                let mid = d.get("model_call_id").and_then(Value::as_str).unwrap_or("");
+                self.started.retain(|(m, _)| m != mid);
+                vec![(
+                    "session.status",
+                    json!({ "sessionID": sid, "status": {
+                    "messageID": mid,
                     "type": "retry",
                     "attempt": d.get("attempt"),
                     "of": d.get("of"),
@@ -106,7 +110,8 @@ impl Translator {
                     "next": d.get("next_at"),
                     "wait": d.get("wait_ms"),
                 } }),
-            )],
+                )]
+            }
             kind::STEP_STARTED => vec![(
                 "session.step.started",
                 json!({

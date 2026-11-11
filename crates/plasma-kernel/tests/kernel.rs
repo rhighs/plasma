@@ -1456,6 +1456,46 @@ fn agent_call(kind: &str, background: bool) -> Script {
 }
 
 #[tokio::test]
+async fn a_step_cut_off_after_some_text_is_requested_again_whole() -> Test {
+    let e = env()?;
+    let cut = Script {
+        head: SSE_HEAD,
+        chunks: vec![chunk(
+            json!({"choices":[{"index":0,"delta":{"content":"par"}}]}),
+        )],
+        hang: false,
+    };
+    let (url, bodies) = serve(vec![cut, text("whole answer")]).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "hi").await?;
+    let done = until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    assert_eq!(done.data["reason"], "stop");
+    let evs = events(&k, &sid).await?;
+    assert_eq!(of(&evs, kind::STEP_RETRYING).len(), 1);
+    assert!(of(&evs, kind::STEP_FAILED).is_empty());
+    let assistant: Vec<_> = evs
+        .iter()
+        .filter(|e| e.kind == kind::MESSAGE_CREATED && e.data["role"] == "assistant")
+        .map(|e| e.data["id"].clone())
+        .collect();
+    let texts: Vec<_> = evs
+        .iter()
+        .filter(|e| e.data["id"] == "text" && assistant.contains(&e.data["message_id"]))
+        .map(|e| e.data["data"]["text"].clone())
+        .collect();
+    assert_eq!(
+        texts,
+        [json!("whole answer")],
+        "the cut-off text is not kept"
+    );
+    assert_eq!(bodies.lock().map_err(|_| "poisoned")?.len(), 2);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_child_step_cut_off_mid_stream_is_retried_and_the_task_completes() -> Test {
     let e = env()?;
     let cut = Script {

@@ -27,7 +27,9 @@ use crate::{
     kind, model_ref, prompt,
 };
 
-/// Retries of a step that failed with a retryable error before any output.
+/// Retries of a step that failed with a retryable error. Nothing of a failed
+/// attempt is stored or run: its parts are written and its tools called only
+/// after the retry loop, so a stream cut off midway is requested again whole.
 const RETRIES: u32 = 8;
 
 /// The first wait before a retry; each later one doubles, up to [`MAX_WAIT`].
@@ -585,8 +587,7 @@ impl Kernel {
                 let End::Failed(e) = &end else {
                     break (acc, end);
                 };
-                let quiet = acc.text.is_empty() && acc.reasoning.is_empty() && acc.calls.is_empty();
-                if tries == RETRIES || !(quiet || s.parent_id.is_some()) || !e.retryable() {
+                if tries == RETRIES || !e.retryable() {
                     break (acc, end);
                 }
                 let wait = match e {

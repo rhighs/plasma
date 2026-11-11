@@ -2394,6 +2394,14 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         },
         "session.status" => match decode::<SessionStatusRef>(event) {
             Some(data) => {
+                if let Some(mid) = data.status.message_id.as_deref() {
+                    state
+                        .transcript
+                        .edit_assistant(&data.session_id, mid, |assistant| {
+                            assistant.content.clear();
+                            assistant.streamed = None;
+                        });
+                }
                 if let Some(text) = data.status.retry_notice()
                     && state.active_session() == Some(data.session_id.as_str())
                 {
@@ -2763,6 +2771,8 @@ struct SessionStatusRef {
 struct SessionStatusBody {
     #[serde(rename = "type")]
     kind: String,
+    #[serde(rename = "messageID")]
+    message_id: Option<String>,
     attempt: Option<u32>,
     of: Option<u32>,
     message: Option<String>,
