@@ -4,8 +4,7 @@
 //! `subscriptions/listen`) and the `initialize` handshake revisions
 //! (2025-11-25 down to 2025-03-26) over stdio and streamable HTTP. A server is
 //! probed with `server/discover` first and falls back to `initialize` when it
-//! does not answer like a 2026-07-28 server. The kernel sees only `Servers`,
-//! so the whole crate can move into a cell later.
+//! does not answer like a 2026-07-28 server. The kernel sees only `Servers`.
 //!
 //! A remote server that answers 401 needs a login (OAuth with PKCE and
 //! dynamic client registration); the tokens refresh themselves.

@@ -1,6 +1,6 @@
 # Extensions
 
-Plasma has two extension points: cells and ACLP hooks. Neither loads code into the process. MCP is native for now and moves into a cell later.
+Cells are Plasma's only extension point, and a cell loads no code into the process. ACLP and MCP are protocols the kernel speaks natively, and both stay built in: ACLP lets outside servers observe and steer a session, and MCP gives the model outside tools.
 
 ## Cells
 
@@ -18,4 +18,4 @@ Not supported: the ACLP stdio binding (a server run as a child process) and OAut
 
 ## MCP servers
 
-`[mcp.<name>]` tables in `config.toml` start MCP servers, over stdio (`command`, `args`, `env`, `cwd`) or streamable HTTP (`url`, `headers`). Their tools reach the model as `mcp__<server>__<tool>`, ask before each call, and add their schemas to every request, which `plasma doctor` totals. `plasma mcp` and `/mcp` add, edit, remove and import them without editing the file; a change applies to the running server at once. `/mcp` lists the servers and connects or disconnects one. It speaks MCP 2026-07-28 and the older `initialize` revisions; a remote server that needs OAuth logs in with `plasma mcp login <name>`; sampling, elicitation, roots and tasks are not supported. MCP is built into the kernel today; the plan is to lift it into a cell that brings its own `/mcp` command, so the list and toggle live behind the same narrow `Servers` interface. See [settings](settings.md#mcp-servers) and [architecture](architecture.md#mcp-rust).
+`[mcp.<name>]` tables in `config.toml` start MCP servers, over stdio (`command`, `args`, `env`, `cwd`) or streamable HTTP (`url`, `headers`). Their tools reach the model as `mcp__<server>__<tool>`, ask before each call, and add their schemas to every request, which `plasma doctor` totals. `plasma mcp` and `/mcp` add, edit, remove and import them without editing the file; a change applies to the running server at once. `/mcp` lists the servers and connects or disconnects one. It speaks MCP 2026-07-28 and the older `initialize` revisions; a remote server that needs OAuth logs in with `plasma mcp login <name>`; sampling, elicitation, roots and tasks are not supported. See [settings](settings.md#mcp-servers) and [architecture](architecture.md#mcp-rust).
