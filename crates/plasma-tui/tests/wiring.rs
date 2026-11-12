@@ -643,7 +643,7 @@ async fn session_effects_reach_their_routes_and_answer() -> Test {
     assert_eq!(
         notices[..2],
         [
-            "context 50.0k of 200.0k (25%)\n  tool results 30.0k\n  system 20.0k",
+            "context 50.0k 50.0k/200.0k (25%) ███░░░░░░░\n  tool results 30.0k\n  system 20.0k",
             "1 file changed, +3 -1\n  M src/lib.rs +3 -1"
         ]
     );

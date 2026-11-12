@@ -8,7 +8,6 @@
 use crate::sanitise::{is_clean, sanitise};
 use crate::theme::{TextRole, Theme};
 use plasma_tui_core::goal::{GoalFooter, GoalState};
-use plasma_tui_core::{ContextUsage, UsageLevel};
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -358,17 +357,12 @@ pub enum SegmentKind {
 }
 
 impl SegmentKind {
-    /// Primary segments survive a narrow terminal; the model, the context
-    /// percentage and a state warning always stay.
+    /// Primary segments survive a narrow terminal; the model and a state
+    /// warning always stay.
     pub fn is_primary(self) -> bool {
         matches!(
             self,
-            Self::Model
-                | Self::Context
-                | Self::Goal
-                | Self::Waiting
-                | Self::Connection
-                | Self::Notice
+            Self::Model | Self::Goal | Self::Waiting | Self::Connection | Self::Notice
         )
     }
 
@@ -376,15 +370,11 @@ impl SegmentKind {
     fn drop_rank(self) -> u8 {
         match self {
             Self::Place => 1,
-            Self::Cost => 2,
+            Self::Context => 2,
+            Self::Cost => 3,
             Self::Keyword => 5,
             Self::Reasoning => 4,
-            Self::Model
-            | Self::Context
-            | Self::Goal
-            | Self::Waiting
-            | Self::Connection
-            | Self::Notice => 6,
+            Self::Model | Self::Goal | Self::Waiting | Self::Connection | Self::Notice => 6,
         }
     }
 }
@@ -394,8 +384,7 @@ impl SegmentKind {
 pub struct StatusInput<'a> {
     pub model: Option<&'a str>,
     pub no_model: bool,
-    /// The newest step's context fill; `None` before a session exists.
-    pub context: Option<ContextUsage>,
+    pub context: Option<plasma_tui_core::ContextUsage>,
     pub cost: Option<f64>,
     pub directory: Option<&'a str>,
     pub branch: Option<&'a str>,
@@ -447,7 +436,7 @@ impl Segment {
 }
 
 /// Build the full status line, before width fitting.
-pub fn status_segments(input: &StatusInput<'_>, theme: Theme) -> Vec<Segment> {
+pub fn status_segments(input: &StatusInput<'_>) -> Vec<Segment> {
     let mut segments = Vec::new();
     if let Some(model) = input.model {
         let (name, effort) = model
@@ -485,8 +474,23 @@ pub fn status_segments(input: &StatusInput<'_>, theme: Theme) -> Vec<Segment> {
     if input.fast {
         segments.push(Segment::plain(SegmentKind::Keyword, "fast", TextRole::Info));
     }
-    if let Some(context) = input.context {
-        segments.push(context_segment(&context, BAR_CELLS, theme));
+    if let Some(context) = input.context
+        && let (Some(window), Some(percent)) = (context.window, context.percent())
+    {
+        let role = match context.level() {
+            plasma_tui_core::UsageLevel::Normal => TextRole::Dim,
+            plasma_tui_core::UsageLevel::Warning => TextRole::Warning,
+            plasma_tui_core::UsageLevel::Critical => TextRole::Error,
+        };
+        segments.push(Segment::plain(
+            SegmentKind::Context,
+            format!(
+                "{percent:.0}% {}/{}",
+                crate::workflow::line::tokens(context.used),
+                crate::workflow::line::tokens(window)
+            ),
+            role,
+        ));
     }
     if let Some(cost) = input.cost
         && cost > 0.0
@@ -564,7 +568,7 @@ pub fn status_segments(input: &StatusInput<'_>, theme: Theme) -> Vec<Segment> {
 /// secondary segments drop; at 60 they stay. If the line still does not fit,
 /// segments keep dropping in the fixed order and the whole line clips last.
 pub fn fitted_segments(input: &StatusInput<'_>, width: u16, theme: Theme) -> Vec<Segment> {
-    let mut segments = status_segments(input, theme);
+    let mut segments = status_segments(input);
     if width < NARROW_WIDTH {
         segments.retain(|segment| segment.kind.is_primary());
     }
@@ -617,62 +621,6 @@ fn shrink_goal(segments: &mut Vec<Segment>, goal: &GoalFooter, width: u16, theme
 }
 
 const GOAL_TEXT_MIN: usize = 8;
-
-/// Cells in the context bar. Small enough to sit in the status line beside
-/// the model, long enough that a compaction marker reads as a position.
-const BAR_CELLS: usize = 10;
-
-/// The context segment: a bar with the compaction point marked, then the
-/// fill against the window. Without a window the bar has no scale, so only
-/// the token count shows.
-fn context_segment(context: &ContextUsage, cells: usize, theme: Theme) -> Segment {
-    let role = match context.level() {
-        UsageLevel::Normal => TextRole::Dim,
-        UsageLevel::Warning => TextRole::Warning,
-        UsageLevel::Critical => TextRole::Error,
-    };
-    let Some(window) = context.window.filter(|window| *window > 0) else {
-        return Segment::plain(
-            SegmentKind::Context,
-            format!("ctx {}", compact(context.used)),
-            role,
-        );
-    };
-    let percent = context.percent().unwrap_or_default();
-    let filled = (percent / 100.0 * cells as f64).round() as usize;
-    let filled = filled.min(cells);
-    let mark = context
-        .compacts_at()
-        .filter(|at| *at < 100.0)
-        .map(|at| (at / 100.0 * cells as f64).round() as usize)
-        .filter(|at| *at < cells);
-    let [full, empty, marker] = theme.gauge();
-    let bar: String = (0..cells)
-        .map(|cell| {
-            if Some(cell) == mark {
-                marker
-            } else if cell < filled {
-                full
-            } else {
-                empty
-            }
-        })
-        .collect();
-    let parts = vec![
-        SegmentPart {
-            text: format!("ctx {bar}"),
-            role,
-        },
-        SegmentPart {
-            text: format!(" {percent:.1}%/{}", compact(window)),
-            role: TextRole::Dim,
-        },
-    ];
-    Segment {
-        kind: SegmentKind::Context,
-        parts,
-    }
-}
 
 /// The goal segment within `room` cells: its state, then the pause reason,
 /// then as much of the text as fits. `None` when not even the state fits.

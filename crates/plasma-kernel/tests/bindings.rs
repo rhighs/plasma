@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
-use plasma_kernel::bindings::{self, Entry, find_layers};
 use plasma_kernel::Delivery;
+use plasma_kernel::bindings::{self, Entry, find_layers};
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 

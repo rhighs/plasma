@@ -2084,13 +2084,12 @@ impl Runtime {
     }
 
     fn status_line(&self, pending_requests: u32, width: u16) -> Line<'static> {
-        let active = self.state.active_session();
         let footer = self.state.footer();
         let connection = Some(self.state.connection.status());
         let input = StatusInput {
             model: footer.model.as_deref(),
             no_model: footer.no_model,
-            context: active.map(|_| footer.context),
+            context: Some(footer.context),
             cost: footer.cost,
             directory: footer.directory.as_deref(),
             branch: footer.branch.as_deref(),

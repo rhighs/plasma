@@ -3,7 +3,6 @@
 
 use plasma_tui::layout::{self, SegmentKind, StatusInput, fitted_segments, measured};
 use plasma_tui::theme::{ColorTier, GlyphTier, TextRole, Theme};
-use plasma_tui_core::ContextUsage;
 use plasma_tui_core::goal::{GoalFooter, GoalState};
 
 const TIERS: [ColorTier; 4] = [
@@ -35,11 +34,6 @@ fn input<'a>(goal: Option<&'a GoalFooter>, place: bool) -> StatusInput<'a> {
     StatusInput {
         model: Some("varco/claude-5"),
         no_model: false,
-        context: Some(ContextUsage {
-            used: 36_200,
-            window: Some(200_000),
-            free: None,
-        }),
         directory: place.then_some("/Users/rhighs/repos/dithered"),
         branch: place.then_some("main"),
         goal,
@@ -65,7 +59,6 @@ fn the_goal_shows_at_every_width_and_tier_without_overflowing() {
             assert!(measured(&line) <= usize::from(width), "{width}");
             let shown = text(&input(Some(&g), true), width, theme);
             assert!(shown.contains("varco/claude-5"), "{width}: {shown}");
-            assert!(shown.contains("ctx"), "{width}: {shown}");
         }
         let wide = text(&input(Some(&g), true), 200, theme);
         assert!(wide.contains("goal 3"), "{wide}");
@@ -90,10 +83,7 @@ fn the_place_drops_before_the_goal_text_shortens() -> Result<(), Box<dyn std::er
     assert!(!cut.contains(TEXT), "{cut}");
     assert!(cut.contains(theme.overflow()), "{cut}");
     assert!(cut.contains("make a.txt"), "{cut}");
-    assert!(
-        cut.contains("varco/claude-5") && cut.contains("ctx"),
-        "{cut}"
-    );
+    assert!(cut.contains("varco/claude-5"), "{cut}");
     Ok(())
 }
 
@@ -140,7 +130,7 @@ fn a_pause_reason_shows_while_there_is_room_and_gives_way_to_the_text() {
         wide.contains("goal paused (25 continuations used)"),
         "{wide}"
     );
-    let narrow = text(&input(Some(&g), false), 70, theme);
+    let narrow = text(&input(Some(&g), false), 55, theme);
     assert!(narrow.contains("goal paused"), "{narrow}");
     assert!(!narrow.contains("continuations used"), "{narrow}");
     assert!(narrow.contains("make a.txt"), "{narrow}");

@@ -68,22 +68,19 @@ pub fn view(state: &AppState, tab: usize, width: u16, theme: Theme) -> OverlayVi
             ));
         }
         1 => {
-            if state.active_session().is_some() {
+            if state.active_session().is_none() {
+                body.push("Context usage unavailable (no active session).".to_string());
+            } else if let Some(window) = footer.context.window.filter(|window| *window > 0) {
+                let percent = footer.context.percent().unwrap_or(0.0);
+                let filled = (percent / 10.0).round().clamp(0.0, 10.0) as usize;
                 body.push(format!(
-                    "Latest reported step context: {} tokens (zero if unavailable)",
-                    footer.context.used
+                    "Context: {percent:.0}%  {} / {} tokens",
+                    footer.context.used, window
                 ));
+                body.push(format!("{}{}", "█".repeat(filled), "░".repeat(10 - filled)));
             } else {
-                body.push("Latest step context: unavailable (no active session)".to_string());
+                body.push("Context usage unavailable (window unknown).".to_string());
             }
-            body.push(format!(
-                "Context window: {}",
-                footer
-                    .context
-                    .window
-                    .map_or_else(|| "unavailable".to_string(), |n| format!("{n} tokens"))
-            ));
-            body.push("Context breakdown is unavailable.".to_string());
             body.push(
                 "Usage reflects the latest assistant step, not a category breakdown.".to_string(),
             );

@@ -20,7 +20,7 @@ Both screens use the same fixed stack, top to bottom (`layout::viewport_layout`)
 | Live line | One workflow line for the active session's run. See [workflows](workflows.md#the-live-line). | 1 row, only while a run is live and the viewport has more than 10 rows. |
 | Agents | One row per child of the session that still runs or waits, nested under the agent that spawned it: spinner, agent, description, current activity and elapsed time, and a summary row for those scrolled out of view. A finished agent leaves the panel (its result stays in the transcript). Hidden when none runs. | Up to 6 rows. |
 | Composer | A rounded box (`╭─╮ │ ╰─╯`, `+-+ |` in the ASCII tier) around the draft behind a `›` marker (`>` in the ASCII tier). The marker and the draft use the terminal's own foreground, so they read on a light or a dark background. A paste over 800 characters or 10 lines shows as one italic `[Pasted text #1 +42 lines]` placeholder that edits as a unit and sends the full text. | Grows with the draft, but always leaves room for its borders and the status line. |
-| Status | The footer: model, `ctx ▰▰▰▱▱▱▱│▱▱ NN.N%/<window>` for the newest step: a 10-cell bar (`#`, `-` and `|` in the ASCII tier) with `│` where the server's compaction buffer starts (warning above 70 %, error above 90 %; `ctx N` when the model's window is unknown), `↑in ↓out` tokens, cost, the session's goal, directory and branch, running agents, waiting requests and notices. | 1 row, always the last. |
+| Status | The footer: model, context usage (`% used/limit`), `↑in ↓out` tokens, cost, the session's goal, directory and branch, running agents, waiting requests and notices. | 1 row, always the last. |
 
 The composer and the status line always exist. When rows are short, the agents panel, the live line and the request zone shrink before the composer does.
 
@@ -82,9 +82,9 @@ The toggle changes rendering, not history. Blocks that are already committed kee
 
 The layout has one breakpoint, `NARROW_WIDTH = 60`, and a fixed drop order for the status line (`layout::fitted_segments`):
 
-1. Below 60 columns, only the primary segments stay: the model, the context percentage, `N waiting`, and the connection state or `new output`. At exactly 60 columns, all segments stay.
-2. At any width, if the line does not fit, secondary segments drop in this order: token usage (`↑in ↓out`), cost, directory and branch, agents, the context bar, then the `reasoning off` keyword.
-3. The goal segment is primary. It shows only while the session has a goal: `goal` with `n` once a continuation has run (running colour), `goal paused (reason)` (waiting colour) or `goal done` (done colour), then the goal text dimmed. Directory and branch drop before it, then the text shortens with an overflow marker, then the pause reason goes, and only then does the segment drop. The model and context always stay. A child session shows no goal.
+1. Below 60 columns, only the primary segments stay: the model, `N waiting`, and the connection state or `new output`. At exactly 60 columns, all segments stay.
+2. At any width, if the line does not fit, secondary segments drop in this order: token usage (`↑in ↓out`), cost, directory and branch, agents, then the `reasoning off` keyword.
+3. The goal segment is primary. It shows only while the session has a goal: `goal` with `n` once a continuation has run (running colour), `goal paused (reason)` (waiting colour) or `goal done` (done colour), then the goal text dimmed. Directory and branch drop before it, then the text shortens with an overflow marker, then the pause reason goes, and only then does the segment drop. The model always stays. A child session shows no goal.
 4. If the primary segments alone do not fit, the line is clipped with an overflow marker (`→`, or `>` in the ASCII tier).
 
 The workflow tables follow the same rule (`workflow/progress.rs`). A phase row drops its time, then its state, then its agent count before its title clips. An agent row drops elapsed time, then tokens, then the attempt, then the state, then the waiting time. The status line and the workflow tables never wrap. Code lines never wrap either; they clip with the overflow marker. Prose wraps at grapheme boundaries, so a CJK character or an emoji cluster never splits.

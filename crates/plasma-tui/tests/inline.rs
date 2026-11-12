@@ -7,7 +7,7 @@ use plasma_tui::layout::{
 use plasma_tui::runtime::{OverlayView, Screen, render_screen};
 use plasma_tui::terminal;
 use plasma_tui::theme::{ColorTier, GlyphTier, TextRole, Theme};
-use plasma_tui_core::{ContextUsage, Notice};
+use plasma_tui_core::Notice;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::layout::Rect;
@@ -108,11 +108,7 @@ fn status_input(model: &str) -> StatusInput<'_> {
     StatusInput {
         model: Some(model),
         no_model: false,
-        context: Some(ContextUsage {
-            used: 41_200,
-            window: Some(128_000),
-            free: Some(33_000),
-        }),
+        context: None,
         cost: Some(1.84),
         directory: Some("/tmp/app"),
         branch: Some("main"),
@@ -140,15 +136,9 @@ fn the_status_line_fits_every_width_and_drops_secondaries_below_sixty() {
     let wide = fitted_segments(&short, 60, theme());
     assert!(wide.iter().any(|segment| !segment.kind.is_primary()));
     let line = text(&layout::status_line(&input, 40, theme()));
-    assert!(line.contains("claude-sonnet") && line.contains("ctx") && !line.contains("$1.84"));
+    assert!(line.contains("claude-sonnet") && !line.contains("$1.84"));
     let line = text(&layout::status_line(&input, 200, theme()));
-    for fact in [
-        "claude-sonnet-4-6",
-        "32.2%/128k",
-        "/tmp/app",
-        "1 waiting",
-        "$1.84",
-    ] {
+    for fact in ["claude-sonnet-4-6", "/tmp/app", "1 waiting", "$1.84"] {
         assert!(line.contains(fact), "{fact}: {line}");
     }
 }

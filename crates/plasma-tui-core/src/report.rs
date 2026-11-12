@@ -11,9 +11,13 @@ pub fn context(breakdown: &ContextBreakdown) -> String {
     if breakdown.limit.context > 0 {
         #[allow(clippy::cast_precision_loss)]
         let share = breakdown.total as f64 / breakdown.limit.context as f64 * 100.0;
+        let filled = (share / 10.0).round().clamp(0.0, 10.0) as usize;
         head.push_str(&format!(
-            " of {} ({share:.0}%)",
-            tokens(breakdown.limit.context)
+            " {}/{} ({share:.0}%) {}{}",
+            tokens(breakdown.total),
+            tokens(breakdown.limit.context),
+            "█".repeat(filled),
+            "░".repeat(10 - filled),
         ));
     }
     let mut categories: Vec<_> = breakdown
