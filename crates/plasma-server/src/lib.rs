@@ -7,6 +7,7 @@ mod events;
 mod flows;
 mod login;
 mod mcp;
+mod mermaid;
 mod skills;
 mod stem;
 mod view;
@@ -52,7 +53,6 @@ const UNSUPPORTED: &[&str] = &[
     "experimental.session.export",
     "integration.command.connect",
     "integration.command.status",
-    "mermaid.render",
     "workflow.save",
     "workflow.skip",
 ];
@@ -115,6 +115,7 @@ pub async fn serve(
     opts: Opts,
     stop: CancellationToken,
 ) -> Result<(), plasma_kernel::Error> {
+    log::info!(target: "plasma_server::diagnostics", "{}", json!({"event": "server.start"}));
     let read = k.reader().await?;
     let url = listener
         .local_addr()
@@ -147,10 +148,16 @@ pub async fn serve(
     });
     loop {
         let sock = tokio::select! {
-            () = stop.cancelled() => return Ok(()),
+            () = stop.cancelled() => {
+                log::info!(target: "plasma_server::diagnostics", "{}", json!({"event": "server.stop"}));
+                return Ok(());
+            },
             r = listener.accept() => match r {
                 Ok((sock, _)) => sock,
-                Err(_) => continue,
+                Err(_) => {
+                    log::warn!(target: "plasma_server::diagnostics", "{}", json!({"event": "server.accept_failed"}));
+                    continue;
+                },
             },
         };
         let app = Arc::clone(&app);
@@ -176,6 +183,7 @@ async fn dispatch(app: Arc<App>, req: Request<Incoming>) -> Response<Body> {
         .get(hyper::header::AUTHORIZATION)
         .map_or(&b""[..], |v| v.as_bytes());
     if !same(given, app.auth.as_bytes()) {
+        log::debug!(target: "plasma_server::diagnostics", "{}", json!({"event": "request.unauthorized"}));
         return error(401, "missing or wrong credentials");
     }
     let path = req.uri().path().to_owned();
@@ -183,6 +191,7 @@ async fn dispatch(app: Arc<App>, req: Request<Incoming>) -> Response<Body> {
     let Some((op, params)) = route(req.method(), &path) else {
         return error(404, &format!("no route for {} {path}", req.method()));
     };
+    log::debug!(target: "plasma_server::diagnostics", "{}", json!({"event": "request.start", "operation": op.id}));
     if op.response == ResponseKind::Sse {
         let after = q
             .get("after")
@@ -223,11 +232,14 @@ async fn dispatch(app: Arc<App>, req: Request<Incoming>) -> Response<Body> {
             Err(e) => return error(400, &format!("invalid JSON body: {e}")),
         }
     };
-    match handle(&app, op.id, &params, &q, &body).await {
+    let started = std::time::Instant::now();
+    let response = match handle(&app, op.id, &params, &q, &body).await {
         Ok(_) if op.response == ResponseKind::Empty => respond(204, None),
         Ok(v) => respond(op.success, Some(&v)),
         Err(e) => error(e.0, &e.1),
-    }
+    };
+    log::debug!(target: "plasma_server::diagnostics", "{}", json!({"event": "request.finish", "operation": op.id, "status": response.status().as_u16(), "elapsed_ms": started.elapsed().as_millis()}));
+    response
 }
 
 /// Compares without an early exit on the first differing byte, so the time
@@ -309,6 +321,7 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
     };
     let sid = || p.first().map_or("", String::as_str);
     match op {
+        "mermaid.render" => mermaid::render(body).await,
         "server.info" => Ok(json!({
             "version": app.opts.version,
             "pid": std::process::id(),

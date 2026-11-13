@@ -194,6 +194,32 @@ fn new_leaves_the_session_and_the_next_prompt_carries_its_agent_and_model() -> T
 }
 
 #[test]
+fn reset_matches_clear_and_carries_the_session() -> Test {
+    for command in ["/clear", "/reset"] {
+        let mut state = ready();
+        update(
+            &mut state,
+            Msg::SessionLoaded(Box::new(session_info("ses_1", None, "one", 1.0, 0.0)?)),
+        );
+        assert_eq!(submitted(&mut state, command), vec![Effect::ClearScreen]);
+        assert_eq!(state.active_session(), None);
+        assert_eq!(
+            submitted(&mut state, "next task"),
+            vec![Effect::CreateSession {
+                text: "next task".to_string(),
+                agent: Some("build".to_string()),
+                model: Some(ModelRef {
+                    id: "m".to_string(),
+                    provider_id: "p".to_string(),
+                    variant: None,
+                }),
+            }]
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn models_opens_the_picker_or_switches_by_name() -> Test {
     let mut state = ready();
     assert_eq!(submitted(&mut state, "/models"), vec![Effect::FetchModels]);
@@ -633,6 +659,14 @@ fn effort_opens_a_picker_and_sets_the_session_models_effort() -> Test {
             },
             Effect::PersistModel("anthropic/sonnet#high".to_string()),
         ]
+    );
+    assert!(state.notice.is_none());
+    assert!(
+        state
+            .footer()
+            .model
+            .as_deref()
+            .is_some_and(|model| model.ends_with("sonnet#high"))
     );
     assert!(submitted(&mut state, "/effort max").is_empty());
     assert!(last_notice(&state).contains("no effort max"));

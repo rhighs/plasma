@@ -1,9 +1,10 @@
 use std::collections::VecDeque;
 use std::pin::Pin;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use futures_util::{Stream, StreamExt};
+use serde_json::json;
 
 use crate::cell::{Auth, Cell, Key, Wire};
 use crate::error::Error;
@@ -31,6 +32,8 @@ pub async fn stream(
     req: &ModelRequest,
     idle: Duration,
 ) -> Result<DeltaStream, Error> {
+    let started = Instant::now();
+    log::debug!(target: "plasma_provider::diagnostics", "{}", json!({"event": "provider.request", "wire": format!("{:?}", cell.wire), "idle_ms": idle.as_millis()}));
     let (path, mut body) = wire::body(cell.wire, cell.reasoning.style, req);
     if cell.auth == Auth::ChatGpt
         && let Some(b) = body.as_object_mut()
@@ -48,11 +51,21 @@ pub async fn stream(
         }
     }
     rb = authorize(rb, cell, key);
-    let res = tokio::time::timeout(idle, rb.send())
-        .await
-        .map_err(|_| Error::Timeout(idle))??;
+    let res = match tokio::time::timeout(idle, rb.send()).await {
+        Ok(Ok(res)) => res,
+        Ok(Err(e)) => {
+            log::warn!(target: "plasma_provider::diagnostics", "{}", json!({"event": "provider.open_failed", "kind": "transport", "elapsed_ms": started.elapsed().as_millis()}));
+            return Err(e.into());
+        }
+        Err(_) => {
+            log::warn!(target: "plasma_provider::diagnostics", "{}", json!({"event": "provider.open_failed", "kind": "timeout", "elapsed_ms": started.elapsed().as_millis()}));
+            return Err(Error::Timeout(idle));
+        }
+    };
+    log::debug!(target: "plasma_provider::diagnostics", "{}", json!({"event": "provider.response", "status": res.status().as_u16(), "elapsed_ms": started.elapsed().as_millis()}));
     if !res.status().is_success() {
         let status = res.status().as_u16();
+        log::warn!(target: "plasma_provider::diagnostics", "{}", json!({"event": "provider.http_error", "status": status}));
         let retry_after = res
             .headers()
             .get("retry-after")
@@ -78,6 +91,7 @@ pub async fn stream(
         out: VecDeque::new(),
         idle,
         done: false,
+        started,
     };
     Ok(Box::pin(futures_util::stream::unfold(run, next)))
 }
@@ -119,6 +133,7 @@ struct Run {
     out: VecDeque<Delta>,
     idle: Duration,
     done: bool,
+    started: Instant,
 }
 
 async fn next(mut run: Run) -> Option<(Result<Delta, Error>, Run)> {
@@ -127,9 +142,20 @@ async fn next(mut run: Run) -> Option<(Result<Delta, Error>, Run)> {
             return Some((Ok(d), run));
         }
         if run.done {
+            log::debug!(target: "plasma_provider::diagnostics", "{}", json!({"event": "provider.stream_finished", "elapsed_ms": run.started.elapsed().as_millis()}));
             return None;
         }
         if let Err(err) = run.pull().await {
+            let kind = match &err {
+                Error::Timeout(_) => "timeout",
+                Error::Transport(_) => "transport",
+                Error::Decode(_) => "decode",
+                Error::Provider(_) => "provider",
+                Error::Overloaded(_) => "overloaded",
+                Error::Truncated => "truncated",
+                _ => "other",
+            };
+            log::warn!(target: "plasma_provider::diagnostics", "{}", json!({"event": "provider.stream_failed", "kind": kind, "elapsed_ms": run.started.elapsed().as_millis()}));
             run.done = true;
             return Some((Err(err), run));
         }

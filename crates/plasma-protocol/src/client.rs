@@ -1424,7 +1424,6 @@ pub const UNSUPPORTED: &[&str] = &[
     "experimental.session.export",
     "integration.command.connect",
     "integration.command.status",
-    "mermaid.render",
     "workflow.save",
     "workflow.skip",
 ];
@@ -1785,10 +1784,23 @@ impl Client {
     /// `POST /api/mermaid`: `None` when the source is no diagram the server
     /// can lay out yet.
     pub async fn render_mermaid(&self, source: &str, width: u16) -> Result<Option<MermaidDiagram>> {
+        self.render_mermaid_with_glyphs(source, width, false).await
+    }
+
+    pub async fn render_mermaid_with_glyphs(
+        &self,
+        source: &str,
+        width: u16,
+        ascii: bool,
+    ) -> Result<Option<MermaidDiagram>> {
         self.post::<MermaidRequest<'_>, DataEnvelope<Option<MermaidDiagram>>>(
             &MERMAID_RENDER,
             MERMAID_RENDER.path,
-            &MermaidRequest { source, width },
+            &MermaidRequest {
+                source,
+                width,
+                ascii,
+            },
         )
         .await
         .map(|envelope| envelope.data)

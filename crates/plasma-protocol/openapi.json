@@ -9364,7 +9364,7 @@
             }
           }
         },
-        "description": "Lay out a Mermaid flowchart, sequence, state, gantt, gitGraph or timeline diagram as terminal text no wider than the given width, as lines of runs named by their diagram style. Null when the source is no supported diagram or cannot be laid out yet.",
+        "description": "Lay out a Mermaid flowchart, sequence, class or state diagram as terminal text no wider than the given width. Null when unsupported, too large or unable to fit. Set ascii to use ASCII diagram glyphs.",
         "summary": "Render a Mermaid diagram as text",
         "requestBody": {
           "content": {
@@ -9377,6 +9377,9 @@
                   },
                   "width": {
                     "type": "integer"
+                  },
+                  "ascii": {
+                    "type": "boolean"
                   }
                 },
                 "required": ["source", "width"],

@@ -1846,6 +1846,8 @@ pub struct MermaidRun {
 pub struct MermaidRequest<'a> {
     pub source: &'a str,
     pub width: u16,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ascii: bool,
 }
 
 /// One run of a stem: a session, or a firing a `check` skipped.

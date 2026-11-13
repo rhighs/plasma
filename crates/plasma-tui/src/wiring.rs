@@ -600,15 +600,23 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             .config(location)
             .await
             .map_or_else(|error| failed(error.to_string()), Msg::ConfigLoaded),
-        Effect::RenderMermaid { source, width } if !supported(MERMAID_RENDER.id) => {
+        Effect::RenderMermaid { source, width, .. } if !supported(MERMAID_RENDER.id) => {
             Msg::MermaidRendered {
                 diagram: None,
                 source,
                 width,
             }
         }
-        Effect::RenderMermaid { source, width } => Msg::MermaidRendered {
-            diagram: client.render_mermaid(&source, width).await.ok().flatten(),
+        Effect::RenderMermaid {
+            source,
+            width,
+            ascii,
+        } => Msg::MermaidRendered {
+            diagram: client
+                .render_mermaid_with_glyphs(&source, width, ascii)
+                .await
+                .ok()
+                .flatten(),
             source,
             width,
         },

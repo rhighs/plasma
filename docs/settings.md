@@ -299,6 +299,8 @@ The Rust client keeps its own state in `state.toml` (`crates/plasma-tui/src/stat
 
 ## Logs
 
+The detached server writes stdout and stderr to `$XDG_DATA_HOME/plasma/log/server.log`, else `$HOME/.local/share/plasma/log/server.log`. The launcher sets mode 0600 on the file, including before rotation to `server.log.1` at 5 MiB. Restart the server to apply this to an existing active log.
+
 The client log is `$XDG_DATA_HOME/plasma/log/tui.log`, else `$HOME/.local/share/plasma/log/tui.log` (`crates/plasma-tui/src/logging.rs`).
 
 - The file has mode 0600 and its directory has mode 0700.

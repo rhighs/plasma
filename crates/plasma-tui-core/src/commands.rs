@@ -150,7 +150,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     client(
         "clear",
-        &[],
+        &["reset"],
         Group::Session,
         "",
         "Like /new, and clear the screen",

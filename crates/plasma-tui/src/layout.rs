@@ -486,8 +486,8 @@ pub fn status_segments(input: &StatusInput<'_>) -> Vec<Segment> {
             SegmentKind::Context,
             format!(
                 "{percent:.0}% {}/{}",
-                crate::workflow::line::tokens(context.used),
-                crate::workflow::line::tokens(window)
+                plasma_tui_core::token_count(context.used),
+                plasma_tui_core::token_count(window)
             ),
             role,
         ));

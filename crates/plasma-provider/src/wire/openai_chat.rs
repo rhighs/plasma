@@ -133,12 +133,9 @@ pub(super) fn body(req: &ModelRequest, style: Style) -> Value {
     Value::Object(b)
 }
 
-/// Chat streams tool calls one after another, so a new call id closes the
-/// previous call.
 #[derive(Default)]
 pub(crate) struct State {
-    open: Option<(u32, String)>,
-    next: u32,
+    open: Vec<(u64, u32)>,
     usage: Usage,
     finish: Option<Finish>,
     past: bool,
@@ -245,12 +242,12 @@ impl State {
             .into_iter()
             .flatten()
         {
+            let provider_idx = tc.get("index").and_then(Value::as_u64).unwrap_or(0);
             let id = text(tc, "/id");
-            if !id.is_empty() && self.open.as_ref().is_none_or(|o| o.1 != id) {
-                self.close(out);
-                let idx = self.next;
-                self.next += 1;
-                self.open = Some((idx, id.to_owned()));
+            if !id.is_empty() && !self.open.iter().any(|(i, _)| *i == provider_idx) {
+                let idx = u32::try_from(self.open.len())
+                    .map_err(|_| Error::Provider("too many tool calls".into()))?;
+                self.open.push((provider_idx, idx));
                 out.push_back(Delta::ToolStart {
                     idx,
                     id: id.to_owned(),
@@ -258,7 +255,7 @@ impl State {
                 });
             }
             let frag = text(tc, "/function/arguments");
-            if let Some((idx, _)) = &self.open
+            if let Some((_, idx)) = self.open.iter().find(|(i, _)| *i == provider_idx)
                 && !frag.is_empty()
             {
                 out.push_back(Delta::ToolArgs {
@@ -347,7 +344,7 @@ impl State {
     }
 
     fn close(&mut self, out: &mut VecDeque<Delta>) {
-        if let Some((idx, _)) = self.open.take() {
+        for (_, idx) in self.open.drain(..) {
             out.push_back(Delta::ToolEnd { idx });
         }
     }

@@ -532,6 +532,7 @@ pub enum Effect {
     RenderMermaid {
         source: String,
         width: u16,
+        ascii: bool,
     },
     FetchModels,
     FetchAgents,

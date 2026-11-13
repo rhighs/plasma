@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 
 /// The widest layout the server makes.
 pub const MAX_WIDTH: u16 = 120;
-/// How many laid-out diagrams are retained before the store is cleared.
+/// How many layouts can be retained or in flight at once.
 const LIMIT: usize = 64;
 
 type Key = (String, u16);
@@ -32,6 +32,9 @@ impl Diagrams {
     pub fn get(&mut self, source: &str, width: u16) -> Option<Option<&MermaidDiagram>> {
         let key = (source.to_string(), width);
         if !self.known.contains_key(&key) {
+            if !self.asked.contains(&key) && self.known.len() + self.asked.len() >= LIMIT {
+                return Some(None);
+            }
             if self.asked.insert(key.clone()) {
                 self.wanted.push(key);
             }
@@ -48,15 +51,37 @@ impl Diagrams {
     pub fn insert(&mut self, source: String, width: u16, diagram: Option<MermaidDiagram>) {
         let key = (source, width);
         self.asked.remove(&key);
-        if self.known.len() >= LIMIT {
-            self.known.clear();
+        if self.known.len() < LIMIT || self.known.contains_key(&key) {
+            self.known.insert(key, diagram);
         }
-        self.known.insert(key, diagram);
     }
 
     /// Whether a layout was asked for and has not arrived.
     pub fn waiting(&self) -> bool {
         !self.asked.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Diagrams, LIMIT};
+
+    #[test]
+    fn excess_diagrams_fall_back_without_restarting_pending_layouts() {
+        let mut diagrams = Diagrams::default();
+        for i in 0..LIMIT {
+            assert!(diagrams.get(&i.to_string(), 80).is_none());
+        }
+        assert!(matches!(diagrams.get("extra", 80), Some(None)));
+        for (source, width) in diagrams.take_wanted() {
+            diagrams.insert(source, width, None);
+        }
+        assert!(!diagrams.waiting());
+        for i in 0..LIMIT {
+            assert!(matches!(diagrams.get(&i.to_string(), 80), Some(None)));
+        }
+        assert!(matches!(diagrams.get("extra", 80), Some(None)));
+        assert!(!diagrams.waiting());
     }
 }
 

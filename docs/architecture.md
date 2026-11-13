@@ -52,7 +52,7 @@ Configuration is every `.plasma/` layer from `~/.plasma` down to the working dir
   price = { input = 0.88, output = 0.88 }   # USD per million tokens
   ```
 
-- A key comes from the cell's env var, else from `<cred_dir>/<cell name>`; it is never logged. `Auth::ChatGpt` cells use the ChatGPT subscription login (`login_url`, `callback`, `complete_login`); its token lives in `<cred_dir>/chatgpt.toml` (0600) and refreshes on demand. Anthropic is API-key only.
+- A key comes from the cell's env var, else from `<cred_dir>/<cell name>`; it is never logged. `Auth::ChatGpt` cells use the ChatGPT subscription login (`login_url`, `callback`, `complete_login`); its token lives in `<cred_dir>/chatgpt.toml` (0600) and refreshes on demand. The Anthropic cell uses an API key.
 
 ## Step loop (Rust)
 

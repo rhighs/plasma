@@ -7,12 +7,14 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+log = "0.4"
 bytes = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 ignore = "0.4"
+mmdflux = { version = "2.6.1", default-features = false }
 plasma-kernel = { path = "../plasma-kernel" }
 plasma-protocol = { path = "../plasma-protocol" }
 plasma-provider = { path = "../plasma-provider" }
@@ -21,6 +23,7 @@ plasma-workflow = { path = "../plasma-workflow" }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "net", "process", "rt", "sync", "time"] }
 tokio-util = { version = "0.7", default-features = false }
+unicode-width = "0.2"
 
 [dev-dependencies]
 plasma-mcp = { path = "../plasma-mcp" }

@@ -1658,6 +1658,36 @@ fn bodies_of(b: &Arc<Mutex<Vec<Value>>>) -> Result<Vec<Value>, Box<dyn std::erro
 }
 
 #[tokio::test]
+async fn claude_code_fails_closed_until_the_backend_is_integrated() -> Test {
+    let e = env()?;
+    let mut c = cfg(&e.data, "http://127.0.0.1:1/v1");
+    c.model = Some("claude-code".into());
+    let (k, sid, _) = open(&e, c).await?;
+
+    for model in ["claude-code", "claude-code#high"] {
+        assert!(matches!(
+            k.set_model(&sid, model).await,
+            Err(Error::NoModel(message)) if message.contains("backend is not integrated")
+        ));
+        assert!(matches!(
+            k.create(NewSession {
+                directory: e.work.display().to_string(),
+                model: Some(model.into()),
+                ..NewSession::default()
+            }).await,
+            Err(Error::NoModel(message)) if message.contains("backend is not integrated")
+        ));
+    }
+    assert!(matches!(
+        k.prompt(&sid, "r1", "hello").await,
+        Err(Error::NoModel(message)) if message.contains("backend is not integrated")
+    ));
+    assert!(of(&events(&k, &sid).await?, kind::PROMPT_QUEUED).is_empty());
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_request_carries_the_models_output_cap_and_the_configured_effort() -> Test {
     let e = env()?;
     let (url, bodies) = serve(vec![text("a"), text("b")]).await?;
@@ -2146,6 +2176,92 @@ async fn tool_parts(k: &Kernel, sid: &str) -> Result<Vec<Value>, Box<dyn std::er
         .filter(|p| p.kind == "tool")
         .map(|p| p.data.clone())
         .collect())
+}
+
+#[tokio::test]
+async fn session_errors_are_scoped_to_the_current_session() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![
+        tool("c1", "read", json!({"path": "other-missing"})),
+        text("done"),
+        tool("c2", "read", json!({"path": "own-missing"})),
+        tool("c3", "session_errors", json!({})),
+        tool("c4", "session_errors", json!({"session_id": "other"})),
+        text("done"),
+    ])
+    .await?;
+    let (k, other, mut rx) = open(&e, allow_all(&e.data, &url)?).await?;
+    turn(&k, &mut rx, &other, "r1", "go").await?;
+    let sid = session(&k, &e).await?;
+    turn(&k, &mut rx, &sid, "r2", "go").await?;
+
+    let parts = tool_parts(&k, &sid).await?;
+    let result: Value = serde_json::from_str(parts[1]["output"].as_str().ok_or("no output")?)?;
+    assert_eq!(result["errors"].as_array().ok_or("no errors")?.len(), 1);
+    assert_eq!(result["errors"][0]["tool"], "read");
+    assert!(result.to_string().contains("own-missing"));
+    assert!(!result.to_string().contains("other-missing"));
+    assert_eq!(parts[2]["status"], "error");
+    assert!(
+        parts[2]["output"]
+            .as_str()
+            .ok_or("no output")?
+            .contains("expected an empty object")
+    );
+    assert!(
+        tool_names(&bodies.lock().map_err(|_| "lock")?[2]).contains(&"session_errors".to_owned())
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn session_errors_report_nonzero_shell_exits_without_matching_output_text() -> Test {
+    let e = env()?;
+    std::fs::write(e.work.join("output.txt"), "Exit code: 9")?;
+    let (url, _) = serve(vec![
+        tool("c1", "shell", json!({"command": "echo 'Exit code: 9'"})),
+        tool("c2", "read", json!({"path": "output.txt"})),
+        tool("c3", "shell", json!({"command": "echo failed; exit 3"})),
+        tool("c4", "session_errors", json!({})),
+        text("done"),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, allow_all(&e.data, &url)?).await?;
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
+
+    let parts = tool_parts(&k, &sid).await?;
+    assert_eq!(parts[0]["exit"], 0);
+    assert_eq!(parts[2]["status"], "completed");
+    assert_eq!(parts[2]["exit"], 3);
+    let result: Value = serde_json::from_str(parts[3]["output"].as_str().ok_or("no output")?)?;
+    let errors = result["errors"].as_array().ok_or("no errors")?;
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0]["tool"], "shell");
+    assert_eq!(errors[0]["error"], "failed\nExit code: 3");
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn session_errors_obey_permission_denials() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![tool("c1", "session_errors", json!({})), text("done")]).await?;
+    let mut c = allow_all(&e.data, &url)?;
+    c.rules
+        .push(Rule::new("session_errors", "*", Action::Deny)?);
+    let (k, sid, mut rx) = open(&e, c).await?;
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
+    let parts = tool_parts(&k, &sid).await?;
+    assert_eq!(parts[0]["status"], "error");
+    assert!(
+        parts[0]["output"]
+            .as_str()
+            .ok_or("no output")?
+            .contains("denied")
+    );
+    k.shutdown().await;
+    Ok(())
 }
 
 #[tokio::test]

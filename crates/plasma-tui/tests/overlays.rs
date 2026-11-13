@@ -391,6 +391,59 @@ fn a_switch_emits_the_recent_page_and_a_reemit_keeps_the_whole_window() -> Test 
 }
 
 #[test]
+fn history_pages_wait_for_mermaid_results_before_emitting() -> Test {
+    for full in [false, true] {
+        let mut state = fixture::ready();
+        let source = "graph LR\n  A --> B";
+        let unsupported = "pie\n  title Unsupported";
+        fixture::load(
+            &mut state,
+            vec![fixture::assistant(
+                "msg_a",
+                1_100.0,
+                2_500.0,
+                vec![fixture::text(&format!(
+                    "```mermaid\n{source}\n```\n\n```mermaid\n{unsupported}\n```"
+                ))],
+            )],
+        );
+        let mut renderer = Renderer::new(theme());
+        let page = |renderer: &mut Renderer| {
+            if full {
+                plasma_tui::runtime::reemit(renderer, &state, 5_000.0, 80)
+            } else {
+                emission(renderer, &state, 5_000.0, 80)
+            }
+        };
+        assert!(page(&mut renderer).is_none());
+        let wanted = renderer.take_diagrams();
+        assert_eq!(wanted.len(), 2);
+        let (first, width) = wanted
+            .iter()
+            .find(|(s, _)| s.as_str() == source)
+            .ok_or("no flow")?;
+        let diagram = serde_json::from_value(serde_json::json!({
+            "kind": "flowchart",
+            "lines": [[{ "text": "rendered flow", "style": "node" }]]
+        }))?;
+        renderer.insert_diagram(first.clone(), *width, Some(diagram));
+        assert!(page(&mut renderer).is_none());
+        let (second, width) = wanted
+            .iter()
+            .find(|(s, _)| s.as_str() == unsupported)
+            .ok_or("no unsupported diagram")?;
+        renderer.insert_diagram(second.clone(), *width, None);
+        let page = page(&mut renderer).ok_or("no page after diagrams resolved")?;
+        let rendered = text(&page.rows);
+        assert!(rendered.contains("rendered flow"), "{rendered}");
+        assert!(!rendered.contains("A --> B"), "{rendered}");
+        assert!(rendered.contains("title Unsupported"), "{rendered}");
+        assert_eq!(page.ids.len(), 1);
+    }
+    Ok(())
+}
+
+#[test]
 fn rejected_prompts_and_permission_answers_commit_their_records() {
     let mut state = fixture::ready();
     state.composer.set_draft("please deploy");

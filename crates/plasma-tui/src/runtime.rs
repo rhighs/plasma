@@ -272,6 +272,7 @@ enum Press {
     Down,
     Drag,
     Up,
+    Move,
 }
 
 /// The page a switch or a re-emit writes to scrollback.
@@ -303,12 +304,15 @@ pub fn reemit(
         output.rows.extend(renderer.render_item(item, now, width));
         output.rows.push(Line::default());
     }
+    if renderer.markdown_mut().diagrams_mut().waiting() {
+        return None;
+    }
     Some(output)
 }
 
 /// Render the recent page for one session: the last 50 messages plus the last
 /// turn, an omission line when older history exists, and one blank row between
-/// blocks. `None` when there is no session.
+/// blocks. `None` when there is no session or a diagram is still rendering.
 pub fn emission(
     renderer: &mut Renderer,
     state: &AppState,
@@ -354,6 +358,9 @@ pub fn emission(
         output.ids.push(item.id().clone());
         output.rows.extend(renderer.render_item(*item, now, width));
         output.rows.push(Line::default());
+    }
+    if renderer.markdown_mut().diagrams_mut().waiting() {
+        return None;
     }
     Some(output)
 }
@@ -450,6 +457,7 @@ pub struct Runtime {
     effects: Vec<Effect>,
     keymap: KeyMap,
     keys: KeyState,
+    hover: Option<(u16, u16)>,
     /// The fullscreen mouse selection, and whether the next frame copies it.
     selection: Option<crate::select::Selection>,
     copy_selection: bool,
@@ -610,6 +618,7 @@ impl Runtime {
             effects: Vec::new(),
             keymap,
             keys: KeyState::default(),
+            hover: None,
             selection: None,
             copy_selection: false,
             select_map: crate::select::Map::default(),
@@ -686,12 +695,17 @@ impl Runtime {
                 self.draw()
                     .map_err(|error| format!("render failed: {error}"))?;
                 self.dirty = false;
-                self.effects.extend(
-                    self.renderer
-                        .take_diagrams()
-                        .into_iter()
-                        .map(|(source, width)| Effect::RenderMermaid { source, width }),
-                );
+                self.effects
+                    .extend(
+                        self.renderer
+                            .take_diagrams()
+                            .into_iter()
+                            .map(|(source, width)| Effect::RenderMermaid {
+                                source,
+                                width,
+                                ascii: self.theme.glyph_tier() == crate::theme::GlyphTier::Ascii,
+                            }),
+                    );
                 self.spawn_effects();
                 if let Some(at) = self.handshake_at.take() {
                     self.log.event(&format!(
@@ -740,7 +754,14 @@ impl Runtime {
         match input {
             Input::Mouse(press, column, row) => {
                 match press {
+                    Press::Move => {
+                        if self.hover == Some((column, row)) {
+                            return;
+                        }
+                        self.hover = Some((column, row));
+                    }
                     Press::Down => {
+                        self.hover = None;
                         self.chrome_press = None;
                         match crate::select::Selection::start(&self.select_map, column, row) {
                             Some(selection) => self.selection = Some(selection),
@@ -748,6 +769,9 @@ impl Runtime {
                         }
                     }
                     Press::Drag | Press::Up => {
+                        if press == Press::Up {
+                            self.hover = Some((column, row));
+                        }
                         if self.chrome_press.is_none()
                             && let Some(selection) = &mut self.selection
                         {
@@ -790,11 +814,15 @@ impl Runtime {
                 self.scroll_transcript(delta);
             }
             Input::Resize => {
+                self.hover = None;
                 self.keys.cancel();
                 self.dirty = true;
             }
             Input::Focus(focused) => {
                 self.focused = focused;
+                if !focused {
+                    self.hover = None;
+                }
                 if focused {
                     self.attention = false;
                     self.write_title(false);
@@ -1523,6 +1551,7 @@ impl Runtime {
         if active_after != active_before {
             self.renderer.reset();
             self.emitted = None;
+            self.reemit_all = false;
             self.view.popup = None;
             self.record_reload_state();
             // `session.thinking` from `[tui]` is the default for a session
@@ -1759,6 +1788,7 @@ impl Runtime {
         self.renderer
             .set_clickable(self.mode == ScreenMode::Fullscreen);
         self.click_rows.clear();
+        self.hover = None;
         self.emitted = None;
         self.last_area = Rect::default();
         self.state.scroll.follow();
@@ -1854,16 +1884,35 @@ impl Runtime {
         }
         self.select_map =
             crate::select::selectable(&screen, &prompt, Rect::new(0, 0, width, size.height));
+        let hover = if self.view.popup.is_none() && self.state.overlays.is_empty() {
+            self.hover.and_then(|position| {
+                hover_target(
+                    position,
+                    width,
+                    &self.agent_hits,
+                    self.breadcrumb_row,
+                    self.click_top,
+                    &self.click_rows,
+                )
+            })
+        } else {
+            None
+        };
         let map = &self.select_map;
         let selection = self.selection;
         let copy = std::mem::take(&mut self.copy_selection);
         let mut copied = None;
         self.terminal.terminal_mut().draw(|frame| {
             render_screen(frame, &screen, theme);
+            if let Some(selection) = selection
+                && copy
+            {
+                copied = Some(selection.text(map, frame.buffer_mut()));
+            }
+            if let Some(hover) = hover {
+                paint_hover(frame.buffer_mut(), hover, theme);
+            }
             if let Some(selection) = selection {
-                if copy {
-                    copied = Some(selection.text(map, frame.buffer_mut()));
-                }
                 selection.paint(map, frame.buffer_mut());
             }
         })?;
@@ -1885,8 +1934,7 @@ impl Runtime {
         let active = self.state.active_session().map(str::to_string);
         let now = self.state.connection.now();
 
-        let reemit_all = std::mem::take(&mut self.reemit_all);
-        let page = if reemit_all {
+        let page = if self.reemit_all {
             reemit(&mut self.renderer, &self.state, now, width)
         } else if self.emitted != active
             && active.is_some()
@@ -1899,6 +1947,7 @@ impl Runtime {
             None
         };
         if let Some(page) = page {
+            self.reemit_all = false;
             let mut rows = Vec::new();
             if let Some(omitted) = page.omitted {
                 rows.push(omitted);
@@ -2369,6 +2418,7 @@ fn spawn_input(tx: UnboundedSender<Input>) {
                         MouseEventKind::Drag(MouseButton::Left) => {
                             Input::Mouse(Press::Drag, mouse.column, mouse.row)
                         }
+                        MouseEventKind::Moved => Input::Mouse(Press::Move, mouse.column, mouse.row),
                         MouseEventKind::Up(MouseButton::Left) => {
                             Input::Mouse(Press::Up, mouse.column, mouse.row)
                         }
@@ -2445,6 +2495,59 @@ fn spawn_events(
     });
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Hover {
+    Agent(u16),
+    Action(u16),
+}
+
+fn hover_target(
+    (column, row): (u16, u16),
+    width: u16,
+    agents: &[(u16, String)],
+    breadcrumb: Option<u16>,
+    click_top: u16,
+    clicks: &[Option<transcript::Fold>],
+) -> Option<Hover> {
+    if column >= width {
+        return None;
+    }
+    if agents.iter().any(|(y, _)| *y == row) {
+        return Some(Hover::Agent(row));
+    }
+    if breadcrumb == Some(row)
+        || row
+            .checked_sub(click_top)
+            .and_then(|index| clicks.get(usize::from(index)))
+            .is_some_and(Option::is_some)
+    {
+        return Some(Hover::Action(row));
+    }
+    None
+}
+
+fn paint_hover(buffer: &mut ratatui::buffer::Buffer, hover: Hover, theme: Theme) {
+    let area = buffer.area;
+    match hover {
+        Hover::Agent(row) if row >= area.top() && row < area.bottom() && area.width > 0 => {
+            let cell = &mut buffer[(area.x, row)];
+            if cell.symbol().trim().is_empty() {
+                cell.set_symbol(theme.arrow())
+                    .set_style(theme.style(TextRole::Dim));
+            }
+        }
+        Hover::Action(row) if row >= area.top() && row < area.bottom() => {
+            for column in area.left()..area.right() {
+                let cell = &mut buffer[(column, row)];
+                if !cell.symbol().trim().is_empty() {
+                    cell.set_style(cell.style().patch(theme.style(TextRole::Hover)));
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 fn agent_hits(
     panel: &agents::AgentPanel,
     focus: Option<usize>,
@@ -2495,6 +2598,53 @@ fn themed(theme: Theme, settings: &plasma_tui_core::Settings) -> Theme {
 mod mouse_tests {
     use super::*;
     use plasma_protocol::TaskStatus;
+
+    #[test]
+    fn hover_uses_actionable_rows() {
+        let agents = vec![(2, "child".to_owned())];
+        let clicks = vec![None, Some(transcript::Fold::Call("tool".to_owned()))];
+        let target = |position| hover_target(position, 80, &agents, Some(4), 6, &clicks);
+        assert_eq!(target((0, 2)), Some(Hover::Agent(2)));
+        assert_eq!(target((79, 4)), Some(Hover::Action(4)));
+        assert_eq!(target((10, 7)), Some(Hover::Action(7)));
+        assert_eq!(target((10, 6)), None);
+        assert_eq!(target((80, 2)), None);
+    }
+
+    #[test]
+    fn hover_paints_with_theme_across_tiers() {
+        use crate::theme::{ColorTier, GlyphTier};
+        use ratatui::style::Modifier;
+
+        for color in [
+            ColorTier::TrueColor,
+            ColorTier::Ansi256,
+            ColorTier::Ansi16,
+            ColorTier::Mono,
+        ] {
+            for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
+                let theme = Theme::new(color, glyph, false);
+                let mut buffer = ratatui::buffer::Buffer::empty(Rect::new(0, 0, 8, 2));
+                buffer[(1, 1)]
+                    .set_symbol("x")
+                    .set_style(theme.style(TextRole::Error));
+                let original = buffer[(1, 1)].style();
+                paint_hover(&mut buffer, Hover::Agent(0), theme);
+                paint_hover(&mut buffer, Hover::Action(1), theme);
+                assert_eq!(buffer[(0, 0)].symbol(), theme.arrow());
+                buffer[(0, 0)].set_style(theme.style(TextRole::FormSelected));
+                let focused = buffer[(0, 0)].clone();
+                paint_hover(&mut buffer, Hover::Agent(0), theme);
+                assert_eq!(buffer[(0, 0)], focused);
+                assert_eq!(
+                    buffer[(1, 1)].fg,
+                    original.fg.unwrap_or(ratatui::style::Color::Reset)
+                );
+                assert!(buffer[(1, 1)].modifier.contains(Modifier::UNDERLINED));
+                assert!(!buffer[(0, 1)].modifier.contains(Modifier::UNDERLINED));
+            }
+        }
+    }
 
     #[test]
     fn agent_hit_rows_follow_window_and_clipping() {

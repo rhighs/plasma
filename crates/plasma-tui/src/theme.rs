@@ -197,6 +197,8 @@ pub enum TextRole {
     /// The row under the pointer in a navigable list, with its pointer and
     /// the item it opens, such as the selected phase or agent of a workflow.
     Selected,
+    /// An actionable row under the mouse.
+    Hover,
     /// A surface's own name, such as a workflow's name over its phases.
     Title,
     /// Text plasma or an ACLP server added to the conversation on its own.
@@ -221,7 +223,7 @@ impl TextRole {
     /// The Console RGB value for a role.
     pub fn rgb(self) -> (u8, u8, u8) {
         match self {
-            Self::Primary | Self::User => (0xe6, 0xe7, 0xea),
+            Self::Primary | Self::User | Self::Hover => (0xe6, 0xe7, 0xea),
             Self::Prompt => (0xff, 0x8f, 0x2e),
             Self::Dim => (0x8b, 0x90, 0x9c),
             // At least 3:1 on common dark backgrounds and on white.
@@ -310,7 +312,9 @@ impl TextRole {
     /// Console palette is closer to grey than to its own hue.
     pub fn ansi16(self) -> Color {
         match self {
-            Self::Primary | Self::User | Self::Code | Self::InlineCode => Color::Reset,
+            Self::Primary | Self::User | Self::Code | Self::InlineCode | Self::Hover => {
+                Color::Reset
+            }
             Self::ComposerMarker | Self::ComposerText | Self::DiagramText => Color::Reset,
             Self::DiagramEdge => Color::Cyan,
             Self::DiagramLine
@@ -646,6 +650,9 @@ impl Theme {
 
     /// The style for a semantic role. Emphasis survives mono.
     pub fn style(self, role: TextRole) -> Style {
+        if role == TextRole::Hover {
+            return Style::default().add_modifier(Modifier::UNDERLINED);
+        }
         let style = match self.fg(role) {
             Some(color) => Style::default().fg(color),
             None => Style::default(),

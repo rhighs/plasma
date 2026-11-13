@@ -1,3 +1,4 @@
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -87,14 +88,29 @@ async fn spawn(l: &Loaded, yolo: bool) -> Result<Reg, String> {
     let log = l.paths.data.join("log");
     std::fs::create_dir_all(&log).map_err(|e| format!("{}: {e}", log.display()))?;
     let log = log.join("server.log");
-    if std::fs::metadata(&log).is_ok_and(|m| m.len() > LOG_CAP) {
-        let _ = std::fs::rename(&log, log.with_extension("log.1"));
+    let rotated = log.with_extension("log.1");
+    match std::fs::File::open(&rotated) {
+        Ok(file) => file
+            .set_permissions(std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| format!("{}: {e}", rotated.display()))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("{}: {e}", rotated.display())),
     }
-    let out = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&log)
-        .map_err(|e| format!("{}: {e}", log.display()))?;
+    let open_log = || {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .open(&log)?;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        Ok::<_, std::io::Error>(file)
+    };
+    let mut out = open_log().map_err(|e| format!("{}: {e}", log.display()))?;
+    if out.metadata().is_ok_and(|m| m.len() > LOG_CAP)
+        && std::fs::rename(&log, log.with_extension("log.1")).is_ok()
+    {
+        out = open_log().map_err(|e| format!("{}: {e}", log.display()))?;
+    }
     let err = out.try_clone().map_err(|e| e.to_string())?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut cmd = std::process::Command::new(exe);

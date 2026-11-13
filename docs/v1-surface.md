@@ -21,6 +21,7 @@ Guidelines applied: `general/rust` (`GEN-RS-001`–`GEN-RS-020`),
 | Operation | Method | Path |
 | --- | --- | --- |
 | `server.info` | GET | `/api/info` |
+| `mermaid.render` | POST | `/api/mermaid` |
 | `config.get` | GET | `/api/config` |
 | `location.get` | GET | `/api/location` |
 | `vcs.get` | GET | `/api/vcs` |
@@ -106,7 +107,7 @@ Guidelines applied: `general/rust` (`GEN-RS-001`–`GEN-RS-020`),
 | `capsule.set` | PATCH | `/api/capsule/{name}` |
 | `capsule.update` | POST | `/api/capsule/update` |
 
-Kept: 76 of 87 operations.
+Kept: 77 of 87 operations.
 
 ## Deferred HTTP operations
 
@@ -122,9 +123,8 @@ Kept: 76 of 87 operations.
 | `integration.command.connect` | POST | `/api/integration/{integrationID}/connect/command` |
 | `integration.command.status` | GET | `/api/integration/{integrationID}/connect/command/{attemptID}` |
 | `session.contextBreakdown` | GET | `/api/session/{sessionID}/context/breakdown` |
-| `mermaid.render` | POST | `/api/mermaid` |
 
-Deferred: 11 of 87 operations.
+Deferred: 10 of 87 operations.
 
 ## Kept events
 
@@ -188,7 +188,7 @@ None. A deferred surface emits no events because its emitters are deleted with i
 | `fullscreen` | client |
 | `inline` | client |
 | `new` | client |
-| `clear` | client |
+| `clear` (`reset`) | client |
 | `sessions` | client |
 | `rename` | client |
 | `cd` | client |

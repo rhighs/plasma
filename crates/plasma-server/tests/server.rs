@@ -1153,3 +1153,65 @@ async fn skills_list_run_by_slash_and_turn_off_over_http() -> Test {
     h.shutdown().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn mermaid_renders_through_the_protocol_and_falls_back() -> Test {
+    let h = Harness::start(vec![]).await?;
+    let source = "flowchart TD\nA[Start] --> B[End]";
+    let unicode = h
+        .client
+        .render_mermaid(source, 80)
+        .await?
+        .ok_or("no unicode diagram")?;
+    assert_eq!(unicode.kind, "flowchart");
+    let text = unicode
+        .lines
+        .iter()
+        .flatten()
+        .map(|run| run.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(text.contains("Start") && text.contains("End"), "{text}");
+    assert!(text.chars().any(|c| !c.is_ascii()), "{text}");
+    let ascii = h
+        .client
+        .render_mermaid_with_glyphs(source, 80, true)
+        .await?
+        .ok_or("no ascii diagram")?;
+    let text = ascii
+        .lines
+        .iter()
+        .flatten()
+        .map(|run| run.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(text.is_ascii(), "{text}");
+    assert!(text.contains("Start") && text.contains("End"), "{text}");
+    assert!(
+        h.client
+            .render_mermaid("pie\n  title Unsupported", 80)
+            .await?
+            .is_none()
+    );
+    assert!(h.client.render_mermaid(source, 1).await?.is_none());
+    assert!(
+        h.client
+            .render_mermaid(&"x".repeat(2049), 80)
+            .await?
+            .is_none()
+    );
+    assert!(
+        h.client
+            .render_mermaid("graph TD\nA[\u{1b}[31m] --> B", 80)
+            .await?
+            .is_none()
+    );
+    let response = reqwest::Client::new()
+        .post(format!("{}api/mermaid", h.url))
+        .basic_auth("plasma", Some("pw"))
+        .json(&json!({"source": source, "width": -1}))
+        .send()
+        .await?;
+    assert_eq!(response.status(), 400);
+    Ok(())
+}

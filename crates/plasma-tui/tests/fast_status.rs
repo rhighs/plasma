@@ -14,7 +14,7 @@ fn context_usage_shows_percent_and_tokens_without_a_bar() {
     };
     let segments = layout::status_segments(&input);
     assert_eq!(segments[0].kind, SegmentKind::Context);
-    assert_eq!(segments[0].text(), "20% 40k tok/200k tok");
+    assert_eq!(segments[0].text(), "20% 40k/200k");
 }
 
 #[test]

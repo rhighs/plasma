@@ -317,6 +317,51 @@ fn the_server_outlives_a_tui_that_crashes() -> R {
     Ok(())
 }
 
+#[cfg(unix)]
+#[test]
+fn server_log_and_rotated_log_are_private() -> R {
+    use std::os::unix::fs::PermissionsExt;
+
+    let env = Env::new()?;
+    let log = env.data().join("log/server.log");
+    std::fs::create_dir_all(log.parent().ok_or("missing log directory")?)?;
+    let file = std::fs::File::create(&log)?;
+    file.set_len((5 << 20) + 1)?;
+    file.set_permissions(std::fs::Permissions::from_mode(0o644))?;
+    drop(file);
+
+    env.launch_and_leave(&env.root.join("w"), "a")?;
+    assert_eq!(std::fs::metadata(&log)?.permissions().mode() & 0o777, 0o600);
+    assert_eq!(
+        std::fs::metadata(log.with_extension("log.1"))?
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn existing_rotated_server_log_is_private_without_rotation() -> R {
+    use std::os::unix::fs::PermissionsExt;
+
+    let env = Env::new()?;
+    let rotated = env.data().join("log/server.log.1");
+    std::fs::create_dir_all(rotated.parent().ok_or("missing log directory")?)?;
+    std::fs::write(&rotated, "old log")?;
+    std::fs::set_permissions(&rotated, std::fs::Permissions::from_mode(0o644))?;
+
+    env.launch_and_leave(&env.root.join("w"), "a")?;
+    assert_eq!(
+        std::fs::metadata(&rotated)?.permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(std::fs::read_to_string(&rotated)?, "old log");
+    Ok(())
+}
+
 #[test]
 fn stop_ends_the_server_and_a_second_stop_says_so() -> R {
     let env = Env::new()?;

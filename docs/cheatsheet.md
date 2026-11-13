@@ -189,7 +189,7 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 | Command | Aliases | Key | Source | What it does |
 |---|---|---|---|---|
 | `/new` |  |  | client | Start a new session with the next prompt, keeping the model and agent. |
-| `/clear` |  |  | client | Like /new, and clear the screen. |
+| `/clear` | `/reset` |  | client | Like /new, and clear the screen. |
 | `/sessions` | `/resume`, `/continue` | `ctrl+s` | client | Switch to a session in any directory; tab limits the list to this one. |
 | `/rename [title]` |  |  | client | Rename the session; without a title the server writes one. |
 | `/fork` |  |  | client | Copy the session into a new one and switch to it. |
@@ -248,7 +248,7 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 
 Notes:
 
-- `/new` and `/clear` leave the session; the next prompt creates a new one with the agent and model of the session you left. `/clear` also clears the screen and its scrollback. Server data is never deleted.
+- `/new` and `/clear` leave the session; the next prompt creates a new one with the agent and model of the session you left. `/clear` (or `/reset`) also clears the screen and its scrollback. Server data is never deleted.
 - `/settings` and `/theme` write the `settings` object under `preferences` in `state.toml` (`$XDG_STATE_HOME/plasma/state.toml`); `config.toml` stays read-only. A `--screen` flag still wins over the stored screen.
 - `/sessions` lists every session of every directory, newest first, with its directory (`~` for home, cut in the middle when long); `tab` limits the list to the current directory and back, and the filter matches directory text too. Picking a session from another directory moves the client to that directory (the footer, file mentions and tool calls follow the session); a session whose directory no longer exists is dimmed with `(missing)` and refuses with a notice.
 - `/cd <directory>` works at any time, mid-session too: the session moves, and the client's location follows it once the server reports the new directory. The model can run one command elsewhere with the `shell` tool's optional `cwd`; a `cwd` outside the project root asks even where `shell` is allowed.

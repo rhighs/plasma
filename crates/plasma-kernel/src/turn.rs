@@ -24,7 +24,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     AgentSpec, Error, Invocation, Job, Kernel, Lifecycle, Pending, Resolved, Result, agent,
-    compact, ev, history, id, kind, model_ref, prompt, skills,
+    compact, ev, history, id, kind, model_ref, prompt, session_errors, skills,
 };
 
 /// Retries of a step that failed with a retryable error. Nothing of a failed
@@ -77,6 +77,8 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
             run.cancel = Some(cancel.clone());
             (job, cancel)
         };
+        let started = Instant::now();
+        log::debug!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "turn.start"}));
         let done = job.done.take();
         let cont = job
             .synthetic
@@ -93,6 +95,7 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
                 }
             }
         };
+        log::info!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "turn.finish", "reason": out.reason, "elapsed_ms": started.elapsed().as_millis()}));
         out.cont = cont;
         if !out.reason.is_empty()
             && let Err(e) = k.goal_step(&sid, &out).await
@@ -559,6 +562,9 @@ impl Kernel {
                 schema: t.schema,
             })
             .collect();
+        if allowed.is_none_or(|a| a.iter().any(|n| n == session_errors::NAME)) {
+            tools.push(session_errors::spec());
+        }
         tools.extend(
             self.inner
                 .mcp
@@ -673,6 +679,7 @@ impl Kernel {
             ])
             .await?;
             let started = Instant::now();
+            log::debug!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "step.start", "turn_id": turn_id, "step": step}));
             let d = self
                 .guard(
                     sid,
@@ -730,6 +737,7 @@ impl Kernel {
                     break (acc, end);
                 }
                 tries += 1;
+                log::info!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "step.retry", "turn_id": turn_id, "step": step, "attempt": tries, "wait_ms": wait.as_millis()}));
                 let wait_ms = i64::try_from(wait.as_millis()).unwrap_or(i64::MAX);
                 self.append(vec![ev(
                     sid,
@@ -760,6 +768,12 @@ impl Kernel {
                     break (acc, End::Cancelled);
                 }
             };
+            let outcome = match &end {
+                End::Done(_) => "completed",
+                End::Failed(_) => "failed",
+                End::Cancelled => "cancelled",
+            };
+            log::debug!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "step.finish", "turn_id": turn_id, "step": step, "outcome": outcome, "elapsed_ms": started.elapsed().as_millis(), "tool_calls": acc.calls.len(), "input_tokens": acc.usage.input, "output_tokens": acc.usage.output}));
             self.emit(sid, model_finished(sid, turn_id, &mid, &m.full, &acc, &end));
             let calls: Vec<(&Call, Value)> =
                 acc.calls.iter().map(|c| (c, input(&c.args))).collect();
@@ -995,6 +1009,8 @@ impl Kernel {
         rules: Rules,
         cancel: &CancellationToken,
     ) -> ToolRes {
+        let started = Instant::now();
+        log::debug!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "tool.start", "turn_id": owner.turn_id}));
         let (tx, mut rx) = mpsc::channel(64);
         let k = self.clone();
         let sid = owner.sid.clone();
@@ -1043,7 +1059,9 @@ impl Kernel {
         while let Ok(ch) = rx.try_recv() {
             delta(ch);
         }
-        self.unchanged(&sid, &name, &input, res).await
+        let res = self.unchanged(&sid, &name, &input, res).await;
+        log::debug!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "tool.finish", "ok": res.is_ok(), "elapsed_ms": started.elapsed().as_millis()}));
+        res
     }
 
     /// MCP tools ask under the tool name `mcp` with the full tool name as the
@@ -1062,6 +1080,38 @@ impl Kernel {
         }
         if name == skills::TOOL {
             return self.skill_tool(sid, &input, ctx).await;
+        }
+        if name == session_errors::NAME {
+            let session = self
+                .session(sid)
+                .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?;
+            let defs = agent::defs(Path::new(&session.directory));
+            let allowed = session
+                .parent_id
+                .as_ref()
+                .and(session.agent.as_deref())
+                .and_then(|a| agent::find(&defs, a))
+                .and_then(|d| d.tools.as_ref());
+            if allowed.is_some_and(|a| !a.iter().any(|n| n == session_errors::NAME)) {
+                return Err(plasma_tools::Error::Denied(
+                    "tool not available to this agent".into(),
+                ));
+            }
+            if !input.as_object().is_some_and(|o| o.is_empty()) {
+                return Err(plasma_tools::Error::Args("expected an empty object".into()));
+            }
+            plasma_tools::permit(ctx, session_errors::NAME, "*").await?;
+            let reader = self
+                .reader()
+                .await
+                .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?;
+            let events = reader
+                .aggregate(sid)
+                .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?;
+            return Ok(Output {
+                text: session_errors::collect(events).to_string(),
+                ..Output::default()
+            });
         }
         if !name.starts_with(plasma_mcp::PREFIX) {
             return plasma_tools::run(name, input, ctx).await;

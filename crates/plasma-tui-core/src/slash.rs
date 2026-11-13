@@ -697,12 +697,6 @@ pub(crate) fn effort(state: &mut AppState, name: &str) -> Vec<Effect> {
         );
         return Vec::new();
     }
-    if state.active_session().is_some() {
-        tell(
-            state,
-            &format!("effort {}", variant.as_deref().unwrap_or("default")),
-        );
-    }
     switch_model(state, &current.provider_id, &current.id, variant)
 }
 

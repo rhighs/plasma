@@ -508,3 +508,31 @@ async fn openai_drops_lookaround_patterns_and_names_a_nested_error() -> Test {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn chat_interleaved_tool_calls_keep_their_arguments() -> Test {
+    let data = concat!(
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"a\",\"function\":{\"name\":\"read\",\"arguments\":\"A\"}},{\"index\":1,\"id\":\"b\",\"function\":{\"name\":\"read\",\"arguments\":\"B\"}}]}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"1\"}},{\"index\":1,\"function\":{\"arguments\":\"2\"}}]}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+        "data: [DONE]\n\n"
+    );
+    let (out, _) = replay(Wire::OpenaiChat, vec![data.as_bytes().to_vec()], &request()).await?;
+    let args: Vec<_> = out
+        .into_iter()
+        .filter_map(|d| match d {
+            Ok(Delta::ToolArgs { idx, fragment }) => Some((idx, fragment)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        args,
+        vec![
+            (0, "A".into()),
+            (1, "B".into()),
+            (0, "1".into()),
+            (1, "2".into())
+        ]
+    );
+    Ok(())
+}

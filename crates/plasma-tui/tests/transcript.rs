@@ -1097,3 +1097,29 @@ fn a_failed_turn_renders_the_provider_message_in_the_transcript() -> Test {
     );
     Ok(())
 }
+
+#[test]
+fn an_unsupported_mermaid_fence_stays_code() -> Test {
+    let mut state = fixture::ready();
+    let source = "pie\n  title Unsupported";
+    fixture::load(
+        &mut state,
+        vec![fixture::assistant(
+            "msg_a",
+            1_100.0,
+            2_500.0,
+            vec![fixture::text(&format!("```mermaid\n{source}\n```"))],
+        )],
+    );
+    let mut renderer = Renderer::new(theme());
+    renderer.plan(&state.blocks(), &[], false, 5_000.0, 80);
+    let wanted = renderer.take_diagrams();
+    let [(asked, width)] = wanted.as_slice() else {
+        return Err(format!("one layout is asked for: {wanted:?}").into());
+    };
+    renderer.insert_diagram(asked.clone(), *width, None);
+    let plan = renderer.plan(&state.blocks(), &[], false, 5_100.0, 80);
+    let text = all_text(&transcript::commit_lines(&plan));
+    assert!(text.contains("title Unsupported"), "{text}");
+    Ok(())
+}

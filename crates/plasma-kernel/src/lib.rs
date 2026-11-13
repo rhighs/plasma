@@ -15,6 +15,7 @@ pub mod mcpcfg;
 pub mod mcpimport;
 mod notify;
 pub mod prompt;
+mod session_errors;
 pub mod skill;
 pub mod skills;
 pub mod stem;
@@ -1373,6 +1374,11 @@ impl Kernel {
             Some((m, e)) => (m, Some(e.parse::<Effort>().map_err(Error::NoModel)?)),
             None => (model, None),
         };
+        if model == "claude-code" {
+            return Err(Error::NoModel(
+                "claude-code is not available: the Claude Code backend is not integrated".into(),
+            ));
+        }
         let (name, id) = model.split_once('/').ok_or_else(|| {
             Error::NoModel(format!("model `{model}` must be written `<cell>/<model>`"))
         })?;

@@ -24,9 +24,11 @@ mod aclp;
 mod capsule;
 #[cfg(unix)]
 mod daemon;
+mod diagnostics;
 mod insights;
 mod keys;
 mod mcp;
+mod memory;
 mod paint;
 mod run;
 mod service;
@@ -38,6 +40,7 @@ const HELP: &str = "plasma {v}
   plasma run|ask [--model <cell>/<model>] <prompt>
   plasma serve|stop|init|trust|doctor|sessions|trace|insights
   plasma config|login|logout|mcp|aclp|capsule|stem|service <subcommand>
+  plasma memory|mem [arguments]
 docs: docs/cli.md";
 
 fn main() -> ExitCode {
@@ -52,6 +55,7 @@ fn main() -> ExitCode {
     };
     let res = rt.block_on(async {
         match args.first().map(String::as_str) {
+            Some("memory" | "mem") => memory::run(&args[1..]),
             Some("--version" | "-V") => {
                 println!("plasma {VERSION}");
                 Ok(0)
@@ -680,6 +684,7 @@ struct RegFile<'a> {
 /// Opens the store and serves it. `None` when another process holds the
 /// store; its registration names the server to use instead.
 async fn start(l: &Loaded, port: u16, yolo: bool) -> Result<Option<Running>, String> {
+    diagnostics::init();
     std::fs::create_dir_all(&l.paths.data).map_err(|e| e.to_string())?;
     let mut cfg = plasma_kernel::Config::new(l.cells.clone(), l.paths.creds());
     cfg.model = l.model.clone();
