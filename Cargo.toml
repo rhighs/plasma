@@ -17,6 +17,12 @@ unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
 
+[profile.dev]
+debug = 0
+incremental = false
+opt-level = "s"
+codegen-units = 1
+
 # The replay bench asserts the 60 Hz frame budget inside `cargo test`, so the
 # test profile is optimized; debug assertions stay on.
 [profile.test]
