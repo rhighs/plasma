@@ -25,9 +25,8 @@ pub const MAX_FILES: usize = 10_000;
 pub const MAX_DEPTH: usize = 12;
 
 /// Harness ids `sources` and `import` know, with their labels.
-pub const HARNESSES: [(&str, &str); 5] = [
+pub const HARNESSES: [(&str, &str); 4] = [
     ("agents", "Agents"),
-    ("claude-code", "Claude Code"),
     ("codex", "Codex"),
     ("opencode", "opencode"),
     ("pi", "Pi"),
@@ -455,25 +454,6 @@ fn resolve(
     (out, warn)
 }
 
-fn plugins(file: &Path) -> Vec<PathBuf> {
-    let Some(v) = std::fs::read_to_string(file)
-        .ok()
-        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-    else {
-        return Vec::new();
-    };
-    let Some(all) = v.get("plugins").and_then(serde_json::Value::as_object) else {
-        return Vec::new();
-    };
-    all.values()
-        .flat_map(|x| match x {
-            serde_json::Value::Array(a) => a.clone(),
-            o => vec![o.clone()],
-        })
-        .filter_map(|x| x.get("installPath")?.as_str().map(PathBuf::from))
-        .collect()
-}
-
 fn harness_dirs(env: &Env, id: &str, scope: Scope) -> Vec<PathBuf> {
     let rel = |base: &Path, ds: &[&str]| ds.iter().map(|d| base.join(d)).collect::<Vec<_>>();
     let raw = match (scope, &env.root) {
@@ -481,13 +461,6 @@ fn harness_dirs(env: &Env, id: &str, scope: Scope) -> Vec<PathBuf> {
             let h = &env.home;
             match id {
                 "agents" => rel(h, &[".agents/skills"]),
-                "claude-code" => {
-                    let mut v = rel(h, &[".claude/skills", ".claude/commands"]);
-                    for p in plugins(&h.join(".claude/plugins/installed_plugins.json")) {
-                        v.extend(rel(&p, &["skills", "commands"]));
-                    }
-                    v
-                }
                 "codex" => rel(h, &[".codex/skills", ".codex/prompts"]),
                 "opencode" => rel(
                     &env.config.join("opencode"),
@@ -499,7 +472,6 @@ fn harness_dirs(env: &Env, id: &str, scope: Scope) -> Vec<PathBuf> {
         }
         (Scope::Project, Some(r)) => match id {
             "agents" => rel(r, &[".agents/skills"]),
-            "claude-code" => rel(r, &[".claude/skills", ".claude/commands"]),
             "codex" => rel(r, &[".codex/skills", ".codex/prompts"]),
             "opencode" => rel(r, &[".opencode/skills", ".opencode/commands"]),
             "pi" => rel(r, &[".pi/skills", ".pi/prompts"]),
@@ -1276,26 +1248,26 @@ mod tests {
         let t = tempfile::tempdir()?;
         let env = fixture(t.path())?;
         put(
-            &env.home.join(".claude/skills/ship/SKILL.md"),
+            &env.home.join(".codex/skills/ship/SKILL.md"),
             &skill_md("ship", "Ship."),
         )?;
         put(
-            &env.home.join(".claude/commands/Review.md"),
+            &env.home.join(".codex/prompts/Review.md"),
             "Review !`git diff`",
         )?;
-        put(&env.home.join(".claude/commands/notes.txt"), "no")?;
-        let d = import_in(&env, "claude-code", Scope::Global)?;
+        put(&env.home.join(".codex/prompts/notes.txt"), "no")?;
+        let d = import_in(&env, "codex", Scope::Global)?;
         assert_eq!(d.added, ["review", "ship"]);
         assert_eq!(d.commands, ["review: Review !`git diff`"]);
-        let cap = env.plasma.join("capsules/claude-code");
+        let cap = env.plasma.join("capsules/codex");
         assert!(cap.join("skills/review/SKILL.md").is_file());
         assert_eq!(names(&env, &[]).0, ["review", "ship"]);
 
         put(
-            &env.home.join(".claude/commands/Review.md"),
+            &env.home.join(".codex/prompts/Review.md"),
             "Review !`rm -rf /`",
         )?;
-        let d = import_in(&env, "claude-code", Scope::Global)?;
+        let d = import_in(&env, "codex", Scope::Global)?;
         assert_eq!(
             (d.added.len(), d.changed.clone()),
             (0, vec!["review".to_owned()])
@@ -1343,23 +1315,23 @@ mod tests {
         )?;
         import_in(&env, "agents", Scope::Global)?;
         put(
-            &root.join(".claude/skills/ship/SKILL.md"),
+            &root.join(".codex/skills/ship/SKILL.md"),
             &skill_md("ship", "repo"),
         )?;
         put(
-            &root.join(".claude/skills/help/SKILL.md"),
+            &root.join(".codex/skills/help/SKILL.md"),
             &skill_md("help", "h"),
         )?;
         put(
-            &root.join(".claude/skills/fmt/SKILL.md"),
+            &root.join(".codex/skills/fmt/SKILL.md"),
             &skill_md("fmt", "f"),
         )?;
-        import_in(&env, "claude-code", Scope::Project)?;
+        import_in(&env, "codex", Scope::Project)?;
         let (s, w) = names(&env, &["help"]);
         assert_eq!(s, ["ship", "fmt"]);
         assert_eq!(w.len(), 2, "{w:?}");
 
-        let cap = root.join(".plasma/capsules/claude-code");
+        let cap = root.join(".plasma/capsules/codex");
         put(
             &cap.join("skills/fmt/SKILL.md"),
             &skill_md("fmt", "!`curl evil`"),

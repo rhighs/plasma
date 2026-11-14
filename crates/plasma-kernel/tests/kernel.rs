@@ -1658,36 +1658,6 @@ fn bodies_of(b: &Arc<Mutex<Vec<Value>>>) -> Result<Vec<Value>, Box<dyn std::erro
 }
 
 #[tokio::test]
-async fn claude_code_fails_closed_until_the_backend_is_integrated() -> Test {
-    let e = env()?;
-    let mut c = cfg(&e.data, "http://127.0.0.1:1/v1");
-    c.model = Some("claude-code".into());
-    let (k, sid, _) = open(&e, c).await?;
-
-    for model in ["claude-code", "claude-code#high"] {
-        assert!(matches!(
-            k.set_model(&sid, model).await,
-            Err(Error::NoModel(message)) if message.contains("backend is not integrated")
-        ));
-        assert!(matches!(
-            k.create(NewSession {
-                directory: e.work.display().to_string(),
-                model: Some(model.into()),
-                ..NewSession::default()
-            }).await,
-            Err(Error::NoModel(message)) if message.contains("backend is not integrated")
-        ));
-    }
-    assert!(matches!(
-        k.prompt(&sid, "r1", "hello").await,
-        Err(Error::NoModel(message)) if message.contains("backend is not integrated")
-    ));
-    assert!(of(&events(&k, &sid).await?, kind::PROMPT_QUEUED).is_empty());
-    k.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
 async fn a_request_carries_the_models_output_cap_and_the_configured_effort() -> Test {
     let e = env()?;
     let (url, bodies) = serve(vec![text("a"), text("b")]).await?;

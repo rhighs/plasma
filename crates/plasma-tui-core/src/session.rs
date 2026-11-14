@@ -28,6 +28,7 @@ pub struct SessionSummary {
     pub status: SessionStatus,
     /// The session metadata, where `/goal` keeps the goal.
     pub metadata: Option<serde_json::Value>,
+    metadata_event_time: Option<f64>,
     /// The model the session runs, as the server reported it.
     pub model_ref: Option<ModelRef>,
     /// The directory the session works in.
@@ -49,6 +50,7 @@ impl SessionSummary {
             updated: 0.0,
             status: SessionStatus::Idle,
             metadata: None,
+            metadata_event_time: None,
             model_ref: None,
             directory: None,
             missing: false,
@@ -67,6 +69,7 @@ impl SessionSummary {
             updated: info.time.updated,
             status: SessionStatus::Idle,
             metadata: info.metadata.clone(),
+            metadata_event_time: None,
             model_ref: info.model.clone(),
             directory: Some(info.location.directory.clone()),
             missing: info.missing,
@@ -138,6 +141,21 @@ impl Sessions {
             .entry(session_id.to_string())
             .or_insert_with(|| SessionSummary::new(session_id));
         entry.metadata = Some(metadata);
+        entry.metadata_event_time = None;
+    }
+
+    pub(crate) fn update_metadata(
+        &mut self,
+        session_id: &str,
+        metadata: serde_json::Value,
+        time: f64,
+    ) {
+        let entry = self
+            .entries
+            .entry(session_id.to_string())
+            .or_insert_with(|| SessionSummary::new(session_id));
+        entry.metadata = Some(metadata);
+        entry.metadata_event_time = Some(time);
     }
 
     /// Show an optimistic title change until the next session read.
@@ -160,12 +178,18 @@ impl Sessions {
 
     /// Insert or refresh a summary without dropping the local running state.
     pub fn insert(&mut self, info: &SessionInfo) {
-        let status = self
-            .entries
-            .get(&info.id)
-            .map_or(SessionStatus::Idle, |existing| existing.status);
         let mut summary = SessionSummary::from_info(info);
-        summary.status = status;
+        if let Some(existing) = self.entries.get(&info.id) {
+            summary.status = existing.status;
+            summary.metadata_event_time = existing.metadata_event_time;
+            // An equal millisecond cannot establish that the read includes the event.
+            if existing
+                .metadata_event_time
+                .is_some_and(|time| time >= info.time.updated)
+            {
+                summary.metadata = existing.metadata.clone();
+            }
+        }
         self.entries.insert(info.id.clone(), summary);
     }
 

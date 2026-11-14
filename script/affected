@@ -24,7 +24,10 @@ case "$src" in
   worktree) files=$( { git diff --name-only "$base"...HEAD; git diff --name-only HEAD; git ls-files --others --exclude-standard; } | sort -u ) ;;
 esac
 
-all=$(ls crates)
+all=$(for manifest in crates/*/Cargo.toml; do
+  crate=${manifest%/Cargo.toml}
+  printf '%s\n' "${crate#crates/}"
+done)
 if [ -z "$files" ]; then
   echo "affected: no changes"
   exit 0
@@ -33,7 +36,9 @@ fi
 if printf '%s\n' "$files" | grep -Eq '^(Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|clippy\.toml)$'; then
   set_=$all
 else
-  direct=$(printf '%s\n' "$files" | sed -n 's|^crates/\([^/]*\)/.*|\1|p' | sort -u)
+  direct=$(printf '%s\n' "$files" | sed -n 's|^crates/\([^/]*\)/.*|\1|p' | sort -u | while IFS= read -r c; do
+    if [ -f "crates/$c/Cargo.toml" ]; then printf '%s\n' "$c"; fi
+  done)
   if [ -z "$direct" ]; then
     echo "affected: nothing to build or test"
     exit 0

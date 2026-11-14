@@ -1,8 +1,7 @@
 //! The workflow surfaces: the live line, the across-session list, the
 //! workflow view with its agent cards, the save dialog and launch consent.
 //!
-//! The view follows Claude Code's `/workflows` dialog: states keep their
-//! semantic hues and the selection takes its own role.
+//! States keep their semantic hues and the selection takes its own role.
 
 pub mod approve;
 pub mod detail;

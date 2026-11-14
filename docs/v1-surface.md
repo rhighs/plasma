@@ -109,6 +109,9 @@ Guidelines applied: `general/rust` (`GEN-RS-001`–`GEN-RS-020`),
 
 Kept: 77 of 87 operations.
 
+Capsule imports support Agents, Codex, opencode and Pi. MCP imports support
+Codex, opencode and Endurance.
+
 ## Deferred HTTP operations
 
 | Operation | Method | Path |

@@ -32,6 +32,7 @@ pub struct AgentRow {
     pub session_id: Option<String>,
     /// The tree drawn before a nested agent, such as `│  └─ `.
     pub branch: String,
+    pub current: bool,
 }
 
 /// The agents of the active session that still run, as a tree in start
@@ -55,14 +56,58 @@ fn live(status: TaskStatus) -> bool {
     matches!(status, TaskStatus::Running | TaskStatus::Waiting)
 }
 
-/// Collect the tree for the active session.
+/// Collect the main session and its tree, even when viewing a child.
 pub fn panel(state: &AppState) -> AgentPanel {
     let Some(active) = state.active_session() else {
         return AgentPanel::default();
     };
+    let mut root = active;
+    let mut lineage = HashSet::new();
+    while lineage.insert(root.to_string()) {
+        let parent = state
+            .sessions
+            .get(root)
+            .and_then(|session| session.parent_id.as_deref())
+            .or_else(|| {
+                state.workflow.tasks().find_map(|task| {
+                    (task.session_id.as_deref() == Some(root)).then_some(task.parent_id.as_str())
+                })
+            });
+        let Some(parent) = parent.filter(|parent| !lineage.contains(*parent)) else {
+            break;
+        };
+        root = parent;
+    }
     let mut agents = Vec::new();
-    let mut seen = HashSet::from([active.to_string()]);
-    collect(state, active, None, &mut seen, &mut agents);
+    let mut seen = HashSet::from([root.to_string()]);
+    collect(state, root, None, &lineage, &mut seen, &mut agents);
+    if !agents.is_empty() {
+        let summary = state.sessions.get(root);
+        agents.insert(
+            0,
+            AgentRow {
+                name: "Main".to_string(),
+                title: summary
+                    .and_then(|session| session.title.clone())
+                    .unwrap_or_else(|| root.to_string()),
+                status: if state.sessions.is_running(root) {
+                    TaskStatus::Running
+                } else {
+                    TaskStatus::Completed
+                },
+                started: state
+                    .transcript
+                    .messages(root)
+                    .last()
+                    .map_or(0.0, |message| message.created),
+                completed: None,
+                activity: activity(state, root),
+                session_id: Some(root.to_string()),
+                branch: String::new(),
+                current: root == active,
+            },
+        );
+    }
     AgentPanel { agents }
 }
 
@@ -74,6 +119,7 @@ fn collect(
     state: &AppState,
     parent: &str,
     indent: Option<&str>,
+    lineage: &HashSet<String>,
     seen: &mut HashSet<String>,
     out: &mut Vec<AgentRow>,
 ) {
@@ -81,7 +127,14 @@ fn collect(
     let mut tasks: Vec<_> = state
         .workflow
         .tasks()
-        .filter(|task| task.parent_id == parent && live(task.status))
+        .filter(|task| {
+            task.parent_id == parent
+                && (live(task.status)
+                    || task
+                        .session_id
+                        .as_ref()
+                        .is_some_and(|id| lineage.contains(id)))
+        })
         .collect();
     tasks.sort_by(|left, right| {
         started(left)
@@ -103,6 +156,7 @@ fn collect(
                 .filter(|_| live(task.status))
                 .and_then(|session_id| activity(state, session_id)),
             session_id: task.session_id.clone(),
+            current: task.session_id.as_deref() == state.active_session(),
             branch: indent.map_or_else(String::new, |indent| {
                 format!("{indent}{}", if last { "└─ " } else { "├─ " })
             }),
@@ -113,7 +167,7 @@ fn collect(
             let nested = indent.map_or_else(String::new, |indent| {
                 format!("{indent}{}", if last { "   " } else { "│  " })
             });
-            collect(state, session_id, Some(&nested), seen, out);
+            collect(state, session_id, Some(&nested), lineage, seen, out);
         }
     }
 }
@@ -148,7 +202,7 @@ pub fn panel_lines(
     theme: Theme,
 ) -> Vec<Line<'static>> {
     let focus = focus.filter(|focus| *focus < panel.agents.len());
-    if panel.running() == 0 && focus.is_none() {
+    if panel.agents.is_empty() {
         return Vec::new();
     }
     let shown = window(panel, focus);
@@ -213,7 +267,7 @@ fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> L
     };
     let mut spans = vec![
         Span::styled(
-            if focused {
+            if focused || agent.current {
                 format!("{} ", theme.arrow())
             } else {
                 "  ".to_string()
@@ -233,6 +287,12 @@ fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> L
         Span::styled(separator.clone(), theme.style(TextRole::Faint)),
         Span::styled(sanitise(&agent.title), theme.style(TextRole::Dim)),
     ];
+    if agent.current {
+        spans.push(Span::styled(
+            " (current)",
+            theme.style(TextRole::FormSelected),
+        ));
+    }
     if agent.status == TaskStatus::Waiting {
         spans.push(Span::styled(
             format!("{separator}needs you · enter"),

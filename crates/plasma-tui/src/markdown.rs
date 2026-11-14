@@ -148,6 +148,9 @@ impl Markdown {
             let segment = text[frozen.boundary..boundary].to_string();
             let mut lines = self.parse(block, &segment, width, theme, visible);
             trim_trailing_blank(&mut lines);
+            if !frozen.lines.is_empty() && !lines.is_empty() {
+                frozen.lines.push(Line::default());
+            }
             frozen.lines.extend(lines);
             frozen.boundary = boundary;
         }

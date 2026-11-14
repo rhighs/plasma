@@ -1,7 +1,7 @@
-//! The workflow view, laid out the way Claude Code's `/workflows` detail is:
-//! the run's name, description and agent count over two boxed panes, the
-//! phases on the left and the selected phase's agents on the right. Opening
-//! an agent puts its card in the right pane. Below 64 columns the panes stack.
+//! The workflow view: the run's name, description and agent count over two
+//! boxed panes, with phases on the left and the selected phase's agents on
+//! the right. Opening an agent puts its card in the right pane. Below 64
+//! columns the panes stack.
 //!
 //! Every row is fitted to its column, so nothing wraps: titles and labels
 //! truncate with an ellipsis and the time column stays right-aligned.
@@ -966,7 +966,7 @@ impl<'a> Model<'a> {
         Line::from(spans)
     }
 
-    /// The key hint, in Claude Code's order.
+    /// The workflow key hints.
     fn footer(&self) -> Line<'static> {
         let theme = self.theme;
         let run = self.projection.run.as_ref();

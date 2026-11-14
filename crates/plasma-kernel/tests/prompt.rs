@@ -57,13 +57,9 @@ fn the_date_is_the_trailing_block_and_instructions_name_their_file_relative_to_c
 }
 
 #[test]
-fn project_agents_md_wins_over_claude_md_and_is_inlined_verbatim() -> Test {
+fn project_agents_md_is_inlined_verbatim() -> Test {
     let dir = tempfile::tempdir()?;
     std::fs::write(dir.path().join("AGENTS.md"), "Run cargo test.\n")?;
-    std::fs::write(
-        dir.path().join("CLAUDE.md"),
-        "Ignored when AGENTS.md exists.\n",
-    )?;
     std::fs::create_dir(dir.path().join(".git"))?;
     let env = Env::detect(dir.path());
     assert!(env.git);
@@ -74,25 +70,22 @@ fn project_agents_md_wins_over_claude_md_and_is_inlined_verbatim() -> Test {
                 && t == "Run cargo test.\n"
                 && p.starts_with(dir.path()))
     );
-    assert!(
-        env.instructions
-            .iter()
-            .all(|(p, _)| !p.ends_with("CLAUDE.md"))
-    );
     let s = build(&env);
     assert!(s.contains("git: yes"));
     assert!(s.contains("Run cargo test."));
-    assert!(!s.contains("Ignored when AGENTS.md exists."));
     Ok(())
 }
 
 #[test]
-fn claude_md_is_read_when_there_is_no_agents_md() -> Test {
+fn no_project_instructions_without_agents_md() -> Test {
     let dir = tempfile::tempdir()?;
-    std::fs::write(dir.path().join("CLAUDE.md"), "Prefer small commits.\n")?;
     let env = Env::detect(dir.path());
     assert!(!env.git);
-    assert!(build(&env).contains("Prefer small commits."));
+    assert!(
+        env.instructions
+            .iter()
+            .all(|(p, _)| !p.starts_with(dir.path()))
+    );
     Ok(())
 }
 

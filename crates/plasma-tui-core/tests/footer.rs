@@ -3,7 +3,7 @@
 mod common;
 
 use common::{Test, model, ready, send_json};
-use plasma_tui_core::{AppState, Msg, UsageLevel, update};
+use plasma_tui_core::{AppState, Effect, Msg, UsageLevel, update};
 use serde_json::json;
 
 /// A session that runs on the configured default model: the summary names no
@@ -192,6 +192,115 @@ fn the_footer_follows_the_goal_through_its_whole_life() -> Test {
         11.0,
         json!({ "sessionID": "ses_1", "metadata": {} }),
     )?;
+    assert_eq!(state.footer().goal, None);
+    Ok(())
+}
+
+#[test]
+fn session_reads_do_not_replace_newer_goal_events() -> Test {
+    let mut state = ready();
+    let mut old = common::session_info("ses_1", None, "old", 9.0, 0.0)?;
+    old.metadata = Some(json!({ "goal": { "text": "old", "status": "active" } }));
+    update(&mut state, Msg::SessionLoaded(Box::new(old.clone())));
+    update(
+        &mut state,
+        Msg::SelectSession {
+            session_id: "ses_1".into(),
+        },
+    );
+    goal_event(
+        &mut state,
+        "ses_1",
+        json!({ "text": "new", "status": "paused" }),
+    )?;
+
+    old.title = Some("refreshed".into());
+    update(&mut state, Msg::SessionLoaded(Box::new(old.clone())));
+    assert_eq!(state.footer().goal.ok_or("goal")?.text, "new");
+    assert_eq!(
+        state.sessions.get("ses_1").and_then(|s| s.title.as_deref()),
+        Some("refreshed")
+    );
+
+    update(&mut state, Msg::SessionsLoaded(vec![old.clone()]));
+    assert_eq!(state.footer().goal.ok_or("goal")?.text, "new");
+
+    send_json(
+        &mut state,
+        "evt_clear",
+        "session.updated",
+        11.0,
+        json!({ "sessionID": "ses_1", "metadata": {} }),
+    )?;
+    update(&mut state, Msg::SessionsLoaded(vec![old]));
+    assert_eq!(state.footer().goal, None);
+    Ok(())
+}
+
+#[test]
+fn failed_optimistic_goal_edit_allows_an_equal_time_reload() -> Test {
+    let mut state = ready();
+    state.unsupported = plasma_tui_core::Unsupported(&[]);
+    goal_event(
+        &mut state,
+        "ses_1",
+        json!({ "text": "confirmed", "status": "active" }),
+    )?;
+    assert!(matches!(
+        common::submitted(&mut state, "/goal optimistic").as_slice(),
+        [Effect::UpdateSession { .. }]
+    ));
+    assert_eq!(
+        state.footer().goal.ok_or("optimistic goal")?.text,
+        "optimistic"
+    );
+
+    update(
+        &mut state,
+        Msg::ActionFailed {
+            message: "PATCH failed".into(),
+        },
+    );
+    let mut info = common::session_info("ses_1", None, "", 10.0, 0.0)?;
+    info.metadata = Some(json!({ "goal": { "text": "confirmed", "status": "active" } }));
+    update(&mut state, Msg::SessionLoaded(Box::new(info)));
+    assert_eq!(
+        state.footer().goal.ok_or("restored goal")?.text,
+        "confirmed"
+    );
+    Ok(())
+}
+
+#[test]
+fn equal_session_reads_keep_goal_events_and_newer_updates_apply() -> Test {
+    let mut state = ready();
+    goal_event(
+        &mut state,
+        "ses_1",
+        json!({ "text": "event", "status": "active" }),
+    )?;
+    let mut info = common::session_info("ses_1", None, "refreshed", 10.0, 0.0)?;
+    info.metadata = Some(json!({ "goal": { "text": "stale", "status": "active" } }));
+    update(&mut state, Msg::SessionLoaded(Box::new(info.clone())));
+    assert_eq!(state.footer().goal.ok_or("goal")?.text, "event");
+    assert_eq!(
+        state.sessions.get("ses_1").and_then(|s| s.title.as_deref()),
+        Some("refreshed")
+    );
+
+    info.metadata = None;
+    update(&mut state, Msg::SessionsLoaded(vec![info.clone()]));
+    assert_eq!(state.footer().goal.ok_or("goal")?.text, "event");
+
+    goal_event(
+        &mut state,
+        "ses_1",
+        json!({ "text": "later event", "status": "paused" }),
+    )?;
+    assert_eq!(state.footer().goal.ok_or("goal")?.text, "later event");
+
+    info.time.updated = 11.0;
+    update(&mut state, Msg::SessionsLoaded(vec![info]));
     assert_eq!(state.footer().goal, None);
     Ok(())
 }

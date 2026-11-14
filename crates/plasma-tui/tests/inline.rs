@@ -85,13 +85,20 @@ fn every_restore_erases_the_inline_viewport_first() {
 }
 
 #[test]
+fn the_agents_panel_caps_at_ten_rows() {
+    let view = viewport_layout(Rect::new(0, 0, 80, 40), 1, 0, false, 20);
+    assert_eq!(view.agents.height, 10);
+}
+
+#[test]
 fn the_viewport_is_bounded_and_its_stack_never_overlaps() {
     assert_eq!(inline_height(8), 6);
     assert_eq!(inline_height(100), 22);
     let area = Rect::new(0, 0, 80, 24);
     let v = viewport_layout(area, 1, 3, true, 2);
     assert_eq!(v.status, Rect::new(0, 23, 80, 1));
-    assert_eq!(v.tail, Rect::new(0, 0, 80, 14));
+    assert_eq!(v.tail, Rect::new(0, 0, 80, 13));
+    assert_eq!(v.request.bottom() + 1, v.live.top());
     let stack = [
         v.tail, v.request, v.live, v.rule, v.prompt, v.bottom, v.agents, v.status,
     ];
@@ -265,6 +272,28 @@ fn the_composer_is_docked_at_the_bottom_with_the_notice_on_the_footer() -> Test 
             rows.iter().filter(|row| row.contains("deepseek")).count(),
             1
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn the_thinking_strip_has_a_blank_row_after_transcript_and_requests() -> Test {
+    for request in [Vec::new(), vec![Line::from("permission requested")]] {
+        let mut screen = composer_screen(80, "", None);
+        screen.request = request;
+        screen.live = Some(Line::from("thinking"));
+        let rows = draw(&screen, 80, 24)?;
+        let live = rows
+            .iter()
+            .position(|row| row == "thinking")
+            .ok_or("live")?;
+        assert!(rows[live - 1].is_empty(), "{rows:#?}");
+        let previous = if screen.request.is_empty() {
+            "transcript row 29"
+        } else {
+            "permission requested"
+        };
+        assert_eq!(rows[live - 2], previous);
     }
     Ok(())
 }

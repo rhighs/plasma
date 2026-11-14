@@ -102,6 +102,7 @@ impl Env {
             .env_remove("XDG_CONFIG_HOME")
             .env_remove("XDG_DATA_HOME")
             .env_remove("PLASMA_MODEL")
+            .env_remove("PLASMA_LOG")
             .env("PLASMA_TUI_BIN", &self.tui)
             .env("TUI_OUT", self.root.join(format!("{name}.handshake")))
             .env("TUI_QUIT", self.root.join(format!("{name}.quit")))
@@ -525,7 +526,7 @@ fn login_stores_a_provider_key_through_the_server_and_logout_removes_it() -> R {
 #[test]
 fn capsules_import_toggle_and_update_through_the_server_and_the_cli() -> R {
     let env = Env::new()?;
-    let skill = env.root.join("home/.claude/skills/hello");
+    let skill = env.root.join("home/.codex/skills/hello");
     std::fs::create_dir_all(&skill)?;
     std::fs::write(
         skill.join("SKILL.md"),
@@ -551,9 +552,9 @@ fn capsules_import_toggle_and_update_through_the_server_and_the_cli() -> R {
         .as_array()
         .into_iter()
         .flatten()
-        .any(|s| s["id"] == "claude-code" && s["imported"] == false && s["count"] == 1);
+        .any(|s| s["id"] == "codex" && s["imported"] == false && s["count"] == 1);
     assert!(fresh, "{list}");
-    let (status, set) = call("PATCH", "/api/capsule/claude-code", r#"{"enabled":true}"#)?;
+    let (status, set) = call("PATCH", "/api/capsule/codex", r#"{"enabled":true}"#)?;
     assert_eq!(status, 200, "{set}");
     assert_eq!(set["data"]["diff"]["added"], serde_json::json!(["hello"]));
     let (_, commands) = call("GET", "/api/command", "")?;
@@ -561,21 +562,127 @@ fn capsules_import_toggle_and_update_through_the_server_and_the_cli() -> R {
     let (status, _) = call("PATCH", "/api/capsule/nope", r#"{"enabled":true}"#)?;
     assert_eq!(status, 404);
 
-    assert!(
-        env.run(&["capsule", "disable", "claude-code"])?
-            .status
-            .success()
-    );
+    assert!(env.run(&["capsule", "disable", "codex"])?.status.success());
     let (_, commands) = call("GET", "/api/command", "")?;
     assert_eq!(names(&commands), ["review", "init"]);
     let (status, updated) = call("POST", "/api/capsule/update", "{}")?;
     assert_eq!(status, 200, "{updated}");
-    assert_eq!(names(&updated), ["claude-code"]);
+    assert_eq!(names(&updated), ["codex"]);
 
     let (status, _) = call("POST", "/api/skill/settings", r#"{"model":true}"#)?;
     assert_eq!(status, 200);
     let cfg = std::fs::read_to_string(env.root.join("home/.plasma/config.toml"))?;
     assert!(cfg.contains("[skills]\nmodel = true\n"), "{cfg}");
     env.run(&["stop"])?;
+    Ok(())
+}
+
+#[test]
+fn diagnostics_are_opt_in_structured_and_do_not_include_content() -> R {
+    for level in [None, Some("info"), Some("debug")] {
+        let env = Env::new()?;
+        let fake = provider()?;
+        fake.release.store(true, Ordering::SeqCst);
+        let cell = env.root.join("home/.config/plasma/cells/fake");
+        std::fs::create_dir_all(&cell)?;
+        std::fs::write(
+            cell.join("cell.toml"),
+            format!(
+                "kind = \"provider\"\nwire = \"openai-chat\"\nbase_url = \"{}\"\nauth = {{ env = \"FAKE_DIAGNOSTIC_KEY\" }}\n\n[[models]]\nid = \"m\"\n",
+                fake.url
+            ),
+        )?;
+        std::fs::create_dir_all(env.root.join("home/.plasma"))?;
+        std::fs::write(
+            env.root.join("home/.plasma/config.toml"),
+            "model = \"fake/m\"\n",
+        )?;
+        env.quit("diag")?;
+        let mut cmd = env.cmd(
+            Path::new(env!("CARGO_BIN_EXE_plasma")),
+            &env.root,
+            "diag",
+            &[],
+        )?;
+        cmd.env("FAKE_DIAGNOSTIC_KEY", "secret-key-sentinel");
+        if let Some(level) = level {
+            cmd.env("PLASMA_LOG", level);
+        }
+        let mut p = Proc(cmd.spawn()?);
+        wait(&mut p)?;
+        let r = env.reg()?;
+        let (status, body) = http(&r.url, &r.password, "POST", "/api/session", "{}")?;
+        assert!(status < 300, "{body}");
+        let id = body
+            .split("\"id\":\"")
+            .nth(1)
+            .and_then(|s| s.split('"').next())
+            .ok_or("no session id")?;
+        let (status, _) = http(
+            &r.url,
+            &r.password,
+            "POST",
+            &format!("/api/session/{id}/prompt"),
+            r#"{"text":"private-prompt-sentinel"}"#,
+        )?;
+        assert!(status < 300);
+        until(|| {
+            http(
+                &r.url,
+                &r.password,
+                "GET",
+                &format!("/api/session/{id}/message"),
+                "",
+            )
+            .is_ok_and(|(_, b)| b.contains("survived"))
+        })?;
+        if level.is_some() {
+            until(|| env.log().contains("turn.finish"))?;
+        }
+        let text = env.log();
+        assert!(!text.contains("private-prompt-sentinel"));
+        assert!(!text.contains("secret-key-sentinel"));
+        assert!(!text.contains(&r.password));
+        assert!(!text.contains("survived"));
+        assert!(!text.contains(&fake.url));
+        let records: Vec<Value> = text
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .filter(|v| v.get("data").is_some())
+            .collect();
+        assert_eq!(
+            records.iter().any(|v| v["data"]["event"] == "server.start"),
+            level.is_some()
+        );
+        assert_eq!(
+            records.iter().any(|v| v["data"]["event"] == "turn.finish"),
+            level.is_some()
+        );
+        for event in [
+            "request.finish",
+            "step.start",
+            "step.finish",
+            "provider.request",
+            "provider.response",
+            "provider.stream_finished",
+        ] {
+            assert_eq!(
+                records.iter().any(|v| v["data"]["event"] == event),
+                level == Some("debug"),
+                "{event}: {text}"
+            );
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(env.data().join("log/server.log"))?
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+        }
+    }
     Ok(())
 }

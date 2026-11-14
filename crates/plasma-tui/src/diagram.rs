@@ -62,29 +62,6 @@ impl Diagrams {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{Diagrams, LIMIT};
-
-    #[test]
-    fn excess_diagrams_fall_back_without_restarting_pending_layouts() {
-        let mut diagrams = Diagrams::default();
-        for i in 0..LIMIT {
-            assert!(diagrams.get(&i.to_string(), 80).is_none());
-        }
-        assert!(matches!(diagrams.get("extra", 80), Some(None)));
-        for (source, width) in diagrams.take_wanted() {
-            diagrams.insert(source, width, None);
-        }
-        assert!(!diagrams.waiting());
-        for i in 0..LIMIT {
-            assert!(matches!(diagrams.get(&i.to_string(), 80), Some(None)));
-        }
-        assert!(matches!(diagrams.get("extra", 80), Some(None)));
-        assert!(!diagrams.waiting());
-    }
-}
-
 /// The rows of a laid-out diagram, clipped to `width`.
 pub fn lines(diagram: &MermaidDiagram, width: u16, theme: Theme) -> Vec<Line<'static>> {
     diagram
@@ -129,5 +106,28 @@ fn role(style: &str) -> TextRole {
         | "noteText" | "title" | "event" | "task" | "milestone" | "commit" | "merge"
         | "reverse" => TextRole::DiagramText,
         _ => TextRole::DiagramLine,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Diagrams, LIMIT};
+
+    #[test]
+    fn excess_diagrams_fall_back_without_restarting_pending_layouts() {
+        let mut diagrams = Diagrams::default();
+        for i in 0..LIMIT {
+            assert!(diagrams.get(&i.to_string(), 80).is_none());
+        }
+        assert!(matches!(diagrams.get("extra", 80), Some(None)));
+        for (source, width) in diagrams.take_wanted() {
+            diagrams.insert(source, width, None);
+        }
+        assert!(!diagrams.waiting());
+        for i in 0..LIMIT {
+            assert!(matches!(diagrams.get(&i.to_string(), 80), Some(None)));
+        }
+        assert!(matches!(diagrams.get("extra", 80), Some(None)));
+        assert!(!diagrams.waiting());
     }
 }

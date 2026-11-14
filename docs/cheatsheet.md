@@ -273,7 +273,7 @@ The TypeScript TUI removed in `5dca86a99f` had these commands. Each is left out 
 | `/worktrees` | Managing workspaces (`/api/worktree`) is planned with explicit workspace placement, which the server reserves but does not implement. |
 | `/open`, `/projects`, `/project` | Opening another project (`/api/project`) restarts the location; the CLI's `plasma <dir>` does this. |
 | `/plugins` | Plugin management (`/api/plugin`) belongs to the CLI. |
-| `/codex`, `/claude` | Harness sessions (`/api/harness`) need a harness transcript surface this client does not draw. |
+| `/codex` | Harness sessions (`/api/harness`) need a harness transcript surface this client does not draw. |
 | `/watch`, `/channel`, `/conversations` | Watches, channels and the mailbox (`/api/watch`, `/api/session/{id}/channel`, `/api/session/{id}/mailbox`) need their own panels; out of scope for v1. |
 | `/share`, `/editor` | Sharing is a removed hosted service; an external editor needs a suspend-and-resume terminal path. |
 | `/search` | Searching the session needs a match index over the cached rows and a highlight pass in the fullscreen view; in inline mode the terminal's own search covers the scrollback. Client work, not server work. |

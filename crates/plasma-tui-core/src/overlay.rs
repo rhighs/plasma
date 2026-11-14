@@ -88,13 +88,11 @@ impl Overlay {
             Self::Palette => "no commands",
             Self::AgentPicker => "no agents",
             Self::Skills => "no skills installed",
-            Self::Mcp => {
-                "no mcp servers; a adds one, i imports from Claude Code, Codex or opencode"
-            }
+            Self::Mcp => "no mcp servers; a adds one, i imports from Codex or opencode",
             Self::Aclp => "no aclp servers; a adds one",
             Self::Stems => "no stems; n germinates one",
             Self::Form => "no form",
-            Self::Import => "no servers found in Claude Code, Codex, opencode or Endurance",
+            Self::Import => "no servers found in Codex, opencode or Endurance",
             Self::Connect => "no integrations",
             Self::Themes => "no themes",
             Self::Settings => "no settings",
@@ -985,7 +983,7 @@ pub fn mcp_rows(state: &AppState) -> Vec<Row> {
     if state.catalog.mcp.items.is_empty() {
         let mut rows = vec![
             Row::new("@add", "add a server").detail("a: a URL or a command"),
-            Row::new("@import", "import").detail("i: from Claude Code, Codex or opencode"),
+            Row::new("@import", "import").detail("i: from Codex, opencode or Endurance"),
         ];
         if state.manage.endurance() {
             rows.push(

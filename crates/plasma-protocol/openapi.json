@@ -1701,7 +1701,7 @@
             }
           }
         },
-        "description": "MCP servers Claude Code, Codex, opencode and Endurance configure on this machine.",
+        "description": "MCP servers Codex, opencode and Endurance configure on this machine.",
         "summary": "List importable MCP servers"
       },
       "post": {
@@ -3667,7 +3667,7 @@
             }
           }
         },
-        "description": "Parse a user-supplied Claude or Codex transcript and report its source, size, omitted content and continuation capabilities without storing anything.",
+        "description": "Parse a user-supplied Codex transcript and report its source, size, omitted content and continuation capabilities without storing anything.",
         "summary": "Preview native CLI history",
         "requestBody": {
           "content": {
@@ -3753,7 +3753,7 @@
             }
           }
         },
-        "description": "Import the text history of a user-supplied Claude or Codex transcript as a Plasma session. Tool calls and attachments are omitted, provider runtime state is not recreated, and a repeated import of the same source conversation returns the existing session.",
+        "description": "Import the text history of a user-supplied Codex transcript as a Plasma session. Tool calls and attachments are omitted, provider runtime state is not recreated, and a repeated import of the same source conversation returns the existing session.",
         "summary": "Import native CLI history",
         "requestBody": {
           "content": {
@@ -23521,27 +23521,6 @@
         "required": ["template"],
         "additionalProperties": false
       },
-      "Config.Compat": {
-        "type": "object",
-        "properties": {
-          "claude": {
-            "$ref": "#/components/schemas/Config.Compat.Claude"
-          }
-        },
-        "additionalProperties": false
-      },
-      "Config.Compat.Claude": {
-        "type": "object",
-        "properties": {
-          "skills": {
-            "type": "boolean"
-          },
-          "mcp": {
-            "type": "boolean"
-          }
-        },
-        "additionalProperties": false
-      },
       "Config.DirectoryEncoded": {
         "type": "object",
         "properties": {
@@ -23996,38 +23975,6 @@
                     "type": "null"
                   }
                 ]
-              }
-            },
-            "additionalProperties": false
-          },
-          "compat": {
-            "type": "object",
-            "properties": {
-              "claude": {
-                "type": "object",
-                "properties": {
-                  "skills": {
-                    "anyOf": [
-                      {
-                        "type": "boolean"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
-                  "mcp": {
-                    "anyOf": [
-                      {
-                        "type": "boolean"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  }
-                },
-                "additionalProperties": false
               }
             },
             "additionalProperties": false
@@ -25487,9 +25434,6 @@
           },
           "hooks": {
             "$ref": "#/components/schemas/Config.Hooks"
-          },
-          "compat": {
-            "$ref": "#/components/schemas/Config.Compat"
           },
           "goal": {
             "$ref": "#/components/schemas/Config.Goal"
@@ -27188,7 +27132,7 @@
       },
       "Harness.Protocol": {
         "type": "string",
-        "enum": ["codex-app-server", "claude-stream-json"]
+        "enum": ["codex-app-server"]
       },
       "Harness.ProtocolCapability": {
         "type": "string",
@@ -27196,7 +27140,7 @@
       },
       "Harness.Provider": {
         "type": "string",
-        "enum": ["codex", "claude"]
+        "enum": ["codex"]
       },
       "Harness.ProviderVersion": {
         "type": "string",
@@ -27231,16 +27175,6 @@
                 "type": "object",
                 "properties": {
                   "codex": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/components/schemas/Harness.PublicProviderConfig"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
-                  "claude": {
                     "anyOf": [
                       {
                         "$ref": "#/components/schemas/Harness.PublicProviderConfig"
@@ -33161,7 +33095,7 @@
       },
       "SessionNativeImport.Source": {
         "type": "string",
-        "enum": ["claude", "codex"]
+        "enum": ["codex"]
       },
       "SessionNotFoundErrorEncoded": {
         "type": "object",
@@ -34881,7 +34815,7 @@
     },
     {
       "name": "harness",
-      "description": "Server-owned, provider-neutral Codex and Claude harness sessions."
+      "description": "Server-owned Codex harness sessions."
     },
     {
       "name": "session",

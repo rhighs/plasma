@@ -1,7 +1,6 @@
-//! Agent types: built-ins plus markdown files with frontmatter, read the way
-//! Claude Code reads `.claude/agents/*.md`. Only the operator picks one, by
-//! mentioning `@name` in a prompt; the model's `agent` tool runs plain
-//! subagents.
+//! Agent types: built-ins plus markdown files with frontmatter in `.plasma/agents`.
+//! Only the operator picks one, by mentioning `@name` in a prompt; the model's
+//! `agent` tool runs plain subagents.
 
 use std::path::Path;
 
@@ -43,15 +42,12 @@ const OPTIMIZER: &str = "You cut the tokens Plasma wastes, using its own session
 4. Propose concrete edits ranked by estimated tokens saved per session: file, exact text to remove, add or replace, and the insights or trace numbers behind the estimate. Never invent numbers. Prefer removing text to adding it: prompt tokens are paid on every step. Harness changes such as output limits or truncation count too.
 5. Apply only the edits the user approved. After changing prompt.rs or a tool description, run `cargo test -p plasma-kernel --test prompt`.";
 
-/// Built-ins, then the project's `.claude/agents`, then `agents/` in every
-/// `.plasma` layer, outermost first; a later definition replaces an earlier
-/// one with the same name.
+/// Built-ins, then `agents/` in every `.plasma` layer, outermost first;
+/// a later definition replaces an earlier one with the same name.
 pub fn defs(dir: &Path) -> Vec<Def> {
-    let dirs = std::iter::once(crate::prompt::root(dir).join(".claude/agents")).chain(
-        crate::prompt::layers(dir)
-            .into_iter()
-            .map(|l| l.join("agents")),
-    );
+    let dirs = crate::prompt::layers(dir)
+        .into_iter()
+        .map(|l| l.join("agents"));
     let mut out = builtins();
     for d in dirs {
         let Ok(rd) = std::fs::read_dir(&d) else {
@@ -121,17 +117,9 @@ pub fn parse(src: &str) -> Option<Def> {
     })
 }
 
-/// Claude Code tool names map onto Plasma's.
 fn tool(s: &str) -> Option<String> {
     let s = s.trim().trim_matches('"').trim_matches('\'').to_lowercase();
-    let t = match s.as_str() {
-        "" => return None,
-        "bash" => "shell",
-        "multiedit" => "edit",
-        "askuserquestion" => "question",
-        other => other,
-    };
-    Some(t.to_owned())
+    (!s.is_empty()).then_some(s)
 }
 
 pub fn find<'a>(defs: &'a [Def], name: &str) -> Option<&'a Def> {

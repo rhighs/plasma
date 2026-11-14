@@ -179,7 +179,7 @@ fn import_marks_servers_skips_known_ones_and_imports_the_marked() -> Test {
         Msg::McpCandidates(vec![
             cand("codex:a", true),
             cand("codex:b", false),
-            cand("claude:c", false),
+            cand("endurance:c", false),
         ]),
     );
     key(&mut state, ' ');
@@ -194,7 +194,7 @@ fn import_marks_servers_skips_known_ones_and_imports_the_marked() -> Test {
     assert_eq!(
         next(&mut state),
         [Effect::ImportMcp {
-            ids: vec!["claude:c".into(), "codex:b".into()]
+            ids: vec!["codex:b".into(), "endurance:c".into()]
         }]
     );
     let fx = update(
@@ -205,7 +205,7 @@ fn import_marks_servers_skips_known_ones_and_imports_the_marked() -> Test {
                 error: None,
             },
             McpImported {
-                id: "claude:c".into(),
+                id: "endurance:c".into(),
                 error: Some("bad".into()),
             },
         ]),
@@ -216,7 +216,7 @@ fn import_marks_servers_skips_known_ones_and_imports_the_marked() -> Test {
         state
             .notice
             .as_ref()
-            .is_some_and(|n| n.text.contains("imported 1") && n.text.contains("claude:c: bad"))
+            .is_some_and(|n| n.text.contains("imported 1") && n.text.contains("endurance:c: bad"))
     );
     Ok(())
 }

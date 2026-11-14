@@ -2649,7 +2649,7 @@ mod mouse_tests {
     #[test]
     fn agent_hit_rows_follow_window_and_clipping() {
         let panel = agents::AgentPanel {
-            agents: (0..7)
+            agents: (0..10)
                 .map(|i| agents::AgentRow {
                     name: String::new(),
                     title: String::new(),
@@ -2659,16 +2659,17 @@ mod mouse_tests {
                     activity: None,
                     session_id: (i != 3).then(|| i.to_string()),
                     branch: String::new(),
+                    current: false,
                 })
                 .collect(),
         };
         assert_eq!(
-            agent_hits(&panel, None, Rect::new(0, 10, 80, 4), 7),
+            agent_hits(&panel, None, Rect::new(0, 10, 80, 4), 10),
             vec![(11, "2".into()), (13, "4".into())]
         );
         assert!(agent_hits(&panel, None, Rect::new(0, 10, 80, 0), 0).is_empty());
         assert_eq!(
-            agent_hits(&panel, Some(0), Rect::new(0, 10, 80, 2), 7),
+            agent_hits(&panel, Some(0), Rect::new(0, 10, 80, 2), 10),
             vec![(11, "0".into())]
         );
     }

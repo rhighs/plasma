@@ -1,4 +1,4 @@
-//! MCP servers other harnesses already know: Claude Code, Codex and opencode,
+//! MCP servers other harnesses already know: Codex and opencode,
 //! plus the Endurance server this machine is logged in to. Parsing is
 //! lenient: an entry that does not fit becomes a skipped row, never an error.
 
@@ -22,7 +22,7 @@ pub struct Cand {
     pub skip: bool,
 }
 
-pub const SOURCES: [&str; 4] = ["endurance", "claude", "codex", "opencode"];
+pub const SOURCES: [&str; 3] = ["endurance", "codex", "opencode"];
 
 fn home() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
@@ -105,55 +105,6 @@ fn json(p: &Path) -> Option<Value> {
             .join("\n");
         serde_json::from_str(&stripped).ok()
     })
-}
-
-fn claude_entry(v: &Value) -> Result<Draft, String> {
-    let kind = v.get("type").and_then(Value::as_str);
-    if v.get("oauth").is_some() {
-        return Err("needs OAuth, which plasma does not do".into());
-    }
-    match (
-        kind,
-        v.get("command").and_then(Value::as_str),
-        v.get("url").and_then(Value::as_str),
-    ) {
-        (Some("sse"), ..) => Err("SSE transport is not supported".into()),
-        (None | Some("stdio"), Some(c), _) => Ok(Draft {
-            command: Some(c.to_owned()),
-            args: strs(v.get("args")),
-            env: pairs(v.get("env")),
-            ..Draft::default()
-        }),
-        (None | Some("http"), _, Some(u)) => Ok(Draft {
-            url: Some(u.to_owned()),
-            headers: pairs(v.get("headers")),
-            ..Draft::default()
-        }),
-        (Some(k), ..) if !matches!(k, "stdio" | "http") => Err(format!("unknown transport `{k}`")),
-        _ => Err("no command or url".into()),
-    }
-}
-
-fn claude(cwd: &Path) -> Vec<Cand> {
-    let mut out = Vec::new();
-    let mut push = |m: Option<&Value>| {
-        if let Some(o) = m.and_then(Value::as_object) {
-            out.extend(o.iter().map(|(k, v)| cand("claude", k, claude_entry(v))));
-        }
-    };
-    if let Some(v) = home().and_then(|h| json(&h.join(".claude.json"))) {
-        push(v.get("mcpServers"));
-        let dir = cwd.to_string_lossy();
-        push(
-            v.get("projects")
-                .and_then(|p| p.get(dir.as_ref()))
-                .and_then(|p| p.get("mcpServers")),
-        );
-    }
-    if let Some(v) = json(&cwd.join(".mcp.json")) {
-        push(v.get("mcpServers"));
-    }
-    out
 }
 
 fn codex_entry(t: &toml::Table) -> Result<Draft, String> {
@@ -339,9 +290,8 @@ pub fn endurance_draft(person: bool) -> Result<Draft, String> {
 }
 
 /// Every entry the sources hold, a name already in `have` marked skipped.
-pub fn candidates(cwd: &Path, have: &[String]) -> Vec<Cand> {
+pub fn candidates(_cwd: &Path, have: &[String]) -> Vec<Cand> {
     let mut all: Vec<Cand> = endurance(false).into_iter().collect();
-    all.extend(claude(cwd));
     all.extend(codex());
     all.extend(opencode());
     let mut seen: Vec<String> = have.to_vec();
@@ -448,13 +398,7 @@ enabled = false
     }
 
     #[test]
-    fn claude_and_opencode_entries_map_and_skip_unsupported() {
-        let c = |v| claude_entry(&v);
-        assert!(c(json!({"command": "x", "args": ["a"], "env": {"K": "v"}})).is_ok());
-        assert!(c(json!({"type": "http", "url": "https://x.test", "headers": {"H": "v"}})).is_ok());
-        assert!(c(json!({"type": "sse", "url": "https://x.test"})).is_err());
-        assert!(c(json!({"type": "http", "url": "https://x.test", "oauth": {}})).is_err());
-        assert!(c(json!({"type": 5})).is_err());
+    fn opencode_entries_map_and_skip_unsupported() {
         let o = |v| opencode_entry(&v);
         let d =
             o(json!({"type": "local", "command": ["npx", "-y", "srv"], "environment": {"A": "b"}}));

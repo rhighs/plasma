@@ -406,7 +406,7 @@ async fn import(args: &[String]) -> Result<u8, String> {
         && !mcpimport::SOURCES.contains(&f)
     {
         return Err(format!(
-            "--from is claude, codex, opencode, endurance or all, not `{f}`"
+            "--from is codex, opencode, endurance or all, not `{f}`"
         ));
     }
     let (cwd, trusted) = (cwd()?, prompt::trusted());
@@ -420,9 +420,7 @@ async fn import(args: &[String]) -> Result<u8, String> {
         .collect();
     let p = Paint::stdout();
     if cands.is_empty() {
-        println!(
-            "nothing to import: no MCP servers found in Claude Code, Codex, opencode or Endurance"
-        );
+        println!("nothing to import: no MCP servers found in Codex, opencode or Endurance");
         return Ok(0);
     }
     for c in &cands {

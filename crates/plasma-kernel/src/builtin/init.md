@@ -11,7 +11,7 @@ User-provided focus or constraints (honor these): $ARGUMENTS
 
 ## How to investigate
 
-Read the highest-value sources first: `README*`, root manifests, workspace config and lockfiles; build, test, lint, format, typecheck and codegen config; CI workflows and pre-commit or task runner config; existing instruction files (`AGENTS.md`, `CLAUDE.md`, `.cursor/rules/`, `.cursorrules`, `.github/copilot-instructions.md`) and `.plasma/`.
+Read the highest-value sources first: `README*`, root manifests, workspace config and lockfiles; build, test, lint, format, typecheck and codegen config; CI workflows and pre-commit or task runner config; existing instruction files (`AGENTS.md`, `.cursor/rules/`, `.cursorrules`, `.github/copilot-instructions.md`) and `.plasma/`.
 
 If the architecture is still unclear, read a few representative files that show the real entrypoints, package boundaries and execution flow. Prefer executable sources of truth over prose: when docs conflict with config or scripts, trust the executable source and keep only what you can verify.
 

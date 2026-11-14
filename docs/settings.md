@@ -16,7 +16,7 @@ Settings are TOML files. `plasma` reads `config.toml` and the cells directory; t
 ## `config.toml`
 
 ```toml
-model = "anthropic/claude-sonnet-4-5"   # default <cell>/<model>; PLASMA_MODEL wins
+model = "anthropic/claude-sonnet-5-5"   # default <cell>/<model>; PLASMA_MODEL wins
 effort = "high"                         # a level of your model (default high); /effort lists them
 fast = false                            # GPT priority tier for new sessions; /fast toggles one session
 
@@ -79,7 +79,7 @@ Launch `plasma --yolo` or `plasma serve --yolo` to bypass tool permission prompt
 
 ## Project settings: `.plasma/`
 
-Every `.plasma/` folder from `~/.plasma` down to the working directory is a layer, read outermost first. `~/.plasma` applies everywhere; a `.plasma/` in `~/code`, then in `~/code/app`, then in `~/code/app/web` each stack on top. `plasma init` creates `.plasma/config.toml` in the current directory with every option commented out (run it in `~` for the global layer). The project root is the innermost directory below `~` that holds a `.plasma/`, else the working directory; its `AGENTS.md` (or `CLAUDE.md`) and `.git` are the ones used. A `.plasma/` owned by another user (for example `/tmp/.plasma`) is skipped.
+Every `.plasma/` folder from `~/.plasma` down to the working directory is a layer, read outermost first. `~/.plasma` applies everywhere; a `.plasma/` in `~/code`, then in `~/code/app`, then in `~/code/app/web` each stack on top. `plasma init` creates `.plasma/config.toml` in the current directory with every option commented out (run it in `~` for the global layer). The project root is the innermost directory below `~` that holds a `.plasma/`, else the working directory; its `AGENTS.md` and `.git` are the ones used. A `.plasma/` owned by another user (for example `/tmp/.plasma`) is skipped.
 
 A cloned repository can ship a `.plasma/`, so allow rules and `[[aclp]]` servers apply only from `~/.plasma` and from trusted layers (an ACLP server sees every prompt and tool call); deny and ask rules always apply. `plasma trust` adds the project root to `~/.plasma/trusted` (one absolute directory per line), which trusts the `.plasma/` in that directory; `plasma trust --list` prints the list.
 
@@ -91,7 +91,7 @@ A cloned repository can ship a `.plasma/`, so allow rules and `[[aclp]]` servers
 | `agents/*.md` | Agent definitions; an inner file replaces an outer one with the same name. |
 | `workflows/*.js` | Workflow scripts; an inner file replaces an outer one with the same name. |
 
-The system prompt is the innermost `SYSTEM.md` or the built-in prompt, the environment block, the project root's `AGENTS.md` (or `CLAUDE.md` when there is none), every `APPEND.md` outermost first, then the session id. Files are inlined verbatim and re-read on every turn, so edits apply to the next prompt without a restart.
+The system prompt is the innermost `SYSTEM.md` or the built-in prompt, the environment block, the project root's `AGENTS.md`, every `APPEND.md` outermost first, then the session id. Files are inlined verbatim and re-read on every turn, so edits apply to the next prompt without a restart.
 
 `plasma config` lists the project root, the model, the rule count, every layer with the files it holds and whether it is trusted (with the number of allow rules ignored), and the first-request size. `plasma config --prompt` prints the exact system prompt a new session would get.
 
@@ -142,7 +142,7 @@ A remote server that answers 401 with a `WWW-Authenticate` challenge is listed a
 
 A turn waits at most 2 seconds for servers that are still connecting, so quick ones reach the first request and slow ones join a later turn. When tools joined or left since the session last looked (a server connected, disconnected or changed its list), the next request starts with one synthetic message naming them. There is one connection per server for the whole plasma server process, shared by every session and project, so there is no `pool` setting.
 
-`/mcp` is interactive: enter connects or disconnects, `a` adds a server (a form: name, url or command, header or env lines `NAME=value`, `NAME=${VAR}` or `NAME=@file:PATH`, and where to write it, ending with the line it will write), `e` edits one, `d` deletes (y confirms), `i` imports from Claude Code, Codex, opencode and Endurance with a checklist, `l` logs in to a server that needs auth, `x` logs out, `r` rereads. With no servers it offers add, import and, when `~/.config/endurance/config.json` exists, one-key Endurance. Changes apply to the running server at once. It lists every configured server: connected, starting, failed or disabled, where it runs (`stdio <command>` or the URL host, never arguments, headers or environment), its tool count and the prompt tokens its tools add to every request, and the reason when it failed or is switched off. A server with `enabled = false` or from an untrusted project is listed as disabled with what to do. Enter on a row disconnects or reconnects that server for this process: a disconnect kills a stdio child and drops its tools from the next request, and a reconnect starts it again. A server that fails to start is also noted once in the transcript (`mcp <name>: failed to start: <reason>`). Changes to `[mcp.<name>]` apply when plasma restarts (`plasma stop`, then `plasma`).
+`/mcp` is interactive: enter connects or disconnects, `a` adds a server (a form: name, url or command, header or env lines `NAME=value`, `NAME=${VAR}` or `NAME=@file:PATH`, and where to write it, ending with the line it will write), `e` edits one, `d` deletes (y confirms), `i` imports from Codex, opencode and Endurance with a checklist, `l` logs in to a server that needs auth, `x` logs out, `r` rereads. With no servers it offers add, import and, when `~/.config/endurance/config.json` exists, one-key Endurance. Changes apply to the running server at once. It lists every configured server: connected, starting, failed or disabled, where it runs (`stdio <command>` or the URL host, never arguments, headers or environment), its tool count and the prompt tokens its tools add to every request, and the reason when it failed or is switched off. A server with `enabled = false` or from an untrusted project is listed as disabled with what to do. Enter on a row disconnects or reconnects that server for this process: a disconnect kills a stdio child and drops its tools from the next request, and a reconnect starts it again. A server that fails to start is also noted once in the transcript (`mcp <name>: failed to start: <reason>`). Changes to `[mcp.<name>]` apply when plasma restarts (`plasma stop`, then `plasma`).
 
 ## Stems
 
@@ -240,7 +240,7 @@ model = false     # on: the model may load skills itself with the `skill` tool
 
 ## Agents and workflows
 
-Agent definitions are markdown with frontmatter (`name`, `description`, `tools`, `model`) in the project's `.claude/agents/` and in `agents/` of every `.plasma` layer. Only you run one, by mentioning `@name` in a prompt or naming it in a workflow script; subagents the model starts are plain copies of the session's `build` agent. Workflow scripts are `.js` files in `workflows/` of every `.plasma` layer. See [workflows](workflows.md).
+Agent definitions are markdown with frontmatter (`name`, `description`, `tools`, `model`) in `agents/` of every `.plasma` layer. Only you run one, by mentioning `@name` in a prompt or naming it in a workflow script; subagents the model starts are plain copies of the session's `build` agent. Workflow scripts are `.js` files in `workflows/` of every `.plasma` layer. See [workflows](workflows.md).
 
 ## `[tui]`
 

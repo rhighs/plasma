@@ -1,6 +1,6 @@
 # Workflows and tasks
 
-Multi-step work runs as **workflows**: JavaScript scripts that `plasma` runs on embedded QuickJS, with the same `agent`, `parallel`, `pipeline` and `phase` API as Claude Code's workflow scripts. Every `agent()` call is a subagent task and a journal entry, so a run survives interrupts, pauses and restarts. Everything a workflow or the `agent` tool starts is a **task**.
+Multi-step work runs as **workflows**: JavaScript scripts that `plasma` runs on embedded QuickJS, with Plasma's `agent`, `parallel`, `pipeline` and `phase` API. Every `agent()` call is a subagent task and a journal entry, so a run survives interrupts, pauses and restarts. Everything a workflow or the `agent` tool starts is a **task**.
 
 ## Using workflows in the TUI
 
@@ -137,6 +137,6 @@ A task is a subagent run in a child session: from the `agent` tool, from a workf
 
 - **Foreground.** The `agent` tool waits for the child and returns its answer. Interrupting the parent cancels the child.
 - **Background.** `run_in_background: true` returns at once; when the task finishes, the parent session is notified as for any background task (see Task notifications in `architecture.md`); a workflow run notifies when it completes, fails or is cancelled.
-- **Agent types.** The built-in `harness-optimizer`, plus markdown definitions in `.claude/agents/` and `agents/` of every `.plasma` layer. A definition's `tools` limits what the child may call. Without `subagent_type` an `agent()` call runs a plain subagent; the model's `agent` tool always does.
+- **Agent types.** The built-in `harness-optimizer`, plus markdown definitions in `agents/` of every `.plasma` layer. A definition's `tools` limits what the child may call. Without `subagent_type` an `agent()` call runs a plain subagent; the model's `agent` tool always does.
 - **Permissions.** A child's permission request opens in the child session; its task shows `waiting` until you answer there.
 - **Restart.** Tasks running when `plasma` stopped are marked cancelled; restart one from the task list.

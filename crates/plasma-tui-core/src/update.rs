@@ -2627,7 +2627,9 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         }
         "session.updated" => match decode::<SessionMetadata>(event) {
             Some(data) => {
-                state.sessions.set_metadata(&data.session_id, data.metadata);
+                state
+                    .sessions
+                    .update_metadata(&data.session_id, data.metadata, event.created);
                 Vec::new()
             }
             None => Vec::new(),

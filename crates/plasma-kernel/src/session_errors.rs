@@ -76,11 +76,11 @@ mod tests {
         let result = collect(events);
         assert_eq!(result["errors"][0]["exit"], 7);
         assert!(result["errors"][1]["exit"].is_null());
-        assert_eq!(result["errors"].as_array().unwrap().len(), 2);
+        assert_eq!(result["errors"].as_array().map(Vec::len), Some(2));
     }
 
     #[test]
-    fn returns_recent_failures_with_bounded_output() {
+    fn returns_recent_failures_with_bounded_output() -> Result<(), Box<dyn std::error::Error>> {
         let events = (0..25)
             .map(|i| Event {
                 stream_seq: i,
@@ -94,10 +94,18 @@ mod tests {
             })
             .collect();
         let result = collect(events);
-        let errors = result["errors"].as_array().unwrap();
+        let errors = result["errors"].as_array().ok_or("no errors array")?;
         assert_eq!(errors.len(), 20);
         assert_eq!(errors[0]["sequence"], 24);
         assert_eq!(errors[19]["sequence"], 5);
-        assert_eq!(errors[0]["error"].as_str().unwrap().chars().count(), 2000);
+        assert_eq!(
+            errors[0]["error"]
+                .as_str()
+                .ok_or("no error")?
+                .chars()
+                .count(),
+            2000
+        );
+        Ok(())
     }
 }

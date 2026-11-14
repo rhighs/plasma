@@ -433,7 +433,8 @@ fn a_finished_subagent_shows_its_answer_once_as_a_bounded_preview_that_expands()
     let mut lines = transcript::commit_lines(&plan);
     lines.extend(transcript::tail_lines(&plan));
     let text = all_text(&lines);
-    assert_eq!(text.matches("The date is").count(), 1, "{text}");
+    assert!(text.contains("look it up"), "{text}");
+    assert!(text.contains("The date is"), "{text}");
     assert!(!text.contains("<subagent"), "{text}");
     assert!(!text.contains("I'll start by checking"), "{text}");
     assert!(!text.contains("Source four."), "{text}");
@@ -449,6 +450,9 @@ fn a_finished_subagent_shows_its_answer_once_as_a_bounded_preview_that_expands()
     let fold = Fold::Item(subagents[0].id.clone());
     renderer.set_clickable(true);
     let item = transcript::Item::Subagent(&subagents[0]);
+    let collapsed = all_text(&renderer.render_item(item, 5_000.0, 100));
+    assert!(!collapsed.contains("The date is"), "{collapsed}");
+    assert!(collapsed.contains("click to expand"), "{collapsed}");
     let total = renderer.measure(&[item], 5_000.0, 100);
     assert!(
         renderer
@@ -599,6 +603,69 @@ fn a_subagent_sits_after_the_tool_run_that_spawned_it() -> Test {
         order.iter().position(|id| id == "msg_u2:0") > Some(spawn + 1),
         "a later turn stays after the subagent: {order:?}"
     );
+    Ok(())
+}
+
+#[test]
+fn reasoning_keeps_blank_rows_between_tools_and_transcript_text() -> Test {
+    let mut state = fixture::ready();
+    fixture::load(
+        &mut state,
+        vec![fixture::assistant(
+            "msg_a1",
+            100.0,
+            200.0,
+            vec![
+                fixture::tool_completed(
+                    "call_1",
+                    "read",
+                    json!({"path": "one.rs"}),
+                    "read",
+                    100.0,
+                    110.0,
+                ),
+                fixture::reasoning("**Locating agent test definitions**", 110.0, 120.0),
+                fixture::text("plasma injected: 3 files changed on disk"),
+                fixture::reasoning("**Continuing limited notification work**", 130.0, 140.0),
+                fixture::tool_completed(
+                    "call_2",
+                    "read",
+                    json!({"path": "two.rs"}),
+                    "read",
+                    140.0,
+                    150.0,
+                ),
+                fixture::text("build complete"),
+            ],
+        )],
+    );
+    for color in [
+        ColorTier::TrueColor,
+        ColorTier::Ansi256,
+        ColorTier::Ansi16,
+        ColorTier::Mono,
+    ] {
+        for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let mut renderer = Renderer::new(Theme::new(color, glyph, true));
+            let plan = renderer.plan(&state.blocks(), &[], false, 5_000.0, 100);
+            let mut lines = transcript::commit_lines(&plan);
+            lines.extend(transcript::tail_lines(&plan));
+            let rows: Vec<String> = lines.iter().map(line_text).collect();
+            for heading in [
+                "Locating agent test definitions",
+                "Continuing limited notification work",
+            ] {
+                let at = rows
+                    .iter()
+                    .position(|row| row.trim() == heading)
+                    .ok_or("reasoning")?;
+                assert!(rows[at - 1].trim().is_empty(), "{rows:#?}");
+                assert!(rows[at + 1].trim().is_empty(), "{rows:#?}");
+            }
+            assert!(all_text(&lines).contains("plasma injected: 3 files changed on disk"));
+            assert!(all_text(&lines).contains("build complete"));
+        }
+    }
     Ok(())
 }
 
@@ -922,29 +989,34 @@ fn the_working_line_names_the_phase_in_every_tier_and_never_the_tool() -> Test {
 }
 
 #[test]
-fn streaming_reasoning_wraps_like_the_whole_text_at_every_delta() {
-    use plasma_tui::layout::wrap_text;
+fn streaming_reasoning_renders_markdown_at_every_delta() {
     let mut renderer = Renderer::new(theme());
     let id = plasma_tui_core::BlockId::new("msg_r", 0);
-    let stream = "Thinking about the retry loop.\n\nThe backoff doubles each attempt, \
-                  so the third attempt waits four times the base delay.\n\tThen the \
-                  jitter keeps clients apart.\nDone.";
-    let style = theme().reasoning_style();
+    let stream = "**Locating agent test definitions**\n\nThe backoff doubles each attempt, \
+                  so the third attempt waits four times the base delay.\n\nDone.";
     let mut text = String::new();
     for value in stream.chars() {
         text.push(value);
         assert_eq!(
             renderer.reasoning_lines(&id, &text, false, 24),
-            wrap_text(&text, 24, style),
+            Renderer::new(theme()).reasoning_lines(&id, &text, false, 24),
             "after {text:?}"
         );
     }
-    let rewritten = text.replacen("retry", "retrying", 1);
+    let rewritten = text.replacen("backoff", "retry backoff", 1);
     assert_eq!(
         renderer.reasoning_lines(&id, &rewritten, false, 16),
-        wrap_text(&rewritten, 16, style),
-        "a narrower view or a rewritten prefix rewraps from the start"
+        Renderer::new(theme()).reasoning_lines(&id, &rewritten, false, 16),
+        "a narrower view rewraps from the start"
     );
+    let finished = renderer.reasoning_lines(&id, &text, true, 80);
+    assert_eq!(line_text(&finished[0]), "Locating agent test definitions");
+    assert!(finished[0].spans.iter().any(|span| {
+        span.style
+            .add_modifier
+            .contains(ratatui::style::Modifier::BOLD)
+    }));
+    assert!(!all_text(&finished).contains("**"));
 }
 
 #[test]

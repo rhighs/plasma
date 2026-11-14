@@ -43,10 +43,7 @@ impl Env {
     pub fn detect(cwd: &Path) -> Self {
         let root = root(cwd);
         let layers = layers(cwd);
-        let agents = ["AGENTS.md", "CLAUDE.md"]
-            .iter()
-            .map(|f| root.join(f))
-            .find_map(read);
+        let agents = read(root.join("AGENTS.md"));
         Self {
             cwd: cwd.to_owned(),
             platform: std::env::consts::OS.to_owned(),

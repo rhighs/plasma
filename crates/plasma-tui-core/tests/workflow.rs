@@ -3,7 +3,7 @@
 mod common;
 
 use common::{Test, fixture_events, ready, send};
-use plasma_protocol::Event;
+use plasma_protocol::{Event, TaskInfo, TaskStatus};
 use plasma_tui_core::{AppState, RowState};
 use std::error::Error;
 
@@ -56,6 +56,192 @@ fn projection_joins_phase_task_state_attempt_and_usage() -> Test {
 }
 
 #[test]
+fn stale_task_snapshot_does_not_restore_a_completed_agent() -> Test {
+    let events = fixture_events("workflow.jsonl")?;
+    let mut state = ready();
+    apply_type(&mut state, &events, "workflow.run.updated")?;
+    apply_type(&mut state, &events, "workflow.step.updated")?;
+    let mut task = serde_json::json!({
+        "id": "tsk_1", "title": "Implement", "parentID": "ses_1",
+        "sessionID": "ses_child", "status": "completed", "dependencies": [],
+        "background": true, "workflow": { "runID": "wfr_1", "stepID": "step_2" },
+        "time": { "created": 2000.0, "updated": 4000.0, "completed": 4000.0 }
+    });
+    state
+        .workflow
+        .apply_task(&serde_json::from_value(task.clone())?);
+    task["status"] = "running".into();
+    task["time"]["updated"] = 3500.0.into();
+    task["time"]["completed"] = serde_json::Value::Null;
+    state
+        .workflow
+        .replace_tasks("ses_1", vec![serde_json::from_value(task)?]);
+    assert_eq!(
+        state.workflow.projection().agents[0].state,
+        RowState::Completed
+    );
+    Ok(())
+}
+
+fn task(
+    id: &str,
+    parent: &str,
+    status: &str,
+    attempt: u32,
+    updated: f64,
+) -> Result<TaskInfo, Box<dyn Error>> {
+    Ok(serde_json::from_value(serde_json::json!({
+        "id": id, "title": id, "parentID": parent, "status": status,
+        "dependencies": [], "background": true, "attempt": attempt,
+        "time": { "created": 1000.0, "updated": updated }
+    }))?)
+}
+
+#[test]
+fn equally_fresh_snapshots_fill_task_usage_without_replacing_event_state() -> Test {
+    let mut state = ready();
+    let completed = task("task", "parent", "completed", 1, 2000.0)?;
+    state.workflow.apply_task(&completed);
+    let mut snapshot = completed.clone();
+    snapshot.title = "snapshot title".into();
+    snapshot.status = TaskStatus::Running;
+    snapshot.usage = Some(serde_json::from_value(serde_json::json!({
+        "cost": 0.5, "tokens": { "input": 7, "output": 3, "reasoning": 0,
+            "cache": { "read": 0, "write": 0 } }
+    }))?);
+    state.workflow.replace_tasks("parent", vec![snapshot]);
+    let merged = state.workflow.task("task").ok_or("missing task")?;
+    assert_eq!(merged.title, completed.title);
+    assert_eq!(merged.status, TaskStatus::Completed);
+    let usage = merged.usage.as_ref().ok_or("missing usage")?;
+    assert_eq!(usage.cost, 0.5);
+    assert_eq!(usage.tokens.input, 7.0);
+    state
+        .workflow
+        .replace_tasks("parent", vec![completed.clone()]);
+    let mut event = completed;
+    event.time.updated = 3000.0;
+    state.workflow.apply_task(&event);
+    assert_eq!(
+        state
+            .workflow
+            .task("task")
+            .and_then(|t| t.usage.as_ref())
+            .map(|u| u.cost),
+        Some(0.5)
+    );
+    Ok(())
+}
+
+#[test]
+fn task_events_and_snapshots_follow_freshness_and_event_ties() -> Test {
+    let mut state = ready();
+    let running = task("task", "parent", "running", 1, 2000.0)?;
+    let waiting = task("task", "parent", "waiting", 1, 2000.0)?;
+    let completed = task("task", "parent", "completed", 1, 2000.0)?;
+
+    state
+        .workflow
+        .replace_tasks("parent", vec![running.clone()]);
+    state.workflow.apply_task(&waiting);
+    state
+        .workflow
+        .replace_tasks("parent", vec![running.clone()]);
+    assert_eq!(
+        state.workflow.task("task").map(|t| t.status),
+        Some(TaskStatus::Waiting)
+    );
+    state.workflow.apply_task(&completed);
+    assert_eq!(
+        state.workflow.task("task").map(|t| t.status),
+        Some(TaskStatus::Completed)
+    );
+
+    let newer = task("task", "parent", "running", 2, 2000.0)?;
+    state.workflow.replace_tasks("parent", vec![newer]);
+    state.workflow.apply_task(&completed);
+    assert_eq!(
+        state.workflow.task("task").map(|t| (t.attempt, t.status)),
+        Some((Some(2), TaskStatus::Running))
+    );
+
+    let newest = task("task", "parent", "waiting", 2, 3000.0)?;
+    state.workflow.replace_tasks("parent", vec![newest]);
+    state.workflow.apply_task(&running);
+    state
+        .workflow
+        .apply_task(&task("task", "parent", "running", 2, 2500.0)?);
+    assert_eq!(
+        state.workflow.task("task").map(|t| t.status),
+        Some(TaskStatus::Waiting)
+    );
+    Ok(())
+}
+
+#[test]
+fn omitted_tasks_survive_one_read_without_preventing_deletes() -> Test {
+    let mut state = ready();
+    let old = task("old", "parent", "running", 1, 1000.0)?;
+    let other = task("other", "other-parent", "running", 1, 1000.0)?;
+    let new = task("new", "parent", "running", 1, 2000.0)?;
+    state.workflow.replace_tasks("parent", vec![old]);
+    state.workflow.apply_task(&other);
+    state.workflow.apply_task(&new);
+    state.workflow.replace_tasks("parent", vec![]);
+    assert!(state.workflow.task("old").is_some());
+    assert!(state.workflow.task("new").is_some());
+    assert!(state.workflow.task("other").is_some());
+    state.workflow.replace_tasks("parent", vec![]);
+    assert!(state.workflow.task("old").is_none());
+    assert!(state.workflow.task("new").is_none());
+    assert!(state.workflow.task("other").is_some());
+    Ok(())
+}
+
+#[test]
+fn task_events_survive_stale_snapshots_and_restarts_are_accepted() -> Test {
+    let mut state = ready();
+    let mut task: TaskInfo = serde_json::from_value(serde_json::json!({
+        "id": "tsk_1", "title": "Implement", "parentID": "ses_1",
+        "status": "completed", "dependencies": [], "background": true, "attempt": 1,
+        "time": { "created": 2000.0, "updated": 4000.0, "completed": 4000.0 }
+    }))?;
+    state.workflow.apply_task(&task);
+    state.workflow.replace_tasks("ses_1", vec![]);
+    assert_eq!(
+        state.workflow.task("tsk_1").ok_or("missing task")?.status,
+        TaskStatus::Completed
+    );
+    let completed = task.clone();
+    task.status = TaskStatus::Running;
+    task.time.completed = None;
+    task.time.updated = 3500.0;
+    state.workflow.apply_task(&task);
+    assert_eq!(
+        state.workflow.task("tsk_1").ok_or("missing task")?.status,
+        TaskStatus::Completed
+    );
+    task.time.updated = 4000.0;
+    state.workflow.replace_tasks("ses_1", vec![task.clone()]);
+    assert_eq!(
+        state.workflow.task("tsk_1").ok_or("missing task")?.status,
+        TaskStatus::Completed
+    );
+    task.attempt = Some(2);
+    state.workflow.apply_task(&task);
+    assert_eq!(
+        state.workflow.task("tsk_1").ok_or("missing task")?.status,
+        TaskStatus::Running
+    );
+    state.workflow.apply_task(&completed);
+    assert_eq!(
+        state.workflow.task("tsk_1").ok_or("missing task")?.status,
+        TaskStatus::Running
+    );
+    Ok(())
+}
+
+#[test]
 fn the_newest_write_decides_the_state() -> Test {
     let events = fixture_events("workflow.jsonl")?;
     let mut state = ready();
@@ -86,10 +272,10 @@ fn the_newest_write_decides_the_state() -> Test {
             }
         }),
     )?;
-    // The step's write at 3000 is newer, so the step's running state wins.
+    // The older event cannot replace the task's newer waiting state.
     assert_eq!(
         state.workflow.projection().agents[0].state,
-        RowState::Running
+        RowState::Waiting
     );
     Ok(())
 }

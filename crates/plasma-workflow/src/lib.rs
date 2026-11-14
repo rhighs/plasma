@@ -1,4 +1,4 @@
-//! Workflow scripts with Claude Code's API (`meta`, `agent`, `parallel`, `pipeline`, `phase`, `args`, `log`) on an
+//! Workflow scripts with Plasma's API (`meta`, `agent`, `parallel`, `pipeline`, `phase`, `args`, `log`) on an
 //! embedded QuickJS. Every `agent()` call is a journal entry in the run's event log, so resume, retry and restart
 //! replay finished calls instead of running them again.
 
@@ -128,7 +128,7 @@ pub struct Def {
     pub script: Script,
 }
 
-/// Parses a Claude Code-style script: `export const meta = {...}` first, then a plain-JS body that may `await`
+/// Parses a workflow script: `export const meta = {...}` first, then a plain-JS body that may `await`
 /// and `return`. The body is compiled, not run.
 pub fn parse(src: &str) -> Result<Script, String> {
     let text = src.replace("\r\n", "\n");

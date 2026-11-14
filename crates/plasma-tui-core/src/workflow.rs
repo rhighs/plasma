@@ -8,9 +8,9 @@
 //! cost usage from the child session and keeps the stall and waiting facts the
 //! server derived at read time.
 //!
-//! Agents are grouped the way Claude Code's `/workflows` view groups them: by
-//! the phase title each agent ran under, matched against the declared phases
-//! by a case-insensitive prefix, with declared phases the run has not reached
+//! Agents are grouped by the phase title each agent ran under, matched
+//! against the declared phases by a case-insensitive prefix, with declared
+//! phases the run has not reached
 //! listed as not started. The view has three levels: phases, one phase's
 //! agents and one agent's card. Consent lives here as a project → workflow →
 //! script-digest map; the I/O edge loads and stores it, this module never
@@ -24,7 +24,8 @@ use plasma_protocol::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Client defaults for the large-run warning: 25 agents or 1.5M projected
 /// tokens. The server owns the projection; these thresholds are local policy.
@@ -748,6 +749,8 @@ pub struct WorkflowState {
     runs: BTreeMap<String, WorkflowRun>,
     steps: BTreeMap<String, Vec<WorkflowStep>>,
     tasks: BTreeMap<String, TaskInfo>,
+    task_events: BTreeSet<String>,
+    task_missed: BTreeSet<String>,
     usage: BTreeMap<String, SessionUsage>,
     definitions: BTreeMap<String, Vec<WorkflowDefinition>>,
     live: Option<LiveLine>,
@@ -755,6 +758,13 @@ pub struct WorkflowState {
     dialog: Option<WorkflowDialog>,
     approvals: Approvals,
     thresholds: LargeRunThresholds,
+}
+
+fn task_freshness(left: &TaskInfo, right: &TaskInfo) -> Ordering {
+    match (left.attempt, right.attempt) {
+        (Some(left), Some(right)) if left != right => left.cmp(&right),
+        _ => left.time.updated.total_cmp(&right.time.updated),
+    }
 }
 
 impl WorkflowState {
@@ -897,18 +907,56 @@ impl WorkflowState {
 
     /// Insert or replace one task. A settled task carries its child's usage.
     pub fn apply_task(&mut self, task: &TaskInfo) {
-        self.tasks.insert(task.id.clone(), task.clone());
+        let current = self.tasks.get(&task.id);
+        if current.is_some_and(|current| task_freshness(task, current) == Ordering::Less) {
+            return;
+        }
+        let mut next = task.clone();
+        if next.usage.is_none() {
+            next.usage = current.and_then(|current| current.usage.clone());
+        }
+        self.tasks.insert(task.id.clone(), next);
+        self.task_missed.remove(&task.id);
+        self.task_events.insert(task.id.clone());
         if self.current.is_some() {
             self.rebuild_live();
         }
     }
 
-    /// Replace the tasks that report to one parent session.
+    /// Merge a task list, retaining newer events and allowing later reads to remove tasks.
     pub fn replace_tasks(&mut self, session_id: &str, tasks: Vec<TaskInfo>) {
-        self.tasks
-            .retain(|_, task| task.parent_id.as_str() != session_id);
+        let mut previous = std::mem::take(&mut self.tasks);
         for task in tasks {
-            self.tasks.insert(task.id.clone(), task);
+            self.task_missed.remove(&task.id);
+            let current = previous.remove(&task.id);
+            let keep_current = current.as_ref().is_some_and(|current| {
+                let order = task_freshness(current, &task);
+                order == Ordering::Greater
+                    || (order == Ordering::Equal && self.task_events.contains(&task.id))
+            });
+            if keep_current {
+                if let Some(mut current) = current {
+                    if task_freshness(&current, &task) == Ordering::Equal && task.usage.is_some() {
+                        current.usage = task.usage;
+                    }
+                    self.tasks.insert(current.id.clone(), current);
+                }
+            } else {
+                self.task_events.remove(&task.id);
+                self.tasks.insert(task.id.clone(), task);
+            }
+        }
+        for (id, task) in previous {
+            if task.parent_id != session_id {
+                self.tasks.insert(id, task);
+            } else if self.task_missed.insert(id.clone()) {
+                // A newer task may be absent from an in-flight read. Give it one
+                // read to catch up without making absent tasks permanent.
+                self.tasks.insert(id, task);
+            } else {
+                self.task_events.remove(&id);
+                self.task_missed.remove(&id);
+            }
         }
         self.rebuild_live();
     }
@@ -1213,7 +1261,7 @@ impl WorkflowState {
     }
 
     /// Show a failed save. A name collision arms an overwrite for the next
-    /// Enter, as in Claude Code.
+    /// Enter.
     pub fn save_error(&mut self, error: String) {
         let Some(WorkflowDialog::Save(dialog)) = &mut self.dialog else {
             return;
@@ -1271,7 +1319,7 @@ impl WorkflowState {
             .filter(|step| step.kind == WorkflowStepKind::Phase)
             .collect();
         // A script's agent() records its phase, and one called outside any phase
-        // stays unphased as in Claude Code; script agents never move between
+        // stays unphased; script agents never move between
         // phases. Steps without either field come from module workflows or
         // older servers and join the phase that had started when they did.
         let mut agents: Vec<AgentRow> = steps
@@ -1526,9 +1574,9 @@ fn agent_kind(kind: WorkflowStepKind) -> bool {
 /// Group agents into phases. Each declared phase claims the first unclaimed
 /// group whose title matches it; a declared phase with no group has not
 /// started. Groups no declared phase claimed follow in the order the run
-/// reached them. Unphased agents form Claude Code's `Phase 0` beside phased
-/// ones, or one `Agents` phase when no agent has a phase; unlike Claude Code,
-/// that phase also shows beside declared phases so no agent drops out.
+/// reached them. Unphased agents form `Phase 0` beside phased ones, or one
+/// `Agents` phase when no agent has a phase. That phase also shows beside
+/// declared phases so no agent drops out.
 fn group_phases(declared: &[&str], agents: &mut [AgentRow]) -> Vec<PhaseGroup> {
     let unphased = if agents.iter().any(|agent| agent.group.is_some()) {
         "Phase 0"
@@ -1719,8 +1767,7 @@ pub fn compact(value: u64) -> String {
     value.to_string()
 }
 
-/// A token count the way Claude Code prints one: `950`, `1k`, `92.4k`,
-/// `1.2m`.
+/// A token count with lowercase unit suffixes: `950`, `1k`, `92.4k`, `1.2m`.
 pub fn token_count(value: u64) -> String {
     if value < 1_000 {
         return value.to_string();

@@ -24,7 +24,7 @@ pub const NARROW_WIDTH: u16 = 60;
 pub const REQUEST_ROWS: u16 = 10;
 /// Rows the agents panel may occupy: a blank row under the composer, the
 /// agents and the hint row.
-pub const AGENT_ROWS: u16 = 7;
+pub const AGENT_ROWS: u16 = 10;
 /// Columns the composer box takes from each prompt row: a border and a
 /// padding cell on both sides.
 pub const COMPOSER_INSET: u16 = 4;
@@ -74,9 +74,10 @@ pub fn viewport_layout(
     } else {
         0
     };
+    let live_gap = live_height;
     let request_height = request_rows.min(REQUEST_ROWS).min(
         area.height
-            .saturating_sub(prompt_height + CHROME + live_height + agents_height),
+            .saturating_sub(prompt_height + CHROME + live_height + live_gap + agents_height),
     );
 
     let status_y = area.y + area.height.saturating_sub(1);
@@ -85,7 +86,7 @@ pub fn viewport_layout(
     let prompt_y = bottom_y.saturating_sub(prompt_height);
     let rule_y = prompt_y.saturating_sub(1);
     let live_y = rule_y.saturating_sub(live_height);
-    let request_y = live_y.saturating_sub(request_height);
+    let request_y = live_y.saturating_sub(live_gap + request_height);
     let tail_height = request_y.saturating_sub(area.y);
 
     Viewport {

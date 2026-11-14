@@ -273,18 +273,121 @@ fn running_agents_draw_in_one_tree_finished_ones_leave_and_the_focused_one_is_ma
         .iter()
         .map(|agent| agent.title.as_str())
         .collect();
-    assert_eq!(titles, ["research", "grep code", "review"]);
+    assert_eq!(titles, ["ses_1", "research", "grep code", "review"]);
+    assert_eq!(panel.agents[0].name, "Main");
+    assert!(panel.agents[0].current);
     assert_eq!(panel.running(), 3);
 
     let lines = panel_text(&panel, None);
     assert!(
-        lines[2].contains("└─") && lines[2].contains("grep code"),
+        lines[3].contains("└─") && lines[3].contains("grep code"),
         "{lines:#?}"
     );
-    let focused = panel_text(&panel, Some(1));
+    let focused = panel_text(&panel, Some(2));
     assert!(
-        focused[2].starts_with("› ") && !focused[1].starts_with("› "),
+        focused[3].starts_with("› ") && !focused[2].starts_with("› "),
         "{focused:#?}"
+    );
+}
+
+#[test]
+fn opening_children_keeps_main_siblings_and_the_current_session_visible() {
+    let mut state = fixture::ready();
+    update(
+        &mut state,
+        tasks(
+            "ses_1",
+            &[
+                ("ses_a", "research", TaskStatus::Running, 1_000.0),
+                ("ses_b", "review", TaskStatus::Running, 2_000.0),
+            ],
+        ),
+    );
+    update(
+        &mut state,
+        tasks(
+            "ses_a",
+            &[("ses_c", "read docs", TaskStatus::Running, 1_100.0)],
+        ),
+    );
+    for active in ["ses_1", "ses_a", "ses_c", "ses_1"] {
+        update(
+            &mut state,
+            Msg::SelectSession {
+                session_id: active.to_string(),
+            },
+        );
+        let panel = plasma_tui::agents::panel(&state);
+        assert_eq!(
+            panel
+                .agents
+                .iter()
+                .filter_map(|agent| agent.session_id.as_deref())
+                .collect::<Vec<_>>(),
+            ["ses_1", "ses_a", "ses_c", "ses_b"]
+        );
+        assert_eq!(panel.agents.iter().filter(|agent| agent.current).count(), 1);
+        assert_eq!(
+            panel
+                .agents
+                .iter()
+                .find(|agent| agent.current)
+                .and_then(|agent| agent.session_id.as_deref()),
+            Some(active)
+        );
+        for color in [
+            ColorTier::TrueColor,
+            ColorTier::Ansi256,
+            ColorTier::Ansi16,
+            ColorTier::Mono,
+        ] {
+            for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
+                let theme = Theme::new(color, glyph, true);
+                let lines = plasma_tui::agents::panel_lines(&panel, None, 5_000.0, 120, theme);
+                assert!(
+                    lines
+                        .iter()
+                        .map(text)
+                        .find(|line| line.contains("(current)"))
+                        .is_some_and(|line| line.starts_with(&format!("{} ", theme.arrow()))),
+                    "{lines:?}"
+                );
+                assert!(lines.iter().any(|line| text(line).contains("Main")));
+                assert!(lines.iter().any(|line| text(line).contains("review")));
+            }
+        }
+    }
+    update(
+        &mut state,
+        Msg::SessionLoaded(Box::new(fixture::session("ses_a", Some("ses_1"), 1_000.0))),
+    );
+    update(
+        &mut state,
+        Msg::SessionLoaded(Box::new(fixture::session("ses_c", Some("ses_a"), 1_100.0))),
+    );
+    update(
+        &mut state,
+        Msg::SelectSession {
+            session_id: "ses_c".to_string(),
+        },
+    );
+    update(
+        &mut state,
+        tasks(
+            "ses_a",
+            &[("ses_c", "read docs", TaskStatus::Completed, 1_100.0)],
+        ),
+    );
+    let panel = plasma_tui::agents::panel(&state);
+    assert_eq!(panel.agents.len(), 4);
+    assert!(
+        panel.agents[2].current,
+        "a viewed child stays visible after finishing"
+    );
+    assert!(
+        panel_text(&panel, None)
+            .iter()
+            .any(|line| line.contains("(current)"))
     );
 }
 
@@ -312,14 +415,18 @@ fn a_long_tree_shows_the_newest_running_agents_and_scrolls_to_the_focus() {
         .collect();
     update(&mut state, tasks("ses_1", &specs));
     let panel = plasma_tui::agents::panel(&state);
-    assert_eq!(panel.agents.len(), 8, "the finished job 0 leaves the panel");
-    assert_eq!(plasma_tui::agents::window(&panel, None), 3..8);
+    assert_eq!(
+        panel.agents.len(),
+        9,
+        "Main stays and finished job 0 leaves"
+    );
+    assert_eq!(plasma_tui::agents::window(&panel, None), 1..9);
     assert!(
         panel_text(&panel, None)
             .iter()
-            .any(|line| line.contains("+3 more"))
+            .any(|line| line.contains("+1 more"))
     );
-    assert_eq!(plasma_tui::agents::window(&panel, Some(1)), 1..6);
+    assert_eq!(plasma_tui::agents::window(&panel, Some(0)), 0..8);
 }
 
 #[test]

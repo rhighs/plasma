@@ -90,13 +90,13 @@ fn the_import_list_marks_picks_and_notes_skipped_rows() -> R {
         &mut state,
         Msg::McpCandidates(serde_json::from_value(serde_json::json!([
             { "id": "codex:a", "source": "codex", "name": "a", "skip": true, "note": "already configured" },
-            { "id": "claude:b", "source": "claude", "name": "b", "skip": false }
+            { "id": "opencode:b", "source": "opencode", "name": "b", "skip": false }
         ]))?),
     );
     update(&mut state, Msg::OverlayMove { delta: 1 });
     update(&mut state, Msg::OverlayKey { key: ' ' });
     let shown = body(&state, theme())?;
-    assert!(shown.contains("[x] claude b"), "{shown}");
+    assert!(shown.contains("[x] opencode b"), "{shown}");
     assert!(shown.contains("already configured"), "{shown}");
     Ok(())
 }

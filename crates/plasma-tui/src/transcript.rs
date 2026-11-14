@@ -391,9 +391,6 @@ pub struct Renderer {
     markdown: Markdown,
     committed: BTreeSet<BlockId>,
     cache: HashMap<BlockId, Cached>,
-    /// The wrapped rows of each streaming reasoning block up to its last
-    /// newline: an append never changes them.
-    reasoning: HashMap<BlockId, FrozenText>,
     wraps: u64,
     open_items: BTreeSet<BlockId>,
     open_calls: BTreeSet<String>,
@@ -406,15 +403,6 @@ pub struct Renderer {
     compact: bool,
 }
 
-/// Wrapped rows for the stable prefix of a streaming text.
-struct FrozenText {
-    width: u16,
-    /// The source up to and including its last newline.
-    source: String,
-    /// The rows of every logical line before that newline.
-    lines: Vec<Line<'static>>,
-}
-
 impl Renderer {
     pub fn new(theme: Theme) -> Self {
         Self {
@@ -422,7 +410,6 @@ impl Renderer {
             markdown: Markdown::new(),
             committed: BTreeSet::new(),
             cache: HashMap::new(),
-            reasoning: HashMap::new(),
             wraps: 0,
             open_items: BTreeSet::new(),
             open_calls: BTreeSet::new(),
@@ -503,7 +490,6 @@ impl Renderer {
         self.theme = theme;
         self.markdown.clear();
         self.cache.clear();
-        self.reasoning.clear();
     }
 
     /// Forget what was committed so history can be re-emitted at a new width.
@@ -748,9 +734,7 @@ impl Renderer {
         self.lines(item, now, width).to_vec()
     }
 
-    /// Wrap reasoning. While it streams, the logical lines before its last
-    /// newline are wrapped once and kept; each delta wraps only the line
-    /// still being written. The result equals wrapping the whole text.
+    /// Render reasoning with the same streaming markdown layout as prose.
     pub fn reasoning_lines(
         &mut self,
         id: &BlockId,
@@ -758,41 +742,11 @@ impl Renderer {
         complete: bool,
         width: u16,
     ) -> Vec<Line<'static>> {
-        let style = self.theme.reasoning_style();
-        if complete {
-            self.reasoning.remove(id);
-            return wrap_text(text, width, style);
-        }
-        let Some(last) = text.rfind('\n') else {
-            self.reasoning.remove(id);
-            return wrap_text(text, width, style);
-        };
-        let reusable = self
-            .reasoning
-            .get(id)
-            .is_some_and(|frozen| frozen.width == width && text.starts_with(&frozen.source));
-        if !reusable {
-            self.reasoning.insert(
-                id.clone(),
-                FrozenText {
-                    width,
-                    source: String::new(),
-                    lines: Vec::new(),
-                },
-            );
-        }
-        let Some(frozen) = self.reasoning.get_mut(id) else {
-            return wrap_text(text, width, style);
-        };
-        if frozen.source.len() <= last {
-            frozen
-                .lines
-                .extend(wrap_text(&text[frozen.source.len()..last], width, style));
-            frozen.source = text[..=last].to_string();
-        }
-        let mut lines = frozen.lines.clone();
-        lines.extend(wrap_text(&text[last + 1..], width, style));
-        lines
+        tinted(
+            self.markdown
+                .render(id, text, complete, width, self.theme, true),
+            self.theme.reasoning_style(),
+        )
     }
 
     fn render_block(&mut self, block: &Block, now: f64, width: u16) -> Vec<Line<'static>> {
@@ -1345,8 +1299,15 @@ impl Renderer {
             format!(" {} {}", theme.separator(), duration(elapsed)),
             theme.style(TextRole::Faint),
         ));
+        let open = self.expand_all || self.open_items.contains(&block.id);
+        if block.complete() && self.clickable && !open {
+            header.push(Span::styled(
+                " · click to expand",
+                theme.style(TextRole::Faint),
+            ));
+        }
         let mut lines = vec![clip_line(Line::from(header), width, theme)];
-        if !block.complete() {
+        if !block.complete() || (self.clickable && !open) {
             return lines;
         }
         let elbow = format!("  {} ", theme.elbow());
@@ -1366,8 +1327,7 @@ impl Renderer {
             return lines;
         };
         let lead = u16::try_from(crate::layout::measure(&elbow)).unwrap_or(4);
-        let open = self.open_items.contains(&block.id);
-        let rendered: Vec<Line<'static>> = tinted(
+        let rendered: Vec<_> = tinted(
             self.markdown.render(
                 &block.id,
                 result,
@@ -1381,8 +1341,8 @@ impl Renderer {
         .into_iter()
         .filter(|line| open || !blank(line))
         .collect();
-        let total = rendered.len();
-        let shown = if open { total } else { RESULT_LINES };
+        let shown = if open { rendered.len() } else { 3 };
+        let omitted = rendered.len().saturating_sub(shown);
         for (index, line) in rendered.into_iter().take(shown).enumerate() {
             let head = if index == 0 {
                 elbow.clone()
@@ -1393,8 +1353,8 @@ impl Renderer {
             spans.extend(line.spans);
             lines.push(Line::from(spans));
         }
-        if total > shown {
-            lines.push(diff::omitted(total - shown, self.clickable, width, theme));
+        if omitted > 0 {
+            lines.push(diff::omitted(omitted, self.clickable, width, theme));
         }
         lines
     }
@@ -1420,8 +1380,6 @@ const CALL_ROWS: usize = 5;
 const OUTPUT_LINES: usize = 3;
 /// Diff rows a write, edit or patch previews.
 const DIFF_LINES: usize = 8;
-/// Result lines a finished subagent previews.
-const RESULT_LINES: usize = 3;
 /// Output lines and diff rows an expanded call shows; the rest are counted.
 const EXPANDED_LINES: usize = 200;
 /// Shorter durations are noise and are left out of a settled row.

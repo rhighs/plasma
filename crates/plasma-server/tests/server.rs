@@ -1172,7 +1172,7 @@ async fn mermaid_renders_through_the_protocol_and_falls_back() -> Test {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(text.contains("Start") && text.contains("End"), "{text}");
-    assert!(text.chars().any(|c| !c.is_ascii()), "{text}");
+    assert!(!text.is_ascii(), "{text}");
     let ascii = h
         .client
         .render_mermaid_with_glyphs(source, 80, true)
