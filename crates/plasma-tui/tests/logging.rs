@@ -60,6 +60,51 @@ fn authorization_values_never_survive_redaction() {
 }
 
 #[test]
+fn json_credentials_and_escaped_values_are_redacted() {
+    for value in [
+        r#""synthetic-secret""#,
+        r#""synthetic\"secret-tail""#,
+        r#""synthetic\\\"secret-tail""#,
+        r#""synthetic\\""#,
+        r#""synthetic\nsecret-tail""#,
+        r#""é合成\"secret-tail""#,
+        r#""Bearer""#,
+    ] {
+        for key in ["password", "api_key", "authorization"] {
+            let input = format!(r#"{{"{key}": {value}, "public": "kept"}}"#);
+            assert_eq!(
+                logging::redact(&input),
+                format!(r#"{{"{key}": "[redacted]", "public": "kept"}}"#),
+                "input: {input}"
+            );
+        }
+    }
+    assert_eq!(
+        logging::redact("'password': 'synthetic\\'secret-tail'"),
+        "'password': '[redacted]'"
+    );
+}
+
+#[test]
+fn invalid_mentions_do_not_hide_later_assignments() {
+    for prefix in [
+        "password field; ",
+        "password? ",
+        "password=; ",
+        "password=\"\"; ",
+    ] {
+        assert_eq!(
+            logging::redact(&format!("{prefix}password=synthetic-secret")),
+            format!("{prefix}password=[redacted]")
+        );
+    }
+    assert_eq!(
+        logging::redact(r#"api_key field; {"api_key":"synthetic-secret"}"#),
+        r#"api_key field; {"api_key":"[redacted]"}"#
+    );
+}
+
+#[test]
 fn the_log_is_owner_only_redacted_and_bodies_are_opt_in() -> Result<(), Box<dyn std::error::Error>>
 {
     let directory = directory("mode")?;
@@ -67,6 +112,7 @@ fn the_log_is_owner_only_redacted_and_bodies_are_opt_in() -> Result<(), Box<dyn 
     let logger = Logger::new(path.clone(), false, MAX_LOG_BYTES);
     logger.event("start session=sess_1");
     logger.event("Authorization: Basic cGxhc21hOnN1cGVyc2VjcmV0");
+    logger.event(r#"password field; {"password":"synthetic\"secret-tail"}"#);
     #[cfg(unix)]
     assert_eq!(mode(&path), 0o600, "the log is owner-only");
     #[cfg(unix)]
@@ -74,6 +120,8 @@ fn the_log_is_owner_only_redacted_and_bodies_are_opt_in() -> Result<(), Box<dyn 
     let text = std::fs::read_to_string(&path)?;
     assert!(text.contains("start session=sess_1"));
     assert!(!text.contains("cGxhc21hOnN1cGVyc2VjcmV0"));
+    assert!(!text.contains("synthetic"));
+    assert!(!text.contains("secret-tail"));
     assert!(text.contains("[redacted]"));
     logger.transcript("assistant prose that must not be recorded");
     assert!(!std::fs::read_to_string(&path)?.contains("assistant prose"));

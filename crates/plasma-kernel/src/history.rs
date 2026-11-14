@@ -45,6 +45,9 @@ pub(crate) fn request(msgs: &[plasma_store::Message], clear: bool, model: &str) 
         });
     }
     for m in msgs {
+        if m.data.get("denied").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
         let own = m.data.get("model").and_then(Value::as_str) == Some(model);
         let mut parts = Vec::new();
         let mut results = Vec::new();
@@ -176,6 +179,7 @@ pub(crate) fn read_before(msgs: &[plasma_store::Message], path: &str, text: &str
 /// change reminder of it saw it, by resolved path, over the whole session.
 pub(crate) fn stamps(msgs: &[plasma_store::Message]) -> BTreeMap<PathBuf, u64> {
     msgs.iter()
+        .filter(|m| m.data.get("denied").and_then(Value::as_bool) != Some(true))
         .flat_map(|m| &m.parts)
         .filter_map(|p| {
             let f = p.data.get("file")?;

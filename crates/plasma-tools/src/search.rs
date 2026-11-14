@@ -105,9 +105,9 @@ pub(crate) async fn grep(args: GrepArgs, ctx: &Ctx) -> Result<Output, Error> {
             }
             let mut head = false;
             for (idx, line) in String::from_utf8_lossy(&bytes).lines().enumerate() {
-                if !re.is_match(line) {
+                let Some(matched) = re.find(line) else {
                     continue;
-                }
+                };
                 if hits == MAX_HITS {
                     return Ok((lines, true));
                 }
@@ -116,9 +116,27 @@ pub(crate) async fn grep(args: GrepArgs, ctx: &Ctx) -> Result<Output, Error> {
                     lines.push(shown.clone());
                     head = true;
                 }
-                let line = match line.char_indices().nth(LINE_CHARS) {
-                    Some((cut, _)) => format!("{}…", &line[..cut]),
-                    None => line.to_string(),
+                let line = if line.chars().nth(LINE_CHARS).is_none() {
+                    line.to_string()
+                } else {
+                    let matched_chars = matched.as_str().chars().take(LINE_CHARS).count();
+                    let context = (LINE_CHARS - matched_chars).min(50);
+                    let start = line[..matched.start()]
+                        .char_indices()
+                        .rev()
+                        .take(context)
+                        .last()
+                        .map_or(matched.start(), |(i, _)| i);
+                    let end = line[start..]
+                        .char_indices()
+                        .nth(LINE_CHARS)
+                        .map_or(line.len(), |(i, _)| start + i);
+                    format!(
+                        "{}{}{}",
+                        if start > 0 { "…" } else { "" },
+                        &line[start..end],
+                        if end < line.len() { "…" } else { "" },
+                    )
                 };
                 lines.push(format!("{}:{line}", idx + 1));
             }

@@ -1122,6 +1122,9 @@ pub struct AppState {
     /// The newest message-page request per session. A response tagged with an
     /// older generation is stale and dropped.
     pub message_fetches: BTreeMap<String, u64>,
+    pub older_fetches: BTreeMap<String, String>,
+    pub history_holds: BTreeSet<String>,
+    pub history_prepended: bool,
     /// The newest `session.active` request. A response tagged with an older
     /// generation is stale and dropped.
     pub active_fetch: u64,

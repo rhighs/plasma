@@ -1,0 +1,127 @@
+#![allow(clippy::unwrap_used)]
+
+use plasma_store::{NewEvent, Store, kind};
+use serde_json::{Value, json};
+
+type Test = Result<(), Box<dyn std::error::Error>>;
+
+fn event(id: impl Into<String>, kind: &str, data: Value) -> NewEvent {
+    NewEvent {
+        id: id.into(),
+        aggregate_id: "s".into(),
+        kind: kind.into(),
+        version: 1,
+        data,
+    }
+}
+
+#[test]
+fn page_selects_before_hydrating_and_keeps_a_snapshot_head() -> Test {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    let mut events = vec![event(
+        "session",
+        kind::SESSION_CREATED,
+        json!({"title":"pagination", "directory":"/tmp"}),
+    )];
+    for i in 0..1000 {
+        events.push(event(
+            format!("created{i}"),
+            kind::MESSAGE_CREATED,
+            json!({"id":format!("m{i}"),"role":"user","request_id":format!("r{i}")}),
+        ));
+        events.push(event(format!("part{i}"), kind::MESSAGE_PART_UPDATED,
+            json!({"message_id":format!("m{i}"),"id":format!("p{i}"),"kind":"text","data":{"text":"界".repeat(3000)}})));
+        events.push(event(
+            format!("step{i}"),
+            "step.finished",
+            json!({"message_id":format!("m{i}"),"usage":{"input":i},"payload":"x".repeat(8000)}),
+        ));
+    }
+    store.append(events)?;
+    let reader = store.reader()?;
+    let all_parts: usize = reader
+        .messages("s")?
+        .val
+        .iter()
+        .flat_map(|m| &m.parts)
+        .map(|p| p.data.to_string().len())
+        .sum();
+    let all_events: usize = reader
+        .aggregate("s")?
+        .iter()
+        .map(|e| e.data.to_string().len())
+        .sum();
+    let db = rusqlite::Connection::open(dir.path().join("kernel.db"))?;
+    db.execute("UPDATE messages SET created = 10", [])?;
+    db.execute(
+        "UPDATE message_parts SET data = 'invalid json' WHERE message_id = 'm0'",
+        [],
+    )?;
+    let reader = store.reader()?;
+    let page = reader.message_page("s", false, None, 1)?;
+    assert_eq!(page.at, reader.head()?);
+    let page = page.val.unwrap();
+    assert_eq!(page.next.as_deref(), Some("r999"));
+    assert_eq!(page.messages.len(), 1);
+    assert_eq!(page.messages[0].id, "m999");
+    assert_eq!(page.messages[0].parts.len(), 1);
+    assert_eq!(page.events.len(), 1);
+    assert_eq!(page.events[0].id, "step999");
+    let page_parts: usize = page
+        .messages
+        .iter()
+        .flat_map(|m| &m.parts)
+        .map(|p| p.data.to_string().len())
+        .sum();
+    let page_events: usize = page.events.iter().map(|e| e.data.to_string().len()).sum();
+    assert_eq!(all_parts, page_parts * 1000);
+    assert!(all_events > page_events * 1000);
+    eprintln!(
+        "hydrated JSON bytes: full parts={all_parts}, events={all_events}; page=1 parts={page_parts}, events={page_events}"
+    );
+    let page = reader
+        .message_page("s", false, Some("r999"), 2)?
+        .val
+        .unwrap();
+    assert_eq!(
+        page.messages
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect::<Vec<_>>(),
+        ["m997", "m998"]
+    );
+    assert_eq!(page.next.as_deref(), Some("r997"));
+    assert!(
+        reader
+            .message_page("s", false, Some("m999"), 1)?
+            .val
+            .is_none()
+    );
+    assert!(
+        reader
+            .message_page("s", true, Some("r999"), 1)?
+            .val
+            .unwrap()
+            .messages
+            .is_empty()
+    );
+    assert!(
+        reader
+            .message_page("s", false, Some("r0"), 1)?
+            .val
+            .unwrap()
+            .next
+            .is_none()
+    );
+    assert!(reader.message_page("s", true, None, 1).is_err());
+    assert!(
+        reader
+            .message_page("other", false, None, 1)?
+            .val
+            .unwrap()
+            .messages
+            .is_empty()
+    );
+    Ok(())
+}

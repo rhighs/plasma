@@ -71,13 +71,17 @@ pub async fn stream(
             .get("retry-after")
             .and_then(|v| v.to_str().ok()?.trim().parse().ok())
             .map(Duration::from_secs);
-        let body = res
-            .text()
-            .await
-            .unwrap_or_default()
-            .chars()
-            .take(2000)
-            .collect();
+        let mut chunks = res.bytes_stream();
+        let mut bytes = Vec::new();
+        const LIMIT: usize = 8000;
+        while bytes.len() < LIMIT {
+            let Ok(Some(Ok(chunk))) = tokio::time::timeout(idle, chunks.next()).await else {
+                break;
+            };
+            let len = chunk.len().min(LIMIT - bytes.len());
+            bytes.extend_from_slice(&chunk[..len]);
+        }
+        let body = String::from_utf8_lossy(&bytes).chars().take(2000).collect();
         return Err(Error::Http {
             status,
             body,

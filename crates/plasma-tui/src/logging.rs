@@ -260,16 +260,21 @@ fn keep_earliest(best: &mut Option<Found>, candidate: Found) {
 
 /// `key: value` or `key=value`, with or without JSON quoting.
 fn secret_pair(input: &str, lower: &str, from: usize, key: &str) -> Option<Found> {
-    let start = find_key(lower, key, from)?;
-    let after_key = start + key.len();
-    let (value_start, quote) = assignment(lower, after_key)?;
-    let (mut end, quote) = scan_value(lower, value_start, quote);
-    if end <= value_start {
-        return None;
-    }
+    let mut search = from;
+    let (start, after_key, value_start, mut end, quote) = loop {
+        let start = find_key(lower, key, search)?;
+        let after_key = start + key.len();
+        if let Some((value_start, quote)) = assignment(lower, after_key) {
+            let (end, quote) = scan_value(lower, value_start, quote);
+            if end > value_start {
+                break (start, after_key, value_start, end, quote);
+            }
+        }
+        search = after_key;
+    };
     let value = &lower[value_start..end];
     // `Authorization: Basic abc` and `token: Bearer abc` hide two tokens.
-    if matches!(value, "basic" | "bearer" | "token") {
+    if quote.is_none() && matches!(value, "basic" | "bearer" | "token") {
         let mut next = end;
         let bytes = lower.as_bytes();
         while next < bytes.len() && bytes[next].is_ascii_whitespace() {
@@ -304,11 +309,6 @@ fn assignment(lower: &str, after_key: usize) -> Option<(usize, Option<char>)> {
         index += 1;
     }
     if matches!(bytes.get(index), Some(b'"' | b'\'')) {
-        let quote = bytes[index];
-        index += 1;
-        while index < bytes.len() && bytes[index] != quote {
-            index += 1;
-        }
         index += 1;
         while index < bytes.len() && bytes[index].is_ascii_whitespace() {
             index += 1;
@@ -338,6 +338,10 @@ fn scan_value(lower: &str, start: usize, quote: Option<char>) -> (usize, Option<
     while index < bytes.len() {
         let byte = bytes[index];
         if let Some(quote) = quote {
+            if byte == b'\\' {
+                index = (index + 2).min(bytes.len());
+                continue;
+            }
             if byte == quote as u8 {
                 return (index, Some(quote));
             }

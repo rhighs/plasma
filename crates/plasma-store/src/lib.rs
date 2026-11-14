@@ -151,6 +151,13 @@ pub struct Message {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct MessagePage {
+    pub messages: Vec<Message>,
+    pub events: Vec<Event>,
+    pub next: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct Part {
     pub id: String,
     pub kind: String,
@@ -361,6 +368,101 @@ impl Reader {
                 }
             }
             Ok(msgs)
+        })
+    }
+
+    /// Select transcript ids before loading parts and step payloads; None means an unknown cursor.
+    pub fn message_page(
+        &self,
+        session: &str,
+        asc: bool,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> Result<Snapshot<Option<MessagePage>>> {
+        self.snapshot(|tx| {
+            let mut stmt = tx.prepare_cached(
+                "WITH refs AS (
+                    SELECT id, 'message' AS kind, created, 0 AS synthetic, -ord AS tie,
+                        CASE WHEN role = 'user' AND json_type(data, '$.request_id') = 'text'
+                            THEN json_extract(data, '$.request_id') ELSE id END AS public_id
+                    FROM messages WHERE session_id = ?1
+                    UNION ALL
+                    SELECT id, 'hook', created, 1, aggregate_seq, 'msg_aclp_' || id
+                    FROM events WHERE aggregate_id = ?1 AND type = 'hook.decision'
+                        AND json_extract(data, '$.source') = 'aclp'
+                        AND json_extract(data, '$.outcome.type') IN ('allow', 'deny', 'rewrite', 'context')
+                ), ordered AS (
+                    SELECT *, row_number() OVER (ORDER BY created DESC, synthetic, tie) AS pos
+                    FROM refs
+                ), anchor AS (
+                    SELECT (SELECT pos FROM ordered WHERE public_id = ?3
+                        ORDER BY CASE WHEN ?2 THEN -pos ELSE pos END LIMIT 1) AS pos
+                ), page AS (
+                    SELECT ordered.id, kind, public_id, ordered.pos FROM ordered, anchor AS a
+                    WHERE ?3 IS NULL OR CASE WHEN ?2 THEN ordered.pos < a.pos ELSE ordered.pos > a.pos END
+                    ORDER BY CASE WHEN ?2 THEN -ordered.pos ELSE ordered.pos END LIMIT ?4
+                )
+                SELECT page.id, page.kind, page.public_id, (?3 IS NULL OR anchor.pos IS NOT NULL)
+                FROM anchor LEFT JOIN page ON 1
+                ORDER BY CASE WHEN ?2 THEN -page.pos ELSE page.pos END",
+            )?;
+            let mut rows = stmt.query(params![
+                session, asc, cursor,
+                i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX)
+            ])?;
+            let mut refs = Vec::new();
+            while let Some(row) = rows.next()? {
+                if !row.get::<_, bool>(3)? {
+                    return Ok(None);
+                }
+                if let Some(id) = row.get::<_, Option<String>>(0)? {
+                    refs.push((id, row.get::<_, String>(1)?, row.get::<_, String>(2)?));
+                }
+            }
+            let next = if refs.len() > limit {
+                refs.truncate(limit);
+                refs.last().map(|(_, _, id)| id.clone())
+            } else {
+                None
+            };
+            let ids: Vec<&str> = refs.iter().filter(|(_, kind, _)| kind == "message")
+                .map(|(id, _, _)| id.as_str()).collect();
+            let ids = serde_json::to_string(&ids)?;
+            let mut messages = Vec::new();
+            let mut stmt = tx.prepare_cached(
+                "SELECT id, role, data, created FROM messages
+                 WHERE id IN (SELECT value FROM json_each(?1)) ORDER BY ord",
+            )?;
+            let mut rows = stmt.query([&ids])?;
+            while let Some(row) = rows.next()? {
+                let id: String = row.get(0)?;
+                let mut parts = tx.prepare_cached(
+                    "SELECT id, kind, data FROM message_parts WHERE message_id = ?1 ORDER BY ord",
+                )?;
+                let mut part_rows = parts.query([&id])?;
+                let mut selected_parts = Vec::new();
+                while let Some(part) = part_rows.next()? {
+                    selected_parts.push(Part {
+                        id: part.get(0)?, kind: part.get(1)?,
+                        data: serde_json::from_str(&part.get::<_, String>(2)?)?,
+                    });
+                }
+                messages.push(Message {
+                    id, session_id: session.to_owned(), role: row.get(1)?,
+                    data: serde_json::from_str(&row.get::<_, String>(2)?)?,
+                    created: row.get(3)?, parts: selected_parts,
+                });
+            }
+            let hooks: Vec<&str> = refs.iter().filter(|(_, kind, _)| kind == "hook")
+                .map(|(id, _, _)| id.as_str()).collect();
+            let mut stmt = tx.prepare_cached(&format!(
+                "{EVENT_SELECT} WHERE aggregate_id = ?1 AND (
+                    id IN (SELECT value FROM json_each(?2)) OR
+                    (type IN ('step.finished', 'step.failed') AND json_extract(data, '$.message_id') IN
+                        (SELECT value FROM json_each(?3)))) ORDER BY aggregate_seq"
+            ))?;
+            let events = collect(stmt.query(params![session, serde_json::to_string(&hooks)?, ids])?)?;
+            Ok(Some(MessagePage { messages, events, next }))
         })
     }
 

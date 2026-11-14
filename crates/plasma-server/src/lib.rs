@@ -502,24 +502,20 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
                 r.session(&sid)?
                     .val
                     .ok_or_else(|| missing(&format!("unknown session {sid}")))?;
-                let mut all = view::messages(&r.messages(&sid)?.val, &r.aggregate(&sid)?);
+                let page = r
+                    .message_page(&sid, asc, cursor.as_deref(), limit)?
+                    .val
+                    .ok_or_else(|| {
+                        bad(&format!(
+                            "unknown cursor {}",
+                            cursor.as_deref().unwrap_or_default()
+                        ))
+                    })?;
+                let mut data = view::messages(&page.messages, &page.events);
                 if asc {
-                    all.reverse();
+                    data.reverse();
                 }
-                let start = match &cursor {
-                    Some(c) => {
-                        all.iter()
-                            .position(|m| m["id"] == c.as_str())
-                            .ok_or_else(|| bad(&format!("unknown cursor {c}")))?
-                            + 1
-                    }
-                    None => 0,
-                };
-                let page: Vec<Value> = all.iter().skip(start).take(limit).cloned().collect();
-                let next = (start + page.len() < all.len())
-                    .then(|| page.last().map(|m| m["id"].clone()))
-                    .flatten();
-                Ok(json!({ "data": page, "cursor": { "next": next } }))
+                Ok(json!({ "data": data, "cursor": { "next": page.next } }))
             })
             .await
         }

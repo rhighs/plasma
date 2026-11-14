@@ -1,0 +1,242 @@
+#![allow(clippy::unwrap_used)]
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use plasma_kernel::{Config, Kernel, NewSession, Signal, kind};
+use plasma_provider::{Auth, Cell, Model, Reasoning, Wire};
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio::sync::broadcast;
+
+type Test = Result<(), Box<dyn std::error::Error>>;
+type Bodies = Arc<Mutex<Vec<Value>>>;
+
+fn response(delta: Value, finish: Option<&str>, input: u64) -> String {
+    let frames = [
+        json!({"choices":[{"index":0,"delta":delta}]}),
+        json!({"choices":[{"index":0,"delta":{},"finish_reason":finish}]}),
+        json!({"choices":[],"usage":{"prompt_tokens":input,"completion_tokens":50000,"completion_tokens_details":{"reasoning_tokens":49000},"prompt_tokens_details":{"cached_tokens":input / 2}}}),
+    ];
+    frames
+        .iter()
+        .map(|v| format!("data: {v}\n\n"))
+        .collect::<String>()
+        + if finish.is_some() {
+            "data: [DONE]\n\n"
+        } else {
+            ""
+        }
+}
+
+fn text(text: &str, finish: Option<&str>) -> String {
+    response(json!({"content":text}), finish, 10)
+}
+
+fn read(input: u64, padding: usize, calls: usize) -> String {
+    let calls: Vec<_> = (0..calls).map(|i| json!({
+        "index":i,"id":format!("call_{i}"),"type":"function",
+        "function":{"name":"read","arguments":json!({"path":format!("{i}.txt")}).to_string()}
+    })).collect();
+    response(
+        json!({"content":"x".repeat(padding),"tool_calls":calls}),
+        Some("tool_calls"),
+        input,
+    )
+}
+
+async fn serve(scripts: Vec<String>) -> Result<(String, Bodies), std::io::Error> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}/v1", listener.local_addr()?);
+    let bodies = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&bodies);
+    tokio::spawn(async move {
+        for script in scripts {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = Vec::new();
+            let mut chunk = [0; 8192];
+            loop {
+                let n = socket.read(&mut chunk).await.unwrap();
+                assert_ne!(n, 0);
+                buf.extend_from_slice(&chunk[..n]);
+                let headers = String::from_utf8_lossy(&buf);
+                if let Some(end) = headers.find("\r\n\r\n") {
+                    let len = headers[..end]
+                        .lines()
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")?
+                                .trim()
+                                .parse::<usize>()
+                                .ok()
+                        })
+                        .unwrap();
+                    if buf.len() >= end + 4 + len {
+                        seen.lock()
+                            .unwrap()
+                            .push(serde_json::from_slice(&buf[end + 4..end + 4 + len]).unwrap());
+                        break;
+                    }
+                }
+            }
+            socket.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n").await.unwrap();
+            socket.write_all(script.as_bytes()).await.unwrap();
+            socket.shutdown().await.unwrap();
+        }
+    });
+    Ok((url, bodies))
+}
+
+async fn finished(rx: &mut broadcast::Receiver<Signal>) -> Test {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Signal::Durable(e) = rx.recv().await?
+                && e.kind == kind::TURN_FINISHED
+            {
+                return Ok::<_, Box<dyn std::error::Error>>(());
+            }
+        }
+    })
+    .await??;
+    Ok(())
+}
+
+async fn open(
+    tmp: &tempfile::TempDir,
+    url: &str,
+) -> Result<(Kernel, String), Box<dyn std::error::Error>> {
+    let cell = Cell {
+        name: "local".into(),
+        wire: Wire::OpenaiChat,
+        base_url: url.into(),
+        auth: Auth::None,
+        headers: Vec::new(),
+        models: vec![Model {
+            id: "m".into(),
+            ..Model::default()
+        }],
+        reasoning: Reasoning::default(),
+    };
+    let mut cfg = Config::new(vec![cell], tmp.path().join("cred"));
+    cfg.model = Some("local/m".into());
+    let kernel = Kernel::open(&tmp.path().join("data"), cfg)?;
+    let sid = kernel
+        .create(NewSession {
+            directory: tmp.path().display().to_string(),
+            ..NewSession::default()
+        })
+        .await?;
+    Ok((kernel, sid))
+}
+
+#[tokio::test]
+async fn unsuccessful_summary_keeps_history_for_manual_and_automatic_compaction() -> Test {
+    for automatic in [false, true] {
+        for finish in [
+            Some("length"),
+            Some("tool_calls"),
+            Some("content_filter"),
+            None,
+        ] {
+            let tmp = tempfile::tempdir()?;
+            std::fs::write(tmp.path().join("0.txt"), "source history marker")?;
+            let first = if automatic {
+                read(170_000, 0, 1)
+            } else {
+                text("original answer", Some("stop"))
+            };
+            let (url, bodies) = serve(vec![
+                first,
+                text("incomplete summary", finish),
+                text("continued", Some("stop")),
+            ])
+            .await?;
+            let (k, sid) = open(&tmp, &url).await?;
+            let mut rx = k.subscribe();
+            k.prompt(&sid, "p1", "original request").await?;
+            finished(&mut rx).await?;
+            if !automatic {
+                k.compact(&sid).await?;
+                finished(&mut rx).await?;
+                k.prompt(&sid, "p2", "continue").await?;
+                finished(&mut rx).await?;
+            }
+            let events = k.reader().await?.aggregate(&sid)?;
+            assert!(
+                !events.iter().any(|e| e.kind == kind::SESSION_COMPACTED),
+                "{finish:?}"
+            );
+            assert!(events.iter().any(|e| e.kind == kind::STEP_FAILED
+                && e.data["compaction"] == true
+                && e.data["error"].as_str().is_some_and(|s| !s.is_empty())));
+            {
+                let bodies = bodies.lock().unwrap();
+                assert_eq!(bodies.len(), 3);
+                let next = bodies[2]["messages"].to_string();
+                assert!(next.contains("original request"));
+                assert!(next.contains(if automatic {
+                    "source history marker"
+                } else {
+                    "original answer"
+                }));
+                assert!(!next.contains("incomplete summary"));
+            }
+            k.shutdown().await;
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn retained_response_and_tool_results_trigger_compaction_without_double_counting_usage()
+-> Test {
+    for (input, padding, file_size, calls, compact) in [
+        (166_000, 0, 12_000, 1, true),
+        (166_000, 0, 2_000, 2, true),
+        (166_000, 0, 2_000, 1, false),
+        (166_000, 8_000, 10, 1, true),
+        (166_000, 0, 10, 1, false),
+        (100_000, 0, 10, 1, false),
+    ] {
+        let tmp = tempfile::tempdir()?;
+        for i in 0..calls {
+            std::fs::write(
+                tmp.path().join(format!("{i}.txt")),
+                format!("{}\n", "a".repeat(99)).repeat(file_size / 100 + 1),
+            )?;
+        }
+        let mut scripts = vec![read(input, padding, calls)];
+        if compact {
+            scripts.push(text("complete summary", Some("stop")));
+        }
+        scripts.push(text("done", Some("stop")));
+        let (url, bodies) = serve(scripts).await?;
+        let (k, sid) = open(&tmp, &url).await?;
+        let mut rx = k.subscribe();
+        k.prompt(&sid, "p1", "read the file").await?;
+        finished(&mut rx).await?;
+        let events = k.reader().await?.aggregate(&sid)?;
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| e.kind == kind::SESSION_COMPACTED)
+                .count(),
+            usize::from(compact),
+            "input={input}, padding={padding}"
+        );
+        {
+            let bodies = bodies.lock().unwrap();
+            assert_eq!(bodies.len(), if compact { 3 } else { 2 });
+            if compact {
+                assert!(bodies[1]["messages"].to_string().contains("Files touched"));
+                let next = bodies[2]["messages"].to_string();
+                assert!(next.contains("complete summary"));
+                assert!(!next.contains("call_1"));
+                assert_eq!(bodies[0]["tools"], bodies[1]["tools"]);
+            }
+        }
+        k.shutdown().await;
+    }
+    Ok(())
+}

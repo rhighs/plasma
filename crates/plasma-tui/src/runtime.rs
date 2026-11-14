@@ -481,6 +481,7 @@ pub struct Runtime {
     emitted: Option<String>,
     /// Rewrite every retained block on the next draw (`ctrl+l`).
     reemit_all: bool,
+    history_view: bool,
     /// The width of the last draw, used for request-zone scrolling.
     last_width: u16,
     /// The dialog body rows of the last draw, used for card scrolling.
@@ -636,6 +637,7 @@ impl Runtime {
             attention: false,
             emitted: None,
             reemit_all: false,
+            history_view: false,
             last_width: 80,
             dialog_rows: OVERLAY_BODY_ROWS,
             last_area: Rect::default(),
@@ -797,7 +799,11 @@ impl Runtime {
                 self.dirty = true;
             }
             Input::Key(key) => {
-                let context = self.context();
+                let context = if self.history_view {
+                    KeyContext::idle()
+                } else {
+                    self.context()
+                };
                 let action = self.keys.dispatch(key, &self.keymap, &context);
                 if let Some(action) = action {
                     self.apply(action);
@@ -856,6 +862,9 @@ impl Runtime {
     }
 
     fn paste(&mut self, text: &str) {
+        if self.history_view {
+            return;
+        }
         let text = prepare_paste(text);
         if text.is_empty() {
             return;
@@ -892,6 +901,24 @@ impl Runtime {
     }
 
     fn apply(&mut self, action: Action) {
+        if self.history_view {
+            match action {
+                Action::Back | Action::Quit => {
+                    self.history_view = false;
+                    self.send(Msg::FollowTranscript);
+                }
+                Action::TranscriptPageUp => self.scroll_transcript(-page(self.page_rows)),
+                Action::TranscriptPageDown => self.scroll_transcript(page(self.page_rows)),
+                Action::ToggleReasoning => {
+                    if let Some(session_id) = self.state.active_session().map(str::to_string) {
+                        self.reasoning_touched.insert(session_id);
+                    }
+                    self.send(Msg::ToggleReasoning);
+                }
+                _ => {}
+            }
+            return;
+        }
         match action {
             Action::Quit => self.quit = true,
             Action::Interrupt => self.send(Msg::Interrupt),
@@ -1427,6 +1454,10 @@ impl Runtime {
         if column >= self.last_width {
             return;
         }
+        if let Some(message) = goal_click(&self.state, self.mode, self.mouse_view, column, row) {
+            self.send(message);
+            return;
+        }
         if let Some((_, session)) = self.agent_hits.iter().find(|(y, _)| *y == row) {
             self.open_session(session.clone());
             return;
@@ -1458,13 +1489,27 @@ impl Runtime {
         self.dirty = true;
     }
 
-    /// Scroll the fullscreen transcript. Inline mode leaves scrolling to the
-    /// terminal's own scrollback.
     fn scroll_transcript(&mut self, delta: isize) {
-        if self.mode != ScreenMode::Fullscreen {
-            return;
+        if self.mode == ScreenMode::Inline && !self.history_view {
+            if delta >= 0 || self.state.active_session().is_none() {
+                return;
+            }
+            self.history_view = true;
+            while self.state.overlays.pop().is_some() {}
+            let now = self.state.connection.now();
+            let _ = fullscreen_tail(
+                &mut self.renderer,
+                &mut self.state,
+                now,
+                self.last_width,
+                self.page_rows,
+                self.theme,
+            );
         }
         self.send(Msg::ScrollTranscript { delta });
+        if self.state.scroll.at_top() {
+            self.send(Msg::LoadOlder);
+        }
     }
 
     fn request_rows(&self) -> usize {
@@ -1567,7 +1612,34 @@ impl Runtime {
     fn reduce(&mut self, msg: Msg) -> Vec<Effect> {
         let pending_before = pending(&self.state);
         let active_before = self.state.active_session().map(str::to_string);
+        let older_ids: BTreeSet<String> = match &msg {
+            Msg::OlderMessagesLoaded {
+                session_id,
+                messages,
+                ..
+            } if self.mode == ScreenMode::Inline
+                && self.state.active_session() == Some(session_id.as_str()) =>
+            {
+                messages
+                    .iter()
+                    .map(|message| {
+                        plasma_tui_core::transcript::TranscriptMessage::from_wire(message).id
+                    })
+                    .collect()
+            }
+            _ => BTreeSet::new(),
+        };
         let effects = update(&mut self.state, msg);
+        if !older_ids.is_empty() {
+            let ids = self
+                .state
+                .blocks()
+                .into_iter()
+                .filter(|block| older_ids.contains(&block.id.message_id))
+                .map(|block| block.id.clone())
+                .collect::<Vec<_>>();
+            self.renderer.mark_committed(&ids);
+        }
         let pending_after = pending(&self.state);
         if pending_after > pending_before {
             self.ring_bell();
@@ -1579,6 +1651,8 @@ impl Runtime {
         }
         let active_after = self.state.active_session().map(str::to_string);
         if active_after != active_before {
+            self.history_view = false;
+            self.state.history_prepended = false;
             self.renderer.reset();
             self.emitted = None;
             self.reemit_all = false;
@@ -1967,6 +2041,37 @@ impl Runtime {
         self.last_width = width;
         let active = self.state.active_session().map(str::to_string);
         let now = self.state.connection.now();
+        if self.history_view {
+            let height = layout::inline_height(size.height);
+            self.page_rows = usize::from(height.saturating_sub(1));
+            let tail = fullscreen_tail(
+                &mut self.renderer,
+                &mut self.state,
+                now,
+                width,
+                self.page_rows,
+                self.theme,
+            );
+            let hint = Line::from("history · PgUp/PgDn to read · Esc to return")
+                .style(self.theme.style(TextRole::Dim));
+            self.terminal.terminal_mut().draw(|frame| {
+                let area = frame.area();
+                let body = Rect {
+                    height: area.height.saturating_sub(1),
+                    ..area
+                };
+                frame.render_widget(Paragraph::new(tail.lines), body);
+                frame.render_widget(
+                    Paragraph::new(hint),
+                    Rect {
+                        y: area.bottom().saturating_sub(1),
+                        height: 1,
+                        ..area
+                    },
+                );
+            })?;
+            return Ok(());
+        }
 
         let page = if self.reemit_all {
             reemit(&mut self.renderer, &self.state, now, width)
@@ -2272,7 +2377,11 @@ pub fn fullscreen_tail(
     let subagents = transcript::subagents(&state.workflow, state.active_session());
     let items = transcript::sequence(&blocks, &subagents);
     let total = head.len() + renderer.measure(&items, now, width);
-    state.scroll.measure(total, height);
+    if std::mem::take(&mut state.history_prepended) {
+        state.scroll.measure_prepend(total, height);
+    } else {
+        state.scroll.measure(total, height);
+    }
     let end = total - state.scroll.offset();
     let start = end.saturating_sub(height);
     let shown = start.min(head.len())..end.min(head.len());
@@ -2588,6 +2697,22 @@ fn paint_hover(buffer: &mut ratatui::buffer::Buffer, hover: Hover, theme: Theme)
     }
 }
 
+fn goal_click(
+    state: &AppState,
+    mode: ScreenMode,
+    view: Option<layout::Viewport>,
+    column: u16,
+    row: u16,
+) -> Option<Msg> {
+    let view = view?;
+    (mode == ScreenMode::Fullscreen
+        && layout::goal_area(view.status, state.footer().goal.as_ref())
+            .contains((column, row).into()))
+    .then_some(Msg::PushOverlay {
+        overlay: plasma_tui_core::Overlay::Goal,
+    })
+}
+
 fn popup_area(area: Rect, rule_y: u16, rows: usize) -> Option<Rect> {
     if rows == 0 {
         return None;
@@ -2679,6 +2804,99 @@ fn themed(theme: Theme, settings: &plasma_tui_core::Settings) -> Theme {
 mod mouse_tests {
     use super::*;
     use plasma_protocol::TaskStatus;
+
+    #[test]
+    fn history_prepend_keeps_rows_anchored_without_reemitting_inline_history()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use plasma_tui_core::transcript::{MessageKind, TranscriptMessage};
+        let mut state = AppState::default();
+        update(
+            &mut state,
+            Msg::SelectSession {
+                session_id: "s1".into(),
+            },
+        );
+        let message = |i: usize| TranscriptMessage {
+            id: format!("m{i}"),
+            created: i as f64,
+            kind: MessageKind::User {
+                text: format!("message {i}"),
+            },
+            local: false,
+            revision: 0,
+        };
+        state
+            .transcript
+            .replace_messages("s1", (10..30).map(message).collect(), Some("m10"));
+        let theme = Theme::new(
+            crate::theme::ColorTier::Mono,
+            crate::theme::GlyphTier::Ascii,
+            false,
+        );
+        let mut renderer = Renderer::new(theme);
+        let page = state.emission().ok_or("missing emission page")?;
+        renderer.mark_committed(
+            &page
+                .blocks
+                .iter()
+                .map(|block| block.id.clone())
+                .collect::<Vec<_>>(),
+        );
+        let _ = fullscreen_tail(&mut renderer, &mut state, 100.0, 80, 8, theme);
+        update(&mut state, Msg::ScrollTranscript { delta: -1000 });
+        let before = fullscreen_tail(&mut renderer, &mut state, 100.0, 80, 8, theme).lines;
+        update(&mut state, Msg::LoadOlder);
+        state
+            .transcript
+            .prepend_messages("s1", (0..10).map(message).collect(), None);
+        state.history_prepended = true;
+        let ids = state
+            .blocks()
+            .iter()
+            .filter(|block| (0..10).any(|i| block.id.message_id == format!("m{i}")))
+            .map(|block| block.id.clone())
+            .collect::<Vec<_>>();
+        renderer.mark_committed(&ids);
+        let after = fullscreen_tail(&mut renderer, &mut state, 100.0, 80, 8, theme).lines;
+        assert_eq!(&before[2..], &after[2..]);
+        let blocks = state.blocks();
+        let plan = renderer.plan(&blocks, &[], false, 100.0, 80);
+        assert!(plan.commit.is_empty());
+        assert!(plan.tail.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn goal_right_edge_opens_details_but_inline_never_captures_clicks()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut state = AppState::default();
+        plasma_tui_core::update(
+            &mut state,
+            Msg::SelectSession {
+                session_id: "main".into(),
+            },
+        );
+        state.sessions.set_metadata("main", serde_json::json!({
+            "goal": { "text": "ship the release", "status": "paused", "reason": "budget reached" }
+        }));
+        let view = layout::viewport_layout(Rect::new(0, 0, 80, 24), 1, 0, false, 0);
+        let message = goal_click(&state, ScreenMode::Fullscreen, Some(view), 79, 23);
+        assert!(matches!(
+            message,
+            Some(Msg::PushOverlay {
+                overlay: plasma_tui_core::Overlay::Goal
+            })
+        ));
+        assert!(goal_click(&state, ScreenMode::Fullscreen, Some(view), 68, 23).is_none());
+        assert!(goal_click(&state, ScreenMode::Inline, Some(view), 79, 23).is_none());
+        assert!(goal_click(&state, ScreenMode::Fullscreen, None, 79, 23).is_none());
+        plasma_tui_core::update(&mut state, message.ok_or("goal click")?);
+        let surface = state.overlays.top_surface().ok_or("goal details")?;
+        let rows = plasma_tui_core::surface_rows(&state, surface);
+        assert!(rows.items()[0].title.contains("ship the release"));
+        assert!(rows.items()[0].title.contains("budget reached"));
+        Ok(())
+    }
 
     #[test]
     fn hover_uses_actionable_rows() {

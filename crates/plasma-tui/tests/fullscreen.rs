@@ -345,13 +345,28 @@ fn opening_children_keeps_main_siblings_and_the_current_session_visible() {
                 let theme = Theme::new(color, glyph, true);
                 let lines =
                     plasma_tui::agents::panel_lines(&panel, None, None, 5_000.0, 120, theme);
+                let current = &panel
+                    .agents
+                    .iter()
+                    .filter(|agent| agent.current)
+                    .collect::<Vec<_>>()[0];
                 assert!(
+                    lines.iter().any(|line| line.spans.iter().any(|span| {
+                        span.content == current.name
+                            && span.style
+                                == theme
+                                    .style(plasma_tui::theme::TextRole::Prompt)
+                                    .add_modifier(ratatui::style::Modifier::BOLD)
+                    })),
+                    "{lines:?}"
+                );
+                assert!(lines.iter().all(|line| !text(line).contains("(current)")));
+                assert_eq!(
                     lines
                         .iter()
-                        .map(text)
-                        .find(|line| line.contains("(current)"))
-                        .is_some_and(|line| line.starts_with(&format!("{} ", theme.arrow()))),
-                    "{lines:?}"
+                        .filter(|line| text(line).starts_with(&format!("{} ", theme.arrow())))
+                        .count(),
+                    0
                 );
                 assert!(lines.iter().any(|line| text(line).contains("Main")));
                 assert!(lines.iter().any(|line| text(line).contains("review")));
@@ -388,7 +403,12 @@ fn opening_children_keeps_main_siblings_and_the_current_session_visible() {
     assert!(
         panel_text(&panel, None)
             .iter()
-            .any(|line| line.contains("(current)"))
+            .any(|line| line.contains("read docs"))
+    );
+    assert!(
+        panel_text(&panel, None)
+            .iter()
+            .all(|line| !line.contains("(current)"))
     );
 }
 

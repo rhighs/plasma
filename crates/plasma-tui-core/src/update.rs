@@ -151,19 +151,45 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             messages,
             cursor,
         } => {
+            if state.older_fetches.remove(&session_id).is_none() {
+                return Vec::new();
+            }
+            state.history_prepended |= state.active_session.as_deref() == Some(&session_id);
             let messages = messages.iter().map(TranscriptMessage::from_wire).collect();
             state
                 .transcript
                 .prepend_messages(&session_id, messages, cursor.as_deref());
             Vec::new()
         }
+        Msg::OlderMessagesFailed {
+            session_id,
+            message,
+        } => {
+            if state.older_fetches.remove(&session_id).is_some() {
+                state.transcript.append_notice(
+                    &session_id,
+                    state.connection.now(),
+                    &format!("history: {message}"),
+                );
+            }
+            Vec::new()
+        }
         Msg::LoadOlder => {
             let Some(session_id) = state.active_session.clone() else {
                 return Vec::new();
             };
+            if state.older_fetches.contains_key(&session_id) {
+                return Vec::new();
+            }
             let Some(cursor) = state.transcript.cursor(&session_id).map(str::to_string) else {
                 return Vec::new();
             };
+            state
+                .older_fetches
+                .insert(session_id.clone(), cursor.clone());
+            if state.history_holds.insert(session_id.clone()) {
+                state.transcript.hold(&session_id);
+            }
             vec![Effect::FetchMessages {
                 session_id,
                 limit: PAGE_SIZE as u32,
@@ -622,9 +648,21 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::ScrollTranscript { delta } => {
             state.scroll.scroll(delta);
+            if delta > 0 && state.scroll.following() {
+                state.older_fetches.clear();
+                state.history_prepended = false;
+                for session_id in std::mem::take(&mut state.history_holds) {
+                    state.transcript.release(&session_id);
+                }
+            }
             Vec::new()
         }
         Msg::FollowTranscript => {
+            state.older_fetches.clear();
+            state.history_prepended = false;
+            for session_id in std::mem::take(&mut state.history_holds) {
+                state.transcript.release(&session_id);
+            }
             state.scroll.follow();
             Vec::new()
         }
@@ -1123,6 +1161,11 @@ fn stem_poll(state: &mut AppState, now: f64) -> Vec<Effect> {
 
 pub(crate) fn select_session(state: &mut AppState, session_id: &str) -> Vec<Effect> {
     if state.active_session.as_deref() != Some(session_id) {
+        state.older_fetches.clear();
+        state.history_prepended = false;
+        for held in std::mem::take(&mut state.history_holds) {
+            state.transcript.release(&held);
+        }
         state.scroll.reset();
     }
     // The session left keeps its scope until the next switch: going back
@@ -1277,7 +1320,7 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
                 effects.push(Effect::FetchCapsules);
             }
         }
-        Overlay::Themes | Overlay::Answer | Overlay::Form | Overlay::Import => {}
+        Overlay::Themes | Overlay::Answer | Overlay::Goal | Overlay::Form | Overlay::Import => {}
     }
     effects
 }
@@ -1480,7 +1523,7 @@ fn overlay_accept(state: &mut AppState) -> Vec<Effect> {
             Some(setting) => change_setting(state, setting, 1),
             None => session_setting(state, &row.id),
         },
-        Overlay::Answer => {
+        Overlay::Answer | Overlay::Goal => {
             state.overlays.pop();
             Vec::new()
         }

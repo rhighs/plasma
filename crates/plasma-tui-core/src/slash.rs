@@ -327,10 +327,7 @@ fn goal(state: &mut AppState, arguments: &str) -> Vec<Effect> {
     let current = goal::status(metadata.as_ref()).map(str::to_string);
     let command = goal::parse(arguments);
     let (next, notice) = match command {
-        GoalCommand::Status => {
-            tell(state, &goal::summary(metadata.as_ref()));
-            return Vec::new();
-        }
+        GoalCommand::Status => return push_overlay(state, Overlay::Goal),
         GoalCommand::Clear if current.is_none() => {
             tell(state, "No goal set");
             return Vec::new();

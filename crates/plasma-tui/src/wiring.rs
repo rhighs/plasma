@@ -423,6 +423,12 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 .await;
             let page = match page {
                 Ok(page) => page,
+                Err(error) if older => {
+                    return Msg::OlderMessagesFailed {
+                        session_id,
+                        message: error.to_string(),
+                    };
+                }
                 Err(error) => return failed(error.to_string()),
             };
             let mut messages = page.data;

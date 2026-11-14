@@ -1,4 +1,4 @@
-//! The agents panel under the composer, and the working line above it: the
+//! The agents panel at the top, and the working line above the composer: the
 //! agents of the active session that still run, as a tree with nested agents
 //! under the agent that spawned them. A finished agent leaves the panel.
 //!
@@ -136,6 +136,7 @@ fn collect(
         .tasks()
         .filter(|task| {
             task.parent_id == parent
+                && task.kind.as_deref() != Some("shell")
                 && (live(task.status)
                     || task
                         .session_id
@@ -279,7 +280,7 @@ fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> L
     };
     let mut spans = vec![
         Span::styled(
-            if focused || agent.current {
+            if focused && !agent.current {
                 format!("{} ", theme.arrow())
             } else {
                 "  ".to_string()
@@ -290,7 +291,9 @@ fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> L
         Span::styled(format!("{mark} "), theme.style(role)),
         Span::styled(
             sanitise(&agent.name),
-            if running {
+            if agent.current {
+                theme.style(TextRole::Prompt).add_modifier(Modifier::BOLD)
+            } else if running {
                 theme.style(TextRole::Primary).add_modifier(Modifier::BOLD)
             } else {
                 theme.style(TextRole::Dim)
@@ -299,12 +302,6 @@ fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> L
         Span::styled(separator.clone(), theme.style(TextRole::Faint)),
         Span::styled(sanitise(&agent.title), theme.style(TextRole::Dim)),
     ];
-    if agent.current {
-        spans.push(Span::styled(
-            " (current)",
-            theme.style(TextRole::FormSelected),
-        ));
-    }
     if agent.status == TaskStatus::Waiting {
         spans.push(Span::styled(
             format!("{separator}needs you · enter"),

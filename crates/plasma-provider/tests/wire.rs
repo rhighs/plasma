@@ -341,6 +341,118 @@ fn texts(out: &[Result<Delta, Error>]) -> (String, String) {
 }
 
 #[tokio::test]
+async fn stalled_http_error_bodies_preserve_status_and_retry_after() -> Test {
+    for wire in [Wire::Anthropic, Wire::OpenaiChat, Wire::OpenaiResponses] {
+        for prefix in ["", "4\r\nbusy\r\n"] {
+            let (url, server) = serve(
+                "HTTP/1.1 429 Too Many Requests\r\nretry-after: 7\r\ntransfer-encoding: chunked\r\n\r\n",
+                vec![prefix.as_bytes().to_vec()],
+                Duration::from_secs(5),
+            )
+            .await?;
+            let result = tokio::time::timeout(
+                Duration::from_secs(2),
+                stream(
+                    &http_client()?,
+                    &cell(wire, &url),
+                    None,
+                    &request(),
+                    Duration::from_millis(100),
+                ),
+            )
+            .await;
+            server.abort();
+            let Err(error) = result? else {
+                return Err("expected HTTP error".into());
+            };
+            assert!(error.retryable());
+            match error {
+                Error::Http {
+                    status,
+                    body,
+                    retry_after,
+                } => {
+                    assert_eq!(status, 429);
+                    assert_eq!(body, if prefix.is_empty() { "" } else { "busy" });
+                    assert_eq!(retry_after, Some(Duration::from_secs(7)));
+                }
+                other => return Err(format!("expected HTTP error, got {other:?}").into()),
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn oversized_http_error_body_stops_before_eof() -> Test {
+    for text in ["x".repeat(9000), "😀".repeat(2250)] {
+        let chunk = format!("{:x}\r\n{text}\r\n", text.len());
+        let (url, server) = serve(
+            "HTTP/1.1 401 Unauthorized\r\nretry-after: 3\r\ntransfer-encoding: chunked\r\n\r\n",
+            vec![chunk.into_bytes()],
+            Duration::from_secs(5),
+        )
+        .await?;
+        let result = tokio::time::timeout(
+            Duration::from_secs(2),
+            stream(
+                &http_client()?,
+                &cell(Wire::OpenaiChat, &url),
+                None,
+                &request(),
+                IDLE,
+            ),
+        )
+        .await;
+        server.abort();
+        let Err(error) = result? else {
+            return Err("expected HTTP error".into());
+        };
+        assert!(!error.retryable());
+        match error {
+            Error::Http {
+                status,
+                body,
+                retry_after,
+            } => {
+                assert_eq!(status, 401);
+                assert_eq!(body, text.chars().take(2000).collect::<String>());
+                assert_eq!(retry_after, Some(Duration::from_secs(3)));
+            }
+            other => return Err(format!("expected HTTP error, got {other:?}").into()),
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn truncated_http_error_body_keeps_partial_diagnostic() -> Test {
+    let (url, server) = serve(
+        "HTTP/1.1 503 Service Unavailable\r\ntransfer-encoding: chunked\r\n\r\n",
+        vec![b"4\r\nbusy\r\n".to_vec()],
+        Duration::ZERO,
+    )
+    .await?;
+    let result = stream(
+        &http_client()?,
+        &cell(Wire::OpenaiChat, &url),
+        None,
+        &request(),
+        IDLE,
+    )
+    .await;
+    server.await??;
+    let Err(error) = result else {
+        return Err("expected HTTP error".into());
+    };
+    assert!(error.retryable());
+    assert!(
+        matches!(error, Error::Http { status: 503, body, retry_after: None } if body == "busy")
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn responses_reasoning_summaries_stream_as_reasoning_with_parts_apart() -> Test {
     let (out, _) = run(Wire::OpenaiResponses, "openai_responses_reasoning.sse").await?;
     assert_eq!(

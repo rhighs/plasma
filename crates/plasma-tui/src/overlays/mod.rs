@@ -75,7 +75,7 @@ pub fn view_in(
                 plasma_tui_core::Overlay::Settings => {
                     settings::lines(visible, selected, width, theme)
                 }
-                plasma_tui_core::Overlay::Answer => {
+                plasma_tui_core::Overlay::Answer | plasma_tui_core::Overlay::Goal => {
                     answer::lines(&rows, surface.selected(), width, theme)
                 }
                 plasma_tui_core::Overlay::Inspect
@@ -158,7 +158,7 @@ pub fn footer(kind: plasma_tui_core::Overlay, theme: Theme) -> Line<'static> {
         Overlay::Themes => Some("apply"),
         Overlay::Effort => Some("set effort"),
         Overlay::Settings => Some("change"),
-        Overlay::Inspect | Overlay::Approvals | Overlay::Answer => None,
+        Overlay::Inspect | Overlay::Approvals | Overlay::Answer | Overlay::Goal => None,
     };
     let separator = format!(" {} ", theme.separator());
     let mut parts: Vec<String> = Vec::new();

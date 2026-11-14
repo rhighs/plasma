@@ -355,7 +355,8 @@ fn goal_sets_shows_pauses_resumes_and_clears() -> Test {
         )?)),
     );
     assert!(submitted(&mut state, "/goal").is_empty());
-    assert_eq!(last_notice(&state), "No goal set");
+    assert_eq!(state.overlays.top(), Some(Overlay::Goal));
+    update(&mut state, Msg::PopOverlay);
 
     let effects = submitted(&mut state, "/goal ship the release");
     assert_eq!(
@@ -370,7 +371,16 @@ fn goal_sets_shows_pauses_resumes_and_clears() -> Test {
         }]
     );
     assert!(submitted(&mut state, "/goal status").is_empty());
-    assert_eq!(last_notice(&state), "Goal active: ship the release");
+    assert_eq!(state.overlays.top(), Some(Overlay::Goal));
+    let surface = state.overlays.top_surface().ok_or("goal details")?;
+    let plasma_tui_core::Rows::Items(rows) = plasma_tui_core::surface_rows(&state, surface) else {
+        return Err("goal rows not ready".into());
+    };
+    assert!(
+        rows.iter()
+            .any(|row| row.title.contains("ship the release"))
+    );
+    update(&mut state, Msg::PopOverlay);
 
     let effects = submitted(&mut state, "/goal pause");
     assert!(matches!(

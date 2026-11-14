@@ -39,6 +39,7 @@ pub enum Overlay {
     Settings,
     /// The `/btw` answer.
     Answer,
+    Goal,
     /// The reasoning effort levels of the session's model.
     Effort,
 }
@@ -66,6 +67,7 @@ impl Overlay {
             Self::Themes => "theme",
             Self::Settings => "settings",
             Self::Answer => "btw",
+            Self::Goal => "goal",
             Self::Effort => "effort",
         }
     }
@@ -97,6 +99,7 @@ impl Overlay {
             Self::Themes => "no themes",
             Self::Settings => "no settings",
             Self::Answer => "asking",
+            Self::Goal => "no goal set",
             Self::Effort => {
                 "this model has no effort levels; declare [[models]] efforts in its cell file, or set discovery = \"litellm\" on a gateway cell"
             }
@@ -125,6 +128,7 @@ impl Overlay {
             Self::Themes => "no matching themes",
             Self::Settings => "no matching settings",
             Self::Answer => "no matching lines",
+            Self::Goal => "no matching lines",
             Self::Effort => "no matching effort",
         }
     }
@@ -441,6 +445,15 @@ pub fn rows(state: &AppState, overlay: Overlay, filter: &str) -> Rows {
         Overlay::Themes => theme_rows(state),
         Overlay::Settings => settings_rows(state),
         Overlay::Answer => answer_rows(state),
+        Overlay::Goal => vec![Row::new(
+            "goal",
+            crate::goal::summary(
+                state
+                    .active_session()
+                    .and_then(|id| state.sessions.get(id))
+                    .and_then(|session| session.metadata.as_ref()),
+            ),
+        )],
         Overlay::Effort => effort_rows(state),
     };
     // The palette ranks by the fuzzy scorer; lists keep their own order. A
@@ -774,8 +787,6 @@ pub fn help_rows(state: &AppState) -> Vec<Row> {
             Some(keybind) => chord_label(state, keybind, chord)?,
             None => (*chord).to_string(),
         };
-        // ctrl+c always interrupts through its fixed row; the rebindable
-        // interrupt only earns a row once it names another chord.
         if *keybind == Some("session.interrupt") && label == "ctrl+c" {
             return None;
         }

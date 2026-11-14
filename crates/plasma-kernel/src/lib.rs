@@ -367,7 +367,7 @@ struct Synthetic {
 }
 
 /// A file attached to a prompt, already read and size-capped.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Attachment {
     pub path: String,
     pub text: String,
@@ -868,6 +868,10 @@ impl Kernel {
         bounded: bool,
     ) -> Result<Admission> {
         let s = self.session(sid)?;
+        let event_id = format!("prompt:{sid}:{request_id}");
+        if self.read().aggregate(sid)?.iter().any(|e| e.id == event_id) {
+            return Ok(Admission::Duplicate);
+        }
         self.model_for(&s).await?;
         if bounded
             && self
@@ -882,7 +886,10 @@ impl Kernel {
                 .map(|d| d.name.clone());
             job.steer &= job.agent.is_none();
         }
-        let mut data = json!({ "request_id": request_id, "text": text });
+        let mut data = json!({
+            "request_id": request_id, "text": text,
+            "files": job.files, "steer": job.steer, "agent": job.agent,
+        });
         if let Some(c) = &job.command {
             data["command"] = json!({ "name": c.name, "args": c.args });
         }
@@ -892,7 +899,7 @@ impl Kernel {
             data["metadata"] = json!(s.metadata);
         }
         let queued = NewEvent {
-            id: format!("prompt:{sid}:{request_id}"),
+            id: event_id,
             aggregate_id: sid.to_owned(),
             kind: kind::PROMPT_QUEUED.to_owned(),
             version: 1,
@@ -1523,39 +1530,54 @@ fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
             .iter()
             .rposition(|e| e.kind == kind::QUEUE_CLEARED)
             .map_or(0, |i| i + 1);
-        queued.extend(
-            evs[since..]
-                .iter()
-                .filter(|e| e.kind == kind::PROMPT_QUEUED)
-                .filter_map(|e| {
-                    let r = rid(e).filter(|r| !done.contains(r))?;
-                    Some((
-                        s.id.clone(),
-                        Job {
-                            request_id: Some(r),
-                            text: Some(e.data.get("text")?.as_str()?.to_owned()),
-                            command: e.data.get("command").and_then(|c| {
-                                Some(Invocation {
-                                    name: c.get("name")?.as_str()?.to_owned(),
-                                    args: c.get("args")?.as_str()?.to_owned(),
-                                    skills: None,
-                                })
-                            }),
-                            synthetic: (e.data.get("synthetic") == Some(&json!(true))).then(|| {
-                                Synthetic {
-                                    description: e
-                                        .data
-                                        .get("description")
-                                        .and_then(Value::as_str)
-                                        .map(str::to_owned),
-                                    metadata: e.data.get("metadata").cloned(),
-                                }
-                            }),
-                            ..Job::default()
-                        },
-                    ))
-                }),
-        );
+        for e in evs[since..]
+            .iter()
+            .filter(|e| e.kind == kind::PROMPT_QUEUED)
+        {
+            let Some(r) = rid(e).filter(|r| !done.contains(r)) else {
+                continue;
+            };
+            let Some(text) = e.data.get("text").and_then(Value::as_str) else {
+                continue;
+            };
+            queued.push((
+                s.id.clone(),
+                Job {
+                    request_id: Some(r),
+                    text: Some(text.to_owned()),
+                    files: serde_json::from_value(
+                        e.data.get("files").cloned().unwrap_or_else(|| json!([])),
+                    )
+                    .map_err(plasma_store::Error::Json)?,
+                    steer: e
+                        .data
+                        .get("steer")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                    agent: e
+                        .data
+                        .get("agent")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                    command: e.data.get("command").and_then(|c| {
+                        Some(Invocation {
+                            name: c.get("name")?.as_str()?.to_owned(),
+                            args: c.get("args")?.as_str()?.to_owned(),
+                            skills: None,
+                        })
+                    }),
+                    synthetic: (e.data.get("synthetic") == Some(&json!(true))).then(|| Synthetic {
+                        description: e
+                            .data
+                            .get("description")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
+                        metadata: e.data.get("metadata").cloned(),
+                    }),
+                    ..Job::default()
+                },
+            ));
+        }
     }
     Ok(queued)
 }

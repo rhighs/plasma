@@ -297,6 +297,9 @@ impl Kernel {
             .await?;
         let mid = id("msg");
         let mut created = json!({ "id": mid, "role": "user", "request_id": job.request_id });
+        if d.deny.is_some() {
+            created["denied"] = json!(true);
+        }
         let mut body = json!({ "text": text });
         if let Some(s) = &job.synthetic {
             created["synthetic"] = json!(true);

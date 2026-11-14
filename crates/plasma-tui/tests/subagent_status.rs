@@ -10,11 +10,22 @@ use plasma_tui_core::{Msg, update};
 #[test]
 fn active_sub_count_excludes_main_and_terminal_tasks() {
     let mut state = fixture::ready();
+    let mut shell = fixture::task(
+        "shell",
+        "ses_1",
+        "shell_session",
+        "shell",
+        TaskStatus::Running,
+        100.0,
+        200.0,
+    );
+    shell.kind = Some("shell".into());
     update(
         &mut state,
         Msg::TasksLoaded {
             session_id: "ses_1".into(),
             tasks: vec![
+                shell,
                 fixture::task(
                     "running",
                     "ses_1",

@@ -3,7 +3,7 @@
 //! instead of a second copy of an unchanged file.
 
 use futures_util::StreamExt;
-use plasma_provider::{Clear, Delta, Message, ModelRequest, Part, Role, Usage, Wire};
+use plasma_provider::{Clear, Delta, Finish, Message, ModelRequest, Part, Role, Usage, Wire};
 use plasma_tools::Output;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -87,7 +87,7 @@ impl Kernel {
             .await
     }
 
-    /// Compacts after a step whose input came within the configured buffer of
+    /// Compacts after a step whose retained history comes within the configured buffer of
     /// the window. `req` is the step's request: the summary call reuses its system
     /// prompt and tools, so the provider's cached prefix still applies.
     #[allow(clippy::too_many_arguments)]
@@ -101,9 +101,31 @@ impl Kernel {
         u: &Usage,
         cancel: &CancellationToken,
     ) -> Result<()> {
-        let used = u.input + u.cache_read + u.cache_write;
+        let retained = |messages: &[Message]| -> u64 {
+            messages
+                .iter()
+                .flat_map(|m| &m.parts)
+                .map(|part| match part {
+                    Part::Text(text) | Part::ToolResult { output: text, .. } => {
+                        crate::prompt::estimate(text) as u64
+                    }
+                    Part::ToolCall { name, input, .. } => {
+                        crate::prompt::estimate(name) as u64
+                            + crate::prompt::estimate(&input.to_string()) as u64
+                    }
+                    Part::Reasoning { .. } => 0,
+                })
+                .sum()
+        };
+        let history = self.history(sid, m).await?;
+        let growth = retained(&history).saturating_sub(retained(&req.messages));
+        let used = u
+            .input
+            .saturating_add(u.cache_read)
+            .saturating_add(u.cache_write)
+            .saturating_add(growth);
         let window = m.cell.spec(&m.id).context.map_or(200_000, u64::from);
-        if used + self.inner.cfg.buffer.tokens(window) <= window {
+        if used.saturating_add(self.inner.cfg.buffer.tokens(window)) <= window {
             return Ok(());
         }
         self.summarize(sid, turn_id, step, &id("msg"), m, req, "auto", cancel)
@@ -201,6 +223,7 @@ impl Kernel {
             .await?;
         let mut text = String::new();
         let mut usage = Usage::default();
+        let mut finish = None;
         let call = async {
             let mut s = plasma_provider::stream(
                 &self.inner.http,
@@ -214,6 +237,7 @@ impl Kernel {
                 match d? {
                     Delta::Text(t) => text.push_str(&t),
                     Delta::Usage(u) => usage = u,
+                    Delta::Finish(f) => finish = Some(f),
                     _ => {}
                 }
             }
@@ -233,7 +257,7 @@ impl Kernel {
         });
         let summary = text.trim();
         let evs = match res {
-            Ok(()) if !summary.is_empty() => {
+            Ok(()) if finish == Some(Finish::Stop) && !summary.is_empty() => {
                 data["cost"] = json!(m.cell.price(&m.id).map(|p| usage.cost(&p)));
                 data["finish"] = json!("stop");
                 vec![
@@ -246,7 +270,13 @@ impl Kernel {
                 ]
             }
             r => {
-                data["error"] = json!(r.err().unwrap_or_else(|| "empty summary".to_owned()));
+                data["error"] = json!(r.err().unwrap_or_else(|| {
+                    if finish != Some(Finish::Stop) {
+                        format!("summary did not finish with stop: {finish:?}")
+                    } else {
+                        "empty summary".to_owned()
+                    }
+                }));
                 data["aborted"] = json!(cancel.is_cancelled());
                 vec![ev(sid, kind::STEP_FAILED, data)]
             }

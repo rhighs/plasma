@@ -93,6 +93,10 @@ pub enum Msg {
         messages: Vec<SessionMessage>,
         cursor: Option<String>,
     },
+    OlderMessagesFailed {
+        session_id: String,
+        message: String,
+    },
     /// Request the next 20-message page before the retained range.
     LoadOlder,
     /// Hold the retained range while it is being read.

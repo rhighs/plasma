@@ -49,9 +49,8 @@ pub struct Viewport {
     pub status: Rect,
 }
 
-/// Split the viewport bottom-up: the status row is last, the running agents
-/// sit under the boxed prompt, and the live line sits right above it. The
-/// agents, the live line and the request zone shrink before the transcript.
+/// Keep running agents at the top and the boxed prompt and status at the bottom.
+/// The agents, live line and request zone shrink before the transcript.
 pub fn viewport_layout(
     area: Rect,
     prompt_lines: u16,
@@ -81,19 +80,19 @@ pub fn viewport_layout(
     );
 
     let status_y = area.y + area.height.saturating_sub(1);
-    let agents_y = status_y.saturating_sub(agents_height);
-    let bottom_y = agents_y.saturating_sub(1);
+    let bottom_y = status_y.saturating_sub(1);
     let prompt_y = bottom_y.saturating_sub(prompt_height);
     let rule_y = prompt_y.saturating_sub(1);
     let live_y = rule_y.saturating_sub(live_height);
     let request_y = live_y.saturating_sub(live_gap + request_height);
-    let tail_height = request_y.saturating_sub(area.y);
+    let tail_y = area.y + agents_height;
+    let tail_height = request_y.saturating_sub(tail_y);
 
     Viewport {
-        tail: Rect::new(area.x, area.y, width, tail_height),
+        tail: Rect::new(area.x, tail_y, width, tail_height),
         request: Rect::new(area.x, request_y, width, request_height),
         live: Rect::new(area.x, live_y, width, live_height),
-        agents: Rect::new(area.x, agents_y, width, agents_height),
+        agents: Rect::new(area.x, area.y, width, agents_height),
         rule: Rect::new(area.x, rule_y, width, 1),
         prompt: Rect::new(area.x, prompt_y, width, prompt_height),
         bottom: Rect::new(area.x, bottom_y, width, 1),
@@ -514,11 +513,6 @@ pub fn status_segments(input: &StatusInput<'_>) -> Vec<Segment> {
             TextRole::Dim,
         ));
     }
-    if let Some(goal) = input.goal
-        && let Some(segment) = goal_segment(goal, usize::MAX, "")
-    {
-        segments.push(segment);
-    }
     if let Some(directory) = input.directory {
         let place = match input.branch {
             Some(branch) => format!("{} {branch}", shorten(directory, 32)),
@@ -585,6 +579,9 @@ pub fn status_segments(input: &StatusInput<'_>) -> Vec<Segment> {
             },
         ));
     }
+    if let Some(goal) = input.goal {
+        segments.push(goal_segment(goal));
+    }
     segments
 }
 
@@ -607,85 +604,44 @@ pub fn fitted_segments(input: &StatusInput<'_>, width: u16, theme: Theme) -> Vec
             .min_by_key(|segment| segment.kind.drop_rank())
             .map(|segment| segment.kind)
         else {
-            if let Some(goal) = input.goal {
-                shrink_goal(&mut segments, goal, width, theme);
+            let Some(at) = segments.iter().position(|segment| {
+                !matches!(segment.kind, SegmentKind::Goal | SegmentKind::Subagents)
+            }) else {
+                return segments;
+            };
+            let excess = measured(&rendered) - usize::from(width);
+            let segment = &mut segments[at];
+            let room = measure(&segment.text()).saturating_sub(excess);
+            if room == 0 {
+                segments.remove(at);
+            } else {
+                let text = fit_end(&segment.text(), room, theme.overflow());
+                let role = segment.parts[0].role;
+                segment.parts = vec![SegmentPart { text, role }];
             }
-            return segments;
+            continue;
         };
         segments.retain(|segment| segment.kind != next);
     }
 }
 
-/// Refit the goal segment into the room the other segments leave, so the
-/// goal text shortens before anything else is clipped.
-fn shrink_goal(segments: &mut Vec<Segment>, goal: &GoalFooter, width: u16, theme: Theme) {
-    let Some(at) = segments
-        .iter()
-        .position(|segment| segment.kind == SegmentKind::Goal)
-    else {
-        return;
+fn goal_segment(goal: &GoalFooter) -> Segment {
+    let (label, role) = match goal.state {
+        GoalState::Active => ("goal active", TextRole::Running),
+        GoalState::Paused => ("goal active", TextRole::Waiting),
+        GoalState::Done => ("goal achieved", TextRole::Done),
     };
-    let rest: Vec<Segment> = segments
-        .iter()
-        .filter(|segment| segment.kind != SegmentKind::Goal)
-        .cloned()
-        .collect();
-    let used = if rest.is_empty() {
-        0
-    } else {
-        measured(&render_segments(&rest, theme)) + measure(&format!(" {} ", theme.separator()))
-    };
-    let room = usize::from(width).saturating_sub(used);
-    match goal_segment(goal, room, theme.overflow()) {
-        Some(segment) => segments[at] = segment,
-        None => {
-            segments.remove(at);
-        }
-    }
+    Segment::plain(SegmentKind::Goal, label, role)
 }
 
-const GOAL_TEXT_MIN: usize = 8;
-
-/// The goal segment within `room` cells: its state, then the pause reason,
-/// then as much of the text as fits. `None` when not even the state fits.
-fn goal_segment(goal: &GoalFooter, room: usize, overflow: &str) -> Option<Segment> {
-    let (label, role) = match goal.state {
-        GoalState::Active if goal.used > 0 => (format!("goal {}", goal.used), TextRole::Running),
-        GoalState::Active => ("goal".to_string(), TextRole::Running),
-        GoalState::Paused => ("goal paused".to_string(), TextRole::Waiting),
-        GoalState::Done => ("goal done".to_string(), TextRole::Done),
-    };
-    let mut used = measure(&label);
-    if used > room {
-        return None;
-    }
-    let mut parts = vec![SegmentPart { text: label, role }];
-    let text = sanitise(&goal.text);
-    let reason = goal
-        .reason
-        .as_deref()
-        .map(|r| format!(" ({})", sanitise(r)));
-    if let Some(reason) = reason {
-        let width = measure(&reason);
-        if used + width + GOAL_TEXT_MIN <= room {
-            used += width;
-            parts.push(SegmentPart {
-                text: reason,
-                role: TextRole::Dim,
-            });
-        }
-    }
-    if !text.is_empty() && room.saturating_sub(used) > GOAL_TEXT_MIN {
-        let text = fit_end(&text, room - used - 1, overflow);
-        parts.push(SegmentPart {
-            text: format!(" {text}"),
-            role: TextRole::Dim,
-        });
-    }
-    Some(Segment {
-        kind: SegmentKind::Goal,
-        parts,
-    })
+/// The badge occupies the right edge, including when the rest of the footer clips.
+pub fn goal_area(status: Rect, goal: Option<&GoalFooter>) -> Rect {
+    let width = goal
+        .map_or(0, |goal| {
+            u16::try_from(measure(&goal_segment(goal).text())).unwrap_or(0)
+        })
+        .min(status.width);
+    Rect::new(status.right() - width, status.y, width, status.height)
 }
 
 /// `text` cut at a grapheme boundary to `room` cells, ending in `overflow`
@@ -710,9 +666,25 @@ fn fit_end(text: &str, room: usize, overflow: &str) -> String {
 }
 
 pub fn status_line(input: &StatusInput<'_>, width: u16, theme: Theme) -> Line<'static> {
-    let segments = fitted_segments(input, width, theme);
-    let rendered = render_segments(&segments, theme);
-    clip_line(rendered, width, theme)
+    let mut segments = fitted_segments(input, width, theme);
+    let Some(at) = segments
+        .iter()
+        .position(|segment| segment.kind == SegmentKind::Goal)
+    else {
+        return clip_line(render_segments(&segments, theme), width, theme);
+    };
+    let goal = segments.remove(at);
+    let goal_width = measure(&goal.text()).min(usize::from(width));
+    let room = usize::from(width).saturating_sub(goal_width);
+    let mut line = clip_line(
+        render_segments(&segments, theme),
+        room.saturating_sub(1) as u16,
+        theme,
+    );
+    let padding = room.saturating_sub(measured(&line));
+    line.spans.push(Span::raw(" ".repeat(padding)));
+    line.spans.extend(render_segments(&[goal], theme).spans);
+    clip_line(line, width, theme)
 }
 
 fn render_segments(segments: &[Segment], theme: Theme) -> Line<'static> {

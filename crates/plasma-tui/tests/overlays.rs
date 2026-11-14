@@ -554,6 +554,42 @@ fn a_pending_permission_replaces_the_draft_inside_the_composer_box() {
 }
 
 #[test]
+fn goal_details_wrap_the_text_and_pause_reason_at_every_tier() -> Test {
+    for color in [
+        ColorTier::TrueColor,
+        ColorTier::Ansi256,
+        ColorTier::Ansi16,
+        ColorTier::Mono,
+    ] {
+        for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let mut state = fixture::ready();
+            state.sessions.set_metadata("ses_1", serde_json::json!({
+                "goal": {
+                    "text": "finish the release and verify every changed component before publishing",
+                    "status": "paused",
+                    "reason": "continuation budget reached",
+                    "used": 25
+                }
+            }));
+            state.composer.set_draft("/goal");
+            update(&mut state, Msg::SubmitPrompt);
+            let details =
+                view(&state, 5_000.0, 40, Theme::new(color, glyph, true)).ok_or("goal details")?;
+            let rendered = text(&details.lines);
+            assert!(rendered.contains("publishing"), "{rendered}");
+            assert!(rendered.contains("budget reached"), "{rendered}");
+            assert!(
+                details
+                    .lines
+                    .iter()
+                    .all(|line| layout::measured(line) <= 40)
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn the_btw_answer_wraps_and_the_settings_cursor_skips_titles() -> Test {
     let mut state = fixture::ready();
     state.unsupported = plasma_tui_core::Unsupported(&[]);
