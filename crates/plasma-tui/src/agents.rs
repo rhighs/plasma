@@ -93,7 +93,7 @@ pub fn panel(state: &AppState) -> AgentPanel {
         agents.insert(
             0,
             AgentRow {
-                name: "Main".to_string(),
+                name: "main".to_string(),
                 title: summary
                     .and_then(|session| session.title.clone())
                     .unwrap_or_else(|| root.to_string()),

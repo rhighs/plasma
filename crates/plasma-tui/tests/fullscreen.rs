@@ -274,7 +274,7 @@ fn running_agents_draw_in_one_tree_finished_ones_leave_and_the_focused_one_is_ma
         .map(|agent| agent.title.as_str())
         .collect();
     assert_eq!(titles, ["ses_1", "research", "grep code", "review"]);
-    assert_eq!(panel.agents[0].name, "Main");
+    assert_eq!(panel.agents[0].name, "main");
     assert!(panel.agents[0].current);
     assert_eq!(panel.running(), 3);
 
@@ -368,7 +368,7 @@ fn opening_children_keeps_main_siblings_and_the_current_session_visible() {
                         .count(),
                     0
                 );
-                assert!(lines.iter().any(|line| text(line).contains("Main")));
+                assert!(lines.iter().any(|line| text(line).contains("main")));
                 assert!(lines.iter().any(|line| text(line).contains("review")));
             }
         }
@@ -439,7 +439,7 @@ fn a_long_tree_shows_the_newest_running_agents_and_scrolls_to_the_focus() {
     assert_eq!(
         panel.agents.len(),
         9,
-        "Main stays and finished job 0 leaves"
+        "main stays and finished job 0 leaves"
     );
     assert_eq!(plasma_tui::agents::window(&panel, None, None), 1..9);
     assert!(
@@ -454,7 +454,7 @@ fn a_long_tree_shows_the_newest_running_agents_and_scrolls_to_the_focus() {
         1..9
     );
     let lines = plasma_tui::agents::panel_lines(&panel, None, Some(0), 5_000.0, 120, theme());
-    assert!(lines[1].to_string().contains("Main"));
+    assert!(lines[1].to_string().contains("main"));
 }
 
 #[test]
