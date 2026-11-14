@@ -49,7 +49,7 @@ pub struct Viewport {
     pub status: Rect,
 }
 
-/// Keep running agents at the top and the boxed prompt and status at the bottom.
+/// Keep the agents below the boxed prompt and above the status row.
 /// The agents, live line and request zone shrink before the transcript.
 pub fn viewport_layout(
     area: Rect,
@@ -80,19 +80,20 @@ pub fn viewport_layout(
     );
 
     let status_y = area.y + area.height.saturating_sub(1);
-    let bottom_y = status_y.saturating_sub(1);
+    let agents_y = status_y.saturating_sub(agents_height);
+    let bottom_y = agents_y.saturating_sub(1);
     let prompt_y = bottom_y.saturating_sub(prompt_height);
     let rule_y = prompt_y.saturating_sub(1);
     let live_y = rule_y.saturating_sub(live_height);
     let request_y = live_y.saturating_sub(live_gap + request_height);
-    let tail_y = area.y + agents_height;
+    let tail_y = area.y;
     let tail_height = request_y.saturating_sub(tail_y);
 
     Viewport {
         tail: Rect::new(area.x, tail_y, width, tail_height),
         request: Rect::new(area.x, request_y, width, request_height),
         live: Rect::new(area.x, live_y, width, live_height),
-        agents: Rect::new(area.x, area.y, width, agents_height),
+        agents: Rect::new(area.x, agents_y, width, agents_height),
         rule: Rect::new(area.x, rule_y, width, 1),
         prompt: Rect::new(area.x, prompt_y, width, prompt_height),
         bottom: Rect::new(area.x, bottom_y, width, 1),

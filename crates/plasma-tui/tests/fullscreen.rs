@@ -291,7 +291,7 @@ fn running_agents_draw_in_one_tree_finished_ones_leave_and_the_focused_one_is_ma
 }
 
 #[test]
-fn opening_children_keeps_main_siblings_and_the_current_session_visible() {
+fn opening_children_keeps_main_siblings_and_the_current_session_visible() -> Test {
     let mut state = fixture::ready();
     update(
         &mut state,
@@ -366,10 +366,40 @@ fn opening_children_keeps_main_siblings_and_the_current_session_visible() {
                         .iter()
                         .filter(|line| text(line).starts_with(&format!("{} ", theme.arrow())))
                         .count(),
-                    0
+                    1
                 );
                 assert!(lines.iter().any(|line| text(line).contains("main")));
                 assert!(lines.iter().any(|line| text(line).contains("review")));
+                for height in [12, 24] {
+                    let mut terminal = Terminal::new(TestBackend::new(80, height))?;
+                    let screen = Screen {
+                        prompt: vec![Line::from("> prompt")],
+                        agents: plasma_tui::agents::panel_lines(
+                            &panel, None, None, 5_000.0, 80, theme,
+                        ),
+                        ..Screen::default()
+                    };
+                    terminal.draw(|frame| render_screen(frame, &screen, theme))?;
+                    let buffer = terminal.backend().buffer();
+                    let rows: Vec<String> = (0..height)
+                        .map(|y| (0..80).map(|x| buffer[(x, y)].symbol()).collect())
+                        .collect();
+                    let prompt = rows.iter().position(|row| row.contains("> prompt"));
+                    let main = rows.iter().position(|row| row.contains("main"));
+                    let research = rows.iter().position(|row| row.contains("research"));
+                    let review = rows.iter().position(|row| row.contains("review"));
+                    assert!(
+                        matches!((prompt, main, research, review),
+                            (Some(prompt), Some(main), Some(research), Some(review))
+                                if prompt < main && main < research && research < review),
+                        "{rows:#?}"
+                    );
+                    let selected = rows.iter().position(|row| row.contains(&current.title));
+                    assert!(
+                        rows[selected.ok_or("current agent missing")?]
+                            .starts_with(&format!("{} ", theme.arrow()))
+                    );
+                }
             }
         }
     }
@@ -410,6 +440,7 @@ fn opening_children_keeps_main_siblings_and_the_current_session_visible() {
             .iter()
             .all(|line| !line.contains("(current)"))
     );
+    Ok(())
 }
 
 #[test]

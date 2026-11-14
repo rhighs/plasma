@@ -1,4 +1,4 @@
-//! The agents panel at the top, and the working line above the composer: the
+//! The agents panel below the composer, and the working line above it: the
 //! agents of the active session that still run, as a tree with nested agents
 //! under the agent that spawned them. A finished agent leaves the panel.
 //!
@@ -226,7 +226,15 @@ pub fn panel_lines(
         panel.agents[shown.clone()]
             .iter()
             .zip(shown)
-            .map(|(agent, index)| row(agent, focus == Some(index), now, width, theme)),
+            .map(|(agent, index)| {
+                row(
+                    agent,
+                    focus.map_or(agent.current, |focus| focus == index),
+                    now,
+                    width,
+                    theme,
+                )
+            }),
     );
     let mut summary = Vec::new();
     if hidden > 0 {
@@ -280,7 +288,7 @@ fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> L
     };
     let mut spans = vec![
         Span::styled(
-            if focused && !agent.current {
+            if focused {
                 format!("{} ", theme.arrow())
             } else {
                 "  ".to_string()

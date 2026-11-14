@@ -83,6 +83,11 @@ fn active_sub_count_excludes_main_and_terminal_tasks() {
 fn status_count_is_visible_in_all_theme_tiers_and_hidden_at_zero() {
     for count in [0, 1, 3] {
         let input = StatusInput {
+            model: Some("anthropic/claude-sonnet-with-an-extra-long-model-name"),
+            directory: Some("/Users/developer/projects/a-long-project-directory"),
+            branch: Some("long-feature-branch"),
+            cost: Some(12.34),
+            waiting: 2,
             subagents: count,
             ..StatusInput::default()
         };
@@ -103,12 +108,19 @@ fn status_count_is_visible_in_all_theme_tiers_and_hidden_at_zero() {
             ColorTier::Mono,
         ] {
             for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
-                let text: String = layout::status_line(&input, 40, Theme::new(color, glyph, true))
-                    .spans
-                    .iter()
-                    .map(|span| span.content.as_ref())
-                    .collect();
-                assert!(text.contains(expected), "{color:?} {glyph:?}: {text}");
+                for width in [40, 60, 80, 120] {
+                    let line = layout::status_line(&input, width, Theme::new(color, glyph, true));
+                    let text: String = line
+                        .spans
+                        .iter()
+                        .map(|span| span.content.as_ref())
+                        .collect();
+                    assert!(
+                        text.contains(expected),
+                        "{width} {color:?} {glyph:?}: {text}"
+                    );
+                    assert!(line.width() <= usize::from(width));
+                }
             }
         }
     }
