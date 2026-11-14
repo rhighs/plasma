@@ -30,6 +30,7 @@ Guidelines applied: `general/rust` (`GEN-RS-001`–`GEN-RS-020`),
 | `session.create` | POST | `/api/session` |
 | `session.active` | GET | `/api/session/active` |
 | `session.get` | GET | `/api/session/{sessionID}` |
+| `session.contextBreakdown` | GET | `/api/session/{sessionID}/context/breakdown` |
 | `session.message.list` | GET | `/api/session/{sessionID}/message` |
 | `session.prompt` | POST | `/api/session/{sessionID}/prompt` |
 | `session.shell` | POST | `/api/session/{sessionID}/shell` |
@@ -107,7 +108,21 @@ Guidelines applied: `general/rust` (`GEN-RS-001`–`GEN-RS-020`),
 | `capsule.set` | PATCH | `/api/capsule/{name}` |
 | `capsule.update` | POST | `/api/capsule/update` |
 
-Kept: 77 of 87 operations.
+Kept: 78 of 87 operations.
+
+Context breakdown is a read-only estimate of the next request's shared system/tool
+prefix and projected history, including compaction and cleared or deduplicated
+outputs. It always returns `estimated: true`, with `limit.context` set to the model
+catalog limit (0 when unknown). Categories are `instructions`, `tool_definitions`,
+`conversation`, `files`, `tool_results`, and `reasoning`. Each category includes
+`items: [{label, tokens}]`; item sums equal category tokens and category sums equal
+`total`. Successful read outputs and attached file text count only as files.
+Reasoning text counts only when retained by the configured provider; opaque
+signatures, cache usage counters and transport framing are not token estimates.
+Inspection does not compact, run tools, authenticate or make provider requests;
+context injected by request hooks is excluded. The Context tab shows an opening-time
+snapshot: `r` refreshes it, up/down selects a category, and Page Up/Page Down scrolls
+its item details.
 
 Capsule imports support Agents, Codex, opencode and Pi. MCP imports support
 Codex, opencode and Endurance.
@@ -125,9 +140,8 @@ Codex, opencode and Endurance.
 | `experimental.session.export` | GET | `/api/experimental/session/{sessionID}/export` |
 | `integration.command.connect` | POST | `/api/integration/{integrationID}/connect/command` |
 | `integration.command.status` | GET | `/api/integration/{integrationID}/connect/command/{attemptID}` |
-| `session.contextBreakdown` | GET | `/api/session/{sessionID}/context/breakdown` |
 
-Deferred: 10 of 87 operations.
+Deferred: 9 of 87 operations.
 
 ## Kept events
 

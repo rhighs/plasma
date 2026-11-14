@@ -40,8 +40,8 @@ pub fn view(state: &AppState, now: f64, width: u16, theme: Theme) -> Option<Over
     view_in(state, now, width, usize::from(OVERLAY_ROWS), theme)
 }
 
-/// Build the top overlay for a dialog body of `rows`; only the workflow view
-/// grows into it, every list keeps [`OVERLAY_ROWS`].
+/// Build the top overlay for a dialog body of `rows`; inspect and workflow
+/// views grow into it, every list keeps [`OVERLAY_ROWS`].
 pub fn view_in(
     state: &AppState,
     now: f64,
@@ -51,7 +51,13 @@ pub fn view_in(
 ) -> Option<OverlayView> {
     let surface = state.overlays.top_surface()?;
     if surface.kind() == plasma_tui_core::Overlay::Inspect {
-        return Some(inspect::view(state, surface.inspect_tab(), width, theme));
+        return Some(inspect::view(
+            state,
+            surface.inspect_tab(),
+            width,
+            rows,
+            theme,
+        ));
     }
     if surface.kind() == plasma_tui_core::Overlay::Workflows
         && let Some(view) = crate::workflow::overlay(state, width, rows, theme)

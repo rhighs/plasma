@@ -1215,3 +1215,158 @@ async fn mermaid_renders_through_the_protocol_and_falls_back() -> Test {
     assert_eq!(response.status(), 400);
     Ok(())
 }
+
+#[tokio::test]
+#[allow(clippy::unwrap_used)]
+async fn context_breakdown_matches_retained_request() -> Test {
+    let h = Harness::start_with(
+        vec![
+            tool("read_1", "read", json!({"path":"sample.txt"})),
+            tool("read_2", "read", json!({"path":"sample.txt"})),
+            tool("shell_1", "shell", json!({"command":"printf shell-result"})),
+            text(&["Finished"]),
+            text(&["Next"]),
+        ],
+        |cfg| {
+            cfg.hooks.clear();
+            cfg.rules.set_yolo(true);
+            cfg.system = Some("Context test instructions".into());
+            cfg.cells[0].models[0].context = Some(100_000);
+        },
+    )
+    .await?;
+    std::fs::write(
+        h.work.join("sample.txt"),
+        "retained-file-content\n".repeat(100),
+    )?;
+    let mut ev = h.events().await?;
+    let sid = h.session().await?;
+    h.prompt(
+        &sid,
+        "first",
+        "Read the file twice and run the shell command.",
+    )
+    .await?;
+    until(&mut ev, "session.idle").await?;
+    let before = h.bodies.lock().map_err(|e| e.to_string())?.len();
+    let context = h.client.context_breakdown(&sid).await?;
+    assert!(context.estimated);
+    assert_eq!(context.limit.context, 100_000);
+    assert_eq!(
+        context.total,
+        context.categories.iter().map(|c| c.tokens).sum::<u64>()
+    );
+    for category in &context.categories {
+        assert_eq!(
+            category.tokens,
+            category.items.iter().map(|i| i.tokens).sum::<u64>()
+        );
+    }
+    let category = |name: &str| {
+        context
+            .categories
+            .iter()
+            .find(|c| c.category == name)
+            .unwrap()
+    };
+    assert_eq!(category("files").items.len(), 2);
+    assert!(
+        category("files")
+            .items
+            .iter()
+            .all(|i| i.label == "sample.txt")
+    );
+    assert_eq!(category("tool_results").items.len(), 1);
+    assert_eq!(category("reasoning").tokens, 0);
+    assert_eq!(h.bodies.lock().map_err(|e| e.to_string())?.len(), before);
+    h.prompt(&sid, "next", "Continue").await?;
+    until(&mut ev, "session.idle").await?;
+    let body: Value = serde_json::from_str(&h.last_body())?;
+    let estimate = |s: &str| s.len().div_ceil(4) as u64;
+    assert_eq!(
+        category("instructions").tokens,
+        estimate(body["messages"][0]["content"].as_str().unwrap())
+    );
+    let tools = body["tools"].as_array().unwrap();
+    let definitions: u64 = tools
+        .iter()
+        .map(|t| {
+            let f = &t["function"];
+            estimate(f["name"].as_str().unwrap())
+                + estimate(f["description"].as_str().unwrap())
+                + estimate(&f["parameters"].to_string())
+        })
+        .sum();
+    assert_eq!(category("tool_definitions").tokens, definitions);
+    let messages = body["messages"].as_array().unwrap();
+    let outputs: Vec<_> = messages.iter().filter(|m| m["role"] == "tool").collect();
+    assert_eq!(outputs.len(), 3);
+    assert!(
+        outputs[1]["content"]
+            .as_str()
+            .unwrap()
+            .starts_with("File unchanged since your read at step")
+    );
+    assert_eq!(
+        category("files").tokens,
+        outputs[..2]
+            .iter()
+            .map(|m| estimate(m["content"].as_str().unwrap()))
+            .sum::<u64>()
+    );
+    assert_eq!(
+        category("tool_results").tokens,
+        estimate(outputs[2]["content"].as_str().unwrap())
+    );
+    let conversation: u64 = messages[1..messages.len() - 1]
+        .iter()
+        .filter(|m| m["role"] != "tool")
+        .map(|m| {
+            let text = m["content"].as_str().map_or(0, estimate);
+            let calls: u64 = m["tool_calls"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|c| {
+                    estimate(c["function"]["name"].as_str().unwrap())
+                        + estimate(c["function"]["arguments"].as_str().unwrap())
+                })
+                .sum();
+            text + calls
+        })
+        .sum();
+    assert_eq!(category("conversation").tokens, conversation);
+    assert_eq!(
+        status(
+            &h,
+            Method::GET,
+            "api/session/missing/context/breakdown",
+            None
+        )
+        .await?
+        .0,
+        404
+    );
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn context_breakdown_does_not_authenticate() -> Test {
+    let h = Harness::start_with(Vec::new(), |cfg| {
+        cfg.cells[0].auth = Auth::Key {
+            env: "PLASMA_CONTEXT_TEST_NO_KEY".into(),
+            header: None,
+        };
+        cfg.hooks.clear();
+    })
+    .await?;
+    let sid = h.session().await?;
+    let context = h.client.context_breakdown(&sid).await?;
+    assert_eq!(context.limit.context, 0);
+    assert!(context.total > 0);
+    assert!(context.estimated);
+    assert!(h.bodies.lock().map_err(|e| e.to_string())?.is_empty());
+    h.shutdown().await;
+    Ok(())
+}

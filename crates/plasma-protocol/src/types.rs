@@ -1790,6 +1790,14 @@ pub struct ContextLimit {
 pub struct ContextCategory {
     pub category: String,
     pub tokens: u64,
+    #[serde(default)]
+    pub items: Vec<ContextItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ContextItem {
+    pub label: String,
+    pub tokens: u64,
 }
 
 /// `FileDiff.Info`: one file a session changed.

@@ -302,6 +302,10 @@ pub enum Msg {
     OverlayMove {
         delta: isize,
     },
+    InspectScroll {
+        delta: isize,
+    },
+    InspectRefresh,
     /// Activate the selected row of the top overlay.
     OverlayAccept,
     /// `←` `→` in the top overlay: the `/inspect` tab or the selected
@@ -436,6 +440,10 @@ pub enum Msg {
     Notice {
         text: String,
         error: bool,
+    },
+    InspectContextLoaded {
+        session_id: String,
+        result: Result<plasma_protocol::ContextBreakdown, String>,
     },
 }
 
@@ -735,6 +743,9 @@ pub enum Effect {
     },
     /// Read what the session's next request carries, for `/context`.
     FetchContext {
+        session_id: String,
+    },
+    FetchInspectContext {
         session_id: String,
     },
     /// Read the files the session changed, for `/diff`.

@@ -49,7 +49,6 @@ const UNSUPPORTED: &[&str] = &[
     "session.generate",
     "session.revert.stage",
     "session.revert.clear",
-    "session.contextBreakdown",
     "experimental.session.export",
     "integration.command.connect",
     "integration.command.status",
@@ -493,6 +492,7 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
             Ok(json!({ "data": app.info(&id).await? }))
         }
         "session.get" => Ok(json!({ "data": app.info(sid()).await? })),
+        "session.contextBreakdown" => Ok(json!({ "data": app.k.context(sid()).await? })),
         "session.message.list" => {
             let asc = asc(q)?;
             let limit = limit(q)?.unwrap_or(100);

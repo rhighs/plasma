@@ -578,13 +578,66 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             Vec::new()
         }
+        Msg::InspectRefresh => {
+            if state.overlays.top() != Some(Overlay::Inspect) {
+                return Vec::new();
+            }
+            state.catalog.mcp.begin();
+            let mut effects = vec![Effect::FetchMcp];
+            if let Some(session_id) = state.active_session.clone() {
+                state.inspect_context = None;
+                effects.push(Effect::FetchInspectContext { session_id });
+            }
+            effects
+        }
+        Msg::InspectScroll { delta } => {
+            let Some(surface) = state
+                .overlays
+                .top_surface()
+                .filter(|surface| surface.kind() == Overlay::Inspect && surface.inspect_tab() == 1)
+            else {
+                return Vec::new();
+            };
+            let items = state
+                .inspect_context
+                .as_ref()
+                .filter(|(id, _)| Some(id.as_str()) == state.active_session())
+                .and_then(|(_, result)| result.as_ref().ok())
+                .and_then(|context| {
+                    context
+                        .categories
+                        .iter()
+                        .filter(|category| category.tokens > 0)
+                        .nth(surface.selected())
+                })
+                .map_or(0, |category| category.items.len());
+            if let Some(surface) = state.overlays.top_surface_mut() {
+                surface.scroll_inspect_items(delta, items);
+            }
+            Vec::new()
+        }
         Msg::OverlayMove { delta } => {
             let rows = state
                 .overlays
                 .top_surface()
                 .map(|surface| {
-                    if surface.kind() == Overlay::Inspect && surface.inspect_tab() == 3 {
-                        state.catalog.mcp.items.len()
+                    if surface.kind() == Overlay::Inspect {
+                        match surface.inspect_tab() {
+                            1 => state
+                                .inspect_context
+                                .as_ref()
+                                .filter(|(id, _)| Some(id.as_str()) == state.active_session())
+                                .and_then(|(_, result)| result.as_ref().ok())
+                                .map_or(0, |context| {
+                                    context
+                                        .categories
+                                        .iter()
+                                        .filter(|category| category.tokens > 0)
+                                        .count()
+                                }),
+                            2 => state.catalog.mcp.items.len(),
+                            _ => 0,
+                        }
                     } else {
                         surface_rows(state, surface).len()
                     }
@@ -592,6 +645,9 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 .unwrap_or(0);
             if let Some(surface) = state.overlays.top_surface_mut() {
                 surface.move_selection(delta, rows);
+                if surface.kind() == Overlay::Inspect {
+                    surface.scroll_inspect_items(0, 0);
+                }
             }
             skip_titles(state, delta, rows);
             Vec::new()
@@ -934,6 +990,12 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.catalog.models.loaded = false;
             vec![Effect::FetchIntegrations, Effect::FetchModels]
         }
+        Msg::InspectContextLoaded { session_id, result } => {
+            if state.active_session() == Some(session_id.as_str()) {
+                state.inspect_context = Some((session_id, result));
+            }
+            Vec::new()
+        }
         Msg::Notice { text, error } => {
             if error {
                 warn(state, &text);
@@ -1267,6 +1329,10 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
             effects.push(Effect::FetchSkills);
         }
         Overlay::Inspect => {
+            state.inspect_context = None;
+            if let Some(session_id) = state.active_session.clone() {
+                effects.push(Effect::FetchInspectContext { session_id });
+            }
             state.catalog.mcp.begin();
             effects.push(Effect::FetchMcp);
         }

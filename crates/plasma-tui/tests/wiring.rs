@@ -799,3 +799,69 @@ fn cd_expands_a_leading_tilde_and_shell_variables() {
     }
     assert!(expand_dir("$NOPE/x", var).is_err_and(|e| e.contains("$NOPE")));
 }
+
+#[tokio::test]
+async fn inspect_context_returns_typed_items_instead_of_a_notice() -> Test {
+    let data = json!({
+        "limit": { "context": 10_000 },
+        "total": 2_000,
+        "estimated": true,
+        "categories": [{
+            "category": "instructions", "tokens": 2_000,
+            "items": [{ "label": "AGENTS.md", "tokens": 2_000 }]
+        }]
+    });
+    let (url, handle) = serve(vec![json!({ "data": data })])?;
+    let client = Client::new(Endpoint::parse(&url)?)?;
+    let msg = execute(
+        &client,
+        None,
+        Effect::FetchInspectContext {
+            session_id: "ses_1".into(),
+        },
+    )
+    .await;
+    match msg {
+        Msg::InspectContextLoaded {
+            session_id,
+            result: Ok(context),
+        } => {
+            assert_eq!(session_id, "ses_1");
+            assert_eq!(
+                context,
+                serde_json::from_value::<plasma_protocol::ContextBreakdown>(data)?
+            );
+            assert_eq!(context.categories[0].items[0].label, "AGENTS.md");
+            assert_eq!(context.categories[0].items[0].tokens, 2_000);
+        }
+        msg => return Err(format!("expected typed inspect context, got {msg:?}").into()),
+    }
+    let requests = recorded(handle)?;
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0].line,
+        "GET /api/session/ses_1/context/breakdown HTTP/1.1"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn inspect_context_decode_failure_is_scoped_to_the_session() -> Test {
+    let (url, handle) = serve(vec![json!({ "data": { "total": "invalid" } })])?;
+    let client = Client::new(Endpoint::parse(&url)?)?;
+    let msg = execute(
+        &client,
+        None,
+        Effect::FetchInspectContext {
+            session_id: "ses_1".into(),
+        },
+    )
+    .await;
+    assert!(
+        matches!(&msg, Msg::InspectContextLoaded { session_id, result: Err(error) }
+        if session_id == "ses_1" && !error.is_empty()),
+        "{msg:?}"
+    );
+    assert_eq!(recorded(handle)?.len(), 1);
+    Ok(())
+}

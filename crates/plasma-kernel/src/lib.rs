@@ -8,6 +8,7 @@ pub mod bindings;
 pub mod cache;
 pub mod capsule;
 mod compact;
+mod context;
 mod goal;
 mod history;
 mod hooks;
@@ -40,6 +41,7 @@ use aclp::events::{
     WorkspaceRef,
 };
 pub use compact::Buffer;
+pub use context::{ContextBreakdown, ContextCategory, ContextItem, ContextLimit};
 use plasma_provider::{Cell, Effort, Key};
 use plasma_store::{Event, NewEvent, Reader, Store};
 use serde_json::{Value, json};
@@ -1378,6 +1380,14 @@ impl Kernel {
     }
 
     async fn resolve(&self, model: &str) -> Result<Resolved> {
+        let mut model = self.describe_model(model)?;
+        model.key = plasma_provider::key(&self.inner.http, &model.cell, &self.inner.cfg.cred_dir)
+            .await
+            .map_err(|e| Error::NoModel(e.to_string()))?;
+        Ok(model)
+    }
+
+    fn describe_model(&self, model: &str) -> Result<Resolved> {
         let (model, effort) = match model.split_once('#') {
             Some((m, e)) => (m, Some(e.parse::<Effort>().map_err(Error::NoModel)?)),
             None => (model, None),
@@ -1405,14 +1415,11 @@ impl Kernel {
                 )));
             }
         }
-        let key = plasma_provider::key(&self.inner.http, &cell, &self.inner.cfg.cred_dir)
-            .await
-            .map_err(|e| Error::NoModel(e.to_string()))?;
         Ok(Resolved {
             full: model.to_owned(),
             id: id.to_owned(),
             cell,
-            key,
+            key: None,
             effort: effort.unwrap_or_else(|| self.inner.cfg.effort.clone()),
         })
     }

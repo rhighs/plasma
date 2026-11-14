@@ -1420,7 +1420,6 @@ pub const UNSUPPORTED: &[&str] = &[
     "session.generate",
     "session.revert.stage",
     "session.revert.clear",
-    "session.contextBreakdown",
     "experimental.session.export",
     "integration.command.connect",
     "integration.command.status",

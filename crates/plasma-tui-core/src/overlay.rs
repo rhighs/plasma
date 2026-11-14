@@ -238,6 +238,7 @@ impl Rows {
 pub struct Surface {
     kind: Overlay,
     inspect_tab: usize,
+    inspect_item_offset: usize,
     filter: String,
     selected: usize,
     loading: bool,
@@ -249,6 +250,7 @@ impl Surface {
         Self {
             kind,
             inspect_tab: 0,
+            inspect_item_offset: 0,
             filter: String::new(),
             selected: 0,
             loading: false,
@@ -261,8 +263,20 @@ impl Surface {
     }
 
     pub fn move_inspect_tab(&mut self, delta: isize) {
-        self.inspect_tab = (self.inspect_tab as isize + delta).rem_euclid(4) as usize;
+        self.inspect_tab = (self.inspect_tab as isize + delta).rem_euclid(3) as usize;
         self.selected = 0;
+        self.inspect_item_offset = 0;
+    }
+
+    pub fn inspect_item_offset(&self) -> usize {
+        self.inspect_item_offset
+    }
+
+    pub fn scroll_inspect_items(&mut self, delta: isize, items: usize) {
+        self.inspect_item_offset = self
+            .inspect_item_offset
+            .saturating_add_signed(delta)
+            .min(items.saturating_sub(1));
     }
 
     pub fn kind(&self) -> Overlay {

@@ -205,6 +205,7 @@ pub enum TextRole {
     Injection,
     /// A structural phase colour, used only by the workflow progress table.
     Phase(usize),
+    ContextPartition(usize),
     Effort(u8),
 }
 
@@ -259,7 +260,9 @@ impl TextRole {
             Self::Attention => (0x5f, 0xc8, 0xd8),
             Self::OverlayBorder => (0x8b, 0x90, 0x9c),
             Self::Selected | Self::Title | Self::ComposerCommand => (0x7a, 0xa7, 0xff),
-            Self::Phase(index) => PHASE_RAMP[index % PHASE_RAMP.len()],
+            Self::Phase(index) | Self::ContextPartition(index) => {
+                PHASE_RAMP[index % PHASE_RAMP.len()]
+            }
             Self::Effort(level) => match level {
                 0 => (0x8b, 0x90, 0x9c),
                 1 => (0x6f, 0xd3, 0x9a),
@@ -359,7 +362,7 @@ impl TextRole {
                 4 => Color::Yellow,
                 _ => Color::LightRed,
             },
-            Self::Phase(index) => match index % PHASE_RAMP.len() {
+            Self::Phase(index) | Self::ContextPartition(index) => match index % PHASE_RAMP.len() {
                 0 => Color::Blue,
                 1 => Color::Cyan,
                 2 => Color::Magenta,
@@ -714,6 +717,22 @@ impl Theme {
     /// A phase's structural colour. Never used for a state.
     pub fn phase_style(self, index: usize) -> Style {
         self.style(TextRole::Phase(index))
+    }
+
+    pub fn partition_border(self) -> ratatui::symbols::border::Set<'static> {
+        match self.glyph {
+            GlyphTier::Blocks => ratatui::symbols::border::ROUNDED,
+            GlyphTier::Ascii => ratatui::symbols::border::Set {
+                top_left: "+",
+                top_right: "+",
+                bottom_left: "+",
+                bottom_right: "+",
+                vertical_left: "|",
+                vertical_right: "|",
+                horizontal_top: "-",
+                horizontal_bottom: "-",
+            },
+        }
     }
 
     /// Reasoning is dim italic and never carries a glyph.

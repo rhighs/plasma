@@ -458,3 +458,33 @@ fn workflow_start_accepts_the_approved_digest() -> Test {
     assert!(properties.contains_key("digest"), "{properties:?}");
     Ok(())
 }
+
+#[test]
+fn context_categories_allow_optional_item_details() -> Test {
+    let document = document()?;
+    let category = &document["components"]["schemas"]["SessionContextBreakdown.Info"]["properties"]
+        ["categories"]["items"];
+    assert_eq!(category["properties"]["items"]["type"], "array");
+    assert_eq!(
+        category["properties"]["items"]["default"],
+        serde_json::json!([])
+    );
+    assert_eq!(
+        category["properties"]["items"]["items"]["required"],
+        serde_json::json!(["label", "tokens"])
+    );
+    let required = category["required"]
+        .as_array()
+        .ok_or("missing category requirements")?;
+    assert!(!required.contains(&serde_json::json!("items")));
+    let old: plasma_protocol::types::ContextCategory = serde_json::from_value(serde_json::json!({
+        "category": "conversation", "tokens": 3
+    }))?;
+    assert!(old.items.is_empty());
+    let detailed: plasma_protocol::types::ContextCategory =
+        serde_json::from_value(serde_json::json!({
+            "category": "conversation", "tokens": 3, "items": [{"label": "User 1", "tokens": 3}]
+        }))?;
+    assert_eq!(detailed.items[0].tokens, detailed.tokens);
+    Ok(())
+}

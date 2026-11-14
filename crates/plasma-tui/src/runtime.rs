@@ -1321,6 +1321,12 @@ impl Runtime {
     fn filter_push(&mut self, value: char) {
         use plasma_tui_core::Overlay;
         match self.state.overlays.top() {
+            Some(Overlay::Inspect) => {
+                if value == 'r' {
+                    self.send(Msg::InspectRefresh);
+                }
+                return;
+            }
             Some(Overlay::Form) => return self.send(Msg::FormInsert { value }),
             Some(Overlay::Mcp | Overlay::Aclp | Overlay::Stems | Overlay::Import) => {
                 return self.send(Msg::OverlayKey { key: value });
@@ -1419,6 +1425,10 @@ impl Runtime {
     }
 
     fn scroll(&mut self, delta: isize) {
+        if self.state.overlays.top() == Some(Overlay::Inspect) {
+            self.send(Msg::InspectScroll { delta });
+            return;
+        }
         if !self.state.overlays.is_empty() {
             self.send(Msg::OverlayMove { delta });
             return;
@@ -2234,7 +2244,7 @@ impl Runtime {
             return None;
         }
         let surface = self.state.overlays.top_surface()?;
-        (surface.kind() != Overlay::Answer).then(|| surface.filter())
+        (!matches!(surface.kind(), Overlay::Answer | Overlay::Inspect)).then(|| surface.filter())
     }
 
     fn overlay(&self, width: u16, rows: usize) -> Option<OverlayView> {

@@ -5891,7 +5891,7 @@
             }
           }
         },
-        "description": "Break down what the session's next model request holds by category, with the model's limits, the provider's latest measured usage, and the latest compaction. Read-only: pending instruction updates are previewed and request hooks are not run. Category sizes are estimates scaled to the measured usage.",
+        "description": "Estimate retained next-request content by category, with the model's context limit and per-category item details. Read-only: uses the current system prompt, tool definitions and projected history without running tools, request hooks, compaction or provider authentication. Sizes use Plasma's character-based token estimate, not measured provider usage, and exclude opaque reasoning and wire framing.",
         "summary": "Get context breakdown"
       }
     },
@@ -32819,6 +32819,9 @@
         "enum": [
           "system",
           "instructions",
+          "tool_definitions",
+          "files",
+          "reasoning",
           "skills",
           "conversation",
           "tool_results",
@@ -32827,7 +32830,7 @@
           "mcp",
           "other"
         ],
-        "description": "system: agent system prompt and built-in environment context. instructions: instruction files, API instruction entries, and instruction updates. skills: skill guidance and activated skills. conversation: user and assistant text. tool_results: tool calls and their results. compaction: the latest compaction checkpoint. tools: built-in tool definitions. mcp: MCP tool definitions, MCP server guidance, and the Code Mode catalog. other: everything else, such as reasoning, media, and synthetic notices."
+        "description": "Plasma returns instructions (the shared system prompt), tool_definitions (built-in and MCP schemas and descriptions), conversation (retained text and tool calls), files (attached text and successful reads), tool_results (other results), and reasoning (retained reasoning text). Other names are reserved for compatibility."
       },
       "SessionContextBreakdown.Info": {
         "type": "object",
@@ -32858,7 +32861,7 @@
           "total": {
             "type": "integer",
             "minimum": 0,
-            "description": "Size of the next request: `measured` plus an estimate of everything added since."
+            "description": "Estimated retained next-request content, using Plasma's character-based token estimate; excludes opaque reasoning and wire framing."
           },
           "estimated": {
             "type": "boolean",
@@ -32875,12 +32878,25 @@
                 "tokens": {
                   "type": "integer",
                   "minimum": 0
+                },
+                "items": {
+                  "type": "array",
+                  "default": [],
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "label": { "type": "string" },
+                      "tokens": { "type": "integer", "minimum": 0 }
+                    },
+                    "required": ["label", "tokens"],
+                    "additionalProperties": false
+                  }
                 }
               },
               "required": ["category", "tokens"],
               "additionalProperties": false
             },
-            "description": "Estimated share of `total` per category: characters over four per part, scaled so the categories add up to `total`."
+            "description": "Estimates of the actual system prompt, tool definitions and projected history. Category tokens sum exactly to total; nested item tokens sum exactly to their category."
           },
           "items": {
             "type": "array",
@@ -32947,7 +32963,7 @@
             "additionalProperties": false
           }
         },
-        "required": ["model", "limit", "total", "estimated", "categories", "items", "omitted"],
+        "required": ["limit", "total", "estimated", "categories"],
         "additionalProperties": false
       },
       "SessionGenerateResponse": {

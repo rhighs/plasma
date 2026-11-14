@@ -1104,6 +1104,7 @@ pub struct AppState {
     pub transcript: Transcript,
     pub composer: Composer,
     pub catalog: Catalog,
+    pub inspect_context: Option<(String, Result<plasma_protocol::ContextBreakdown, String>)>,
     /// `[skills]` as the server runs it, once `/settings` has read it.
     pub skill_settings: Option<plasma_protocol::SkillSettings>,
     /// The capsules `/settings` lists.
