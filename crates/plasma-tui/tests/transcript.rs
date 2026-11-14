@@ -399,6 +399,22 @@ fn a_long_run_of_one_kind_compacts_into_a_count_and_a_short_one_lists_each_call(
 #[test]
 fn finished_subagents_render_inline_and_running_ones_stay_under_the_composer() -> Test {
     let mut state = fixture::ready();
+    fixture::load(
+        &mut state,
+        vec![fixture::assistant(
+            "msg_spawn",
+            900.0,
+            950.0,
+            vec![fixture::tool_completed(
+                "spawn",
+                "subagent",
+                json!({}),
+                "started",
+                900.0,
+                950.0,
+            )],
+        )],
+    );
     update(
         &mut state,
         Msg::SessionLoaded(Box::new(fixture::session("ses_a", Some("ses_1"), 1_000.0))),
@@ -496,7 +512,23 @@ fn a_finished_subagent_shows_its_answer_once_as_a_bounded_preview_that_expands()
     }))?;
     fixture::load(
         &mut state,
-        vec![fixture::user("msg_u", "look it up", 900.0), notice],
+        vec![
+            fixture::user("msg_u", "look it up", 900.0),
+            fixture::assistant(
+                "msg_spawn",
+                950.0,
+                980.0,
+                vec![fixture::tool_completed(
+                    "spawn",
+                    "subagent",
+                    json!({}),
+                    "started",
+                    950.0,
+                    980.0,
+                )],
+            ),
+            notice,
+        ],
     );
     let blocks = state.blocks();
     let subagents = transcript::subagents(&state.workflow, state.active_session());
@@ -671,7 +703,10 @@ fn a_late_sub_completion_does_not_append_below_committed_conversation() -> Test 
             "msg_a",
             100.0,
             300.0,
-            vec![fixture::text("The parent answer is already complete.")],
+            vec![
+                fixture::tool_completed("spawn", "subagent", json!({}), "started", 10.0, 40.0),
+                fixture::text("The parent answer is already complete."),
+            ],
         )],
     );
     let mut renderer = Renderer::new(theme());
@@ -704,6 +739,58 @@ fn a_late_sub_completion_does_not_append_below_committed_conversation() -> Test 
     let next = renderer.plan(&blocks, &subs, false, 700.0, 80);
     assert!(next.commit.is_empty());
     assert!(next.tail.is_empty());
+    Ok(())
+}
+
+#[test]
+fn resumed_old_subagents_without_retained_spawns_never_dump_at_the_bottom() -> Test {
+    let mut state = fixture::ready();
+    fixture::load(
+        &mut state,
+        vec![fixture::assistant(
+            "msg_recent",
+            1_000.0,
+            1_100.0,
+            vec![fixture::text("Recent answer")],
+        )],
+    );
+    update(
+        &mut state,
+        Msg::TasksLoaded {
+            session_id: "ses_1".into(),
+            tasks: (0..20)
+                .map(|n| {
+                    fixture::task(
+                        &format!("task_{n}"),
+                        "ses_1",
+                        &format!("child_{n}"),
+                        "old completed work",
+                        TaskStatus::Completed,
+                        10.0,
+                        20.0,
+                    )
+                })
+                .collect(),
+        },
+    );
+    let subs = transcript::subagents(&state.workflow, state.active_session());
+    assert_eq!(subs.len(), 20);
+    assert_eq!(transcript::children(&state).len(), 20);
+    let blocks = state.blocks();
+    let items = transcript::sequence(&blocks, &subs);
+    assert!(
+        !items
+            .iter()
+            .any(|item| matches!(item, transcript::Item::Subagent(_)))
+    );
+    let mut renderer = Renderer::new(theme());
+    let plan = renderer.plan(&blocks, &subs, false, 2_000.0, 80);
+    assert!(plan.tail.is_empty());
+    let text = all_text(&transcript::commit_lines(&plan));
+    assert!(text.contains("Recent answer"));
+    assert!(!text.contains("old completed work"));
+    renderer.measure(&items, 2_000.0, 80);
+    assert!(!all_text(&renderer.rows(&items, 0..100)).contains("old completed work"));
     Ok(())
 }
 

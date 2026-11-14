@@ -271,17 +271,16 @@ impl Item<'_> {
 /// that spawned it, so a re-emit keeps the original order. The spawning run is
 /// the newest `subagent` or `session_resume` run that started before the task;
 /// failing that, the newest tool run that did. A subagent with neither, such
-/// as one spawned before the retained window, follows the last block.
+/// as one spawned before the retained window, stays in agent details rather
+/// than being appended below newer conversation.
 ///
 /// Each subagent is one block: the spawning calls of a run that anchors a
 /// subagent are left out, and a run of nothing else is left out whole.
 pub fn sequence<'a>(blocks: &'a [Arc<Block>], subagents: &'a [SubagentBlock<'a>]) -> Vec<Item<'a>> {
     let mut anchored: Vec<Vec<&SubagentBlock>> = vec![Vec::new(); blocks.len()];
-    let mut trailing = Vec::new();
     for subagent in subagents {
-        match anchor(blocks, subagent) {
-            Some(index) => anchored[index].push(subagent),
-            None => trailing.push(subagent),
+        if let Some(index) = anchor(blocks, subagent) {
+            anchored[index].push(subagent);
         }
     }
     let mut items = Vec::with_capacity(blocks.len() + subagents.len());
@@ -305,12 +304,6 @@ pub fn sequence<'a>(blocks: &'a [Arc<Block>], subagents: &'a [SubagentBlock<'a>]
                 .map(Item::Subagent),
         );
     }
-    items.extend(
-        trailing
-            .into_iter()
-            .filter(|child| child.complete())
-            .map(Item::Subagent),
-    );
     items
 }
 
