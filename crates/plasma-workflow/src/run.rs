@@ -9,7 +9,10 @@ use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
 use crate::js::{self, Msg, Settle};
-use crate::{AgentCall, AgentOut, Def, RESTARTED, Runner, Status, Usage, ev, fold, kind, schema};
+use crate::{
+    AgentCall, AgentOut, Def, EnduranceCall, RESTARTED, Runner, Status, Usage, endurance_command,
+    ev, fold, kind, schema,
+};
 
 const MAX_AGENTS: u32 = 1000;
 /// The largest step value or run result, serialized: 1 MB.
@@ -119,6 +122,8 @@ pub async fn run(runner: &dyn Runner, start: Start, history: &[Event], ctl: Cont
         logs: 0,
         log_bytes: 0,
     };
+    let completed = history.iter().any(|event| event.kind == kind::COMPLETED);
+    let mut failed = HashMap::new();
     for e in history {
         let key = e
             .data
@@ -139,7 +144,16 @@ pub async fn run(runner: &dyn Runner, start: Start, history: &[Event], ctl: Cont
                 d.journal
                     .insert(key, e.data.get("value").cloned().unwrap_or(Value::Null));
             }
-            kind::STEP_FAILED => d.spent += n("input") + n("output"),
+            kind::EFFECT_FINISHED => {
+                d.journal
+                    .insert(key, e.data.get("value").cloned().unwrap_or(Value::Null));
+            }
+            kind::STEP_FAILED => {
+                d.spent += n("input") + n("output");
+                if completed && let Some(error) = e.data.get("error").and_then(Value::as_str) {
+                    failed.insert(key, error.to_owned());
+                }
+            }
             kind::LOG if e.data.get("truncated").is_some() => d.logs = MAX_LOGS + 1,
             kind::LOG => {
                 d.logs += 1;
@@ -174,6 +188,9 @@ pub async fn run(runner: &dyn Runner, start: Start, history: &[Event], ctl: Cont
     ) {
         return d.fail(format!("cannot start the script thread: {e}")).await;
     }
+    let mut effects = Effects::default();
+    let mut effect_seen = HashMap::new();
+    let mut effect_index = 0u32;
     let mut flight: FuturesUnordered<Flight<'_>> = FuturesUnordered::new();
     let mut tokens: HashMap<u32, (CancellationToken, String)> = HashMap::new();
     let mut queue: VecDeque<(u32, AgentCall)> = VecDeque::new();
@@ -191,7 +208,7 @@ pub async fn run(runner: &dyn Runner, start: Start, history: &[Event], ctl: Cont
         let step: Result<Option<End>, String> = tokio::select! {
             biased;
             () = ctl.cancel.cancelled() => {
-                d.stop(&mut tokens, &mut flight).await;
+                d.stop(&mut tokens, &mut flight, &mut effects).await;
                 d.record(vec![ev(&d.id, kind::CANCELLED, json!({}))]).await.map(|()| Some(End::Cancelled))
             }
             () = ctl.pause.cancelled(), if !paused => {
@@ -243,6 +260,24 @@ pub async fn run(runner: &dyn Runner, start: Start, history: &[Event], ctl: Cont
                     }),
                 }
             }
+            Some((id, call, res)) = effects.flight.next(), if !effects.flight.is_empty() => {
+                effects.tokens.remove(&id);
+                let res = res.and_then(|v| {
+                    if v.to_string().len() > MAX_VALUE { Err("Endurance output exceeds 1 MiB".into()) } else { Ok(v) }
+                });
+                let (kind, data) = match &res {
+                    Ok(v) => (kind::EFFECT_FINISHED, json!({ "key": call.key, "value": v })),
+                    Err(e) => (kind::EFFECT_FAILED, json!({ "key": call.key, "error": e })),
+                };
+                match d.record(vec![ev(&d.id, kind, data)]).await {
+                    Ok(()) => {
+                        if let Ok(v) = &res { d.journal.insert(call.key, v.clone()); }
+                        settle(id, res.map(|v| v.to_string()), d.spent);
+                        Ok(None)
+                    }
+                    Err(e) => Err(e),
+                }
+            }
             m = rx.recv() => match m {
                 None => Err("the workflow script stopped unexpectedly".into()),
                 Some(Msg::Phase(title)) => d.record(vec![ev(&d.id, kind::PHASE, json!({ "title": title }))]).await.map(|()| None),
@@ -255,7 +290,7 @@ pub async fn run(runner: &dyn Runner, start: Start, history: &[Event], ctl: Cont
                     None => Ok(None),
                 },
                 Some(Msg::Done(Ok(v))) => {
-                    d.stop(&mut tokens, &mut flight).await;
+                    d.stop(&mut tokens, &mut flight, &mut effects).await;
                     if v.len() > MAX_VALUE {
                         Err(format!("the workflow result is {} bytes, over the 1 MB limit", v.len()))
                     } else {
@@ -266,8 +301,41 @@ pub async fn run(runner: &dyn Runner, start: Start, history: &[Event], ctl: Cont
                     }
                 }
                 Some(Msg::Done(Err(e))) => {
-                    d.stop(&mut tokens, &mut flight).await;
+                    d.stop(&mut tokens, &mut flight, &mut effects).await;
                     d.record(vec![ev(&d.id, kind::FAILED, json!({ "error": e }))]).await.map(|()| Some(End::Failed(e)))
+                }
+                Some(Msg::Endurance { id, operation, args }) => {
+                    effect_index += 1;
+                    let c = effect_call(&d.id, operation, &args, &mut effect_seen);
+                    match c {
+                        Err(e) => { settle(id, Err(e), d.spent); Ok(None) }
+                        Ok(_) if effect_index > 1000 => {
+                            settle(id, Err("Workflow Endurance call cap reached (1000)".into()), d.spent);
+                            Ok(None)
+                        }
+                        Ok(c) => {
+                            if let Some(v) = d.journal.get(&c.key) {
+                                settle(id, Ok(v.to_string()), d.spent);
+                                Ok(None)
+                            } else if paused {
+                                Ok(None)
+                            } else {
+                                replay = false;
+                                match d.record(vec![ev(&d.id, kind::EFFECT_STARTED, json!({
+                                    "key": c.key, "operation": c.operation, "args": c.args,
+                                }))]).await {
+                                    Err(e) => Err(e),
+                                    Ok(()) => {
+                                        let t = CancellationToken::new();
+                                        effects.tokens.insert(id, (t.clone(), c.key.clone()));
+                                        let fut = runner.endurance(c.clone(), t);
+                                        effects.flight.push(async move { (id, c, fut.await) }.boxed());
+                                        Ok(None)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 Some(Msg::Call { id, prompt, opts }) => {
                     index += 1;
@@ -277,8 +345,12 @@ pub async fn run(runner: &dyn Runner, start: Start, history: &[Event], ctl: Cont
                         Ok(c) => match d.journal.get(&c.key) {
                             Some(v) => settle(id, Ok(v.to_string()), d.spent),
                             None => {
-                                replay = false;
-                                queue.push_back((id, c));
+                                if let Some(error) = failed.get(&c.key) {
+                                    settle(id, Err(error.clone()), d.spent);
+                                } else {
+                                    replay = false;
+                                    queue.push_back((id, c));
+                                }
                             }
                         },
                     }
@@ -289,7 +361,7 @@ pub async fn run(runner: &dyn Runner, start: Start, history: &[Event], ctl: Cont
         match step {
             Ok(Some(end)) => return end,
             Err(e) => {
-                d.stop(&mut tokens, &mut flight).await;
+                d.stop(&mut tokens, &mut flight, &mut effects).await;
                 return d.fail(e).await;
             }
             Ok(None) => {}
@@ -310,14 +382,14 @@ pub async fn run(runner: &dyn Runner, start: Start, history: &[Event], ctl: Cont
                 }),
             );
             if let Err(e) = d.record(vec![started]).await {
-                d.stop(&mut tokens, &mut flight).await;
+                d.stop(&mut tokens, &mut flight, &mut effects).await;
                 return d.fail(e).await;
             }
             let t = CancellationToken::new();
             tokens.insert(id, (t.clone(), c.key.clone()));
             flight.push(dispatch(runner, id, c.clone(), 0, Usage::default(), c, t));
         }
-        if paused && flight.is_empty() {
+        if paused && flight.is_empty() && effects.flight.is_empty() {
             let reason = "Paused".to_owned();
             return match d
                 .record(vec![ev(&d.id, kind::PAUSED, json!({ "reason": reason }))])
@@ -402,7 +474,16 @@ impl Driver<'_> {
         &self,
         tokens: &mut HashMap<u32, (CancellationToken, String)>,
         flight: &mut FuturesUnordered<Flight<'_>>,
+        effects: &mut Effects<'_>,
     ) {
+        let cancelled = effects
+            .tokens
+            .drain()
+            .map(|(_, (t, key))| {
+                t.cancel();
+                ev(&self.id, kind::EFFECT_CANCELLED, json!({ "key": key }))
+            })
+            .collect::<Vec<_>>();
         let evs = tokens
             .drain()
             .map(|(_, (t, key))| {
@@ -410,6 +491,10 @@ impl Driver<'_> {
                 ev(&self.id, kind::STEP_CANCELLED, json!({ "key": key }))
             })
             .collect::<Vec<_>>();
+        while effects.flight.next().await.is_some() {}
+        if !cancelled.is_empty() {
+            let _ = self.record(cancelled).await;
+        }
         while flight.next().await.is_some() {}
         if !evs.is_empty() {
             let _ = self.record(evs).await;
@@ -524,4 +609,36 @@ fn correction(c: &AgentCall, err: &str) -> String {
         "{}\n\nYour previous reply did not match the required JSON schema ({err}).",
         c.prompt
     )
+}
+
+type EffectFlight<'a> = BoxFuture<'a, (u32, EnduranceCall, Result<Value, String>)>;
+
+#[derive(Default)]
+struct Effects<'a> {
+    flight: FuturesUnordered<EffectFlight<'a>>,
+    tokens: HashMap<u32, (CancellationToken, String)>,
+}
+
+fn effect_call(
+    run: &str,
+    operation: String,
+    args: &str,
+    seen: &mut HashMap<String, u32>,
+) -> Result<EnduranceCall, String> {
+    if args.len() > 262_144 {
+        return Err("Endurance input exceeds 256 KiB".into());
+    }
+    let args: Value =
+        serde_json::from_str(args).map_err(|e| format!("Endurance args are not JSON: {e}"))?;
+    endurance_command(&operation, &args)?;
+    let base = crate::digest(&format!("{operation}\0{}", canonical(&args)));
+    let n = seen.entry(base.clone()).or_insert(0);
+    let key = format!("endurance:{base}:{n}");
+    *n += 1;
+    Ok(EnduranceCall {
+        run_id: run.to_owned(),
+        key,
+        operation,
+        args,
+    })
 }

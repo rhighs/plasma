@@ -16,6 +16,8 @@ use tokio_util::sync::CancellationToken;
 use crate::notify::Note;
 use crate::{AgentSpec, Kernel, Result, ev, id, kind};
 
+mod endurance;
+
 const PARALLEL: usize = 4;
 
 struct Flow {
@@ -30,6 +32,9 @@ impl wf::Runner for Flow {
         cancel: CancellationToken,
     ) -> BoxFuture<'_, std::result::Result<AgentOut, String>> {
         async move {
+            if call.isolation.is_some() {
+                return Err("Workflow agent isolation is unsupported".into());
+            }
             let prompt = match &call.schema {
                 Some(s) => format!(
                     "{}\n\nReply with only a JSON object matching this JSON Schema:\n{s}",
@@ -64,6 +69,14 @@ impl wf::Runner for Flow {
             })
         }
         .boxed()
+    }
+
+    fn endurance(
+        &self,
+        call: wf::EnduranceCall,
+        cancel: CancellationToken,
+    ) -> BoxFuture<'_, std::result::Result<Value, String>> {
+        async move { endurance::invoke(Path::new("endurance"), &call, cancel).await }.boxed()
     }
 
     fn record(&self, evs: Vec<NewEvent>) -> BoxFuture<'_, std::result::Result<(), String>> {

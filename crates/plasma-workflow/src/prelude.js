@@ -109,6 +109,18 @@
       )
     })
   })
+  define("endurance", function endurance(operation, args) {
+    return new Promise((resolve, reject) => {
+      if (typeof operation !== "string") throw new TypeError("endurance() expects an operation string")
+      if (args === null || typeof args !== "object" || Array.isArray(args))
+        throw new TypeError("endurance() expects an args object")
+      const payload = JSON.stringify(args)
+      if (!payload || !payload.startsWith("{")) throw new TypeError("endurance() expects a JSON object")
+      const id = ++seq
+      pending.set(id, { resolve, reject })
+      host.endurance(id, operation, payload)
+    })
+  })
   define("parallel", async function parallel(thunks) {
     if (!Array.isArray(thunks)) throw new TypeError("parallel() expects an array of functions")
     if (thunks.some((t) => typeof t !== "function"))

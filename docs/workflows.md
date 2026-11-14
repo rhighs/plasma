@@ -131,6 +131,37 @@ return { found, checked }
 
 `Math.random()` is unavailable, because it would break resume. Each `agent()` call is keyed by its order and a hash of its prompt and options: resume replays finished calls from the journal without running them again, pause takes effect at the next `agent()` call, retry re-runs only failed calls, and a run that was running when `plasma` stopped opens paused.
 
+### Endurance host effects
+
+`await endurance(operation, args)` is a workflow host call, not a model tool or an agent step. Superflow's `sf:squads` owns roles, dependency order, review gates and checkpoints; Plasma only runs the workflow and journals its host effects. The initial allowlist is:
+
+| Operation | CLI command | Args |
+|---|---|---|
+| `squad_report` | `squad report` | Endurance report object, including a nonempty, stable `idempotency_key`. |
+| `prompt_snapshot_put` | `prompt snapshot-put` | Only `{text: "the exact prompt"}`. Endurance deduplicates by content hash. |
+| `agent_get_identity` | `agent get-identity` | `{}`. |
+
+```js
+const identity = await endurance("agent_get_identity", {})
+const snapshot = await endurance("prompt_snapshot_put", { text: args.prompt })
+await endurance("squad_report", {
+  kind: "step_started",
+  ticket: args.ticket,
+  trace_id: args.trace,
+  span_id: args.span,
+  payload: { ...args.step, profile: snapshot.hash },
+  idempotency_key: `${args.trace}:${args.span}:started`,
+})
+```
+
+`assembly_report` remains a compatibility alias for saved workflows; it uses the same authenticated `squad report` command. These reports go through the automation API, not an agent-facing MCP reporting tool. Existing event identifiers are preserved.
+
+The installed `endurance` executable must support `--input -` and `--json`. Plasma passes a fixed command, `--as agent --input - --json`, and JSON on stdin without a shell. Calling this API explicitly opts into CLI agent identity; there is no fallback to person identity. Authentication stays in the CLI, not the workflow or model. Plasma validates the operation and object boundary; Endurance validates report fields and authority. Other operations, including claims, heartbeats, releases, reviews, attachments and decisions, are explicitly unsupported in this slice.
+
+Host effects have separate durable `workflow.effect.started`, `finished`, `failed` and `cancelled` events. Keys hash the operation and canonical args plus an occurrence number, independent of agent steps. Finished responses replay without a CLI call and do not add agents, tokens or model cost. Interrupted or failed reports may retry only with the same supplied idempotency key; snapshot retries rely on Endurance's content hash, and identity is a read. Keep keys unique per intended report and stable across resume. There is no distributed transaction: a remote write may finish before Plasma records its response, so Endurance's idempotency guarantee is required.
+
+Pause drains in-flight host effects and stops before the next uncached effect; cancellation kills and waits for the CLI child. Calls have a 30-second timeout, 256 KiB JSON input limit, 1 MiB limit each for stdout and stderr, and a 1,000-call cap per execution. CLI failures return status rather than potentially sensitive diagnostic output. Arguments and successful responses are journaled locally, so do not include credentials. This is not an arbitrary shell or HTTP bridge. Host effects do not imply governed leases, and `agent({isolation: ...})` remains explicitly unsupported by the native runner.
+
 ## Tasks
 
 A task is a subagent run in a child session: from the `agent` tool, from a workflow's `agent()` call, or restarted by you. Its status is `running`, `waiting`, `completed`, `failed` or `cancelled`.

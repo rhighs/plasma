@@ -2,6 +2,7 @@
 //! embedded QuickJS. Every `agent()` call is a journal entry in the run's event log, so resume, retry and restart
 //! replay finished calls instead of running them again.
 
+mod endurance;
 mod js;
 mod project;
 mod run;
@@ -17,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
+pub use endurance::{EnduranceCall, endurance_command};
 pub use project::{
     Detail, Projection, Run, RunTime, Source, Status, Step, StepKind, StepState, StepTime, fold,
 };
@@ -39,6 +41,10 @@ pub mod kind {
     pub const STEP_FINISHED: &str = "workflow.step.finished";
     pub const STEP_FAILED: &str = "workflow.step.failed";
     pub const STEP_CANCELLED: &str = "workflow.step.cancelled";
+    pub const EFFECT_STARTED: &str = "workflow.effect.started";
+    pub const EFFECT_FINISHED: &str = "workflow.effect.finished";
+    pub const EFFECT_FAILED: &str = "workflow.effect.failed";
+    pub const EFFECT_CANCELLED: &str = "workflow.effect.cancelled";
     pub const PAUSED: &str = "workflow.paused";
     pub const COMPLETED: &str = "workflow.completed";
     pub const FAILED: &str = "workflow.failed";
@@ -52,6 +58,15 @@ pub trait Runner: Send + Sync {
         call: AgentCall,
         cancel: CancellationToken,
     ) -> BoxFuture<'_, Result<AgentOut, String>>;
+    fn endurance(
+        &self,
+        _call: EnduranceCall,
+        _cancel: CancellationToken,
+    ) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async {
+            Err("Endurance workflow operations are unsupported by this runner".into())
+        })
+    }
     fn record(&self, evs: Vec<NewEvent>) -> BoxFuture<'_, Result<(), String>>;
 }
 

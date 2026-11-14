@@ -663,6 +663,51 @@ fn a_finished_subagent_commits_once_without_a_following_answer() -> Test {
 }
 
 #[test]
+fn a_late_sub_completion_does_not_append_below_committed_conversation() -> Test {
+    let mut state = fixture::ready();
+    fixture::load(
+        &mut state,
+        vec![fixture::assistant(
+            "msg_a",
+            100.0,
+            300.0,
+            vec![fixture::text("The parent answer is already complete.")],
+        )],
+    );
+    let mut renderer = Renderer::new(theme());
+    let first = renderer.plan(&state.blocks(), &[], false, 400.0, 80);
+    renderer.mark_committed(&first.commit_ids());
+    update(
+        &mut state,
+        Msg::TasksLoaded {
+            session_id: "ses_1".into(),
+            tasks: vec![fixture::task(
+                "task_late",
+                "ses_1",
+                "ses_child",
+                "old background work",
+                TaskStatus::Completed,
+                50.0,
+                500.0,
+            )],
+        },
+    );
+    let subs = transcript::subagents(&state.workflow, state.active_session());
+    let blocks = state.blocks();
+    let late = renderer.plan(&blocks, &subs, false, 600.0, 80);
+    assert!(late.commit.is_empty());
+    assert!(late.tail.is_empty());
+    let items = transcript::sequence(&blocks, &subs);
+    renderer.measure(&items, 600.0, 80);
+    let history = all_text(&renderer.rows(&items, 0..100));
+    assert!(history.contains("old background work"), "{history}");
+    let next = renderer.plan(&blocks, &subs, false, 700.0, 80);
+    assert!(next.commit.is_empty());
+    assert!(next.tail.is_empty());
+    Ok(())
+}
+
+#[test]
 fn a_subagent_sits_after_the_tool_run_that_spawned_it() -> Test {
     let mut state = fixture::ready();
     fixture::load(

@@ -352,6 +352,7 @@ pub enum SegmentKind {
     Goal,
     Place,
     Waiting,
+    Subagents,
     Keyword,
     Connection,
     Notice,
@@ -363,7 +364,12 @@ impl SegmentKind {
     pub fn is_primary(self) -> bool {
         matches!(
             self,
-            Self::Model | Self::Goal | Self::Waiting | Self::Connection | Self::Notice
+            Self::Model
+                | Self::Goal
+                | Self::Waiting
+                | Self::Subagents
+                | Self::Connection
+                | Self::Notice
         )
     }
 
@@ -375,7 +381,12 @@ impl SegmentKind {
             Self::Cost => 3,
             Self::Keyword => 5,
             Self::Reasoning => 4,
-            Self::Model | Self::Goal | Self::Waiting | Self::Connection | Self::Notice => 6,
+            Self::Model
+            | Self::Goal
+            | Self::Waiting
+            | Self::Subagents
+            | Self::Connection
+            | Self::Notice => 6,
         }
     }
 }
@@ -392,6 +403,7 @@ pub struct StatusInput<'a> {
     pub goal: Option<&'a GoalFooter>,
     pub fast: bool,
     pub waiting: u32,
+    pub subagents: usize,
     /// The event stream's state while it is not connected.
     pub connection: Option<plasma_tui_core::ConnectionStatus>,
     /// A client-level outcome with no session to show it in, such as a
@@ -516,6 +528,17 @@ pub fn status_segments(input: &StatusInput<'_>) -> Vec<Segment> {
             SegmentKind::Place,
             sanitise(&place),
             TextRole::Faint,
+        ));
+    }
+    if input.subagents > 0 {
+        segments.push(Segment::plain(
+            SegmentKind::Subagents,
+            format!(
+                "{} {}",
+                input.subagents,
+                if input.subagents == 1 { "sub" } else { "subs" }
+            ),
+            TextRole::Running,
         ));
     }
     if input.waiting > 0 {

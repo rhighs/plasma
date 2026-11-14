@@ -43,7 +43,14 @@ pub struct AgentPanel {
 }
 
 impl AgentPanel {
-    /// How many agents of the tree still run.
+    pub fn running_subs(&self) -> usize {
+        self.agents
+            .iter()
+            .skip(1)
+            .filter(|agent| live(agent.status))
+            .count()
+    }
+
     pub fn running(&self) -> usize {
         self.agents
             .iter()

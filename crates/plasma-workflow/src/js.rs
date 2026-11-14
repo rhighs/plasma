@@ -21,6 +21,11 @@ pub(crate) enum Msg {
         prompt: String,
         opts: String,
     },
+    Endurance {
+        id: u32,
+        operation: String,
+        args: String,
+    },
     Phase(String),
     Log(String),
     Done(Result<String, String>),
@@ -150,6 +155,22 @@ fn install<'js>(
             o.set(o.get() + 1);
             let _ = t.send(Msg::Call { id, prompt, opts });
         })?,
+    )?;
+    let t = tx.clone();
+    let o = Rc::clone(open);
+    host.set(
+        "endurance",
+        Function::new(
+            ctx.clone(),
+            move |id: u32, operation: String, args: String| {
+                o.set(o.get() + 1);
+                let _ = t.send(Msg::Endurance {
+                    id,
+                    operation,
+                    args,
+                });
+            },
+        )?,
     )?;
     let t = tx.clone();
     host.set(

@@ -714,6 +714,16 @@ impl Renderer {
             if self.committed.contains(item.id()) {
                 continue;
             }
+            if let Item::Subagent(child) = item {
+                let after_spawn = anchor(blocks, child).unwrap_or(0);
+                if blocks[after_spawn..]
+                    .iter()
+                    .any(|block| self.committed.contains(&block.id))
+                {
+                    self.committed.insert(item.id().clone());
+                    continue;
+                }
+            }
             let rendered = Rendered {
                 id: item.id().clone(),
                 lines: self.render_item(*item, now, width),
