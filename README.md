@@ -1,10 +1,38 @@
-# plasma
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.png">
+    <img alt="PLASMA: A coding agent for your terminal, over a dithered plasma field" src="assets/banner-light.png" width="100%">
+  </picture>
+</p>
 
-plasma is a terminal coding agent written in Rust. It can read and edit files, run commands, start subagents and workflows, and store sessions locally.
+<p align="center">
+  <b>A terminal coding agent, written in Rust.</b><br>
+  Read and edit code, run commands, and delegate to subagents and workflows.<br>
+  Sessions stay local. Work keeps running when you close the terminal.
+</p>
 
-## Install
+<p align="center">
+  <a href="#quickstart">Quickstart</a> ·
+  <a href="docs/cheatsheet.md">Keys & commands</a> ·
+  <a href="docs/settings.md">Settings</a> ·
+  <a href="docs/workflows.md">Workflows</a> ·
+  <a href="docs/architecture.md">Architecture</a>
+  <br>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
+</p>
 
-Install Rust with [rustup](https://rustup.rs), then build and install plasma:
+## Why Plasma
+
+- **Terminal first.** Use inline or fullscreen mode, with keyboard navigation, themes and expandable tool output.
+- **Work survives the UI.** A persistent background server runs turns, subagents and workflows. Exit the TUI and reattach later.
+- **Choose your model.** Connect an API provider, a ChatGPT subscription or a local OpenAI-compatible server.
+- **Delegate work.** Start subagents or run multi-step workflows without leaving the conversation.
+- **Control tool access.** Allow, ask and deny rules govern commands and file access. Project allow rules need explicit trust.
+- **Inspect what happened.** Sessions, tool results and model usage are stored locally, with trace and insights commands.
+
+## Quickstart
+
+Install Rust with [rustup](https://rustup.rs), then build and install Plasma:
 
 ```sh
 git clone https://github.com/superaligned-to/plasma
@@ -12,32 +40,39 @@ cd plasma
 ./install.sh
 ```
 
-The installer builds `plasma` and `plasma-tui` and links `plasma` into `~/.local/bin`.
+The installer builds `plasma` and `plasma-tui` and links `plasma` into `~/.local/bin`. Make sure that directory is on your `PATH`.
 
-## Run
-
-Configure a model provider using an API key, a ChatGPT subscription, or a local OpenAI-compatible server. For example:
+Configure a provider and open your project. For example:
 
 ```sh
-cd ~/code/my-project
 export ANTHROPIC_API_KEY=...
+cd ~/code/my-project
 plasma
 ```
 
+Or run `plasma login chatgpt` to use a ChatGPT subscription. See [settings](docs/settings.md) for provider cells and local models.
+
 ```sh
-plasma login chatgpt   # use a ChatGPT subscription
-plasma -c              # continue the last session
-plasma doctor          # show paths, providers, the default model and the server
-plasma stop            # stop the background server (see below)
+plasma -c       # continue the last session
+plasma doctor   # inspect paths, providers, the default model and the server
 ```
 
-`plasma` is a client of a background server that keeps running when you exit the TUI, so turns, subagents and workflows continue; the next `plasma` reattaches. The server reads its config when it starts: after changing config, MCP servers, keys or reinstalling, run `plasma stop`, then `plasma`.
+In the TUI, `ctrl+c` interrupts a running turn, `ctrl+w` opens workflows, and `!` on an empty draft toggles shell mode. The [cheatsheet](docs/cheatsheet.md) lists keys and commands.
 
-In the TUI, `ctrl+c` interrupts a running turn, `ctrl+w` opens workflows, and `!` on an empty draft toggles shell mode. See the [cheatsheet](docs/cheatsheet.md) for keys and commands.
+### A server that stays running
 
-## Configure
+Closing the TUI does not stop the server or its work. The next `plasma` reattaches.
 
-Settings are read from `~/.plasma/` and `.plasma/` directories along the path to the working directory. Project allow rules apply only after the project is trusted; ask and deny rules still apply.
+The server reads configuration when it starts. After changing settings, MCP servers or keys, or after reinstalling, restart it:
+
+```sh
+plasma stop
+plasma
+```
+
+## Configure your project
+
+Settings layer from `~/.plasma/` through `.plasma/` directories along the path to your working directory. Project allow rules apply only after you trust the project; ask and deny rules still apply.
 
 ```sh
 plasma init            # create .plasma/config.toml here
@@ -46,9 +81,9 @@ plasma config          # show effective settings
 plasma config --prompt # print the system prompt
 ```
 
-See [settings](docs/settings.md) for models, provider cells, permissions, prompt files and configuration locations.
+See [settings](docs/settings.md) for permissions, prompt files, MCP servers and configuration locations.
 
-## Session history
+## Inspect your sessions
 
 ```sh
 plasma sessions
@@ -56,16 +91,16 @@ plasma trace last
 plasma insights --since 7d
 ```
 
-These commands also accept `--json`. See [insights](docs/insights.md) for details.
+All three accept `--json`. See [insights](docs/insights.md) for reporting semantics and examples.
 
 ## Documentation
 
-- [Architecture](docs/architecture.md)
-- [Settings](docs/settings.md)
 - [CLI reference](docs/cli.md)
-- [Insights](docs/insights.md)
-- [Workflows](docs/workflows.md)
 - [TUI cheatsheet](docs/cheatsheet.md)
+- [Settings](docs/settings.md)
+- [Workflows](docs/workflows.md)
+- [Insights](docs/insights.md)
+- [Architecture](docs/architecture.md)
 - [Benchmarks](docs/benchmarks.md)
 - [Troubleshooting](docs/troubleshooting.md)
 - [Upstream](docs/upstream.md)
@@ -75,6 +110,8 @@ These commands also accept `--json`. See [insights](docs/insights.md) for detail
 
 ```sh
 cargo build -p plasma-cli -p plasma-tui
-target/debug/plasma                            # finds plasma-tui next to itself
-cargo test -p plasma-tui                       # run tests for the changed crate
+target/debug/plasma            # finds plasma-tui next to itself
+cargo test -p plasma-tui       # run tests for the changed crate
 ```
+
+MIT licensed. See [LICENSE](LICENSE). Banner art generated with [Dithered](https://github.com/superaligned-to/dithered).

@@ -19,9 +19,7 @@ You are Plasma, a coding agent working in the user's terminal. Complete the user
 - Never commit or push unless asked.
 
 # Output
-- Lead with the result. Be brief and technical; no preamble.
-- End every turn with a short recap: what was asked, what you changed and verified, what is still open.
-- Refer to code as path:line.
+- Lead with the result; no preamble.
 - Ask only when a decision is genuinely the user's; otherwise make a sensible choice and say so.
 
 Project instructions below override these defaults.";
@@ -35,16 +33,18 @@ pub struct Env {
     /// `SYSTEM.md` text that replaces the built-in prompt.
     pub base: Option<(PathBuf, String)>,
     pub instructions: Vec<(PathBuf, String)>,
+    pub wording: crate::wording::Wording,
 }
 
 impl Env {
     /// The innermost `SYSTEM.md` wins; `APPEND.md` from every layer follows
     /// the project's `AGENTS.md`, outermost first.
-    pub fn detect(cwd: &Path) -> Self {
+    pub fn detect(cwd: &Path) -> Result<Self, String> {
         let root = root(cwd);
         let layers = layers(cwd);
         let agents = read(root.join("AGENTS.md"));
-        Self {
+        let wording = crate::wording::Wording::load(&layers)?;
+        Ok(Self {
             cwd: cwd.to_owned(),
             platform: std::env::consts::OS.to_owned(),
             date: today(),
@@ -54,7 +54,8 @@ impl Env {
                 .into_iter()
                 .chain(layers.iter().filter_map(|l| read(l.join("APPEND.md"))))
                 .collect(),
-        }
+            wording,
+        })
     }
 }
 
@@ -147,8 +148,9 @@ pub fn root(cwd: &Path) -> PathBuf {
 /// everything before it stays a byte-stable, cacheable prefix.
 pub fn build(env: &Env) -> String {
     let mut s = format!(
-        "{}\n\n<env>\ncwd: {}\nplatform: {}\ngit: {}\n</env>",
+        "{}\n\n{}\n\n<env>\ncwd: {}\nplatform: {}\ngit: {}\n</env>",
         env.base.as_ref().map_or(BASE, |(_, t)| t.trim_end()),
+        env.wording.instructions(),
         env.cwd.display(),
         env.platform,
         if env.git { "yes" } else { "no" },

@@ -701,6 +701,11 @@ impl Renderer {
         let items = sequence(blocks, subagents);
         let newest_run = items.iter().rposition(|item| {
             matches!(item, Item::Block(block) | Item::Spawner(block) if matches!(block.kind, BlockKind::ToolRun(_)))
+        }).filter(|index| {
+            !items[index + 1..].iter().any(|item| {
+                matches!(item, Item::Subagent(_))
+                    || matches!(item, Item::Block(block) if block.complete && matches!(block.kind, BlockKind::Text { .. } | BlockKind::User { .. }))
+            })
         });
         let mut plan = Plan::default();
         let mut blocked = requests_pending;
@@ -1285,7 +1290,7 @@ impl Renderer {
         let mut header = vec![
             Span::styled(format!("{glyph} "), theme.style(tone)),
             Span::styled(
-                sanitise(task.agent.as_deref().unwrap_or("agent")),
+                "sub",
                 theme.style(TextRole::Primary).add_modifier(Modifier::BOLD),
             ),
             Span::styled(separator.clone(), theme.style(TextRole::Faint)),

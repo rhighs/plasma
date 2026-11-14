@@ -543,7 +543,7 @@ impl Kernel {
 
     /// The system prompt and tools of a session's requests, which every
     /// step and its compaction share as the cached prefix.
-    pub(crate) fn prefix(&self, s0: &Session) -> (String, Vec<Tool>) {
+    pub(crate) fn prefix(&self, s0: &Session) -> Result<(String, Vec<Tool>)> {
         let defs = agent::defs(Path::new(&s0.directory));
         let def = s0
             .parent_id
@@ -603,7 +603,8 @@ impl Kernel {
         let mut system = match &self.inner.cfg.system {
             Some(s) => s.clone(),
             None => {
-                let mut p = prompt::build(&prompt::Env::detect(Path::new(&s0.directory)));
+                let env = prompt::Env::detect(Path::new(&s0.directory)).map_err(Error::Config)?;
+                let mut p = prompt::build(&env);
                 if let Some(d) = def.filter(|d| !d.prompt.is_empty()) {
                     p.push_str("\n\n");
                     p.push_str(&d.prompt);
@@ -615,7 +616,7 @@ impl Kernel {
             system.push_str("\n\n");
             system.push_str(&extra);
         }
-        (system, tools)
+        Ok((system, tools))
     }
 
     async fn steps(
@@ -635,7 +636,7 @@ impl Kernel {
                 json!({ "server": server, "error": error }),
             );
         }
-        let (system, tools) = self.prefix(&s0);
+        let (system, tools) = self.prefix(&s0)?;
         let shown =
             std::fs::canonicalize(&s0.directory).unwrap_or_else(|_| PathBuf::from(&s0.directory));
         let mut continued = 0;

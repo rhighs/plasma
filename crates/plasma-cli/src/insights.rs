@@ -216,7 +216,7 @@ pub fn insights(data: &Path, args: &[String]) -> Result<u8, String> {
         .map(|s| Ok((s, fold(&r.aggregate(&s.id).map_err(str_err)?))))
         .collect::<Result<Vec<_>, String>>()?;
     let cwd = std::env::current_dir().map_err(str_err)?;
-    let system = prompt::build(&prompt::Env::detect(&cwd));
+    let system = prompt::build(&prompt::Env::detect(&cwd)?);
     let web = plasma_kernel::Web::new(false, Some(plasma_kernel::Search::exa(None)));
     let rep = report(
         &folded,

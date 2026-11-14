@@ -130,21 +130,24 @@ impl Kernel {
         let s = self.session(sid)?;
         let res = match self.model_for(&s).await {
             Ok(m) => {
-                let (system, tools) = self.prefix(&s);
-                let mut req = ModelRequest {
-                    fast: false,
-                    model: m.id.clone(),
-                    system: Some(system),
-                    messages: Vec::new(),
-                    tools,
-                    max_tokens: None,
-                    effort: None,
-                    budget: None,
-                    clear: clear(&m),
-                };
-                m.cell.tune(&mut req, &m.effort);
-                self.summarize(sid, &turn_id, 1, cid, &m, &req, "manual", cancel)
-                    .await
+                async {
+                    let (system, tools) = self.prefix(&s)?;
+                    let mut req = ModelRequest {
+                        fast: false,
+                        model: m.id.clone(),
+                        system: Some(system),
+                        messages: Vec::new(),
+                        tools,
+                        max_tokens: None,
+                        effort: None,
+                        budget: None,
+                        clear: clear(&m),
+                    };
+                    m.cell.tune(&mut req, &m.effort);
+                    self.summarize(sid, &turn_id, 1, cid, &m, &req, "manual", cancel)
+                        .await
+                }
+                .await
             }
             Err(e) => Err(e),
         };

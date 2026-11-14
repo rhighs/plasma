@@ -45,7 +45,7 @@ fn assert_no_controls(lines: &[ratatui::text::Line<'static>]) {
 }
 
 #[test]
-fn a_finished_turn_commits_once_and_the_newest_run_stays_live() -> Test {
+fn a_finished_answer_commits_the_preceding_tool_run_once() -> Test {
     let mut state = fixture::ready();
     fixture::load(
         &mut state,
@@ -75,19 +75,14 @@ fn a_finished_turn_commits_once_and_the_newest_run_stays_live() -> Test {
 
     assert!(!plan.commit.is_empty(), "the finished turn commits");
     assert!(
-        plan.tail.iter().any(|block| block
-            .lines
-            .iter()
-            .any(|line| line_text(line).contains("Read src/upload.ts"))),
-        "the newest tool run stays in the viewport: {:?}",
-        plan.tail
-            .iter()
-            .map(|block| all_text(&block.lines))
-            .collect::<Vec<_>>()
+        plan.tail.is_empty(),
+        "a finished answer must not remain clipped in the viewport"
     );
     let committed = all_text(&transcript::commit_lines(&plan));
     assert!(committed.contains("add retry backoff"));
     assert!(committed.contains("Retry now waits"));
+    assert!(committed.contains("Read src/upload.ts"));
+    assert!(committed.contains("The header parse lives in client.ts."));
 
     renderer.mark_committed(&plan.commit_ids());
     let second = renderer.plan(&state.blocks(), &[], false, 5_100.0, 80);
@@ -99,6 +94,82 @@ fn a_finished_turn_commits_once_and_the_newest_run_stays_live() -> Test {
         !all_text(&transcript::tail_lines(&second)).contains("Retry now waits"),
         "committed rows stay in scrollback, not the viewport"
     );
+    Ok(())
+}
+
+#[test]
+fn a_long_final_answer_leaves_the_live_viewport_without_losing_rows() -> Test {
+    let mut state = fixture::ready();
+    let answer = (0..120)
+        .map(|row| format!("Final answer row {row}"))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    fixture::load(
+        &mut state,
+        vec![
+            fixture::user("msg_u", "summarize the results", 1_000.0),
+            fixture::assistant(
+                "msg_a",
+                1_100.0,
+                2_500.0,
+                vec![
+                    fixture::tool_completed(
+                        "call_1",
+                        "read",
+                        json!({ "path": "results.txt" }),
+                        "results",
+                        1_200.0,
+                        1_500.0,
+                    ),
+                    fixture::text(&answer),
+                ],
+            ),
+        ],
+    );
+    let mut renderer = Renderer::new(theme());
+    let plan = renderer.plan(&state.blocks(), &[], false, 5_000.0, 40);
+    assert!(plan.tail.is_empty());
+    let committed = all_text(&transcript::commit_lines(&plan));
+    for row in 0..120 {
+        assert!(committed.contains(&format!("Final answer row {row}")));
+    }
+    renderer.mark_committed(&plan.commit_ids());
+    let next = renderer.plan(&state.blocks(), &[], false, 5_100.0, 40);
+    assert!(next.commit.is_empty());
+    assert!(next.tail.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_streaming_answer_keeps_its_tool_run_live_until_it_finishes() -> Test {
+    let mut state = fixture::ready();
+    let mut answer = fixture::assistant(
+        "msg_a",
+        1_100.0,
+        2_500.0,
+        vec![
+            fixture::tool_completed(
+                "call_1",
+                "read",
+                json!({ "path": "results.txt" }),
+                "results",
+                1_200.0,
+                1_500.0,
+            ),
+            fixture::text("The final answer is streaming."),
+        ],
+    );
+    if let plasma_protocol::SessionMessage::Assistant(message) = &mut answer {
+        message.time.completed = None;
+        message.finish = None;
+    }
+    fixture::load(&mut state, vec![answer]);
+    let mut renderer = Renderer::new(theme());
+    let plan = renderer.plan(&state.blocks(), &[], false, 5_000.0, 80);
+    assert!(plan.commit.is_empty());
+    let tail = all_text(&transcript::tail_lines(&plan));
+    assert!(tail.contains("Read results.txt"));
+    assert!(tail.contains("The final answer is streaming."));
     Ok(())
 }
 
@@ -373,7 +444,8 @@ fn finished_subagents_render_inline_and_running_ones_stay_under_the_composer() -
         all_text(&transcript::commit_lines(&plan)),
         all_text(&transcript::tail_lines(&plan))
     );
-    assert!(rendered.contains("✓ explore"), "{rendered}");
+    assert!(rendered.contains("✓ sub"), "{rendered}");
+    assert!(plan.tail.is_empty());
     assert!(!rendered.contains("auth routes"), "{rendered}");
     Ok(())
 }
@@ -540,6 +612,54 @@ fn sanitise_strips_control_and_keeps_layout() {
     assert_eq!(sanitise(input), "ab\nc\tdf");
     assert_eq!(sanitise("\u{1b}[31mred\u{1b}[0m"), "red");
     assert_eq!(sanitise("a\u{e007f}\u{e0068}\u{e0074}b"), "ab");
+}
+
+#[test]
+fn a_finished_subagent_commits_once_without_a_following_answer() -> Test {
+    let mut state = fixture::ready();
+    fixture::load(
+        &mut state,
+        vec![fixture::assistant(
+            "msg_a",
+            100.0,
+            200.0,
+            vec![fixture::tool_completed(
+                "call_spawn",
+                "subagent",
+                json!({ "description": "review the patch" }),
+                "started",
+                120.0,
+                190.0,
+            )],
+        )],
+    );
+    update(
+        &mut state,
+        Msg::TasksLoaded {
+            session_id: "ses_1".to_string(),
+            tasks: vec![fixture::task(
+                "task_a",
+                "ses_1",
+                "ses_a",
+                "review the patch",
+                TaskStatus::Completed,
+                125.0,
+                300.0,
+            )],
+        },
+    );
+    let blocks = state.blocks();
+    let subs = transcript::subagents(&state.workflow, state.active_session());
+    let mut renderer = Renderer::new(theme());
+    let plan = renderer.plan(&blocks, &subs, false, 400.0, 80);
+    assert!(plan.tail.is_empty(), "a completed sub must not stay pinned");
+    let output = all_text(&transcript::commit_lines(&plan));
+    assert!(output.contains("sub · review the patch"), "{output}");
+    renderer.mark_committed(&plan.commit_ids());
+    let next = renderer.plan(&blocks, &subs, false, 500.0, 80);
+    assert!(next.commit.is_empty());
+    assert!(next.tail.is_empty());
+    Ok(())
 }
 
 #[test]

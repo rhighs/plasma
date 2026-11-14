@@ -121,6 +121,8 @@ struct FileCfg {
     rule: Vec<RuleCfg>,
     web: Option<WebCfg>,
     skills: Option<SkillsCfg>,
+    #[serde(rename = "wording")]
+    _wording: Option<plasma_kernel::wording::Patch>,
     /// Read and validated by `plasma_kernel::mcpcfg`.
     #[serde(default, rename = "mcp")]
     _mcp: serde::de::IgnoredAny,
@@ -568,7 +570,7 @@ fn init() -> Result<u8, String> {
 
 fn config(arg: Option<&str>) -> Result<u8, String> {
     let l = load()?;
-    let env = plasma_kernel::prompt::Env::detect(Path::new(&l.dir));
+    let env = plasma_kernel::prompt::Env::detect(Path::new(&l.dir))?;
     let system = plasma_kernel::prompt::build(&env);
     match arg {
         Some("--prompt") => {
@@ -586,6 +588,7 @@ fn config(arg: Option<&str>) -> Result<u8, String> {
             .as_deref()
             .unwrap_or("none (set `model` in config.toml)")
     );
+    println!("wording    {}", env.wording.label());
     println!("rules      {}", l.rule_count);
     if !l.mcp.is_empty() {
         let names: Vec<&str> = l.mcp.iter().map(|s| s.name.as_str()).collect();
@@ -1189,8 +1192,9 @@ async fn doctor() -> Result<u8, String> {
         format!("{} configured, {applied} apply", l.aclp.len()),
     );
     row("web", web_text(&l));
-    let env = plasma_kernel::prompt::Env::detect(Path::new(&l.dir));
+    let env = plasma_kernel::prompt::Env::detect(Path::new(&l.dir))?;
     let system = plasma_kernel::prompt::build(&env);
+    row("wording", env.wording.label());
     row(
         "system",
         format!(

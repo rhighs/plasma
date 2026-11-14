@@ -20,6 +20,10 @@ model = "anthropic/claude-sonnet-5-5"   # default <cell>/<model>; PLASMA_MODEL w
 effort = "high"                         # a level of your model (default high); /effort lists them
 fast = false                            # GPT priority tier for new sessions; /fast toggles one session
 
+[wording]
+register = "casual"                      # casual, neutral or formal; tone, not accuracy
+detail = "short"                         # short, normal or detailed; amount of explanation
+
 [cache]
 warm = false                            # keep an idle session's Anthropic prompt cache alive with cheap pings
 interval = "auto"                       # "auto" (4m for the 5m cache) or 45s, 4m, 1h
@@ -50,6 +54,19 @@ delivery = "request"                    # request (blocks, may inject or deny) o
 `fast` asks OpenAI for the priority processing tier (`service_tier = "priority"`): lower latency at a higher price, and a ChatGPT subscription spends its usage faster. It is sent only on the Responses wire (the `chatgpt` and `openai` cells, and gateway cells with `wire = "openai-responses"`) and for `gpt-*` models on a chat-wire cell; no other model or wire gets it, and a model that lacks it just runs normally. `fast = true` makes new sessions start with it on. `/fast [on|off]` sets it for one session (stored as the session's `fast` metadata, so it survives a restart) and the status line shows `fast` while it is on. A gateway must forward `service_tier` for it to take effect; compaction summaries never use it.
 
 Rules are evaluated deny > ask > allow; reads are allowed and everything else asks by default, and a path outside the project root always asks. "Allow always" in a permission prompt adds a grant for the session or the project; grants are stored in the database, not in this file.
+
+### Wording
+
+`[wording]` controls chat language, not code or exact quotations. The default is casual and short: everyday words, the result and what is left, without routine test inventories or repeated recaps. Formal still uses plain words; detailed adds explanation. Facts, warnings and unfinished work must stay visible. A request in chat can ask for a different style.
+
+Set it without editing a file:
+
+```sh
+plasma config set wording.register casual
+plasma config set wording.detail short
+```
+
+These commands write your global `~/.plasma/config.toml`. A project can override them in its `.plasma/config.toml`. Layers merge each field separately, so a project can change detail without changing tone. Changes apply on the next turn, without restarting the server. Invalid values fail with the file name instead of silently using a default. `plasma config` shows the active pair; `plasma config --prompt` shows the small `# Wording` section sent to the model. This is prompt guidance, not a second model rewriting answers. `APPEND.md` and explicit project instructions can still override it.
 
 ### Web
 
@@ -91,7 +108,7 @@ A cloned repository can ship a `.plasma/`, so allow rules and `[[aclp]]` servers
 | `agents/*.md` | Agent definitions; an inner file replaces an outer one with the same name. |
 | `workflows/*.js` | Workflow scripts; an inner file replaces an outer one with the same name. |
 
-The system prompt is the innermost `SYSTEM.md` or the built-in prompt, the environment block, the project root's `AGENTS.md`, every `APPEND.md` outermost first, then the session id. Files are inlined verbatim and re-read on every turn, so edits apply to the next prompt without a restart.
+The system prompt is the innermost `SYSTEM.md` or the built-in prompt, the configured wording section, the environment block, the project root's `AGENTS.md`, every `APPEND.md` outermost first, then the session id. Files are inlined verbatim and re-read on every turn, so edits apply to the next prompt without a restart.
 
 `plasma config` lists the project root, the model, the rule count, every layer with the files it holds and whether it is trusted (with the number of allow rules ignored), and the first-request size. `plasma config --prompt` prints the exact system prompt a new session would get.
 

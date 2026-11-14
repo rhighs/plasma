@@ -7,9 +7,11 @@ use crate::paint::Paint;
 
 pub const USAGE: &str = "usage: plasma config get <key> | set <key> <value> | path";
 
-const KEYS: [&str; 7] = [
+const KEYS: [&str; 9] = [
     "model",
     "effort",
+    "wording.register",
+    "wording.detail",
     "yolo",
     "web.allow_private",
     "web.search.provider",

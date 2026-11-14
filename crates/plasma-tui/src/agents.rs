@@ -145,7 +145,7 @@ fn collect(
     for (index, task) in tasks.into_iter().enumerate() {
         let last = index + 1 == count;
         out.push(AgentRow {
-            name: task.agent.clone().unwrap_or_else(|| "agent".to_string()),
+            name: "sub".to_string(),
             title: task.title.clone(),
             status: task.status,
             started: started(task),
