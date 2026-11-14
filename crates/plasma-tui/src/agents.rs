@@ -174,9 +174,13 @@ fn collect(
 
 /// The rows of the tree on screen: the newest running agents when nothing
 /// is focused, scrolled just enough to keep a focused row in view.
-pub fn window(panel: &AgentPanel, focus: Option<usize>) -> Range<usize> {
+pub fn window(panel: &AgentPanel, focus: Option<usize>, scroll: Option<usize>) -> Range<usize> {
     let count = panel.agents.len();
     let room = usize::from(AGENT_ROWS) - 2;
+    if let Some(scroll) = scroll {
+        let start = scroll.min(count.saturating_sub(room));
+        return start..count.min(start + room);
+    }
     let anchor = panel
         .agents
         .iter()
@@ -197,6 +201,7 @@ pub fn window(panel: &AgentPanel, focus: Option<usize>) -> Range<usize> {
 pub fn panel_lines(
     panel: &AgentPanel,
     focus: Option<usize>,
+    scroll: Option<usize>,
     now: f64,
     width: u16,
     theme: Theme,
@@ -205,7 +210,7 @@ pub fn panel_lines(
     if panel.agents.is_empty() {
         return Vec::new();
     }
-    let shown = window(panel, focus);
+    let shown = window(panel, focus, scroll);
     let separator = format!(" {} ", theme.separator());
     let hidden = panel.agents.len() - shown.len();
     let mut lines = vec![Line::default()];

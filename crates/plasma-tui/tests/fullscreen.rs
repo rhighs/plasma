@@ -237,7 +237,7 @@ fn tasks(session: &str, specs: &[(&str, &str, TaskStatus, f64)]) -> Msg {
 }
 
 fn panel_text(panel: &plasma_tui::agents::AgentPanel, focus: Option<usize>) -> Vec<String> {
-    plasma_tui::agents::panel_lines(panel, focus, 5_000.0, 120, theme())
+    plasma_tui::agents::panel_lines(panel, focus, None, 5_000.0, 120, theme())
         .iter()
         .map(text)
         .collect()
@@ -343,7 +343,8 @@ fn opening_children_keeps_main_siblings_and_the_current_session_visible() {
         ] {
             for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
                 let theme = Theme::new(color, glyph, true);
-                let lines = plasma_tui::agents::panel_lines(&panel, None, 5_000.0, 120, theme);
+                let lines =
+                    plasma_tui::agents::panel_lines(&panel, None, None, 5_000.0, 120, theme);
                 assert!(
                     lines
                         .iter()
@@ -420,13 +421,20 @@ fn a_long_tree_shows_the_newest_running_agents_and_scrolls_to_the_focus() {
         9,
         "Main stays and finished job 0 leaves"
     );
-    assert_eq!(plasma_tui::agents::window(&panel, None), 1..9);
+    assert_eq!(plasma_tui::agents::window(&panel, None, None), 1..9);
     assert!(
         panel_text(&panel, None)
             .iter()
             .any(|line| line.contains("+1 more"))
     );
-    assert_eq!(plasma_tui::agents::window(&panel, Some(0)), 0..8);
+    assert_eq!(plasma_tui::agents::window(&panel, Some(0), None), 0..8);
+    assert_eq!(plasma_tui::agents::window(&panel, None, Some(0)), 0..8);
+    assert_eq!(
+        plasma_tui::agents::window(&panel, Some(0), Some(usize::MAX)),
+        1..9
+    );
+    let lines = plasma_tui::agents::panel_lines(&panel, None, Some(0), 5_000.0, 120, theme());
+    assert!(lines[1].to_string().contains("Main"));
 }
 
 #[test]

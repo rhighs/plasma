@@ -228,12 +228,7 @@ pub fn render_screen(frame: &mut Frame<'_>, screen: &Screen, theme: Theme) {
     }
     frame.render_widget(Paragraph::new(screen.status.clone()), view.status);
 
-    if !screen.popup.is_empty() {
-        let height = u16::try_from(screen.popup.len())
-            .unwrap_or(1)
-            .min(area.height.saturating_sub(2).max(1));
-        let y = view.rule.y.saturating_sub(height).max(area.y);
-        let rect = Rect::new(area.x, y, area.width, height);
+    if let Some(rect) = popup_area(area, view.rule.y, screen.popup.len()) {
         frame.render_widget(Clear, rect);
         if let Some(background) = theme.background() {
             frame
@@ -260,7 +255,7 @@ enum Input {
     Key(KeyEvent),
     Paste(String),
     /// Wheel rows; negative scrolls toward older output.
-    Wheel(isize),
+    Wheel(isize, u16, u16),
     /// A left-button press, drag or release at a (column, row) cell.
     Mouse(Press, u16, u16),
     Resize,
@@ -438,6 +433,7 @@ struct View {
     file_query: Option<String>,
     /// The agent row under the composer the arrows moved to.
     agent_focus: Option<usize>,
+    agent_scroll: Option<usize>,
 }
 
 /// The running client.
@@ -474,6 +470,8 @@ pub struct Runtime {
     click_rows: Vec<Option<Fold>>,
     click_top: u16,
     agent_hits: Vec<(u16, String)>,
+    mouse_view: Option<layout::Viewport>,
+    popup_area: Option<Rect>,
     breadcrumb_row: Option<u16>,
     quit: bool,
     dirty: bool,
@@ -629,6 +627,8 @@ impl Runtime {
             click_rows: Vec::new(),
             click_top: 0,
             agent_hits: Vec::new(),
+            mouse_view: None,
+            popup_area: None,
             breadcrumb_row: None,
             quit: false,
             dirty: true,
@@ -804,15 +804,7 @@ impl Runtime {
                 }
             }
             Input::Paste(text) => self.paste(&text),
-            Input::Wheel(delta) => {
-                if !self.state.overlays.is_empty() {
-                    self.send(Msg::OverlayMove {
-                        delta: delta.signum(),
-                    });
-                    return;
-                }
-                self.scroll_transcript(delta);
-            }
+            Input::Wheel(delta, column, row) => self.wheel(delta, column, row),
             Input::Resize => {
                 self.hover = None;
                 self.keys.cancel();
@@ -1352,13 +1344,51 @@ impl Runtime {
             Some(0) if delta < 0 => None,
             Some(focus) => Some(focus.saturating_add_signed(delta).min(agents - 1)),
             None if delta > 0 && panel.running() > 0 && self.state.composer.draft().is_empty() => {
-                Some(agents::window(&panel, None).start)
+                Some(agents::window(&panel, None, self.view.agent_scroll).start)
             }
             None if delta < 0 => return self.edit(|editor| editor.move_up_or_history()),
             None => return self.edit(|editor| editor.move_down_or_history()),
         };
         self.view.agent_focus = focus;
+        self.view.agent_scroll = None;
         self.dirty = true;
+    }
+
+    fn wheel(&mut self, delta: isize, column: u16, row: u16) {
+        if self.mode != ScreenMode::Fullscreen {
+            return;
+        }
+        let Some(view) = self.mouse_view else {
+            return;
+        };
+        match wheel_target(view, self.popup_area, column, row) {
+            Some(WheelTarget::Transcript) => self.scroll_transcript(delta),
+            Some(WheelTarget::Agents) => {
+                let panel = agents::panel(&self.state);
+                let shown = agents::window(&panel, self.view.agent_focus, self.view.agent_scroll);
+                self.view.agent_scroll = Some(shown.start.saturating_add_signed(delta));
+                self.dirty = true;
+            }
+            Some(WheelTarget::Request) => self.scroll(delta.signum()),
+            Some(WheelTarget::Prompt) => match self.workflow_input() {
+                WorkflowInput::Progress => self.send(Msg::WorkflowMove {
+                    delta: delta.signum(),
+                }),
+                WorkflowInput::Detail | WorkflowInput::Approval => {
+                    self.apply(Action::WorkflowScroll(delta));
+                }
+                WorkflowInput::Save => {}
+                _ => self.scroll(delta.signum()),
+            },
+            Some(WheelTarget::Popup) => {
+                self.apply(if delta < 0 {
+                    Action::PopupPrevious
+                } else {
+                    Action::PopupNext
+                });
+            }
+            None => {}
+        }
     }
 
     fn scroll(&mut self, delta: isize) {
@@ -1841,8 +1871,9 @@ impl Runtime {
         let now = self.state.connection.now();
         let (mut screen, prompt) = self.screen(Vec::new(), width, size.height);
 
+        let area = Rect::new(0, 0, width, size.height);
         let view = layout::viewport_layout(
-            Rect::new(0, 0, width, size.height),
+            area,
             u16::try_from(screen.prompt.len()).unwrap_or(1),
             u16::try_from(screen.request.len()).unwrap_or(0),
             screen.live.is_some(),
@@ -1868,9 +1899,12 @@ impl Runtime {
         self.breadcrumb_row =
             (screen.breadcrumb.is_some() && view.tail.height > 0).then_some(view.tail.y);
         let panel = agents::panel(&self.state);
+        self.mouse_view = Some(view);
+        self.popup_area = popup_area(area, view.rule.y, screen.popup.len());
         self.agent_hits = agent_hits(
             &panel,
             self.view.agent_focus,
+            self.view.agent_scroll,
             view.agents,
             screen.agents.len(),
         );
@@ -2076,6 +2110,7 @@ impl Runtime {
             agents: agents::panel_lines(
                 &agents::panel(&self.state),
                 self.view.agent_focus,
+                self.view.agent_scroll,
                 now,
                 width,
                 self.theme,
@@ -2410,8 +2445,12 @@ fn spawn_input(tx: UnboundedSender<Input>) {
                 }
                 Some(Ok(event::Event::Mouse(mouse))) => {
                     let input = match mouse.kind {
-                        MouseEventKind::ScrollUp => Input::Wheel(-WHEEL_ROWS),
-                        MouseEventKind::ScrollDown => Input::Wheel(WHEEL_ROWS),
+                        MouseEventKind::ScrollUp => {
+                            Input::Wheel(-WHEEL_ROWS, mouse.column, mouse.row)
+                        }
+                        MouseEventKind::ScrollDown => {
+                            Input::Wheel(WHEEL_ROWS, mouse.column, mouse.row)
+                        }
                         MouseEventKind::Down(MouseButton::Left) => {
                             Input::Mouse(Press::Down, mouse.column, mouse.row)
                         }
@@ -2548,16 +2587,57 @@ fn paint_hover(buffer: &mut ratatui::buffer::Buffer, hover: Hover, theme: Theme)
     }
 }
 
+fn popup_area(area: Rect, rule_y: u16, rows: usize) -> Option<Rect> {
+    if rows == 0 {
+        return None;
+    }
+    let height = u16::try_from(rows)
+        .unwrap_or(1)
+        .min(area.height.saturating_sub(2).max(1));
+    let y = rule_y.saturating_sub(height).max(area.y);
+    Some(Rect::new(area.x, y, area.width, height))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WheelTarget {
+    Transcript,
+    Agents,
+    Request,
+    Prompt,
+    Popup,
+}
+
+fn wheel_target(
+    view: layout::Viewport,
+    popup: Option<Rect>,
+    column: u16,
+    row: u16,
+) -> Option<WheelTarget> {
+    let position = (column, row).into();
+    if popup.is_some_and(|area| area.contains(position)) {
+        return Some(WheelTarget::Popup);
+    }
+    [
+        (view.agents, WheelTarget::Agents),
+        (view.request, WheelTarget::Request),
+        (view.prompt, WheelTarget::Prompt),
+        (view.tail, WheelTarget::Transcript),
+    ]
+    .into_iter()
+    .find_map(|(area, target)| area.contains(position).then_some(target))
+}
+
 fn agent_hits(
     panel: &agents::AgentPanel,
     focus: Option<usize>,
+    scroll: Option<usize>,
     area: Rect,
     rendered_rows: usize,
 ) -> Vec<(u16, String)> {
     if rendered_rows == 0 {
         return Vec::new();
     }
-    agents::window(panel, focus)
+    agents::window(panel, focus, scroll)
         .enumerate()
         .filter_map(|(offset, index)| {
             let row = area
@@ -2647,6 +2727,41 @@ mod mouse_tests {
     }
 
     #[test]
+    fn wheel_targets_the_panel_under_the_pointer() {
+        let area = Rect::new(2, 3, 80, 40);
+        let view = layout::viewport_layout(area, 4, 3, true, 10);
+        for (rect, target) in [
+            (view.tail, WheelTarget::Transcript),
+            (view.request, WheelTarget::Request),
+            (view.prompt, WheelTarget::Prompt),
+            (view.agents, WheelTarget::Agents),
+        ] {
+            assert!(rect.height > 0);
+            assert_eq!(wheel_target(view, None, rect.x, rect.y), Some(target));
+            assert_eq!(
+                wheel_target(view, None, rect.right() - 1, rect.bottom() - 1),
+                Some(target)
+            );
+        }
+        assert_eq!(wheel_target(view, None, area.x, view.rule.y), None);
+        assert_eq!(wheel_target(view, None, area.x, view.status.y), None);
+        assert_eq!(wheel_target(view, None, area.right(), view.tail.y), None);
+        assert_eq!(wheel_target(view, None, area.x, area.bottom()), None);
+
+        let popup = popup_area(area, view.rule.y, 3);
+        let row = view.rule.y - 1;
+        assert_eq!(
+            wheel_target(view, popup, area.x, row),
+            Some(WheelTarget::Popup)
+        );
+        assert_eq!(
+            wheel_target(view, popup, view.agents.x, view.agents.y),
+            Some(WheelTarget::Agents)
+        );
+        assert_eq!(popup_area(area, view.rule.y, 0), None);
+    }
+
+    #[test]
     fn agent_hit_rows_follow_window_and_clipping() {
         let panel = agents::AgentPanel {
             agents: (0..10)
@@ -2664,12 +2779,16 @@ mod mouse_tests {
                 .collect(),
         };
         assert_eq!(
-            agent_hits(&panel, None, Rect::new(0, 10, 80, 4), 10),
+            agent_hits(&panel, None, None, Rect::new(0, 10, 80, 4), 10),
             vec![(11, "2".into()), (13, "4".into())]
         );
-        assert!(agent_hits(&panel, None, Rect::new(0, 10, 80, 0), 0).is_empty());
         assert_eq!(
-            agent_hits(&panel, Some(0), Rect::new(0, 10, 80, 2), 10),
+            agent_hits(&panel, None, Some(0), Rect::new(0, 10, 80, 4), 10),
+            vec![(11, "0".into()), (12, "1".into()), (13, "2".into())]
+        );
+        assert!(agent_hits(&panel, None, None, Rect::new(0, 10, 80, 0), 0).is_empty());
+        assert_eq!(
+            agent_hits(&panel, Some(0), None, Rect::new(0, 10, 80, 2), 10),
             vec![(11, "0".into())]
         );
     }
