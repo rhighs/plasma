@@ -194,7 +194,9 @@ fn wording_layers_merge_reload_and_reject_invalid_values() -> Result<(), Box<dyn
         project.join("config.toml"),
         "[wording]\ndetail = \"shrot\"\n",
     )?;
-    let error = Wording::load(&layers).expect_err("invalid detail must fail");
+    let error = Wording::load(&layers)
+        .err()
+        .ok_or("invalid detail must fail")?;
     assert!(error.contains("shrot"));
     assert!(error.contains(&project.join("config.toml").display().to_string()));
     Ok(())
