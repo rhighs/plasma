@@ -1,17 +1,20 @@
 //! The inline runtime surface: terminal setup, viewport layout, status fitting
 //! and the screen renderer.
 
+mod common;
+
+use plasma_tui::agents;
 use plasma_tui::layout::{
     self, StatusInput, fitted_segments, inline_height, measure, viewport_layout,
 };
 use plasma_tui::runtime::{OverlayView, Screen, render_screen};
 use plasma_tui::terminal;
 use plasma_tui::theme::{ColorTier, GlyphTier, TextRole, Theme};
-use plasma_tui_core::Notice;
-use ratatui::Terminal;
+use plasma_tui_core::{Notice, SessionStatus};
 use ratatui::backend::TestBackend;
 use ratatui::layout::Rect;
 use ratatui::text::Line;
+use ratatui::{Terminal, TerminalOptions, Viewport};
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 
@@ -110,6 +113,46 @@ fn the_viewport_is_bounded_and_its_stack_never_overlaps() {
     let v = viewport_layout(tiny, 3, 6, true, 0);
     assert!(v.status.bottom() <= tiny.bottom());
     assert!(v.tail.top() >= tiny.top());
+}
+
+#[test]
+fn live_layout_reserves_transcript_space_and_clips_chrome() {
+    for height in 0..=30 {
+        for width in [0, 1, 80] {
+            for prompt in [0, 1, 3, u16::MAX] {
+                for agents in [0, 2, u16::MAX] {
+                    for request in [0, 3, u16::MAX] {
+                        for live in [false, true] {
+                            let area = Rect::new(7, 11, width, height);
+                            let v = viewport_layout(area, prompt, request, live, agents);
+                            let stack = [
+                                v.tail, v.request, v.live, v.rule, v.prompt, v.bottom, v.agents,
+                                v.status,
+                            ];
+                            assert!(
+                                stack.iter().all(|rect| {
+                                    rect.x == area.x
+                                        && rect.width == width
+                                        && rect.y >= area.y
+                                        && rect.bottom() <= area.bottom()
+                                }),
+                                "{area:?}: {stack:?}"
+                            );
+                            assert!(stack.windows(2).all(|w| w[0].bottom() <= w[1].top()));
+                            assert_eq!(v.status.bottom(), area.bottom());
+                            assert_eq!(v.live.height, u16::from(live && height >= 6));
+                            if height >= 5 {
+                                assert!(v.tail.height >= 1, "{area:?}: {stack:?}");
+                            }
+                            if live && height >= 7 {
+                                assert_eq!(v.request.bottom() + 1, v.live.y);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn status_input(model: &str) -> StatusInput<'_> {
@@ -239,10 +282,27 @@ fn draw(
     width: u16,
     height: u16,
 ) -> Result<Vec<String>, Box<dyn std::error::Error>> {
-    let mut terminal = Terminal::new(TestBackend::new(width, height))?;
-    terminal.draw(|frame| render_screen(frame, screen, theme()))?;
+    draw_viewport(screen, width, height, Viewport::Fullscreen, theme())
+}
+
+fn draw_viewport(
+    screen: &Screen,
+    width: u16,
+    height: u16,
+    viewport: Viewport,
+    theme: Theme,
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let mut terminal = Terminal::with_options(
+        TestBackend::new(width, height),
+        TerminalOptions { viewport },
+    )?;
+    let mut area = Rect::default();
+    terminal.draw(|frame| {
+        area = frame.area();
+        render_screen(frame, screen, theme);
+    })?;
     let buf = terminal.backend().buffer();
-    Ok((0..height)
+    Ok((area.y..area.bottom())
         .map(|y| {
             (0..width)
                 .map(|x| buf[(x, y)].symbol())
@@ -251,6 +311,125 @@ fn draw(
                 .to_string()
         })
         .collect())
+}
+
+#[test]
+fn live_phases_stay_above_the_inline_composer_in_every_theme() -> Test {
+    for color in [
+        ColorTier::TrueColor,
+        ColorTier::Ansi256,
+        ColorTier::Ansi16,
+        ColorTier::Mono,
+    ] {
+        for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let theme = Theme::new(color, glyph, true);
+            for (phase, parts) in [
+                ("Thinking", vec![common::reasoning("hmm", 1001.0, 1002.0)]),
+                ("Writing", vec![common::text("answer")]),
+                (
+                    "Working",
+                    vec![common::tool_running(
+                        "tool",
+                        "shell",
+                        serde_json::json!({}),
+                        1001.0,
+                    )],
+                ),
+            ] {
+                let mut state = common::ready();
+                common::load(
+                    &mut state,
+                    vec![
+                        common::user("msg_u", "question", 1000.0),
+                        common::assistant("msg_a", 1001.0, 1002.0, parts),
+                    ],
+                );
+                state.sessions.set_status("ses_1", SessionStatus::Running);
+                for height in [8, 9, 10, 21, 24, 27, 30] {
+                    let inline = inline_height(height);
+                    for (prompt, agents, request) in [(1, 0, 0), (1, 20, 20), (30, 20, 20)] {
+                        let screen = Screen {
+                            tail: vec![Line::from("latest transcript")],
+                            live: agents::working(&state, 5000.0, "esc", 80, theme),
+                            prompt: vec![Line::from("draft"); prompt],
+                            agents: vec![Line::from("agent"); agents],
+                            request: vec![Line::from("request"); request],
+                            status: Line::from("footer"),
+                            ..Screen::default()
+                        };
+                        assert!(screen.live.is_some());
+                        let rows =
+                            draw_viewport(&screen, 80, height, Viewport::Inline(inline), theme)?;
+                        assert_eq!(rows.len(), usize::from(inline));
+                        let live = rows
+                            .iter()
+                            .position(|row| row.contains(phase))
+                            .ok_or("missing live phase")?;
+                        let prompt = rows
+                            .iter()
+                            .position(|row| row.contains("draft"))
+                            .ok_or("missing draft")?;
+                        assert!(live < prompt, "{rows:?}");
+                        assert!(
+                            rows[..live].iter().any(|row| row == "latest transcript"),
+                            "{rows:?}"
+                        );
+                        if inline >= 7 {
+                            assert_eq!(rows[live - 1], "", "{rows:?}");
+                        }
+                        assert_eq!(rows.last().map(String::as_str), Some("footer"));
+                    }
+                }
+            }
+            let state = common::ready();
+            let screen = Screen {
+                tail: vec![Line::from("latest transcript"); 30],
+                live: agents::working(&state, 5000.0, "esc", 80, theme),
+                prompt: vec![Line::from("draft")],
+                ..Screen::default()
+            };
+            assert!(screen.live.is_none());
+            let rows = draw_viewport(&screen, 80, 24, Viewport::Inline(inline_height(24)), theme)?;
+            let transcript = rows
+                .iter()
+                .rposition(|row| row == "latest transcript")
+                .ok_or("missing transcript")?;
+            let prompt = rows
+                .iter()
+                .position(|row| row.contains("draft"))
+                .ok_or("missing draft")?;
+            assert_eq!(
+                transcript + 2,
+                prompt,
+                "idle has only the top border between them: {rows:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn tiny_screens_render_with_clipped_prompt_agents_and_requests() -> Test {
+    let screen = Screen {
+        tail: vec![Line::from("transcript")],
+        live: Some(Line::from("Thinking")),
+        prompt: vec![Line::from("draft"); 30],
+        agents: vec![Line::from("agent"); 20],
+        request: vec![Line::from("request"); 20],
+        status: Line::from("footer"),
+        ..Screen::default()
+    };
+    for width in [0, 1, 4, 12, 80] {
+        for height in 0..=12 {
+            let rows = draw(&screen, width, height)?;
+            assert_eq!(rows.len(), usize::from(height));
+            assert!(rows.iter().all(|row| measure(row) <= usize::from(width)));
+            if width == 80 && height > 0 {
+                assert_eq!(rows.last().map(String::as_str), Some("footer"));
+            }
+        }
+    }
+    Ok(())
 }
 
 #[test]

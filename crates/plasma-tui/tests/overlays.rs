@@ -279,6 +279,18 @@ fn a_pending_form_shows_its_validation_error() {
     ));
     assert!(rendered.contains("Release name"), "{rendered}");
     assert!(rendered.contains("name is required"), "{rendered}");
+    let zone = plasma_tui::overlays::request_zone_in(
+        &state.requests,
+        &["ses_1".to_string()],
+        80,
+        4,
+        theme(),
+    );
+    let rendered = text(&zone);
+    assert_eq!(zone.len(), 4);
+    assert!(rendered.contains("Release name"), "{rendered}");
+    assert!(rendered.contains("name is required"), "{rendered}");
+    assert!(rendered.contains("enter submit"), "{rendered}");
 }
 
 #[test]
@@ -355,6 +367,134 @@ fn questions_show_one_at_a_time_and_every_choice_survives_a_tight_zone() -> Test
     let rendered = zone(&requests, 30);
     assert!(rendered.contains("What should we call it?"), "{rendered}");
     assert!(rendered.contains("enter submit"), "{rendered}");
+    Ok(())
+}
+
+#[test]
+fn tiny_forms_keep_the_question_answer_and_hints_before_chrome() -> Test {
+    for color in [
+        ColorTier::TrueColor,
+        ColorTier::Ansi256,
+        ColorTier::Ansi16,
+        ColorTier::Mono,
+    ] {
+        for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let theme = Theme::new(color, glyph, true);
+            for child in [false, true] {
+                for multiple in [false, true] {
+                    let mut fields = vec![serde_json::json!({
+                        "type": "string", "key": "plan", "title": "Plan",
+                        "description": "Which plan should we use?", "custom": true,
+                        "options": [
+                            { "value": "small", "label": "Small", "description": "A smaller change" },
+                            { "value": "large", "label": "Large", "description": "A larger change" }
+                        ]
+                    })];
+                    if multiple {
+                        fields.insert(
+                            0,
+                            serde_json::json!({
+                                "type": "string", "key": "earlier", "title": "Unfocused"
+                            }),
+                        );
+                    }
+                    let mut requests = plasma_tui_core::Requests::default();
+                    requests.queue_form(serde_json::from_value(serde_json::json!({
+                        "id": "frm_tiny", "sessionID": if child { "ses_child" } else { "ses_1" },
+                        "title": "Questions", "fields": fields
+                    }))?);
+                    requests.queue_form(fixture::form("frm_waiting", "Waiting", "name"));
+                    requests.focus_form("frm_tiny", isize::from(multiple));
+                    let scope = ["ses_1".to_string(), "ses_child".to_string()];
+                    for answer in [
+                        "1. Small".to_string(),
+                        "2. Large".to_string(),
+                        format!("3. {}Type something", theme.cursor()),
+                    ] {
+                        for rows in 0..=6 {
+                            let zone = plasma_tui::overlays::request_zone_in(
+                                &requests, &scope, 80, rows, theme,
+                            );
+                            let rendered = text(&zone);
+                            assert!(zone.len() <= rows, "{rows}: {rendered}");
+                            if rows >= 1 {
+                                assert!(
+                                    rendered.contains("Which plan should we use?"),
+                                    "{rows}: {rendered}"
+                                );
+                            }
+                            if rows >= 2 {
+                                assert!(
+                                    rendered.contains(&format!("{} {answer}", theme.arrow())),
+                                    "{rows}: {rendered}"
+                                );
+                            }
+                            if rows >= 3 {
+                                assert!(rendered.contains("enter submit"), "{rows}: {rendered}");
+                                assert!(rendered.contains("esc dismiss"), "{rows}: {rendered}");
+                            }
+                            if child && rows >= 5 {
+                                assert!(
+                                    rendered.contains("from subagent ses_child"),
+                                    "{rows}: {rendered}"
+                                );
+                            }
+                        }
+                        requests.move_form_option("frm_tiny", 1);
+                    }
+                    if multiple {
+                        requests.focus_form("frm_tiny", -1);
+                        let rendered = text(&plasma_tui::overlays::request_zone_in(
+                            &requests, &scope, 80, 3, theme,
+                        ));
+                        assert!(rendered.contains("Unfocused"), "{rendered}");
+                        assert!(rendered.contains("enter next"), "{rendered}");
+                        assert!(!rendered.contains("Which plan"), "{rendered}");
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_wrapped_question_uses_spare_rows_before_tabs_and_descriptions() -> Test {
+    let mut requests = plasma_tui_core::Requests::default();
+    requests.queue_form(serde_json::from_value(serde_json::json!({
+        "id": "frm_wrap", "sessionID": "ses_1", "title": "Questions",
+        "fields": [
+            { "type": "string", "key": "earlier", "title": "Unfocused" },
+            {
+                "type": "string", "key": "plan", "title": "Plan",
+                "description": "Which deployment should we use when the release is ready for production?",
+                "options": [{ "value": "safe", "label": "Safe", "description": "Keep the existing deployment" }]
+            }
+        ]
+    }))?);
+    requests.focus_form("frm_wrap", 1);
+    let scope = ["ses_1".to_string()];
+    for rows in 1..=6 {
+        let zone = plasma_tui::overlays::request_zone_in(&requests, &scope, 32, rows, theme());
+        let rendered = text(&zone);
+        assert!(zone.len() <= rows, "{rows}: {rendered}");
+        assert!(zone.iter().all(|line| layout::measured(line) <= 32));
+        assert!(
+            rendered.starts_with("Which deployment"),
+            "{rows}: {rendered}"
+        );
+        if rows >= 2 {
+            assert!(rendered.contains("1. Safe"), "{rows}: {rendered}");
+        }
+        if rows >= 3 {
+            assert!(rendered.contains("enter submit"), "{rows}: {rendered}");
+            assert!(rendered.contains("esc dismiss"), "{rows}: {rendered}");
+        }
+        if rows >= 5 {
+            assert!(rendered.contains("production?"), "{rows}: {rendered}");
+        }
+        assert!(!rendered.contains("Unfocused"), "{rows}: {rendered}");
+    }
     Ok(())
 }
 

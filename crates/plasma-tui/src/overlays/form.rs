@@ -21,6 +21,7 @@ pub struct FormLines {
     /// The rows that stay on top when the zone is short: the tabs and the
     /// question.
     pub head: usize,
+    question: std::ops::Range<usize>,
     /// The rows of the highlighted choice, its description included.
     pub focus: std::ops::Range<usize>,
     /// The rows after the last field: any validation error and the hints.
@@ -44,7 +45,49 @@ pub fn lines(
     if full.lines.len() <= room {
         return full;
     }
-    render(form, input, width, true, theme)
+    let mut compact = render(form, input, width, true, theme);
+    if compact.head + compact.focus.len() + compact.tail <= room {
+        return compact;
+    }
+    let mut tail = compact.lines.split_off(compact.lines.len() - compact.tail);
+    tail.retain(|line| !line.spans.is_empty());
+    let mut lines: Vec<_> = compact.lines[compact.question.clone()]
+        .iter()
+        .take(room.saturating_sub(2).max(1).min(room))
+        .cloned()
+        .collect();
+    let head = lines.len();
+    let tail_rows = tail.len().min(room.saturating_sub(head + 1));
+    lines.extend(
+        compact.lines[compact.focus]
+            .iter()
+            .take(room.saturating_sub(head + tail_rows))
+            .cloned(),
+    );
+    let focus = head..lines.len();
+    if tail_rows > 0 {
+        lines.extend(tail.iter().take(tail_rows - 1).cloned());
+        let last = input.map_or(0, FormInput::focus) + 1 >= visible_fields(form).len();
+        lines.push(clip_line(
+            Line::from(Span::styled(
+                format!(
+                    "enter {} {} esc dismiss",
+                    if last { "submit" } else { "next" },
+                    theme.separator(),
+                ),
+                theme.style(TextRole::Faint),
+            )),
+            width,
+            theme,
+        ));
+    }
+    FormLines {
+        lines,
+        head,
+        question: 0..head,
+        focus,
+        tail: tail_rows,
+    }
 }
 
 fn render(
@@ -64,6 +107,7 @@ fn render(
         lines.push(Line::default());
     }
     let mut head = lines.len();
+    let mut question_rows = head..head;
     let mut focus_rows = head..head;
     if let Some(field) = fields.get(focus) {
         let question = match field_description(field) {
@@ -78,6 +122,7 @@ fn render(
             )],
             width,
         ));
+        question_rows.end = lines.len();
         lines.push(Line::default());
         head = lines.len();
         let (rows, highlighted) = answer(field, input, width, compact, theme);
@@ -108,6 +153,7 @@ fn render(
         tail: lines.len() - body,
         lines,
         head,
+        question: question_rows,
         focus: focus_rows,
     }
 }

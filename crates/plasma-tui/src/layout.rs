@@ -50,7 +50,7 @@ pub struct Viewport {
 }
 
 /// Keep the agents below the boxed prompt and above the status row.
-/// The agents, live line and request zone shrink before the transcript.
+/// Reserve a transcript row and the live line before extra prompt and agent rows.
 pub fn viewport_layout(
     area: Rect,
     prompt_lines: u16,
@@ -61,29 +61,29 @@ pub fn viewport_layout(
     let width = area.width;
     // Two border rows and the status row frame the prompt.
     const CHROME: u16 = 3;
+    let live_height = u16::from(live && area.height >= MIN_VIEWPORT);
+    let live_gap = live_height.min(area.height.saturating_sub(MIN_VIEWPORT));
+    let reserved = CHROME + live_height + live_gap + 1;
     let prompt_height = prompt_lines
         .max(1)
-        .min(area.height.saturating_sub(CHROME).max(1));
-    let agents_height = agent_rows.min(AGENT_ROWS).min(
-        area.height
-            .saturating_sub(prompt_height + CHROME + MIN_VIEWPORT / 2),
-    );
-    let live_height = if live && area.height > MIN_VIEWPORT + 4 + agents_height {
-        1
-    } else {
-        0
-    };
-    let live_gap = live_height;
+        .min(area.height.saturating_sub(reserved).max(1))
+        .min(area.height.saturating_sub(2));
+    let agents_height = agent_rows
+        .min(AGENT_ROWS)
+        .min(area.height.saturating_sub(prompt_height + reserved));
     let request_height = request_rows.min(REQUEST_ROWS).min(
         area.height
-            .saturating_sub(prompt_height + CHROME + live_height + live_gap + agents_height),
+            .saturating_sub(prompt_height + reserved + agents_height),
     );
 
-    let status_y = area.y + area.height.saturating_sub(1);
-    let agents_y = status_y.saturating_sub(agents_height);
-    let bottom_y = agents_y.saturating_sub(1);
-    let prompt_y = bottom_y.saturating_sub(prompt_height);
-    let rule_y = prompt_y.saturating_sub(1);
+    let status_height = area.height.min(1);
+    let bottom_height = area.height.saturating_sub(1).min(1);
+    let rule_height = area.height.saturating_sub(3).min(1);
+    let status_y = area.bottom() - status_height;
+    let agents_y = status_y - agents_height;
+    let bottom_y = agents_y - bottom_height;
+    let prompt_y = bottom_y - prompt_height;
+    let rule_y = prompt_y - rule_height;
     let live_y = rule_y.saturating_sub(live_height);
     let request_y = live_y.saturating_sub(live_gap + request_height);
     let tail_y = area.y;
@@ -94,10 +94,10 @@ pub fn viewport_layout(
         request: Rect::new(area.x, request_y, width, request_height),
         live: Rect::new(area.x, live_y, width, live_height),
         agents: Rect::new(area.x, agents_y, width, agents_height),
-        rule: Rect::new(area.x, rule_y, width, 1),
+        rule: Rect::new(area.x, rule_y, width, rule_height),
         prompt: Rect::new(area.x, prompt_y, width, prompt_height),
-        bottom: Rect::new(area.x, bottom_y, width, 1),
-        status: Rect::new(area.x, status_y, width, 1),
+        bottom: Rect::new(area.x, bottom_y, width, bottom_height),
+        status: Rect::new(area.x, status_y, width, status_height),
     }
 }
 
@@ -538,7 +538,11 @@ pub fn status_segments(input: &StatusInput<'_>) -> Vec<Segment> {
             format!(
                 "{} {}",
                 input.subagents,
-                if input.subagents == 1 { "sub" } else { "subs" }
+                if input.subagents == 1 {
+                    "subagent"
+                } else {
+                    "subagents"
+                }
             ),
             TextRole::Running,
         ));

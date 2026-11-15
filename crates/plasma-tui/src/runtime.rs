@@ -75,8 +75,9 @@ pub fn dialog_contents(
     rows: usize,
     theme: Theme,
 ) -> Vec<Line<'static>> {
+    let (head_rows, tail_rows) = dialog_chrome(rows, filter.is_some(), view.footer.is_some());
     let mut head = Vec::new();
-    if let Some(filter) = filter {
+    if let Some(filter) = filter.filter(|_| head_rows > 0) {
         head.push(Line::from(vec![
             Span::styled(
                 format!("{} ", theme.arrow()),
@@ -91,18 +92,25 @@ pub fn dialog_contents(
                 theme.style(TextRole::ComposerText),
             ),
         ]));
-        head.push(Line::default());
+        head.resize(head_rows, Line::default());
     }
-    let tail: Vec<Line<'static>> = view
-        .footer
-        .iter()
-        .flat_map(|footer| [Line::default(), footer.clone()])
-        .collect();
-    let body = rows.saturating_sub(head.len() + tail.len()).max(1);
+    let mut tail = Vec::new();
+    if let Some(footer) = view.footer.as_ref().filter(|_| tail_rows > 0) {
+        tail.resize(tail_rows - 1, Line::default());
+        tail.push(footer.clone());
+    }
+    let body = rows.saturating_sub(head_rows + tail_rows);
     head.into_iter()
         .chain(view.lines.iter().take(body).cloned())
         .chain(tail)
         .collect()
+}
+
+fn dialog_chrome(rows: usize, filter: bool, footer: bool) -> (usize, usize) {
+    let head = usize::from(filter && rows > 1);
+    let tail = usize::from(footer && rows > head + 1);
+    let gap = usize::from(rows > head + tail + 2);
+    (head * (1 + gap), tail * (1 + gap))
 }
 
 /// What the composer box holds: a pending permission or form in the active
@@ -2217,11 +2225,21 @@ impl Runtime {
                     self.theme,
                 )
             });
-        let rows = dialog_rows(height);
-        let overlay = self.overlay(width, rows.saturating_sub(DIALOG_FOOTER_ROWS));
+        let agents = agents::panel_lines(
+            &agents::panel(&self.state),
+            self.view.agent_focus,
+            self.view.agent_scroll,
+            now,
+            width,
+            self.theme,
+        );
         let scope = self.state.request_scope();
         let requested = self.state.requests.permission_in(&scope).is_some()
             || self.state.requests.form_in(&scope).is_some();
+        let rows = dialog_height(width, height, live.is_some(), agents.len());
+        let filter = self.dialog_filter();
+        let (head_rows, tail_rows) = dialog_chrome(rows, filter.is_some(), true);
+        let overlay = self.overlay(width, rows.saturating_sub(head_rows + tail_rows));
         let popup = self
             .view
             .popup
@@ -2232,7 +2250,7 @@ impl Runtime {
         // Every dialog opens in the composer box, titled on its top edge.
         let (prompt, rule) = match &overlay {
             Some(view) => (
-                dialog_contents(view, self.dialog_filter(), rows, self.theme),
+                dialog_contents(view, filter, rows, self.theme),
                 layout::titled_rule(&view.title, width, self.theme),
             ),
             None => (
@@ -2266,14 +2284,7 @@ impl Runtime {
             request: Vec::new(),
             popup,
             live,
-            agents: agents::panel_lines(
-                &agents::panel(&self.state),
-                self.view.agent_focus,
-                self.view.agent_scroll,
-                now,
-                width,
-                self.theme,
-            ),
+            agents,
             rule: Some(rule),
             prompt,
             status: self.status_line(pending_requests, width),
@@ -2375,6 +2386,20 @@ impl Runtime {
 /// tall: all of it but the box's frame, the status and two transcript rows.
 pub fn dialog_rows(height: u16) -> usize {
     usize::from(height.saturating_sub(5)).max(4)
+}
+
+fn dialog_height(width: u16, height: u16, live: bool, agents: usize) -> usize {
+    usize::from(
+        layout::viewport_layout(
+            Rect::new(0, 0, width, height),
+            u16::try_from(dialog_rows(height)).unwrap_or(u16::MAX),
+            0,
+            live,
+            u16::try_from(agents).unwrap_or(u16::MAX),
+        )
+        .prompt
+        .height,
+    )
 }
 
 /// The blank row and the key hint under a dialog's body.
@@ -2853,6 +2878,129 @@ fn themed(theme: Theme, settings: &plasma_tui_core::Settings) -> Theme {
         name => crate::theme::ColorTier::parse(name).unwrap_or(detected.color_tier()),
     };
     theme.with_color_tier(color)
+}
+
+#[cfg(test)]
+mod dialog_tests {
+    use super::*;
+    use crate::theme::{ColorTier, GlyphTier};
+    use ratatui::backend::TestBackend;
+    use ratatui::{Terminal, TerminalOptions, Viewport};
+
+    #[test]
+    fn running_inline_pickers_keep_the_filter_and_third_or_last_selection()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut state = AppState::default();
+        update(
+            &mut state,
+            Msg::PushOverlay {
+                overlay: Overlay::Palette,
+            },
+        );
+        update(&mut state, Msg::CommandsLoaded(Vec::new()));
+        update(&mut state, Msg::OverlayFilter { filter: "s".into() });
+        let items = surface_rows(&state, state.overlays.top_surface().ok_or("palette")?)
+            .items()
+            .to_vec();
+        assert!(items.len() > 3);
+        for selected in [2, items.len() - 1] {
+            let surface = state.overlays.top_surface_mut().ok_or("palette")?;
+            let delta = selected as isize - surface.selected() as isize;
+            surface.move_selection(delta, items.len());
+            for color in [
+                ColorTier::TrueColor,
+                ColorTier::Ansi256,
+                ColorTier::Ansi16,
+                ColorTier::Mono,
+            ] {
+                for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
+                    let theme = Theme::new(color, glyph, false);
+                    for height in [6, 7, layout::inline_height(24), 9, 10, 24] {
+                        for live in [false, true] {
+                            for agents in [0, 2] {
+                                let rows = dialog_height(80, height, live, agents);
+                                if height == 8 && live && agents == 0 {
+                                    assert_eq!(rows, 2);
+                                }
+                                let (head, tail) = dialog_chrome(rows, true, true);
+                                let view = overlays::view_in(
+                                    &state,
+                                    0.0,
+                                    78,
+                                    rows.saturating_sub(head + tail),
+                                    theme,
+                                )
+                                .ok_or("picker")?;
+                                let screen = Screen {
+                                    tail: vec![Line::from("transcript")],
+                                    live: live.then(|| Line::from("Thinking")),
+                                    agents: vec![Line::from("agent"); agents],
+                                    rule: Some(layout::titled_rule(&view.title, 80, theme)),
+                                    prompt: dialog_contents(&view, Some("s"), rows, theme),
+                                    ..Screen::default()
+                                };
+                                assert!(screen.prompt.len() <= rows);
+                                let mut terminal = Terminal::with_options(
+                                    TestBackend::new(80, 24),
+                                    TerminalOptions {
+                                        viewport: Viewport::Inline(height),
+                                    },
+                                )?;
+                                terminal.draw(|frame| render_screen(frame, &screen, theme))?;
+                                let buffer = terminal.backend().buffer();
+                                let rendered = (0..24)
+                                    .map(|y| {
+                                        (0..80).map(|x| buffer[(x, y)].symbol()).collect::<String>()
+                                    })
+                                    .collect::<Vec<_>>()
+                                    .join("\n");
+                                let selection =
+                                    format!("{} {}", theme.arrow(), items[selected].title);
+                                assert!(rendered.contains(&selection), "{height} rows: {rendered}");
+                                if head > 0 {
+                                    assert!(
+                                        rendered.contains(&format!("{} s", theme.arrow())),
+                                        "{rendered}"
+                                    );
+                                }
+                                if tail > 0 {
+                                    assert!(rendered.contains("esc"), "{rendered}");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn picker_chrome_fits_even_without_room_for_gaps_or_hints() {
+        let theme = Theme::new(ColorTier::Mono, GlyphTier::Ascii, false);
+        let view = OverlayView {
+            title: "picker".into(),
+            lines: (0..12).map(|i| Line::from(format!("item {i}"))).collect(),
+            footer: Some(Line::from("enter select / esc back")),
+        };
+        for rows in 0..20 {
+            for filter in [None, Some("filter")] {
+                let lines = dialog_contents(&view, filter, rows, theme);
+                assert!(lines.len() <= rows, "{rows}: {lines:?}");
+                if rows > 0 {
+                    assert!(lines.iter().any(|line| line.to_string() == "item 0"));
+                }
+                if rows > 1 && filter.is_some() {
+                    assert!(lines[0].to_string().contains("filter"));
+                }
+            }
+        }
+        let lines = dialog_contents(&view, Some("filter"), 16, theme);
+        assert_eq!(lines.len(), 16);
+        assert_eq!(lines[1], Line::default());
+        assert_eq!(lines[14], Line::default());
+        assert!(lines[15].to_string().contains("esc"));
+    }
 }
 
 #[cfg(test)]

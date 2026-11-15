@@ -40,8 +40,7 @@ pub fn view(state: &AppState, now: f64, width: u16, theme: Theme) -> Option<Over
     view_in(state, now, width, usize::from(OVERLAY_ROWS), theme)
 }
 
-/// Build the top overlay for a dialog body of `rows`; inspect and workflow
-/// views grow into it, every list keeps [`OVERLAY_ROWS`].
+/// Build the top overlay for a dialog body of `rows`.
 pub fn view_in(
     state: &AppState,
     now: f64,
@@ -69,8 +68,8 @@ pub fn view_in(
         Rows::Error(error) => status(&format!("error: {error}"), TextRole::Failed, width, theme),
         Rows::Empty(message) => status(message, TextRole::Faint, width, theme),
         Rows::NoMatch(message) => status(message, TextRole::Faint, width, theme),
-        Rows::Items(rows) => {
-            let (visible, selected) = window(&rows, surface.selected());
+        Rows::Items(items) => {
+            let (visible, selected) = window(&items, surface.selected(), rows);
             match surface.kind() {
                 plasma_tui_core::Overlay::Sessions => {
                     sessions::lines(visible, selected, now, width, theme)
@@ -82,7 +81,7 @@ pub fn view_in(
                     settings::lines(visible, selected, width, theme)
                 }
                 plasma_tui_core::Overlay::Answer | plasma_tui_core::Overlay::Goal => {
-                    answer::lines(&rows, surface.selected(), width, theme)
+                    answer::lines(&items, surface.selected(), width, theme)
                 }
                 plasma_tui_core::Overlay::Inspect
                 | plasma_tui_core::Overlay::AgentPicker
@@ -114,7 +113,15 @@ pub fn view_in(
             }
         }
     };
-    pad(&mut lines);
+    let rows = rows.min(usize::from(OVERLAY_ROWS));
+    let marker = marker(true, theme);
+    if let Some(selected) = lines
+        .iter()
+        .position(|line| line.spans.first().is_some_and(|span| span.content == marker))
+    {
+        lines.drain(..(selected + 1).saturating_sub(rows));
+    }
+    lines.resize(rows, Line::default());
     let title = match surface.kind() {
         plasma_tui_core::Overlay::Sessions => format!(
             "{} {} {}",
@@ -231,7 +238,7 @@ pub fn request_zone_in(
     rows: usize,
     theme: Theme,
 ) -> Vec<Line<'static>> {
-    let Some(active) = scope.first() else {
+    let Some(active) = scope.first().filter(|_| rows > 0) else {
         return Vec::new();
     };
     let origin = |session_id: &str| {
@@ -246,36 +253,6 @@ pub fn request_zone_in(
     };
     let permission = requests.permission_in(scope);
     let form = requests.form_in(scope);
-    let mut lines: Vec<Line<'static>> = Vec::new();
-    if let Some(request) = permission {
-        if request.session_id != *active {
-            lines.push(origin(&request.session_id));
-        }
-        lines.extend(permission::lines(request, width, theme));
-    }
-    let mut form_rows = None;
-    if let Some(form) = form {
-        if form.session_id != *active {
-            lines.push(origin(&form.session_id));
-        }
-        let view = form::lines(
-            form,
-            requests.form_input(&form.id),
-            width,
-            rows.saturating_sub(lines.len()),
-            theme,
-        );
-        let offset = lines.len();
-        form_rows = Some((
-            offset + view.head,
-            offset + view.focus.start..offset + view.focus.end,
-            view.tail,
-        ));
-        lines.extend(view.lines);
-    }
-    if lines.is_empty() {
-        return lines;
-    }
     // The zone shows at most one permission and one form of this scope, and
     // counts only the waiting requests this composer can reach.
     let shown = usize::from(permission.is_some()) + usize::from(form.is_some());
@@ -291,7 +268,38 @@ pub fn request_zone_in(
             .filter(|form| in_scope(&form.session_id))
             .count())
     .saturating_sub(shown);
-    let max_rows = rows.saturating_sub(usize::from(hidden > 0)).max(1);
+    let hidden_row = hidden > 0 && rows > if form.is_some() { 3 } else { 1 };
+    let max_rows = rows.saturating_sub(usize::from(hidden_row));
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    if let Some(request) = permission {
+        if request.session_id != *active {
+            lines.push(origin(&request.session_id));
+        }
+        lines.extend(permission::lines(request, width, theme));
+    }
+    let mut form_rows = None;
+    if let Some(form) = form {
+        if form.session_id != *active && (permission.is_some() || max_rows > 3) {
+            lines.push(origin(&form.session_id));
+        }
+        let view = form::lines(
+            form,
+            requests.form_input(&form.id),
+            width,
+            max_rows.saturating_sub(lines.len()),
+            theme,
+        );
+        let offset = lines.len();
+        form_rows = Some((
+            offset + view.head,
+            offset + view.focus.start..offset + view.focus.end,
+            view.tail,
+        ));
+        lines.extend(view.lines);
+    }
+    if lines.is_empty() {
+        return lines;
+    }
     let mut shown = match form_rows {
         // A form owns the keys when no permission is shown: keep the tabs,
         // the question and the hints pinned, and window the choices around
@@ -316,7 +324,7 @@ pub fn request_zone_in(
             lines.skip_lines(scroll, max_rows)
         }
     };
-    if hidden > 0 {
+    if hidden_row {
         shown.push(Line::from(Span::styled(
             format!("{hidden} more waiting"),
             theme.style(TextRole::Faint),
@@ -437,8 +445,8 @@ fn palette_lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> Vec
 }
 
 /// The visible slice of a list and the selection index inside it.
-fn window(rows: &[Row], selected: usize) -> (&[Row], usize) {
-    let height = usize::from(OVERLAY_ROWS);
+fn window(rows: &[Row], selected: usize, height: usize) -> (&[Row], usize) {
+    let height = height.min(usize::from(OVERLAY_ROWS));
     let selected = selected.min(rows.len().saturating_sub(1));
     let start = selected
         .saturating_sub(height.saturating_sub(1))
