@@ -3348,6 +3348,8 @@ mod mouse_tests {
                     status: TaskStatus::Running,
                     started: 0.0,
                     completed: None,
+                    input: 0,
+                    output: 0,
                     activity: None,
                     session_id: (i != 3).then(|| i.to_string()),
                     branch: String::new(),

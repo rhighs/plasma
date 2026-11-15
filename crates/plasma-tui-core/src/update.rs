@@ -2443,7 +2443,15 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
                         assistant.tokens = Some(data.tokens);
                     },
                 );
-                Vec::new()
+                state
+                    .workflow
+                    .tasks()
+                    .find(|task| task.session_id.as_deref() == Some(&data.session_id))
+                    .map(|task| Effect::FetchTasks {
+                        session_id: task.parent_id.clone(),
+                    })
+                    .into_iter()
+                    .collect()
             }
             None => Vec::new(),
         },

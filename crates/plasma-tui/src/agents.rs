@@ -6,11 +6,12 @@
 //! record for name, description and timing, and the child session's own
 //! transcript for the newest activity.
 
-use crate::layout::{AGENT_ROWS, clip_line, duration};
+use crate::layout::{AGENT_ROWS, clip_line, compact, duration, measure};
 use crate::sanitise::sanitise;
 use crate::theme::{GlyphTier, TextRole, Theme};
 use crate::transcript::tool_verb;
 use plasma_protocol::{TaskInfo, TaskStatus};
+use plasma_tui_core::footer::count;
 use plasma_tui_core::transcript::tool_detail;
 use plasma_tui_core::{AppState, AssistantPart, MessageKind, ToolStatus};
 use ratatui::style::Modifier;
@@ -26,6 +27,8 @@ pub struct AgentRow {
     pub status: TaskStatus,
     pub started: f64,
     pub completed: Option<f64>,
+    pub input: u64,
+    pub output: u64,
     /// A running agent's newest visible activity, such as the tool it calls.
     pub activity: Option<String>,
     /// The child session the agent runs in.
@@ -108,6 +111,8 @@ pub fn panel(state: &AppState) -> AgentPanel {
                     .last()
                     .map_or(0.0, |message| message.created),
                 completed: None,
+                input: summary.map_or(0, |session| count(session.tokens.input)),
+                output: summary.map_or(0, |session| count(session.tokens.output)),
                 activity: activity(state, root),
                 session_id: Some(root.to_string()),
                 branch: String::new(),
@@ -149,15 +154,23 @@ fn collect(
             .total_cmp(&started(right))
             .then_with(|| left.title.cmp(&right.title))
     });
-    let count = tasks.len();
+    let total = tasks.len();
     for (index, task) in tasks.into_iter().enumerate() {
-        let last = index + 1 == count;
+        let last = index + 1 == total;
+        let tokens = task.usage.as_ref().map(|usage| &usage.tokens).or_else(|| {
+            task.session_id
+                .as_deref()
+                .and_then(|id| state.sessions.get(id))
+                .map(|session| &session.tokens)
+        });
         out.push(AgentRow {
             name: "sub".to_string(),
             title: task.title.clone(),
             status: task.status,
             started: started(task),
             completed: task.time.completed,
+            input: tokens.map_or(0, |tokens| count(tokens.input)),
+            output: tokens.map_or(0, |tokens| count(tokens.output)),
             activity: task
                 .session_id
                 .as_deref()
@@ -318,13 +331,25 @@ fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> L
     } else {
         agent.completed.map(|completed| completed - agent.started)
     };
-    if let Some(elapsed) = elapsed {
-        spans.push(Span::styled(
-            format!("{separator}{}", duration(elapsed)),
-            theme.style(TextRole::Faint),
-        ));
-    }
-    clip_line(Line::from(spans), width, theme)
+    let elapsed = elapsed.map(duration).unwrap_or_default();
+    let tokens = format!("{} in {} out", compact(agent.input), compact(agent.output));
+    let stats =
+        if measure(&tokens) + measure(&separator) + measure(&elapsed) + 12 <= usize::from(width) {
+            if elapsed.is_empty() {
+                tokens
+            } else {
+                format!("{tokens}{separator}{elapsed}")
+            }
+        } else {
+            elapsed
+        };
+    let room = usize::from(width).saturating_sub(measure(&stats));
+    let mut line = clip_line(Line::from(spans), room.saturating_sub(1) as u16, theme);
+    let padding = room.saturating_sub(line.width());
+    line.spans.push(Span::raw(" ".repeat(padding)));
+    line.spans
+        .push(Span::styled(stats, theme.style(TextRole::Faint)));
+    clip_line(line, width, theme)
 }
 
 pub fn spinner(now: f64, theme: Theme) -> &'static str {

@@ -926,9 +926,20 @@ impl WorkflowState {
     /// Merge a task list, retaining newer events and allowing later reads to remove tasks.
     pub fn replace_tasks(&mut self, session_id: &str, tasks: Vec<TaskInfo>) {
         let mut previous = std::mem::take(&mut self.tasks);
-        for task in tasks {
+        for mut task in tasks {
             self.task_missed.remove(&task.id);
             let current = previous.remove(&task.id);
+            if let (Some(previous), Some(next)) = (
+                current
+                    .as_ref()
+                    .filter(|current| current.session_id == task.session_id)
+                    .and_then(|task| task.usage.as_ref()),
+                task.usage.as_mut(),
+            ) && (previous.tokens.input > next.tokens.input
+                || previous.tokens.output > next.tokens.output)
+            {
+                *next = previous.clone();
+            }
             let keep_current = current.as_ref().is_some_and(|current| {
                 let order = task_freshness(current, &task);
                 order == Ordering::Greater
