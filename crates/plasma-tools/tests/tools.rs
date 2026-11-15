@@ -295,6 +295,9 @@ async fn shell_streams_output_and_reports_exits_signals_and_timeouts() -> R {
     )
     .await?;
     assert_eq!(out.exit, Some(3));
+    assert_eq!(out.metadata["exit"], 3);
+    assert_eq!(out.metadata["truncated"], false);
+    assert!(out.metadata["output_bytes"].as_u64().is_some_and(|n| n > 0));
     assert!(out.text.contains("hi") && out.text.contains("oops"));
     assert!(out.text.ends_with("\nExit code: 3"));
     c.out = None;
@@ -310,6 +313,8 @@ async fn shell_streams_output_and_reports_exits_signals_and_timeouts() -> R {
         &c,
     )
     .await?;
+    assert_eq!(big.metadata["truncated"], true);
+    assert_eq!(big.metadata["output_bytes"], 5_000_005);
     assert!(big.text.starts_with("(first ") && big.text.len() < 100 * 1024);
     assert!(big.text.ends_with("y\ndone\nExit code: 0"));
 

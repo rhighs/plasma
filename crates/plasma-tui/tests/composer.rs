@@ -39,6 +39,44 @@ fn files_found(query: &str, paths: &[&str]) -> Result<Msg, serde_json::Error> {
 }
 
 #[test]
+fn an_unfocused_prompt_keeps_the_draft_without_an_editor_cursor() {
+    for color in [
+        ColorTier::TrueColor,
+        ColorTier::Ansi256,
+        ColorTier::Ansi16,
+        ColorTier::Mono,
+    ] {
+        for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let theme = Theme::new(color, glyph, true);
+            let mut state = ready();
+            for draft in ["", "draft text"] {
+                state.composer.set_draft(draft);
+                for cursor in [0, draft.chars().count()] {
+                    state.composer.editor_mut().set_cursor(cursor);
+                    let focused = composer::prompt_lines_focused(&state, 60, theme, true);
+                    let unfocused = composer::prompt_lines_focused(&state, 60, theme, false);
+                    let text = unfocused
+                        .iter()
+                        .map(line_text)
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    assert!(text.contains(draft));
+                    assert!(!text.contains(theme.cursor()));
+                    assert!(!unfocused.iter().flat_map(|line| &line.spans).any(|span| {
+                        span.style
+                            .add_modifier
+                            .contains(ratatui::style::Modifier::REVERSED)
+                    }));
+                    assert_ne!(focused, unfocused);
+                    assert_eq!(state.composer.draft(), draft);
+                    assert_eq!(state.composer.editor().cursor(), cursor);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_slash_popup_completes_known_commands_without_submitting() -> Test {
     let mut state = fixture::ready();
     state.composer.set_draft("/fork");

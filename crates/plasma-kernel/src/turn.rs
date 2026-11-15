@@ -15,7 +15,7 @@ use aclp::events::{
     ToolStartedParams,
 };
 use futures_util::{StreamExt, stream};
-use plasma_provider::{Delta, Finish, ModelRequest, Tool, Usage};
+use plasma_provider::{Delta, Error as ProviderError, Finish, ModelRequest, Tool, Usage};
 use plasma_store::{NewEvent, Session};
 use plasma_tools::{Action, Change, Chunk, Ctx, Output, Reply, Request, Rule, Rules, Stream};
 use serde_json::{Value, json};
@@ -88,7 +88,7 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
         let mut out = match k.turn(&sid, job, &cancel).await {
             Ok(o) => o,
             Err(e) => {
-                k.error(&sid, &e.to_string());
+                k.error(&sid, &FailureCause::from(&e).message);
                 Outcome {
                     reason: "failed",
                     ..Outcome::default()
@@ -117,6 +117,54 @@ pub(crate) struct Outcome {
     pub calls: usize,
     pub cont: bool,
     pub warm: Option<crate::warm::Warm>,
+}
+
+#[derive(serde::Serialize)]
+struct FailureCause {
+    r#type: &'static str,
+    message: String,
+    retryable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    status: Option<u16>,
+}
+
+impl From<&Error> for FailureCause {
+    fn from(error: &Error) -> Self {
+        let Error::Provider(error) = error else {
+            return Self {
+                r#type: "execution",
+                message: error.to_string(),
+                retryable: false,
+                status: None,
+            };
+        };
+        Self::from(error)
+    }
+}
+
+impl From<&ProviderError> for FailureCause {
+    fn from(error: &ProviderError) -> Self {
+        let (message, status) = match error {
+            ProviderError::Http { status, .. } => {
+                (format!("provider returned HTTP {status}"), Some(*status))
+            }
+            ProviderError::Transport(_) => ("provider transport failed".into(), None),
+            ProviderError::Auth(_) => ("provider login failed".into(), None),
+            ProviderError::Cell { .. } => ("invalid provider configuration".into(), None),
+            ProviderError::Decode(_) => ("malformed provider stream".into(), None),
+            ProviderError::Provider(_) => ("provider rejected the request".into(), None),
+            ProviderError::Overloaded(_) => ("provider is overloaded".into(), None),
+            ProviderError::MissingKey { .. }
+            | ProviderError::Timeout(_)
+            | ProviderError::Truncated => (error.to_string(), None),
+        };
+        Self {
+            r#type: "provider",
+            message,
+            retryable: error.retryable(),
+            status,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -167,7 +215,7 @@ impl Kernel {
                 .map(|()| Outcome::default());
         }
         let turn_id = id("turn");
-        let (mut evs, denied) = self.user_message(sid, &turn_id, &job).await?;
+        let (mut evs, denied) = self.user_message(sid, &turn_id, &job, "nextTurn").await?;
         evs.push(ev(
             sid,
             kind::TURN_STARTED,
@@ -222,14 +270,18 @@ impl Kernel {
             done["by"] = json!("user");
             done["retryable"] = json!(true);
         }
-        if let Some(e) = &err {
-            done["error"] = json!(e.to_string());
+        let cause = err.as_ref().map(FailureCause::from);
+        if let Some(cause) = &cause {
+            done["error"] = json!(cause.message);
+            done["retryable"] = json!(cause.retryable);
+            done["cause"] = json!(cause);
         }
         if reason == "length" {
             done["message"] = json!(format!(
                 "Stopped at the output limit after {CONTINUATIONS} continuations."
             ));
         }
+        self.finish_inputs(sid, &turn_id).await?;
         self.append(vec![
             ev(sid, kind::TURN_FINISHED, done),
             ev(sid, kind::SESSION_UPDATED, json!({ "status": "idle" })),
@@ -241,9 +293,9 @@ impl Kernel {
                 output: None,
             },
             "failed" => RunCompletion::Failed {
-                error: err.as_ref().map(|e| Failure {
-                    message: e.to_string(),
-                    code: None,
+                error: cause.as_ref().map(|cause| Failure {
+                    message: cause.message.clone(),
+                    code: cause.status.map(|status| status.to_string()),
                 }),
                 output: None,
             },
@@ -275,6 +327,7 @@ impl Kernel {
         sid: &str,
         turn_id: &str,
         job: &Job,
+        delivery: &str,
     ) -> Result<(Vec<NewEvent>, Option<String>)> {
         let mut evs = Vec::new();
         let Some(text) = &job.text else {
@@ -308,6 +361,20 @@ impl Kernel {
             body["synthetic"] = json!(true);
         }
         evs.push(ev(sid, kind::MESSAGE_CREATED, created));
+        if let Some(rid) = &job.request_id {
+            let mut receipt = json!({
+                "request_id": rid, "messageID": mid, "turnID": turn_id,
+                "state": if d.deny.is_some() { "rejected" } else { "delivered" }
+            });
+            if d.deny.is_some() {
+                receipt["reason"] = json!({
+                    "type": "policy", "message": "Input was rejected by policy."
+                });
+            } else {
+                receipt["actualDelivery"] = json!(delivery);
+            }
+            evs.push(ev(sid, plasma_store::input::UPDATED, receipt));
+        }
         evs.push(part(sid, &mid, "text", "text", body));
         evs.extend(job.files.iter().enumerate().map(|(i, f)| {
             part(
@@ -459,7 +526,7 @@ impl Kernel {
         };
         let mut denied = false;
         for j in &jobs {
-            let (evs, deny) = self.user_message(sid, turn_id, j).await?;
+            let (evs, deny) = self.user_message(sid, turn_id, j, "steer").await?;
             self.append(evs).await?;
             denied |= deny.is_some();
         }
@@ -651,9 +718,8 @@ impl Kernel {
             let m = match self.model_for(&s).await {
                 Ok(m) => m,
                 Err(e) => {
-                    self.fail(sid, turn_id, step, None, None, &e.to_string())
-                        .await?;
-                    return Ok("failed");
+                    self.fail(sid, turn_id, step, None, None, &e).await?;
+                    return Err(e);
                 }
             };
             let mut req = ModelRequest {
@@ -700,16 +766,9 @@ impl Kernel {
                 )
                 .await?;
             if let Some(r) = d.deny {
-                self.fail(
-                    sid,
-                    turn_id,
-                    step,
-                    None,
-                    None,
-                    &format!("model request denied: {r}"),
-                )
-                .await?;
-                return Ok("failed");
+                let error = Error::Config(format!("model request denied: {r}"));
+                self.fail(sid, turn_id, step, None, None, &error).await?;
+                return Err(error);
             }
             if !d.context.is_empty() {
                 req.system = Some(
@@ -721,6 +780,10 @@ impl Kernel {
                         .join("\n\n"),
                 );
             }
+            if cancel.is_cancelled() {
+                return Ok("interrupted");
+            }
+            self.consume_inputs(sid, turn_id, &mid).await?;
             let mut tries = 0;
             let (acc, end) = loop {
                 let (acc, end) = self.call(sid, &mid, &m, &req, cancel).await;
@@ -752,7 +815,7 @@ impl Kernel {
                         "of": RETRIES,
                         "wait_ms": wait_ms,
                         "next_at": crate::now().saturating_add(wait_ms),
-                        "error": e.to_string(),
+                        "error": FailureCause::from(e).message,
                     }),
                 )])
                 .await?;
@@ -810,16 +873,10 @@ impl Kernel {
                     return Ok("interrupted");
                 }
                 End::Failed(e) => {
-                    self.fail(
-                        sid,
-                        turn_id,
-                        step,
-                        Some(&mid),
-                        Some(&acc.usage),
-                        &e.to_string(),
-                    )
-                    .await?;
-                    return Ok("failed");
+                    let error = Error::Provider(e);
+                    self.fail(sid, turn_id, step, Some(&mid), Some(&acc.usage), &error)
+                        .await?;
+                    return Err(error);
                 }
                 End::Done(f) => f,
             };
@@ -933,6 +990,7 @@ impl Kernel {
                         Err(e) => tool_part(sid, &mid, c, &input, "error", Some(&e.to_string())),
                     };
                     if let Ok(o) = &res {
+                        done.data["data"]["metadata"] = o.metadata.clone();
                         done.data["data"]["exit"] = json!(o.exit);
                         done.data["data"]["patch"] = json!(o.change.as_ref().map(Change::patch));
                         if let Some((p, t)) = &o.file {
@@ -1477,14 +1535,14 @@ impl Kernel {
         step: u32,
         mid: Option<&str>,
         usage: Option<&Usage>,
-        err: &str,
+        error: &Error,
     ) -> Result<()> {
-        let mut data = json!({ "turn_id": turn_id, "step": step, "message_id": mid, "error": err, "retryable": true });
+        let cause = FailureCause::from(error);
+        let mut data = json!({ "turn_id": turn_id, "step": step, "message_id": mid, "error": cause.message, "retryable": cause.retryable, "cause": cause });
         if let Some(u) = usage {
             data["usage"] = usage_json(u);
         }
         self.append(vec![ev(sid, kind::STEP_FAILED, data)]).await?;
-        self.error(sid, err);
         Ok(())
     }
 
@@ -1696,13 +1754,16 @@ fn model_finished(
                 }),
             }
         }
-        End::Failed(e) => ModelCompletion::Failed {
-            error: Some(Failure {
-                message: e.to_string(),
-                code: None,
-            }),
-            output: None,
-        },
+        End::Failed(e) => {
+            let cause = FailureCause::from(e);
+            ModelCompletion::Failed {
+                error: Some(Failure {
+                    message: cause.message,
+                    code: cause.status.map(|status| status.to_string()),
+                }),
+                output: None,
+            }
+        }
         End::Cancelled => ModelCompletion::Cancelled {
             reason: Some("interrupted".into()),
             output: None,

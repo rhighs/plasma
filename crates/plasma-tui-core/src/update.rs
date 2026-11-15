@@ -583,6 +583,11 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             Vec::new()
         }
         Msg::OverlayFilter { filter } => {
+            if state.overlays.top() == Some(Overlay::Search)
+                && let Some(search) = &mut state.search
+            {
+                search.query(&filter);
+            }
             if let Some(surface) = state.overlays.top_surface_mut() {
                 surface.set_filter(filter);
             }
@@ -599,6 +604,12 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 effects.push(Effect::FetchInspectContext { session_id });
             }
             effects
+        }
+        Msg::SearchScroll { delta } => {
+            if let Some(search) = &mut state.search {
+                search.scroll(delta);
+            }
+            Vec::new()
         }
         Msg::InspectScroll { delta } => {
             let Some(surface) = state
@@ -627,6 +638,12 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             Vec::new()
         }
         Msg::OverlayMove { delta } => {
+            if state.overlays.top() == Some(Overlay::Search) {
+                if let Some(search) = &mut state.search {
+                    search.navigate(delta);
+                }
+                return Vec::new();
+            }
             let rows = state
                 .overlays
                 .top_surface()
@@ -1299,6 +1316,12 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
                 effects.push(Effect::FetchModels);
             }
         }
+        Overlay::Search => {
+            state.search = Some(crate::search::Search::retained(
+                &state.transcript,
+                state.active_session().unwrap_or_default(),
+            ));
+        }
         Overlay::Agents => {
             if !state.sessions.loaded() {
                 state.sessions.begin();
@@ -1467,11 +1490,16 @@ fn overlay_accept(state: &mut AppState) -> Vec<Effect> {
             }
             switch_model(state, &model.provider_id, &model.model_id, None)
         }
+        Overlay::Palette | Overlay::Help if row.id == "latest" => {
+            state.overlays.pop();
+            slash::run_named(state, &row.id)
+        }
         Overlay::Palette => {
             state.composer.set_draft(format!("/{} ", row.id));
             state.overlays.pop();
             Vec::new()
         }
+        Overlay::Search => Vec::new(),
         Overlay::Help => {
             if row.kind == RowKind::Command {
                 state.composer.set_draft(format!("/{} ", row.id));
@@ -2672,6 +2700,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             None => Vec::new(),
         },
+        "session.input.updated" => Vec::new(),
         "session.inbox.enqueued" => match decode::<InboxEnqueued>(event) {
             Some(data) => {
                 let text = data.item.payload.get("text").and_then(Value::as_str);

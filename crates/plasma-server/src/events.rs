@@ -11,6 +11,10 @@ use serde_json::{Value, json};
 
 use crate::view;
 
+#[cfg(test)]
+#[path = "events_tests.rs"]
+mod tests;
+
 const OUTPUT_CAP: usize = 64 * 1024;
 
 #[derive(Default)]
@@ -32,6 +36,35 @@ pub struct Out {
 }
 
 impl Translator {
+    pub fn with_input(
+        &mut self,
+        reader: &plasma_store::Reader,
+        e: &Event,
+    ) -> plasma_store::Result<Vec<Out>> {
+        let mut out = self.durable(e);
+        if matches!(
+            e.kind.as_str(),
+            kind::PROMPT_QUEUED | kind::PROMPT_CANCELLED | plasma_store::input::UPDATED
+        ) && let Some(rid) = e.data["request_id"].as_str()
+            && let Some(receipt) = reader.input_at(&e.aggregate_id, rid, e.stream_seq)?.val
+        {
+            for frame in &mut out {
+                frame.seq = None;
+            }
+            out.push(Out {
+                seq: Some(e.stream_seq),
+                json: envelope(
+                    &format!("{}:input", e.id),
+                    "session.input.updated",
+                    e.created,
+                    receipt,
+                    None,
+                ),
+            });
+        }
+        Ok(out)
+    }
+
     pub fn signal(&mut self, s: &Signal) -> Vec<Out> {
         match s {
             Signal::Durable(e) => self.durable(e),
@@ -133,14 +166,20 @@ impl Translator {
                     "tokens": view::Tokens::from_usage(d.get("usage").unwrap_or(&Value::Null)).json(),
                 }),
             )],
-            kind::STEP_FAILED if !mid.is_empty() => vec![(
-                "session.step.failed",
-                json!({
+            kind::STEP_FAILED if !mid.is_empty() => {
+                let mut body = json!({
                     "sessionID": sid,
                     "assistantMessageID": mid,
                     "error": view::error(if d.get("aborted") == Some(&json!(true)) { "aborted" } else { "provider" }, d.get("error")),
-                }),
-            )],
+                });
+                if let Some(cause) = d.get("cause").and_then(|v| {
+                    serde_json::from_value::<plasma_protocol::FailureCause>(v.clone()).ok()
+                }) {
+                    body["recoverable"] = json!(cause.retryable);
+                    body["cause"] = json!(cause);
+                }
+                vec![("session.step.failed", body)]
+            }
             kind::TURN_FINISHED => {
                 let ended = match view::outcome(d.get("reason").and_then(Value::as_str)) {
                     "failed" => "session.execution.failed",
@@ -148,10 +187,16 @@ impl Translator {
                     _ => "session.execution.succeeded",
                 };
                 let mut body = json!({ "sessionID": sid });
-                if ended == "session.execution.failed"
-                    && let Some(e) = d.get("error").filter(|e| !e.is_null())
-                {
-                    body["error"] = e.clone();
+                if ended == "session.execution.failed" {
+                    if let Some(e) = d.get("error").filter(|e| !e.is_null()) {
+                        body["error"] = e.clone();
+                    }
+                    if let Some(cause) = d.get("cause").and_then(|v| {
+                        serde_json::from_value::<plasma_protocol::FailureCause>(v.clone()).ok()
+                    }) {
+                        body["recoverable"] = json!(cause.retryable);
+                        body["cause"] = json!(cause);
+                    }
                 }
                 vec![
                     (ended, body),

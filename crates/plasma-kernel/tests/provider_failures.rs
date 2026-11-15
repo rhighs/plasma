@@ -1,0 +1,281 @@
+#![allow(clippy::unwrap_used)]
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures_util::future::BoxFuture;
+use plasma_kernel::{Config, Delivery, Hook, Kernel, Lifecycle, NewSession, Outcome, Signal, kind};
+use plasma_provider::{Auth, Cell, Model, Reasoning, Wire};
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio::sync::{broadcast, mpsc};
+
+type Test = Result<(), Box<dyn std::error::Error>>;
+
+#[derive(Debug)]
+struct Capture(mpsc::UnboundedSender<Lifecycle>);
+
+impl Hook for Capture {
+    fn actor(&self) -> &str {
+        "capture"
+    }
+
+    fn revision(&self) -> &str {
+        "1"
+    }
+
+    fn delivery(&self, method: &str) -> Option<Delivery> {
+        matches!(method, "model.finished" | "run.finished" | "error.occurred")
+            .then_some(Delivery::Notification)
+    }
+
+    fn call<'a>(&'a self, event: &'a Lifecycle) -> BoxFuture<'a, Result<Outcome, String>> {
+        Box::pin(async move {
+            self.0.send(event.clone()).map_err(|e| e.to_string())?;
+            Ok(Outcome::Noop)
+        })
+    }
+}
+
+async fn serve(
+    status: u16,
+    count: usize,
+    retry_after: u32,
+) -> Result<(String, tokio::task::JoinHandle<usize>), std::io::Error> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}/v1?api_key=url-secret", listener.local_addr()?);
+    let task = tokio::spawn(async move {
+        for _ in 0..count {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = Vec::new();
+            let mut chunk = [0; 8192];
+            loop {
+                let n = socket.read(&mut chunk).await.unwrap();
+                assert_ne!(n, 0);
+                buf.extend_from_slice(&chunk[..n]);
+                let headers = String::from_utf8_lossy(&buf);
+                if let Some(end) = headers.find("\r\n\r\n") {
+                    let len = headers[..end]
+                        .lines()
+                        .find_map(|line| {
+                            line.to_ascii_lowercase()
+                                .strip_prefix("content-length:")?
+                                .trim()
+                                .parse::<usize>()
+                                .ok()
+                        })
+                        .unwrap();
+                    if buf.len() >= end + 4 + len {
+                        break;
+                    }
+                }
+            }
+            let body = json!({"error":{"message":format!("Authorization: Bearer body-secret {}", "x".repeat(10_000)),"api_key":"key-secret"}}).to_string();
+            let response = format!(
+                "HTTP/1.1 {status} Failure\r\ncontent-type: application/json\r\nretry-after: {retry_after}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+            socket.shutdown().await.unwrap();
+        }
+        count
+    });
+    Ok((url, task))
+}
+
+async fn open(
+    tmp: &tempfile::TempDir,
+    url: &str,
+) -> Result<(Kernel, String, mpsc::UnboundedReceiver<Lifecycle>), Box<dyn std::error::Error>> {
+    plasma_provider::save_key(
+        &tmp.path().join("credentials"),
+        "local",
+        "credential-secret",
+    )?;
+    let cell = Cell {
+        name: "local".into(),
+        wire: Wire::OpenaiChat,
+        base_url: url.into(),
+        auth: Auth::Key {
+            env: "PLASMA_FAILURE_TEST_KEY".into(),
+            header: None,
+        },
+        headers: vec![("Authorization".into(), "Bearer header-secret".into())],
+        models: vec![Model {
+            id: "m".into(),
+            ..Model::default()
+        }],
+        reasoning: Reasoning::default(),
+    };
+    let mut cfg = Config::new(vec![cell], tmp.path().join("credentials"));
+    cfg.model = Some("local/m".into());
+    let (tx, rx) = mpsc::unbounded_channel();
+    cfg.hooks.push(Arc::new(Capture(tx)));
+    let k = Kernel::open(&tmp.path().join("data"), cfg)?;
+    let sid = k
+        .create(NewSession {
+            directory: tmp.path().display().to_string(),
+            ..NewSession::default()
+        })
+        .await?;
+    Ok((k, sid, rx))
+}
+
+async fn until(
+    rx: &mut broadcast::Receiver<Signal>,
+    wanted: &str,
+) -> Result<Value, Box<dyn std::error::Error>> {
+    Ok(tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match rx.recv().await? {
+                Signal::Durable(e) if e.kind == wanted => {
+                    return Ok::<_, broadcast::error::RecvError>(e.data);
+                }
+                Signal::Live { kind, data, .. } if kind == wanted => return Ok(data),
+                _ => {}
+            }
+        }
+    })
+    .await??)
+}
+
+#[tokio::test]
+async fn http_failures_keep_the_same_safe_cause_and_retryability_through_turn_completion() -> Test {
+    for (status, requests, retryable) in [(400, 1, false), (429, 9, true)] {
+        let tmp = tempfile::tempdir()?;
+        let (url, server) = serve(status, requests, 0).await?;
+        let (k, sid, mut hooks) = open(&tmp, &url).await?;
+        let mut rx = k.subscribe();
+        k.prompt(&sid, "request", "go").await?;
+        let done = until(&mut rx, kind::TURN_FINISHED).await?;
+        assert_eq!(server.await?, requests);
+        assert_eq!(done["reason"], "failed");
+        let message = format!("provider returned HTTP {status}");
+        let cause =
+            json!({"type":"provider","message":message,"status":status,"retryable":retryable});
+        assert_eq!(done["cause"], cause);
+        assert_eq!(done["error"], message);
+        assert_eq!(done["retryable"], retryable);
+        assert_eq!(k.reader().await?.session(&sid)?.val.unwrap().status, "idle");
+        assert!(message.len() < 100);
+        let events = k.reader().await?.aggregate(&sid)?;
+        let steps: Vec<_> = events
+            .iter()
+            .filter(|e| e.kind == kind::STEP_FAILED)
+            .collect();
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0].data["cause"], cause);
+        assert_eq!(steps[0].data["error"], done["error"]);
+        assert_eq!(steps[0].data["retryable"], retryable);
+        assert_eq!(steps[0].data["turn_id"], done["turn_id"]);
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| e.kind == kind::TURN_FINISHED)
+                .count(),
+            1
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| e.kind == kind::STEP_RETRYING)
+                .count(),
+            requests - 1
+        );
+        assert!(!events.iter().any(|e| e.kind == kind::STEP_FINISHED));
+        let text = serde_json::to_string(&events.iter().map(|e| &e.data).collect::<Vec<_>>())?;
+        for secret in [
+            "body-secret",
+            "credential-secret",
+            "key-secret",
+            "header-secret",
+            "url-secret",
+            "Authorization",
+        ] {
+            assert!(!text.contains(secret), "{secret} leaked");
+        }
+        for _ in 0..3 {
+            let event = tokio::time::timeout(Duration::from_secs(10), hooks.recv())
+                .await?
+                .ok_or("missing lifecycle event")?;
+            let value = event.params().to_string();
+            assert!(value.contains(&message), "{value}");
+            assert!(!value.contains("-secret"), "{value}");
+            if let Lifecycle::RunFinished(_) = event {
+                assert!(value.contains("failed"), "{value}");
+            }
+        }
+        k.shutdown().await;
+        drop(k);
+        let (k, _, _) = open(&tmp, &url).await?;
+        let recovered = k.reader().await?.aggregate(&sid)?;
+        assert_eq!(
+            recovered
+                .iter()
+                .find(|e| e.kind == kind::TURN_FINISHED)
+                .unwrap()
+                .data["cause"],
+            cause
+        );
+        k.shutdown().await;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn credential_failure_keeps_its_provider_type_at_admission() -> Test {
+    let tmp = tempfile::tempdir()?;
+    let (k, sid, _) = open(&tmp, "http://127.0.0.1:1/v1").await?;
+    std::fs::write(tmp.path().join("credentials/local"), [0xff])?;
+    assert!(matches!(
+        k.prompt(&sid, "request", "go").await,
+        Err(plasma_kernel::Error::Provider(
+            plasma_provider::Error::MissingKey { .. }
+        ))
+    ));
+    assert_eq!(k.reader().await?.session(&sid)?.val.unwrap().status, "idle");
+    assert!(
+        !k.reader()
+            .await?
+            .aggregate(&sid)?
+            .iter()
+            .any(|e| e.kind == kind::TURN_STARTED)
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancellation_during_provider_retry_stays_interrupted() -> Test {
+    let tmp = tempfile::tempdir()?;
+    let (url, server) = serve(429, 1, 60).await?;
+    let (k, sid, _) = open(&tmp, &url).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "request", "go").await?;
+    until(&mut rx, kind::STEP_RETRYING).await?;
+    assert!(k.interrupt(&sid));
+    let done = until(&mut rx, kind::TURN_FINISHED).await?;
+    assert_eq!(server.await?, 1);
+    assert_eq!(done["reason"], "interrupted");
+    assert!(done.get("cause").is_none());
+    assert!(done.get("error").is_none());
+    let events = k.reader().await?.aggregate(&sid)?;
+    let failed: Vec<_> = events
+        .iter()
+        .filter(|e| e.kind == kind::STEP_FAILED)
+        .collect();
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0].data["aborted"], true);
+    assert_eq!(failed[0].data["retryable"], true);
+    assert_eq!(k.reader().await?.session(&sid)?.val.unwrap().status, "idle");
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e.kind == kind::TURN_FINISHED)
+            .count(),
+        1
+    );
+    k.shutdown().await;
+    Ok(())
+}

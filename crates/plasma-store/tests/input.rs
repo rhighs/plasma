@@ -1,0 +1,79 @@
+use plasma_store::{NewEvent, Store, input, kind};
+use serde_json::{Value, json};
+
+type R = Result<(), Box<dyn std::error::Error>>;
+
+fn event(id: &str, kind: &str, data: Value) -> NewEvent {
+    NewEvent {
+        id: id.into(),
+        aggregate_id: "s".into(),
+        kind: kind.into(),
+        version: 1,
+        data,
+    }
+}
+
+#[test]
+fn receipts_replay_at_their_cursor_and_survive_rebuild_and_reopen() -> R {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    let reader = store.reader()?;
+    assert_eq!(reader.input("s", "r")?.val, None);
+    let events = store.append(vec![
+        event("session", kind::SESSION_CREATED, json!({"title":"s","directory":"/tmp"})),
+        event("queued", "prompt.queued", json!({"request_id":"r","steer":true})),
+        event("admitted", input::UPDATED, json!({"request_id":"r","admission":"steering"})),
+        event("message", kind::MESSAGE_CREATED, json!({"id":"m","role":"user","request_id":"r"})),
+        event("delivered", input::UPDATED, json!({"request_id":"r","state":"delivered","messageID":"m","turnID":"t","actualDelivery":"nextTurn"})),
+        event("consumed", input::UPDATED, json!({"request_id":"r","state":"consumed","firstStepID":"step"})),
+    ])?;
+    let early = reader
+        .input_at("s", "r", events[1].stream_seq)?
+        .val
+        .ok_or("missing early receipt")?;
+    assert_eq!(early["state"], "admitted");
+    assert_eq!(early["intent"], "steer");
+    assert!(early.get("turnID").is_none());
+    assert!(early.get("firstStepID").is_none());
+    let final_receipt = reader.input("s", "r")?.val;
+    let final_value = final_receipt.as_ref().ok_or("missing final receipt")?;
+    assert_eq!(final_value["state"], "consumed");
+    assert_eq!(final_value["actualDelivery"], "nextTurn");
+    store.rebuild()?;
+    assert_eq!(reader.input("s", "r")?.val, final_receipt);
+    drop(reader);
+    drop(store);
+    let store = Store::open(dir.path())?;
+    assert_eq!(store.reader()?.input("s", "r")?.val, final_receipt);
+    Ok(())
+}
+
+#[test]
+fn legacy_message_only_receipts_do_not_invent_turns_or_steps() -> R {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    store.append(vec![
+        event(
+            "s",
+            kind::SESSION_CREATED,
+            json!({"title":"s","directory":"/tmp"}),
+        ),
+        event("q", "prompt.queued", json!({"request_id":"r"})),
+        event(
+            "m",
+            kind::MESSAGE_CREATED,
+            json!({"id":"m","role":"user","request_id":"r","denied":true}),
+        ),
+    ])?;
+    let receipt = store
+        .reader()?
+        .input("s", "r")?
+        .val
+        .ok_or("missing legacy receipt")?;
+    assert_eq!(receipt["state"], "rejected");
+    for key in ["turnID", "firstStepID", "actualDelivery", "admission"] {
+        assert!(receipt.get(key).is_none(), "{key}");
+    }
+    assert_eq!(store.reader()?.input("s", "unknown")?.val, None);
+    Ok(())
+}

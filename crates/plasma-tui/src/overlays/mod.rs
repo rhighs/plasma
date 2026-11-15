@@ -12,6 +12,7 @@ mod inspect;
 pub mod manage;
 pub mod models;
 pub mod permission;
+mod search;
 pub mod sessions;
 mod settings;
 mod stems;
@@ -49,6 +50,9 @@ pub fn view_in(
     theme: Theme,
 ) -> Option<OverlayView> {
     let surface = state.overlays.top_surface()?;
+    if surface.kind() == plasma_tui_core::Overlay::Search {
+        return Some(search::view(state, width, rows, theme));
+    }
     if surface.kind() == plasma_tui_core::Overlay::Inspect {
         return Some(inspect::view(
             state,
@@ -84,6 +88,7 @@ pub fn view_in(
                     answer::lines(&items, surface.selected(), width, theme)
                 }
                 plasma_tui_core::Overlay::Inspect
+                | plasma_tui_core::Overlay::Search
                 | plasma_tui_core::Overlay::AgentPicker
                 | plasma_tui_core::Overlay::Skills
                 | plasma_tui_core::Overlay::Mcp
@@ -172,7 +177,11 @@ pub fn footer(kind: plasma_tui_core::Overlay, theme: Theme) -> Line<'static> {
         Overlay::Themes => Some("apply"),
         Overlay::Effort => Some("set effort"),
         Overlay::Settings => Some("change"),
-        Overlay::Inspect | Overlay::Approvals | Overlay::Answer | Overlay::Goal => None,
+        Overlay::Search
+        | Overlay::Inspect
+        | Overlay::Approvals
+        | Overlay::Answer
+        | Overlay::Goal => None,
     };
     let separator = format!(" {} ", theme.separator());
     let mut parts: Vec<String> = Vec::new();

@@ -77,6 +77,18 @@ fn every_name_and_alias_is_unique() {
 }
 
 #[test]
+fn latest_follows_retained_output_without_sending_a_prompt() {
+    let mut state = ready();
+    state.scroll.measure(100, 8);
+    state.scroll.scroll(-20);
+    assert!(!state.scroll.following());
+    assert!(submitted(&mut state, "/latest").is_empty());
+    assert!(state.scroll.following());
+    assert!(state.composer.draft().is_empty());
+    assert!(state.overlays.is_empty());
+}
+
+#[test]
 fn a_word_without_a_slash_stays_a_prompt() {
     let mut state = ready();
     let effects = submitted(&mut state, "clear");

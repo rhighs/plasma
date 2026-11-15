@@ -306,6 +306,9 @@ pub enum Msg {
         delta: isize,
     },
     InspectRefresh,
+    SearchScroll {
+        delta: isize,
+    },
     /// Activate the selected row of the top overlay.
     OverlayAccept,
     /// `←` `→` in the top overlay: the `/inspect` tab or the selected

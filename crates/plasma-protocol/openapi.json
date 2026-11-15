@@ -6041,6 +6041,54 @@
         "summary": "Diff session turns"
       }
     },
+    "/api/session/{sessionID}/input/{requestID}": {
+      "get": {
+        "tags": [
+          "session"
+        ],
+        "operationId": "session.input.get",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "requestID",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Persisted receipt, or null for an unknown request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Session.Input"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get an input receipt"
+      }
+    },
     "/api/session/{sessionID}/inbox": {
       "get": {
         "tags": ["session"],
@@ -31484,6 +31532,87 @@
         "type": "string",
         "enum": ["steer", "queue"]
       },
+      "Session.Input": {
+        "nullable": true,
+        "type": "object",
+        "properties": {
+          "sessionID": {
+            "type": "string"
+          },
+          "requestID": {
+            "type": "string"
+          },
+          "messageID": {
+            "type": "string"
+          },
+          "turnID": {
+            "type": "string"
+          },
+          "firstStepID": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "enum": [
+              1
+            ]
+          },
+          "intent": {
+            "type": "string",
+            "enum": [
+              "steer",
+              "queue"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "admitted",
+              "delivered",
+              "consumed",
+              "cancelled",
+              "rejected"
+            ]
+          },
+          "admission": {
+            "type": "string",
+            "enum": [
+              "started",
+              "steering",
+              "queued"
+            ]
+          },
+          "actualDelivery": {
+            "type": "string",
+            "enum": [
+              "steer",
+              "nextTurn"
+            ]
+          },
+          "reason": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "message"
+            ]
+          }
+        },
+        "required": [
+          "sessionID",
+          "requestID",
+          "revision",
+          "intent",
+          "state"
+        ]
+      },
       "Session.Inbox.Info": {
         "anyOf": [
           {
@@ -34067,8 +34196,21 @@
         "required": ["_tag", "message"],
         "additionalProperties": false
       },
+      "FailureCause": {
+        "type": "object",
+        "description": "Bounded sanitized failure summary; never a provider response body, URL or authentication diagnostic.",
+        "properties": {
+          "type": { "type": "string", "enum": ["provider", "execution"] },
+          "message": { "type": "string", "maxLength": 512 },
+          "retryable": { "type": "boolean" },
+          "status": { "type": "integer", "minimum": 100, "maximum": 599 }
+        },
+        "required": ["type", "message", "retryable"],
+        "additionalProperties": false
+      },
       "V2EventEncoded": {
         "type": "string",
+        "description": "JSON SSE envelope. session.input.updated data is a Session.Input receipt projected at the event cursor. session.step.failed and session.execution.failed data may include cause (FailureCause) and recoverable (boolean, equal to cause.retryable). The legacy step error object and execution error string are unchanged. Older failures and interruptions may omit these fields.",
         "contentMediaType": "application/json"
       },
       "Vcs.Base": {

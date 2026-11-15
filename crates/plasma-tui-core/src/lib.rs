@@ -23,6 +23,7 @@ pub mod overlay;
 pub mod prompt;
 pub mod report;
 pub mod scroll;
+pub mod search;
 pub mod session;
 pub mod settings;
 pub mod slash;

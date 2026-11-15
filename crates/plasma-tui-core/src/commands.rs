@@ -107,6 +107,13 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     client("exit", &["quit", "q"], Group::App, "", "Quit the client"),
     client(
+        "search",
+        &[],
+        Group::Session,
+        "",
+        "Search retained history in a read-only view",
+    ),
+    client(
         "settings",
         &[],
         Group::App,
@@ -140,6 +147,13 @@ pub const COMMANDS: &[CommandSpec] = &[
         Group::App,
         "",
         "Draw an inline viewport under the terminal's scrollback",
+    ),
+    client(
+        "latest",
+        &[],
+        Group::Conversation,
+        "",
+        "Jump to latest output (End)",
     ),
     client(
         "new",

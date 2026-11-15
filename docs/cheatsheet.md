@@ -189,6 +189,7 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 
 | Command | Aliases | Key | Source | What it does |
 |---|---|---|---|---|
+| `/search` |  |  | client | Search retained history in a read-only view. |
 | `/new` |  |  | client | Start a new session with the next prompt, keeping the model and agent. |
 | `/clear` | `/reset` |  | client | Like /new, and clear the screen. |
 | `/sessions` | `/resume`, `/continue` | `ctrl+s` | client | Switch to a session in any directory; tab limits the list to this one. |
@@ -204,6 +205,7 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 
 | Command | Aliases | Key | Source | What it does |
 |---|---|---|---|---|
+| `/latest` |  |  | client | Jump to latest output (End). |
 | `/goal [text\|status\|clear\|pause\|resume]` |  |  | client | Show, set, clear, pause or resume the session goal. |
 | `/btw <question>` |  |  | client | Ask a side question; the answer is not added to the session. |
 | `/undo` | `/revert` |  | client | Take back the last prompt and put its text in the draft. |

@@ -352,13 +352,24 @@ pub fn tool_state(d: &Value) -> Value {
             "status": "error",
             "input": input,
             "error": { "type": "tool", "message": output },
+            "metadata": tool_metadata(d),
         }),
-        _ => json!({ "status": "running", "input": input }),
+        _ => json!({ "status": "running", "input": input, "metadata": tool_metadata(d) }),
     }
 }
 
 pub fn tool_metadata(d: &Value) -> Value {
-    json!({ "exit": d.get("exit"), "patch": d.get("patch") })
+    let mut metadata = d
+        .get("metadata")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    for key in ["exit", "patch"] {
+        if let Some(value) = d.get(key) {
+            metadata.insert(key.into(), value.clone());
+        }
+    }
+    Value::Object(metadata)
 }
 
 pub fn finish(f: Option<&str>) -> &'static str {

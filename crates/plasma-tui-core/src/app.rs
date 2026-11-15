@@ -1103,6 +1103,7 @@ pub struct AppState {
     pub sessions: Sessions,
     pub active_session: Option<String>,
     pub transcript: Transcript,
+    pub search: Option<crate::search::Search>,
     pub composer: Composer,
     pub catalog: Catalog,
     pub inspect_context: Option<(String, Result<plasma_protocol::ContextBreakdown, String>)>,

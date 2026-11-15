@@ -1,6 +1,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
+use serde_json::json;
 use tokio::io::AsyncBufReadExt;
 
 use crate::permission::check;
@@ -59,10 +60,13 @@ pub(crate) async fn read(args: ReadArgs, ctx: &Ctx) -> Result<Output, Error> {
         }
         o => usize::try_from(o).unwrap_or(1).max(1),
     };
-    let (mut out, total) = window(&t, ctx, start, start.saturating_add(limit)).await?;
+    let (mut out, total, mut truncated) =
+        window(&t, ctx, start, start.saturating_add(limit)).await?;
     if let (true, Some(n)) = (out.is_empty() && start > 1, total) {
         let tail = n.saturating_sub(PAST_END - 1).max(1);
-        out = window(&t, ctx, tail, tail + PAST_END).await?.0;
+        let window = window(&t, ctx, tail, tail + PAST_END).await?;
+        out = window.0;
+        truncated = window.2;
         out.insert_str(
             0,
             &format!(
@@ -75,6 +79,7 @@ pub(crate) async fn read(args: ReadArgs, ctx: &Ctx) -> Result<Output, Error> {
     }
     Ok(Output {
         text: out,
+        metadata: json!({ "truncated": truncated }),
         file: seen.map(|m| (t.path, m)),
         ..Output::default()
     })
@@ -85,7 +90,7 @@ async fn window(
     ctx: &Ctx,
     start: usize,
     end: usize,
-) -> Result<(String, Option<usize>), Error> {
+) -> Result<(String, Option<usize>, bool), Error> {
     let file = tokio::fs::File::open(&t.path)
         .await
         .map_err(|err| missing(t, ctx, err))?;
@@ -101,6 +106,7 @@ async fn window(
     let mut out = String::new();
     let mut buf = Vec::new();
     let mut n = 0;
+    let mut truncated = false;
     loop {
         buf.clear();
         let len = src
@@ -108,7 +114,7 @@ async fn window(
             .await
             .map_err(|err| io(&t.subject, err))?;
         if len == 0 {
-            return Ok((out, Some(n)));
+            return Ok((out, Some(n), truncated));
         }
         n += 1;
         if n < start {
@@ -116,7 +122,7 @@ async fn window(
         }
         if n >= end || out.len() >= READ_BYTES {
             out.push_str(&format!("(more lines; continue with offset {n})\n"));
-            return Ok((out, None));
+            return Ok((out, None, true));
         }
         let line = match buf.strip_suffix(b"\n") {
             Some(l) => l.strip_suffix(b"\r").unwrap_or(l),
@@ -124,7 +130,10 @@ async fn window(
         };
         let line = String::from_utf8_lossy(line);
         match line.char_indices().nth(LINE_CHARS) {
-            Some((cut, _)) => out.push_str(&format!("{n}\t{}…\n", &line[..cut])),
+            Some((cut, _)) => {
+                truncated = true;
+                out.push_str(&format!("{n}\t{}…\n", &line[..cut]));
+            }
             None => out.push_str(&format!("{n}\t{line}\n")),
         }
     }
@@ -240,7 +249,7 @@ pub(crate) async fn write(args: WriteArgs, ctx: &Ctx) -> Result<Output, Error> {
             before,
             after: args.content,
         }),
-        exit: None,
+        ..Output::default()
     })
 }
 
@@ -303,7 +312,7 @@ pub(crate) async fn edit(args: EditArgs, ctx: &Ctx) -> Result<Output, Error> {
             before: Some(before),
             after,
         }),
-        exit: None,
+        ..Output::default()
     })
 }
 

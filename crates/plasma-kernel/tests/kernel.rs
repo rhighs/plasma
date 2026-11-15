@@ -339,7 +339,11 @@ async fn a_prompt_runs_one_turn_and_counts_usage_once() -> Test {
     until(&mut rx, kind::TURN_FINISHED).await?;
 
     let evs = events(&k, &sid).await?;
-    let order: Vec<&str> = evs.iter().map(|e| e.kind.as_str()).collect();
+    let order: Vec<&str> = evs
+        .iter()
+        .filter(|e| e.kind != plasma_store::input::UPDATED)
+        .map(|e| e.kind.as_str())
+        .collect();
     assert_eq!(
         order,
         [

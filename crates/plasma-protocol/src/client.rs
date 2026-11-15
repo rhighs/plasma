@@ -277,6 +277,18 @@ operation!(
     &[]
 );
 operation!(
+    SESSION_INPUT,
+    "session.input.get",
+    Get,
+    "/api/session/{sessionID}/input/{requestID}",
+    Envelope,
+    200,
+    SchemaCheck::EnvelopeRef("Session.Input"),
+    &[],
+    QUERY_NONE,
+    &[]
+);
+operation!(
     SESSION_PROMPT,
     "session.prompt",
     Post,
@@ -1325,6 +1337,7 @@ pub const OPERATIONS: &[&OperationSpec] = &[
     &SESSION_GET,
     &SESSION_MESSAGES,
     &SESSION_PROMPT,
+    &SESSION_INPUT,
     &SESSION_COMMAND,
     &SESSION_SHELL,
     &SESSION_MODEL,
@@ -1803,6 +1816,17 @@ impl Client {
         )
         .await
         .map(|envelope| envelope.data)
+    }
+
+    pub async fn input(
+        &self,
+        session_id: &str,
+        request_id: &str,
+    ) -> Result<Option<crate::InputReceipt>> {
+        let path = render_path(SESSION_INPUT.path, &[session_id, request_id]);
+        self.get::<DataEnvelope<Option<crate::InputReceipt>>>(&SESSION_INPUT, &path, None)
+            .await
+            .map(|envelope| envelope.data)
     }
 
     /// `POST /api/session/:sessionID/interrupt`.

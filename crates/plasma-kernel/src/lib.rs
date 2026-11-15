@@ -12,6 +12,7 @@ mod context;
 mod goal;
 mod history;
 mod hooks;
+mod input;
 pub mod mcpcfg;
 pub mod mcpimport;
 mod notify;
@@ -883,6 +884,7 @@ impl Kernel {
         {
             return Err(Error::QueueFull(sid.to_owned()));
         }
+        let intent = if job.steer { "steer" } else { "queue" };
         if job.synthetic.is_none() && job.command.is_none() && s.parent_id.is_none() {
             job.agent = agent::mentioned(&agent::defs(Path::new(&s.directory)), text)
                 .map(|d| d.name.clone());
@@ -890,7 +892,7 @@ impl Kernel {
         }
         let mut data = json!({
             "request_id": request_id, "text": text,
-            "files": job.files, "steer": job.steer, "agent": job.agent,
+            "files": job.files, "steer": job.steer, "agent": job.agent, "intent": intent,
         });
         if let Some(c) = &job.command {
             data["command"] = json!({ "name": c.name, "args": c.args });
@@ -915,7 +917,11 @@ impl Kernel {
         };
         job.request_id = Some(request_id.to_owned());
         job.text = Some(text.to_owned());
-        self.admit(sid, job)
+        let steer = job.steer;
+        let admission = self.admit(sid, job)?;
+        self.input_admitted(sid, request_id, admission, steer)
+            .await?;
+        Ok(admission)
     }
 
     /// Runs a user command in the session's directory as a turn of its own,
@@ -1383,7 +1389,7 @@ impl Kernel {
         let mut model = self.describe_model(model)?;
         model.key = plasma_provider::key(&self.inner.http, &model.cell, &self.inner.cfg.cred_dir)
             .await
-            .map_err(|e| Error::NoModel(e.to_string()))?;
+            .map_err(Error::Provider)?;
         Ok(model)
     }
 
@@ -1505,6 +1511,18 @@ fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
                     "retryable": true,
                 }),
             ));
+        }
+        for queued in evs.iter().filter(|e| e.kind == kind::PROMPT_QUEUED) {
+            if let Some(rid) = queued.data["request_id"].as_str()
+                && let Some(receipt) = read.input(&s.id, rid)?.val
+                && receipt["state"] == "delivered"
+            {
+                out.push(ev(&s.id, plasma_store::input::UPDATED, json!({
+                    "request_id": rid, "state": "rejected", "reason": {
+                        "type": "restart", "message": "Server restarted before provider dispatch."
+                    }
+                })));
+            }
         }
         out.push(ev(
             &s.id,

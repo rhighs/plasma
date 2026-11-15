@@ -9,7 +9,7 @@ use plasma_kernel::{
     kind,
 };
 use plasma_provider::{Auth, Cell, Model, Reasoning, Wire};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -146,7 +146,14 @@ async fn full_queue_duplicate_is_a_noop() {
     let sid = session(&k, &dir).await;
     k.prompt(&sid, "running", "first").await.unwrap();
     replay.received(1).await;
-    k.prompt(&sid, "waiting", "second").await.unwrap();
+    k.prompt_files(&sid, "waiting", "second", vec![], false)
+        .await
+        .unwrap();
+    let admitted = k.input(&sid, "waiting").await.unwrap().unwrap();
+    assert_eq!(admitted["state"], "admitted");
+    assert_eq!(admitted["intent"], "queue");
+    assert_eq!(admitted["admission"], "queued");
+    assert!(admitted.get("turnID").is_none());
     let before = k.reader().await.unwrap().aggregate(&sid).unwrap().len();
     assert_eq!(
         k.prompt(&sid, "waiting", "changed").await.unwrap(),
@@ -160,6 +167,7 @@ async fn full_queue_duplicate_is_a_noop() {
         k.reader().await.unwrap().aggregate(&sid).unwrap().len(),
         before
     );
+    assert_eq!(k.input(&sid, "waiting").await.unwrap(), Some(admitted));
     assert!(matches!(
         k.prompt(&sid, "new", "third").await,
         Err(Error::QueueFull(_))
@@ -174,7 +182,28 @@ async fn full_queue_duplicate_is_a_noop() {
         Admission::Duplicate
     );
     assert_eq!(replay.requests.lock().unwrap().len(), 2);
+    let receipt = k.input(&sid, "waiting").await.unwrap().unwrap();
+    assert_consumed(&k, &sid, &receipt, "nextTurn").await;
+    let first = k.input(&sid, "running").await.unwrap().unwrap();
+    assert_ne!(receipt["turnID"], first["turnID"]);
     k.shutdown().await;
+}
+
+async fn assert_consumed(k: &Kernel, sid: &str, receipt: &Value, delivery: &str) {
+    assert_eq!(receipt["state"], "consumed");
+    assert_eq!(receipt["actualDelivery"], delivery);
+    assert!(receipt.get("reason").is_none());
+    let events = k.reader().await.unwrap().aggregate(sid).unwrap();
+    let step = events
+        .iter()
+        .find(|e| e.kind == kind::STEP_STARTED && e.data["message_id"] == receipt["firstStepID"])
+        .unwrap();
+    assert_eq!(step.data["turn_id"], receipt["turnID"]);
+    let message = events
+        .iter()
+        .find(|e| e.kind == kind::MESSAGE_CREATED && e.data["id"] == receipt["messageID"])
+        .unwrap();
+    assert_eq!(message.data["request_id"], receipt["requestID"]);
 }
 
 #[derive(Debug)]
@@ -235,6 +264,11 @@ async fn denied_then_allowed_keeps_audit_without_provider_history() {
             .iter()
             .any(|e| e.kind == kind::TURN_FINISHED && e.data["reason"] == "denied")
     );
+    let receipt = k.input(&sid, "denied").await.unwrap().unwrap();
+    assert_eq!(receipt["state"], "rejected");
+    assert_eq!(receipt["reason"]["type"], "policy");
+    assert!(receipt.get("actualDelivery").is_none());
+    assert!(receipt.get("firstStepID").is_none());
     let messages = k.reader().await.unwrap().messages(&sid).unwrap().val;
     assert!(
         messages.iter().any(|m| m.data["denied"] == true
@@ -348,5 +382,175 @@ async fn restart_uses_captured_attachments_and_delivery_metadata() {
             .count(),
         1
     );
+    let receipt = recovered.input(&sid, "snapshot").await.unwrap().unwrap();
+    assert_consumed(&recovered, &sid, &receipt, "nextTurn").await;
+    assert_eq!(receipt["intent"], "steer");
+    assert_eq!(receipt["admission"], "steering");
+    let prior = events
+        .iter()
+        .find(|e| e.kind == kind::TURN_STARTED)
+        .unwrap();
+    assert_ne!(receipt["turnID"], prior.data["turn_id"]);
+    let count = recovered
+        .reader()
+        .await
+        .unwrap()
+        .aggregate(&sid)
+        .unwrap()
+        .len();
+    assert_eq!(
+        recovered
+            .prompt(&sid, "snapshot", "retry lost acknowledgement")
+            .await
+            .unwrap(),
+        Admission::Duplicate
+    );
+    assert_eq!(
+        count,
+        recovered
+            .reader()
+            .await
+            .unwrap()
+            .aggregate(&sid)
+            .unwrap()
+            .len()
+    );
+    assert_eq!(
+        Some(receipt),
+        recovered.input(&sid, "snapshot").await.unwrap()
+    );
     recovered.shutdown().await;
+}
+
+#[tokio::test]
+async fn receipts_follow_actual_steering_and_next_turn_delivery() {
+    let replay = Replay::new().await;
+    let dir = TempDir::new().unwrap();
+    let k = Kernel::open(&dir.path().join("store"), replay.config(&dir)).unwrap();
+    let sid = session(&k, &dir).await;
+    k.prompt(&sid, "start", "first").await.unwrap();
+    replay.received(1).await;
+    k.prompt_files(&sid, "steer", "adjust", vec![], true)
+        .await
+        .unwrap();
+    k.prompt_files(&sid, "queue", "later", vec![], false)
+        .await
+        .unwrap();
+    assert_eq!(
+        k.input(&sid, "steer").await.unwrap().unwrap()["admission"],
+        "steering"
+    );
+    replay.gate.add_permits(3);
+    idle(&k, &sid).await;
+    let first = k.input(&sid, "start").await.unwrap().unwrap();
+    let steer = k.input(&sid, "steer").await.unwrap().unwrap();
+    let queue = k.input(&sid, "queue").await.unwrap().unwrap();
+    assert_consumed(&k, &sid, &first, "nextTurn").await;
+    assert_consumed(&k, &sid, &steer, "steer").await;
+    assert_consumed(&k, &sid, &queue, "nextTurn").await;
+    assert_eq!(first["turnID"], steer["turnID"]);
+    assert_ne!(first["firstStepID"], steer["firstStepID"]);
+    assert_ne!(first["turnID"], queue["turnID"]);
+    assert_eq!(replay.requests.lock().unwrap().len(), 3);
+    k.shutdown().await;
+}
+
+#[tokio::test]
+async fn cancelled_and_unknown_receipts_do_not_claim_delivery() {
+    let replay = Replay::new().await;
+    let dir = TempDir::new().unwrap();
+    let k = Kernel::open(&dir.path().join("store"), replay.config(&dir)).unwrap();
+    let sid = session(&k, &dir).await;
+    assert_eq!(k.input(&sid, "unknown").await.unwrap(), None);
+    k.prompt(&sid, "start", "first").await.unwrap();
+    replay.received(1).await;
+    k.prompt(&sid, "cancel", "later").await.unwrap();
+    assert!(k.cancel_queued(&sid, "cancel").await.unwrap());
+    let receipt = k.input(&sid, "cancel").await.unwrap().unwrap();
+    assert_eq!(receipt["state"], "cancelled");
+    assert!(receipt.get("turnID").is_none());
+    assert!(receipt.get("messageID").is_none());
+    assert!(receipt.get("firstStepID").is_none());
+    assert_eq!(
+        k.prompt(&sid, "cancel", "retry").await.unwrap(),
+        Admission::Duplicate
+    );
+    replay.gate.add_permits(1);
+    idle(&k, &sid).await;
+    assert_eq!(replay.requests.lock().unwrap().len(), 1);
+    assert_eq!(Some(receipt), k.input(&sid, "cancel").await.unwrap());
+    k.shutdown().await;
+}
+
+#[tokio::test]
+async fn restart_settles_delivered_input_without_inventing_a_consumed_step() {
+    let replay = Replay::new().await;
+    let dir = TempDir::new().unwrap();
+    let db = dir.path().join("store");
+    let k = Kernel::open(&db, replay.config(&dir)).unwrap();
+    let sid = session(&k, &dir).await;
+    k.shutdown().await;
+    drop(k);
+    let mut store = plasma_store::Store::open(&db).unwrap();
+    let new = |event_id: &str, event_kind: &str, data: Value| plasma_store::NewEvent {
+        id: event_id.into(),
+        aggregate_id: sid.clone(),
+        kind: event_kind.into(),
+        version: 1,
+        data,
+    };
+    store.append(vec![
+        new("queued", kind::PROMPT_QUEUED, json!({"request_id":"interrupted","text":"input","steer":false})),
+        new("dequeued", "prompt.consumed", json!({"request_id":"interrupted"})),
+        new("message", kind::MESSAGE_CREATED, json!({"id":"m","role":"user","request_id":"interrupted"})),
+        new("delivery", plasma_store::input::UPDATED, json!({"request_id":"interrupted","state":"delivered","messageID":"m","turnID":"t","actualDelivery":"nextTurn"})),
+        new("turn", kind::TURN_STARTED, json!({"turn_id":"t","request_id":"interrupted"})),
+        new("claim", kind::SESSION_UPDATED, json!({"status":"running","claim":{"turn_id":"t"}})),
+    ]).unwrap();
+    drop(store);
+    let recovered = Kernel::open(&db, replay.config(&dir)).unwrap();
+    let receipt = recovered.input(&sid, "interrupted").await.unwrap().unwrap();
+    assert_eq!(receipt["state"], "rejected");
+    assert_eq!(receipt["reason"]["type"], "restart");
+    assert_eq!(receipt["turnID"], "t");
+    assert!(receipt.get("firstStepID").is_none());
+    assert!(replay.requests.lock().unwrap().is_empty());
+    recovered.shutdown().await;
+}
+
+#[derive(Debug)]
+struct DenyModel;
+
+impl Hook for DenyModel {
+    fn actor(&self) -> &str {
+        "deny-model"
+    }
+    fn revision(&self) -> &str {
+        "1"
+    }
+    fn delivery(&self, method: &str) -> Option<Delivery> {
+        (method == "model.requested").then_some(Delivery::Request)
+    }
+    fn call<'a>(&'a self, _: &'a Lifecycle) -> BoxFuture<'a, Result<Outcome, String>> {
+        Box::pin(async { Ok(Outcome::Deny("test denial".into())) })
+    }
+}
+
+#[tokio::test]
+async fn model_policy_denial_never_claims_provider_consumption() {
+    let replay = Replay::new().await;
+    let dir = TempDir::new().unwrap();
+    let mut cfg = replay.config(&dir);
+    cfg.hooks.push(Arc::new(DenyModel));
+    let k = Kernel::open(&dir.path().join("store"), cfg).unwrap();
+    let sid = session(&k, &dir).await;
+    k.prompt(&sid, "denied-model", "input").await.unwrap();
+    idle(&k, &sid).await;
+    let receipt = k.input(&sid, "denied-model").await.unwrap().unwrap();
+    assert_eq!(receipt["state"], "rejected");
+    assert!(receipt.get("messageID").is_some());
+    assert!(receipt.get("turnID").is_some());
+    assert!(receipt.get("firstStepID").is_none());
+    assert!(replay.requests.lock().unwrap().is_empty());
+    k.shutdown().await;
 }

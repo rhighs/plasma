@@ -338,11 +338,16 @@ fn groups(
     state: &AppState,
     available: u16,
     theme: Theme,
+    focused: bool,
 ) -> (Vec<char>, Vec<(usize, Vec<Line<'static>>)>) {
     let editor = state.composer.editor();
     let chars: Vec<char> = editor.text().chars().collect();
-    let cursor = editor.cursor().min(chars.len());
-    let selection = editor.selection();
+    let cursor = if focused {
+        editor.cursor().min(chars.len())
+    } else {
+        usize::MAX
+    };
+    let selection = editor.selection().filter(|_| focused);
     let cmds = command_ranges(state, &chars);
     let pastes: Vec<(usize, usize)> = plasma_tui_core::placeholders(editor.text())
         .into_iter()
@@ -422,6 +427,15 @@ fn marker_of(state: &AppState, theme: Theme) -> String {
 
 /// The prompt rows, with the cursor and any selection drawn in place.
 pub fn prompt_lines(state: &AppState, width: u16, theme: Theme) -> Vec<Line<'static>> {
+    prompt_lines_focused(state, width, theme, true)
+}
+
+pub fn prompt_lines_focused(
+    state: &AppState,
+    width: u16,
+    theme: Theme,
+    focused: bool,
+) -> Vec<Line<'static>> {
     let marker = marker_of(state, theme);
     let marker_width = u16::try_from(crate::layout::measure(&marker)).unwrap_or(2);
     let available = width.saturating_sub(marker_width).max(1);
@@ -435,7 +449,11 @@ pub fn prompt_lines(state: &AppState, width: u16, theme: Theme) -> Vec<Line<'sta
                     .add_modifier(Modifier::BOLD),
             ),
             Span::styled(
-                theme.cursor().to_string(),
+                if focused {
+                    theme.cursor().to_string()
+                } else {
+                    String::new()
+                },
                 theme
                     .style(TextRole::ComposerText)
                     .add_modifier(Modifier::BOLD),
@@ -443,7 +461,7 @@ pub fn prompt_lines(state: &AppState, width: u16, theme: Theme) -> Vec<Line<'sta
         ])];
     }
 
-    let (_, grouped) = groups(state, available, theme);
+    let (_, grouped) = groups(state, available, theme, focused);
     let mut rows: Vec<Line<'static>> = grouped.into_iter().flat_map(|(_, rows)| rows).collect();
     for (index, row) in rows.iter_mut().enumerate() {
         let prefix = if index == 0 {
@@ -477,7 +495,7 @@ pub fn copy_rows(state: &AppState, width: u16, theme: Theme) -> Vec<CopyRow> {
     let cursor_style = theme
         .style(TextRole::ComposerText)
         .add_modifier(Modifier::BOLD);
-    let (chars, grouped) = groups(state, available, theme);
+    let (chars, grouped) = groups(state, available, theme, true);
     let mut out = Vec::new();
     for (start, rows) in grouped {
         let end = chars[start..]

@@ -375,6 +375,24 @@ pub struct StructuredError {
     pub status: Option<u16>,
 }
 
+/// Sanitized cause shared by failed steps and executions.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FailureCause {
+    #[serde(rename = "type")]
+    pub kind: FailureKind,
+    pub message: String,
+    pub retryable: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureKind {
+    Provider,
+    Execution,
+}
+
 /// A scheduled retry for an assistant turn.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]

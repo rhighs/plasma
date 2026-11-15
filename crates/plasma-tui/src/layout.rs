@@ -910,26 +910,45 @@ pub fn composer_row(line: &Line<'static>, width: u16, theme: Theme) -> Line<'sta
     Line::from(spans)
 }
 
-/// The composer's top border while the fullscreen transcript is scrolled up:
-/// it names the rows below the view and the key that returns to them.
+/// The composer's top border while the fullscreen transcript is scrolled up.
 pub fn latest_rule(below: usize, width: u16, theme: Theme) -> Line<'static> {
-    let label = format!(
-        " {} {below} more {} end jumps to latest ",
-        theme.down(),
-        theme.separator()
-    );
-    let [left, right, _, _] = theme.corners();
-    // A corner and one rule cell before the label, a corner after it.
-    let lead = 2usize;
-    let room = usize::from(width);
-    if measure(&label) + lead + 1 > room {
-        return rule_line(width, theme);
+    if width == 0 {
+        return Line::default();
     }
-    let rest = u16::try_from(room - lead - 1 - measure(&label)).unwrap_or(0);
+    let Some(label) = latest_label(below, width, theme) else {
+        return clip_line(rule_line(width, theme), width, theme);
+    };
+    let [left, right, _, _] = theme.corners();
+    let rest = width.saturating_sub(3 + measure(&label) as u16);
     let border = theme.style(TextRole::ComposerBorder);
     Line::from(vec![
         Span::styled(format!("{left}{}", theme.rule(1)), border),
         Span::styled(label, theme.style(TextRole::ComposerText)),
         Span::styled(format!("{}{right}", theme.rule(rest)), border),
     ])
+}
+
+/// The visible latest label, excluding the surrounding rule cells.
+pub fn latest_area(rule: Rect, below: usize, theme: Theme) -> Option<Rect> {
+    if rule.height == 0 || below == 0 {
+        return None;
+    }
+    let label = latest_label(below, rule.width, theme)?;
+    Some(Rect::new(rule.x + 2, rule.y, measure(&label) as u16, 1))
+}
+
+fn latest_label(below: usize, width: u16, theme: Theme) -> Option<String> {
+    [
+        format!(
+            " {} {below} rows below {} latest (End) ",
+            theme.down(),
+            theme.separator()
+        ),
+        format!(" {below} rows below {} latest ", theme.separator()),
+        " latest (End) ".to_string(),
+        " latest ".to_string(),
+        "End".to_string(),
+    ]
+    .into_iter()
+    .find(|label| measure(label) + 3 <= usize::from(width))
 }

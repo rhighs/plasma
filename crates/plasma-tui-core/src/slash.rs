@@ -86,6 +86,7 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
         "settings" => push_overlay(state, Overlay::Settings),
         "theme" => theme(state, arguments),
         "mode" | "fullscreen" | "inline" => screen(state, spec.name, arguments),
+        "latest" => crate::update::update(state, crate::Msg::FollowTranscript),
         "new" => new_session(state, false),
         "clear" => new_session(state, true),
         "sessions" => push_overlay(state, Overlay::Sessions),
@@ -119,6 +120,7 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
             vec![Effect::UpdateCapsules]
         }
         "inspect" => push_overlay(state, Overlay::Inspect),
+        "search" => push_overlay(state, Overlay::Search),
         "mcp" => mcp(state, arguments),
         "stem" => stem(state, arguments),
         "aclp" => aclp(state, arguments),

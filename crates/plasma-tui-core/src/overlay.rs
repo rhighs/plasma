@@ -17,6 +17,7 @@ use std::collections::BTreeSet;
 pub enum Overlay {
     Sessions,
     Inspect,
+    Search,
     Models,
     Help,
     Agents,
@@ -50,6 +51,7 @@ impl Overlay {
         match self {
             Self::Sessions => "sessions",
             Self::Inspect => "inspect",
+            Self::Search => "search retained history",
             Self::Models => "models",
             Self::Help => "help",
             Self::Agents => "tasks",
@@ -82,6 +84,7 @@ impl Overlay {
         match self {
             Self::Sessions => "no sessions",
             Self::Inspect => "no inspection data",
+            Self::Search => "type a literal search",
             Self::Models => "no models",
             Self::Help => "no help",
             Self::Agents => "no child sessions",
@@ -111,6 +114,7 @@ impl Overlay {
         match self {
             Self::Sessions => "no matching sessions",
             Self::Inspect => "no matching inspection data",
+            Self::Search => "no matching retained history",
             Self::Models => "no matching models",
             Self::Help => "no matching help",
             Self::Agents => "no matching agents",
@@ -239,6 +243,7 @@ pub struct Surface {
     kind: Overlay,
     inspect_tab: usize,
     inspect_item_offset: usize,
+    pub search: crate::search::Search,
     filter: String,
     selected: usize,
     loading: bool,
@@ -251,6 +256,7 @@ impl Surface {
             kind,
             inspect_tab: 0,
             inspect_item_offset: 0,
+            search: crate::search::Search::default(),
             filter: String::new(),
             selected: 0,
             loading: false,
@@ -321,12 +327,19 @@ impl Surface {
         if self.filter == filter {
             return;
         }
+        if self.kind == Overlay::Search {
+            self.search.query(&filter);
+        }
         self.filter = filter;
         self.selected = 0;
     }
 
     /// Move the selection inside `rows`, wrapping at both ends.
     pub fn move_selection(&mut self, delta: isize, rows: usize) {
+        if self.kind == Overlay::Search {
+            self.search.navigate(delta);
+            return;
+        }
         if rows == 0 || !self.kind.selectable() {
             return;
         }
@@ -441,6 +454,7 @@ pub fn rows(state: &AppState, overlay: Overlay, filter: &str) -> Rows {
     let needle = filter.trim().to_ascii_lowercase();
     let items = match overlay {
         Overlay::Inspect => Vec::new(),
+        Overlay::Search => Vec::new(),
         Overlay::Sessions => session_rows(state),
         Overlay::Models => model_rows(state),
         Overlay::Agents => agent_rows(state),

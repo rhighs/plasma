@@ -493,6 +493,17 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
         }
         "session.get" => Ok(json!({ "data": app.info(sid()).await? })),
         "session.contextBreakdown" => Ok(json!({ "data": app.k.context(sid()).await? })),
+        "session.input.get" => {
+            let session = sid().to_owned();
+            let request = p[1].to_owned();
+            app.blocking(move |r| {
+                r.session(&session)?
+                    .val
+                    .ok_or_else(|| missing(&format!("unknown session {session}")))?;
+                Ok(json!({ "data": r.input(&session, &request)?.val }))
+            })
+            .await
+        }
         "session.message.list" => {
             let asc = asc(q)?;
             let limit = limit(q)?.unwrap_or(100);
@@ -921,7 +932,18 @@ async fn events(app: Arc<App>, after: Option<i64>) -> Response<Body> {
                 }
                 last = e.stream_seq;
             }
-            for o in tr.signal(&sig) {
+            let frames = match &sig {
+                Signal::Durable(e) => tr.with_input(&reader, e),
+                _ => Ok(tr.signal(&sig)),
+            };
+            let frames = match frames {
+                Ok(frames) => frames,
+                Err(_) => {
+                    let _ = reset(&tx, last, last).await;
+                    return;
+                }
+            };
+            for o in frames {
                 if tx.send(line(o.seq, &o.json)).await.is_err() {
                     return;
                 }
@@ -989,7 +1011,11 @@ async fn backlog(
         }
         for e in &evs {
             *last = e.stream_seq;
-            for o in tr.durable(e) {
+            let frames = match tr.with_input(r, e) {
+                Ok(frames) => frames,
+                Err(_) => return reset(tx, *last, *last).await,
+            };
+            for o in frames {
                 if tx.send(line(o.seq, &o.json)).await.is_err() {
                     return false;
                 }

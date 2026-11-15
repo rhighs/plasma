@@ -5,6 +5,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use serde::Deserialize;
+use serde_json::json;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 use tokio::sync::mpsc;
@@ -210,7 +211,9 @@ pub(crate) async fn run(args: ShellArgs, ctx: &Ctx) -> Result<Output, Error> {
             () = sleep_until(deadline) => break Some(Error::Timeout(timeout, String::new())),
         }
     };
-    let mut text = if total > kept.len() {
+    let kept_len = kept.len();
+    let truncated = total > kept_len;
+    let mut text = if truncated {
         format!("(first {} bytes dropped)\n{kept}", total - kept.len())
     } else {
         kept
@@ -235,6 +238,14 @@ pub(crate) async fn run(args: ShellArgs, ctx: &Ctx) -> Result<Output, Error> {
     Ok(Output {
         text,
         exit,
+        metadata: json!({
+            "exit": exit,
+            "signal": status.as_ref().and_then(signal_number),
+            "timed_out": false,
+            "truncated": truncated,
+            "omitted_bytes": total.saturating_sub(kept_len),
+            "output_bytes": total,
+        }),
         ..Output::default()
     })
 }
@@ -345,6 +356,19 @@ fn signal(st: &std::process::ExitStatus) -> String {
         Some(15) => "SIGTERM".into(),
         Some(n) => format!("signal {n}"),
         None => "a signal".into(),
+    }
+}
+
+fn signal_number(st: &std::process::ExitStatus) -> Option<i32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        st.signal()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = st;
+        None
     }
 }
 

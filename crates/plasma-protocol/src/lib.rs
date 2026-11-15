@@ -7,6 +7,7 @@
 
 pub mod client;
 pub mod error;
+pub mod input;
 pub mod location;
 pub mod sse;
 pub mod types;
@@ -21,6 +22,7 @@ pub use client::{
     SessionUpdate, SyntheticRequest, UNSUPPORTED, supported,
 };
 pub use error::{Error, Result};
+pub use input::*;
 pub use location::LocationQuery;
 pub use sse::{EventClient, EventSource, Frame, MAX_FRAME_BYTES, SseDecoder};
 pub use types::*;

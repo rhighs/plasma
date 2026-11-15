@@ -4,6 +4,7 @@ use std::time::SystemTime;
 use globset::{GlobBuilder, GlobMatcher};
 use regex::RegexBuilder;
 use serde::Deserialize;
+use serde_json::json;
 
 use crate::fs::resolve;
 use crate::permission::check;
@@ -73,9 +74,10 @@ pub(crate) async fn grep(args: GrepArgs, ctx: &Ctx) -> Result<Output, Error> {
         .transpose()?;
     let (cancel, rules) = (ctx.cancel.clone(), ctx.rules.clone());
     let (dir, subject) = (t.path, t.subject);
-    let (lines, more) = blocking(move || {
+    let (lines, clipped, capped) = blocking(move || {
         let mut lines = Vec::new();
         let mut hits = 0;
+        let mut truncated = false;
         for entry in walk(&dir) {
             if cancel.is_cancelled() {
                 return Err(Error::Cancelled);
@@ -109,7 +111,7 @@ pub(crate) async fn grep(args: GrepArgs, ctx: &Ctx) -> Result<Output, Error> {
                     continue;
                 };
                 if hits == MAX_HITS {
-                    return Ok((lines, true));
+                    return Ok((lines, truncated, true));
                 }
                 hits += 1;
                 if !head {
@@ -119,6 +121,7 @@ pub(crate) async fn grep(args: GrepArgs, ctx: &Ctx) -> Result<Output, Error> {
                 let line = if line.chars().nth(LINE_CHARS).is_none() {
                     line.to_string()
                 } else {
+                    truncated = true;
                     let matched_chars = matched.as_str().chars().take(LINE_CHARS).count();
                     let context = (LINE_CHARS - matched_chars).min(50);
                     let start = line[..matched.start()]
@@ -141,10 +144,17 @@ pub(crate) async fn grep(args: GrepArgs, ctx: &Ctx) -> Result<Output, Error> {
                 lines.push(format!("{}:{line}", idx + 1));
             }
         }
-        Ok((lines, false))
+        Ok((lines, truncated, false))
     })
     .await?;
-    Ok(listing(lines, more, "no matches"))
+    let mut output = listing(lines, capped, "no matches");
+    if clipped {
+        output
+            .metadata
+            .as_object_mut()
+            .map(|metadata| metadata.insert("truncated".into(), json!(true)));
+    }
+    Ok(output)
 }
 
 fn matcher(pattern: &str, literal_separator: bool) -> Result<GlobMatcher, Error> {
@@ -178,9 +188,11 @@ fn show(subject: &str, rel: &Path) -> String {
 }
 
 fn listing(mut lines: Vec<String>, more: bool, empty: &str) -> Output {
+    let metadata = json!({ "no_matches": lines.is_empty(), "truncated": more });
     if lines.is_empty() {
         return Output {
             text: empty.to_string(),
+            metadata,
             ..Output::default()
         };
     }
@@ -189,6 +201,7 @@ fn listing(mut lines: Vec<String>, more: bool, empty: &str) -> Output {
     }
     Output {
         text: lines.join("\n"),
+        metadata,
         ..Output::default()
     }
 }

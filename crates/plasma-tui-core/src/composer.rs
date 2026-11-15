@@ -9,6 +9,7 @@
 
 use crate::prompt::Outbox;
 use plasma_protocol::CommandInfo;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// The largest paste the editor accepts, in characters. Longer pastes are cut
@@ -80,7 +81,7 @@ fn placeholder(id: u64, text: &str) -> String {
 }
 
 /// Whether the editor submits a prompt or a shell command.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mode {
     #[default]
     Prompt,
@@ -512,6 +513,7 @@ impl Editor {
             text: self.text.clone(),
             cursor: self.cursor,
             mode: self.mode,
+            anchor: self.anchor,
         }
     }
 
@@ -520,7 +522,7 @@ impl Editor {
         self.text = draft.text;
         self.cursor = draft.cursor.min(self.char_len());
         self.mode = draft.mode;
-        self.anchor = None;
+        self.anchor = draft.anchor.map(|anchor| anchor.min(self.char_len()));
         self.reset_history_nav();
     }
 
@@ -586,11 +588,22 @@ impl Editor {
 }
 
 /// One restorable prompt.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Draft {
     pub text: String,
     pub cursor: usize,
     pub mode: Mode,
+    #[serde(default)]
+    pub anchor: Option<usize>,
+}
+
+impl From<Draft> for Snapshot {
+    fn from(editor: Draft) -> Self {
+        Self {
+            editor,
+            ..Self::default()
+        }
+    }
 }
 
 impl Draft {
@@ -599,11 +612,19 @@ impl Draft {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Snapshot {
+    pub editor: Draft,
+    pub picked: Vec<(String, String)>,
+    pub pastes: BTreeMap<u64, String>,
+}
+
 /// The prompt surface: the editor, per-session drafts and the outbox.
 #[derive(Debug, Clone, Default)]
 pub struct Composer {
     editor: Editor,
-    drafts: BTreeMap<String, Draft>,
+    drafts: BTreeMap<String, Snapshot>,
+    revision: u64,
     histories: BTreeMap<String, Vec<String>>,
     session: Option<String>,
     outbox: Outbox,
@@ -617,15 +638,44 @@ pub struct Composer {
 }
 
 impl Composer {
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        let editor = self.editor.draft();
+        let pastes = placeholders(&editor.text)
+            .into_iter()
+            .filter_map(|(_, _, id)| self.pastes.get(&id).map(|text| (id, text.clone())))
+            .collect();
+        Snapshot {
+            editor,
+            picked: self.picked.clone(),
+            pastes,
+        }
+    }
+
+    pub fn restore_snapshot(&mut self, snapshot: Snapshot) {
+        self.revision += 1;
+        self.editor.restore(snapshot.editor);
+        self.picked = snapshot.picked;
+        for (id, text) in snapshot.pastes {
+            self.next_paste = self.next_paste.max(id);
+            self.pastes.insert(id, text);
+        }
+    }
+
     pub fn draft(&self) -> &str {
         self.editor.text()
     }
 
     pub fn set_draft(&mut self, text: impl Into<String>) {
+        self.revision += 1;
         self.editor.set_text(text);
     }
 
     pub fn clear_draft(&mut self) {
+        self.revision += 1;
         self.editor.clear();
     }
 
@@ -634,12 +684,14 @@ impl Composer {
     }
 
     pub fn editor_mut(&mut self) -> &mut Editor {
+        self.revision += 1;
         &mut self.editor
     }
 
     /// Insert a cleaned paste. A long one goes in as a placeholder that
     /// expands back to the paste when the prompt is sent.
     pub fn paste(&mut self, text: &str) {
+        self.revision += 1;
         if text.chars().count() <= PASTE_CHARS && text.lines().count() <= PASTE_LINES {
             self.editor.insert(text);
             return;
@@ -679,7 +731,7 @@ impl Composer {
         let mut used = std::collections::BTreeSet::new();
         let texts = std::iter::once(self.editor.text())
             .chain(self.editor.history.iter().map(String::as_str))
-            .chain(self.drafts.values().map(|d| d.text.as_str()))
+            .chain(self.drafts.values().map(|d| d.editor.text.as_str()))
             .chain(self.histories.values().flatten().map(String::as_str));
         for text in texts {
             used.extend(placeholders(text).into_iter().map(|(_, _, id)| id));
@@ -692,6 +744,7 @@ impl Composer {
     }
 
     pub fn set_mode(&mut self, mode: Mode) {
+        self.revision += 1;
         self.editor.set_mode(mode);
     }
 
@@ -701,11 +754,12 @@ impl Composer {
         if self.session.as_deref() == Some(session_id) {
             return;
         }
+        self.revision += 1;
         self.deselect();
         self.session = Some(session_id.to_string());
         self.editor.history = self.histories.remove(session_id).unwrap_or_default();
         match self.drafts.remove(session_id) {
-            Some(draft) => self.editor.restore(draft),
+            Some(draft) => self.restore_snapshot(draft),
             None => self.editor.clear(),
         }
     }
@@ -716,8 +770,8 @@ impl Composer {
         let Some(current) = self.session.take() else {
             return;
         };
-        let draft = self.editor.draft();
-        if draft.is_empty() {
+        let draft = self.snapshot();
+        if draft.editor.is_empty() {
             self.drafts.remove(&current);
         } else {
             self.drafts.insert(current.clone(), draft);
@@ -727,14 +781,16 @@ impl Composer {
             self.histories.insert(current, history);
         }
         self.editor.clear();
+        self.picked.clear();
     }
 
     pub fn draft_for(&self, session_id: &str) -> Option<&Draft> {
-        self.drafts.get(session_id)
+        self.drafts.get(session_id).map(|snapshot| &snapshot.editor)
     }
 
     /// Record a file picked from the `@` popup.
     pub fn attach_file(&mut self, path: String, absolute: String) {
+        self.revision += 1;
         if !self.picked.iter().any(|(picked, _)| *picked == path) {
             self.picked.push((path, absolute));
         }
@@ -746,6 +802,7 @@ impl Composer {
         if self.editor.text().trim().is_empty() {
             return None;
         }
+        self.revision += 1;
         let shell = self.editor.mode() == Mode::Shell;
         let shown = self.editor.take();
         self.editor.record_history(&shown);
@@ -763,6 +820,7 @@ impl Composer {
         if self.editor.text().trim().is_empty() {
             return None;
         }
+        self.revision += 1;
         let shown = self.editor.take();
         self.editor.record_history(&shown);
         let text = self.expand(&shown);
@@ -820,10 +878,14 @@ impl Composer {
         } else {
             self.drafts
                 .entry(entry.session_id.clone())
-                .or_insert_with(|| Draft {
-                    text: entry.text.clone(),
-                    cursor: entry.text.chars().count(),
-                    mode: Mode::Prompt,
+                .or_insert_with(|| {
+                    Draft {
+                        text: entry.text.clone(),
+                        cursor: entry.text.chars().count(),
+                        mode: Mode::Prompt,
+                        ..Draft::default()
+                    }
+                    .into()
                 });
         }
         Some(entry)

@@ -122,11 +122,21 @@ pub fn composer_contents(
     rows: usize,
     theme: Theme,
 ) -> Vec<Line<'static>> {
+    composer_contents_focused(state, width, rows, theme, true)
+}
+
+fn composer_contents_focused(
+    state: &AppState,
+    width: u16,
+    rows: usize,
+    theme: Theme,
+    focused: bool,
+) -> Vec<Line<'static>> {
     let inner = width.saturating_sub(layout::COMPOSER_INSET);
     let request =
         overlays::request_zone_in(&state.requests, &state.request_scope(), inner, rows, theme);
     if request.is_empty() {
-        return composer::prompt_lines(state, inner, theme);
+        return composer::prompt_lines_focused(state, inner, theme, focused);
     }
     request
 }
@@ -911,6 +921,7 @@ impl Runtime {
             }
             return;
         }
+        self.view.agent_focus = None;
         self.state.composer.paste(&text);
         self.view.popup_dismissed = false;
         self.refresh_popup();
@@ -936,6 +947,33 @@ impl Runtime {
             }
             return;
         }
+        if self.view.agent_focus.is_some() && !self.state.overlays.is_empty() {
+            self.view.agent_focus = None;
+        }
+        if self.view.agent_focus.is_some() && !self.context().form && !self.context().permission {
+            match action {
+                Action::Up => {
+                    self.move_agent(-1);
+                    return;
+                }
+                Action::Down => {
+                    self.move_agent(1);
+                    return;
+                }
+                Action::Submit => {
+                    if let Some(session_id) = self
+                        .view
+                        .agent_focus
+                        .and_then(|index| agents::panel(&self.state).agents.get(index).cloned())
+                        .and_then(|agent| agent.session_id)
+                    {
+                        self.open_session(session_id);
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
         match action {
             Action::Quit => self.quit = true,
             Action::Interrupt => self.send(Msg::Interrupt),
@@ -952,6 +990,7 @@ impl Runtime {
                 self.send(Msg::SubmitPrompt);
             }
             Action::Newline => {
+                self.view.agent_focus = None;
                 self.state.composer.editor_mut().insert_newline();
                 self.view.popup_dismissed = false;
                 self.refresh_popup();
@@ -1442,6 +1481,10 @@ impl Runtime {
     }
 
     fn scroll(&mut self, delta: isize) {
+        if self.state.overlays.top() == Some(Overlay::Search) {
+            self.send(Msg::SearchScroll { delta });
+            return;
+        }
         if self.state.overlays.top() == Some(Overlay::Inspect) {
             self.send(Msg::InspectScroll { delta });
             return;
@@ -1481,8 +1524,22 @@ impl Runtime {
         if column >= self.last_width {
             return;
         }
+        if self
+            .mouse_view
+            .is_some_and(|view| view.prompt.contains((column, row).into()))
+        {
+            self.view.agent_focus = None;
+            self.dirty = true;
+            return;
+        }
         if let Some(message) = goal_click(&self.state, self.mode, self.mouse_view, column, row) {
             self.send(message);
+            return;
+        }
+        if latest_hit(self.mouse_view, self.state.scroll.offset(), self.theme)
+            .is_some_and(|area| area.contains((column, row).into()))
+        {
+            self.send(Msg::FollowTranscript);
             return;
         }
         if let Some((_, session)) = self.agent_hits.iter().find(|(y, _)| *y == row) {
@@ -1621,11 +1678,28 @@ impl Runtime {
         });
     }
 
+    fn move_agent(&mut self, delta: isize) {
+        let count = agents::panel(&self.state).agents.len();
+        self.view.agent_focus = self
+            .view
+            .agent_focus
+            .filter(|_| count > 0)
+            .map(|index| index.saturating_add_signed(delta).min(count - 1));
+        self.view.agent_scroll = None;
+        self.dirty = true;
+    }
+
     fn open_session(&mut self, session_id: String) {
         self.view
             .trail
             .enter(self.state.active_session(), &session_id);
-        self.switch_session(session_id);
+        self.switch_session(session_id.clone());
+        self.view.popup = None;
+        self.view.popup_dismissed = true;
+        self.view.agent_focus = agents::panel(&self.state)
+            .agents
+            .iter()
+            .position(|agent| agent.session_id.as_deref() == Some(session_id.as_str()));
     }
 
     fn switch_session(&mut self, session_id: String) {
@@ -2056,14 +2130,19 @@ impl Runtime {
             crate::select::selectable(&screen, &prompt, Rect::new(0, 0, width, size.height));
         let hover = if self.view.popup.is_none() && self.state.overlays.is_empty() {
             self.hover.and_then(|position| {
-                hover_target(
-                    position,
-                    width,
-                    &self.agent_hits,
-                    self.breadcrumb_row,
-                    self.click_top,
-                    &self.click_rows,
-                )
+                latest_hit(self.mouse_view, self.state.scroll.offset(), theme)
+                    .filter(|area| area.contains(position.into()))
+                    .map(Hover::Latest)
+                    .or_else(|| {
+                        hover_target(
+                            position,
+                            width,
+                            &self.agent_hits,
+                            self.breadcrumb_row,
+                            self.click_top,
+                            &self.click_rows,
+                        )
+                    })
             })
         } else {
             None
@@ -2254,7 +2333,13 @@ impl Runtime {
                 layout::titled_rule(&view.title, width, self.theme),
             ),
             None => (
-                composer_contents(&self.state, width, rows, self.theme),
+                composer_contents_focused(
+                    &self.state,
+                    width,
+                    rows,
+                    self.theme,
+                    self.view.agent_focus.is_none(),
+                ),
                 layout::rule_line(width, self.theme),
             ),
         };
@@ -2728,6 +2813,11 @@ fn spawn_events(
 enum Hover {
     Agent(u16),
     Action(u16),
+    Latest(Rect),
+}
+
+fn latest_hit(view: Option<layout::Viewport>, below: usize, theme: Theme) -> Option<Rect> {
+    layout::latest_area(view?.rule, below, theme)
 }
 
 fn hover_target(
@@ -2763,6 +2853,13 @@ fn paint_hover(buffer: &mut ratatui::buffer::Buffer, hover: Hover, theme: Theme)
             if cell.symbol().trim().is_empty() {
                 cell.set_symbol(theme.arrow())
                     .set_style(theme.style(TextRole::Dim));
+            }
+        }
+        Hover::Latest(target) => {
+            let target = target.intersection(area);
+            for column in target.left()..target.right() {
+                let cell = &mut buffer[(column, target.y)];
+                cell.set_style(cell.style().patch(theme.style(TextRole::Hover)));
             }
         }
         Hover::Action(row) if row >= area.top() && row < area.bottom() => {
@@ -3007,6 +3104,55 @@ mod dialog_tests {
 mod mouse_tests {
     use super::*;
     use plasma_protocol::TaskStatus;
+    use ratatui::buffer::Buffer;
+
+    #[test]
+    fn latest_mouse_target_matches_the_label_and_hover_changes_no_text() {
+        for color in [
+            crate::theme::ColorTier::TrueColor,
+            crate::theme::ColorTier::Ansi256,
+            crate::theme::ColorTier::Ansi16,
+            crate::theme::ColorTier::Mono,
+        ] {
+            for glyph in [
+                crate::theme::GlyphTier::Blocks,
+                crate::theme::GlyphTier::Ascii,
+            ] {
+                let theme = Theme::new(color, glyph, false);
+                for width in [0, 1, 5, 6, 10, 20, 40, 80] {
+                    let area = Rect::new(0, 0, width, 8);
+                    let view = layout::viewport_layout(area, 1, 0, false, 0);
+                    let hit = latest_hit(Some(view), 37, theme);
+                    assert!(latest_hit(Some(view), 0, theme).is_none());
+                    assert!(latest_hit(None, 37, theme).is_none());
+                    if let Some(hit) = hit {
+                        assert!(!hit.contains((hit.x - 1, hit.y).into()));
+                        assert!(!hit.contains((hit.right(), hit.y).into()));
+                        let mut buffer = Buffer::empty(area);
+                        buffer.set_line(
+                            0,
+                            view.rule.y,
+                            &layout::latest_rule(37, width, theme),
+                            width,
+                        );
+                        let before = buffer.clone();
+                        paint_hover(&mut buffer, Hover::Latest(hit), theme);
+                        for row in area.top()..area.bottom() {
+                            for column in area.left()..area.right() {
+                                assert_eq!(
+                                    buffer[(column, row)].symbol(),
+                                    before[(column, row)].symbol()
+                                );
+                                if !hit.contains((column, row).into()) {
+                                    assert_eq!(buffer[(column, row)], before[(column, row)]);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn history_prepend_keeps_rows_anchored_without_reemitting_inline_history()

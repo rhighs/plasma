@@ -1351,6 +1351,77 @@ async fn context_breakdown_matches_retained_request() -> Test {
     Ok(())
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn input_receipts_match_http_durable_events_and_lost_ack_replay() -> Test {
+    let h = Harness::start(vec![text(&["done"])]).await?;
+    let sid = h.session().await?;
+    assert_eq!(h.client.input(&sid, "missing").await?, None);
+    let mut events = h.events().await?;
+    h.prompt(&sid, "receipt", "input").await?;
+    let seen = until(&mut events, "session.execution.succeeded").await?;
+    let receipt = h
+        .client
+        .input(&sid, "receipt")
+        .await?
+        .ok_or("missing receipt")?;
+    assert_eq!(receipt.state, plasma_protocol::InputState::Consumed);
+    assert!(receipt.message_id.is_some());
+    assert!(receipt.turn_id.is_some());
+    assert!(receipt.first_step_id.is_some());
+    let frame = seen
+        .iter()
+        .rfind(|e| e.event_type == "session.input.updated")
+        .ok_or("missing receipt event")?;
+    assert_eq!(
+        serde_json::from_value::<plasma_protocol::InputReceipt>(frame.data.clone())?,
+        receipt
+    );
+    let first = seen
+        .iter()
+        .find(|e| e.event_type == "session.input.updated")
+        .ok_or("missing admission")?;
+    assert!(first.data.get("turnID").is_none());
+    let stored = h.kernel.reader().await?.aggregate(&sid)?;
+    let cursor = stored
+        .iter()
+        .find(|e| e.kind == plasma_store::kind::SESSION_CREATED)
+        .ok_or("missing session event")?
+        .stream_seq;
+    let response = reqwest::Client::new()
+        .get(format!("{}api/event", h.url))
+        .basic_auth("plasma", Some("pw"))
+        .header("Last-Event-ID", cursor.to_string())
+        .send()
+        .await?;
+    let mut stream = response.bytes_stream();
+    let mut decoder = plasma_protocol::sse::SseDecoder::new();
+    let replayed = tokio::time::timeout(WAIT, async {
+        while let Some(chunk) = stream.next().await {
+            for decoded in decoder.push(&chunk?) {
+                if let plasma_protocol::sse::Frame::Data(data) = decoded {
+                    let event: Event = serde_json::from_str(&data)?;
+                    if event.id == frame.id {
+                        return Ok::<_, Box<dyn std::error::Error>>(event);
+                    }
+                }
+            }
+        }
+        Err("missing replayed receipt".into())
+    })
+    .await??;
+    assert_eq!(frame.data, replayed.data);
+    h.prompt(&sid, "receipt", "lost acknowledgement retry")
+        .await?;
+    assert_eq!(h.client.input(&sid, "receipt").await?, Some(receipt));
+    assert_eq!(h.bodies.lock().map_err(|e| e.to_string())?.len(), 1);
+    assert!(matches!(
+        h.client.input("missing-session", "receipt").await,
+        Err(plasma_protocol::Error::NotFound(_))
+    ));
+    h.shutdown().await;
+    Ok(())
+}
+
 #[tokio::test]
 async fn context_breakdown_does_not_authenticate() -> Test {
     let h = Harness::start_with(Vec::new(), |cfg| {

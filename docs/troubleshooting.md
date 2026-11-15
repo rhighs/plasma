@@ -33,6 +33,9 @@ By design. `plasma stop` ends it; `plasma stop --force` kills one that does not 
 **A workflow stopped after a restart.**
 Runs that were running when the process stopped open paused. Open the run from `ctrl+w` and press `p` to resume; finished `agent()` calls replay from the journal.
 
+**`plasma mem status` says memory is not running, but BFM tools work.**
+`plasma mem` forwards to the separate `memory` executable on `PATH`, with that program's configuration and exit status. Its local daemon record can be absent when BFM runs under a service manager. Check the backend's service status separately; `plasma mcp test bfm` checks Plasma's configured MCP connection, not local daemon ownership or whether a memory was saved. `plasma memory --help` lists the installed backend's commands. Plasma does not start, reconfigure or migrate the backend automatically.
+
 **Where are the logs?**
 The TUI writes `~/.local/share/plasma/log/tui.log`; transcript bodies are left out unless `PLASMA_LOG_TRANSCRIPT=1`.
 

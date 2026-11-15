@@ -33,6 +33,7 @@ Guidelines applied: `general/rust` (`GEN-RS-001`–`GEN-RS-020`),
 | `session.contextBreakdown` | GET | `/api/session/{sessionID}/context/breakdown` |
 | `session.message.list` | GET | `/api/session/{sessionID}/message` |
 | `session.prompt` | POST | `/api/session/{sessionID}/prompt` |
+| `session.input.get` | GET | `/api/session/{sessionID}/input/{requestID}` |
 | `session.shell` | POST | `/api/session/{sessionID}/shell` |
 | `session.switchModel` | POST | `/api/session/{sessionID}/model` |
 | `session.interrupt` | POST | `/api/session/{sessionID}/interrupt` |
@@ -160,6 +161,7 @@ Deferred: 9 of 87 operations.
 | `session.hook.decided` | SSE live or durable |
 | `session.hook.skipped` | SSE live or durable |
 | `session.idle` | SSE live or durable |
+| `session.input.updated` | Durable receipt; same shape as `session.input.get` data |
 | `session.inbox.cancelled` | SSE live or durable |
 | `session.inbox.delivered` | SSE live or durable |
 | `session.inbox.enqueued` | SSE live or durable |
@@ -189,6 +191,26 @@ Deferred: 9 of 87 operations.
 Kept: 37 events. There are no deferred events: every event the TUI reducer
 handles belongs to the conversation loop or orchestration.
 
+Failure events `session.step.failed` and `session.execution.failed` may include
+`cause` (`type`: `provider` or `execution`, `message`, `retryable`, optional HTTP
+`status`) and `recoverable`, which equals `cause.retryable`. Provider messages
+are bounded safe summaries, not response bodies, URLs or authentication details.
+The existing step `error` object and execution `error` string are unchanged.
+Older stored failures may omit the new fields; interruptions do not gain them.
+
+`session.input.get` returns `{ "data": receipt }`, or `{ "data": null }` for
+an unknown request. The receipt has `sessionID`, `requestID`, `revision: 1`,
+`intent` (`steer` or `queue`) and `state` (`admitted`, `delivered`, `consumed`,
+`cancelled` or `rejected`). Optional `admission` records `started`, `steering`
+or `queued`; it is not proof of delivery. `actualDelivery` (`steer` or
+`nextTurn`), `messageID` and `turnID` come from actual input delivery.
+`firstStepID` is the assistant message ID of the first logical provider step
+that consumes the input, after policy checks at the dispatch boundary; it is
+not proof the remote provider received a request. Rejection may include a
+sanitized `reason` with `type` and `message`. Unknown historical turn/step
+facts stay absent. `session.input.updated` carries the same receipt directly,
+projected at that event's durable cursor so replay cannot expose later state.
+
 ## Deferred events
 
 None. A deferred surface emits no events because its emitters are deleted with it.
@@ -204,6 +226,8 @@ None. A deferred surface emits no events because its emitters are deleted with i
 | `mode` | client |
 | `fullscreen` | client |
 | `inline` | client |
+| `latest` | client |
+| `search` | client |
 | `new` | client |
 | `clear` (`reset`) | client |
 | `sessions` | client |

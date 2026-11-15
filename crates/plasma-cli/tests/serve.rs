@@ -490,12 +490,7 @@ fn simultaneous_launches_start_one_server() -> R {
     assert!(urls.windows(2).all(|u| u[0] == u[1]), "{urls:?}");
     let r = env.reg()?;
     assert!(answers(&r));
-    assert_eq!(
-        env.log().lines().filter(|l| l.starts_with('{')).count(),
-        1,
-        "{}",
-        env.log()
-    );
+    assert_eq!(env.log().matches("{\"url\":").count(), 1, "{}", env.log());
     Ok(())
 }
 

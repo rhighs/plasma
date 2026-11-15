@@ -84,6 +84,7 @@ pub struct Output {
     pub text: String,
     pub change: Option<Change>,
     pub exit: Option<i32>,
+    pub metadata: Value,
     /// The resolved file a read, write or edit acted on and its `mtime` then.
     pub file: Option<(PathBuf, u64)>,
 }
@@ -99,6 +100,16 @@ pub enum Error {
     Timeout(Duration, String),
     Rule(String),
     Failed(String),
+}
+
+impl Error {
+    pub fn metadata(&self) -> Value {
+        match self {
+            Self::Timeout(..) => json!({ "timed_out": true }),
+            Self::Cancelled => json!({ "cancelled": true }),
+            _ => Value::Null,
+        }
+    }
 }
 
 impl fmt::Display for Error {
