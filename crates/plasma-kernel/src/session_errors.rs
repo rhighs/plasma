@@ -55,7 +55,13 @@ pub(crate) fn collect(events: Vec<Event>) -> Value {
                                     "shell" | "bash"
                                 )
                                 && event.data.pointer("/data/exit").is_some_and(|exit| {
-                                    exit.is_null() || exit.as_i64().is_some_and(|exit| exit != 0)
+                                    (exit.is_null()
+                                        && event
+                                            .data
+                                            .pointer("/data/input/run_in_background")
+                                            .and_then(Value::as_bool)
+                                            != Some(true))
+                                        || exit.as_i64().is_some_and(|exit| exit != 0)
                                 }))) =>
                 {
                     (
@@ -108,7 +114,8 @@ mod tests {
                 1,
                 kind::MESSAGE_PART_UPDATED,
                 json!({"kind": "tool", "data": {
-                    "status": "completed", "name": "shell", "exit": 0,
+                    "status": "completed", "name": "shell", "exit": null,
+                    "input": {"command": "exit 7", "run_in_background": true},
                     "output": "started task synthetic-task"
                 }}),
             ),

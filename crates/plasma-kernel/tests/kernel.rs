@@ -2684,6 +2684,41 @@ async fn a_background_shell_returns_at_once_logs_and_notifies_with_the_exit_code
     assert!(user[1].contains("hi"));
     assert!(user[1].contains(&format!("full log: {log}")));
     assert_eq!(k.task(&t.id).await?.as_ref(), Some(&t));
+    until_idle(&k, &sid).await?;
+    k.shutdown().await;
+    drop(k);
+
+    let (url, _) = serve(vec![
+        tool("c_errors", "session_errors", json!({})),
+        text("done"),
+    ])
+    .await?;
+    let mut c = shell_cfg(&e, &url, Action::Allow)?;
+    c.rules
+        .push(Rule::new("session_errors", "*", Action::Allow)?);
+    let k = Kernel::open(&e.data, c)?;
+    let mut rx = k.subscribe();
+    turn(&k, &mut rx, &sid, "r2", "inspect errors").await?;
+    let parts = tool_parts(&k, &sid).await?;
+    let report = parts
+        .iter()
+        .find(|p| p["name"] == "session_errors")
+        .ok_or("no report")?;
+    assert_eq!(report["status"], "completed");
+    let result: Value = serde_json::from_str(report["output"].as_str().ok_or("no output")?)?;
+    let errors = result["errors"].as_array().ok_or("no errors")?;
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0]["kind"], kind::TASK_UPDATED);
+    assert_eq!(errors[0]["tool"], "shell");
+    assert_eq!(errors[0]["task_id"], t.id);
+    assert_eq!(errors[0]["error"], "exit 3");
+    assert!(
+        errors[0]["result"]
+            .as_str()
+            .ok_or("no result")?
+            .contains("oops")
+    );
+    assert_eq!(errors[0]["log"], log);
     k.shutdown().await;
     Ok(())
 }
