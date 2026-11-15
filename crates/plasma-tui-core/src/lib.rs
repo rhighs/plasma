@@ -45,8 +45,8 @@ pub use config::{
     TerminalPreferences, Verbosity, WorkflowPreferences,
 };
 pub use footer::{
-    CONTEXT_CRITICAL, CONTEXT_WARNING, ContextUsage, Footer, UsageLevel, context_tokens,
-    context_window,
+    CONTEXT_CRITICAL, CONTEXT_WARNING, ContextUsage, Footer, SystemStats, UsageLevel,
+    context_tokens, context_window,
 };
 pub use modes::ModeState;
 pub use msg::{Effect, ExportFormat, Msg};

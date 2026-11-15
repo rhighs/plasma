@@ -24,6 +24,7 @@ Colour carries state only. Role identity, for example planner or reviewer, is an
 | `BarTrack` | `#5c6370` | dark gray | Empty bar cells (decoration only) |
 | `OverlayBorder` | `#8b909c` | gray | The frame of a summoned overlay |
 | `Info` | `#a6adbb` | gray | An informational status-line notice, such as the model the next session starts on |
+| `SystemStats` | `#8b909c` | gray | Host CPU, RAM and free workspace disk space in the status bar; dim in mono |
 | `FeedbackWarning` | `#e5c07b` | light yellow | A warning outcome: a workflow warning, a stream that is reconnecting |
 | `FeedbackError` | `#ef6f6b` | light red | A failure outcome: a failed command notice, a rejected prompt, a lost (`offline`) stream |
 | `Attention` | `#5fc8d8` | light cyan | The footer's `new output` marker while the view is scrolled or unfocused |

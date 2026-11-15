@@ -356,6 +356,9 @@ pub enum SegmentKind {
     Keyword,
     Connection,
     Notice,
+    SystemCpu,
+    SystemRam,
+    SystemDisk,
 }
 
 impl SegmentKind {
@@ -376,11 +379,14 @@ impl SegmentKind {
     /// Lower ranks drop first.
     fn drop_rank(self) -> u8 {
         match self {
-            Self::Place => 1,
-            Self::Context => 2,
-            Self::Cost => 3,
-            Self::Keyword => 5,
-            Self::Reasoning => 4,
+            Self::SystemDisk => 0,
+            Self::SystemRam => 1,
+            Self::SystemCpu => 2,
+            Self::Place => 3,
+            Self::Context => 4,
+            Self::Cost => 5,
+            Self::Keyword => 7,
+            Self::Reasoning => 6,
             Self::Model
             | Self::Goal
             | Self::Waiting
@@ -415,6 +421,7 @@ pub struct StatusInput<'a> {
     pub focused: bool,
     /// Every tool call is shown expanded.
     pub expanded: bool,
+    pub system_stats: Option<plasma_tui_core::SystemStats>,
 }
 
 /// One piece of a segment. A measured bar needs two roles.
@@ -580,6 +587,38 @@ pub fn status_segments(input: &StatusInput<'_>) -> Vec<Segment> {
             },
         ));
     }
+    if let Some(stats) = input.system_stats {
+        for (kind, label, value) in [
+            (SegmentKind::SystemCpu, "CPU", stats.cpu_percent),
+            (SegmentKind::SystemRam, "RAM", stats.memory_percent),
+        ] {
+            let value = value
+                .filter(|value| *value <= 100)
+                .map_or_else(|| "?".to_string(), |value| format!("{value}%"));
+            segments.push(Segment::plain(
+                kind,
+                format!("{label} {value}"),
+                TextRole::SystemStats,
+            ));
+        }
+        let disk = stats.disk_available.map_or_else(
+            || "?".to_string(),
+            |bytes| {
+                if bytes >= 1 << 30 {
+                    format!("{}G free", bytes >> 30)
+                } else if bytes >= 1 << 20 {
+                    format!("{}M free", bytes >> 20)
+                } else {
+                    format!("{bytes}B free")
+                }
+            },
+        );
+        segments.push(Segment::plain(
+            SegmentKind::SystemDisk,
+            format!("Disk {disk}"),
+            TextRole::SystemStats,
+        ));
+    }
     if let Some(goal) = input.goal {
         segments.push(goal_segment(goal));
     }
@@ -667,16 +706,23 @@ fn fit_end(text: &str, room: usize, overflow: &str) -> String {
 }
 
 pub fn status_line(input: &StatusInput<'_>, width: u16, theme: Theme) -> Line<'static> {
-    let mut segments = fitted_segments(input, width, theme);
-    let Some(at) = segments
-        .iter()
-        .position(|segment| segment.kind == SegmentKind::Goal)
-    else {
+    let (right, segments): (Vec<_>, Vec<_>) = fitted_segments(input, width, theme)
+        .into_iter()
+        .partition(|segment| {
+            matches!(
+                segment.kind,
+                SegmentKind::SystemCpu
+                    | SegmentKind::SystemRam
+                    | SegmentKind::SystemDisk
+                    | SegmentKind::Goal
+            )
+        });
+    if right.is_empty() {
         return clip_line(render_segments(&segments, theme), width, theme);
-    };
-    let goal = segments.remove(at);
-    let goal_width = measure(&goal.text()).min(usize::from(width));
-    let room = usize::from(width).saturating_sub(goal_width);
+    }
+    let right = render_segments(&right, theme);
+    let right_width = measured(&right).min(usize::from(width));
+    let room = usize::from(width).saturating_sub(right_width);
     let mut line = clip_line(
         render_segments(&segments, theme),
         room.saturating_sub(1) as u16,
@@ -684,7 +730,7 @@ pub fn status_line(input: &StatusInput<'_>, width: u16, theme: Theme) -> Line<'s
     );
     let padding = room.saturating_sub(measured(&line));
     line.spans.push(Span::raw(" ".repeat(padding)));
-    line.spans.extend(render_segments(&[goal], theme).spans);
+    line.spans.extend(right.spans);
     clip_line(line, width, theme)
 }
 

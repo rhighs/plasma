@@ -1099,6 +1099,7 @@ pub struct AppState {
     pub connection: Connection,
     pub unsupported: Unsupported,
     pub location: LocationState,
+    pub system_stats: Option<(String, crate::footer::SystemStats, f64)>,
     pub sessions: Sessions,
     pub active_session: Option<String>,
     pub transcript: Transcript,

@@ -185,6 +185,8 @@ pub enum TextRole {
     Thinking,
     /// An informational outcome, such as a confirmation on the status line.
     Info,
+    /// Host resource measurements in the status bar.
+    SystemStats,
     /// A warning outcome, such as a workflow warning or a stream that is
     /// reconnecting.
     FeedbackWarning,
@@ -226,7 +228,7 @@ impl TextRole {
         match self {
             Self::Primary | Self::User | Self::Hover => (0xe6, 0xe7, 0xea),
             Self::Prompt => (0xff, 0x8f, 0x2e),
-            Self::Dim => (0x8b, 0x90, 0x9c),
+            Self::Dim | Self::SystemStats => (0x8b, 0x90, 0x9c),
             // At least 3:1 on common dark backgrounds and on white.
             Self::Faint => (0x6b, 0x72, 0x80),
             Self::Running | Self::BarFill => (0xe9, 0xa1, 0x3b),
@@ -280,6 +282,7 @@ impl TextRole {
     pub fn light_rgb(self) -> (u8, u8, u8) {
         match self {
             Self::Dim
+            | Self::SystemStats
             | Self::Queued
             | Self::ComposerBorder
             | Self::OverlayBorder
@@ -322,6 +325,7 @@ impl TextRole {
             Self::DiagramEdge => Color::Cyan,
             Self::DiagramLine
             | Self::Dim
+            | Self::SystemStats
             | Self::Faint
             | Self::Queued
             | Self::ComposerBorder
@@ -682,6 +686,7 @@ impl Theme {
             // secondary labels and frames.
             TextRole::Faint
             | TextRole::Dim
+            | TextRole::SystemStats
             | TextRole::Queued
             | TextRole::ComposerBorder
             | TextRole::OverlayBorder

@@ -140,6 +140,24 @@ A turn runs steps until the model stops; one step is one model call (`crates/pla
 - The server is its own process, detached with `setsid` (no controlling terminal, stdin null, output to `log/server.log`), so ending the TUI by any means leaves it and its running turns up. A launcher reads `server.toml` (0600: `url`, `pid`, `password`, `yolo`, `exe`, `started`), attaches when the pid is alive and `/api/info` answers, else starts one. Simultaneous launchers each start a candidate; the store lock lets one win and the others attach to it. `plasma stop` signals the registered pid. Config is read at server start; `plasma stop` then `plasma` applies a change.
 - `plasma serve [--port n]`, `plasma stop`, `plasma login chatgpt`, `plasma logout chatgpt` and `plasma doctor` cover the headless server, the subscription login and diagnostics.
 
+## System stats (Rust TUI)
+
+The status bar reserves low-priority, right-aligned space for host-wide CPU and RAM
+utilization and available bytes on the workspace filesystem. The TUI samples every
+five seconds off the render path, with bounded output and a three-second deadline.
+Linux uses interval CPU counters and `MemAvailable`; macOS uses the second `top`
+sample and subtracts free, inactive and speculative pages from physical RAM. Disk
+figures use binary units. Readings are estimates of utilization, not memory pressure
+or resource-limit enforcement. Unknown values show `?`; samples expire after fifteen
+seconds or a workspace change. Narrow terminals drop disk, RAM, then CPU before
+essential session status. These observations never enter the transcript, persisted
+session history or model context and require no provider calls or server operations.
+
+Claude Code CLI/backend integration is explicitly deferred, not part of this work.
+Plasma keeps its native kernel agent loop and supports Anthropic API-compatible
+endpoints through configured providers; a Claude consumer subscription is not API
+billing. No Claude Code subprocess backend is being enabled.
+
 ## Context window (Rust)
 
 `crates/plasma-kernel/src/compact.rs` and `history.rs` keep long sessions inside the window and cheap per step.

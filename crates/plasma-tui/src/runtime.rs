@@ -451,6 +451,9 @@ pub struct Runtime {
     /// them, so two prompts reach the server inbox in submission order.
     ordered_tx: UnboundedSender<(Effect, Option<LocationQuery>)>,
     effects: Vec<Effect>,
+    stats_task: Option<tokio::task::JoinHandle<()>>,
+    stats_directory: Option<String>,
+    stats_polled: Option<std::time::Instant>,
     keymap: KeyMap,
     keys: KeyState,
     hover: Option<(u16, u16)>,
@@ -615,6 +618,9 @@ impl Runtime {
             ordered_tx,
             effect_tx: inbox_tx,
             effects: Vec::new(),
+            stats_task: None,
+            stats_directory: None,
+            stats_polled: None,
             keymap,
             keys: KeyState::default(),
             hover: None,
@@ -721,6 +727,9 @@ impl Runtime {
             }
         }
         update(&mut self.state, Msg::Shutdown);
+        if let Some(task) = self.stats_task.take() {
+            task.abort();
+        }
         self.terminal.restore();
         // A stop signal is a relaunch or a kill, not the operator leaving.
         if !terminal::stop_requested()
@@ -1798,13 +1807,48 @@ impl Runtime {
             return false;
         }
         let now = now_ms();
+        let had_stats = self.state.system_stats.is_some();
         let effects = self.reduce(Msg::Tick { now });
         self.effects.extend(effects);
+        self.dirty |= had_stats != self.state.system_stats.is_some();
+        self.poll_system_stats();
         let redraws = tick_redraws(&self.state);
         if redraws {
             self.dirty = true;
         }
         redraws
+    }
+
+    fn poll_system_stats(&mut self) {
+        let Some(directory) = self.state.location.directory().map(str::to_string) else {
+            return;
+        };
+        let changed = self.stats_directory.as_ref() != Some(&directory);
+        if changed {
+            if let Some(task) = self.stats_task.take() {
+                task.abort();
+            }
+        } else if self
+            .stats_task
+            .as_ref()
+            .is_some_and(|task| !task.is_finished())
+            || self
+                .stats_polled
+                .is_some_and(|at| at.elapsed() < Duration::from_secs(5))
+        {
+            return;
+        }
+        self.stats_directory = Some(directory.clone());
+        self.stats_polled = Some(std::time::Instant::now());
+        let tx = self.effect_tx.clone();
+        self.stats_task = Some(tokio::spawn(async move {
+            let stats = crate::system_stats::sample(std::path::Path::new(&directory)).await;
+            let _ = tx.send(Msg::SystemStatsLoaded {
+                directory,
+                stats,
+                sampled_at: now_ms(),
+            });
+        }));
     }
 
     fn spawn_effects(&mut self) {
@@ -2301,6 +2345,7 @@ impl Runtime {
             attention: self.attention,
             focused: self.focused,
             expanded: self.renderer.expand_all(),
+            system_stats: footer.system_stats,
         };
         layout::status_line(&input, width, self.theme)
     }

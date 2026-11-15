@@ -445,6 +445,11 @@ pub enum Msg {
         session_id: String,
         result: Result<plasma_protocol::ContextBreakdown, String>,
     },
+    SystemStatsLoaded {
+        directory: String,
+        stats: crate::footer::SystemStats,
+        sampled_at: f64,
+    },
 }
 
 /// Work the reducer asks the I/O edge to perform.
