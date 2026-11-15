@@ -385,7 +385,7 @@
     },
     {
       "id": "session.interrupt",
-      "default": "ctrl+c",
+      "default": "esc",
       "description": "Interrupt current session"
     },
     {

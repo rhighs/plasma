@@ -84,13 +84,14 @@ fn a_popup_owns_enter_and_escape_and_slash_commands_submit_on_enter() {
     expect(
         &KeyContext {
             popup: true,
+            running: true,
             ..drafting()
         },
         &[
             (key(KeyCode::Enter), Some(Action::PopupAccept)),
             (key(KeyCode::Esc), Some(Action::PopupDismiss)),
             (ch('c'), Some(Action::Insert('c'))),
-            (ctrl('c'), None),
+            (ctrl('c'), Some(Action::ClearDraft)),
             (ctrl('a'), Some(Action::SelectAll)),
         ],
     );
@@ -175,18 +176,89 @@ fn ctrl_b_backgrounds_the_session_and_rebinds_through_its_id()
 }
 
 #[test]
-fn ctrl_c_and_ctrl_a_depend_on_the_turn_and_the_draft() {
+fn ctrl_c_clears_without_interrupting_or_quitting() {
+    for running in [false, true] {
+        for draft_empty in [false, true] {
+            for shell in [false, true] {
+                expect(
+                    &KeyContext {
+                        running,
+                        draft_empty,
+                        shell,
+                        ..KeyContext::default()
+                    },
+                    &[
+                        (ctrl('c'), Some(Action::ClearDraft)),
+                        (ctrl('c'), Some(Action::ClearDraft)),
+                    ],
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn escape_interrupts_only_a_running_turn() {
+    for draft_empty in [false, true] {
+        for shell in [false, true] {
+            expect(
+                &KeyContext {
+                    running: true,
+                    draft_empty,
+                    shell,
+                    ..KeyContext::default()
+                },
+                &[
+                    (key(KeyCode::Esc), Some(Action::Interrupt)),
+                    (key(KeyCode::Esc), Some(Action::Interrupt)),
+                ],
+            );
+        }
+    }
+    expect(&drafting(), &[(key(KeyCode::Esc), Some(Action::Back))]);
     expect(
-        &KeyContext {
-            running: true,
-            ..drafting()
-        },
-        &[(ctrl('c'), Some(Action::Interrupt))],
+        &KeyContext::idle(),
+        &[(key(KeyCode::Esc), Some(Action::Back))],
     );
+}
+
+#[test]
+fn interrupt_can_be_rebound_or_disabled() -> Result<(), Box<dyn std::error::Error>> {
+    let ctx = KeyContext {
+        running: true,
+        ..drafting()
+    };
+    for (chord, ev) in [("ctrl+i", ctrl('i')), ("f12", key(KeyCode::F(12)))] {
+        let cfg = plasma_tui_core::CliConfig::parse(&format!(
+            "[tui.keybinds]\n\"session.interrupt\" = \"{chord}\""
+        ))?;
+        let map = KeyMap::from_config(&cfg);
+        let mut keys = KeyState::default();
+        assert_eq!(keys.dispatch(ev, &map, &ctx), Some(Action::Interrupt));
+        assert_eq!(
+            keys.dispatch(key(KeyCode::Esc), &map, &ctx),
+            Some(Action::Back)
+        );
+        assert_eq!(
+            keys.dispatch(ctrl('c'), &map, &ctx),
+            Some(Action::ClearDraft)
+        );
+    }
+    let cfg =
+        plasma_tui_core::CliConfig::parse("[tui.keybinds]\n\"session.interrupt\" = \"none\"")?;
+    let mut keys = KeyState::default();
+    assert_eq!(
+        keys.dispatch(key(KeyCode::Esc), &KeyMap::from_config(&cfg), &ctx),
+        Some(Action::Back)
+    );
+    Ok(())
+}
+
+#[test]
+fn ctrl_a_depends_on_the_draft() {
     expect(
         &drafting(),
         &[
-            (ctrl('c'), Some(Action::ClearDraft)),
             (ctrl('a'), Some(Action::SelectAll)),
             (
                 KeyEvent::new(
@@ -200,10 +272,7 @@ fn ctrl_c_and_ctrl_a_depend_on_the_turn_and_the_draft() {
     );
     expect(
         &KeyContext::idle(),
-        &[
-            (ctrl('c'), Some(Action::Quit)),
-            (ctrl('a'), Some(Action::OpenAgents)),
-        ],
+        &[(ctrl('a'), Some(Action::OpenAgents))],
     );
 }
 
@@ -214,6 +283,7 @@ fn escape_precedence_runs_popup_then_request_then_overlay() {
             popup: true,
             permission: true,
             overlay: true,
+            running: true,
             ..KeyContext::default()
         },
         &[(key(KeyCode::Esc), Some(Action::PopupDismiss))],
@@ -222,6 +292,7 @@ fn escape_precedence_runs_popup_then_request_then_overlay() {
         &KeyContext {
             permission: true,
             overlay: true,
+            running: true,
             ..KeyContext::default()
         },
         &[(key(KeyCode::Esc), Some(Action::RequestReject))],
@@ -229,6 +300,7 @@ fn escape_precedence_runs_popup_then_request_then_overlay() {
     expect(
         &KeyContext {
             overlay: true,
+            running: true,
             ..drafting()
         },
         &[
@@ -287,7 +359,7 @@ fn enter_submits_shift_enter_adds_a_line_and_no_default_is_a_legacy_enter() {
         },
         &[
             (key(KeyCode::Esc), Some(Action::ToggleShell)),
-            (ctrl('c'), Some(Action::ToggleShell)),
+            (ctrl('c'), Some(Action::ClearDraft)),
         ],
     );
 }

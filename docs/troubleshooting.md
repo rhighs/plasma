@@ -10,7 +10,7 @@ The client opens the `/models` picker with your prompt kept, and sends it after 
 The TUI needs cursor addressing. Run it from a real terminal, or set `TERM=xterm-256color`.
 
 **Esc doesn't stop the agent.**
-That is intended: `esc` only closes things. `ctrl+c` interrupts.
+`esc` dismisses an open popup or overlay first. Press it again to interrupt the running turn. `ctrl+c` clears the prompt without interrupting.
 
 **Shift+Enter sends the prompt instead of adding a line.**
 Your terminal sends a bare Enter. Use `ctrl+j` or `alt+enter`, or in tmux 3.2+ run `set -s extended-keys on`.

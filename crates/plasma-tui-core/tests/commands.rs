@@ -155,6 +155,17 @@ fn help_opens_the_grouped_sheet_generated_from_the_manifest() {
         .unwrap_or_default();
     assert!(sessions.starts_with("ctrl+s · "), "{sessions}");
     assert!(sessions.contains("(also /resume, /continue)"), "{sessions}");
+    assert!(rows.iter().any(|row| {
+        row.id == "key:session.interrupt"
+            && row.title == "esc"
+            && row.detail.as_deref()
+                == Some("interrupt a running turn; popups and overlays close first")
+    }));
+    assert!(rows.iter().any(|row| {
+        row.id == "key:ctrl+c"
+            && row.title == "ctrl+c"
+            && row.detail.as_deref() == Some("clear the draft")
+    }));
 
     // Accepting a command row puts it in the draft.
     let index = rows.iter().position(|row| row.id == "goal").unwrap_or(0);

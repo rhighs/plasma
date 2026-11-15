@@ -6,7 +6,7 @@ Multi-step work runs as **workflows**: JavaScript scripts that `plasma` runs on 
 
 The Rust TUI controls workflows from four places: the live line above the input rule, the workflows overlay, the progress view and the launch dialog. Every key below is listed in the [cheatsheet](cheatsheet.md#workflow-surfaces). The keys marked rebindable have a `workflow.*` keybind id.
 
-- `ctrl+c` interrupts the running turn of the active session. `esc` only goes back: in a child session it returns to the parent and does not interrupt anything. To pause a run, press `p` in the progress view.
+- `esc` interrupts the running turn of the active session; an open popup or overlay closes first. When idle, `esc` in a child session returns to the parent. `ctrl+c` clears the prompt without interrupting. To pause a run, press `p` in the progress view.
 - **Resume** replays finished steps from the journal and runs the interrupted step again.
 - Runs are stored in SQLite. A server restart marks running runs paused. Resume them with `p` in the progress view.
 

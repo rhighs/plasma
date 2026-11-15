@@ -24,7 +24,7 @@ The manifest lists 257 ids, because keybinds written for earlier clients must st
   A value is one chord, a comma-separated list (the first chord that parses is used), `"none"`, or `false`. `"none"` and `false` unbind the default. A chord that does not parse leaves the id unbound.
 - Override limits in v1:
   - `session.toggle.thinking` is the only id that accepts a `<leader>` sequence. `leader` (default `ctrl+x`) only sets the first key of that sequence.
-  - `session.page.up` and `session.page.down` take a plain key or a `ctrl+` chord.
+  - `session.interrupt`, `session.page.up` and `session.page.down` take a plain key or a `ctrl+` chord.
   - The other global ids take one `ctrl+` chord. A plain key or a `<leader>` sequence for them parses but never fires.
   - The workflow ids take a plain key or a `ctrl+` chord, active only inside the workflow surfaces.
 
@@ -33,7 +33,7 @@ The manifest lists 257 ids, because keybinds written for earlier clients must st
 | Client default | Action | Keybind id | Manifest default |
 |---|---|---|---|
 | `ctrl+x t` | Show or hide reasoning for this session | `session.toggle.thinking` | `<leader>shift+t` |
-| `ctrl+c` | Interrupt the running turn (see [Global keys](#global-keys)) | `session.interrupt` | `ctrl+c` |
+| `esc` | Interrupt the running turn (see [Global keys](#global-keys)) | `session.interrupt` | `esc` |
 | `ctrl+b` | Move the session's running foreground tools to the background | `session.background` | `ctrl+b` |
 | `ctrl+s` | Sessions overlay | `session.list` | `<leader>l` |
 | `ctrl+t` | Models overlay | `model.list` | `<leader>m` |
@@ -63,11 +63,11 @@ These keys are fixed. They apply when no popup, request, workflow surface or ove
 |---|---|
 | `enter` | Submit the draft. On an empty draft, open the newest child session. |
 | `alt+enter`, `ctrl+j` | Insert a newline. `shift+enter` too, where the terminal reports it apart from `enter`. |
-| `ctrl+c` | In this order: leave shell mode (empty draft), interrupt the running turn, clear the draft, quit. |
+| `ctrl+c` | Clear the draft without interrupting or quitting, even while a turn is running. |
 | `ctrl+u` | Clear the draft. |
 | `ctrl+a` | With text in the draft, select all of it; `backspace` or `delete` then erases it and typing replaces it. On an empty draft it opens the tasks overlay. |
 | `ctrl+l` | Write the transcript again at the current width. |
-| `esc` | Leave shell mode when the draft is empty. Otherwise close the top overlay, then return to the parent session. |
+| `esc` | Interrupt a running turn by default. When idle, leave shell mode if the draft is empty, otherwise return to the parent session. Popups and overlays close first. |
 | `!` (empty draft) | Toggle shell mode. A submitted draft then runs as a shell command. |
 | `?` (empty draft), `f1` | Help sheet. |
 | `↑` `↓` `←` `→` `home` `end` | Move the cursor. `↑` on the first line and `↓` on the last line step through submitted prompts instead. |
@@ -98,7 +98,8 @@ Only the fullscreen screen reports the mouse. Inline mode leaves the wheel, sele
 |---|---|
 | `tab` | Accept the selected item. |
 | `enter` | In the slash popup, submit the draft as typed; in the mention popup, accept the selected item. |
-| `esc` | Dismiss. |
+| `esc` | Dismiss without interrupting. |
+| `ctrl+c` | Clear the draft and dismiss. |
 | `↑` / `↓` | Previous / next item. |
 | `←` `→` `home` `end` `backspace` `delete`, typing | Edit the draft. The popup filters as you type. |
 

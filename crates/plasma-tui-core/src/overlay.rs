@@ -801,9 +801,6 @@ pub fn help_rows(state: &AppState) -> Vec<Row> {
             Some(keybind) => chord_label(state, keybind, chord)?,
             None => (*chord).to_string(),
         };
-        if *keybind == Some("session.interrupt") && label == "ctrl+c" {
-            return None;
-        }
         Some(
             Row::new(format!("key:{}", keybind.unwrap_or(chord)), label)
                 .detail(*description)
@@ -835,7 +832,7 @@ pub const KEYS: &[(Option<&str>, &str, &str)] = &[
     (
         None,
         "!",
-        "shell mode on an empty draft; esc or ctrl+c leaves it",
+        "shell mode on an empty draft; esc leaves it when idle",
     ),
     (
         None,
@@ -859,15 +856,11 @@ pub const KEYS: &[(Option<&str>, &str, &str)] = &[
         "move the cursor, or extend the selection with shift",
     ),
     (None, "home · end", "jump to the line start or end"),
-    (
-        None,
-        "ctrl+c",
-        "interrupt a turn, else clear the draft, else quit",
-    ),
+    (None, "ctrl+c", "clear the draft"),
     (
         Some("session.interrupt"),
-        "ctrl+c",
-        "also interrupts a running turn",
+        "esc",
+        "interrupt a running turn; popups and overlays close first",
     ),
     (
         None,

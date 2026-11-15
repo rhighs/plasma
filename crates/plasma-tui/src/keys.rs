@@ -92,7 +92,7 @@ impl Default for KeyMap {
             reasoning: Chord::Sequence(KeyCode::Char('x'), KeyCode::Char('t')),
             reemit: Chord::Ctrl(KeyCode::Char('l')),
             agents: Chord::Ctrl(KeyCode::Char('a')),
-            interrupt: Chord::Ctrl(KeyCode::Char('c')),
+            interrupt: Chord::Plain(KeyCode::Esc),
             background: Chord::Ctrl(KeyCode::Char('b')),
             sessions: Chord::Ctrl(KeyCode::Char('s')),
             // Not ctrl+m: without the Kitty protocol it is the same byte as
@@ -439,6 +439,7 @@ pub fn paste_text(input: &str) -> String {
 fn popup_key(key: KeyEvent) -> Option<Action> {
     match key.code {
         KeyCode::Esc => Some(Action::PopupDismiss),
+        KeyCode::Char('c') if key.modifiers == KeyModifiers::CONTROL => Some(Action::ClearDraft),
         KeyCode::Enter | KeyCode::Tab => Some(Action::PopupAccept),
         KeyCode::Up => Some(Action::PopupPrevious),
         KeyCode::Down => Some(Action::PopupNext),
@@ -614,6 +615,12 @@ fn overlay_key(key: KeyEvent, sideways: bool) -> Option<Action> {
 }
 
 fn global_key(key: KeyEvent, map: &KeyMap, context: &KeyContext) -> Option<Action> {
+    if is_ctrl(key, KeyCode::Char('c')) {
+        return Some(Action::ClearDraft);
+    }
+    if context.running && map.interrupt.completes(key) {
+        return Some(Action::Interrupt);
+    }
     if key.code == KeyCode::Esc {
         if context.shell && context.draft_empty {
             return Some(Action::ToggleShell);
@@ -637,18 +644,6 @@ fn global_key(key: KeyEvent, map: &KeyMap, context: &KeyContext) -> Option<Actio
             return Some(Action::OpenChild);
         }
         return Some(Action::Submit);
-    }
-    if is_ctrl(key, KeyCode::Char('c')) {
-        if context.shell && context.draft_empty {
-            return Some(Action::ToggleShell);
-        }
-        if context.running {
-            return Some(Action::Interrupt);
-        }
-        if !context.draft_empty {
-            return Some(Action::ClearDraft);
-        }
-        return Some(Action::Quit);
     }
     if is_ctrl(key, KeyCode::Char('j')) {
         return Some(Action::Newline);
@@ -701,9 +696,6 @@ fn global_key(key: KeyEvent, map: &KeyMap, context: &KeyContext) -> Option<Actio
 }
 
 fn control_key(key: KeyEvent, map: &KeyMap) -> Option<Action> {
-    if map.interrupt.completes(key) {
-        return Some(Action::Interrupt);
-    }
     if map.background.completes(key) {
         return Some(Action::Background);
     }

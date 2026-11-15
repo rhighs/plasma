@@ -57,7 +57,7 @@ plasma -c       # continue the last session
 plasma doctor   # inspect paths, providers, the default model and the server
 ```
 
-In the TUI, `ctrl+c` interrupts a running turn, `ctrl+w` opens workflows, and `!` on an empty draft toggles shell mode. The [cheatsheet](docs/cheatsheet.md) lists keys and commands.
+In the TUI, `esc` interrupts a running turn, `ctrl+c` clears the prompt, `ctrl+w` opens workflows, and `!` on an empty draft toggles shell mode. The [cheatsheet](docs/cheatsheet.md) lists keys and commands.
 
 ### A server that stays running
 
