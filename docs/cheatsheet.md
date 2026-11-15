@@ -97,7 +97,7 @@ Only the fullscreen screen reports the mouse. Inline mode leaves the wheel, sele
 | Key | Action |
 |---|---|
 | `tab` | Accept the selected item. |
-| `enter` | In the slash popup, submit the draft as typed; in the mention popup, accept the selected item. |
+| `enter` | In the slash popup, complete and execute the selected command; in the mention popup, accept the selected item. |
 | `esc` | Dismiss without interrupting. |
 | `ctrl+c` | Clear the draft and dismiss. |
 | `↑` / `↓` | Previous / next item. |

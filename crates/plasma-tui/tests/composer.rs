@@ -221,6 +221,57 @@ fn popup_labels_and_details_from_the_server_are_sanitised_onto_one_line() -> Tes
 }
 
 #[test]
+fn enter_executes_the_scrolled_slash_selection_while_tab_only_completes() -> Test {
+    use plasma_tui::keys::{Action, KeyContext, KeyMap, KeyState};
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    let mut state = ready();
+    state.composer.set_draft("/");
+    let mut popup = composer::popup(&state, 0).ok_or("missing slash popup")?;
+    let selected = popup
+        .items
+        .iter()
+        .position(|item| item.label == "/help")
+        .ok_or("missing help completion")?;
+    for _ in 0..selected {
+        popup.move_selection(1);
+    }
+    assert_eq!(popup.items[popup.selected].label, "/help");
+    let context = KeyContext {
+        popup: true,
+        slash_popup: true,
+        ..KeyContext::default()
+    };
+    let map = KeyMap::default();
+    let mut keys = KeyState::default();
+    assert_eq!(
+        keys.dispatch(
+            KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
+            &map,
+            &context
+        ),
+        Some(Action::PopupAccept)
+    );
+    composer::accept(&mut state, &popup);
+    assert_eq!(state.composer.draft(), "/help");
+    assert!(state.overlays.is_empty());
+    state.composer.set_draft("/");
+    assert_eq!(
+        keys.dispatch(
+            KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+            &map,
+            &context
+        ),
+        Some(Action::PopupSubmit)
+    );
+    composer::accept(&mut state, &popup);
+    update(&mut state, Msg::SubmitPrompt);
+    assert!(state.composer.draft().is_empty());
+    assert_eq!(state.overlays.top(), Some(plasma_tui_core::Overlay::Help));
+    Ok(())
+}
+
+#[test]
 fn an_at_popup_completes_agents_and_references() -> Test {
     let mut state = ready();
     let mut build = fixture::agent("build");
