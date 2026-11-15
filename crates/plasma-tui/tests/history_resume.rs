@@ -88,7 +88,9 @@ fn replay(connection: &mut TcpStream, calls: &AtomicUsize) -> R {
     let mut length = 0;
     loop {
         line.clear();
-        request.read_line(&mut line)?;
+        if request.read_line(&mut line)? == 0 {
+            return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
+        }
         if line == "\r\n" {
             break;
         }
@@ -173,7 +175,11 @@ impl Server {
         };
         let stdout = server.child.stdout.take().ok_or("missing server stdout")?;
         let mut line = String::new();
-        BufReader::new(stdout).read_line(&mut line)?;
+        if BufReader::new(stdout).read_line(&mut line)? == 0 {
+            let status = server.child.wait()?;
+            let stderr = std::fs::read_to_string(root.join("server.stderr"))?;
+            return Err(format!("server exited with {status}: {stderr}").into());
+        }
         let started: serde_json::Value = serde_json::from_str(&line)?;
         let registration = std::fs::read_to_string(
             started["registration"]
@@ -275,7 +281,8 @@ async fn real_server_history_survives_fresh_clients_and_restart() -> R {
                     if message.finish == Some(FinishReason::Stop)
                     && message.content.iter().any(|part| matches!(part,
                         AssistantPart::Text { text } if text.contains(&format!("history-final-{turn:03}")))))
-            }) {
+            }) && !client.active_sessions().await?.contains(&session.id)
+            {
                 break;
             }
             assert!(
