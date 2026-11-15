@@ -226,15 +226,7 @@ pub fn panel_lines(
         panel.agents[shown.clone()]
             .iter()
             .zip(shown)
-            .map(|(agent, index)| {
-                row(
-                    agent,
-                    focus.map_or(agent.current, |focus| focus == index),
-                    now,
-                    width,
-                    theme,
-                )
-            }),
+            .map(|(agent, index)| row(agent, focus == Some(index), now, width, theme)),
     );
     let mut summary = Vec::new();
     if hidden > 0 {

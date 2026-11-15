@@ -51,7 +51,7 @@ fn goal_badge_and_running_count_survive_long_models_at_every_tier()
                             .collect();
                         assert_eq!(measured(&line), usize::from(width), "{shown}");
                         assert!(shown.ends_with(label), "{width}: {shown}");
-                        assert!(shown.contains("3 sub"), "{width}: {shown}");
+                        assert!(shown.contains("3 subagents"), "{width}: {shown}");
                         assert!(!shown.contains(&goal.text));
                         assert!(!shown.contains("continuations"));
                         let segments = fitted_segments(&input, width, theme);

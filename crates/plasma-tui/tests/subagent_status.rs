@@ -81,7 +81,7 @@ fn active_sub_count_excludes_main_and_terminal_tasks() {
 
 #[test]
 fn status_count_is_visible_in_all_theme_tiers_and_hidden_at_zero() {
-    for count in [0, 1, 3] {
+    for count in [0, 1, 2, 3] {
         let input = StatusInput {
             model: Some("anthropic/claude-sonnet-with-an-extra-long-model-name"),
             directory: Some("/Users/developer/projects/a-long-project-directory"),
@@ -99,8 +99,14 @@ fn status_count_is_visible_in_all_theme_tiers_and_hidden_at_zero() {
             assert!(sub.is_none());
             continue;
         }
-        let expected = if count == 1 { "1 sub" } else { "3 subs" };
-        assert_eq!(sub.map(|segment| segment.text()).as_deref(), Some(expected));
+        let expected = format!(
+            "{count} {}",
+            if count == 1 { "subagent" } else { "subagents" }
+        );
+        assert_eq!(
+            sub.map(|segment| segment.text()).as_deref(),
+            Some(expected.as_str())
+        );
         for color in [
             ColorTier::TrueColor,
             ColorTier::Ansi256,
@@ -116,7 +122,7 @@ fn status_count_is_visible_in_all_theme_tiers_and_hidden_at_zero() {
                         .map(|span| span.content.as_ref())
                         .collect();
                     assert!(
-                        text.contains(expected),
+                        text.contains(&expected),
                         "{width} {color:?} {glyph:?}: {text}"
                     );
                     assert!(line.width() <= usize::from(width));

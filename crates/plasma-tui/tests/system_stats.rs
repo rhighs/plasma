@@ -217,7 +217,7 @@ fn stats_do_not_displace_model_errors_or_workflow_status() {
                 "sonnet",
                 "provider failed",
                 "offline",
-                "2 subs",
+                "2 subagents",
                 "1 waiting",
             ] {
                 assert!(shown.contains(label), "{width}: {shown}");

@@ -361,13 +361,20 @@ fn opening_children_keeps_main_siblings_and_the_current_session_visible() -> Tes
                     "{lines:?}"
                 );
                 assert!(lines.iter().all(|line| !text(line).contains("(current)")));
-                assert_eq!(
-                    lines
-                        .iter()
-                        .filter(|line| text(line).starts_with(&format!("{} ", theme.arrow())))
-                        .count(),
-                    1
-                );
+                for focus in [None, Some(usize::MAX)]
+                    .into_iter()
+                    .chain((0..panel.agents.len()).map(Some))
+                {
+                    let lines =
+                        plasma_tui::agents::panel_lines(&panel, focus, None, 5_000.0, 120, theme);
+                    for (index, line) in lines.iter().skip(1).enumerate() {
+                        assert_eq!(
+                            text(line).starts_with(&format!("{} ", theme.arrow())),
+                            focus == Some(index),
+                            "{active} {color:?} {glyph:?} {focus:?}: {lines:?}"
+                        );
+                    }
+                }
                 assert!(lines.iter().any(|line| text(line).contains("main")));
                 assert!(lines.iter().any(|line| text(line).contains("review")));
                 for height in [12, 24] {
@@ -396,7 +403,7 @@ fn opening_children_keeps_main_siblings_and_the_current_session_visible() -> Tes
                     );
                     let selected = rows.iter().position(|row| row.contains(&current.title));
                     assert!(
-                        rows[selected.ok_or("current agent missing")?]
+                        !rows[selected.ok_or("current agent missing")?]
                             .starts_with(&format!("{} ", theme.arrow()))
                     );
                 }
