@@ -700,6 +700,12 @@ impl Renderer {
                     || matches!(item, Item::Block(block) if block.complete && matches!(block.kind, BlockKind::Text { .. } | BlockKind::User { .. }))
             })
         });
+        let newest_text = blocks
+            .iter()
+            .rev()
+            .find(|block| !matches!(block.kind, BlockKind::TaskNote { .. }))
+            .filter(|block| matches!(block.kind, BlockKind::Text { .. }))
+            .map(|block| &block.id);
         let mut plan = Plan::default();
         let mut blocked = requests_pending;
 
@@ -726,6 +732,7 @@ impl Renderer {
             let eligible = !blocked
                 && item.complete()
                 && newest_run != Some(index)
+                && newest_text != Some(item.id())
                 && !self.markdown.diagrams_mut().waiting();
             if eligible {
                 plan.commit.push(rendered);

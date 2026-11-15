@@ -33,10 +33,12 @@ fn reasoning_policy_and_live_text_hold_across_color_and_glyph_tiers() {
     ] {
         for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
             let mut state = fixture::ready();
-            fixture::load(
-                &mut state,
-                vec![fixture::assistant("a1", 99.0, 200.0, vec![])],
-            );
+            let mut assistant = fixture::assistant("a1", 99.0, 200.0, vec![]);
+            if let plasma_protocol::SessionMessage::Assistant(message) = &mut assistant {
+                message.time.completed = None;
+                message.finish = None;
+            }
+            fixture::load(&mut state, vec![assistant]);
             state.overlays.set_reasoning_visible("ses_1", false);
             for (id, kind, data) in [
                 (
@@ -56,15 +58,26 @@ fn reasoning_policy_and_live_text_hold_across_color_and_glyph_tiers() {
                 );
             }
             let mut renderer = Renderer::new(Theme::new(color, glyph, false));
-            assert!(!rendered(&mut renderer, &state).contains("private live thought"));
-            update(&mut state, Msg::ToggleReasoning);
-            let visible = rendered(&mut renderer, &state);
-            assert!(
-                visible.contains("private live thought"),
-                "{color:?}/{glyph:?}: {visible}"
+            for _ in 0..2 {
+                let visible = rendered(&mut renderer, &state);
+                assert!(
+                    visible.contains("private live thought"),
+                    "{color:?}/{glyph:?}: {visible}"
+                );
+                update(&mut state, Msg::ToggleReasoning);
+            }
+            update(
+                &mut state,
+                Msg::Event(Box::new(fixture::event(
+                    "r3",
+                    "session.reasoning.ended",
+                    101.0,
+                    json!({"sessionID": "ses_1", "assistantMessageID": "a1", "ordinal": 0, "text": "private live thought"}),
+                ))),
             );
-            update(&mut state, Msg::ToggleReasoning);
             assert!(!rendered(&mut renderer, &state).contains("private live thought"));
+            update(&mut state, Msg::ToggleReasoning);
+            assert!(rendered(&mut renderer, &state).contains("private live thought"));
         }
     }
 }

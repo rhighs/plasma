@@ -1038,9 +1038,9 @@ impl Transcript {
         }
     }
 
-    /// Replace the projected server range, keeping client-only rows and
-    /// admitted prompts the page does not contain yet, each placed by its
-    /// `created` time.
+    /// Replace the projected server range, keeping live assistants, client-only
+    /// rows and admitted prompts the page does not contain yet, each placed by
+    /// its `created` time.
     pub fn replace_messages(
         &mut self,
         session_id: &str,
@@ -1052,6 +1052,41 @@ impl Transcript {
         }
         {
             let session = self.sessions.entry(session_id.to_string()).or_default();
+            for message in &mut messages {
+                if let MessageKind::Assistant(incoming) = &mut message.kind
+                    && incoming.completed.is_none()
+                    && incoming.finish.is_none()
+                    && let Some(existing) = session.messages.iter().find(|m| m.id == message.id)
+                    && let MessageKind::Assistant(live) = &existing.kind
+                {
+                    for (index, part) in live.content.iter().enumerate() {
+                        if matches!(part, AssistantPart::Tool(_)) {
+                            continue;
+                        }
+                        let existing =
+                            incoming
+                                .content
+                                .iter()
+                                .position(|candidate| match (part, candidate) {
+                                    (AssistantPart::Text(a), AssistantPart::Text(b)) => {
+                                        a.ordinal == b.ordinal
+                                    }
+                                    (AssistantPart::Reasoning(a), AssistantPart::Reasoning(b)) => {
+                                        a.ordinal == b.ordinal
+                                    }
+                                    _ => false,
+                                });
+                        if let Some(existing) = existing {
+                            incoming.content[existing] = part.clone();
+                        } else {
+                            incoming
+                                .content
+                                .insert(index.min(incoming.content.len()), part.clone());
+                        }
+                    }
+                    incoming.streamed = live.streamed.or(incoming.streamed);
+                }
+            }
             let admitted = &mut session.admitted;
             admitted.retain(|id| !messages.iter().any(|message| &message.id == id));
             session
@@ -1060,7 +1095,11 @@ impl Transcript {
             let local: Vec<TranscriptMessage> = session
                 .messages
                 .iter()
-                .filter(|message| message.local || admitted.contains(&message.id))
+                .filter(|message| {
+                    message.local
+                        || admitted.contains(&message.id)
+                        || matches!(&message.kind, MessageKind::Assistant(assistant) if assistant.completed.is_none() && assistant.finish.is_none())
+                })
                 .cloned()
                 .collect();
             session.messages = messages;
@@ -2035,7 +2074,7 @@ fn assistant_blocks(
                 index = index.saturating_add(1);
             }
             AssistantPart::Reasoning(reasoning) => {
-                if reasoning_visible {
+                if reasoning_visible || (!message_complete && reasoning.completed.is_none()) {
                     blocks.push(Block {
                         id: BlockId::new(message.id.clone(), index),
                         kind: BlockKind::Reasoning {

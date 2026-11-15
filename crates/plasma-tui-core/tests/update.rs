@@ -164,6 +164,150 @@ fn duplicate_events_are_idempotent() -> Test {
 }
 
 #[test]
+fn history_refresh_preserves_streaming_text_and_reasoning() -> Test {
+    for content in [
+        None,
+        Some(serde_json::json!([])),
+        Some(serde_json::json!([
+            { "type": "text", "text": "Hel" },
+            { "type": "reasoning", "text": "Check" }
+        ])),
+        Some(serde_json::json!([
+            { "type": "text", "text": "Hello world" },
+            { "type": "reasoning", "text": "Checking the code" }
+        ])),
+    ] {
+        let mut state = ready();
+        start_assistant(&mut state)?;
+        begin_text(&mut state, "text", 1001.0)?;
+        for (index, kind) in ["text", "reasoning"].iter().enumerate() {
+            if *kind == "reasoning" {
+                send_json(
+                    &mut state,
+                    "evt_reasoning_started",
+                    "session.reasoning.started",
+                    1001.0,
+                    serde_json::json!({ "sessionID": "ses_1", "assistantMessageID": "msg_a", "ordinal": 0 }),
+                )?;
+            }
+            send_json(
+                &mut state,
+                &format!("evt_prefix_{index}"),
+                &format!("session.{kind}.delta"),
+                1002.0,
+                serde_json::json!({ "sessionID": "ses_1", "assistantMessageID": "msg_a", "ordinal": 0,
+                    "delta": if *kind == "text" { "Hello" } else { "Checking" } }),
+            )?;
+        }
+        let messages = match content {
+            Some(content) => vec![serde_json::from_value(serde_json::json!({
+                "id": "msg_a", "time": { "created": 1000.0 }, "type": "assistant",
+                "agent": "build", "model": { "id": "m", "providerID": "p" }, "content": content
+            }))?],
+            None => Vec::new(),
+        };
+        load_messages(&mut state, "ses_1", messages);
+        let blocks = state.blocks();
+        assert_eq!(blocks.len(), 2);
+        assert!(matches!(&blocks[0].kind, BlockKind::Text { text, .. } if text == "Hello"));
+        assert!(matches!(&blocks[1].kind, BlockKind::Reasoning { text, .. } if text == "Checking"));
+        for (index, kind) in ["text", "reasoning"].iter().enumerate() {
+            send_json(
+                &mut state,
+                &format!("evt_suffix_{index}"),
+                &format!("session.{kind}.delta"),
+                1003.0,
+                serde_json::json!({ "sessionID": "ses_1", "assistantMessageID": "msg_a", "ordinal": 0,
+                    "delta": if *kind == "text" { " world" } else { " the code" } }),
+            )?;
+        }
+        let blocks = state.blocks();
+        assert!(blocks.iter().any(
+            |block| matches!(&block.kind, BlockKind::Text { text, .. } if text == "Hello world")
+        ));
+        assert!(blocks.iter().any(|block| matches!(&block.kind, BlockKind::Reasoning { text, .. } if text == "Checking the code")));
+        let completed = serde_json::from_value(serde_json::json!({
+            "id": "msg_a", "time": { "created": 1000.0, "completed": 1004.0 }, "type": "assistant",
+            "agent": "build", "model": { "id": "m", "providerID": "p" },
+            "content": [{ "type": "text", "text": "Final answer" }], "finish": "stop"
+        }))?;
+        load_messages(&mut state, "ses_1", vec![completed]);
+        assert!(state.blocks().iter().any(
+            |block| matches!(&block.kind, BlockKind::Text { text, .. } if text == "Final answer")
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn history_refresh_merges_persisted_tools_with_live_text() -> Test {
+    let mut state = ready();
+    start_assistant(&mut state)?;
+    begin_text(&mut state, "text", 1001.0)?;
+    send_json(
+        &mut state,
+        "evt_delta",
+        "session.text.delta",
+        1002.0,
+        serde_json::json!({ "sessionID": "ses_1", "assistantMessageID": "msg_a", "ordinal": 0,
+            "delta": "Hello" }),
+    )?;
+    send_json(
+        &mut state,
+        "evt_tool_started",
+        "session.tool.input.started",
+        1003.0,
+        serde_json::json!({ "sessionID": "ses_1", "assistantMessageID": "msg_a",
+            "id": "call_read", "name": "read" }),
+    )?;
+    let snapshot = serde_json::from_value(serde_json::json!({
+        "id": "msg_a", "time": { "created": 1000.0 }, "type": "assistant",
+        "agent": "build", "model": { "id": "m", "providerID": "p" },
+        "content": [
+            { "type": "tool", "id": "call_read", "name": "read", "executed": true,
+                "state": { "status": "completed", "input": { "path": "file.rs" },
+                    "content": [{ "type": "text", "text": "file contents" }] },
+                "time": { "created": 1003.0, "completed": 1004.0 } },
+            { "type": "reasoning", "text": "Persisted reasoning" }
+        ]
+    }))?;
+    load_messages(&mut state, "ses_1", vec![snapshot]);
+    let blocks = state.blocks();
+    assert_eq!(blocks.len(), 3);
+    assert!(matches!(&blocks[0].kind, BlockKind::Text { text, .. } if text == "Hello"));
+    let BlockKind::ToolRun(run) = &blocks[1].kind else {
+        return Err("expected the refreshed tool".into());
+    };
+    assert_eq!(run.count(), 1);
+    assert_eq!(run.calls[0].status, plasma_tui_core::ToolStatus::Completed);
+    assert_eq!(run.calls[0].detail.as_deref(), Some("file.rs"));
+    assert_eq!(run.calls[0].output.as_deref(), Some("file contents"));
+    assert!(
+        matches!(&blocks[2].kind, BlockKind::Reasoning { text, .. } if text == "Persisted reasoning")
+    );
+    Ok(())
+}
+
+#[test]
+fn history_refresh_accepts_finish_without_completion_time() -> Test {
+    let mut state = ready();
+    start_assistant(&mut state)?;
+    begin_text(&mut state, "text", 1001.0)?;
+    let finished = serde_json::from_value(serde_json::json!({
+        "id": "msg_a", "time": { "created": 1000.0 }, "type": "assistant",
+        "agent": "build", "model": { "id": "m", "providerID": "p" },
+        "content": [{ "type": "text", "text": "Final answer" }], "finish": "stop"
+    }))?;
+    load_messages(&mut state, "ses_1", vec![finished]);
+    let blocks = state.blocks();
+    assert_eq!(blocks.len(), 1);
+    assert!(matches!(&blocks[0].kind, BlockKind::Text { text, .. } if text == "Final answer"));
+    load_messages(&mut state, "ses_1", Vec::new());
+    assert_eq!(state.transcript.len("ses_1"), 0);
+    Ok(())
+}
+
+#[test]
 fn adjacent_reads_collapse_and_text_breaks_the_run() -> Test {
     let mut state = ready();
     start_assistant(&mut state)?;

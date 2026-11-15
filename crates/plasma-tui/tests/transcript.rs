@@ -70,35 +70,80 @@ fn a_finished_answer_commits_the_preceding_tool_run_once() -> Test {
             ),
         ],
     );
-    let mut renderer = Renderer::new(theme());
-    let plan = renderer.plan(&state.blocks(), &[], false, 5_000.0, 80);
+    for color in [
+        ColorTier::TrueColor,
+        ColorTier::Ansi256,
+        ColorTier::Ansi16,
+        ColorTier::Mono,
+    ] {
+        for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let mut renderer = Renderer::new(Theme::new(color, glyph, true));
+            let mut blocks = state.blocks();
+            let plan = renderer.plan(&blocks, &[], false, 5_000.0, 80);
+            let committed = all_text(&transcript::commit_lines(&plan));
+            assert!(committed.contains("add retry backoff"));
+            assert!(committed.contains("Retry now waits"));
+            assert!(committed.contains("Read src/upload.ts"));
+            assert!(!committed.contains("The header parse lives in client.ts."));
+            assert_eq!(plan.tail.len(), 1);
+            assert!(
+                all_text(&transcript::tail_lines(&plan))
+                    .contains("The header parse lives in client.ts.")
+            );
 
-    assert!(!plan.commit.is_empty(), "the finished turn commits");
-    assert!(
-        plan.tail.is_empty(),
-        "a finished answer must not remain clipped in the viewport"
-    );
-    let committed = all_text(&transcript::commit_lines(&plan));
-    assert!(committed.contains("add retry backoff"));
-    assert!(committed.contains("Retry now waits"));
-    assert!(committed.contains("Read src/upload.ts"));
-    assert!(committed.contains("The header parse lives in client.ts."));
+            renderer.mark_committed(&plan.commit_ids());
+            let settled = renderer.plan(&blocks, &[], false, 5_100.0, 60);
+            assert!(settled.commit.is_empty());
+            assert_eq!(settled.tail.len(), 1);
+            assert!(
+                all_text(&transcript::tail_lines(&settled))
+                    .contains("The header parse lives in client.ts.")
+            );
 
-    renderer.mark_committed(&plan.commit_ids());
-    let second = renderer.plan(&state.blocks(), &[], false, 5_100.0, 80);
-    assert!(
-        second.commit.is_empty(),
-        "a committed turn is not written twice"
-    );
-    assert!(
-        !all_text(&transcript::tail_lines(&second)).contains("Retry now waits"),
-        "committed rows stay in scrollback, not the viewport"
-    );
+            blocks.push(std::sync::Arc::new(plasma_tui_core::Block {
+                id: plasma_tui_core::BlockId::new("msg_task", 0),
+                kind: BlockKind::TaskNote {
+                    text: "old background task".into(),
+                    status: TaskStatus::Completed,
+                    body: "finished".into(),
+                },
+                complete: true,
+                version: 0,
+            }));
+            let late = renderer.plan(&blocks, &[], false, 5_200.0, 60);
+            assert!(late.commit.is_empty());
+            assert_eq!(late.tail[0].id, settled.tail[0].id);
+            assert_eq!(late.tail[0].lines, settled.tail[0].lines);
+
+            blocks.push(std::sync::Arc::new(plasma_tui_core::Block {
+                id: plasma_tui_core::BlockId::new("msg_next", 0),
+                kind: BlockKind::User {
+                    text: "next question".into(),
+                },
+                complete: true,
+                version: 0,
+            }));
+            let next = renderer.plan(&blocks, &[], false, 6_000.0, 80);
+            assert!(next.tail.is_empty());
+            let committed = all_text(&transcript::commit_lines(&next));
+            assert_eq!(
+                committed
+                    .matches("The header parse lives in client.ts.")
+                    .count(),
+                1
+            );
+            assert!(!committed.contains("Read src/upload.ts"));
+            renderer.mark_committed(&next.commit_ids());
+            let repeated = renderer.plan(&blocks, &[], false, 6_100.0, 80);
+            assert!(repeated.commit.is_empty());
+            assert!(repeated.tail.is_empty());
+        }
+    }
     Ok(())
 }
 
 #[test]
-fn a_long_final_answer_leaves_the_live_viewport_without_losing_rows() -> Test {
+fn a_long_final_answer_stays_live_until_the_next_prompt_without_losing_rows() -> Test {
     let mut state = fixture::ready();
     let answer = (0..120)
         .map(|row| format!("Final answer row {row}"))
@@ -127,16 +172,37 @@ fn a_long_final_answer_leaves_the_live_viewport_without_losing_rows() -> Test {
         ],
     );
     let mut renderer = Renderer::new(theme());
-    let plan = renderer.plan(&state.blocks(), &[], false, 5_000.0, 40);
-    assert!(plan.tail.is_empty());
-    let committed = all_text(&transcript::commit_lines(&plan));
+    let mut blocks = state.blocks();
+    let plan = renderer.plan(&blocks, &[], false, 5_000.0, 40);
+    let live = all_text(&transcript::tail_lines(&plan));
+    for row in 0..120 {
+        assert!(live.contains(&format!("Final answer row {row}")));
+    }
+    renderer.mark_committed(&plan.commit_ids());
+    let settled = renderer.plan(&blocks, &[], false, 5_100.0, 40);
+    assert!(settled.commit.is_empty());
+    assert_eq!(
+        transcript::tail_lines(&settled),
+        transcript::tail_lines(&plan)
+    );
+    blocks.push(std::sync::Arc::new(plasma_tui_core::Block {
+        id: plasma_tui_core::BlockId::new("msg_next", 0),
+        kind: BlockKind::User {
+            text: "next question".into(),
+        },
+        complete: true,
+        version: 0,
+    }));
+    let next = renderer.plan(&blocks, &[], false, 6_000.0, 40);
+    assert!(next.tail.is_empty());
+    let committed = all_text(&transcript::commit_lines(&next));
     for row in 0..120 {
         assert!(committed.contains(&format!("Final answer row {row}")));
     }
-    renderer.mark_committed(&plan.commit_ids());
-    let next = renderer.plan(&state.blocks(), &[], false, 5_100.0, 40);
-    assert!(next.commit.is_empty());
-    assert!(next.tail.is_empty());
+    renderer.mark_committed(&next.commit_ids());
+    let repeated = renderer.plan(&blocks, &[], false, 6_100.0, 40);
+    assert!(repeated.commit.is_empty());
+    assert!(repeated.tail.is_empty());
     Ok(())
 }
 
@@ -731,14 +797,18 @@ fn a_late_sub_completion_does_not_append_below_committed_conversation() -> Test 
     let blocks = state.blocks();
     let late = renderer.plan(&blocks, &subs, false, 600.0, 80);
     assert!(late.commit.is_empty());
-    assert!(late.tail.is_empty());
+    assert_eq!(late.tail.len(), 1);
+    assert!(
+        all_text(&transcript::tail_lines(&late)).contains("The parent answer is already complete.")
+    );
+    assert!(!all_text(&transcript::tail_lines(&late)).contains("old background work"));
     let items = transcript::sequence(&blocks, &subs);
     renderer.measure(&items, 600.0, 80);
     let history = all_text(&renderer.rows(&items, 0..100));
     assert!(history.contains("old background work"), "{history}");
     let next = renderer.plan(&blocks, &subs, false, 700.0, 80);
     assert!(next.commit.is_empty());
-    assert!(next.tail.is_empty());
+    assert_eq!(transcript::tail_lines(&next), transcript::tail_lines(&late));
     Ok(())
 }
 
@@ -785,8 +855,8 @@ fn resumed_old_subagents_without_retained_spawns_never_dump_at_the_bottom() -> T
     );
     let mut renderer = Renderer::new(theme());
     let plan = renderer.plan(&blocks, &subs, false, 2_000.0, 80);
-    assert!(plan.tail.is_empty());
-    let text = all_text(&transcript::commit_lines(&plan));
+    assert_eq!(plan.tail.len(), 1);
+    let text = all_text(&transcript::tail_lines(&plan));
     assert!(text.contains("Recent answer"));
     assert!(!text.contains("old completed work"));
     renderer.measure(&items, 2_000.0, 80);
@@ -1386,9 +1456,10 @@ fn a_mermaid_fence_waits_for_its_diagram_then_draws_it() -> Test {
     }))?;
     renderer.insert_diagram(asked.clone(), *width, Some(diagram));
     let plan = renderer.plan(&state.blocks(), &[], false, 5_100.0, 80);
-    let committed = all_text(&transcript::commit_lines(&plan));
-    assert!(committed.contains("╭─────╮──▶Start"), "{committed}");
-    assert!(!committed.contains("A[Start]"), "{committed}");
+    assert!(plan.commit.is_empty());
+    let tail = all_text(&transcript::tail_lines(&plan));
+    assert!(tail.contains("╭─────╮──▶Start"), "{tail}");
+    assert!(!tail.contains("A[Start]"), "{tail}");
     Ok(())
 }
 
@@ -1443,7 +1514,7 @@ fn an_unsupported_mermaid_fence_stays_code() -> Test {
     };
     renderer.insert_diagram(asked.clone(), *width, None);
     let plan = renderer.plan(&state.blocks(), &[], false, 5_100.0, 80);
-    let text = all_text(&transcript::commit_lines(&plan));
+    let text = all_text(&transcript::tail_lines(&plan));
     assert!(text.contains("title Unsupported"), "{text}");
     Ok(())
 }
