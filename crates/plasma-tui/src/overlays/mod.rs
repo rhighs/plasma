@@ -115,10 +115,11 @@ pub fn view_in(
     };
     let rows = rows.min(usize::from(OVERLAY_ROWS));
     let marker = marker(true, theme);
-    if let Some(selected) = lines
-        .iter()
-        .position(|line| line.spans.first().is_some_and(|span| span.content == marker))
-    {
+    if let Some(selected) = lines.iter().position(|line| {
+        line.spans
+            .first()
+            .is_some_and(|span| span.content == marker)
+    }) {
         lines.drain(..(selected + 1).saturating_sub(rows));
     }
     lines.resize(rows, Line::default());
