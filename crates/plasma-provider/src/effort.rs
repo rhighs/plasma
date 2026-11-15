@@ -297,8 +297,15 @@ pub(crate) fn litellm(mi: &Value) -> Option<Levels> {
 
 type Table = HashMap<String, Levels>;
 
-fn store() -> &'static RwLock<HashMap<String, Table>> {
-    static STORE: OnceLock<RwLock<HashMap<String, Table>>> = OnceLock::new();
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct Known {
+    models: Table,
+    #[serde(default)]
+    limits: HashMap<String, (Option<u32>, Option<u32>)>,
+}
+
+fn store() -> &'static RwLock<HashMap<String, Known>> {
+    static STORE: OnceLock<RwLock<HashMap<String, Known>>> = OnceLock::new();
     STORE.get_or_init(Default::default)
 }
 
@@ -312,8 +319,19 @@ pub(crate) fn reported(cell: &Cell, model: &str) -> Option<Levels> {
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .get(&key(cell))?
+        .models
         .get(model)
         .cloned()
+}
+
+pub(crate) fn limits(cell: &Cell, model: &str) -> (Option<u32>, Option<u32>) {
+    store()
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&key(cell))
+        .and_then(|known| known.limits.get(model))
+        .copied()
+        .unwrap_or_default()
 }
 
 /// Adds `found` to what is known about `cell`, replacing what is there.
@@ -326,6 +344,7 @@ pub(crate) fn merge(cell: &Cell, found: Table) {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .entry(key(cell))
         .or_default()
+        .models
         .extend(found);
 }
 
@@ -336,7 +355,7 @@ pub(crate) fn forget(cell: &Cell) {
         .remove(&key(cell));
 }
 
-pub(crate) fn known(cell: &Cell) -> Table {
+fn known(cell: &Cell) -> Known {
     store()
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -352,7 +371,8 @@ pub const TTL: Duration = Duration::from_secs(24 * 3600);
 struct Saved {
     base_url: String,
     fetched: u64,
-    models: Table,
+    #[serde(flatten)]
+    known: Known,
 }
 
 fn file(dir: &Path, cell: &Cell) -> std::path::PathBuf {
@@ -374,7 +394,12 @@ pub(crate) fn load(dir: &Path, cell: &Cell) -> bool {
     else {
         return false;
     };
-    merge(cell, s.models);
+    let mut cache = store()
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let known = cache.entry(key(cell)).or_default();
+    known.models.extend(s.known.models);
+    known.limits.extend(s.known.limits);
     now().saturating_sub(s.fetched) < TTL.as_secs()
 }
 
@@ -382,7 +407,7 @@ pub(crate) fn save(dir: &Path, cell: &Cell) {
     let s = Saved {
         base_url: cell.base_url.clone(),
         fetched: now(),
-        models: known(cell),
+        known: known(cell),
     };
     if std::fs::create_dir_all(dir).is_ok()
         && let Ok(t) = serde_json::to_string(&s)
@@ -496,7 +521,7 @@ async fn gateway(http: &reqwest::Client, cell: &Cell, key: Option<&Key>) -> Tabl
 pub(crate) async fn learn(
     http: &reqwest::Client,
     cell: &Cell,
-    key: Option<&Key>,
+    auth: Option<&Key>,
     listed: &[Listed],
 ) {
     let mut found: Table = listed
@@ -504,9 +529,18 @@ pub(crate) async fn learn(
         .filter_map(|l| Some((l.id.clone(), l.levels.clone()?)))
         .collect();
     if probes_gateway(cell) {
-        found.extend(gateway(http, cell, key).await);
+        found.extend(gateway(http, cell, auth).await);
     }
     merge(cell, found);
+    let mut cache = store()
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let known = cache.entry(key(cell)).or_default();
+    for model in listed {
+        let limits = known.limits.entry(model.id.clone()).or_default();
+        limits.0 = model.context.or(limits.0);
+        limits.1 = model.output.or(limits.1);
+    }
 }
 
 #[cfg(test)]
@@ -770,6 +804,68 @@ mod tests {
         Ok(())
     }
 
+    #[tokio::test]
+    async fn discovered_limits_reach_requests_and_survive_a_restart()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("plasma-limits-{}", std::process::id()));
+        let mut c = cell("limits", "https://api.openai.com/v1", Wire::OpenaiChat);
+        learn(
+            &crate::http_client()?,
+            &c,
+            None,
+            &[
+                Listed {
+                    id: "anthropic/claude-fable-5-1".into(),
+                    context: Some(1_000_000),
+                    output: Some(48_000),
+                    levels: None,
+                },
+                Listed {
+                    id: "claude-haiku-4-5".into(),
+                    context: Some(100_000),
+                    output: Some(40_000),
+                    levels: None,
+                },
+                Listed {
+                    id: "custom/model".into(),
+                    context: Some(120_000),
+                    output: Some(16_000),
+                    levels: None,
+                },
+            ],
+        )
+        .await;
+        let model = "anthropic/claude-fable-5-1";
+        assert_eq!(body(&c, model, "high")["max_tokens"], 48_000);
+        assert_eq!(c.spec(model).context, Some(1_000_000));
+        assert_eq!(c.spec("claude-haiku-4-5").output, Some(40_000));
+        assert_eq!(c.spec("claude-haiku-4-5").context, Some(100_000));
+        assert_eq!(c.levels("claude-haiku-4-5").source, Source::Table);
+        save(&dir, &c);
+        forget(&c);
+        assert_eq!(c.spec(model).output, Some(128_000));
+        assert_eq!(c.spec("custom/model").output, None);
+        assert!(load(&dir, &c));
+        assert_eq!(body(&c, "custom/model", "high")["max_tokens"], 16_000);
+        assert_eq!(c.spec("custom/model").context, Some(120_000));
+        assert_eq!(body(&c, model, "high")["max_tokens"], 48_000);
+        assert_eq!(c.spec(model).context, Some(1_000_000));
+        c.models.push(Model {
+            id: model.into(),
+            context: Some(200_000),
+            ..Model::default()
+        });
+        assert_eq!(c.spec(model).context, Some(200_000));
+        assert_eq!(c.spec(model).output, Some(48_000));
+        c.models[0].context = None;
+        c.models[0].max_output = Some(36_000);
+        assert_eq!(c.spec(model).context, Some(1_000_000));
+        assert_eq!(body(&c, model, "high")["max_tokens"], 36_000);
+        drop_saved(&dir, &c);
+        std::fs::remove_dir(&dir)?;
+        Ok(())
+    }
+
     #[test]
     fn saved_levels_load_while_fresh_and_expire_after_a_day()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -796,6 +892,14 @@ mod tests {
         assert_eq!(labels(&c.levels("m")), ["low", "high"]);
         let file = file(&dir, &c);
         let mut saved: Value = serde_json::from_str(&std::fs::read_to_string(&file)?)?;
+        saved
+            .as_object_mut()
+            .ok_or("invalid cache")?
+            .remove("limits");
+        std::fs::write(&file, saved.to_string())?;
+        forget(&c);
+        assert!(load(&dir, &c), "old caches without limits still load");
+        assert_eq!(labels(&c.levels("m")), ["low", "high"]);
         saved["fetched"] = json!(now() - TTL.as_secs() - 5);
         std::fs::write(&file, saved.to_string())?;
         forget(&c);

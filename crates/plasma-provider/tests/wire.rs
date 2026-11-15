@@ -474,6 +474,26 @@ async fn responses_reasoning_summaries_stream_as_reasoning_with_parts_apart() ->
 }
 
 #[tokio::test]
+async fn responses_emit_reasoning_before_a_completion_arrives() -> Test {
+    let frame = b"event: response.reasoning_summary_text.delta\ndata: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"Weighing the retry policy\"}\n\n".to_vec();
+    let (url, server) = serve(SSE_HEAD, vec![frame], Duration::ZERO).await?;
+    let mut deltas = stream(
+        &http_client()?,
+        &cell(Wire::OpenaiResponses, &url),
+        None,
+        &request(),
+        IDLE,
+    )
+    .await?;
+    assert!(
+        matches!(deltas.next().await, Some(Ok(Delta::Reasoning(text))) if text == "Weighing the retry policy")
+    );
+    assert!(matches!(deltas.next().await, Some(Err(Error::Truncated))));
+    server.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn chat_think_tags_and_reasoning_details_become_reasoning() -> Test {
     let (out, _) = run(Wire::OpenaiChat, "openai_chat_think.sse").await?;
     assert_eq!(texts(&out), ("Check 17*23.".into(), "It is 391.".into()));
@@ -491,7 +511,7 @@ fn a_chat_gateway_takes_the_built_in_levels_of_known_families_capped_at_high() {
             ..request()
         };
         c.tune(&mut req, &want);
-        assert_eq!((req.max_tokens, req.budget), (None, None), "{model}");
+        assert_eq!(req.budget, None, "{model}");
         req.effort
     };
     for (model, want) in [
@@ -506,6 +526,47 @@ fn a_chat_gateway_takes_the_built_in_levels_of_known_families_capped_at_high() {
         tuned(&gateway, "claude-sonnet-5-5", Effort::LOW),
         Some(Effort::LOW)
     );
+}
+
+#[tokio::test]
+async fn claude_chat_gateways_send_an_output_limit_above_the_thinking_budget() -> Test {
+    let mut gateway = cell(Wire::OpenaiChat, "http://localhost:1");
+    for (model, output) in [
+        ("claude-haiku-4-5", 64_000),
+        ("anthropic/claude-haiku-4-5", 64_000),
+        ("claude-sonnet-4-20250514", 64_000),
+        ("anthropic/claude-opus-4-1-20250805", 32_000),
+        ("claude-3-7-sonnet-20250219", 64_000),
+        ("claude-3-5-sonnet-20241022", 8_192),
+        ("claude-3-5-haiku-20241022", 8_192),
+        ("claude-3-opus-20240229", 4_096),
+        ("claude-3-sonnet-20240229", 4_096),
+        ("claude-3-haiku-20240307", 4_096),
+    ] {
+        let mut req = ModelRequest {
+            model: model.into(),
+            ..request()
+        };
+        gateway.tune(&mut req, &Effort::HIGH);
+        let body = sent(Wire::OpenaiChat, &req).await?;
+        assert_eq!(body["model"], model);
+        assert_eq!(body["max_tokens"], output);
+        assert_eq!(gateway.spec(model).context, Some(200_000));
+    }
+    gateway.models.push(plasma_provider::Model {
+        id: "claude-haiku-4-5".into(),
+        max_output: Some(48_000),
+        context: Some(100_000),
+        ..Default::default()
+    });
+    let mut req = ModelRequest {
+        model: "claude-haiku-4-5".into(),
+        ..request()
+    };
+    gateway.tune(&mut req, &Effort::HIGH);
+    assert_eq!(sent(Wire::OpenaiChat, &req).await?["max_tokens"], 48_000);
+    assert_eq!(gateway.spec(&req.model).context, Some(100_000));
+    Ok(())
 }
 
 fn said(t: &str) -> Message {
@@ -571,6 +632,25 @@ async fn the_latest_steps_reasoning_goes_back_to_a_chat_model() -> Test {
 }
 
 #[tokio::test]
+async fn responses_request_summaries_without_overriding_default_effort() -> Test {
+    for model in ["gpt-5", "gpt-5.5", "o3"] {
+        let req = ModelRequest {
+            model: model.into(),
+            ..request()
+        };
+        let body = sent(Wire::OpenaiResponses, &req).await?;
+        assert_eq!(body["reasoning"], json!({"summary": "auto"}), "{model}");
+    }
+    let req = ModelRequest {
+        model: "gpt-4.1".into(),
+        ..request()
+    };
+    let body = sent(Wire::OpenaiResponses, &req).await?;
+    assert!(body.get("reasoning").is_none(), "{body}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn responses_get_back_this_turns_encrypted_reasoning() -> Test {
     let mut messages = vec![said("first")];
     messages.extend(step("summary", Some("enc-old"), "c0"));
@@ -583,6 +663,10 @@ async fn responses_get_back_this_turns_encrypted_reasoning() -> Test {
     };
     let body = sent(Wire::OpenaiResponses, &req).await?;
     assert_eq!(body["include"], json!(["reasoning.encrypted_content"]));
+    assert_eq!(
+        body["reasoning"],
+        json!({"effort": "low", "summary": "auto"})
+    );
     let items: Vec<_> = body["input"]
         .as_array()
         .ok_or("no input")?
@@ -592,6 +676,28 @@ async fn responses_get_back_this_turns_encrypted_reasoning() -> Test {
     assert_eq!(items.len(), 1, "{body}");
     assert_eq!(items[0]["encrypted_content"], "enc-new");
     assert_eq!(items[0]["summary"][0]["text"], "summary");
+    Ok(())
+}
+
+#[tokio::test]
+async fn responses_keep_optional_tool_arguments_optional() -> Test {
+    let mut req = request();
+    let schema = json!({
+        "type": "object",
+        "properties": {
+            "prompt": { "type": "string" },
+            "namespace": { "type": "string" }
+        },
+        "required": ["prompt"]
+    });
+    req.tools = vec![Tool {
+        name: "recall_run".into(),
+        description: String::new(),
+        schema: schema.clone(),
+    }];
+    let body = sent(Wire::OpenaiResponses, &req).await?;
+    assert_eq!(body["tools"][0]["strict"], false);
+    assert_eq!(body["tools"][0]["parameters"], schema);
     Ok(())
 }
 

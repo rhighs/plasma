@@ -35,6 +35,13 @@ pub async fn stream(
     let started = Instant::now();
     log::debug!(target: "plasma_provider::diagnostics", "{}", json!({"event": "provider.request", "wire": format!("{:?}", cell.wire), "idle_ms": idle.as_millis()}));
     let (path, mut body) = wire::body(cell.wire, cell.reasoning.style, req);
+    if cell.wire == Wire::OpenaiResponses
+        && (cell.auth == Auth::ChatGpt || !cell.levels(&req.model).efforts.is_empty())
+        && let Some(b) = body.as_object_mut()
+    {
+        b.entry("reasoning")
+            .or_insert_with(|| json!({"summary": "auto"}));
+    }
     if cell.auth == Auth::ChatGpt
         && let Some(b) = body.as_object_mut()
     {

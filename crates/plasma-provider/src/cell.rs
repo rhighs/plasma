@@ -120,6 +120,17 @@ const ANTHROPIC: &[Known] = &[
     Known("claude-opus-4-5", 64_000, 200_000),
     Known("claude-sonnet-4-5", 64_000, 200_000),
     Known("claude-haiku-4-5", 64_000, 200_000),
+    Known("claude-sonnet-4-2025", 64_000, 200_000),
+    Known("claude-sonnet-4-0", 64_000, 200_000),
+    Known("claude-opus-4-2025", 32_000, 200_000),
+    Known("claude-opus-4-0", 32_000, 200_000),
+    Known("claude-opus-4-1", 32_000, 200_000),
+    Known("claude-3-7-sonnet", 64_000, 200_000),
+    Known("claude-3-5-sonnet", 8_192, 200_000),
+    Known("claude-3-5-haiku", 8_192, 200_000),
+    Known("claude-3-opus", 4_096, 200_000),
+    Known("claude-3-sonnet", 4_096, 200_000),
+    Known("claude-3-haiku", 4_096, 200_000),
     Known("claude-", 128_000, 1_000_000),
 ];
 
@@ -214,15 +225,19 @@ impl Cell {
 
     pub fn spec(&self, model: &str) -> Spec {
         let table = match self.wire {
-            Wire::Anthropic => ANTHROPIC,
+            Wire::Anthropic | Wire::OpenaiChat => ANTHROPIC,
             Wire::OpenaiResponses => OPENAI,
-            Wire::OpenaiChat => &[],
         };
-        let known = table.iter().find(|k| model.starts_with(k.0));
+        let id = model.rsplit('/').next().unwrap_or(model);
+        let known = table.iter().find(|k| id.starts_with(k.0));
         let m = self.models.iter().find(|m| m.id == model);
+        let (context, output) = effort::limits(self, model);
         Spec {
-            output: m.and_then(|m| m.max_output).or(known.map(|k| k.1)),
-            context: m.and_then(|m| m.context).or(known.map(|k| k.2)),
+            output: m
+                .and_then(|m| m.max_output)
+                .or(output)
+                .or(known.map(|k| k.1)),
+            context: m.and_then(|m| m.context).or(context).or(known.map(|k| k.2)),
             levels: self.levels(model),
         }
     }

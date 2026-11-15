@@ -76,7 +76,7 @@ pub(super) fn body(req: &ModelRequest) -> Value {
         let tools = req
             .tools
             .iter()
-            .map(|t| json!({ "type": "function", "name": t.name, "description": t.description, "parameters": super::portable(&t.schema) }))
+            .map(|t| json!({ "type": "function", "name": t.name, "description": t.description, "parameters": super::portable(&t.schema), "strict": false }))
             .collect();
         b.insert("tools".into(), tools);
     }

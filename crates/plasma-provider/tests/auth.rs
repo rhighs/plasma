@@ -288,5 +288,7 @@ async fn chatgpt_requests_carry_the_codex_headers_and_no_output_limit() -> Test 
     assert_eq!(header(&req, "chatgpt-account-id"), Some("acct_2"));
     let body: Value = serde_json::from_str(body_of(&req))?;
     assert!(body.get("max_output_tokens").is_none(), "{body}");
+    assert_eq!(body["reasoning"]["summary"], "auto");
+    assert!(body["reasoning"].get("effort").is_none());
     Ok(())
 }
