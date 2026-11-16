@@ -16,6 +16,7 @@ plasma-tui ──HTTP + SSE──▶ plasma-server ──▶ plasma-kernel ─�
 | `plasma-provider` | Provider cells: OpenAI Chat, OpenAI Responses and Anthropic wires, built-in presets, installable `cell.toml`, API keys and the ChatGPT subscription login. |
 | `plasma-mcp` | The native MCP client: `[mcp.<name>]` servers over stdio and streamable HTTP (MCP 2026-07-28, falling back to the `initialize` revisions 2025-11-25 to 2025-03-26), their tools as `mcp__<server>__<tool>`, `call` and per-server status. The kernel sees only `Servers`, so it can become a cell. |
 | `plasma-tools` | read, write, edit, glob, grep, shell (optionally in a `cwd`), question, `web_fetch` and `web_search` (keyless Exa unless `[web.search]` picks another provider or `none`) tools; permission rules (deny > ask > allow); read-only VCS status and diff. |
+| `plasma-agent` | The bare agent loop: stream a step, collect it, retry, run tools, repeat. No sessions, storage or prompts; usable as a library on its own. |
 | `plasma-kernel` | Sessions, admission, the step loop, restart recovery, hooks on ACLP events, the system prompt, subagents and tasks, the workflow runner. |
 | `plasma-workflow` | Workflow scripts on embedded QuickJS with a durable journal. |
 | `plasma-server` | The HTTP operations in `plasma_protocol::OPERATIONS` and the SSE stream with cursor resume. |
@@ -24,7 +25,7 @@ plasma-tui ──HTTP + SSE──▶ plasma-server ──▶ plasma-kernel ─�
 | `plasma-tui-core` | The pure `AppState` reducer (`Msg`, `Effect`), no I/O. |
 | `plasma-tui` | Terminal, keys, rendering, files and logs. |
 
-Dependency direction: `plasma-protocol → plasma-tui-core → plasma-tui`, with no dependency on the server crates. `plasma-store`, `plasma-provider`, `plasma-tools` and `plasma-protocol` depend on no workspace crate; `plasma-workflow` depends on the store; `plasma-mcp` on no workspace crate; `plasma-kernel` on store, provider, tools, mcp and workflow; `plasma-server` on the kernel and the protocol types; `plasma-cli` on kernel, server, mcp, provider and store. The TUI is a separate process.
+Dependency direction: `plasma-protocol → plasma-tui-core → plasma-tui`, with no dependency on the server crates. `plasma-store`, `plasma-provider`, `plasma-tools` and `plasma-protocol` depend on no workspace crate; `plasma-agent` on the provider; `plasma-workflow` depends on the store; `plasma-mcp` on no workspace crate; `plasma-kernel` on agent, store, provider, tools, mcp and workflow; `plasma-server` on the kernel and the protocol types; `plasma-cli` on kernel, server, mcp, provider and store. The TUI is a separate process.
 
 Configuration is every `.plasma/` layer from `~/.plasma` down to the working directory, cells under `~/.config/plasma/cells/`, data under `~/.local/share/plasma`. The TUI reads `[tui]` of `~/.plasma/config.toml` for client settings and never writes it. See [settings](settings.md).
 

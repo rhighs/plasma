@@ -1823,6 +1823,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
+name = "plasma-agent"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "plasma-provider",
+ "reqwest",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
 name = "plasma-cli"
 version = "0.1.0"
 dependencies = [
@@ -1855,6 +1867,7 @@ dependencies = [
  "getrandom 0.3.4",
  "globset",
  "log",
+ "plasma-agent",
  "plasma-mcp",
  "plasma-provider",
  "plasma-store",

@@ -27,25 +27,10 @@ use crate::{
     compact, ev, history, id, kind, model_ref, prompt, session_errors, skills,
 };
 
-/// Retries of a step that failed with a retryable error. Nothing of a failed
+/// Retries come from [`plasma_agent::retry_wait`]. Nothing of a failed
 /// attempt is stored or run: its parts are written and its tools called only
 /// after the retry loop, so a stream cut off midway is requested again whole.
-const RETRIES: u32 = 8;
-
-/// The first wait before a retry; each later one doubles, up to [`MAX_WAIT`].
-const FIRST_WAIT: Duration = Duration::from_secs(2);
-
-const MAX_WAIT: Duration = Duration::from_secs(30);
-
-/// A `Retry-After` longer than this is a quota window, not a blip: the step
-/// fails instead of waiting it out.
-const MAX_RETRY_AFTER: Duration = Duration::from_secs(300);
-
-fn backoff(tries: u32) -> Duration {
-    FIRST_WAIT
-        .saturating_mul(2u32.saturating_pow(tries))
-        .min(MAX_WAIT)
-}
+use plasma_agent::RETRIES;
 
 /// Read-only calls and foreground agents running at once within one step.
 const PARALLEL: usize = 10;
@@ -167,30 +152,9 @@ impl From<&ProviderError> for FailureCause {
     }
 }
 
-#[derive(Default)]
-struct Acc {
-    text: String,
-    reasoning: String,
-    signature: String,
-    calls: Vec<Call>,
-    usage: Usage,
-    /// When the first text, reasoning or tool call arrived.
-    first: Option<Instant>,
-}
-
-struct Call {
-    id: String,
-    name: String,
-    args: String,
-}
+use plasma_agent::{Call, End, Step as Acc};
 
 type ToolRes = std::result::Result<Output, plasma_tools::Error>;
-
-enum End {
-    Done(Finish),
-    Failed(plasma_provider::Error),
-    Cancelled,
-}
 
 /// The tool call a permission or question request belongs to.
 struct Owner {
@@ -790,19 +754,9 @@ impl Kernel {
                 let End::Failed(e) = &end else {
                     break (acc, end);
                 };
-                if tries == RETRIES || !e.retryable() {
+                let Some(wait) = plasma_agent::retry_wait(e, tries) else {
                     break (acc, end);
-                }
-                let wait = match e {
-                    plasma_provider::Error::Http {
-                        retry_after: Some(d),
-                        ..
-                    } => *d,
-                    _ => backoff(tries),
                 };
-                if wait > MAX_RETRY_AFTER {
-                    break (acc, end);
-                }
                 tries += 1;
                 log::info!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "step.retry", "turn_id": turn_id, "step": step, "attempt": tries, "wait_ms": wait.as_millis()}));
                 let wait_ms = i64::try_from(wait.as_millis()).unwrap_or(i64::MAX);
@@ -842,8 +796,7 @@ impl Kernel {
             };
             log::debug!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "step.finish", "turn_id": turn_id, "step": step, "outcome": outcome, "elapsed_ms": started.elapsed().as_millis(), "tool_calls": acc.calls.len(), "input_tokens": acc.usage.input, "output_tokens": acc.usage.output}));
             self.emit(sid, model_finished(sid, turn_id, &mid, &m.full, &acc, &end));
-            let calls: Vec<(&Call, Value)> =
-                acc.calls.iter().map(|c| (c, input(&c.args))).collect();
+            let calls: Vec<(&Call, Value)> = acc.calls.iter().map(|c| (c, c.input())).collect();
             out.text.clone_from(&acc.text);
             out.calls += calls.len();
             let mut parts = Vec::new();
@@ -1575,7 +1528,6 @@ impl Kernel {
         req: &ModelRequest,
         cancel: &CancellationToken,
     ) -> (Acc, End) {
-        let mut acc = Acc::default();
         let open = plasma_provider::stream(
             &self.inner.http,
             &m.cell,
@@ -1585,70 +1537,26 @@ impl Kernel {
         );
         let opened = tokio::select! {
             biased;
-            () = cancel.cancelled() => return (acc, End::Cancelled),
+            () = cancel.cancelled() => return (Acc::default(), End::Cancelled),
             r = open => r,
         };
-        let mut s = match opened {
+        let s = match opened {
             Ok(s) => s,
-            Err(e) => return (acc, End::Failed(e)),
+            Err(e) => return (Acc::default(), End::Failed(e)),
         };
-        let mut finish = None;
-        loop {
-            let d = tokio::select! {
-                biased;
-                () = cancel.cancelled() => return (acc, End::Cancelled),
-                d = s.next() => d,
+        plasma_agent::collect(s, cancel, |d| {
+            let (part, t) = match d {
+                Delta::Text(t) => ("text", t),
+                Delta::Reasoning(t) => ("reasoning", t),
+                _ => return,
             };
-            let d = match d {
-                None => {
-                    let end =
-                        finish.map_or(End::Failed(plasma_provider::Error::Truncated), End::Done);
-                    return (acc, end);
-                }
-                Some(Err(e)) => return (acc, End::Failed(e)),
-                Some(Ok(d)) => d,
-            };
-            if acc.first.is_none()
-                && matches!(
-                    d,
-                    Delta::Text(_) | Delta::Reasoning(_) | Delta::ToolStart { .. }
-                )
-            {
-                acc.first = Some(Instant::now());
-            }
-            match d {
-                Delta::Text(t) => {
-                    self.live(
-                        sid,
-                        kind::PART_DELTA,
-                        json!({ "message_id": mid, "part_id": "text", "delta": t }),
-                    );
-                    acc.text.push_str(&t);
-                }
-                Delta::Reasoning(t) => {
-                    self.live(
-                        sid,
-                        kind::PART_DELTA,
-                        json!({ "message_id": mid, "part_id": "reasoning", "delta": t }),
-                    );
-                    acc.reasoning.push_str(&t);
-                }
-                Delta::Signature(t) => acc.signature.push_str(&t),
-                Delta::ToolStart { id, name, .. } => acc.calls.push(Call {
-                    id,
-                    name,
-                    args: String::new(),
-                }),
-                Delta::ToolArgs { idx, fragment } => {
-                    if let Some(c) = usize::try_from(idx).ok().and_then(|i| acc.calls.get_mut(i)) {
-                        c.args.push_str(&fragment);
-                    }
-                }
-                Delta::ToolEnd { .. } => {}
-                Delta::Usage(u) => acc.usage = u,
-                Delta::Finish(f) => finish = Some(f),
-            }
-        }
+            self.live(
+                sid,
+                kind::PART_DELTA,
+                json!({ "message_id": mid, "part_id": part, "delta": t }),
+            );
+        })
+        .await
     }
 }
 
@@ -1739,7 +1647,7 @@ fn model_finished(
                 .map(|c| ProposedToolCall {
                     id: Some(c.id.clone()),
                     name: c.name.clone(),
-                    arguments: input(&c.args),
+                    arguments: c.input(),
                 })
                 .collect();
             let content = if acc.text.is_empty() {
@@ -1789,13 +1697,6 @@ fn model_finished(
 }
 
 /// Arguments that are not a JSON object fail the call instead of running it.
-fn input(args: &str) -> Value {
-    if args.trim().is_empty() {
-        return json!({});
-    }
-    serde_json::from_str(args).unwrap_or_else(|_| Value::String(args.to_owned()))
-}
-
 fn reply_json(r: &Reply) -> Value {
     match r {
         Reply::Allow => json!({ "type": "allow" }),
