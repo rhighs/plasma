@@ -819,6 +819,28 @@ async fn attached_files_reach_the_model_and_a_missing_one_is_rejected() -> Test 
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_attached_file_with_a_plus_in_its_name_is_read() -> Test {
+    let h = Harness::start(vec![text(&["ok"])]).await?;
+    let mut ev = h.events().await?;
+    let sid = h.session().await?;
+    let path = h.work.join("c++ notes.txt");
+    std::fs::write(&path, "plus survives")?;
+    let file = PromptFile::local(&path.to_string_lossy(), "c++ notes.txt", 5, 19);
+    let req = PromptRequest {
+        text: "read @c++ notes.txt".into(),
+        files: file.into_iter().collect(),
+        id: Some("p1".into()),
+        delivery: None,
+    };
+    h.client.prompt(&sid, &req).await?;
+    until(&mut ev, "session.execution.succeeded").await?;
+    let body = h.last_body();
+    assert!(body.contains("plus survives"), "{body}");
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_oversized_body_is_refused_before_it_is_read() -> Test {
     let h = Harness::start(Vec::new()).await?;
     let sid = h.session().await?;

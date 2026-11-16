@@ -1330,7 +1330,7 @@ impl Query {
                 .filter(|kv| !kv.is_empty())
                 .map(|kv| {
                     let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
-                    (decode(k), decode(v))
+                    (decode(&k.replace('+', " ")), decode(&v.replace('+', " ")))
                 })
                 .collect(),
         )
@@ -1356,7 +1356,6 @@ fn decode(s: &str) -> String {
                 }
                 _ => out.push(b'%'),
             },
-            b'+' => out.push(b' '),
             x => out.push(x),
         }
         i += 1;
