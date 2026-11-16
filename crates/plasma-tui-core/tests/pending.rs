@@ -32,9 +32,31 @@ fn receipt(id: &str, state: InputState, revision: u64) -> InputReceipt {
     }
 }
 
+/// A session mid-turn, where new prompts wait in the pending stack.
+fn busy() -> Result<plasma_tui_core::AppState, Box<dyn std::error::Error>> {
+    let mut state = ready();
+    send_json(
+        &mut state,
+        "evt_busy",
+        "session.status",
+        999.0,
+        serde_json::json!({ "sessionID": "ses_1", "status": { "type": "busy" } }),
+    )?;
+    Ok(state)
+}
+
+#[test]
+fn idle_prompt_skips_the_pending_stack() -> Test {
+    let mut state = ready();
+    submitted(&mut state, "hello");
+    assert!(state.pending_prompts().is_empty());
+    assert_eq!(state.blocks().len(), 1);
+    Ok(())
+}
+
 #[test]
 fn acceptance_and_assignment_are_not_consumption_and_intent_is_snapshotted() -> Test {
-    let mut state = ready();
+    let mut state = busy()?;
     assert_eq!(state.composer.delivery(), InputIntent::Steer);
     let effects = submitted(&mut state, "first prompt");
     let [
@@ -95,7 +117,7 @@ fn acceptance_and_assignment_are_not_consumption_and_intent_is_snapshotted() -> 
 
 #[test]
 fn receipt_before_admission_and_history_keeps_one_copy() -> Test {
-    let mut state = ready();
+    let mut state = busy()?;
     let effects = submitted(&mut state, "do not duplicate");
     let [
         Effect::AdmitPrompt {
@@ -157,7 +179,7 @@ fn receipt_before_admission_and_history_keeps_one_copy() -> Test {
 
 #[test]
 fn remote_receipt_before_content_is_reapplied_and_pending_details_hide_urls() -> Test {
-    let mut state = ready();
+    let mut state = busy()?;
     let mut consumed = receipt("msg_remote", InputState::Consumed, 4);
     consumed.first_step_id = Some("step_1".into());
     update(&mut state, Msg::InputReceiptLoaded(consumed));
@@ -196,7 +218,7 @@ fn remote_receipt_before_content_is_reapplied_and_pending_details_hide_urls() ->
 
 #[test]
 fn uncertain_delivery_polls_but_never_resubmits_and_rejection_can_retry() -> Test {
-    let mut state = ready();
+    let mut state = busy()?;
     let effects = submitted(&mut state, "uncertain");
     let [
         Effect::AdmitPrompt {
@@ -255,7 +277,7 @@ fn uncertain_delivery_polls_but_never_resubmits_and_rejection_can_retry() -> Tes
 
 #[test]
 fn actual_delivery_wins_and_history_does_not_promote_pending() -> Test {
-    let mut state = ready();
+    let mut state = busy()?;
     let effects = submitted(&mut state, "still pending");
     let [Effect::AdmitPrompt { prompt_id, .. }] = effects.as_slice() else {
         return Err("missing admission".into());
@@ -315,7 +337,7 @@ fn history(
 
 #[test]
 fn internal_message_id_never_becomes_the_transcript_id() -> Test {
-    let mut state = ready();
+    let mut state = busy()?;
     let effects = submitted(&mut state, "distinct ids");
     let [Effect::AdmitPrompt { prompt_id, .. }] = effects.as_slice() else {
         return Err("missing admission".into());
@@ -344,7 +366,7 @@ fn internal_message_id_never_becomes_the_transcript_id() -> Test {
 
 #[test]
 fn fresh_history_is_visible_until_receipts_demote_it_and_legacy_stays_visible() -> Test {
-    let mut state = ready();
+    let mut state = busy()?;
     let effects = history(&mut state, &["persisted_pending", "legacy"])?;
     assert_eq!(state.blocks().len(), 2);
     assert_eq!(
@@ -385,7 +407,7 @@ fn fresh_history_is_visible_until_receipts_demote_it_and_legacy_stays_visible() 
 
 #[test]
 fn history_receipt_fetches_are_bounded_and_transient_failures_retry() -> Test {
-    let mut state = ready();
+    let mut state = busy()?;
     let ids: Vec<_> = (0..40).map(|n| format!("history_{n:02}")).collect();
     let ids: Vec<_> = ids.iter().map(String::as_str).collect();
     let effects = history(&mut state, &ids)?;
@@ -472,7 +494,7 @@ fn history_receipt_fetches_are_bounded_and_transient_failures_retry() -> Test {
 #[test]
 fn rejected_or_cancelled_persisted_user_never_returns_and_retry_keeps_attachments() -> Test {
     for terminal in [InputState::Rejected, InputState::Cancelled] {
-        let mut state = ready();
+        let mut state = busy()?;
         state
             .composer
             .attach_file("note.txt".into(), "/work/note.txt".into());
@@ -514,7 +536,7 @@ fn rejected_or_cancelled_persisted_user_never_returns_and_retry_keeps_attachment
 #[test]
 fn remote_rejection_demotes_existing_history_and_survives_refresh() -> Test {
     for terminal in [InputState::Rejected, InputState::Cancelled] {
-        let mut state = ready();
+        let mut state = busy()?;
         history(&mut state, &["remote_rejected"])?;
         update(
             &mut state,
@@ -538,7 +560,7 @@ fn remote_rejection_demotes_existing_history_and_survives_refresh() -> Test {
 
 #[test]
 fn queue_order_merges_remote_and_local_chronologically_not_by_id() -> Test {
-    let mut state = ready();
+    let mut state = busy()?;
     submitted(&mut state, "/delivery queue");
     send_json(
         &mut state,
@@ -588,7 +610,7 @@ fn queue_order_merges_remote_and_local_chronologically_not_by_id() -> Test {
 #[test]
 fn history_before_consumption_reveals_the_original_prompt_slot_once() -> Test {
     for local in [true, false] {
-        let mut state = ready();
+        let mut state = busy()?;
         state.screen = plasma_tui_core::config::ScreenMode::Inline;
         let effects = if local {
             submitted(&mut state, "pending prompt")
@@ -669,7 +691,7 @@ fn history_before_consumption_reveals_the_original_prompt_slot_once() -> Test {
 
 #[test]
 fn local_pending_blocks_inline_commit_before_its_history_slot_is_known() -> Test {
-    let mut state = ready();
+    let mut state = busy()?;
     state.screen = plasma_tui_core::config::ScreenMode::Inline;
     let effects = submitted(&mut state, "waiting for receipt");
     let [Effect::AdmitPrompt { prompt_id, .. }] = effects.as_slice() else {
@@ -711,7 +733,7 @@ fn local_pending_blocks_inline_commit_before_its_history_slot_is_known() -> Test
 
 #[test]
 fn pending_history_refresh_keeps_the_streamed_answer() -> Test {
-    let mut state = ready();
+    let mut state = busy()?;
     let effects = submitted(&mut state, "stream this");
     let [Effect::AdmitPrompt { prompt_id, .. }] = effects.as_slice() else {
         return Err("missing admission".into());

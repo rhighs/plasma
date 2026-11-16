@@ -2376,7 +2376,10 @@ impl Runtime {
                     self.theme,
                     self.view.agent_focus.is_none(),
                 ),
-                layout::titled_rule(composer::delivery_label(&self.state), width, self.theme),
+                composer::delivery_label(&self.state).map_or_else(
+                    || layout::rule_line(width, self.theme),
+                    |label| layout::titled_rule(label, width, self.theme),
+                ),
             ),
         };
         let kind = if overlay.is_some() {

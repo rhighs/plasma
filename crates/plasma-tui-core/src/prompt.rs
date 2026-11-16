@@ -91,6 +91,8 @@ pub struct OutboxEntry {
     pub created: f64,
     pub intent: InputIntent,
     pub submission: PromptSubmission,
+    /// Sent to an idle session: shown in the transcript, not the pending stack.
+    pub direct: bool,
 }
 
 /// Prompts waiting for a terminal delivery receipt.
@@ -134,6 +136,7 @@ impl Outbox {
             created: 0.0,
             intent: InputIntent::Steer,
             submission: PromptSubmission::Sending,
+            direct: false,
         };
         self.entries.insert(client_id, entry.clone());
         entry

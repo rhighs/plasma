@@ -1342,6 +1342,12 @@ impl AppState {
             .filter(|entry| entry.session_id == session_id)
             .collect();
         entries.sort_by_key(|entry| entry.generation);
+        let shown: Vec<_> = entries
+            .iter()
+            .filter(|entry| entry.direct)
+            .map(|entry| entry.prompt_id.clone())
+            .collect();
+        entries.retain(|entry| !entry.direct);
         let mut pending: Vec<_> = entries
             .iter()
             .map(|entry| {
@@ -1367,6 +1373,7 @@ impl AppState {
         for (id, item) in &self.queued {
             if item.session_id != session_id
                 || item.synthetic
+                || shown.contains(id)
                 || entries.iter().any(|entry| entry.prompt_id == *id)
             {
                 continue;

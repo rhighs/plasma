@@ -2312,9 +2312,7 @@ fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
         return Vec::new();
     };
     command_word_hint(state, &submitted.text);
-    if let Some(entry) = state.composer.pending_mut(&submitted.client_id) {
-        entry.created = state.connection.now();
-    }
+    stamp_prompt(state, &submitted.client_id);
     vec![Effect::AdmitPrompt {
         client_id: submitted.client_id,
         prompt_id: submitted.prompt_id,
@@ -2323,6 +2321,42 @@ fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
         text: submitted.text,
         files: submitted.files,
     }]
+}
+
+/// Time a new prompt. With nothing running it skips the pending stack and
+/// shows in the transcript at once.
+fn stamp_prompt(state: &mut AppState, client_id: &str) {
+    let now = state.connection.now();
+    let Some(entry) = state.composer.pending_mut(client_id) else {
+        return;
+    };
+    entry.created = now;
+    if state.sessions.is_running(&entry.session_id) {
+        return;
+    }
+    entry.direct = true;
+    let (session_id, id, text) = (
+        entry.session_id.clone(),
+        entry.prompt_id.clone(),
+        entry.text.clone(),
+    );
+    state.transcript.admit(
+        &session_id,
+        TranscriptMessage {
+            id,
+            created: now,
+            kind: MessageKind::User { text },
+            local: false,
+            revision: 0,
+        },
+    );
+}
+
+fn direct_prompt(state: &AppState, session_id: &str, id: &str) -> bool {
+    state
+        .composer
+        .pending()
+        .any(|entry| entry.direct && entry.session_id == session_id && entry.prompt_id == id)
 }
 
 /// A prompt of just `clear`, `exit` or `quit` stays a prompt, but the
@@ -2373,9 +2407,9 @@ fn session_created(state: &mut AppState, info: &SessionInfo, text: String) -> Ve
     submitted.intent = intent;
     command_word_hint(state, &submitted.text);
     if let Some(entry) = state.composer.pending_mut(&submitted.client_id) {
-        entry.created = state.connection.now();
         entry.intent = intent;
     }
+    stamp_prompt(state, &submitted.client_id);
     effects.push(Effect::AdmitPrompt {
         client_id: submitted.client_id,
         prompt_id: submitted.prompt_id,
@@ -2480,7 +2514,8 @@ fn apply_receipt(state: &mut AppState, receipt: plasma_protocol::InputReceipt) -
     }
     state.input_receipts.insert(id.clone(), receipt.clone());
     if !receipt_terminal(&receipt) {
-        if let Some(message) = state.transcript.message(&receipt.session_id, &id)
+        if !direct_prompt(state, &receipt.session_id, &id)
+            && let Some(message) = state.transcript.message(&receipt.session_id, &id)
             && let MessageKind::User { text } = &message.kind
         {
             state
@@ -2641,6 +2676,7 @@ fn history_messages(
                         .map(|_| message.id.clone())
                 });
             if let Some(id) = id
+                && !direct_prompt(state, session_id, &id)
                 && let MessageKind::User { text } = &message.kind
             {
                 state.transcript.hide(session_id, &id);
@@ -2705,9 +2741,7 @@ fn retry_prompt(state: &mut AppState, rejection_id: &str) -> Vec<Effect> {
     let files = files.clone();
     state.transcript.remove(&session_id, rejection_id);
     let submitted = state.composer.retry(&session_id, text, files);
-    if let Some(entry) = state.composer.pending_mut(&submitted.client_id) {
-        entry.created = state.connection.now();
-    }
+    stamp_prompt(state, &submitted.client_id);
     vec![Effect::AdmitPrompt {
         client_id: submitted.client_id,
         prompt_id: submitted.prompt_id,

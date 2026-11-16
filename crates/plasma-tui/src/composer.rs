@@ -402,21 +402,14 @@ fn marker_of(state: &AppState, theme: Theme) -> String {
     }
 }
 
-pub fn delivery_label(state: &AppState) -> &'static str {
+/// The composer border's title, shown only when Enter does something other
+/// than send.
+pub fn delivery_label(state: &AppState) -> Option<&'static str> {
     if state.composer.editor().mode() == Mode::Shell {
-        return "Shell command";
+        return Some("Shell command");
     }
-    match state.composer.delivery() {
-        plasma_protocol::InputIntent::Steer
-            if state
-                .active_session()
-                .is_some_and(|id| state.sessions.is_running(id)) =>
-        {
-            "Delivery: Steer next step · /delivery queue"
-        }
-        plasma_protocol::InputIntent::Steer => "Delivery: Send prompt · /delivery queue",
-        plasma_protocol::InputIntent::Queue => "Delivery: Queue next turn · /delivery steer",
-    }
+    (state.composer.delivery() == plasma_protocol::InputIntent::Queue)
+        .then_some("Queue next turn · /delivery steer")
 }
 
 pub fn pending_lines(
