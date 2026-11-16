@@ -402,6 +402,101 @@ fn marker_of(state: &AppState, theme: Theme) -> String {
     }
 }
 
+pub fn delivery_label(state: &AppState) -> &'static str {
+    if state.composer.editor().mode() == Mode::Shell {
+        return "Shell command";
+    }
+    match state.composer.delivery() {
+        plasma_protocol::InputIntent::Steer
+            if state
+                .active_session()
+                .is_some_and(|id| state.sessions.is_running(id)) =>
+        {
+            "Delivery: Steer next step · /delivery queue"
+        }
+        plasma_protocol::InputIntent::Steer => "Delivery: Send prompt · /delivery queue",
+        plasma_protocol::InputIntent::Queue => "Delivery: Queue next turn · /delivery steer",
+    }
+}
+
+pub fn pending_lines(
+    pending: &[plasma_tui_core::prompt::PendingPrompt],
+    width: u16,
+    rows: u16,
+    now: f64,
+    theme: Theme,
+) -> Vec<Line<'static>> {
+    use plasma_tui_core::prompt::PendingPhase;
+    if rows == 0 || width == 0 || pending.is_empty() {
+        return Vec::new();
+    }
+    let visible = if pending.len() <= usize::from(rows) {
+        pending.len().min(2)
+    } else {
+        usize::from(rows).saturating_sub(1).clamp(1, 2)
+    };
+    let mut ordered: Vec<_> = pending.iter().collect();
+    ordered.sort_by_key(|item| item.intent == plasma_protocol::InputIntent::Queue);
+    let mut queued = 0;
+    let mut lines = Vec::new();
+    for item in ordered.into_iter().take(visible) {
+        let (mark, role) = match item.phase {
+            PendingPhase::Submitting | PendingPhase::Preparing => (
+                if theme.color_tier() == crate::theme::ColorTier::Mono {
+                    theme.bullet().to_string()
+                } else {
+                    theme.spinner(now).to_string()
+                },
+                TextRole::Running,
+            ),
+            PendingPhase::Checking => (theme.bullet().to_string(), TextRole::Waiting),
+            PendingPhase::Steer => (theme.arrow().to_string(), TextRole::Waiting),
+            PendingPhase::Queued => {
+                queued += 1;
+                (queued.to_string(), TextRole::Queued)
+            }
+        };
+        let hidden = pending.len().saturating_sub(visible);
+        let label = if rows == 1 && hidden > 0 {
+            format!("{} pending · {}", pending.len(), item.label)
+        } else {
+            item.label.clone()
+        };
+        let text = crate::sanitise::sanitise(&item.text)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let attachments = if item.attachments == 0 {
+            String::new()
+        } else {
+            format!(" · {} attached", item.attachments)
+        };
+        lines.push(clip_line(
+            Line::from(vec![
+                Span::styled(format!("{mark} {label}{attachments}: "), theme.style(role)),
+                Span::styled(
+                    text,
+                    theme.style(TextRole::Prompt).add_modifier(Modifier::BOLD),
+                ),
+            ]),
+            width,
+            theme,
+        ));
+    }
+    let hidden = pending.len().saturating_sub(visible);
+    if hidden > 0 && usize::from(rows) > visible {
+        lines.push(clip_line(
+            Line::from(Span::styled(
+                format!("  +{hidden} pending · /pending for full prompts"),
+                theme.style(TextRole::Dim),
+            )),
+            width,
+            theme,
+        ));
+    }
+    lines
+}
+
 /// The prompt rows, with the cursor and any selection drawn in place.
 pub fn prompt_lines(state: &AppState, width: u16, theme: Theme) -> Vec<Line<'static>> {
     prompt_lines_focused(state, width, theme, true)
@@ -459,7 +554,7 @@ pub fn prompt_lines_focused(
 }
 
 /// What a copy takes from each prompt row `prompt_lines` draws: the width of
-/// the draft text on it, without the cursor or trailing blanks, and, for a
+/// the draft text on it, without the cursor or padding, and, for a
 /// row that only continues a wrapped line, the whitespace the wrap dropped
 /// before it, so a copy joins the rows back into the line that was typed.
 pub fn copy_rows(state: &AppState, width: u16, theme: Theme) -> Vec<CopyRow> {
@@ -491,19 +586,33 @@ pub fn copy_rows(state: &AppState, width: u16, theme: Theme) -> Vec<CopyRow> {
                 spans = rest;
             }
             let text: String = spans.iter().map(|span| span.content.as_ref()).collect();
-            let text = text.trim_end();
             let gap = (index > 0).then(|| {
                 let from = at.min(graphemes.len());
                 let skipped = graphemes[from..]
                     .iter()
                     .take_while(|grapheme| grapheme.chars().all(char::is_whitespace))
-                    .count();
+                    .count()
+                    .saturating_sub(
+                        text.graphemes(true)
+                            .take_while(|grapheme| grapheme.chars().all(char::is_whitespace))
+                            .count(),
+                    );
                 at = from + skipped;
                 graphemes[from..at].concat()
             });
             at += text.graphemes(true).count();
+            let trailing = if index + 1 == rows.len() {
+                graphemes[at.min(graphemes.len())..]
+                    .iter()
+                    .take_while(|grapheme| grapheme.chars().all(char::is_whitespace))
+                    .copied()
+                    .collect::<String>()
+            } else {
+                String::new()
+            };
+            let width = crate::layout::measure(&text) + crate::layout::measure(&trailing);
             out.push(CopyRow {
-                width: u16::try_from(crate::layout::measure(text)).unwrap_or(u16::MAX),
+                width: u16::try_from(width).unwrap_or(u16::MAX).min(available),
                 gap,
             });
         }

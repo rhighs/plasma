@@ -37,7 +37,7 @@ pub enum Prompt {
 /// What a copy takes from one draft row.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CopyRow {
-    /// Columns of draft text on the row, without the cursor or trailing blanks.
+    /// Columns of draft text on the row, without the cursor or padding.
     pub width: u16,
     /// For a row that only continues a wrapped line, the whitespace the wrap
     /// dropped before it; `None` for the first row of a line.
@@ -127,12 +127,13 @@ fn lead(line: &Line<'_>) -> u16 {
 /// The copyable cells of a fullscreen frame, from the same layout
 /// `render_screen` draws.
 pub fn selectable(screen: &Screen, prompt: &Prompt, area: Rect) -> Map {
-    let view = layout::viewport_layout(
+    let view = layout::viewport_with_pending(
         area,
         u16::try_from(screen.prompt.len()).unwrap_or(1),
         u16::try_from(screen.request.len()).unwrap_or(0),
         screen.live.is_some(),
         u16::try_from(screen.agents.len()).unwrap_or(0),
+        u16::try_from(screen.pending.len()).unwrap_or(0),
     );
     let mut map = Map::default();
     let top = view.tail.y + u16::from(screen.breadcrumb.is_some()).min(view.tail.height);
@@ -145,7 +146,9 @@ pub fn selectable(screen: &Screen, prompt: &Prompt, area: Rect) -> Map {
             region: TAIL,
             from,
             to: area.width,
-            used: area.width,
+            used: u16::try_from(line.width())
+                .unwrap_or(u16::MAX)
+                .min(area.width),
         };
         map.set(row, cells, None);
     }
@@ -156,7 +159,14 @@ pub fn selectable(screen: &Screen, prompt: &Prompt, area: Rect) -> Map {
         let row = view.prompt.y + u16::try_from(index).unwrap_or(u16::MAX);
         let (used, gap) = match prompt {
             Prompt::Chrome => continue,
-            Prompt::Text => (inner_end, None),
+            Prompt::Text => (
+                (COMPOSER_INSET / 2)
+                    .saturating_add(
+                        u16::try_from(screen.prompt[first + index].width()).unwrap_or(u16::MAX),
+                    )
+                    .min(inner_end),
+                None,
+            ),
             Prompt::Draft(rows) => {
                 let Some(copy) = rows.get(first + index) else {
                     continue;
@@ -276,7 +286,7 @@ impl Selection {
     }
 
     /// The selected text of a drawn frame: rows joined by newlines, or by the
-    /// whitespace a wrap dropped, trailing blanks trimmed, link marks removed.
+    /// whitespace a wrap dropped, terminal padding omitted, link marks removed.
     pub fn text(&self, map: &Map, buffer: &Buffer) -> String {
         let area = buffer.area;
         let ((_, first), (_, last)) = self.ends();
@@ -294,10 +304,21 @@ impl Selection {
             let Some((from, to)) = self.span(map, row) else {
                 continue;
             };
-            let line: String = (from..=to)
-                .map(|column| link::split(buffer[(area.x + column, area.y + row)].symbol()).0)
-                .collect();
-            out.push_str(line.trim_end());
+            let Some(cells) = map.cells(row) else {
+                continue;
+            };
+            let mut column = cells.from;
+            while column <= to {
+                let (visible, _) = link::split(buffer[(area.x + column, area.y + row)].symbol());
+                let width = u16::try_from(layout::measure(visible))
+                    .unwrap_or(u16::MAX)
+                    .max(1);
+                let next = column.saturating_add(width);
+                if next > from {
+                    out.push_str(visible);
+                }
+                column = next;
+            }
         }
         out
     }

@@ -10,7 +10,8 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use plasma_kernel::cache::{Cache, Interval};
-use plasma_kernel::{Action, Buffer, Kernel, Provider, Rule, Rules, Search, Web};
+use plasma_kernel::permission::Entry as RuleCfg;
+use plasma_kernel::{Buffer, Kernel, Provider, Rules, Search, Web};
 use plasma_provider::{Cell, Effort};
 use plasma_server::Opts;
 use serde::Deserialize;
@@ -40,7 +41,7 @@ const HELP: &str = "plasma {v}
   plasma run|ask [--model <cell>/<model>] <prompt>
   plasma serve|stop|init|trust|doctor|sessions|trace|insights
   plasma config|login|logout|mcp|aclp|capsule|stem|service <subcommand>
-  plasma memory|mem [arguments]
+  plasma bfm|memory|mem [arguments]
 docs: docs/cli.md";
 
 fn main() -> ExitCode {
@@ -55,7 +56,7 @@ fn main() -> ExitCode {
     };
     let res = rt.block_on(async {
         match args.first().map(String::as_str) {
-            Some("memory" | "mem") => memory::run(&args[1..]),
+            Some("bfm" | "memory" | "mem") => memory::run(&args[1..]),
             Some("--version" | "-V") => {
                 println!("plasma {VERSION}");
                 Ok(0)
@@ -186,14 +187,6 @@ struct SearchCfg {
     url: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RuleCfg {
-    tool: String,
-    pattern: String,
-    action: String,
-}
-
 struct Paths {
     data: PathBuf,
     config: PathBuf,
@@ -301,18 +294,17 @@ fn load() -> Result<Loaded, String> {
             let cfg: FileCfg =
                 toml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
             for r in &cfg.rule {
-                let action = match r.action.as_str() {
-                    "allow" => Action::Allow,
-                    "ask" => Action::Ask,
-                    "deny" => Action::Deny,
-                    a => return Err(format!("{}: unknown rule action `{a}`", file.display())),
-                };
-                if action == Action::Allow && !trusted {
+                if let Some(rule) = r
+                    .rule(trusted)
+                    .map_err(|e| format!("{}: {e}", file.display()))?
+                {
+                    if global.as_ref() == Some(&dir) {
+                        rules.push(rule);
+                    }
+                    rule_count += 1;
+                } else {
                     ignored += 1;
-                    continue;
                 }
-                rules.push(Rule::new(&r.tool, &r.pattern, action).map_err(|e| e.to_string())?);
-                rule_count += 1;
             }
             if let (true, Some(w)) = (trusted, cfg.web) {
                 web.allow_private = w.allow_private.or(web.allow_private);

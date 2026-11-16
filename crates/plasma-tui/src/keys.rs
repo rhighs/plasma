@@ -23,8 +23,7 @@ pub enum Chord {
 impl Chord {
     fn starts(self, key: KeyEvent) -> bool {
         match self {
-            Self::None | Self::Plain(_) => false,
-            Self::Ctrl(code) => is_ctrl(key, code),
+            Self::None | Self::Plain(_) | Self::Ctrl(_) => false,
             Self::Sequence(first, _) => is_ctrl(key, first),
         }
     }
@@ -188,32 +187,52 @@ impl KeyMap {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeybindError {
+    pub chord: String,
+    pub modifier: String,
+}
+
+impl std::fmt::Display for KeybindError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "unsupported key modifier {:?} in {:?}",
+            self.modifier, self.chord
+        )
+    }
+}
+
+impl std::error::Error for KeybindError {}
+
 impl KeyMap {
     /// Apply the overrides `[tui]` carries over the fixed defaults.
     ///
     /// Only ids this client actually binds are read. A retired id such as
     /// `which-key.toggle` stays in the file, parses, and is ignored; an id set
     /// to `"none"` or `false` unbinds the default instead of falling back.
-    pub fn from_config(config: &CliConfig) -> Self {
+    pub fn from_config(config: &CliConfig) -> Result<Self, KeybindError> {
         let mut map = Self::default();
         let leader = config
             .chord("leader")
-            .and_then(parse_single_chord)
+            .map(parse_single_chord)
+            .transpose()?
+            .flatten()
             .filter(|chord| !matches!(chord, Chord::None))
             .unwrap_or(Chord::Ctrl(KeyCode::Char('x')));
         for &(id, field) in BINDINGS {
             let Some(value) = config.keybind(id) else {
                 continue;
             };
-            *field(&mut map) = match value {
-                KeybindValue::Disabled => Chord::None,
-                KeybindValue::Chords(chords) => chords
-                    .iter()
-                    .find_map(|chord| parse_chord(chord, leader))
-                    .unwrap_or(Chord::None),
-            };
+            let mut binding = None;
+            if let KeybindValue::Chords(chords) = value {
+                for chord in chords {
+                    binding = binding.or(parse_chord(chord, leader)?);
+                }
+            }
+            *field(&mut map) = binding.unwrap_or(Chord::None);
         }
-        map
+        Ok(map)
     }
 }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -391,6 +410,9 @@ impl KeyState {
         if map.reasoning.starts(key) {
             self.prefix = true;
             return None;
+        }
+        if !matches!(map.reasoning, Chord::Sequence(..)) && map.reasoning.completes(key) {
+            return Some(Action::ToggleReasoning);
         }
 
         // 1. The completion popup owns every key while it is open.
@@ -744,35 +766,51 @@ fn is_ctrl(key: KeyEvent, code: KeyCode) -> bool {
 
 /// Parse one chord in the CLI's spelling: `ctrl+p`, `f1`, `<leader>shift+t`.
 ///
-/// A chord the client cannot express is dropped rather than approximated: an
-/// override that does not parse leaves the default binding in place.
-fn parse_chord(text: &str, leader: Chord) -> Option<Chord> {
+/// A chord the client cannot express is dropped rather than approximated;
+/// unsupported modifier words return an error.
+fn parse_chord(text: &str, leader: Chord) -> Result<Option<Chord>, KeybindError> {
     let text = text.trim();
     let Some(rest) = text.strip_prefix("<leader>") else {
         return parse_single_chord(text);
     };
+    let second = parse_single_chord(rest)?;
     let first = match leader {
         Chord::Ctrl(code) | Chord::Plain(code) => code,
         Chord::Sequence(code, _) => code,
-        Chord::None => return None,
+        Chord::None => return Ok(None),
     };
-    match parse_single_chord(rest)? {
+    Ok(match second {
         // A second chord with a control modifier cannot be expressed by a
         // sequence; it is dropped rather than silently bound to something else.
-        Chord::Plain(code) => Some(Chord::Sequence(first, code)),
+        Some(Chord::Plain(code)) => Some(Chord::Sequence(first, code)),
         _ => None,
-    }
+    })
 }
 
-fn parse_single_chord(text: &str) -> Option<Chord> {
+fn parse_single_chord(text: &str) -> Result<Option<Chord>, KeybindError> {
     let text = text.trim();
     if text.is_empty() || text.eq_ignore_ascii_case("none") {
-        return None;
+        return Ok(None);
     }
     let mut parts: Vec<&str> = text.split('+').collect();
-    let key = parts.pop()?;
+    let Some(key) = parts.pop() else {
+        return Ok(None);
+    };
     let modifiers = parts;
-    let mut code = parse_key(key)?;
+    for modifier in &modifiers {
+        if !["ctrl", "control", "shift"]
+            .iter()
+            .any(|supported| modifier.eq_ignore_ascii_case(supported))
+        {
+            return Err(KeybindError {
+                chord: text.to_string(),
+                modifier: (*modifier).to_string(),
+            });
+        }
+    }
+    let Some(mut code) = parse_key(key) else {
+        return Ok(None);
+    };
     let control = modifiers.iter().any(|modifier| {
         modifier.eq_ignore_ascii_case("ctrl") || modifier.eq_ignore_ascii_case("control")
     });
@@ -786,9 +824,9 @@ fn parse_single_chord(text: &str) -> Option<Chord> {
         code = KeyCode::Char(value.to_ascii_uppercase());
     }
     if control {
-        return Some(Chord::Ctrl(code));
+        return Ok(Some(Chord::Ctrl(code)));
     }
-    Some(Chord::Plain(code))
+    Ok(Some(Chord::Plain(code)))
 }
 
 fn parse_key(name: &str) -> Option<KeyCode> {

@@ -159,7 +159,7 @@ async fn new() -> Result<u8, String> {
             text: "I want to create a stem.".to_owned(),
             files: Vec::new(),
             id: None,
-            resume: None,
+            delivery: None,
         },
     )
     .await

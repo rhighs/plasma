@@ -12,10 +12,20 @@ fn xml(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
-pub fn plist(exe: &str, home: &str, path: &str, log: &str) -> String {
+pub fn plist(exe: &str, home: &str, path: &str, log: &str, xdg: &[(&str, &str)]) -> String {
     let (exe, home, path, log) = (xml(exe), xml(home), xml(path), xml(log));
+    let xdg: String = xdg
+        .iter()
+        .map(|(key, value)| {
+            format!(
+                "    <key>{}</key><string>{}</string>\n",
+                xml(key),
+                xml(value)
+            )
+        })
+        .collect();
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key><string>{LABEL}</string>\n  <key>ProgramArguments</key><array><string>{exe}</string><string>serve</string></array>\n  <key>RunAtLoad</key><true/>\n  <key>KeepAlive</key><true/>\n  <key>ProcessType</key><string>Background</string>\n  <key>StandardOutPath</key><string>{log}</string>\n  <key>StandardErrorPath</key><string>{log}</string>\n  <key>EnvironmentVariables</key>\n  <dict>\n    <key>HOME</key><string>{home}</string>\n    <key>PATH</key><string>{path}</string>\n  </dict>\n</dict>\n</plist>\n"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key><string>{LABEL}</string>\n  <key>ProgramArguments</key><array><string>{exe}</string><string>serve</string></array>\n  <key>RunAtLoad</key><true/>\n  <key>KeepAlive</key><true/>\n  <key>ProcessType</key><string>Background</string>\n  <key>StandardOutPath</key><string>{log}</string>\n  <key>StandardErrorPath</key><string>{log}</string>\n  <key>EnvironmentVariables</key>\n  <dict>\n    <key>HOME</key><string>{home}</string>\n    <key>PATH</key><string>{path}</string>\n{xdg}  </dict>\n</dict>\n</plist>\n"
     )
 }
 
@@ -28,9 +38,13 @@ fn quoted(s: &str) -> String {
     )
 }
 
-pub fn unit(exe: &str, home: &str, path: &str) -> String {
+pub fn unit(exe: &str, home: &str, path: &str, xdg: &[(&str, &str)]) -> String {
+    let xdg: String = xdg
+        .iter()
+        .map(|(key, value)| format!("Environment={}\n", quoted(&format!("{key}={value}"))))
+        .collect();
     format!(
-        "[Unit]\nDescription=plasma server (stems and sessions)\n\n[Service]\nExecStart={} serve\nRestart=always\nRestartSec=3\nEnvironment={}\nEnvironment={}\n\n[Install]\nWantedBy=default.target\n",
+        "[Unit]\nDescription=plasma server (stems and sessions)\n\n[Service]\nExecStart={} serve\nRestart=always\nRestartSec=3\nEnvironment={}\nEnvironment={}\n{xdg}\n[Install]\nWantedBy=default.target\n",
         quoted(exe),
         quoted(&format!("HOME={home}")),
         quoted(&format!("PATH={path}")),
@@ -42,6 +56,7 @@ struct Ctx {
     home: PathBuf,
     path: String,
     log: PathBuf,
+    xdg: Vec<(&'static str, String)>,
 }
 
 impl Ctx {
@@ -57,6 +72,27 @@ impl Ctx {
                 .into_owned(),
             path: std::env::var("PATH").unwrap_or_default(),
             log: data.join("log/service.log"),
+            xdg: ["XDG_CONFIG_HOME", "XDG_DATA_HOME"]
+                .into_iter()
+                .map(|key| {
+                    let default = if key == "XDG_CONFIG_HOME" {
+                        ".config"
+                    } else {
+                        ".local/share"
+                    };
+                    let value = std::env::var_os(key)
+                        .filter(|value| !value.is_empty())
+                        .map_or_else(|| home.join(default), PathBuf::from);
+                    let value = if value.is_absolute() {
+                        value
+                    } else {
+                        std::env::current_dir()
+                            .unwrap_or_else(|_| home.clone())
+                            .join(value)
+                    };
+                    (key, value.to_string_lossy().into_owned())
+                })
+                .collect(),
             home,
         })
     }
@@ -81,11 +117,25 @@ impl Ctx {
             &self.home.to_string_lossy(),
             &self.path,
             &self.log.to_string_lossy(),
+            &self
+                .xdg
+                .iter()
+                .map(|(key, value)| (*key, value.as_str()))
+                .collect::<Vec<_>>(),
         )
     }
 
     fn unit_text(&self) -> String {
-        unit(&self.exe, &self.home.to_string_lossy(), &self.path)
+        unit(
+            &self.exe,
+            &self.home.to_string_lossy(),
+            &self.path,
+            &self
+                .xdg
+                .iter()
+                .map(|(key, value)| (*key, value.as_str()))
+                .collect::<Vec<_>>(),
+        )
     }
 }
 
@@ -244,7 +294,16 @@ mod tests {
 
     #[test]
     fn the_plist_keeps_the_server_alive_with_the_users_path_and_escapes_xml() {
-        let p = plist("/a b/plasma", "/Users/u", "/bin:/x&y", "/l/service.log");
+        let p = plist(
+            "/a b/plasma",
+            "/Users/u",
+            "/bin:/x&y",
+            "/l/service.log",
+            &[
+                ("XDG_CONFIG_HOME", "/a & b/config"),
+                ("XDG_DATA_HOME", "/a b/data"),
+            ],
+        );
         assert!(p.contains("<key>Label</key><string>to.superaligned.plasma</string>"));
         assert!(p.contains("<string>/a b/plasma</string><string>serve</string>"));
         assert!(
@@ -252,15 +311,27 @@ mod tests {
         );
         assert!(p.contains("<key>PATH</key><string>/bin:/x&amp;y</string>"));
         assert!(p.contains("<key>HOME</key><string>/Users/u</string>"));
+        assert!(p.contains("<key>XDG_CONFIG_HOME</key><string>/a &amp; b/config</string>"));
+        assert!(p.contains("<key>XDG_DATA_HOME</key><string>/a b/data</string>"));
         assert!(p.contains("<key>StandardErrorPath</key><string>/l/service.log</string>"));
     }
 
     #[test]
     fn the_unit_restarts_always_and_quotes_what_systemd_would_expand() {
-        let u = unit("/a b/plasma", "/home/u", "/bin:/100%");
+        let u = unit(
+            "/a b/plasma",
+            "/home/u",
+            "/bin:/100%",
+            &[
+                ("XDG_CONFIG_HOME", "/a b/config"),
+                ("XDG_DATA_HOME", "/data/100%"),
+            ],
+        );
         assert!(u.contains("ExecStart=\"/a b/plasma\" serve\n"));
         assert!(u.contains("Restart=always\n") && u.contains("WantedBy=default.target\n"));
         assert!(u.contains("Environment=\"PATH=/bin:/100%%\"\n"));
         assert!(u.contains("Environment=\"HOME=/home/u\"\n"));
+        assert!(u.contains("Environment=\"XDG_CONFIG_HOME=/a b/config\"\n"));
+        assert!(u.contains("Environment=\"XDG_DATA_HOME=/data/100%%\"\n"));
     }
 }

@@ -449,18 +449,27 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 }
             }
         }
-        Effect::FetchPermissions { session_id } => {
-            client.permissions(&session_id).await.map_or_else(
-                |error| failed(error.to_string()),
-                |requests| Msg::PermissionsLoaded {
-                    session_id,
-                    requests,
-                },
-            )
-        }
-        Effect::FetchForms { session_id } => client.forms(&session_id).await.map_or_else(
+        Effect::FetchPermissions {
+            session_id,
+            generation,
+        } => client.permissions(&session_id).await.map_or_else(
             |error| failed(error.to_string()),
-            |forms| Msg::FormsLoaded { session_id, forms },
+            |requests| Msg::PermissionsLoaded {
+                session_id,
+                requests,
+                generation,
+            },
+        ),
+        Effect::FetchForms {
+            session_id,
+            generation,
+        } => client.forms(&session_id).await.map_or_else(
+            |error| failed(error.to_string()),
+            |forms| Msg::FormsLoaded {
+                session_id,
+                forms,
+                generation,
+            },
         ),
         Effect::FetchTasks { session_id } => client.tasks(&session_id).await.map_or_else(
             |error| failed(error.to_string()),
@@ -635,7 +644,37 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 .ok()
                 .and_then(|info| info.branch.current),
         },
+        Effect::FetchInput {
+            session_id,
+            input_id,
+        } => match client.input(&session_id, &input_id).await {
+            Ok(Some(receipt))
+                if receipt.session_id == session_id && receipt.request_id == input_id =>
+            {
+                Msg::InputReceiptLoaded(receipt)
+            }
+            Ok(None) => Msg::InputReceiptFailed {
+                session_id,
+                input_id,
+                error: plasma_protocol::Error::NotFound(
+                    "input receipt is not available".to_string(),
+                ),
+            },
+            Ok(Some(_)) => Msg::InputReceiptFailed {
+                session_id,
+                input_id,
+                error: plasma_protocol::Error::Malformed(
+                    "input receipt identity mismatch".to_string(),
+                ),
+            },
+            Err(error) => Msg::InputReceiptFailed {
+                session_id,
+                input_id,
+                error,
+            },
+        },
         Effect::AdmitPrompt {
+            intent,
             client_id,
             prompt_id,
             session_id,
@@ -651,13 +690,16 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                     .collect(),
                 text,
                 id: Some(prompt_id),
-                resume: None,
+                delivery: Some(intent),
             };
             match client.prompt(&session_id, &request).await {
                 Ok(item) => Msg::PromptAdmitted {
                     client_id,
                     item: Box::new(item),
                 },
+                Err(
+                    plasma_protocol::Error::Retryable(_) | plasma_protocol::Error::Malformed(_),
+                ) => Msg::PromptChecking { client_id },
                 Err(error) => Msg::PromptRejected {
                     client_id,
                     reason: error.to_string(),

@@ -681,3 +681,40 @@ fn diagnostics_are_opt_in_structured_and_do_not_include_content() -> R {
     }
     Ok(())
 }
+
+#[test]
+fn tui_exit_leaves_the_server_and_a_second_launch_reuses_it() -> R {
+    let env = Env::new()?;
+    let w = env.root.join("w");
+    env.launch_and_leave(&w, "first")?;
+    let first = env.reg()?;
+    assert!(alive(first.pid) && answers(&first));
+    env.launch_and_leave(&w, "second")?;
+    let second = env.reg()?;
+    assert_eq!(second.pid, first.pid);
+    assert_eq!(second.json["started"], first.json["started"]);
+    assert!(alive(second.pid) && answers(&second));
+    Ok(())
+}
+
+#[test]
+fn stop_reaps_the_server_while_the_launcher_is_alive() -> R {
+    for args in [&["stop"][..], &["stop", "--force"][..]] {
+        let env = Env::new()?;
+        let mut launcher = env.plasma(&env.root.join("w"), "tui", &[])?;
+        env.handshake("tui")?;
+        let r = env.reg()?;
+        let out = env.run(args)?;
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(!alive(r.pid));
+        assert!(!env.registration().exists());
+        assert!(launcher.0.try_wait()?.is_none());
+        env.quit("tui")?;
+        assert_eq!(wait(&mut launcher)?.0, Some(0));
+    }
+    Ok(())
+}

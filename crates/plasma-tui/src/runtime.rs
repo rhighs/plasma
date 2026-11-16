@@ -60,6 +60,7 @@ pub struct Screen {
     pub request: Vec<Line<'static>>,
     pub popup: Vec<Line<'static>>,
     pub live: Option<Line<'static>>,
+    pub pending: Vec<Line<'static>>,
     /// The running-agents panel under the composer.
     pub agents: Vec<Line<'static>>,
     pub rule: Option<Line<'static>>,
@@ -178,12 +179,13 @@ pub fn render_screen(frame: &mut Frame<'_>, screen: &Screen, theme: Theme) {
             .buffer_mut()
             .set_style(area, ratatui::style::Style::default().bg(background));
     }
-    let view = layout::viewport_layout(
+    let view = layout::viewport_with_pending(
         area,
         u16::try_from(screen.prompt.len()).unwrap_or(1),
         u16::try_from(screen.request.len()).unwrap_or(0),
         screen.live.is_some(),
         u16::try_from(screen.agents.len()).unwrap_or(0),
+        u16::try_from(screen.pending.len()).unwrap_or(0),
     );
     let breadcrumb_height = u16::from(screen.breadcrumb.is_some()).min(view.tail.height);
     if let Some(breadcrumb) = &screen.breadcrumb
@@ -213,6 +215,12 @@ pub fn render_screen(frame: &mut Frame<'_>, screen: &Screen, theme: Theme) {
         && let Some(live) = &screen.live
     {
         frame.render_widget(Paragraph::new(live.clone()), view.live);
+    }
+    if view.pending.height > 0 {
+        frame.render_widget(
+            Paragraph::new(head_rows(&screen.pending, view.pending.height)),
+            view.pending,
+        );
     }
     if view.agents.height > 0 {
         frame.render_widget(
@@ -562,6 +570,7 @@ impl Runtime {
         config: CliConfig,
         log: Logger,
     ) -> Result<Self, String> {
+        let keymap = KeyMap::from_config(&config).map_err(|error| error.to_string())?;
         let Session { client, events } = wiring::connect(&handshake)?;
         let settings = crate::state::load_preferences().settings;
         let session_id =
@@ -602,7 +611,6 @@ impl Runtime {
         state.composer.set_process(wiring::process_tag());
         state.workflow.set_thresholds(config.workflow.thresholds());
         update(&mut state, Msg::StateLoaded(crate::state::load()));
-        let keymap = KeyMap::from_config(&config);
         state.keybinds = keymap.labels();
         state.screen = mode;
         let reasoning_default = settings
@@ -2061,6 +2069,17 @@ impl Runtime {
     }
 
     fn draw(&mut self) -> io::Result<()> {
+        let included = self
+            .state
+            .input_receipts
+            .values()
+            .filter(|receipt| {
+                receipt.state == plasma_protocol::InputState::Consumed
+                    && receipt.first_step_id.is_some()
+            })
+            .map(|receipt| receipt.request_id.clone())
+            .collect();
+        self.renderer.set_included_prompts(included);
         // A cursor-position query (resize, inline insert) and the input thread's
         // key read share crossterm's parser; only one may run at a time.
         let _guard = terminal::lock_io();
@@ -2084,12 +2103,13 @@ impl Runtime {
         let (mut screen, prompt) = self.screen(Vec::new(), width, size.height);
 
         let area = Rect::new(0, 0, width, size.height);
-        let view = layout::viewport_layout(
+        let view = layout::viewport_with_pending(
             area,
             u16::try_from(screen.prompt.len()).unwrap_or(1),
             u16::try_from(screen.request.len()).unwrap_or(0),
             screen.live.is_some(),
             u16::try_from(screen.agents.len()).unwrap_or(0),
+            u16::try_from(screen.pending.len()).unwrap_or(0),
         );
         let height = usize::from(
             view.tail
@@ -2328,6 +2348,20 @@ impl Runtime {
             .filter(|_| !requested)
             .map(|popup| composer::popup_lines(popup, width, self.theme))
             .unwrap_or_default();
+        let pending = self.state.pending_prompts();
+        let pending_rows = u16::try_from(pending.len()).unwrap_or(3).min(3);
+        let rows = usize::from(
+            layout::viewport_with_pending(
+                Rect::new(0, 0, width, height),
+                u16::try_from(rows).unwrap_or(u16::MAX),
+                0,
+                live.is_some(),
+                u16::try_from(agents.len()).unwrap_or(0),
+                pending_rows,
+            )
+            .prompt
+            .height,
+        );
         // Every dialog opens in the composer box, titled on its top edge.
         let (prompt, rule) = match &overlay {
             Some(view) => (
@@ -2342,7 +2376,7 @@ impl Runtime {
                     self.theme,
                     self.view.agent_focus.is_none(),
                 ),
-                layout::rule_line(width, self.theme),
+                layout::titled_rule(composer::delivery_label(&self.state), width, self.theme),
             ),
         };
         let kind = if overlay.is_some() {
@@ -2365,12 +2399,23 @@ impl Runtime {
                 self.theme,
             ))
         };
+        let pending_height = layout::viewport_with_pending(
+            Rect::new(0, 0, width, height),
+            u16::try_from(prompt.len()).unwrap_or(1),
+            0,
+            live.is_some(),
+            u16::try_from(agents.len()).unwrap_or(0),
+            pending_rows,
+        )
+        .pending
+        .height;
         let screen = Screen {
             breadcrumb: self.breadcrumb(width),
             tail,
             request: Vec::new(),
             popup,
             live,
+            pending: composer::pending_lines(&pending, width, pending_height, now, self.theme),
             agents,
             rule: Some(rule),
             prompt,
@@ -2517,7 +2562,15 @@ pub fn tick_redraws(state: &AppState) -> bool {
         .active_session()
         .is_some_and(|session_id| state.requests.pending_for(session_id) > 0);
     let agents = agents::panel(state).running() > 0;
-    state.connection.is_connected() && (live || running || workflow_open || waiting || agents)
+    let submitting = state.pending_prompts().iter().any(|item| {
+        matches!(
+            item.phase,
+            plasma_tui_core::prompt::PendingPhase::Submitting
+                | plasma_tui_core::prompt::PendingPhase::Preparing
+        )
+    });
+    state.connection.is_connected()
+        && (live || running || workflow_open || waiting || agents || submitting)
 }
 
 /// The rows a fullscreen view shows, and what a click on each toggles.
@@ -3178,7 +3231,7 @@ mod mouse_tests {
         };
         state
             .transcript
-            .replace_messages("s1", (10..30).map(message).collect(), Some("m10"));
+            .replace_messages("s1", (10..30).map(message).collect(), Some("m10"), 0);
         let theme = Theme::new(
             crate::theme::ColorTier::Mono,
             crate::theme::GlyphTier::Ascii,

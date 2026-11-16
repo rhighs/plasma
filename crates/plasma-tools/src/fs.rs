@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
@@ -33,7 +34,7 @@ impl Change {
 
 pub async fn restore(change: &Change) -> std::io::Result<()> {
     match &change.before {
-        Some(before) => tokio::fs::write(&change.path, before).await,
+        Some(before) => atomic_write(&change.path, before).await,
         None => tokio::fs::remove_file(&change.path).await,
     }
 }
@@ -234,7 +235,7 @@ pub(crate) async fn write(args: WriteArgs, ctx: &Ctx) -> Result<Output, Error> {
             .await
             .map_err(|err| io(&t.subject, err))?;
     }
-    tokio::fs::write(&t.path, &args.content)
+    atomic_write(&t.path, &args.content)
         .await
         .map_err(|err| io(&t.subject, err))?;
     Ok(Output {
@@ -251,6 +252,74 @@ pub(crate) async fn write(args: WriteArgs, ctx: &Ctx) -> Result<Output, Error> {
         }),
         ..Output::default()
     })
+}
+
+async fn atomic_write(path: &Path, content: &str) -> std::io::Result<()> {
+    let path = path.to_owned();
+    let content = content.to_owned();
+    tokio::task::spawn_blocking(move || {
+        stage_write(&path, |file| file.write_all(content.as_bytes()))
+    })
+    .await
+    .map_err(std::io::Error::other)?
+}
+
+fn stage_write(
+    path: &Path,
+    write: impl FnOnce(&mut tempfile::NamedTempFile) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let permissions = match std::fs::File::options().write(true).open(path) {
+        Ok(file) => Some(file.metadata()?.permissions()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".plasma-");
+    #[cfg(unix)]
+    if permissions.is_none() {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o666));
+    }
+    let mut file = builder.tempfile_in(path.parent().unwrap_or_else(|| Path::new(".")))?;
+    if permissions.is_some() {
+        copy_metadata(path, file.path())?;
+        file.as_file().set_len(0)?;
+    }
+    write(&mut file)?;
+    if permissions.is_some() {
+        file.persist(path).map_err(|error| error.error)?;
+    } else {
+        file.persist_noclobber(path).map_err(|error| error.error)?;
+    }
+    Ok(())
+}
+
+fn copy_metadata(source: &Path, destination: &Path) -> std::io::Result<()> {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        let mut command = std::process::Command::new("/bin/cp");
+        #[cfg(target_os = "macos")]
+        command.arg("-p");
+        #[cfg(target_os = "linux")]
+        command.arg("--preserve=mode,ownership,xattr");
+        let output = command.arg("--").arg(source).arg(destination).output()?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(std::io::Error::other(format!(
+                "cannot preserve file metadata: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            )))
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = (source, destination);
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "atomic replacement cannot preserve file metadata on this platform",
+        ))
+    }
 }
 
 #[derive(Deserialize)]
@@ -301,7 +370,7 @@ pub(crate) async fn edit(args: EditArgs, ctx: &Ctx) -> Result<Output, Error> {
     } else {
         (before.replacen(&args.old, &args.new, 1), 1)
     };
-    tokio::fs::write(&t.path, &after)
+    atomic_write(&t.path, &after)
         .await
         .map_err(|err| io(&t.subject, err))?;
     Ok(Output {
@@ -378,8 +447,8 @@ pub(crate) struct Target {
 /// the root is reported as outside. `subject` is relative to the root when
 /// inside, absolute otherwise.
 pub(crate) fn resolve(ctx: &Ctx, p: &str) -> Target {
-    let path = real(&normalize(&ctx.cwd.join(p)));
-    let root = real(&normalize(&ctx.root));
+    let path = real(&ctx.cwd.join(p));
+    let root = real(&ctx.root);
     match path.strip_prefix(&root) {
         Ok(rel) if rel.as_os_str().is_empty() => Target {
             subject: ".".into(),
@@ -399,19 +468,6 @@ pub(crate) fn resolve(ctx: &Ctx, p: &str) -> Target {
     }
 }
 
-fn normalize(p: &Path) -> PathBuf {
-    p.components().fold(PathBuf::new(), |mut acc, c| {
-        match c {
-            Component::ParentDir => {
-                acc.pop();
-            }
-            Component::CurDir => {}
-            c => acc.push(c),
-        }
-        acc
-    })
-}
-
 fn real(abs: &Path) -> PathBuf {
     follow(abs, 40)
 }
@@ -419,28 +475,102 @@ fn real(abs: &Path) -> PathBuf {
 /// Like `canonicalize`, but a missing tail is kept and a dangling symlink is
 /// resolved to its target, so writing through it lands where the link points.
 fn follow(abs: &Path, hops: u8) -> PathBuf {
-    let mut base = abs.to_path_buf();
-    let mut rest = Vec::new();
-    loop {
-        let found = match std::fs::canonicalize(&base) {
-            Ok(found) => Some(found),
-            Err(_) if hops > 0 => std::fs::read_link(&base).ok().map(|to| {
-                let dir = base.parent().unwrap_or(Path::new("/"));
-                follow(&normalize(&dir.join(to)), hops - 1)
-            }),
-            Err(_) => None,
-        };
-        if let Some(found) = found {
-            return rest.iter().rev().fold(found, |acc, name| acc.join(name));
+    let mut path = PathBuf::new();
+    let mut parts = abs.components();
+    while let Some(part) = parts.next() {
+        if part == Component::ParentDir && path.metadata().is_ok_and(|m| !m.is_dir()) {
+            path.push(part);
+            path.extend(parts);
+            return path;
         }
-        let (Some(name), Some(parent)) = (base.file_name(), base.parent()) else {
-            return abs.to_path_buf();
-        };
-        rest.push(name.to_os_string());
-        base = parent.to_path_buf();
+        path.push(part);
+        match std::fs::canonicalize(&path) {
+            Ok(found) => path = found,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                if hops > 0
+                    && let Ok(to) = std::fs::read_link(&path)
+                {
+                    let dir = path.parent().unwrap_or(Path::new("/"));
+                    path = follow(&dir.join(to), hops - 1);
+                } else if part == Component::ParentDir {
+                    path.pop();
+                    path.pop();
+                }
+            }
+            Err(_) => {
+                path.extend(parts);
+                break;
+            }
+        }
     }
+    path
 }
 
 pub(crate) fn io(subject: &str, err: std::io::Error) -> Error {
     Error::Failed(format!("{subject}: {err}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_staging_preserves_targets_and_cleans_up() -> std::io::Result<()> {
+        for existing in [false, true] {
+            for commit_failure in [false, true] {
+                let dir = tempfile::tempdir()?;
+                let path = dir.path().join("target");
+                if existing {
+                    std::fs::write(&path, "original")?;
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o751))?;
+                    }
+                }
+                let result = stage_write(&path, |file| {
+                    assert_eq!(file.path().parent(), path.parent());
+                    file.write_all(b"partial")?;
+                    if commit_failure {
+                        std::fs::remove_file(file.path())
+                    } else {
+                        Err(std::io::Error::other("injected partial write failure"))
+                    }
+                });
+                assert!(result.is_err());
+                if existing {
+                    assert_eq!(std::fs::read(&path)?, b"original");
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        assert_eq!(
+                            std::fs::metadata(&path)?.permissions().mode() & 0o777,
+                            0o751
+                        );
+                    }
+                } else {
+                    assert!(!path.exists());
+                }
+                assert_eq!(
+                    std::fs::read_dir(dir.path())?.count(),
+                    usize::from(existing)
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn new_file_does_not_clobber_a_destination_created_during_staging() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("target");
+        let result = stage_write(&path, |file| {
+            file.write_all(b"replacement")?;
+            std::fs::write(&path, "created meanwhile")
+        });
+        assert!(matches!(result, Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists));
+        assert_eq!(std::fs::read(&path)?, b"created meanwhile");
+        assert_eq!(std::fs::read_dir(dir.path())?.count(), 1);
+        Ok(())
+    }
 }

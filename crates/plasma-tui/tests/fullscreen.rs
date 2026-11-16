@@ -74,8 +74,8 @@ fn the_view_follows_the_newest_rows() -> Test {
     update(&mut state, Msg::ScrollTranscript { delta: -10_000 });
     let rows = view(&mut renderer, &mut state);
     assert!(
-        rows[0].contains("question 0"),
-        "the top is reachable: {rows:?}"
+        rows[0].contains("You") && rows[1].contains("question 0"),
+        "the prompt header and first question are reachable: {rows:?}"
     );
     Ok(())
 }

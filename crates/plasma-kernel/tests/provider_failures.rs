@@ -88,6 +88,14 @@ async fn open(
     tmp: &tempfile::TempDir,
     url: &str,
 ) -> Result<(Kernel, String, mpsc::UnboundedReceiver<Lifecycle>), Box<dyn std::error::Error>> {
+    open_wire(tmp, url, Wire::OpenaiChat).await
+}
+
+async fn open_wire(
+    tmp: &tempfile::TempDir,
+    url: &str,
+    wire: Wire,
+) -> Result<(Kernel, String, mpsc::UnboundedReceiver<Lifecycle>), Box<dyn std::error::Error>> {
     plasma_provider::save_key(
         &tmp.path().join("credentials"),
         "local",
@@ -95,7 +103,7 @@ async fn open(
     )?;
     let cell = Cell {
         name: "local".into(),
-        wire: Wire::OpenaiChat,
+        wire,
         base_url: url.into(),
         auth: Auth::Key {
             env: "PLASMA_FAILURE_TEST_KEY".into(),
@@ -218,6 +226,89 @@ async fn http_failures_keep_the_same_safe_cause_and_retryability_through_turn_co
                 .data["cause"],
             cause
         );
+        k.shutdown().await;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn responses_transient_failures_retry_before_output_but_permanent_failures_do_not() -> Test {
+    for code in [
+        "rate_limit_exceeded",
+        "server_error",
+        "invalid_request_error",
+    ] {
+        let tmp = tempfile::tempdir()?;
+        let retryable = code != "invalid_request_error";
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}/v1", listener.local_addr()?);
+        let server = tokio::spawn(async move {
+            let count = if retryable { 2 } else { 1 };
+            for index in 0..count {
+                let (mut socket, _) = listener.accept().await?;
+                let mut bytes = Vec::new();
+                loop {
+                    let mut buf = [0; 8192];
+                    let n = socket.read(&mut buf).await?;
+                    if n == 0 {
+                        return Err(std::io::Error::other("closed request"));
+                    }
+                    bytes.extend_from_slice(&buf[..n]);
+                    if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
+                        let length = String::from_utf8_lossy(&bytes[..end])
+                            .lines()
+                            .find_map(|line| {
+                                line.to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .and_then(|n| n.trim().parse::<usize>().ok())
+                            })
+                            .unwrap_or(0);
+                        if bytes.len() >= end + 4 + length {
+                            break;
+                        }
+                    }
+                }
+                let body = if index == 0 {
+                    format!(
+                        "data: {}\n\n",
+                        json!({"type":"response.failed","response":{"error":{"code":code,"message":"temporary fixture failure"}}})
+                    )
+                } else {
+                    "data: {\"type\":\"response.output_text.delta\",\"delta\":\"done once\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[]}}\n\n".into()
+                };
+                socket.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", body.len(), body).as_bytes()).await?;
+            }
+            Ok::<_, std::io::Error>(count)
+        });
+        let (k, sid, _) = open_wire(&tmp, &url, Wire::OpenaiResponses).await?;
+        let mut rx = k.subscribe();
+        k.prompt(&sid, "request", "go").await?;
+        let done = until(&mut rx, kind::TURN_FINISHED).await?;
+        assert_eq!(server.await??, if retryable { 2 } else { 1 });
+        assert_eq!(done["reason"], if retryable { "stop" } else { "failed" });
+        let events = k.reader().await?.aggregate(&sid)?;
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.kind == kind::STEP_RETRYING)
+                .count(),
+            usize::from(retryable)
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.kind == kind::STEP_FINISHED)
+                .count(),
+            usize::from(retryable)
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.kind == kind::TURN_FINISHED)
+                .count(),
+            1
+        );
+        assert!(!events.iter().any(|event| event.kind == "tool.called"));
         k.shutdown().await;
     }
     Ok(())

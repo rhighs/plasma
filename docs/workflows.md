@@ -87,7 +87,7 @@ Only launches from the TUI ask for consent. A workflow that the agent starts thr
 
 ## Ultra
 
-The built-in `ultra` workflow plans, explores in parallel, implements, verifies with repairs, reviews and fixes. Launch it from the workflows overlay, where it is listed as a built-in definition.
+The built-in `ultra` workflow plans, explores in parallel, implements, verifies with repairs, reviews and fixes. Its child agents inherit the parent model rather than requesting unsupported model tiers (see [child model settings](#child-model-settings)).
 
 ## Writing a workflow
 
@@ -130,6 +130,17 @@ return { found, checked }
 | `log(text)` | Adds a line to the run's log. |
 
 `Math.random()` is unavailable, because it would break resume. Each `agent()` call is keyed by its order and a hash of its prompt and options: resume replays finished calls from the journal without running them again, pause takes effect at the next `agent()` call, retry re-runs only failed calls, and a run that was running when `plasma` stopped opens paused.
+
+### Child model settings
+
+For native child agents, `model` must be a configured `<cell>/<model>`, optionally
+with a `#effort` suffix. Native model tiers (`strong`, `standard`, `fast`) have no
+configured mapping and are rejected, not replaced by the parent model. If `model`
+is omitted, the agent type's model default wins, then the parent session's model,
+then the configured default. `effort` overrides the selected model's suffix for
+that child only; it must be a reasoning level that model supports. Invalid or
+unsupported explicit model/effort choices fail before a child starts. The parent
+session's settings do not change.
 
 ### Endurance host effects
 

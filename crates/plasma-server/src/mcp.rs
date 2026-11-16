@@ -137,9 +137,8 @@ pub async fn handle(app: &App, op: &str, p: &[String], dir: &str, body: &Value) 
     match op {
         "mcp.server.get" => {
             let all = mcpcfg::find(cwd, &trusted).map_err(|e| bad(&e))?;
-            let f = all
-                .iter()
-                .find(|f| f.name == name)
+            let f = mcpcfg::select(&all, name)
+                .map_err(|e| bad(&e))?
                 .ok_or_else(|| missing(&format!("no mcp server named {name}")))?;
             Ok(json!({ "data": config(f) }))
         }
@@ -155,7 +154,7 @@ pub async fn handle(app: &App, op: &str, p: &[String], dir: &str, body: &Value) 
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
             let all = mcpcfg::find(cwd, &trusted).map_err(|e| bad(&e))?;
-            let d = draft(name, body, all.iter().find(|f| f.name == name))?;
+            let d = draft(name, body, mcpcfg::select(&all, name).map_err(|e| bad(&e))?)?;
             let file =
                 mcpcfg::add(cwd, &trusted, &creds()?, &d, layer, replace).map_err(|e| bad(&e))?;
             reload(app, dir).await?;

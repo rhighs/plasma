@@ -16,7 +16,7 @@ fn row(app: &App, f: &Found) -> Value {
         .k
         .aclp_stats()
         .into_iter()
-        .find(|(n, _)| *n == f.entry.name)
+        .find(|(n, _)| f.trusted && f.entry.enabled && *n == f.entry.name)
         .map(|(_, s)| s);
     let state = match (f.entry.enabled, f.trusted) {
         (false, _) => "disabled",
@@ -132,7 +132,7 @@ pub async fn handle(app: &App, op: &str, p: &[String], dir: &str, body: &Value) 
             let all = found(dir)?;
             let f = all
                 .iter()
-                .find(|f| f.entry.name == name)
+                .find(|f| f.entry.name == name && f.file == file)
                 .ok_or_else(|| missing(&format!("no ACLP server named {name}")))?;
             if let Ok(b) = bindings::resolve(
                 &[Found {
@@ -148,17 +148,11 @@ pub async fn handle(app: &App, op: &str, p: &[String], dir: &str, body: &Value) 
         }
         "aclp.server.remove" => {
             let all = found(dir)?;
-            let f = all
-                .iter()
-                .find(|f| f.entry.name == name)
+            let f = bindings::select(&all, name)
+                .map_err(|e| bad(&e))?
                 .ok_or_else(|| missing(&format!("no ACLP server named {name}")))?;
-            if let Ok(b) = bindings::resolve(
-                &[Found {
-                    trusted: true,
-                    ..f.clone()
-                }],
-                |v| std::env::var(v).ok(),
-            ) && let Some(b) = b.first()
+            if let Ok(b) = bindings::resolve(std::slice::from_ref(f), |v| std::env::var(v).ok())
+                && let Some(b) = b.first()
             {
                 let _ = bindings::handshake(b, Handshake::Unregistered).await;
             }
@@ -172,28 +166,26 @@ pub async fn handle(app: &App, op: &str, p: &[String], dir: &str, body: &Value) 
                 .and_then(Value::as_bool)
                 .ok_or_else(|| bad("enabled is required"))?;
             let all = found(dir)?;
-            let f = all
-                .iter()
-                .find(|f| f.entry.name == name)
+            let f = bindings::select(&all, name)
+                .map_err(|e| bad(&e))?
                 .ok_or_else(|| missing(&format!("no ACLP server named {name}")))?;
             bindings::set_enabled(&f.file, name, on).map_err(|e| bad(&e))?;
             reload(app, dir)?;
             let all = found(dir)?;
-            let f = all
-                .iter()
-                .find(|f| f.entry.name == name)
+            let f = bindings::select(&all, name)
+                .map_err(|e| bad(&e))?
                 .ok_or_else(|| missing(&format!("no ACLP server named {name}")))?;
             Ok(json!({ "data": row(app, f) }))
         }
         "aclp.server.test" => {
-            let mut all = found(dir)?;
-            let f = all
-                .iter_mut()
-                .find(|f| f.entry.name == name)
-                .ok_or_else(|| missing(&format!("no ACLP server named {name}")))?;
+            let all = found(dir)?;
+            let mut f = bindings::select(&all, name)
+                .map_err(|e| bad(&e))?
+                .ok_or_else(|| missing(&format!("no ACLP server named {name}")))?
+                .clone();
             f.entry.enabled = true;
             f.trusted = true;
-            let b = bindings::resolve(std::slice::from_ref(f), |v| std::env::var(v).ok())
+            let b = bindings::resolve(std::slice::from_ref(&f), |v| std::env::var(v).ok())
                 .map_err(|e| bad(&e))?
                 .pop()
                 .ok_or_else(|| bad("no binding"))?;

@@ -47,12 +47,19 @@ fn read(input: u64, padding: usize, calls: usize) -> String {
 }
 
 async fn serve(scripts: Vec<String>) -> Result<(String, Bodies), std::io::Error> {
+    serve_gated(scripts, None).await
+}
+
+async fn serve_gated(
+    scripts: Vec<String>,
+    summary: Option<Arc<tokio::sync::Notify>>,
+) -> Result<(String, Bodies), std::io::Error> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("http://{}/v1", listener.local_addr()?);
     let bodies = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&bodies);
     tokio::spawn(async move {
-        for script in scripts {
+        for (index, script) in scripts.into_iter().enumerate() {
             let (mut socket, _) = listener.accept().await.unwrap();
             let mut buf = Vec::new();
             let mut chunk = [0; 8192];
@@ -79,6 +86,15 @@ async fn serve(scripts: Vec<String>) -> Result<(String, Bodies), std::io::Error>
                         break;
                     }
                 }
+            }
+            if index == 1
+                && let Some(summary) = &summary
+            {
+                summary.notify_one();
+                let mut closed = [0];
+                let _ =
+                    tokio::time::timeout(Duration::from_secs(5), socket.read(&mut closed)).await;
+                continue;
             }
             socket.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n").await.unwrap();
             socket.write_all(script.as_bytes()).await.unwrap();
@@ -128,6 +144,64 @@ async fn open(
         })
         .await?;
     Ok((kernel, sid))
+}
+
+#[tokio::test]
+async fn interrupted_summary_leaves_steering_for_the_next_turn() -> Test {
+    let tmp = tempfile::tempdir()?;
+    std::fs::write(tmp.path().join("0.txt"), "source history marker")?;
+    let summary = Arc::new(tokio::sync::Notify::new());
+    let (url, bodies) = serve_gated(
+        vec![
+            read(190_000, 0, 1),
+            String::new(),
+            text("steering delivered", Some("stop")),
+        ],
+        Some(Arc::clone(&summary)),
+    )
+    .await?;
+    let (k, sid) = open(&tmp, &url).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "first", "read the file").await?;
+    tokio::time::timeout(Duration::from_secs(5), summary.notified()).await?;
+    assert!(
+        bodies.lock().unwrap()[1]["messages"]
+            .to_string()
+            .contains("Summarize")
+    );
+    k.prompt_files(&sid, "steer", "keep this queued", vec![], true)
+        .await?;
+    assert_eq!(
+        k.input(&sid, "steer").await?.ok_or("missing receipt")?["admission"],
+        "steering"
+    );
+    assert!(k.interrupt(&sid));
+    finished(&mut rx).await?;
+    finished(&mut rx).await?;
+    let receipt = k.input(&sid, "steer").await?.ok_or("missing receipt")?;
+    assert_eq!(receipt["state"], "consumed");
+    assert_eq!(receipt["actualDelivery"], "nextTurn");
+    let first = k
+        .input(&sid, "first")
+        .await?
+        .ok_or("missing first receipt")?;
+    assert_ne!(receipt["turnID"], first["turnID"]);
+    {
+        let bodies = bodies.lock().unwrap();
+        assert_eq!(bodies.len(), 3);
+        assert!(
+            !bodies[1]["messages"]
+                .to_string()
+                .contains("keep this queued")
+        );
+        assert!(
+            bodies[2]["messages"]
+                .to_string()
+                .contains("keep this queued")
+        );
+    }
+    k.shutdown().await;
+    Ok(())
 }
 
 #[tokio::test]

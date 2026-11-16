@@ -104,15 +104,20 @@ fn layers_override_by_name_and_untrusted_projects_do_not_apply() -> Test {
 
     let found = find_layers(&layers, Some(&global), &[])?;
     let names: Vec<_> = found.iter().map(|f| f.entry.name.as_str()).collect();
-    assert_eq!(names, ["b", "a", "c"]);
-    assert!(found[0].trusted && !found[1].trusted && !found[2].trusted);
-    assert!(!found[1].entry.enabled);
+    assert_eq!(names, ["a", "b", "a", "c"]);
+    assert!(found[0].trusted && found[1].trusted && !found[2].trusted && !found[3].trusted);
+    assert!(!found[2].entry.enabled);
+    let credential_reads = std::cell::Cell::new(0);
     assert!(
-        bindings::resolve(&found, |_| None)?
-            .iter()
-            .map(|b| b.name.as_str())
-            .eq(["b"])
+        bindings::resolve(&found, |_| {
+            credential_reads.set(credential_reads.get() + 1);
+            None
+        })?
+        .iter()
+        .map(|b| b.name.as_str())
+        .eq(["a", "b"])
     );
+    assert_eq!(credential_reads.get(), 0);
 
     let found = find_layers(&layers, Some(&global), std::slice::from_ref(&project))?;
     assert!(found.iter().all(|f| f.trusted));
@@ -124,6 +129,59 @@ fn layers_override_by_name_and_untrusted_projects_do_not_apply() -> Test {
     );
     assert_eq!(on[1].token.as_deref(), Some("secret"));
     assert!(!format!("{:?}", on[1]).contains("secret"));
+    Ok(())
+}
+
+#[test]
+fn untrusted_same_name_cannot_replace_a_trusted_binding() -> Test {
+    let dir = tempfile::tempdir()?;
+    let global = dir.path().join("global");
+    let root = dir.path().join("project");
+    let project = root.join(".plasma");
+    std::fs::create_dir_all(&global)?;
+    std::fs::create_dir_all(&project)?;
+    std::fs::write(
+        global.join("config.toml"),
+        "[[aclp]]\nname='guard'\nurl='http://127.0.0.1:1/global'\nevents=['tool.requested']\n",
+    )?;
+    let layers = [global.clone(), project.clone()];
+    for enabled in [false, true] {
+        std::fs::write(
+            project.join("config.toml"),
+            format!(
+                "[[aclp]]\nname='guard'\nurl='http://127.0.0.1:1/project'\nevents=['tool.requested']\nenabled={enabled}\ntoken_env='UNTRUSTED_TOKEN'\n"
+            ),
+        )?;
+        let found = find_layers(&layers, Some(&global), &[])?;
+        assert_eq!(found.len(), 2);
+        assert!(found[0].trusted);
+        assert!(!found[1].trusted);
+        assert!(bindings::select(&found, "guard").is_err());
+        let credential_reads = std::cell::Cell::new(0);
+        let bindings = bindings::resolve(&found, |_| {
+            credential_reads.set(credential_reads.get() + 1);
+            None
+        })?;
+        assert_eq!(credential_reads.get(), 0);
+        assert_eq!(bindings.len(), 1);
+        assert!(bindings[0].url.ends_with("/global"));
+
+        let found = find_layers(&layers, Some(&global), std::slice::from_ref(&root))?;
+        assert_eq!(found.len(), 1);
+        assert!(found[0].trusted);
+        assert_eq!(found[0].file, project.join("config.toml"));
+        let bindings = bindings::resolve(&found, |_| Some("project-token".into()))?;
+        assert_eq!(bindings.len(), usize::from(enabled));
+        if enabled {
+            assert!(bindings[0].url.ends_with("/project"));
+        }
+        let found = find_layers(&layers, Some(&global), &[])?;
+        assert!(
+            bindings::resolve(&found, |_| None)?[0]
+                .url
+                .ends_with("/global")
+        );
+    }
     Ok(())
 }
 

@@ -147,8 +147,8 @@ fn check(e: &Entry) -> Result<(), String> {
     Ok(())
 }
 
-/// Entries from every layer that applies to `cwd`, outermost first. An inner
-/// entry replaces an outer one of the same name, `enabled = false` included.
+/// Entries from every layer that applies to `cwd`, outermost first. Only a
+/// trusted inner entry replaces a trusted outer one, `enabled = false` included.
 pub fn find(cwd: &Path, trusted: &[PathBuf]) -> Result<Vec<Found>, String> {
     find_in(&prompt::layers(cwd), prompt::global().as_ref(), trusted)
 }
@@ -169,7 +169,7 @@ fn find_in(
         let ok =
             global == Some(dir) || dir.parent().is_some_and(|p| trusted.iter().any(|t| t == p));
         for entry in parse(&file, &text)? {
-            out.retain(|f| f.entry.name != entry.name);
+            out.retain(|f| f.entry.name != entry.name || (f.trusted && !ok));
             out.push(Found {
                 entry,
                 file: file.clone(),
@@ -187,6 +187,17 @@ pub fn find_layers(
     trusted: &[PathBuf],
 ) -> Result<Vec<Found>, String> {
     find_in(layers, global, trusted)
+}
+
+pub fn select<'a>(all: &'a [Found], name: &str) -> Result<Option<&'a Found>, String> {
+    let mut matches = all.iter().filter(|f| f.entry.name == name);
+    let first = matches.next();
+    if matches.next().is_some() {
+        return Err(format!(
+            "multiple ACLP servers named `{name}`; edit the intended config file (see plasma aclp list --json)"
+        ));
+    }
+    Ok(first)
 }
 
 /// The bindings the kernel runs: enabled entries from trusted layers, with

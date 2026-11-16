@@ -84,6 +84,16 @@ fn begin_text(state: &mut plasma_tui_core::AppState, suffix: &str, created: f64)
     Ok(())
 }
 
+fn consumed(state: &mut plasma_tui_core::AppState, session_id: &str, id: &str) -> Test {
+    let receipt = serde_json::from_value(serde_json::json!({
+        "sessionID": session_id, "requestID": id, "messageID": id,
+        "intent": "steer", "state": "consumed", "revision": 3,
+        "firstStepID": "step_1", "turnID": "turn_1"
+    }))?;
+    update(state, Msg::InputReceiptLoaded(receipt));
+    Ok(())
+}
+
 #[test]
 fn events_of_an_unopened_session_keep_no_transcript() -> Test {
     let mut state = ready();
@@ -464,9 +474,8 @@ fn rejection_preserves_text_and_offers_retry() -> Test {
     ));
     assert_eq!(state.composer.outbox_len(), 1);
     assert!(state.composer.draft().is_empty());
-    let blocks = state.blocks();
-    assert_eq!(blocks.len(), 1);
-    assert!(matches!(&blocks[0].kind, BlockKind::User { text } if text == "Please fix the test"));
+    assert!(state.blocks().is_empty());
+    assert_eq!(state.pending_prompts()[0].text, "Please fix the test");
     Ok(())
 }
 
@@ -663,10 +672,37 @@ fn a_created_session_is_selected_and_admits_the_first_prompt() -> Test {
     assert_eq!(session_id, "ses_new");
     assert_eq!(text, "Start the refactor");
     assert_eq!(state.composer.outbox_len(), 1);
-    let messages = state.transcript.messages("ses_new");
-    assert_eq!(messages.len(), 1);
-    assert_eq!(&messages[0].id, client_id);
-    assert!(messages[0].local);
+    assert!(state.transcript.messages("ses_new").is_empty());
+    assert_eq!(state.pending_prompts()[0].text, "Start the refactor");
+    assert_eq!(
+        state
+            .composer
+            .pending()
+            .next()
+            .map(|entry| &entry.client_id),
+        Some(client_id)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_created_session_keeps_fresh_text_even_if_it_matches_the_first_prompt() -> Test {
+    for draft in ["hello", "different"] {
+        let mut state = fresh();
+        submitted(&mut state, "hello");
+        state.composer.editor_mut().insert(draft);
+        let effects = update(
+            &mut state,
+            Msg::SessionCreated {
+                info: Box::new(common::session_info("ses_new", None, "", 1000.0, 0.0)?),
+                text: "hello".into(),
+            },
+        );
+        assert!(
+            matches!(effects.last(), Some(Effect::AdmitPrompt { text, .. }) if text == "hello")
+        );
+        assert_eq!(state.composer.draft(), draft);
+    }
     Ok(())
 }
 
@@ -722,10 +758,13 @@ fn a_prompt_from_another_client_shows_when_it_is_delivered() -> Test {
         2001.0,
         serde_json::json!({ "sessionID": "ses_1", "inboxID": "msg_gui" }),
     )?;
+    assert!(state.transcript.message("ses_1", "msg_gui").is_none());
+    assert_eq!(state.pending_prompts()[0].text, "from the gui");
+    consumed(&mut state, "ses_1", "msg_gui")?;
     let message = state
         .transcript
         .message("ses_1", "msg_gui")
-        .ok_or("expected the delivered prompt")?;
+        .ok_or("expected the consumed prompt")?;
     assert!(
         matches!(&message.kind, plasma_tui_core::MessageKind::User { text } if text == "from the gui")
     );
@@ -820,10 +859,19 @@ fn a_page_read_before_delivery_keeps_the_admitted_first_prompt() -> Test {
             generation,
         },
     );
-    assert!(
-        state.transcript.message("ses_new", &prompt_id).is_some(),
-        "an empty page read before delivery must not drop the admitted prompt"
+    assert!(state.transcript.message("ses_new", &prompt_id).is_none());
+    assert_eq!(state.pending_prompts()[0].text, "Start the refactor");
+    consumed(&mut state, "ses_new", &prompt_id)?;
+    update(
+        &mut state,
+        Msg::MessagesLoaded {
+            session_id: "ses_new".to_string(),
+            messages: Vec::new(),
+            cursor: None,
+            generation,
+        },
     );
+    assert!(state.transcript.message("ses_new", &prompt_id).is_some());
     update(
         &mut state,
         Msg::MessagesLoaded {
@@ -957,17 +1005,18 @@ fn order(state: &plasma_tui_core::AppState) -> Vec<String> {
 fn a_delivered_prompt_releases_its_place_and_replies_follow_it() -> Test {
     let mut state = ready();
     submitted(&mut state, "my prompt");
-    let client_id = state
+    let entry = state
         .composer
         .pending()
         .next()
-        .map(|entry| entry.client_id.clone())
+        .cloned()
         .ok_or("expected a pending prompt")?;
+    let prompt_id = entry.prompt_id;
     update(
         &mut state,
         Msg::PromptAdmitted {
-            client_id,
-            item: Box::new(admitted_item("msg_mine", "my prompt")?),
+            client_id: entry.client_id,
+            item: Box::new(admitted_item(&prompt_id, "my prompt")?),
         },
     );
     notice(&mut state, "msg_n1", 2000.0)?;
@@ -976,10 +1025,11 @@ fn a_delivered_prompt_releases_its_place_and_replies_follow_it() -> Test {
         "evt_del_mine",
         "session.inbox.delivered",
         2002.0,
-        serde_json::json!({ "sessionID": "ses_1", "inboxID": "msg_mine" }),
+        serde_json::json!({ "sessionID": "ses_1", "inboxID": prompt_id }),
     )?;
+    consumed(&mut state, "ses_1", &prompt_id)?;
     notice(&mut state, "msg_n2", 2003.0)?;
-    assert_eq!(order(&state), ["msg_n1", "msg_mine", "msg_n2"]);
+    assert_eq!(order(&state), ["msg_n1", &prompt_id, "msg_n2"]);
     Ok(())
 }
 
@@ -1210,5 +1260,208 @@ fn a_skill_expansion_follows_the_typed_command_as_a_skill_block() -> Test {
         ),
         "{kinds:?}"
     );
+    Ok(())
+}
+
+#[test]
+fn rejected_attachment_retry_uses_original_files_and_keeps_fresh_draft() -> Test {
+    for (original, fresh, fresh_text) in [
+        ("read @src/α.rs now", false, ""),
+        (" \n read @src/α.rs now \t", false, ""),
+        ("read @src/α.rs now", true, "fresh @src/α.rs"),
+        ("read @src/α.rs now", true, "read @src/α.rs now"),
+        ("read @src/α.rs now", true, " read @src/α.rs now "),
+    ] {
+        let mut state = ready();
+        state
+            .composer
+            .attach_file("src/α.rs".into(), "/original/src/α.rs".into());
+        let effects = submitted(&mut state, original);
+        let [
+            Effect::AdmitPrompt {
+                client_id,
+                text,
+                files,
+                ..
+            },
+        ] = effects.as_slice()
+        else {
+            return Err("expected admission".into());
+        };
+        let (client_id, text, files) = (client_id.clone(), text.clone(), files.clone());
+        assert_eq!(files.len(), 1);
+        if fresh {
+            state.composer.set_draft(fresh_text);
+            state
+                .composer
+                .attach_file("src/α.rs".into(), "/new/src/α.rs".into());
+        }
+        let draft = state.composer.snapshot();
+        update(
+            &mut state,
+            Msg::PromptRejected {
+                client_id,
+                reason: "unreachable".into(),
+            },
+        );
+        let blocks = state.blocks();
+        let BlockKind::Rejected { retry_id, .. } = &blocks[0].kind else {
+            return Err("expected rejection".into());
+        };
+        let retry_id = retry_id.clone();
+        let retry = update(
+            &mut state,
+            Msg::RetryPrompt {
+                rejection_id: retry_id,
+            },
+        );
+        assert!(
+            matches!(retry.as_slice(), [Effect::AdmitPrompt { text: retried, files: retried_files, .. }]
+            if retried == &text && retried_files == &files)
+        );
+        if fresh {
+            assert_eq!(state.composer.snapshot(), draft);
+            let next = update(&mut state, Msg::SubmitPrompt);
+            assert!(
+                matches!(next.as_slice(), [Effect::AdmitPrompt { files, .. }]
+                if files.len() == 1 && files[0].absolute == "/new/src/α.rs")
+            );
+        } else {
+            assert!(state.composer.draft().is_empty());
+            let next = submitted(&mut state, &text);
+            assert!(
+                matches!(next.as_slice(), [Effect::AdmitPrompt { files, .. }] if files.is_empty())
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn rejected_attachment_manual_submit_updates_offsets_after_editing() -> Test {
+    let mut state = ready();
+    state
+        .composer
+        .attach_file("src/a.rs".into(), "/work/src/a.rs".into());
+    let effects = submitted(&mut state, "read @src/a.rs");
+    let [Effect::AdmitPrompt { client_id, .. }] = effects.as_slice() else {
+        return Err("expected admission".into());
+    };
+    update(
+        &mut state,
+        Msg::PromptRejected {
+            client_id: client_id.clone(),
+            reason: "unreachable".into(),
+        },
+    );
+    state.composer.editor_mut().set_cursor(0);
+    state.composer.editor_mut().insert("α ");
+    let retry = update(&mut state, Msg::SubmitPrompt);
+    assert!(
+        matches!(retry.as_slice(), [Effect::AdmitPrompt { text, files, .. }]
+        if text == "α read @src/a.rs" && files == &vec![plasma_tui_core::AttachedFile {
+            path: "src/a.rs".into(), absolute: "/work/src/a.rs".into(), start: 7, end: 16
+        }])
+    );
+    Ok(())
+}
+
+#[test]
+fn stale_history_keeps_tool_identity_and_live_result() -> Test {
+    use plasma_tui_core::{AssistantPart, MessageKind, ToolInput, ToolStatus};
+    use serde_json::json;
+
+    let mut state = ready();
+    start_assistant(&mut state)?;
+    let effects = update(
+        &mut state,
+        Msg::SelectSession {
+            session_id: "ses_1".into(),
+        },
+    );
+    let generation = effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::FetchMessages { generation, .. } => Some(*generation),
+            _ => None,
+        })
+        .ok_or("missing message fetch")?;
+    send_json(
+        &mut state,
+        "tool-start",
+        "session.tool.input.started",
+        1001.0,
+        json!({"sessionID":"ses_1", "assistantMessageID":"msg_a", "id":"call_live", "name":"shell"}),
+    )?;
+    let snapshot = assistant_message("msg_a", 1000.0, "")?;
+    update(
+        &mut state,
+        Msg::MessagesLoaded {
+            session_id: "ses_1".into(),
+            generation,
+            messages: vec![snapshot.clone()],
+            cursor: None,
+        },
+    );
+    send_json(
+        &mut state,
+        "tool-called",
+        "session.tool.called",
+        1002.0,
+        json!({"sessionID":"ses_1", "assistantMessageID":"msg_a", "id":"call_live", "input":{"command":"pwd"}, "executed":true}),
+    )?;
+    send_json(
+        &mut state,
+        "tool-complete",
+        "session.tool.success",
+        1003.0,
+        json!({"sessionID":"ses_1", "assistantMessageID":"msg_a", "id":"call_live", "content":[{"type":"text", "text":"done"}], "metadata":{"exit":0}, "executed":true}),
+    )?;
+    let stale = json!({
+        "id":"msg_a", "sessionID":"ses_1", "type":"assistant",
+        "time":{"created":1000.0}, "agent":"build",
+        "model":{"id":"m", "providerID":"p"}, "finish":"stop",
+        "content":[{
+            "type":"tool", "id":"call_live", "name":"shell", "executed":false,
+            "time":{"created":1001.0}, "state":{"status":"streaming", "input":""}
+        }]
+    });
+    update(
+        &mut state,
+        Msg::MessagesLoaded {
+            session_id: "ses_1".into(),
+            generation,
+            messages: vec![serde_json::from_value(stale)?],
+            cursor: None,
+        },
+    );
+    let message = state
+        .transcript
+        .messages("ses_1")
+        .iter()
+        .find(|m| m.id == "msg_a")
+        .ok_or("missing assistant")?;
+    let MessageKind::Assistant(assistant) = &message.kind else {
+        return Err("not assistant".into());
+    };
+    let tools = assistant
+        .content
+        .iter()
+        .filter_map(|part| match part {
+            AssistantPart::Tool(tool) => Some(tool),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(tools.len(), 1);
+    let tool = tools[0];
+    assert_eq!(tool.id, "call_live");
+    assert_eq!(tool.name, "shell");
+    assert_eq!(tool.status, ToolStatus::Completed);
+    assert!(matches!(&tool.input, ToolInput::Ready(input) if input == &json!({"command":"pwd"})));
+    assert_eq!(tool.metadata, Some(json!({"exit":0})));
+    assert!(tool.executed);
+    assert_eq!(tool.started, Some(1002.0));
+    assert_eq!(tool.completed, Some(1003.0));
+    assert_eq!(tool.content.len(), 1);
     Ok(())
 }

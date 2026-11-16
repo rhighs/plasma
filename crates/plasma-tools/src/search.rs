@@ -73,11 +73,10 @@ pub(crate) async fn grep(args: GrepArgs, ctx: &Ctx) -> Result<Output, Error> {
         .map(|g| matcher(g, false))
         .transpose()?;
     let (cancel, rules) = (ctx.cancel.clone(), ctx.rules.clone());
+    let outside = t.outside;
     let (dir, subject) = (t.path, t.subject);
-    let (lines, clipped, capped) = blocking(move || {
-        let mut lines = Vec::new();
-        let mut hits = 0;
-        let mut truncated = false;
+    let candidates = blocking(move || {
+        let mut candidates = Vec::new();
         for entry in walk(&dir) {
             if cancel.is_cancelled() {
                 return Err(Error::Cancelled);
@@ -99,54 +98,68 @@ pub(crate) async fn grep(args: GrepArgs, ctx: &Ctx) -> Result<Output, Error> {
             if entry.metadata().is_ok_and(|m| m.len() > MAX_FILE) {
                 continue;
             }
-            let Ok(bytes) = std::fs::read(entry.path()) else {
-                continue;
-            };
-            if bytes[..bytes.len().min(8192)].contains(&0) {
-                continue;
-            }
-            let mut head = false;
-            for (idx, line) in String::from_utf8_lossy(&bytes).lines().enumerate() {
-                let Some(matched) = re.find(line) else {
-                    continue;
-                };
-                if hits == MAX_HITS {
-                    return Ok((lines, truncated, true));
-                }
-                hits += 1;
-                if !head {
-                    lines.push(shown.clone());
-                    head = true;
-                }
-                let line = if line.chars().nth(LINE_CHARS).is_none() {
-                    line.to_string()
-                } else {
-                    truncated = true;
-                    let matched_chars = matched.as_str().chars().take(LINE_CHARS).count();
-                    let context = (LINE_CHARS - matched_chars).min(50);
-                    let start = line[..matched.start()]
-                        .char_indices()
-                        .rev()
-                        .take(context)
-                        .last()
-                        .map_or(matched.start(), |(i, _)| i);
-                    let end = line[start..]
-                        .char_indices()
-                        .nth(LINE_CHARS)
-                        .map_or(line.len(), |(i, _)| start + i);
-                    format!(
-                        "{}{}{}",
-                        if start > 0 { "…" } else { "" },
-                        &line[start..end],
-                        if end < line.len() { "…" } else { "" },
-                    )
-                };
-                lines.push(format!("{}:{line}", idx + 1));
-            }
+            candidates.push((entry.into_path(), shown));
         }
-        Ok((lines, truncated, false))
+        Ok(candidates)
     })
     .await?;
+    let mut lines = Vec::new();
+    let mut hits = 0;
+    let mut clipped = false;
+    let mut capped = false;
+    'files: for (path, shown) in candidates {
+        if ctx.cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        if ctx.rules.evaluate("read", &shown) == Some(Action::Ask) {
+            check(ctx, "read", &shown, outside).await?;
+        }
+        let Ok(bytes) = tokio::fs::read(path).await else {
+            continue;
+        };
+        if bytes[..bytes.len().min(8192)].contains(&0) {
+            continue;
+        }
+        let mut head = false;
+        for (idx, line) in String::from_utf8_lossy(&bytes).lines().enumerate() {
+            let Some(matched) = re.find(line) else {
+                continue;
+            };
+            if hits == MAX_HITS {
+                capped = true;
+                break 'files;
+            }
+            hits += 1;
+            if !head {
+                lines.push(shown.clone());
+                head = true;
+            }
+            let line = if line.chars().nth(LINE_CHARS).is_none() {
+                line.to_string()
+            } else {
+                clipped = true;
+                let matched_chars = matched.as_str().chars().take(LINE_CHARS).count();
+                let context = (LINE_CHARS - matched_chars).min(50);
+                let start = line[..matched.start()]
+                    .char_indices()
+                    .rev()
+                    .take(context)
+                    .last()
+                    .map_or(matched.start(), |(i, _)| i);
+                let end = line[start..]
+                    .char_indices()
+                    .nth(LINE_CHARS)
+                    .map_or(line.len(), |(i, _)| start + i);
+                format!(
+                    "{}{}{}",
+                    if start > 0 { "…" } else { "" },
+                    &line[start..end],
+                    if end < line.len() { "…" } else { "" },
+                )
+            };
+            lines.push(format!("{}:{line}", idx + 1));
+        }
+    }
     let mut output = listing(lines, capped, "no matches");
     if clipped {
         output

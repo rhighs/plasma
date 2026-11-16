@@ -46,6 +46,133 @@ fn ctrl_x_t_toggles_reasoning_and_escape_cancels_the_chord() {
 }
 
 #[test]
+fn a_configured_ctrl_thinking_binding_fires_once_and_keeps_the_next_character()
+-> Result<(), Box<dyn std::error::Error>> {
+    let cfg = plasma_tui_core::CliConfig::parse(
+        "[tui.keybinds]\n\"session.toggle.thinking\" = \"ctrl+y\"",
+    )?;
+    let map = KeyMap::from_config(&cfg)?;
+    let mut keys = KeyState::default();
+    for _ in 0..2 {
+        assert_eq!(
+            keys.dispatch(ctrl('y'), &map, &drafting()),
+            Some(Action::ToggleReasoning)
+        );
+        assert!(!keys.pending());
+        assert_eq!(
+            keys.dispatch(ch('z'), &map, &drafting()),
+            Some(Action::Insert('z'))
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn unsupported_configured_modifiers_cannot_register_a_bare_stop_key()
+-> Result<(), Box<dyn std::error::Error>> {
+    let ctx = KeyContext {
+        workflow: plasma_tui::keys::WorkflowInput::Progress,
+        ..KeyContext::idle()
+    };
+    let map = KeyMap::default();
+    for modifier in ["alt", "meta", "super", "typo"] {
+        for value in [
+            format!("\"{modifier}+z\""),
+            format!("[\"ctrl+z\", \"{modifier}+z\"]"),
+            format!("[\"{modifier}+z\", \"ctrl+z\"]"),
+        ] {
+            let cfg = plasma_tui_core::CliConfig::parse(&format!(
+                "[tui.keybinds]\n\"workflow.stop\" = {value}"
+            ))?;
+            let error: plasma_tui::keys::KeybindError = KeyMap::from_config(&cfg)
+                .err()
+                .ok_or("unsupported modifier accepted")?;
+            assert_eq!(error.modifier, modifier);
+            assert_eq!(error.chord, format!("{modifier}+z"));
+            assert!(error.to_string().contains("unsupported key modifier"));
+            let mut keys = KeyState::default();
+            assert_ne!(
+                keys.dispatch(ch('z'), &map, &ctx),
+                Some(Action::WorkflowStop)
+            );
+            assert_eq!(
+                keys.dispatch(ch('z'), &map, &drafting()),
+                Some(Action::Insert('z'))
+            );
+        }
+    }
+    let cfg = plasma_tui_core::CliConfig::parse(
+        "[tui.keybinds]\n\"workflow.stop\" = [\"ctrl+z\", \"ctrl+y\"]",
+    )?;
+    let map = KeyMap::from_config(&cfg)?;
+    let mut keys = KeyState::default();
+    assert_eq!(
+        keys.dispatch(ctrl('z'), &map, &ctx),
+        Some(Action::WorkflowStop)
+    );
+    assert_ne!(
+        keys.dispatch(ctrl('y'), &map, &ctx),
+        Some(Action::WorkflowStop)
+    );
+    for binding in ["leader", "session.toggle.thinking"] {
+        let cfg = plasma_tui_core::CliConfig::parse(&format!(
+            "[tui.keybinds]\n\"{binding}\" = \"alt+z\""
+        ))?;
+        assert!(KeyMap::from_config(&cfg).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn supported_configured_ctrl_shift_and_sequence_bindings_keep_working()
+-> Result<(), Box<dyn std::error::Error>> {
+    let ctx = KeyContext {
+        workflow: plasma_tui::keys::WorkflowInput::Progress,
+        ..KeyContext::idle()
+    };
+    for (chord, event) in [
+        ("ctrl+z", ctrl('z')),
+        ("control+z", ctrl('z')),
+        (
+            "shift+z",
+            KeyEvent::new(KeyCode::Char('Z'), KeyModifiers::SHIFT),
+        ),
+    ] {
+        let cfg = plasma_tui_core::CliConfig::parse(&format!(
+            "[tui.keybinds]\n\"workflow.stop\" = \"{chord}\""
+        ))?;
+        let map = KeyMap::from_config(&cfg)?;
+        let mut keys = KeyState::default();
+        assert_eq!(keys.dispatch(event, &map, &ctx), Some(Action::WorkflowStop));
+        assert_ne!(
+            keys.dispatch(ch('z'), &map, &ctx),
+            Some(Action::WorkflowStop)
+        );
+    }
+    for text in [
+        "",
+        "[tui.keybinds]\nleader = \"ctrl+y\"\n\"session.toggle.thinking\" = \"<leader>t\"",
+    ] {
+        let cfg = plasma_tui_core::CliConfig::parse(text)?;
+        let map = KeyMap::from_config(&cfg)?;
+        let mut keys = KeyState::default();
+        let prefix = if text.is_empty() { 'x' } else { 'y' };
+        assert_eq!(keys.dispatch(ctrl(prefix), &map, &drafting()), None);
+        assert!(keys.pending());
+        assert_eq!(
+            keys.dispatch(ch('t'), &map, &drafting()),
+            Some(Action::ToggleReasoning)
+        );
+        assert!(!keys.pending());
+        assert_eq!(
+            keys.dispatch(ch('z'), &map, &drafting()),
+            Some(Action::Insert('z'))
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn the_fixed_keys_map_to_their_actions_and_releases_are_ignored() {
     let map = KeyMap::default();
     let mut keys = KeyState::default();
@@ -169,7 +296,7 @@ fn ctrl_b_backgrounds_the_session_and_rebinds_through_its_id()
     let cfg =
         plasma_tui_core::CliConfig::parse("[tui.keybinds]\n\"session.background\" = \"none\"")?;
     assert_ne!(
-        keys.dispatch(ctrl('b'), &KeyMap::from_config(&cfg), &ctx),
+        keys.dispatch(ctrl('b'), &KeyMap::from_config(&cfg)?, &ctx),
         Some(Action::Background)
     );
     Ok(())
@@ -232,7 +359,7 @@ fn interrupt_can_be_rebound_or_disabled() -> Result<(), Box<dyn std::error::Erro
         let cfg = plasma_tui_core::CliConfig::parse(&format!(
             "[tui.keybinds]\n\"session.interrupt\" = \"{chord}\""
         ))?;
-        let map = KeyMap::from_config(&cfg);
+        let map = KeyMap::from_config(&cfg)?;
         let mut keys = KeyState::default();
         assert_eq!(keys.dispatch(ev, &map, &ctx), Some(Action::Interrupt));
         assert_eq!(
@@ -248,7 +375,7 @@ fn interrupt_can_be_rebound_or_disabled() -> Result<(), Box<dyn std::error::Erro
         plasma_tui_core::CliConfig::parse("[tui.keybinds]\n\"session.interrupt\" = \"none\"")?;
     let mut keys = KeyState::default();
     assert_eq!(
-        keys.dispatch(key(KeyCode::Esc), &KeyMap::from_config(&cfg), &ctx),
+        keys.dispatch(key(KeyCode::Esc), &KeyMap::from_config(&cfg)?, &ctx),
         Some(Action::Back)
     );
     Ok(())
@@ -481,4 +608,29 @@ mod cheatsheet {
         assert!(reserved.iter().all(|id| !bound.contains(&id.as_str())));
         Ok(())
     }
+}
+
+#[test]
+fn shifted_navigation_uses_selection_actions() {
+    expect(
+        &drafting(),
+        &[
+            (
+                KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT),
+                Some(Action::SelectUp),
+            ),
+            (
+                KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT),
+                Some(Action::SelectDown),
+            ),
+            (
+                KeyEvent::new(KeyCode::Home, KeyModifiers::SHIFT),
+                Some(Action::SelectHome),
+            ),
+            (
+                KeyEvent::new(KeyCode::End, KeyModifiers::SHIFT),
+                Some(Action::SelectEnd),
+            ),
+        ],
+    );
 }

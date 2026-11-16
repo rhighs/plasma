@@ -50,7 +50,7 @@ impl wf::Runner for Flow {
             };
             let r = self
                 .k
-                .run_agent(&self.sid, spec, &cancel)
+                .run_agent_with_effort(&self.sid, spec, call.effort.as_deref(), &cancel)
                 .await
                 .map_err(|e| e.to_string())?;
             if r.status != "completed" {

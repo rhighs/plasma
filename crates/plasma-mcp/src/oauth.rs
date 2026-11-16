@@ -19,6 +19,7 @@ pub(crate) const LOGIN_WAIT: Duration = Duration::from_secs(300);
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Saved {
+    endpoint: String,
     client_id: String,
     client_secret: Option<String>,
     token_endpoint: String,
@@ -60,8 +61,9 @@ pub(crate) fn forget(dir: &Path, name: &str) {
     let _ = std::fs::remove_file(file(dir, name));
 }
 
-fn read(p: &Path) -> Option<Saved> {
-    toml::from_str(&std::fs::read_to_string(p).ok()?).ok()
+fn read(p: &Path, endpoint: &str) -> Option<Saved> {
+    let saved: Saved = toml::from_str(&std::fs::read_to_string(p).ok()?).ok()?;
+    (saved.endpoint == endpoint).then_some(saved)
 }
 
 #[cfg(unix)]
@@ -100,17 +102,19 @@ fn write(p: &Path, s: &Saved) -> std::io::Result<()> {
 /// a rotating refresh token is never spent twice.
 pub(crate) struct Auth {
     path: PathBuf,
+    endpoint: String,
     http: Client,
     saved: Mutex<Option<Saved>>,
     gate: tokio::sync::Mutex<()>,
 }
 
 impl Auth {
-    pub(crate) fn open(dir: &Path, name: &str, http: Client) -> Self {
+    pub(crate) fn open(dir: &Path, name: &str, endpoint: &str, http: Client) -> Self {
         let path = file(dir, name);
         Self {
-            saved: Mutex::new(read(&path)),
+            saved: Mutex::new(read(&path, endpoint)),
             path,
+            endpoint: endpoint.to_owned(),
             http,
             gate: tokio::sync::Mutex::new(()),
         }
@@ -146,7 +150,7 @@ impl Auth {
     /// first and nothing is spent. A transient failure keeps the login.
     pub(crate) async fn refresh(&self, stale: &str) -> Refresh {
         let _turn = self.gate.lock().await;
-        let Some(cur) = read(&self.path) else {
+        let Some(cur) = read(&self.path, &self.endpoint) else {
             *self.saved() = None;
             return Refresh::Gone;
         };
@@ -561,6 +565,7 @@ impl Flow {
                 Failed::Rejected(m) | Failed::Transient(m) => format!("token exchange failed: {m}"),
             })?;
         auth.install(Saved {
+            endpoint: auth.endpoint.clone(),
             client_id: self.client_id,
             client_secret: self.secret,
             token_endpoint: self.meta.token,

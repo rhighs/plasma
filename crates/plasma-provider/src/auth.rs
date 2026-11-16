@@ -246,7 +246,7 @@ fn stored(p: &Path) -> Result<Credential, Error> {
         std::io::ErrorKind::NotFound => Error::Auth("chatgpt is not logged in".into()),
         _ => io(p, e),
     })?;
-    toml::from_str(&text).map_err(|e| io(p, e))
+    toml::from_str(&text).map_err(|_| io(p, "invalid credential TOML"))
 }
 
 /// Resolves the credential a cell sends: none, an API key, or the ChatGPT

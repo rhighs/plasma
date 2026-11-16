@@ -40,6 +40,7 @@ pub struct Viewport {
     pub tail: Rect,
     pub request: Rect,
     pub live: Rect,
+    pub pending: Rect,
     pub agents: Rect,
     /// The composer box's top border.
     pub rule: Rect,
@@ -58,46 +59,57 @@ pub fn viewport_layout(
     live: bool,
     agent_rows: u16,
 ) -> Viewport {
-    let width = area.width;
-    // Two border rows and the status row frame the prompt.
-    const CHROME: u16 = 3;
-    let live_height = u16::from(live && area.height >= MIN_VIEWPORT);
-    let live_gap = live_height.min(area.height.saturating_sub(MIN_VIEWPORT));
-    let reserved = CHROME + live_height + live_gap + 1;
-    let prompt_height = prompt_lines
-        .max(1)
-        .min(area.height.saturating_sub(reserved).max(1))
-        .min(area.height.saturating_sub(2));
-    let agents_height = agent_rows
-        .min(AGENT_ROWS)
-        .min(area.height.saturating_sub(prompt_height + reserved));
-    let request_height = request_rows.min(REQUEST_ROWS).min(
-        area.height
-            .saturating_sub(prompt_height + reserved + agents_height),
-    );
+    viewport_with_pending(area, prompt_lines, request_rows, live, agent_rows, 0)
+}
 
+pub fn viewport_with_pending(
+    area: Rect,
+    prompt_lines: u16,
+    request_rows: u16,
+    live: bool,
+    agent_rows: u16,
+    pending_rows: u16,
+) -> Viewport {
     let status_height = area.height.min(1);
-    let bottom_height = area.height.saturating_sub(1).min(1);
+    let bottom_height = u16::from(area.height >= 2 && (pending_rows == 0 || area.height >= 7));
     let rule_height = area.height.saturating_sub(3).min(1);
+    let live_height = u16::from(live && area.height >= MIN_VIEWPORT);
+    let tail_min = u16::from(area.height >= 5);
+    let live_gap = u16::from(live && area.height >= 7 && pending_rows == 0);
+    let chrome = status_height + bottom_height + rule_height + live_height + tail_min + live_gap;
+    let prompt_min = u16::from(area.height >= 3);
+    let pending_height = pending_rows
+        .min(3)
+        .min(area.height.saturating_sub(chrome + prompt_min));
+    let prompt_height = prompt_lines
+        .max(prompt_min)
+        .min(area.height.saturating_sub(chrome + pending_height));
+    let remaining = area
+        .height
+        .saturating_sub(chrome + pending_height + prompt_height);
+    let agents_height = agent_rows.min(AGENT_ROWS).min(remaining);
+    let request_height = request_rows
+        .min(REQUEST_ROWS)
+        .min(remaining - agents_height);
+    let live_gap = live_gap.max(live_height.min(remaining - agents_height - request_height));
     let status_y = area.bottom() - status_height;
     let agents_y = status_y - agents_height;
     let bottom_y = agents_y - bottom_height;
     let prompt_y = bottom_y - prompt_height;
     let rule_y = prompt_y - rule_height;
-    let live_y = rule_y.saturating_sub(live_height);
-    let request_y = live_y.saturating_sub(live_gap + request_height);
-    let tail_y = area.y;
-    let tail_height = request_y.saturating_sub(tail_y);
-
+    let pending_y = rule_y - pending_height;
+    let live_y = pending_y - live_height;
+    let request_y = live_y - live_gap - request_height;
     Viewport {
-        tail: Rect::new(area.x, tail_y, width, tail_height),
-        request: Rect::new(area.x, request_y, width, request_height),
-        live: Rect::new(area.x, live_y, width, live_height),
-        agents: Rect::new(area.x, agents_y, width, agents_height),
-        rule: Rect::new(area.x, rule_y, width, rule_height),
-        prompt: Rect::new(area.x, prompt_y, width, prompt_height),
-        bottom: Rect::new(area.x, bottom_y, width, bottom_height),
-        status: Rect::new(area.x, status_y, width, status_height),
+        tail: Rect::new(area.x, area.y, area.width, request_y - area.y),
+        request: Rect::new(area.x, request_y, area.width, request_height),
+        live: Rect::new(area.x, live_y, area.width, live_height),
+        pending: Rect::new(area.x, pending_y, area.width, pending_height),
+        agents: Rect::new(area.x, agents_y, area.width, agents_height),
+        rule: Rect::new(area.x, rule_y, area.width, rule_height),
+        prompt: Rect::new(area.x, prompt_y, area.width, prompt_height),
+        bottom: Rect::new(area.x, bottom_y, area.width, bottom_height),
+        status: Rect::new(area.x, status_y, area.width, status_height),
     }
 }
 

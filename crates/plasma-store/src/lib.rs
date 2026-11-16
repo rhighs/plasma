@@ -48,6 +48,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub enum Error {
     Locked(PathBuf),
     Duplicate(String),
+    NewerSchema { found: u32, supported: u32 },
     Sqlite(rusqlite::Error),
     Io(std::io::Error),
     Json(serde_json::Error),
@@ -58,6 +59,10 @@ impl fmt::Display for Error {
         match self {
             Self::Locked(p) => write!(f, "store locked by another process: {}", p.display()),
             Self::Duplicate(id) => write!(f, "duplicate event id {id}"),
+            Self::NewerSchema { found, supported } => write!(
+                f,
+                "store schema {found} is newer than supported version {supported}; use a newer Plasma binary"
+            ),
             Self::Sqlite(e) => e.fmt(f),
             Self::Io(e) => e.fmt(f),
             Self::Json(e) => e.fmt(f),
@@ -68,7 +73,7 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Locked(_) | Self::Duplicate(_) => None,
+            Self::Locked(_) | Self::Duplicate(_) | Self::NewerSchema { .. } => None,
             Self::Sqlite(e) => Some(e),
             Self::Io(e) => Some(e),
             Self::Json(e) => Some(e),
@@ -393,17 +398,22 @@ impl Reader {
                         AND json_extract(data, '$.source') = 'aclp'
                         AND json_extract(data, '$.outcome.type') IN ('allow', 'deny', 'rewrite', 'context')
                 ), ordered AS (
-                    SELECT *, row_number() OVER (ORDER BY created DESC, synthetic, tie) AS pos
+                    SELECT *, row_number() OVER (ORDER BY created DESC, synthetic, tie) AS pos,
+                        count(*) OVER (PARTITION BY public_id) AS public_count
                     FROM refs
                 ), anchor AS (
-                    SELECT (SELECT pos FROM ordered WHERE public_id = ?3
-                        ORDER BY CASE WHEN ?2 THEN -pos ELSE pos END LIMIT 1) AS pos
+                    SELECT (SELECT pos FROM ordered
+                        WHERE kind || ':' || id = ?3
+                            OR (public_id = ?3 AND (SELECT count(*) FROM ordered WHERE public_id = ?3) = 1)
+                        ORDER BY CASE WHEN kind || ':' || id = ?3 THEN 0 ELSE 1 END LIMIT 1) AS pos
                 ), page AS (
-                    SELECT ordered.id, kind, public_id, ordered.pos FROM ordered, anchor AS a
+                    SELECT ordered.id, kind, CASE WHEN public_count = 1
+                        AND public_id NOT IN (SELECT kind || ':' || id FROM ordered)
+                        THEN public_id ELSE kind || ':' || ordered.id END AS cursor, ordered.pos FROM ordered, anchor AS a
                     WHERE ?3 IS NULL OR CASE WHEN ?2 THEN ordered.pos < a.pos ELSE ordered.pos > a.pos END
                     ORDER BY CASE WHEN ?2 THEN -ordered.pos ELSE ordered.pos END LIMIT ?4
                 )
-                SELECT page.id, page.kind, page.public_id, (?3 IS NULL OR anchor.pos IS NOT NULL)
+                SELECT page.id, page.kind, page.cursor, (?3 IS NULL OR anchor.pos IS NOT NULL)
                 FROM anchor LEFT JOIN page ON 1
                 ORDER BY CASE WHEN ?2 THEN -page.pos ELSE page.pos END",
             )?;
@@ -542,6 +552,13 @@ impl Reader {
 fn migrate(conn: &mut Connection) -> Result<()> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let cur: u32 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    let supported = MIGRATIONS.len() as u32;
+    if cur > supported {
+        return Err(Error::NewerSchema {
+            found: cur,
+            supported,
+        });
+    }
     for sql in MIGRATIONS.iter().skip(cur as usize) {
         tx.execute_batch(sql)?;
     }

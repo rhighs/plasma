@@ -198,6 +198,10 @@ are bounded safe summaries, not response bodies, URLs or authentication details.
 The existing step `error` object and execution `error` string are unchanged.
 Older stored failures may omit the new fields; interruptions do not gain them.
 
+`session.prompt` selects input intent with `delivery`: `steer` (the default)
+joins the current turn or starts one; `queue` waits for the next turn. The
+`resume` field does not select delivery.
+
 `session.input.get` returns `{ "data": receipt }`, or `{ "data": null }` for
 an unknown request. The receipt has `sessionID`, `requestID`, `revision: 1`,
 `intent` (`steer` or `queue`) and `state` (`admitted`, `delivered`, `consumed`,
@@ -220,6 +224,8 @@ None. A deferred surface emits no events because its emitters are deleted with i
 | Command | Scope |
 | --- | --- |
 | `help` | client |
+| `delivery` | client |
+| `pending` | client |
 | `exit` | client |
 | `settings` | client |
 | `theme` | client |

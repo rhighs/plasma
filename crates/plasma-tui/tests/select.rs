@@ -52,8 +52,19 @@ fn frame(
     tail: Vec<Line<'static>>,
     popup: Vec<Line<'static>>,
 ) -> Result<Frame, Box<dyn Error>> {
+    frame_at(theme, draft, draft.chars().count(), tail, popup)
+}
+
+fn frame_at(
+    theme: Theme,
+    draft: &str,
+    cursor: usize,
+    tail: Vec<Line<'static>>,
+    popup: Vec<Line<'static>>,
+) -> Result<Frame, Box<dyn Error>> {
     let mut state = fixture::ready();
     state.composer.set_draft(draft);
+    state.composer.editor_mut().set_cursor(cursor);
     let prompt = composer_contents(&state, WIDTH, 8, theme);
     let kind = Prompt::Draft(plasma_tui::composer::copy_rows(
         &state,
@@ -94,6 +105,59 @@ fn tail_lines(rows: &[&str]) -> Vec<Line<'static>> {
     rows.iter()
         .map(|row| Line::from(Span::raw((*row).to_string())))
         .collect()
+}
+
+#[test]
+fn copying_wide_text_skips_continuations_but_keeps_real_spaces() -> Test {
+    for theme in themes() {
+        for text in ["你好世界", "🙂🚀", "你 好 🙂  ", "ordinary  spaces  "] {
+            let f = frame(theme, text, tail_lines(&[text]), Vec::new())?;
+            for (offset, row) in [(0, 0), (4, f.prompt_top)] {
+                let mut selection = Selection::start(&f.map, offset, row).ok_or("text")?;
+                selection.drag(&f.map, WIDTH - 1, row);
+                assert_eq!(selection.text(&f.map, &f.buffer), text, "{theme:?}");
+            }
+        }
+        let text = "你 🙂 好  ";
+        let f = frame(theme, text, tail_lines(&[text]), Vec::new())?;
+        for (offset, row) in [(0, 0), (4, f.prompt_top)] {
+            assert_eq!(f.buffer[(offset + 1, row)].symbol(), " ");
+            for (from, to, expected) in [
+                (1, 4, "你 🙂"),
+                (3, 6, "🙂 好"),
+                (4, 7, "🙂 好"),
+                (2, 5, " 🙂 "),
+                (8, 9, "  "),
+                (0, 2, "你 "),
+            ] {
+                for (start, end) in [(from, to), (to, from)] {
+                    let mut selection =
+                        Selection::start(&f.map, offset + start, row).ok_or("text")?;
+                    selection.drag(&f.map, offset + end, row);
+                    assert_eq!(selection.text(&f.map, &f.buffer), expected, "{theme:?}");
+                }
+            }
+        }
+        for text in (0..=40)
+            .map(|length| format!("{} 你好 🙂  \nend  ", "x".repeat(length)))
+            .chain([
+                "你好 🙂  \nend  ".to_string(),
+                "e\u{301} 👩‍💻  \nend  ".to_string(),
+            ])
+        {
+            for cursor in 0..=text.chars().count() {
+                let f = frame_at(theme, &text, cursor, Vec::new(), Vec::new())?;
+                let mut selection = Selection::start(&f.map, 4, f.prompt_top).ok_or("text")?;
+                selection.drag(&f.map, WIDTH - 1, HEIGHT - 1);
+                assert_eq!(
+                    selection.text(&f.map, &f.buffer),
+                    text,
+                    "{theme:?} {cursor}"
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 #[test]

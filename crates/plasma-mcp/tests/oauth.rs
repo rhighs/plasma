@@ -27,6 +27,9 @@ struct St {
     refreshes: u32,
     fail_next: Option<u16>,
     invalid_grant: bool,
+    resource: Option<String>,
+    bearers: Vec<String>,
+    token_requests: Vec<HashMap<String, String>>,
 }
 
 struct Oauth {
@@ -70,7 +73,13 @@ async fn handle(base: &str, st: &Mutex<St>, mut sock: TcpStream) {
         .to_owned();
     match (r.method.as_str(), path.as_str()) {
         ("GET", "/.well-known/oauth-protected-resource") => {
-            let b = json!({ "resource": format!("{base}/mcp"), "authorization_servers": [base] });
+            let resource = st
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .resource
+                .clone()
+                .unwrap_or_else(|| format!("{base}/mcp"));
+            let b = json!({ "resource": resource, "authorization_servers": [base] });
             send(&mut sock, "200 OK", &[], &b.to_string()).await;
         }
         ("GET", "/.well-known/oauth-authorization-server") => {
@@ -105,6 +114,7 @@ async fn token(st: &Mutex<St>, body: &str, sock: &mut TcpStream) {
     }
     let out = {
         let mut s = st.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        s.token_requests.push(f.clone());
         if grant == "refresh_token" {
             if let Some(code) = s.fail_next.take() {
                 Err(code)
@@ -141,11 +151,11 @@ async fn token(st: &Mutex<St>, body: &str, sock: &mut TcpStream) {
 }
 
 async fn mcp(base: &str, st: &Mutex<St>, auth: &str, v: &Value, sock: &mut TcpStream) {
-    let ok = st
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .access
-        .contains(auth);
+    let ok = {
+        let mut s = st.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        s.bearers.push(auth.to_owned());
+        s.access.contains(auth)
+    };
     if !ok {
         let h = format!("Bearer resource_metadata=\"{base}/.well-known/oauth-protected-resource\"");
         return send(sock, "401 Unauthorized", &[("www-authenticate", &h)], "{}").await;
@@ -203,7 +213,13 @@ async fn browse(o: &Oauth, url: &str) -> R {
         .map(|(k, v)| (k.into_owned(), v.into_owned()))
         .collect();
     assert_eq!(q["code_challenge_method"], "S256");
-    assert_eq!(q["resource"], format!("{}/mcp", o.base));
+    assert_eq!(
+        q["resource"],
+        o.st()
+            .resource
+            .clone()
+            .unwrap_or_else(|| format!("{}/mcp", o.base))
+    );
     assert_eq!(q["client_id"], "cid");
     o.st().challenge = q["code_challenge"].clone();
     let back = format!("{}?code=the-code&state={}", q["redirect_uri"], q["state"]);
@@ -262,6 +278,140 @@ async fn a_401_needs_a_login_and_the_saved_login_outlives_the_process_until_logo
     assert!(!file(dir.path()).exists());
     until("needs_auth", || s.status()[0].state == "needs_auth").await?;
     assert!(!s.logout("nope").await);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_saved_login_is_not_sent_to_a_new_endpoint_with_the_same_name() -> R {
+    for reload in [false, true] {
+        let a = serve().await?;
+        let b = serve().await?;
+        let dir = tempfile::tempdir()?;
+        let s = start(&a, dir.path()).await?;
+        login(&a, &s).await?;
+        let mut credentials = saved(dir.path());
+        credentials["client_secret"] = json!("canary-a-secret");
+        std::fs::write(file(dir.path()), toml::to_string(&credentials)?)?;
+        assert_eq!(credentials["endpoint"], format!("{}/mcp", a.base));
+
+        let s = if reload {
+            s.apply(vec![cfg(&b)]).await;
+            s.settled(Duration::from_secs(20)).await;
+            s
+        } else {
+            drop(s);
+            start(&b, dir.path()).await?
+        };
+        assert_eq!(s.status()[0].state, "needs_auth");
+        assert!(s.tools().is_empty());
+        assert!(b.st().bearers.iter().all(String::is_empty));
+        assert!(b.st().token_requests.is_empty());
+        assert_eq!(a.st().token_requests.len(), 1);
+        assert_eq!(saved(dir.path()), credentials);
+        login(&b, &s).await?;
+        assert_eq!(echo(&s, "new endpoint").await?, "echo:new endpoint");
+        assert_eq!(saved(dir.path())["endpoint"], format!("{}/mcp", b.base));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn refresh_does_not_import_another_endpoints_credentials_from_disk() -> R {
+    for same_access in [false, true] {
+        let a = serve().await?;
+        let b = serve().await?;
+        b.st().issued = 100;
+        let dir_a = tempfile::tempdir()?;
+        let dir_b = tempfile::tempdir()?;
+        let s = start(&a, dir_a.path()).await?;
+        login(&a, &s).await?;
+        let other = start(&b, dir_b.path()).await?;
+        login(&b, &other).await?;
+        drop(other);
+        let mut credentials = saved(dir_b.path());
+        credentials["client_secret"] = json!("canary-b-secret");
+        if same_access {
+            credentials["access"] = saved(dir_a.path())["access"].clone();
+        }
+        std::fs::write(file(dir_a.path()), toml::to_string(&credentials)?)?;
+        a.st().bearers.clear();
+        a.st().token_requests.clear();
+        b.st().bearers.clear();
+        b.st().token_requests.clear();
+        a.expire();
+
+        let err = echo(&s, "refused").await.err().ok_or("call succeeded")?;
+        assert!(err.to_string().contains("plasma mcp login remote"));
+        assert_eq!(s.status()[0].state, "needs_auth");
+        assert!(s.tools().is_empty());
+        assert!(a.st().bearers.iter().all(|v| v == "at1"));
+        assert!(a.st().token_requests.is_empty());
+        assert!(b.st().bearers.is_empty());
+        assert!(b.st().token_requests.is_empty());
+        assert_eq!(saved(dir_a.path()), credentials);
+        login(&a, &s).await?;
+        assert_eq!(echo(&s, "recovered").await?, "echo:recovered");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn legacy_logins_and_changed_paths_or_queries_require_login() -> R {
+    let o = serve().await?;
+    let dir = tempfile::tempdir()?;
+    let s = start(&o, dir.path()).await?;
+    login(&o, &s).await?;
+    drop(s);
+    let credentials = saved(dir.path());
+    for endpoint in [
+        None,
+        Some(format!("{}/mcp/other", o.base)),
+        Some(format!("{}/mcp?account=other", o.base)),
+    ] {
+        let mut changed = credentials.clone();
+        match endpoint {
+            Some(endpoint) => changed["endpoint"] = json!(endpoint),
+            None => {
+                changed
+                    .as_object_mut()
+                    .ok_or("not a table")?
+                    .remove("endpoint");
+            }
+        }
+        std::fs::write(file(dir.path()), toml::to_string(&changed)?)?;
+        o.st().bearers.clear();
+        o.st().token_requests.clear();
+        let s = start(&o, dir.path()).await?;
+        assert_eq!(s.status()[0].state, "needs_auth");
+        assert!(o.st().bearers.iter().all(String::is_empty));
+        assert!(o.st().token_requests.is_empty());
+        assert_eq!(saved(dir.path()), changed);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_canonical_resource_can_differ_from_the_endpoint() -> R {
+    let o = serve().await?;
+    let resource = format!("{}/", o.base);
+    o.st().resource = Some(resource.clone());
+    let dir = tempfile::tempdir()?;
+    let s = start(&o, dir.path()).await?;
+    login(&o, &s).await?;
+    assert_eq!(saved(dir.path())["resource"], resource);
+    assert_eq!(saved(dir.path())["endpoint"], format!("{}/mcp", o.base));
+    drop(s);
+    let s = start(&o, dir.path()).await?;
+    assert_eq!(echo(&s, "loaded").await?, "echo:loaded");
+    o.expire();
+    assert_eq!(echo(&s, "refreshed").await?, "echo:refreshed");
+    assert_eq!(o.st().refreshes, 1);
+    assert!(
+        o.st()
+            .token_requests
+            .iter()
+            .all(|f| f["resource"] == resource)
+    );
     Ok(())
 }
 

@@ -64,7 +64,7 @@ fn mcp_servers_layer_by_name_and_apply_only_from_trusted_layers() -> R {
     )?;
 
     let out = plasma(home.path(), &repo, &["config"])?;
-    assert!(out.contains("mcp        a\n"), "{out}");
+    assert!(out.contains("mcp        a, b\n"), "{out}");
     assert!(out.contains("(untrusted, 1 mcp server ignored)"), "{out}");
 
     plasma(home.path(), &repo, &["trust"])?;

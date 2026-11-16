@@ -259,6 +259,7 @@ impl Detail {
                         .cloned()
                         .map(|p| serde_json::json!({ "prompt": p }));
                     s.time.started = Some(at);
+                    s.time.updated = at;
                     s.time.completed = None;
                 }
             }

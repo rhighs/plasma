@@ -195,9 +195,11 @@ fn a_request_takes_the_keys_from_a_popup_but_not_from_an_open_overlay() {
     let mut keys = KeyState::default();
     let mut state = fixture::ready();
     assert!(key_context(&state, true, WorkflowInput::None).popup);
+    let generation = state.requests.generation();
     update(
         &mut state,
         Msg::PermissionsLoaded {
+            generation,
             session_id: "ses_1".to_string(),
             requests: vec![fixture::permission("per_1", "shell", "ls")],
         },
@@ -258,9 +260,11 @@ fn a_permission_prompt_strips_bidi_overrides() {
 #[test]
 fn a_pending_form_shows_its_validation_error() {
     let mut state = fixture::ready();
+    let generation = state.requests.generation();
     update(
         &mut state,
         Msg::FormsLoaded {
+            generation,
             session_id: "ses_1".to_string(),
             forms: vec![fixture::form("frm_1", "Release name", "name")],
         },
@@ -303,9 +307,11 @@ fn a_subagent_choice_names_its_session_and_stays_out_of_scope_elsewhere() -> Tes
             "options": [{ "value": "Small", "label": "Small" }, { "value": "Large", "label": "Large" }]
         }]
     }))?;
+    let generation = state.requests.generation();
     update(
         &mut state,
         Msg::FormsLoaded {
+            generation,
             session_id: "ses_child".to_string(),
             forms: vec![pending],
         },
@@ -606,9 +612,11 @@ fn rejected_prompts_and_permission_answers_commit_their_records() {
     assert!(rendered.contains("retry"), "{rendered}");
 
     let mut state = fixture::ready();
+    let generation = state.requests.generation();
     update(
         &mut state,
         Msg::PermissionsLoaded {
+            generation,
             session_id: "ses_1".to_string(),
             requests: vec![fixture::permission("per_1", "shell", "cargo test")],
         },

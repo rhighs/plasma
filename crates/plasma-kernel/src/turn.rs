@@ -1027,6 +1027,9 @@ impl Kernel {
             }
             self.compact_after(sid, turn_id, step, &m, &req, &u, cancel)
                 .await?;
+            if cancel.is_cancelled() {
+                return Ok("interrupted");
+            }
             let (steered, denied) = self.steer(sid, turn_id).await?;
             if denied {
                 return Ok("denied");
@@ -1655,15 +1658,15 @@ async fn skill_command(ctx: &Ctx, cmd: &str) -> std::result::Result<String, Stri
     let o = plasma_tools::run("shell", json!({ "command": cmd }), ctx)
         .await
         .map_err(|e| format!("!`{cmd}`: {e}"))?;
-    Ok(match o.exit {
-        Some(0) => o
+    match o.exit {
+        Some(0) => Ok(o
             .text
             .strip_suffix("Exit code: 0")
             .unwrap_or(&o.text)
             .trim_end()
-            .to_owned(),
-        _ => o.text,
-    })
+            .to_owned()),
+        _ => Err(format!("!`{cmd}`: {}", o.text)),
+    }
 }
 
 fn options() -> Vec<PermissionOption> {

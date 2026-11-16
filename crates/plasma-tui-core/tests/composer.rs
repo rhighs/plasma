@@ -283,3 +283,121 @@ fn a_placeholder_deletes_as_one_unit_and_the_cursor_steps_over_it() {
     editor.delete_forward();
     assert_eq!(editor.text(), "ab");
 }
+
+#[test]
+fn shift_movements_keep_the_original_anchor_and_plain_movements_clear_it() {
+    let mut editor = Editor::default();
+    editor.set_text("αβγ\nx\nδεζ");
+    editor.set_cursor(8);
+    editor.select_up();
+    assert_eq!(editor.selection(), Some((5, 8)));
+    editor.select_up();
+    assert_eq!(editor.selection(), Some((1, 8)));
+    editor.select_down();
+    assert_eq!(editor.selection(), Some((5, 8)));
+    editor.select_end();
+    assert_eq!(editor.selection(), Some((5, 8)));
+    editor.select_home();
+    assert_eq!(editor.selection(), Some((4, 8)));
+    editor.select_down();
+    assert_eq!(editor.selection(), Some((6, 8)));
+    editor.select_end();
+    assert_eq!(editor.selection(), Some((8, 9)));
+    editor.select_up();
+    assert_eq!(editor.selection(), Some((5, 8)));
+    editor.insert("!");
+    assert_eq!(editor.text(), "αβγ\nx!ζ");
+    assert_eq!(editor.selection(), None);
+
+    for movement in [
+        Editor::move_up,
+        Editor::move_down,
+        Editor::move_home,
+        Editor::move_end,
+    ] {
+        editor.set_text("abc\ndef");
+        editor.set_cursor(5);
+        editor.select_home();
+        assert_eq!(editor.selection(), Some((4, 5)));
+        movement(&mut editor);
+        assert_eq!(editor.selection(), None);
+    }
+}
+
+#[test]
+fn shift_selection_at_boundaries_keeps_the_anchor_including_empty_lines() {
+    let mut editor = Editor::default();
+    editor.set_text("αβ\n\nx");
+    editor.set_cursor(0);
+    editor.select_up();
+    editor.select_home();
+    assert_eq!(editor.selection(), None);
+    editor.select_down();
+    assert_eq!(editor.selection(), Some((0, 3)));
+    editor.select_down();
+    assert_eq!(editor.selection(), Some((0, 4)));
+    editor.select_end();
+    editor.select_down();
+    assert_eq!(editor.selection(), Some((0, 5)));
+    editor.select_home();
+    editor.select_up();
+    editor.select_up();
+    assert_eq!(editor.selection(), None);
+    editor.select_end();
+    assert_eq!(editor.selection(), Some((0, 2)));
+}
+
+#[test]
+fn typing_after_a_collapsed_shift_selection_does_not_select_inserted_text() {
+    for (text, movement) in [
+        ("", Editor::select_home as fn(&mut Editor)),
+        ("x", Editor::select_end),
+    ] {
+        let mut editor = Editor::default();
+        editor.set_text(text);
+        movement(&mut editor);
+        assert_eq!(editor.selection(), None);
+        editor.insert_char('a');
+        editor.insert_char('b');
+        assert_eq!(editor.text(), format!("{text}ab"));
+        assert_eq!(editor.selection(), None);
+    }
+}
+
+#[test]
+fn rejected_attachments_restore_for_manual_submit_and_another_session() -> Test {
+    for switch in [false, true] {
+        let mut composer = Composer::default();
+        composer.select_session("ses_1");
+        composer.attach_file("src/α.rs".into(), "/work/src/α.rs".into());
+        composer.set_draft("read @src/α.rs now");
+        let sent = composer.submit("ses_1").ok_or("submitted")?;
+        assert_eq!(sent.files.len(), 1);
+        assert_eq!(
+            composer.pending().next().ok_or("pending")?.files,
+            sent.files
+        );
+        if switch {
+            composer.select_session("ses_2");
+            composer.set_draft("other draft");
+        }
+        let rejected = composer.reject(&sent.client_id).ok_or("rejected")?;
+        assert_eq!(rejected.files, sent.files);
+        if switch {
+            assert_eq!(composer.draft(), "other draft");
+            composer.select_session("ses_1");
+        }
+        let resent = composer.submit("ses_1").ok_or("resubmitted")?;
+        assert_eq!(resent.text, sent.text);
+        assert_eq!(resent.files, sent.files);
+        composer.set_draft(sent.text);
+        assert!(
+            composer
+                .submit("ses_1")
+                .ok_or("later submit")?
+                .files
+                .is_empty()
+        );
+    }
+    Ok(())
+}

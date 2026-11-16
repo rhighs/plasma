@@ -1512,6 +1512,13 @@ fn skill_rows_for_settings(state: &AppState) -> Vec<Row> {
 /// The `/btw` question, then the answer one line per row. Empty while the
 /// answer is outstanding, so the overlay shows its loading line.
 pub fn answer_rows(state: &AppState) -> Vec<Row> {
+    if let Some(details) = &state.pending_details {
+        return details
+            .lines()
+            .enumerate()
+            .map(|(index, line)| Row::new(format!("pending:{index}"), line).state(RowState::Ready))
+            .collect();
+    }
     let Some((question, Some(answer))) = &state.btw else {
         return Vec::new();
     };

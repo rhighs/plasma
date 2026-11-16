@@ -16,6 +16,76 @@ fn event(id: impl Into<String>, kind: &str, data: Value) -> NewEvent {
 }
 
 #[test]
+fn colliding_public_ids_traverse_each_message_once() -> Test {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    store.append(vec![
+        event(
+            "session",
+            kind::SESSION_CREATED,
+            json!({"title":"pagination", "directory":"/tmp"}),
+        ),
+        event(
+            "oldest",
+            kind::MESSAGE_CREATED,
+            json!({"id":"m0","role":"user","request_id":"r0"}),
+        ),
+        event(
+            "user",
+            kind::MESSAGE_CREATED,
+            json!({"id":"m1","role":"user","request_id":"shared"}),
+        ),
+        event(
+            "assistant",
+            kind::MESSAGE_CREATED,
+            json!({"id":"shared","role":"assistant"}),
+        ),
+        event(
+            "namespace",
+            kind::MESSAGE_CREATED,
+            json!({"id":"m2","role":"user","request_id":"message:m1"}),
+        ),
+    ])?;
+    let db = rusqlite::Connection::open(dir.path().join("kernel.db"))?;
+    db.execute("UPDATE messages SET created = 10", [])?;
+    let reader = store.reader()?;
+    for (asc, expected) in [
+        (false, ["m2", "shared", "m1", "m0"]),
+        (true, ["m0", "m1", "shared", "m2"]),
+    ] {
+        let mut cursor = None;
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            let page = reader
+                .message_page("s", asc, cursor.as_deref(), 1)?
+                .val
+                .unwrap();
+            assert_eq!(page.messages.len(), 1);
+            seen.push(page.messages[0].id.clone());
+            cursor = page.next;
+        }
+        assert_eq!(seen, expected);
+        assert!(cursor.is_none());
+    }
+    assert!(
+        reader
+            .message_page("s", false, Some("shared"), 1)?
+            .val
+            .is_none()
+    );
+    assert_eq!(
+        reader
+            .message_page("s", true, Some("r0"), 1)?
+            .val
+            .unwrap()
+            .messages[0]
+            .id,
+        "m1"
+    );
+    Ok(())
+}
+
+#[test]
 fn page_selects_before_hydrating_and_keeps_a_snapshot_head() -> Test {
     let dir = tempfile::tempdir()?;
     let mut store = Store::open(dir.path())?;

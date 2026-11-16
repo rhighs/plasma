@@ -120,6 +120,11 @@ pub fn parse_with(
             "the name must be 1 to {NAME_MAX} letters, digits, `-` or `_`"
         )));
     }
+    if name.contains("__") {
+        return Err(at(
+            "`__` is reserved for tool names; rename the server using single underscores",
+        ));
+    }
     if f.enabled == Some(false) {
         return Ok(None);
     }
@@ -268,6 +273,28 @@ mod tests {
             err.contains("chmod 600") && !err.contains("s3cret"),
             "{err}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn tool_separators_are_rejected_even_for_disabled_servers() -> Result<(), String> {
+        for name in ["a__b", "__a", "a__"] {
+            for enabled in [true, false] {
+                for expand in [true, false] {
+                    let f = File {
+                        enabled: Some(enabled),
+                        ..http(&[])
+                    };
+                    let err = parse_with(name, f, &env, expand).err().unwrap_or_default();
+                    assert!(err.starts_with(&format!("mcp.{name}: ")), "{err}");
+                    assert!(err.contains("`__` is reserved"), "{err}");
+                    assert!(err.contains("rename the server"), "{err}");
+                }
+            }
+        }
+        for name in ["ab", "a_b", "a-b"] {
+            assert!(parse(name, http(&[]), &env)?.is_some());
+        }
         Ok(())
     }
 

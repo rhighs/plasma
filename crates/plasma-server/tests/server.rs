@@ -260,7 +260,7 @@ impl Harness {
                     text: text.into(),
                     files: Vec::new(),
                     id: Some(id.into()),
-                    resume: None,
+                    delivery: None,
                 },
             )
             .await?;
@@ -595,6 +595,169 @@ async fn a_workflow_runs_its_agents_as_subagents_and_streams_its_run() -> Test {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn workflow_retry_streams_running_attempt_before_completion() -> Test {
+    use plasma_protocol::{WorkflowRun, WorkflowStatus, WorkflowStep, WorkflowStepState};
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let retry_url = format!("http://{}/v1", listener.local_addr()?);
+    let (fail, failed) = tokio::sync::oneshot::channel();
+    let (finish, finished) = tokio::sync::oneshot::channel();
+    let replay = tokio::spawn(async move {
+        let success = format!("{SSE_HEAD}{}", text(&["retried"]).chunks.concat());
+        for (gate, response) in [
+            (
+                failed,
+                "HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                    .to_owned(),
+            ),
+            (finished, success),
+        ] {
+            let (mut sock, _) = listener.accept().await?;
+            read_request(&mut sock)
+                .await
+                .ok_or_else(|| std::io::Error::other("missing request"))?;
+            gate.await.map_err(std::io::Error::other)?;
+            sock.write_all(response.as_bytes()).await?;
+            sock.shutdown().await?;
+        }
+        Ok::<_, std::io::Error>(())
+    });
+    let bodies = Bodies::default();
+    let cell = Cell {
+        name: "fake".into(),
+        wire: Wire::OpenaiChat,
+        base_url: provider(
+            vec![text(&["kept"]), text(&["noted"]), text(&["noted"])],
+            Arc::clone(&bodies),
+        )
+        .await?,
+        auth: Auth::None,
+        headers: Vec::new(),
+        models: vec![Model {
+            id: "m".into(),
+            ..Model::default()
+        }],
+        reasoning: Reasoning::default(),
+    };
+    let retry_cell = Cell {
+        name: "retry".into(),
+        base_url: retry_url,
+        ..cell.clone()
+    };
+    let h = Harness::boot(
+        vec![cell, retry_cell],
+        Some("fake/m"),
+        Default::default(),
+        bodies,
+        |_| {},
+    )
+    .await?;
+    let mut ev = h.events().await?;
+    let sid = h.session().await?;
+    let run = h.client.start_workflow(&sid, &plasma_protocol::WorkflowStartRequest {
+        workflow: "retry".into(),
+        input: None,
+        script: Some("export const meta = { name: 'retry', description: 'retry an agent', phases: [] }\nconst a = await agent('sibling'); const b = await agent('retry target', { model: 'retry/m' }); return { a, b }".into()),
+        path: None,
+        digest: None,
+    }).await?;
+    let initial = loop {
+        let e = tokio::time::timeout(WAIT, ev.next()).await??;
+        if e.event_type == "workflow.step.updated" {
+            let step: WorkflowStep = serde_json::from_value(e.data["step"].clone())?;
+            if step.run_id == run.id
+                && step.model.as_deref() == Some("retry/m")
+                && step.state == WorkflowStepState::Running
+            {
+                break step;
+            }
+        }
+    };
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    fail.send(()).map_err(|_| "failure gate closed")?;
+    loop {
+        let e = tokio::time::timeout(WAIT, ev.next()).await??;
+        if e.event_type == "workflow.run.updated" {
+            let updated: WorkflowRun = serde_json::from_value(e.data["run"].clone())?;
+            if updated.id == run.id && updated.status == WorkflowStatus::Failed {
+                break;
+            }
+        }
+    }
+    let failed = h.client.workflow(&run.id).await?;
+    let sibling = failed
+        .steps
+        .iter()
+        .find(|s| s.id != initial.id)
+        .ok_or("missing sibling")?;
+    assert_eq!(sibling.state, WorkflowStepState::Completed);
+    let failed_step = failed
+        .steps
+        .iter()
+        .find(|s| s.id == initial.id)
+        .ok_or("missing failed step")?;
+    assert_eq!(failed_step.state, WorkflowStepState::Failed);
+    assert!(failed_step.time.updated > initial.time.updated);
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    h.client.retry_workflow(&run.id).await?;
+    let mut run_updated = None;
+    let retried = loop {
+        let e = tokio::time::timeout(WAIT, ev.next()).await??;
+        if e.event_type == "workflow.run.updated" {
+            let updated: WorkflowRun = serde_json::from_value(e.data["run"].clone())?;
+            if updated.id == run.id {
+                assert_ne!(updated.status, WorkflowStatus::Completed);
+                run_updated = Some(updated.time.updated);
+            }
+        } else if e.event_type == "workflow.step.updated" {
+            let step: WorkflowStep = serde_json::from_value(e.data["step"].clone())?;
+            if step.run_id == run.id
+                && step.id == initial.id
+                && step.attempt == 2.0
+                && step.state == WorkflowStepState::Running
+            {
+                break step;
+            }
+        }
+    };
+    assert_eq!(Some(retried.time.updated), run_updated);
+    assert_eq!(retried.time.started, Some(retried.time.updated));
+    assert!(retried.time.updated > failed_step.time.updated);
+    assert_eq!(retried.time.created, initial.time.created);
+    assert_eq!(retried.time.completed, None);
+    assert_eq!(retried.error, None);
+    let running = h.client.workflow(&run.id).await?;
+    assert_eq!(running.run.status, WorkflowStatus::Running);
+    assert_eq!(running.steps.len(), 2);
+    finish.send(()).map_err(|_| "completion gate closed")?;
+    loop {
+        let e = tokio::time::timeout(WAIT, ev.next()).await??;
+        if e.event_type == "workflow.run.updated" {
+            let updated: WorkflowRun = serde_json::from_value(e.data["run"].clone())?;
+            if updated.id == run.id && updated.status == WorkflowStatus::Completed {
+                assert_eq!(updated.result, Some(json!({ "a": "kept", "b": "retried" })));
+                break;
+            }
+        }
+    }
+    let completed = h.client.workflow(&run.id).await?;
+    for step in [&running.steps[0], &completed.steps[0]] {
+        assert_eq!(step.id, sibling.id);
+        assert_eq!(step.state, sibling.state);
+        assert_eq!(step.attempt, sibling.attempt);
+        assert_eq!(step.task_id, sibling.task_id);
+        assert_eq!(step.result, sibling.result);
+        assert_eq!(step.time.created, sibling.time.created);
+        assert_eq!(step.time.updated, sibling.time.updated);
+        assert_eq!(step.time.started, sibling.time.started);
+        assert_eq!(step.time.completed, sibling.time.completed);
+    }
+    replay.await??;
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_session_moves_relative_to_its_directory_and_a_missing_one_is_flagged() -> Test {
     let h = Harness::start(Vec::new()).await?;
     std::fs::create_dir_all(h.work.join("sub"))?;
@@ -633,7 +796,7 @@ async fn attached_files_reach_the_model_and_a_missing_one_is_rejected() -> Test 
             text: format!("read @{name}"),
             files: file.into_iter().collect(),
             id: Some(id.into()),
-            resume: None,
+            delivery: None,
         };
         let client = &h.client;
         let sid = sid.clone();
@@ -1347,6 +1510,112 @@ async fn context_breakdown_matches_retained_request() -> Test {
         .0,
         404
     );
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn prompt_delivery_preserves_steer_and_queue_at_http_boundary() -> Test {
+    use plasma_protocol::{InputAdmission, InputDelivery, InputIntent, InputState};
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base_url = format!("http://{}/v1", listener.local_addr()?);
+    let (requests, mut received) = tokio::sync::mpsc::channel(3);
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let release = Arc::clone(&gate);
+    let replay = tokio::spawn(async move {
+        for script in [
+            tool("read-file", "read", json!({"path":"a.txt"})),
+            text(&["first turn done"]),
+            text(&["queued turn done"]),
+        ] {
+            let (mut sock, _) = listener.accept().await?;
+            let body = read_request(&mut sock)
+                .await
+                .ok_or_else(|| std::io::Error::other("missing request"))?;
+            requests.send(body).await.map_err(std::io::Error::other)?;
+            gate.acquire()
+                .await
+                .map_err(std::io::Error::other)?
+                .forget();
+            sock.write_all(SSE_HEAD.as_bytes()).await?;
+            sock.write_all(script.chunks.concat().as_bytes()).await?;
+            sock.shutdown().await?;
+        }
+        Ok::<_, std::io::Error>(())
+    });
+    let h = Harness::start_with(vec![], |cfg| cfg.cells[0].base_url = base_url).await?;
+    std::fs::write(h.work.join("a.txt"), "hello")?;
+    let sid = h.session().await?;
+    let mut events = h.events().await?;
+    h.prompt(&sid, "first", "start").await?;
+    tokio::time::timeout(WAIT, received.recv())
+        .await?
+        .ok_or("missing first call")?;
+    for (id, intent, admission) in [
+        ("queued", InputIntent::Queue, InputAdmission::Queued),
+        ("steered", InputIntent::Steer, InputAdmission::Steering),
+    ] {
+        h.client
+            .prompt(
+                &sid,
+                &PromptRequest {
+                    id: Some(id.into()),
+                    text: format!("{id}-boundary-input"),
+                    files: vec![],
+                    delivery: Some(intent),
+                },
+            )
+            .await?;
+        let receipt = h.client.input(&sid, id).await?.ok_or("missing receipt")?;
+        assert_eq!(receipt.intent, intent);
+        assert_eq!(receipt.admission, Some(admission));
+        assert_eq!(receipt.state, InputState::Admitted);
+    }
+    release.add_permits(1);
+    let second = tokio::time::timeout(WAIT, received.recv())
+        .await?
+        .ok_or("missing second call")?;
+    let pending = h
+        .client
+        .input(&sid, "queued")
+        .await?
+        .ok_or("missing queue")?;
+    assert_eq!(pending.state, InputState::Admitted);
+    assert_eq!(pending.turn_id, None);
+    assert!(second.contains("steered-boundary-input"));
+    assert!(!second.contains("queued-boundary-input"));
+    release.add_permits(1);
+    let third = tokio::time::timeout(WAIT, received.recv())
+        .await?
+        .ok_or("missing queued call")?;
+    until(&mut events, "session.execution.succeeded").await?;
+    let first = h
+        .client
+        .input(&sid, "first")
+        .await?
+        .ok_or("missing first")?;
+    let steered = h
+        .client
+        .input(&sid, "steered")
+        .await?
+        .ok_or("missing steer")?;
+    let queued = h
+        .client
+        .input(&sid, "queued")
+        .await?
+        .ok_or("missing queue")?;
+    assert_eq!(steered.intent, InputIntent::Steer);
+    assert_eq!(steered.actual_delivery, Some(InputDelivery::Steer));
+    assert_eq!(steered.turn_id, first.turn_id);
+    assert_eq!(queued.intent, InputIntent::Queue);
+    assert_eq!(queued.actual_delivery, Some(InputDelivery::NextTurn));
+    assert!(queued.turn_id.is_some());
+    assert_ne!(queued.turn_id, first.turn_id);
+    assert!(third.contains("queued-boundary-input"));
+    release.add_permits(1);
+    until(&mut events, "session.execution.succeeded").await?;
+    tokio::time::timeout(WAIT, replay).await???;
     h.shutdown().await;
     Ok(())
 }

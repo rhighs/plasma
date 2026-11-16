@@ -353,6 +353,7 @@ impl Servers {
         let task = e.task.lock().unwrap_or_else(PoisonError::into_inner).take();
         if let Some(t) = task {
             t.abort();
+            let _ = t.await;
         }
         stop_login(&e);
         let link = e.link.lock().unwrap_or_else(PoisonError::into_inner).take();
@@ -622,12 +623,17 @@ impl Drop for Servers {
 
 fn entry_of(cfg: ServerCfg, creds: Option<&std::path::Path>, http: &reqwest::Client) -> Arc<Entry> {
     let auth = match (&cfg.transport, creds) {
-        (Transport::Http { headers, .. }, Some(dir))
+        (Transport::Http { url, headers }, Some(dir))
             if !headers
                 .iter()
                 .any(|(k, _)| k.eq_ignore_ascii_case("authorization")) =>
         {
-            Some(Arc::new(oauth::Auth::open(dir, &cfg.name, http.clone())))
+            Some(Arc::new(oauth::Auth::open(
+                dir,
+                &cfg.name,
+                url,
+                http.clone(),
+            )))
         }
         _ => None,
     };

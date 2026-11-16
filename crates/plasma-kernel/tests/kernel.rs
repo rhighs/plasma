@@ -9,7 +9,7 @@ use plasma_kernel::capsule::Scope;
 use plasma_kernel::skill::Skill;
 use plasma_kernel::{
     Action, Admission, Binding, Config, Delivery, Error, Hook, Kernel, Lifecycle, NewSession,
-    OnError, Outcome, Reply, Rule, Signal, kind, result_schema,
+    OnError, Outcome, Reply, Rule, Rules, Signal, kind, result_schema,
 };
 use plasma_provider::{Auth, Cell, Effort, Model, Price, Reasoning, Wire};
 use plasma_store::Event;
@@ -327,6 +327,53 @@ async fn tool_data(k: &Kernel, sid: &str) -> Result<Value, Box<dyn std::error::E
         .find(|p| p.kind == "tool")
         .ok_or("no tool part")?;
     Ok(part.data.clone())
+}
+
+#[tokio::test]
+async fn each_session_enforces_its_own_project_read_rules() -> Test {
+    let e = env()?;
+    let other = e._tmp.path().join("other-project");
+    std::fs::create_dir_all(other.join(".plasma"))?;
+    std::fs::write(
+        other.join(".plasma/config.toml"),
+        "[[rule]]\ntool='read'\npattern='private.txt'\naction='deny'\n",
+    )?;
+    std::fs::write(other.join("private.txt"), "OTHER_PROJECT_PRIVATE")?;
+    std::fs::write(e.work.join("private.txt"), "ORIGINAL_PROJECT_PUBLIC")?;
+    let (url, bodies) = serve(vec![
+        tool("a", "read", json!({"path":"private.txt"})),
+        text("done"),
+        tool("b", "read", json!({"path":"private.txt"})),
+        text("done"),
+    ])
+    .await?;
+    let mut config = cfg(&e.data, &url);
+    config.rules = Rules::new(vec![Rule::new("read", "*", Action::Allow)?]);
+    let (k, sid, mut rx) = open(&e, config).await?;
+    turn(&k, &mut rx, &sid, "first", "read").await?;
+    assert!(
+        tool_data(&k, &sid).await?["output"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("ORIGINAL_PROJECT_PUBLIC")
+    );
+    let other_sid = k
+        .create(NewSession {
+            directory: other.display().to_string(),
+            ..NewSession::default()
+        })
+        .await?;
+    k.prompt(&other_sid, "second", "read").await?;
+    until_in(&mut rx, &other_sid, kind::TURN_FINISHED).await?;
+    let denied = tool_data(&k, &other_sid).await?;
+    assert_eq!(denied["status"], "error");
+    assert!(
+        !bodies_of(&bodies)?
+            .iter()
+            .any(|body| body.to_string().contains("OTHER_PROJECT_PRIVATE"))
+    );
+    k.shutdown().await;
+    Ok(())
 }
 
 #[tokio::test]
@@ -1022,10 +1069,12 @@ async fn an_aclp_context_decision_records_its_text_and_counts() -> Test {
 }
 
 #[tokio::test]
-async fn set_aclp_swaps_bindings_for_later_events() -> Test {
+async fn set_aclp_keeps_a_global_guard_when_an_untrusted_project_shadows_it() -> Test {
     let e = env()?;
     let (url, _) = serve(vec![
         tool("call_1", "write", json!({"path": "b.txt", "content": "x"})),
+        text("ok"),
+        tool("call_2", "write", json!({"path": "b.txt", "content": "x"})),
         text("ok"),
     ])
     .await?;
@@ -1038,12 +1087,33 @@ async fn set_aclp_swaps_bindings_for_later_events() -> Test {
     tokio::spawn(Server::new(cbs, ServerOptions::new())?.serve(listener, std::future::pending()));
     let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
     assert!(k.aclp_stats().is_empty());
-    k.set_aclp(vec![Binding::new(
+    let global = e.data.join("global");
+    let project = e.work.join(".plasma");
+    std::fs::create_dir_all(&global)?;
+    std::fs::create_dir_all(&project)?;
+    let mut entry = plasma_kernel::bindings::Entry::new(
         "late",
-        &["tool.requested"],
         &endpoint,
+        &["tool.requested".into()],
         Delivery::Request,
-    )])?;
+    );
+    plasma_kernel::bindings::append(&global.join("config.toml"), &entry)?;
+    entry.token_env = Some("PLASMA_TEST_UNTRUSTED_TOKEN".into());
+    let project_file = project.join("config.toml");
+    plasma_kernel::bindings::append(&project_file, &entry)?;
+    plasma_kernel::bindings::set_enabled(&project_file, "late", false)?;
+    let layers = [global.clone(), project];
+    let resolve = || {
+        let found = plasma_kernel::bindings::find_layers(&layers, Some(&global), &[])?;
+        let credential_reads = std::cell::Cell::new(0);
+        let resolved = plasma_kernel::bindings::resolve(&found, |_| {
+            credential_reads.set(credential_reads.get() + 1);
+            None
+        });
+        assert_eq!(credential_reads.get(), 0);
+        resolved
+    };
+    k.set_aclp(resolve()?)?;
     assert_eq!(k.aclp_stats().len(), 1);
     let sid = session(&k, &e).await?;
     let mut rx = k.subscribe();
@@ -1060,13 +1130,12 @@ async fn set_aclp_swaps_bindings_for_later_events() -> Test {
         .is_err()
     );
     assert_eq!(k.aclp_stats().len(), 1);
-    k.set_aclp(vec![Binding::new(
-        "late",
-        &["tool.requested"],
-        &endpoint,
-        Delivery::Request,
-    )])?;
+    plasma_kernel::bindings::set_enabled(&project_file, "late", true)?;
+    k.set_aclp(resolve()?)?;
     assert_eq!(k.aclp_stats()[0].1.denies, 1, "a reload keeps the counters");
+    turn(&k, &mut rx, &sid, "r2", "write again").await?;
+    assert!(!e.work.join("b.txt").exists());
+    assert_eq!(k.aclp_stats()[0].1.denies, 2);
     k.set_aclp(Vec::new())?;
     assert!(k.aclp_stats().is_empty());
     k.shutdown().await;
@@ -1679,6 +1748,163 @@ async fn a_request_carries_the_models_output_cap_and_the_configured_effort() -> 
     assert_eq!(b[1]["reasoning_effort"], "low");
     assert_eq!(b[1]["model"], "m1");
     assert!(k.set_model(&sid, "fake/m1#huge").await.is_err());
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_workflow_children_use_the_selected_model_and_effort() -> Test {
+    let e = env()?;
+    let agents = e.work.join(".plasma/agents");
+    std::fs::create_dir_all(&agents)?;
+    std::fs::write(
+        agents.join("worker.md"),
+        "---\nname: worker\nmodel: fake/m2#medium\n---\nDo the task.",
+    )?;
+    let (url, bodies) = serve((0..7).map(|_| text("done")).collect()).await?;
+    let mut c = cfg(&e.data, &url);
+    c.cells[0].models[0].effort = Some(Effort::MAX);
+    c.cells[0].models[1].effort = Some(Effort::HIGH);
+    let (k, sid, mut rx) = open(&e, c).await?;
+    k.set_model(&sid, "fake/m1#low").await?;
+    let def = plasma_workflow::Def {
+        source: plasma_workflow::Source::Dynamic,
+        path: None,
+        script: plasma_workflow::parse(
+            r#"export const meta = { name: "settings", description: "Check child settings" };
+            const out = [];
+            for (const opts of [
+                {},
+                { effort: "high" },
+                { subagent_type: "worker" },
+                { subagent_type: "worker", effort: "low" },
+                { subagent_type: "worker", model: "fake/m1#medium" },
+                { model: "fake/m2#high", effort: "medium" },
+                { model: "fake/m2" },
+            ]) out.push(await agent("Reply done", opts));
+            return out;"#,
+        )?,
+    };
+    let run = k.start_workflow(&sid, def, None).await?;
+    until_in(&mut rx, &run.run.id, plasma_workflow::kind::COMPLETED).await?;
+    let detail = k.workflow(&run.run.id)?.ok_or("missing run")?;
+    assert_eq!(detail.run.status, plasma_workflow::Status::Completed);
+    assert_eq!(detail.run.result, Some(json!(vec!["done"; 7])));
+    let expected = [
+        ("m1", "low", "fake/m1#low"),
+        ("m1", "high", "fake/m1#high"),
+        ("m2", "medium", "fake/m2#medium"),
+        ("m2", "low", "fake/m2#low"),
+        ("m1", "medium", "fake/m1#medium"),
+        ("m2", "medium", "fake/m2#medium"),
+        ("m2", "high", "fake/m2"),
+    ];
+    let requests = bodies_of(&bodies)?;
+    let tasks = k.tasks(&sid)?;
+    assert_eq!(requests.len(), expected.len());
+    assert_eq!(tasks.len(), expected.len());
+    assert_eq!(detail.steps.len(), expected.len());
+    for (i, (model, effort, stored)) in expected.iter().enumerate() {
+        assert_eq!(requests[i]["model"], *model, "request {i}");
+        assert_eq!(requests[i]["reasoning_effort"], *effort, "request {i}");
+        assert_eq!(tasks[i].model.as_deref(), Some(*stored));
+        assert_eq!(tasks[i].status, "completed");
+        assert_eq!(
+            detail.steps[i].task_id.as_deref(),
+            Some(tasks[i].id.as_str())
+        );
+        assert_eq!(
+            k.reader()
+                .await?
+                .session(&tasks[i].session_id)?
+                .val
+                .ok_or("missing child session")?
+                .model
+                .as_deref(),
+            Some(*stored)
+        );
+    }
+    assert_eq!(tasks[2].agent, "worker");
+    assert_eq!(tasks[3].agent, "worker");
+    assert_eq!(
+        k.reader()
+            .await?
+            .session(&sid)?
+            .val
+            .ok_or("missing parent session")?
+            .model
+            .as_deref(),
+        Some("fake/m1#low")
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_workflow_rejects_unsupported_tiers_and_efforts_before_starting_a_child() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![text("unexpected")]).await?;
+    let mut c = cfg(&e.data, &url);
+    c.cells[0].models[0].effort = Some(Effort::HIGH);
+    let (k, sid, mut rx) = open(&e, c).await?;
+    k.set_model(&sid, "fake/m1#low").await?;
+    for (opts, error) in [
+        (
+            json!({"model": "strong", "effort": "high"}),
+            "unsupported model or tier `strong`",
+        ),
+        (
+            json!({"model": "standard"}),
+            "unsupported model or tier `standard`",
+        ),
+        (json!({"model": "fast"}), "unsupported model or tier `fast`"),
+        (json!({"effort": "max"}), "does not support effort `max`"),
+        (json!({"effort": "huge"}), "has no effort `huge`"),
+        (json!({"effort": ""}), "is not an effort label"),
+        (
+            json!({"model": "fake/m1#max"}),
+            "does not support effort `max`",
+        ),
+        (
+            json!({"model": "fake/m2", "effort": "low"}),
+            "does not support effort `low`",
+        ),
+    ] {
+        let def = plasma_workflow::Def {
+            source: plasma_workflow::Source::Dynamic,
+            path: None,
+            script: plasma_workflow::parse(&format!(
+                "export const meta = {{ name: 'reject', description: 'Reject unsupported settings' }}; return await agent('Reply done', {opts});"
+            ))?,
+        };
+        let run = k.start_workflow(&sid, def, None).await?;
+        until_in(&mut rx, &run.run.id, plasma_workflow::kind::FAILED).await?;
+        let detail = k.workflow(&run.run.id)?.ok_or("missing run")?;
+        assert_eq!(detail.run.status, plasma_workflow::Status::Failed);
+        assert!(
+            detail
+                .run
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains(error)),
+            "{detail:?}"
+        );
+        assert_eq!(detail.steps.len(), 1);
+        assert_eq!(detail.steps[0].state, plasma_workflow::StepState::Failed);
+        assert!(detail.steps[0].task_id.is_none());
+        assert!(k.tasks(&sid)?.is_empty());
+        assert!(bodies_of(&bodies)?.is_empty());
+        assert_eq!(
+            k.reader()
+                .await?
+                .session(&sid)?
+                .val
+                .ok_or("missing parent session")?
+                .model
+                .as_deref(),
+            Some("fake/m1#low")
+        );
+    }
     k.shutdown().await;
     Ok(())
 }
@@ -3173,6 +3399,32 @@ async fn a_denied_skill_command_fails_the_turn_before_the_model_runs() -> Test {
     assert_eq!(done.data["reason"], "failed");
     let err = done.data["error"].as_str().unwrap_or_default();
     assert!(err.starts_with("/ship: !`echo 'v1'-branch`"), "{err}");
+    assert!(bodies_of(&bodies)?.is_empty());
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_skill_substitution_stops_later_commands_and_the_model() -> Test {
+    let e = env()?;
+    write_skills(
+        &e,
+        &[(
+            "ship",
+            "Ship !`printf partial; exit 3` then !`touch should-not-exist`.",
+        )],
+    )?;
+    let (url, bodies) = serve(Vec::new()).await?;
+    let mut config = cfg(&e.data, &url);
+    config.rules = Rules::new(vec![Rule::new("shell", "*", Action::Allow)?]);
+    let (k, sid, mut rx) = open(&e, config).await?;
+    k.command(&sid, "failed-substitution", "ship", "").await?;
+    let done = until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    assert_eq!(done.data["reason"], "failed");
+    let error = done.data["error"].as_str().unwrap_or_default();
+    assert!(error.contains("partial"), "{error}");
+    assert!(error.contains("Exit code: 3"), "{error}");
+    assert!(!e.work.join("should-not-exist").exists());
     assert!(bodies_of(&bodies)?.is_empty());
     k.shutdown().await;
     Ok(())

@@ -38,7 +38,6 @@ const planned = await agent(
   ].join("\n"),
   {
     label: "Plan",
-    model: "strong",
     schema: {
       type: "object",
       required: ["size", "summary", "steps", "explore", "verify", "criteria"],
@@ -65,7 +64,7 @@ if (planned.size !== "small" && strings(planned.explore).length) {
     questions.map((question) => () =>
       agent(
         `${question}\n\nContext: this informs the task "${objective}". Report concrete file paths and facts. Do not change any files.`,
-        { label: `Explore: ${question.slice(0, 60)}`, model: "fast" },
+        { label: `Explore: ${question.slice(0, 60)}` },
       ),
     ),
   )
@@ -84,7 +83,7 @@ let last = await agent(
     "",
     "Make the smallest complete change. Run the relevant checks yourself before you finish, and end with a short summary of what changed.",
   ].join("\n"),
-  { label: "Implement", model: "strong" },
+  { label: "Implement" },
 )
 
 const VERIFY = {
@@ -111,7 +110,7 @@ const verify = (label) =>
       "",
       "ok is true only when every command exits 0. Keep each output to the failing lines.",
     ].join("\n"),
-    { label, model: "fast", schema: VERIFY },
+    { label, schema: VERIFY },
   )
 const failures = (v) =>
   v.checks
@@ -135,7 +134,7 @@ if (checks.length) {
         "",
         "End with a short summary of the fix.",
       ].join("\n"),
-      { label: `Repair ${repairs}/${MAX_REPAIRS}`, model: "strong" },
+      { label: `Repair ${repairs}/${MAX_REPAIRS}` },
     )
     verified = await verify(`Verify after repair ${repairs}`)
   }
@@ -158,8 +157,7 @@ if (planned.size !== "small") {
     ].join("\n"),
     {
       label: "Review",
-      model: "strong",
-      schema: {
+        schema: {
         type: "object",
         required: ["findings"],
         properties: {
@@ -193,7 +191,7 @@ if (planned.size !== "small") {
         "",
         "End with a short summary of the fixes.",
       ].join("\n"),
-      { label: "Fix review findings", model: "strong" },
+      { label: "Fix review findings" },
     )
     if (checks.length) {
       verified = await verify("Verify after fixes")
@@ -216,7 +214,6 @@ if (criteria.length) {
     ].join("\n"),
     {
       label: "Check acceptance criteria",
-      model: "standard",
       schema: {
         type: "object",
         required: ["criteria"],

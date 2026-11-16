@@ -165,3 +165,93 @@ fn slash_aclp_recent_lists_the_latest_decisions() -> Test {
     );
     Ok(())
 }
+
+#[test]
+fn live_decision_survives_old_messages_without_duplicate_rows() -> Test {
+    use common::user_message;
+    use plasma_tui_core::{Effect, MESSAGE_WINDOW, Msg, update};
+
+    let mut state = ready();
+    let effects = update(
+        &mut state,
+        Msg::SelectSession {
+            session_id: "ses_1".into(),
+        },
+    );
+    let generation = effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::FetchMessages { generation, .. } => Some(*generation),
+            _ => None,
+        })
+        .ok_or("missing message fetch")?;
+    let decision = decided(json!({"type":"deny", "reason":"blocked"}), "msg_live_hook");
+    send_json(
+        &mut state,
+        "live-hook",
+        "session.hook.decided",
+        1500.0,
+        decision.clone(),
+    )?;
+    update(
+        &mut state,
+        Msg::MessagesLoaded {
+            session_id: "ses_1".into(),
+            generation,
+            messages: vec![user_message("old", "old", 1000.0)?],
+            cursor: Some("older".into()),
+        },
+    );
+    assert_eq!(hooks(&state).len(), 1);
+    assert_eq!(state.transcript.cursor("ses_1"), Some("older"));
+    let persisted: SessionMessage = serde_json::from_value(decision["message"].clone())?;
+    update(&mut state, Msg::LoadOlder);
+    update(
+        &mut state,
+        Msg::OlderMessagesLoaded {
+            session_id: "ses_1".into(),
+            cursor: None,
+            messages: vec![persisted.clone()],
+        },
+    );
+    send_json(
+        &mut state,
+        "live-hook-again",
+        "session.hook.decided",
+        1500.0,
+        decision,
+    )?;
+    assert_eq!(hooks(&state).len(), 1);
+    assert_eq!(state.transcript.len("ses_1"), 2);
+    assert_eq!(state.transcript.cursor("ses_1"), None);
+    let mut messages = vec![persisted];
+    for i in 0..MESSAGE_WINDOW * 2 {
+        messages.push(user_message(&format!("new-{i}"), "new", 2000.0 + i as f64)?);
+    }
+    update(
+        &mut state,
+        Msg::MessagesLoaded {
+            session_id: "ses_1".into(),
+            generation,
+            messages,
+            cursor: None,
+        },
+    );
+    assert_eq!(state.transcript.len("ses_1"), MESSAGE_WINDOW * 2 + 1);
+    assert_eq!(hooks(&state).len(), 1);
+    update(&mut state, Msg::FollowTranscript);
+    assert_eq!(state.transcript.len("ses_1"), MESSAGE_WINDOW);
+    assert!(
+        hooks(&state).is_empty(),
+        "hook rows obey the same window as history"
+    );
+    assert_eq!(
+        state
+            .transcript
+            .messages("ses_1")
+            .first()
+            .map(|message| message.id.as_str()),
+        Some("new-200")
+    );
+    Ok(())
+}

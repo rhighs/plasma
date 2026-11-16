@@ -100,6 +100,20 @@ const fn server(spec: CommandSpec) -> CommandSpec {
 
 /// Every slash command, in help order.
 pub const COMMANDS: &[CommandSpec] = &[
+    client(
+        "delivery",
+        &[],
+        Group::Conversation,
+        "[steer|queue]",
+        "Choose delivery for future prompts",
+    ),
+    client(
+        "pending",
+        &[],
+        Group::Conversation,
+        "",
+        "Show pending prompt details",
+    ),
     bound(
         client("help", &[], Group::App, "", "Show every command and key"),
         "help.show",

@@ -88,9 +88,11 @@ fn reconnect_freezes_timers_clears_live_and_refetches() -> Test {
                 cursor: None
             },
             Effect::FetchPermissions {
+                generation: state.requests.generation(),
                 session_id: "ses_1".to_string()
             },
             Effect::FetchForms {
+                generation: state.requests.generation(),
                 session_id: "ses_1".to_string()
             },
             Effect::FetchTasks {
@@ -186,15 +188,19 @@ fn reconnect_rereads_requests_queued_in_other_sessions() -> Test {
             continue;
         }
         assert!(effects.contains(&Effect::FetchPermissions {
+            generation: state.requests.generation(),
             session_id: "ses_child".to_string()
         }));
         assert!(effects.contains(&Effect::FetchForms {
+            generation: state.requests.generation(),
             session_id: "ses_child".to_string()
         }));
     }
+    let generation = state.requests.generation();
     update(
         &mut state,
         Msg::PermissionsLoaded {
+            generation,
             session_id: "ses_child".to_string(),
             requests: Vec::new(),
         },

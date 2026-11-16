@@ -33,6 +33,33 @@ fn state(r: &Reader) -> R<State> {
 }
 
 #[test]
+fn a_newer_schema_is_rejected_without_changing_its_version_or_data() -> R {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    store.append(vec![created("e1", "s1")])?;
+    drop(store);
+    let path = dir.path().join("kernel.db");
+    let conn = rusqlite::Connection::open(&path)?;
+    let supported: u32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    conn.pragma_update(None, "user_version", supported + 1)?;
+    drop(conn);
+
+    assert!(matches!(
+        Store::open(dir.path()),
+        Err(Error::NewerSchema { found, supported: max }) if found == supported + 1 && max == supported
+    ));
+    let conn = rusqlite::Connection::open(&path)?;
+    let version: u32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    assert_eq!(version, supported + 1);
+    assert_eq!(
+        conn.query_row("SELECT count(*) FROM events WHERE id = 'e1'", [], |row| row
+            .get::<_, u32>(0))?,
+        1
+    );
+    Ok(())
+}
+
+#[test]
 fn failed_batch_writes_nothing() -> R {
     let dir = tempfile::tempdir()?;
     let mut store = Store::open(dir.path())?;

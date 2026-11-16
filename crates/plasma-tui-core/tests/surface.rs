@@ -83,7 +83,11 @@ fn every_operation_is_classified() {
 fn every_command_is_classified() {
     let kept = section("## Kept TUI commands");
     let deferred = section("## Deferred TUI commands");
-    let classified: BTreeSet<&str> = kept.iter().chain(deferred.iter()).copied().collect();
+    let classified: BTreeSet<&str> = kept
+        .iter()
+        .chain(deferred.iter())
+        .filter_map(|command| command.split_whitespace().next())
+        .collect();
     assert_eq!(
         classified.len(),
         kept.len() + deferred.len(),

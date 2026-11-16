@@ -2961,7 +2961,7 @@ pub struct PromptRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub resume: Option<bool>,
+    pub delivery: Option<crate::InputIntent>,
 }
 
 /// One `PromptInput.FileAttachment`: a `file://` URI and the `@path` mention

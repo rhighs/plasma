@@ -584,7 +584,7 @@ async fn drive(
                 text,
                 files: Vec::new(),
                 id: None,
-                resume: None,
+                delivery: None,
             },
         )
         .await

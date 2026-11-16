@@ -105,9 +105,11 @@ fn every_overlay_has_loading_error_empty_and_no_match_states() -> Test {
 #[test]
 fn permissions_queue_and_a_record_appears_only_after_the_answer() -> Test {
     let mut state = ready();
+    let generation = state.requests.generation();
     update(
         &mut state,
         Msg::PermissionsLoaded {
+            generation,
             session_id: "ses_1".to_string(),
             requests: vec![
                 permission("per_1", "ses_1", "shell", &["cargo test"])?,
@@ -174,9 +176,11 @@ fn a_form_rejects_an_empty_required_field_then_answers() -> Test {
         "Name the release",
         required_string("name", true),
     )?;
+    let generation = state.requests.generation();
     update(
         &mut state,
         Msg::FormsLoaded {
+            generation,
             session_id: "ses_1".to_string(),
             forms: vec![pending],
         },

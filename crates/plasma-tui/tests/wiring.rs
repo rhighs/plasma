@@ -166,13 +166,17 @@ async fn admission_sends_a_branded_stable_id_and_picked_files_as_uris() -> Test 
         start: 5,
         end: 17,
     }];
-    for files in [Vec::new(), files] {
+    for (intent, files) in [
+        (plasma_protocol::InputIntent::Steer, Vec::new()),
+        (plasma_protocol::InputIntent::Queue, files),
+    ] {
         let msg = execute(
             &client,
             None,
             Effect::AdmitPrompt {
                 client_id: "local-1".to_string(),
                 prompt_id: id.clone(),
+                intent,
                 session_id: "ses_new".to_string(),
                 text: "read @src/main.rs please".to_string(),
                 files,
@@ -192,7 +196,10 @@ async fn admission_sends_a_branded_stable_id_and_picked_files_as_uris() -> Test 
                 .starts_with("POST /api/session/ses_new/prompt ")
         );
         assert_eq!(request.body["id"], Value::String(id.clone()));
+        assert!(request.body.get("resume").is_none());
     }
+    assert_eq!(requests[0].body["delivery"], "steer");
+    assert_eq!(requests[1].body["delivery"], "queue");
     assert!(
         requests[0].body.get("files").is_none(),
         "no empty file list is sent"
@@ -204,6 +211,72 @@ async fn admission_sends_a_branded_stable_id_and_picked_files_as_uris() -> Test 
             "name": "src/main.rs",
             "mention": { "start": 5, "end": 17, "text": "@src/main.rs" }
         }])
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn receipt_reads_validate_identity_and_failed_ack_does_not_reject() -> Test {
+    let receipt = json!({
+        "sessionID": "ses_1", "requestID": "msg_1", "messageID": "msg_1",
+        "intent": "steer", "state": "consumed", "revision": 3, "firstStepID": "step_1"
+    });
+    let mut wrong = receipt.clone();
+    wrong["sessionID"] = json!("wrong");
+    let (url, handle) = serve(vec![
+        json!({"data": receipt}),
+        json!({"data": wrong}),
+        json!({"data": null}),
+        json!({}),
+    ])?;
+    let client = Client::new(Endpoint::parse(&url)?)?;
+    let fetch = || Effect::FetchInput {
+        session_id: "ses_1".into(),
+        input_id: "msg_1".into(),
+    };
+    assert!(
+        matches!(execute(&client, None, fetch()).await, Msg::InputReceiptLoaded(receipt) if receipt.first_step_id.as_deref() == Some("step_1"))
+    );
+    assert!(matches!(
+        execute(&client, None, fetch()).await,
+        Msg::InputReceiptFailed {
+            error: plasma_protocol::Error::Malformed(_),
+            ..
+        }
+    ));
+    assert!(matches!(
+        execute(&client, None, fetch()).await,
+        Msg::InputReceiptFailed {
+            error: plasma_protocol::Error::NotFound(_),
+            ..
+        }
+    ));
+    assert!(matches!(
+        execute(
+            &client,
+            None,
+            Effect::AdmitPrompt {
+                client_id: "local_1".into(),
+                prompt_id: "msg_1".into(),
+                intent: plasma_protocol::InputIntent::Steer,
+                session_id: "ses_1".into(),
+                text: "not safe to retry".into(),
+                files: Vec::new(),
+            }
+        )
+        .await,
+        Msg::PromptChecking { .. }
+    ));
+    let requests = recorded(handle)?;
+    assert!(
+        requests[0]
+            .line
+            .starts_with("GET /api/session/ses_1/input/msg_1 ")
+    );
+    assert!(
+        requests[3]
+            .line
+            .starts_with("POST /api/session/ses_1/prompt ")
     );
     Ok(())
 }
@@ -507,9 +580,11 @@ async fn a_picked_question_answer_posts_a_form_reply_the_schema_accepts() -> Tes
             }
         ]
     }))?;
+    let generation = state.requests.generation();
     update(
         &mut state,
         Msg::FormsLoaded {
+            generation,
             session_id: "ses_1".to_string(),
             forms: vec![pending],
         },

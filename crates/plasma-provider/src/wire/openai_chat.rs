@@ -191,11 +191,13 @@ pub(super) fn stream_error(e: &Value) -> Error {
     } else {
         format!("{msg} ({detail})")
     };
-    let busy = matches!(code.as_str(), "429" | "500" | "502" | "503" | "529")
-        || matches!(
-            kind,
-            "rate_limit_error" | "throttling_error" | "overloaded_error"
-        );
+    let busy = matches!(
+        code.as_str(),
+        "429" | "500" | "502" | "503" | "529" | "rate_limit_exceeded" | "server_error"
+    ) || matches!(
+        kind,
+        "rate_limit_error" | "throttling_error" | "overloaded_error"
+    );
     if busy {
         Error::Overloaded(msg)
     } else {

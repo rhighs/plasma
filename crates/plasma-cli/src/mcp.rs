@@ -87,10 +87,10 @@ async fn list(args: &[String]) -> Result<u8, String> {
             .unwrap_or_default(),
         None => Vec::new(),
     };
-    let live = |name: &str| {
+    let live = |f: &mcpcfg::Found| {
         running
             .iter()
-            .find(|r| r.name == name)
+            .find(|r| f.trusted && r.name == f.name)
             .map(|r| r.status.status.as_str())
     };
     let label = |f: &mcpcfg::Found| {
@@ -105,7 +105,7 @@ async fn list(args: &[String]) -> Result<u8, String> {
     if json {
         let rows: Vec<_> = all
             .iter()
-            .map(|f| serde_json::json!({ "name": f.name, "state": state(f), "status": live(&f.name), "transport": label(f), "file": f.file }))
+            .map(|f| serde_json::json!({ "name": f.name, "state": state(f), "status": live(f), "transport": label(f), "file": f.file }))
             .collect();
         println!("{}", serde_json::Value::Array(rows));
         return Ok(0);
@@ -126,7 +126,7 @@ async fn list(args: &[String]) -> Result<u8, String> {
             p.bold(&format!("{:<18}", f.name)),
             p.dim(&label(f))
         );
-        if live(&f.name) == Some("needs_auth") {
+        if live(f) == Some("needs_auth") {
             println!(
                 "{:<18} {}",
                 "",
@@ -251,19 +251,12 @@ async fn test(args: &[String]) -> Result<u8, String> {
 
 async fn start_one(name: &str) -> Result<plasma_mcp::Servers, String> {
     let all = mcpcfg::find(&cwd()?, &prompt::trusted())?;
-    let one: Vec<_> = all
-        .into_iter()
-        .filter(|f| f.name == name)
-        .map(|mut f| {
-            f.trusted = true;
-            f.cfg.enabled = None;
-            f
-        })
-        .collect();
-    if one.is_empty() {
-        return Err(format!("no MCP server named `{name}`; see plasma mcp list"));
-    }
-    let run = mcpcfg::resolve(&one)?.run;
+    let mut one = mcpcfg::select(&all, name)?
+        .ok_or_else(|| format!("no MCP server named `{name}`; see plasma mcp list"))?
+        .clone();
+    one.trusted = true;
+    one.cfg.enabled = None;
+    let run = mcpcfg::resolve(&[one])?.run;
     let http = plasma_provider::http_client().map_err(|e| e.to_string())?;
     let servers = plasma_mcp::Servers::start_with(run, &http, cwd()?, Some(creds()?));
     servers.settled(Duration::from_secs(30)).await;

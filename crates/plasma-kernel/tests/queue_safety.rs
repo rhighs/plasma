@@ -423,6 +423,121 @@ async fn restart_uses_captured_attachments_and_delivery_metadata() {
 }
 
 #[tokio::test]
+async fn idle_undelivered_prompts_survive_repeated_restart() {
+    for status in ["idle", "running"] {
+        let replay = Replay::new().await;
+        let dir = TempDir::new().unwrap();
+        let db = dir.path().join("store");
+        let k = Kernel::open(&db, replay.config(&dir)).unwrap();
+        let sid = session(&k, &dir).await;
+        k.shutdown().await;
+        drop(k);
+        let path = dir.path().join("attached.txt");
+        std::fs::write(&path, "changed bytes").unwrap();
+        let mut store = plasma_store::Store::open(&db).unwrap();
+        let new = |event_id: &str, event_kind: &str, data: Value| plasma_store::NewEvent {
+            id: event_id.into(),
+            aggregate_id: sid.clone(),
+            kind: event_kind.into(),
+            version: 1,
+            data,
+        };
+        store.append(vec![
+            new("claim", kind::SESSION_UPDATED, json!({"status":status,"claim":{"turn_id":"prior"}})),
+            new(&format!("prompt:{sid}:snapshot"), kind::PROMPT_QUEUED, json!({
+                "request_id":"snapshot", "text":"recover snapshot", "steer":true,
+                "files":[{"path":path,"text":"original bytes"}],
+                "synthetic":true, "description":"snapshot description", "metadata":{"source":"recovery"}
+            })),
+            new("admitted", plasma_store::input::UPDATED, json!({"request_id":"snapshot","admission":"steering"})),
+            new(&format!("prompt:{sid}:next"), kind::PROMPT_QUEUED, json!({"request_id":"next","text":"recover next","steer":false})),
+        ]).unwrap();
+        drop(store);
+
+        // On this current-thread runtime, shutdown aborts the recovered jobs
+        // before they run, after recovery has committed the idle state.
+        let recovered = Kernel::open(&db, replay.config(&dir)).unwrap();
+        assert_eq!(
+            plasma_store::Reader::open(&db)
+                .unwrap()
+                .session(&sid)
+                .unwrap()
+                .val
+                .unwrap()
+                .status,
+            "idle"
+        );
+        recovered.shutdown().await;
+        assert_eq!(
+            recovered.input(&sid, "snapshot").await.unwrap().unwrap()["state"],
+            "admitted"
+        );
+        assert!(replay.requests.lock().unwrap().is_empty());
+        drop(recovered);
+
+        let recovered = Kernel::open(&db, replay.config(&dir)).unwrap();
+        replay.received(1).await;
+        let sent = replay.requests.lock().unwrap()[0].to_string();
+        assert!(sent.contains("recover snapshot"));
+        assert!(sent.contains("original bytes"));
+        assert!(!sent.contains("changed bytes"));
+        assert!(!sent.contains("recover next"));
+        replay.gate.add_permits(2);
+        idle(&recovered, &sid).await;
+        assert_eq!(replay.requests.lock().unwrap().len(), 2);
+        assert!(
+            replay.requests.lock().unwrap()[1]
+                .to_string()
+                .contains("recover next")
+        );
+        let events = recovered.reader().await.unwrap().aggregate(&sid).unwrap();
+        for rid in ["snapshot", "next"] {
+            let receipt = recovered.input(&sid, rid).await.unwrap().unwrap();
+            assert_consumed(&recovered, &sid, &receipt, "nextTurn").await;
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|e| e.kind == kind::MESSAGE_CREATED && e.data["request_id"] == rid)
+                    .count(),
+                1
+            );
+            assert_eq!(
+                recovered.prompt(&sid, rid, "retry").await.unwrap(),
+                Admission::Duplicate
+            );
+        }
+        let snapshot = events
+            .iter()
+            .find(|e| e.kind == kind::MESSAGE_CREATED && e.data["request_id"] == "snapshot")
+            .unwrap();
+        assert_eq!(snapshot.data["synthetic"], true);
+        assert_eq!(snapshot.data["description"], "snapshot description");
+        assert_eq!(snapshot.data["metadata"], json!({"source":"recovery"}));
+        let receipt = recovered.input(&sid, "snapshot").await.unwrap().unwrap();
+        assert_eq!(receipt["intent"], "steer");
+        assert_eq!(receipt["admission"], "steering");
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| e.kind == kind::TURN_FINISHED && e.data["by"] == "restart")
+                .count(),
+            usize::from(status == "running")
+        );
+        recovered.shutdown().await;
+        drop(recovered);
+
+        let recovered = Kernel::open(&db, replay.config(&dir)).unwrap();
+        assert!(!recovered.running(&sid));
+        assert_eq!(
+            recovered.input(&sid, "snapshot").await.unwrap(),
+            Some(receipt)
+        );
+        assert_eq!(replay.requests.lock().unwrap().len(), 2);
+        recovered.shutdown().await;
+    }
+}
+
+#[tokio::test]
 async fn receipts_follow_actual_steering_and_next_turn_delivery() {
     let replay = Replay::new().await;
     let dir = TempDir::new().unwrap();

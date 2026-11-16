@@ -53,7 +53,7 @@ fn a_config_with_unknown_and_retired_keys_loads() -> R {
             "<leader>q".to_string()
         ]))
     );
-    let map = KeyMap::from_config(&cfg);
+    let map = KeyMap::from_config(&cfg)?;
     assert_eq!(map.sessions, Chord::Ctrl(KeyCode::Char('y')));
     assert_eq!(
         map.reasoning,

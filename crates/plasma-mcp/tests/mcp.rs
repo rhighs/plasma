@@ -3,9 +3,9 @@ use std::time::Duration;
 
 use plasma_mcp::{CallError, Servers, Transport};
 use serde_json::{Value, json};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 #[path = "support/common.rs"]
@@ -257,13 +257,21 @@ impl Http {
     }
 }
 
+struct Reader {
+    notify: mpsc::UnboundedSender<String>,
+    eof: oneshot::Receiver<std::io::Result<usize>>,
+}
+
 #[derive(Clone, Default)]
 struct Mode {
+    tool_name: Option<String>,
     modern: bool,
     sse: bool,
     token: Option<String>,
     expire: bool,
     versions: Option<Vec<String>>,
+    sessionless: bool,
+    readers: Option<mpsc::UnboundedSender<Reader>>,
 }
 
 fn mismatch(why: &str) -> String {
@@ -285,7 +293,32 @@ async fn handle(
     }
     match req.method.as_str() {
         "DELETE" => return reply(sock, "200 OK", &[], "").await,
-        "GET" => return reply(sock, "405 Method Not Allowed", &[], "").await,
+        "GET" => {
+            let Some(readers) = &mode.readers else {
+                return reply(sock, "405 Method Not Allowed", &[], "").await;
+            };
+            let (notify, mut rx) = mpsc::unbounded_channel::<String>();
+            let (closed, eof) = oneshot::channel();
+            let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n: ok\n\n";
+            if sock.write_all(head.as_bytes()).await.is_err() {
+                return;
+            }
+            let _ = readers.send(Reader { notify, eof });
+            let mut byte = [0];
+            loop {
+                tokio::select! {
+                    read = sock.read(&mut byte) => {
+                        let _ = closed.send(read);
+                        return;
+                    }
+                    Some(note) = rx.recv() => {
+                        if sock.write_all(format!("data: {note}\n\n").as_bytes()).await.is_err() {
+                            return;
+                        }
+                    }
+                }
+            }
+        }
         _ => {}
     }
     let m = body["method"].as_str().unwrap_or("");
@@ -324,16 +357,24 @@ async fn handle(
             }
             return;
         }
-    } else if m != "initialize"
+    } else if !mode.sessionless
+        && m != "initialize"
         && headers.get("mcp-session-id").map(String::as_str) != Some("sess-1")
     {
         return reply(sock, "400 Bad Request", &[], "no session").await;
     } else if mode.expire && m == "tools/call" {
         return reply(sock, "404 Not Found", &[], "gone").await;
     }
+    let mut call = body.clone();
+    if let Some(name) = &mode.tool_name
+        && m == "tools/call"
+        && body["params"]["name"] == *name
+    {
+        call["params"]["name"] = json!("echo");
+    }
     let out = logic::handle(
         &mut sc.lock().unwrap_or_else(PoisonError::into_inner),
-        &body,
+        &call,
     );
     if body.get("id").is_none() {
         return reply(sock, "202 Accepted", &[], "").await;
@@ -345,7 +386,12 @@ async fn handle(
     for n in notes {
         let _ = tx.send(n.to_string());
     }
-    let first = resp.first().cloned().unwrap_or(Value::Null);
+    let mut first = resp.first().cloned().unwrap_or(Value::Null);
+    if let Some(name) = &mode.tool_name
+        && m == "tools/list"
+    {
+        first["result"]["tools"][0]["name"] = json!(name);
+    }
     let status = if first["error"]["code"] == -32022 {
         "400 Bad Request"
     } else {
@@ -359,7 +405,7 @@ async fn handle(
             "application/json"
         },
     )];
-    if !mode.modern && m == "initialize" {
+    if !mode.modern && !mode.sessionless && m == "initialize" {
         h.push(("mcp-session-id", "sess-1"));
     }
     let b = if mode.sse {
@@ -401,6 +447,91 @@ async fn serve(mode: Mode) -> R<Http> {
         }
     });
     Ok(Http { url, seen })
+}
+
+#[tokio::test]
+async fn tool_name_separators_round_trip_without_changing_the_upstream_name() -> R {
+    let h = serve(Mode {
+        tool_name: Some("b__c".into()),
+        ..Mode::default()
+    })
+    .await?;
+    let other = serve(Mode {
+        tool_name: Some("c".into()),
+        ..Mode::default()
+    })
+    .await?;
+    let cfg = |name, h: &Http| {
+        plasma_mcp::parse(
+            name,
+            plasma_mcp::File {
+                url: Some(h.url.clone()),
+                ..plasma_mcp::File::default()
+            },
+            &|_| None,
+        )
+    };
+    let err = cfg("a__b", &other).err().ok_or("ambiguous name accepted")?;
+    assert!(err.contains("rename the server"));
+    assert!(other.posts("tools/list").is_empty());
+    let s = start(vec![
+        cfg("a", &h)?.ok_or("server missing")?,
+        cfg("a_b", &other)?.ok_or("server missing")?,
+    ])
+    .await?;
+    let tools = s.tools();
+    let t = tools
+        .iter()
+        .find(|t| t.name == "mcp__a__b__c")
+        .ok_or("tool missing")?;
+    let other_tool = tools
+        .iter()
+        .find(|t| t.name == "mcp__a_b__c")
+        .ok_or("other tool missing")?;
+    assert!(!other_tool.name.starts_with("mcp__a__"));
+    assert_eq!(
+        call(&s, &other_tool.name, json!({"text":"other"})).await?,
+        "echo:other"
+    );
+    assert_eq!(other.posts("tools/call")[0].body["params"]["name"], "c");
+    assert_eq!(
+        call(&s, &t.name, json!({"text":"original"})).await?,
+        "echo:original"
+    );
+    assert_eq!(h.posts("tools/call")[0].body["params"]["name"], "b__c");
+    Ok(())
+}
+
+#[tokio::test]
+async fn disconnect_closes_each_http_reader_with_and_without_a_session() -> R {
+    for sessionless in [false, true] {
+        let (readers, mut received) = mpsc::unbounded_channel();
+        let h = serve(Mode {
+            sessionless,
+            readers: Some(readers),
+            ..Mode::default()
+        })
+        .await?;
+        let s = start(vec![http_cfg(&h.url, None)]).await?;
+        for attempt in 0..3 {
+            if attempt > 0 {
+                assert!(s.connect("web"));
+                s.settled(Duration::from_secs(2)).await;
+            }
+            let reader = tokio::time::timeout(Duration::from_secs(2), received.recv())
+                .await?
+                .ok_or("missing reader")?;
+            assert!(s.disconnect("web").await);
+            assert_eq!(
+                tokio::time::timeout(Duration::from_secs(2), reader.eof).await???,
+                0
+            );
+            assert!(reader.notify.send("late notification".into()).is_err());
+            assert!(s.tools().is_empty());
+        }
+        s.shutdown().await;
+    }
+    Ok(())
 }
 
 #[tokio::test]

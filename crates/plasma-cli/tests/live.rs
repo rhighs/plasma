@@ -69,11 +69,25 @@ async fn provider(bodies: Arc<Mutex<Vec<String>>>) -> R<String> {
                 let mut out = String::from(
                     "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
                 );
-                for c in [
-                    json!({"choices":[{"index":0,"delta":{"content":"ok"}}]}),
-                    json!({"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}),
-                    json!({"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":3}}),
-                ] {
+                let request: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                let read = request["messages"].to_string().contains("POLICY_READ")
+                    && request["messages"].as_array().is_some_and(|messages| {
+                        messages
+                            .last()
+                            .is_some_and(|message| message["role"] == "user")
+                    });
+                let chunks = if read {
+                    vec![
+                        json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"policy-read","type":"function","function":{"name":"read","arguments":"{\"path\":\"private.txt\"}"}}]},"finish_reason":"tool_calls"}]}),
+                    ]
+                } else {
+                    vec![
+                        json!({"choices":[{"index":0,"delta":{"content":"ok"}}]}),
+                        json!({"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}),
+                        json!({"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":3}}),
+                    ]
+                };
+                for c in chunks {
                     out.push_str(&chunk(c));
                 }
                 out.push_str("data: [DONE]\n\n");
@@ -242,7 +256,7 @@ async fn turn(s: &Srv, text: &str) -> R<String> {
                 text: text.to_owned(),
                 files: Vec::new(),
                 id: None,
-                resume: None,
+                delivery: None,
             },
         )
         .await?;
@@ -252,6 +266,75 @@ async fn turn(s: &Srv, text: &str) -> R<String> {
     .await?;
     let body = s.bodies.lock().map_err(|e| e.to_string())?[before].clone();
     Ok(body)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shared_daemon_enforces_each_projects_policy_at_tool_execution() -> R {
+    let s = start().await?;
+    let root = s.home.parent().ok_or("missing root")?;
+    let project_a = root.join("project-a");
+    let project_b = root.join("project-b");
+    for project in [&project_a, &project_b] {
+        std::fs::create_dir_all(project.join(".plasma"))?;
+    }
+    std::fs::write(
+        project_a.join(".plasma/config.toml"),
+        "[[rule]]\ntool='read'\npattern='private.txt'\naction='allow'\n",
+    )?;
+    std::fs::write(
+        project_b.join(".plasma/config.toml"),
+        "[[rule]]\ntool='read'\npattern='private.txt'\naction='deny'\n",
+    )?;
+    std::fs::write(project_a.join("private.txt"), "PUBLIC_A")?;
+    std::fs::write(project_b.join("private.txt"), "PRIVATE_B_SENTINEL")?;
+    let trusted = project_a
+        .join(".plasma")
+        .display()
+        .to_string()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"");
+    std::fs::write(
+        s.home.join(".plasma/trusted.toml"),
+        format!("trusted = [\"{trusted}\"]\n"),
+    )?;
+    for (project, expected) in [(&project_a, "PUBLIC_A"), (&project_b, "denied:")] {
+        let id = s
+            .client
+            .create_session(&SessionCreateRequest {
+                location: Some(plasma_protocol::types::LocationRef {
+                    directory: project.display().to_string(),
+                }),
+                ..SessionCreateRequest::default()
+            })
+            .await?
+            .id;
+        let before = s.bodies.lock().map_err(|error| error.to_string())?.len();
+        s.client
+            .prompt(
+                &id,
+                &PromptRequest {
+                    text: "POLICY_READ".into(),
+                    files: vec![],
+                    id: None,
+                    delivery: None,
+                },
+            )
+            .await?;
+        until("tool result in followup", || async {
+            s.bodies
+                .lock()
+                .is_ok_and(|bodies| bodies.len() >= before + 2)
+        })
+        .await?;
+        let bodies = s.bodies.lock().map_err(|error| error.to_string())?;
+        assert!(
+            bodies[before + 1].contains(expected),
+            "{}",
+            bodies[before + 1]
+        );
+        assert!(!bodies[before + 1].contains("PRIVATE_B_SENTINEL"));
+    }
+    Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

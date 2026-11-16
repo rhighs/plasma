@@ -75,6 +75,39 @@ fn header<'a>(req: &'a str, name: &str) -> Option<&'a str> {
     })
 }
 
+#[tokio::test]
+async fn malformed_credentials_never_expose_source_tokens() -> Test {
+    let dir = tmp("malformed")?;
+    let path = dir.join("chatgpt.toml");
+    let http = http_client()?;
+    let offline = oauth("http://127.0.0.1:1");
+    for source in [
+        "access = \"ACCESS_SENTINEL\" REFRESH_SENTINEL ACCOUNT_SENTINEL",
+        "access = \"ACCESS_SENTINEL\"\nrefresh = \"REFRESH_SENTINEL\"\naccount = \"ACCOUNT_SENTINEL\"\nexpires = \"EXPIRY_SENTINEL\"\n",
+    ] {
+        std::fs::write(&path, source)?;
+        let error = access(&http, &offline, &dir)
+            .await
+            .err()
+            .ok_or("accepted invalid credentials")?;
+        assert!(matches!(error, Error::Auth(_)));
+        for rendered in [error.to_string(), format!("{error:?}")] {
+            assert!(rendered.contains("invalid credential TOML"));
+            assert!(rendered.contains("chatgpt.toml"));
+            for secret in [
+                "ACCESS_SENTINEL",
+                "REFRESH_SENTINEL",
+                "ACCOUNT_SENTINEL",
+                "EXPIRY_SENTINEL",
+            ] {
+                assert!(!rendered.contains(secret), "{rendered}");
+            }
+        }
+    }
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
 #[test]
 fn the_login_url_matches_the_codex_flow() -> Test {
     let gpt = login_url(&OAuth::default())?;

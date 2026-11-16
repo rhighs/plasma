@@ -111,7 +111,19 @@ impl Kernel {
         spec: AgentSpec,
         cancel: &CancellationToken,
     ) -> Result<AgentResult> {
-        let (t, token) = self.start_task(parent, spec, false, Some(cancel)).await?;
+        self.run_agent_with_effort(parent, spec, None, cancel).await
+    }
+
+    pub(crate) async fn run_agent_with_effort(
+        &self,
+        parent: &str,
+        spec: AgentSpec,
+        effort: Option<&str>,
+        cancel: &CancellationToken,
+    ) -> Result<AgentResult> {
+        let (t, token) = self
+            .start_task(parent, spec, effort, false, Some(cancel))
+            .await?;
         self.finish_task(t, token).await
     }
 
@@ -209,7 +221,7 @@ impl Kernel {
         };
         if bg {
             let (t, token) = self
-                .start_task(parent, spec, true, None)
+                .start_task(parent, spec, None, true, None)
                 .await
                 .map_err(fail)?;
             let text = format!(
@@ -220,7 +232,7 @@ impl Kernel {
             return Ok(output(text));
         }
         let (t, token) = self
-            .start_task(parent, spec, false, Some(cancel))
+            .start_task(parent, spec, None, false, Some(cancel))
             .await
             .map_err(fail)?;
         let r = self.finish_task(t, token).await.map_err(fail)?;
@@ -273,6 +285,7 @@ impl Kernel {
         &self,
         parent: &str,
         spec: AgentSpec,
+        effort: Option<&str>,
         background: bool,
         scope: Option<&CancellationToken>,
     ) -> Result<(Task, CancellationToken)> {
@@ -286,12 +299,41 @@ impl Kernel {
                     .ok_or_else(|| Error::Agent(format!("unknown agent type `{a}`")))
             })
             .transpose()?;
-        let model = [spec.model.as_deref(), def.and_then(|d| d.model.as_deref())]
-            .into_iter()
-            .flatten()
-            .find(|m| m.contains('/'))
-            .map(str::to_owned)
+        if let Some(model) = &spec.model
+            && !model.contains('/')
+        {
+            return Err(Error::NoModel(format!(
+                "unsupported model or tier `{model}`: use a configured `<cell>/<model>`"
+            )));
+        }
+        let mut model = spec
+            .model
+            .clone()
+            .or_else(|| {
+                def.and_then(|d| d.model.clone())
+                    .filter(|m| m.contains('/'))
+            })
             .or(p.model);
+        if let Some(effort) = effort {
+            let selected = model
+                .as_deref()
+                .or(self.inner.cfg.model.as_deref())
+                .ok_or_else(|| Error::NoModel("no model selected for agent effort".into()))?;
+            let selected = self.describe_model(selected)?;
+            model = Some(format!("{}#{effort}", selected.full));
+        }
+        if (effort.is_some() || spec.model.as_ref().is_some_and(|m| m.contains('#')))
+            && let Some(model) = &model
+        {
+            let selected = self.describe_model(model)?;
+            let levels = selected.cell.levels(&selected.id);
+            if !levels.efforts.contains(&selected.effort) {
+                return Err(Error::NoModel(format!(
+                    "{} does not support effort `{}`",
+                    selected.full, selected.effort
+                )));
+            }
+        }
         let child = self
             .create(NewSession {
                 title: spec.description.clone(),

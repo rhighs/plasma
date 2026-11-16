@@ -394,6 +394,7 @@ pub struct Renderer {
     clickable: bool,
     /// A finished run of several calls folds to one summary row.
     compact: bool,
+    included_prompts: BTreeSet<String>,
 }
 
 impl Renderer {
@@ -410,6 +411,14 @@ impl Renderer {
             folds: 0,
             clickable: false,
             compact: false,
+            included_prompts: BTreeSet::new(),
+        }
+    }
+
+    pub fn set_included_prompts(&mut self, ids: BTreeSet<String>) {
+        if self.included_prompts != ids {
+            self.included_prompts = ids;
+            self.cache.clear();
         }
     }
 
@@ -766,7 +775,25 @@ impl Renderer {
 
     fn render_block(&mut self, block: &Block, now: f64, width: u16) -> Vec<Line<'static>> {
         match &block.kind {
-            BlockKind::User { text } => self.render_user(text, width),
+            BlockKind::User { text } => {
+                let mut lines = self.render_user(text, width);
+                if self.included_prompts.contains(&block.id.message_id) {
+                    lines[0] = clip_line(
+                        Line::from(vec![
+                            Span::styled(
+                                "You",
+                                self.theme
+                                    .style(TextRole::Prompt)
+                                    .add_modifier(Modifier::BOLD),
+                            ),
+                            Span::styled(" · included in step", self.theme.style(TextRole::Dim)),
+                        ]),
+                        width,
+                        self.theme,
+                    );
+                }
+                lines
+            }
             BlockKind::Text { text, .. } => indent(
                 self.markdown.render(
                     &block.id,
@@ -1142,6 +1169,19 @@ impl Renderer {
             spans.append(&mut first.spans);
             *first = Line::from(spans);
         }
+        lines.insert(
+            0,
+            clip_line(
+                Line::from(Span::styled(
+                    "You",
+                    self.theme
+                        .style(TextRole::Prompt)
+                        .add_modifier(Modifier::BOLD),
+                )),
+                width,
+                self.theme,
+            ),
+        );
         lines
     }
 

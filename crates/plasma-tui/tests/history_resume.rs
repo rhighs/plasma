@@ -267,7 +267,7 @@ async fn real_server_history_survives_fresh_clients_and_restart() -> R {
                     text: format!("history-prompt-{turn:03}"),
                     files: Vec::new(),
                     id: None,
-                    resume: None,
+                    delivery: None,
                 },
             )
             .await?;

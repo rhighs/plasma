@@ -10,7 +10,10 @@ fn prompt_then_replay() -> Result<plasma_tui_core::AppState, Box<dyn Error>> {
     let mut state = ready();
     let effects = submitted(&mut state, "Fix it");
     assert!(matches!(effects.as_slice(), [Effect::AdmitPrompt { .. }]));
-    let item = admitted_item("msg_user", "Fix it")?;
+    let [Effect::AdmitPrompt { prompt_id, .. }] = effects.as_slice() else {
+        return Err("expected an admission effect".into());
+    };
+    let item = admitted_item(prompt_id, "Fix it")?;
     update(
         &mut state,
         Msg::PromptAdmitted {
@@ -18,6 +21,12 @@ fn prompt_then_replay() -> Result<plasma_tui_core::AppState, Box<dyn Error>> {
             item: Box::new(item),
         },
     );
+    let receipt = serde_json::from_value(serde_json::json!({
+        "sessionID": "ses_1", "requestID": prompt_id, "messageID": "msg_user",
+        "intent": "steer", "state": "consumed", "revision": 3,
+        "firstStepID": "step_1", "turnID": "turn_1"
+    }))?;
+    update(&mut state, Msg::InputReceiptLoaded(receipt));
     replay(&mut state, "stream.jsonl")?;
     Ok(state)
 }
@@ -27,7 +36,7 @@ fn replay_produces_ordered_stable_blocks() -> Test {
     let state = prompt_then_replay()?;
     let blocks = state.blocks();
     let ids: Vec<String> = blocks.iter().map(|block| block.id.to_string()).collect();
-    assert_eq!(ids, ["msg_user:0", "msg_a:0", "msg_a:1", "msg_a:2"]);
+    assert_eq!(ids, ["msg_tui_local-1:0", "msg_a:0", "msg_a:1", "msg_a:2"]);
     assert!(matches!(
         &blocks[0].kind,
         BlockKind::User { text } if text == "Fix it"

@@ -16,6 +16,7 @@ mod input;
 pub mod mcpcfg;
 pub mod mcpimport;
 mod notify;
+pub mod permission;
 pub mod prompt;
 mod session_errors;
 pub mod skill;
@@ -1345,6 +1346,7 @@ impl Kernel {
     /// directory.
     fn rules(&self, sid: &str, dir: &str) -> Result<Rules> {
         let mut rules = self.inner.cfg.rules.clone();
+        permission::project(Path::new(dir), &mut rules).map_err(Error::Config)?;
         for (tool, pattern) in self.read().grants(&[sid, &project_scope(dir)])? {
             rules.push(
                 Rule::exact(&tool, &pattern, Action::Allow)
@@ -1469,72 +1471,68 @@ fn write_loop(
     }
 }
 
-/// A running session's newest claim names the turn it was running. Its open
-/// step fails, and the prompts of a top-level session that were queued but
-/// never delivered are returned to queue again in order.
+/// Interrupt running turns and requeue undelivered top-level prompts,
+/// including those admitted while idle.
 fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
     let read = store.reader()?;
     let mut queued = Vec::new();
-    for s in read
-        .sessions()?
-        .val
-        .into_iter()
-        .filter(|s| s.status == "running")
-    {
+    for s in read.sessions()?.val {
         let evs = read.aggregate(&s.id)?;
-        let turn_id = evs
-            .iter()
-            .rev()
-            .find_map(|e| {
-                (e.kind == kind::SESSION_UPDATED)
-                    .then(|| e.data.pointer("/claim/turn_id").cloned())
-                    .flatten()
-            })
-            .unwrap_or(Value::Null);
-        let mut out = Vec::new();
-        if let Some(open) = evs
-            .iter()
-            .rev()
-            .take_while(|e| e.kind != kind::STEP_FINISHED && e.kind != kind::STEP_FAILED)
-            .find(|e| e.kind == kind::STEP_STARTED)
-        {
-            out.push(ev(
-                &s.id,
-                kind::STEP_FAILED,
-                json!({
-                    "turn_id": open.data.get("turn_id"),
-                    "step": open.data.get("step"),
-                    "message_id": open.data.get("message_id"),
-                    "error": "Step interrupted",
-                    "aborted": true,
-                    "by": "restart",
-                    "retryable": true,
-                }),
-            ));
-        }
-        for queued in evs.iter().filter(|e| e.kind == kind::PROMPT_QUEUED) {
-            if let Some(rid) = queued.data["request_id"].as_str()
-                && let Some(receipt) = read.input(&s.id, rid)?.val
-                && receipt["state"] == "delivered"
+        if s.status == "running" {
+            let turn_id = evs
+                .iter()
+                .rev()
+                .find_map(|e| {
+                    (e.kind == kind::SESSION_UPDATED)
+                        .then(|| e.data.pointer("/claim/turn_id").cloned())
+                        .flatten()
+                })
+                .unwrap_or(Value::Null);
+            let mut out = Vec::new();
+            if let Some(open) = evs
+                .iter()
+                .rev()
+                .take_while(|e| e.kind != kind::STEP_FINISHED && e.kind != kind::STEP_FAILED)
+                .find(|e| e.kind == kind::STEP_STARTED)
             {
-                out.push(ev(&s.id, plasma_store::input::UPDATED, json!({
+                out.push(ev(
+                    &s.id,
+                    kind::STEP_FAILED,
+                    json!({
+                        "turn_id": open.data.get("turn_id"),
+                        "step": open.data.get("step"),
+                        "message_id": open.data.get("message_id"),
+                        "error": "Step interrupted",
+                        "aborted": true,
+                        "by": "restart",
+                        "retryable": true,
+                    }),
+                ));
+            }
+            for queued in evs.iter().filter(|e| e.kind == kind::PROMPT_QUEUED) {
+                if let Some(rid) = queued.data["request_id"].as_str()
+                    && let Some(receipt) = read.input(&s.id, rid)?.val
+                    && receipt["state"] == "delivered"
+                {
+                    out.push(ev(&s.id, plasma_store::input::UPDATED, json!({
                     "request_id": rid, "state": "rejected", "reason": {
                         "type": "restart", "message": "Server restarted before provider dispatch."
                     }
                 })));
+                }
             }
-        }
-        out.push(ev(
+            out.push(ev(
             &s.id,
             kind::TURN_FINISHED,
             json!({ "turn_id": turn_id, "reason": "interrupted", "by": "restart", "retryable": true }),
         ));
-        out.push(ev(
-            &s.id,
-            kind::SESSION_UPDATED,
-            json!({ "status": "idle" }),
-        ));
-        store.append(out)?;
+            out.push(ev(
+                &s.id,
+                kind::SESSION_UPDATED,
+                json!({ "status": "idle" }),
+            ));
+            store.append(out)?;
+        }
         if s.parent_id.is_some() {
             continue;
         }

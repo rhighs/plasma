@@ -20,6 +20,13 @@ pub struct Reg {
 
 pub fn read(path: &Path) -> Option<Reg> {
     let v: serde_json::Value = toml::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+    if v.get("pid").is_some()
+        && !v["pid"]
+            .as_u64()
+            .is_some_and(|pid| (2..=i32::MAX as u64).contains(&pid))
+    {
+        return None;
+    }
     Some(Reg {
         url: v["url"].as_str()?.to_owned(),
         password: v["password"].as_str()?.to_owned(),
@@ -30,6 +37,9 @@ pub fn read(path: &Path) -> Option<Reg> {
 }
 
 pub fn alive(pid: u32) -> bool {
+    if pid < 2 {
+        return false;
+    }
     let Ok(p) = i32::try_from(pid) else {
         return false;
     };
@@ -37,6 +47,9 @@ pub fn alive(pid: u32) -> bool {
 }
 
 fn signal(pid: u32, sig: Signal) -> Result<(), String> {
+    if pid < 2 {
+        return Err("refusing to signal a process group or init process".into());
+    }
     let p = i32::try_from(pid).map_err(|e| e.to_string())?;
     kill(Pid::from_raw(p), sig).map_err(|e| format!("cannot signal pid {pid}: {e}"))
 }
@@ -128,6 +141,9 @@ async fn spawn(l: &Loaded, yolo: bool) -> Result<Reg, String> {
     let mut exited = None;
     loop {
         if let Some(r) = live(&reg).await {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
             return Ok(r);
         }
         if exited.is_none() && child.try_wait().map_err(|e| e.to_string())?.is_some() {
@@ -229,4 +245,33 @@ pub async fn connect() -> Result<(String, String), String> {
         return Ok((r.url, r.password));
     }
     ensure(&l, l.yolo).await
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn registry_rejects_process_group_and_invalid_pids_without_signalling()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path().join("server.toml");
+        for pid in ["0", "1", "-1", "2147483648", "'bad'"] {
+            std::fs::write(
+                &path,
+                format!("url='http://127.0.0.1:1'\npassword='synthetic'\npid={pid}\n"),
+            )?;
+            assert!(super::read(&path).is_none(), "{pid}");
+        }
+        assert!(!super::alive(0));
+        assert!(!super::alive(1));
+        assert!(super::signal(0, nix::sys::signal::Signal::SIGTERM).is_err());
+        std::fs::write(
+            &path,
+            "url='http://127.0.0.1:1'\npassword='synthetic'\npid=123\n",
+        )?;
+        assert_eq!(
+            super::read(&path).ok_or("missing valid registry")?.pid,
+            Some(123)
+        );
+        Ok(())
+    }
 }

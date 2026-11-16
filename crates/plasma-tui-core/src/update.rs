@@ -82,7 +82,9 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             {
                 state.system_stats = None;
             }
-            stem_poll(state, now)
+            let mut effects = stem_poll(state, now);
+            effects.extend(reconcile_inputs(state, false));
+            effects
         }
         Msg::Shutdown => {
             state.connection.shutdown();
@@ -98,12 +100,42 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         Msg::SessionCreated { info, text } => session_created(state, &info, text),
         Msg::SessionCreateFailed { text, message } => {
             state.creating = None;
+            state.creating_intent = None;
             if state.composer.draft().trim().is_empty() {
                 state.composer.editor_mut().set_text(text);
             }
             state.notice = Some(Notice::error(format!(
                 "could not create a session: {message}"
             )));
+            Vec::new()
+        }
+        Msg::PromptChecking { client_id } => {
+            if let Some(entry) = state.composer.pending_mut(&client_id) {
+                entry.submission = crate::prompt::PromptSubmission::Checking;
+            }
+            reconcile_inputs(state, false)
+        }
+        Msg::InputReceiptLoaded(receipt) => {
+            state.input_fetches.remove(&receipt.request_id);
+            apply_receipt(state, receipt)
+        }
+        Msg::InputReceiptFailed {
+            session_id,
+            input_id,
+            error,
+        } => {
+            state.input_fetches.remove(&input_id);
+            state
+                .input_checks
+                .insert(input_id.clone(), state.connection.now());
+            let known = state.queued.contains_key(&input_id)
+                || state
+                    .composer
+                    .pending()
+                    .any(|entry| entry.prompt_id == input_id && entry.session_id == session_id);
+            if !known && matches!(error, plasma_protocol::Error::NotFound(_)) {
+                state.input_missing.insert(input_id);
+            }
             Vec::new()
         }
         Msg::RetryPrompt { rejection_id } => retry_prompt(state, &rejection_id),
@@ -143,11 +175,17 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             {
                 return Vec::new();
             }
-            let messages = messages.iter().map(TranscriptMessage::from_wire).collect();
-            state
-                .transcript
-                .replace_messages(&session_id, messages, cursor.as_deref());
-            Vec::new()
+            let messages = history_messages(state, &session_id, &messages);
+            state.transcript.replace_messages(
+                &session_id,
+                messages,
+                cursor.as_deref(),
+                state
+                    .message_positions
+                    .remove(&session_id)
+                    .unwrap_or_else(|| state.transcript.revision()),
+            );
+            reconcile_inputs(state, false)
         }
         Msg::ActiveLoaded {
             sessions,
@@ -165,11 +203,11 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 return Vec::new();
             }
             state.history_prepended |= state.active_session.as_deref() == Some(&session_id);
-            let messages = messages.iter().map(TranscriptMessage::from_wire).collect();
+            let messages = history_messages(state, &session_id, &messages);
             state
                 .transcript
                 .prepend_messages(&session_id, messages, cursor.as_deref());
-            Vec::new()
+            reconcile_inputs(state, false)
         }
         Msg::OlderMessagesFailed {
             session_id,
@@ -218,11 +256,28 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         Msg::PermissionsLoaded {
             session_id,
             requests,
+            generation,
         } => {
+            if generation != state.requests.generation() {
+                return vec![Effect::FetchPermissions {
+                    session_id,
+                    generation: state.requests.generation(),
+                }];
+            }
             state.requests.replace_permissions(&session_id, requests);
             Vec::new()
         }
-        Msg::FormsLoaded { session_id, forms } => {
+        Msg::FormsLoaded {
+            session_id,
+            forms,
+            generation,
+        } => {
+            if generation != state.requests.generation() {
+                return vec![Effect::FetchForms {
+                    session_id,
+                    generation: state.requests.generation(),
+                }];
+            }
             state.requests.replace_forms(&session_id, forms);
             Vec::new()
         }
@@ -262,9 +317,11 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 .flat_map(|session_id| {
                     [
                         Effect::FetchPermissions {
+                            generation: state.requests.generation(),
                             session_id: session_id.clone(),
                         },
                         Effect::FetchForms {
+                            generation: state.requests.generation(),
                             session_id: session_id.clone(),
                         },
                         Effect::FetchTasks { session_id },
@@ -552,9 +609,13 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             // there; refetch so the queue shows the truth instead of a guess.
             vec![
                 Effect::FetchPermissions {
+                    generation: state.requests.generation(),
                     session_id: session_id.clone(),
                 },
-                Effect::FetchForms { session_id },
+                Effect::FetchForms {
+                    session_id,
+                    generation: state.requests.generation(),
+                },
                 fetch_active(state),
             ]
         }
@@ -1290,7 +1351,9 @@ pub(crate) fn select_session(state: &mut AppState, session_id: &str) -> Vec<Effe
     if !state.connection.is_connected() {
         return Vec::new();
     }
-    refetch_active(state)
+    let mut effects = refetch_active(state);
+    effects.extend(reconcile_inputs(state, true));
+    effects
 }
 
 pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect> {
@@ -2059,6 +2122,7 @@ fn connected(state: &mut AppState) -> Vec<Effect> {
 fn resync(state: &mut AppState) -> Vec<Effect> {
     state.workflow.clear_live();
     let mut effects = refetch_active(state);
+    effects.extend(reconcile_inputs(state, true));
     // A request in another session may have been answered while the stream
     // was down; its reply event is lost, so re-read every queue still held.
     let active = state.active_session.clone();
@@ -2071,9 +2135,13 @@ fn resync(state: &mut AppState) -> Vec<Effect> {
         .collect();
     for session_id in others {
         effects.push(Effect::FetchPermissions {
+            generation: state.requests.generation(),
             session_id: session_id.clone(),
         });
-        effects.push(Effect::FetchForms { session_id });
+        effects.push(Effect::FetchForms {
+            session_id,
+            generation: state.requests.generation(),
+        });
     }
     effects
 }
@@ -2085,6 +2153,9 @@ fn fetch_newest(state: &mut AppState, session_id: String, limit: usize) -> Effec
         .get(&session_id)
         .map_or(1, |newest| newest.saturating_add(1));
     state.message_fetches.insert(session_id.clone(), generation);
+    state
+        .message_positions
+        .insert(session_id.clone(), state.transcript.revision());
     Effect::FetchMessages {
         session_id,
         limit: limit as u32,
@@ -2151,9 +2222,11 @@ fn refetch_active(state: &mut AppState) -> Vec<Effect> {
         },
         messages,
         Effect::FetchPermissions {
+            generation: state.requests.generation(),
             session_id: session_id.clone(),
         },
         Effect::FetchForms {
+            generation: state.requests.generation(),
             session_id: session_id.clone(),
         },
         Effect::FetchTasks {
@@ -2214,6 +2287,7 @@ fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
         }
         state.composer.clear_draft();
         state.creating = Some(draft.clone());
+        state.creating_intent = Some(state.composer.delivery());
         state.notice = None;
         return vec![Effect::CreateSession {
             text: draft,
@@ -2237,23 +2311,14 @@ fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
     let Some(submitted) = state.composer.submit(&session_id) else {
         return Vec::new();
     };
-    let now = state.connection.now();
-    state.transcript.upsert(
-        &session_id,
-        TranscriptMessage {
-            id: submitted.client_id.clone(),
-            created: now,
-            kind: MessageKind::User {
-                text: submitted.text.clone(),
-            },
-            local: true,
-            revision: 0,
-        },
-    );
     command_word_hint(state, &submitted.text);
+    if let Some(entry) = state.composer.pending_mut(&submitted.client_id) {
+        entry.created = state.connection.now();
+    }
     vec![Effect::AdmitPrompt {
         client_id: submitted.client_id,
         prompt_id: submitted.prompt_id,
+        intent: submitted.intent,
         session_id,
         text: submitted.text,
         files: submitted.files,
@@ -2277,6 +2342,10 @@ fn command_word_hint(state: &mut AppState, text: &str) {
 fn session_created(state: &mut AppState, info: &SessionInfo, text: String) -> Vec<Effect> {
     state.sessions.insert(info);
     state.creating = None;
+    let intent = state
+        .creating_intent
+        .take()
+        .unwrap_or_else(|| state.composer.delivery());
     state.notice = None;
     state.carry = Carry::default();
     // The submitted prompt left the editor when the create was sent, so any
@@ -2300,24 +2369,17 @@ fn session_created(state: &mut AppState, info: &SessionInfo, text: String) -> Ve
         });
         return effects;
     }
-    let submitted = state.composer.submit_text(&info.id, text);
-    let now = state.connection.now();
-    state.transcript.upsert(
-        &info.id,
-        TranscriptMessage {
-            id: submitted.client_id.clone(),
-            created: now,
-            kind: MessageKind::User {
-                text: submitted.text.clone(),
-            },
-            local: true,
-            revision: 0,
-        },
-    );
+    let mut submitted = state.composer.submit_text(&info.id, text);
+    submitted.intent = intent;
     command_word_hint(state, &submitted.text);
+    if let Some(entry) = state.composer.pending_mut(&submitted.client_id) {
+        entry.created = state.connection.now();
+        entry.intent = intent;
+    }
     effects.push(Effect::AdmitPrompt {
         client_id: submitted.client_id,
         prompt_id: submitted.prompt_id,
+        intent: submitted.intent,
         session_id: info.id.clone(),
         text: submitted.text,
         files: submitted.files,
@@ -2326,34 +2388,294 @@ fn session_created(state: &mut AppState, info: &SessionInfo, text: String) -> Ve
 }
 
 fn admit_prompt(state: &mut AppState, client_id: &str, item: &InboxUser) -> Vec<Effect> {
-    let Some(entry) = state.composer.admit(client_id) else {
+    if let Some(entry) = state.composer.pending_mut(client_id)
+        && entry.session_id == item.session_id
+        && entry.prompt_id == item.id
+    {
+        entry.submission = crate::prompt::PromptSubmission::Accepted;
+    }
+    reconcile_inputs(state, false)
+}
+
+fn reconcile_inputs(state: &mut AppState, force: bool) -> Vec<Effect> {
+    if !state.connection.is_connected() {
         return Vec::new();
-    };
-    state.transcript.remove(&entry.session_id, &entry.client_id);
-    state.transcript.admit(
-        &entry.session_id,
-        TranscriptMessage {
-            id: item.id.clone(),
-            created: item.time.created,
-            kind: MessageKind::User {
-                text: item.payload.text.clone(),
-            },
-            local: false,
-            revision: 0,
-        },
+    }
+    let mut pending: std::collections::BTreeMap<String, String> = state
+        .composer
+        .pending()
+        .map(|entry| (entry.prompt_id.clone(), entry.session_id.clone()))
+        .collect();
+    pending.extend(
+        state
+            .queued
+            .iter()
+            .filter(|(_, item)| !item.synthetic)
+            .map(|(id, item)| (id.clone(), item.session_id.clone())),
     );
+    pending.extend(state.transcript.user_ids().into_iter().filter(|(id, _)| {
+        !state.input_receipts.contains_key(id) && !state.input_missing.contains(id)
+    }));
+    state.input_checks.retain(|id, _| pending.contains_key(id));
+    let now = state.connection.now();
+    let mut pending: Vec<_> = pending
+        .into_iter()
+        .filter(|(id, _)| {
+            !state.input_fetches.contains(id)
+                && (force
+                    || state
+                        .input_checks
+                        .get(id)
+                        .is_none_or(|last| now - last >= 2_000.0))
+        })
+        .collect();
+    pending.sort_by(|(left, _), (right, _)| {
+        state
+            .input_checks
+            .get(left)
+            .copied()
+            .unwrap_or_default()
+            .total_cmp(&state.input_checks.get(right).copied().unwrap_or_default())
+    });
+    pending
+        .into_iter()
+        .take(16_usize.saturating_sub(state.input_fetches.len()))
+        .map(|(input_id, session_id)| {
+            state.input_fetches.insert(input_id.clone());
+            state.input_checks.insert(input_id.clone(), now);
+            Effect::FetchInput {
+                session_id,
+                input_id,
+            }
+        })
+        .collect()
+}
+
+fn receipt_terminal(receipt: &plasma_protocol::InputReceipt) -> bool {
+    use plasma_protocol::InputState;
+    matches!(receipt.state, InputState::Cancelled | InputState::Rejected)
+        || receipt.state == InputState::Consumed && receipt.first_step_id.is_some()
+}
+
+fn apply_receipt(state: &mut AppState, receipt: plasma_protocol::InputReceipt) -> Vec<Effect> {
+    let id = receipt.request_id.clone();
+    if let Some(previous) = state.input_receipts.get(&id) {
+        if previous.session_id != receipt.session_id {
+            return Vec::new();
+        }
+        if previous.revision > receipt.revision || receipt_terminal(previous) {
+            return finish_receipt(state, previous.clone());
+        }
+    }
+    if state
+        .composer
+        .pending()
+        .any(|entry| entry.prompt_id == id && entry.session_id != receipt.session_id)
+        || state
+            .queued
+            .get(&id)
+            .is_some_and(|item| item.session_id != receipt.session_id)
+    {
+        return Vec::new();
+    }
+    state.input_receipts.insert(id.clone(), receipt.clone());
+    if !receipt_terminal(&receipt) {
+        if let Some(message) = state.transcript.message(&receipt.session_id, &id)
+            && let MessageKind::User { text } = &message.kind
+        {
+            state
+                .queued
+                .entry(id.clone())
+                .or_insert_with(|| crate::app::QueuedItem {
+                    created: message.created,
+                    files: Vec::new(),
+                    session_id: receipt.session_id.clone(),
+                    synthetic: false,
+                    text: text.clone(),
+                    description: None,
+                    source: None,
+                    status: None,
+                });
+            state.transcript.hide(&receipt.session_id, &id);
+        }
+        return Vec::new();
+    }
+    // Consumption may race the admission response or even the enqueued event.
+    finish_receipt(state, receipt)
+}
+
+fn finish_receipt(state: &mut AppState, receipt: plasma_protocol::InputReceipt) -> Vec<Effect> {
+    use plasma_protocol::InputState;
+    if !receipt_terminal(&receipt) {
+        return Vec::new();
+    }
+    let id = &receipt.request_id;
+    state.input_checks.remove(id);
+    let queued = state.queued.remove(id);
+    let local = state
+        .composer
+        .pending()
+        .find(|entry| entry.prompt_id == *id && entry.session_id == receipt.session_id)
+        .cloned();
+    let message_id = id;
+    if let Some(entry) = local {
+        if receipt.state == InputState::Consumed {
+            state.composer.admit(&entry.client_id);
+            if state
+                .transcript
+                .message(&entry.session_id, message_id)
+                .is_none()
+            {
+                state.transcript.admit(
+                    &entry.session_id,
+                    TranscriptMessage {
+                        id: message_id.clone(),
+                        created: state.connection.now(),
+                        kind: MessageKind::User { text: entry.text },
+                        local: false,
+                        revision: 0,
+                    },
+                );
+            }
+            state.transcript.delivered(&entry.session_id, message_id);
+        } else {
+            let label = if receipt.state == InputState::Cancelled {
+                "Withdrawn"
+            } else {
+                "Rejected"
+            };
+            let reason = receipt.reason.as_ref().map_or(label.to_string(), |reason| {
+                format!("{label}: {}", reason.message)
+            });
+            return reject_prompt(state, &entry.client_id, &reason);
+        }
+    } else if receipt.state == InputState::Consumed {
+        if let Some(item) = queued {
+            if state
+                .transcript
+                .message(&item.session_id, message_id)
+                .is_none()
+            {
+                state.transcript.admit(
+                    &item.session_id,
+                    TranscriptMessage {
+                        id: message_id.clone(),
+                        created: item.created,
+                        kind: MessageKind::User { text: item.text },
+                        local: false,
+                        revision: 0,
+                    },
+                );
+            }
+            state.transcript.delivered(&item.session_id, message_id);
+        }
+    } else {
+        let text = queued.map(|item| item.text).or_else(|| {
+            state
+                .transcript
+                .message(&receipt.session_id, id)
+                .and_then(|message| {
+                    if let MessageKind::User { text } = &message.kind {
+                        Some(text.clone())
+                    } else {
+                        None
+                    }
+                })
+        });
+        if let Some(text) = text {
+            state.transcript.remove(&receipt.session_id, id);
+            let label = if receipt.state == InputState::Cancelled {
+                "Withdrawn"
+            } else {
+                "Rejected"
+            };
+            let reason = receipt.reason.as_ref().map_or(label.to_string(), |reason| {
+                format!("{label}: {}", reason.message)
+            });
+            state.transcript.append_rejection(
+                &receipt.session_id,
+                state.connection.now(),
+                &text,
+                &reason,
+                Vec::new(),
+            );
+        }
+    }
     Vec::new()
+}
+
+fn history_messages(
+    state: &mut AppState,
+    session_id: &str,
+    messages: &[plasma_protocol::SessionMessage],
+) -> Vec<TranscriptMessage> {
+    messages
+        .iter()
+        .filter_map(|wire| {
+            let message = TranscriptMessage::from_wire(wire);
+            let receipt = state
+                .input_receipts
+                .get(&message.id)
+                .filter(|receipt| receipt.session_id == session_id);
+            if receipt.is_some_and(|receipt| {
+                matches!(
+                    receipt.state,
+                    plasma_protocol::InputState::Cancelled | plasma_protocol::InputState::Rejected
+                )
+            }) {
+                return None;
+            }
+            let receipt = receipt.filter(|receipt| !receipt_terminal(receipt));
+            let local = state
+                .composer
+                .pending()
+                .find(|entry| entry.session_id == session_id && entry.prompt_id == message.id);
+            let id = receipt
+                .map(|receipt| receipt.request_id.clone())
+                .or_else(|| local.map(|entry| entry.prompt_id.clone()))
+                .or_else(|| {
+                    state
+                        .queued
+                        .get(&message.id)
+                        .filter(|item| !item.synthetic)
+                        .map(|_| message.id.clone())
+                });
+            if let Some(id) = id
+                && let MessageKind::User { text } = &message.kind
+            {
+                state.transcript.hide(session_id, &id);
+                state
+                    .queued
+                    .entry(id)
+                    .or_insert_with(|| crate::app::QueuedItem {
+                        created: message.created,
+                        files: Vec::new(),
+                        session_id: session_id.to_string(),
+                        synthetic: false,
+                        text: text.clone(),
+                        description: None,
+                        source: None,
+                        status: None,
+                    });
+            }
+            Some(message)
+        })
+        .collect()
 }
 
 fn reject_prompt(state: &mut AppState, client_id: &str, reason: &str) -> Vec<Effect> {
     let Some(entry) = state.composer.reject(client_id) else {
         return Vec::new();
     };
+    state.queued.remove(&entry.prompt_id);
+    state.input_checks.remove(&entry.prompt_id);
     state.transcript.remove(&entry.session_id, &entry.client_id);
+    state.transcript.remove(&entry.session_id, &entry.prompt_id);
     let now = state.connection.now();
-    let rejection = state
-        .transcript
-        .append_rejection(&entry.session_id, now, &entry.text, reason);
+    let rejection =
+        state
+            .transcript
+            .append_rejection(&entry.session_id, now, &entry.text, reason, entry.files);
     if !reason.contains("no model selected") {
         return Vec::new();
     }
@@ -2376,31 +2698,20 @@ fn retry_prompt(state: &mut AppState, rejection_id: &str) -> Vec<Effect> {
     let Some(message) = state.transcript.message(&session_id, rejection_id) else {
         return Vec::new();
     };
-    let MessageKind::Rejected { text, .. } = &message.kind else {
+    let MessageKind::Rejected { text, files, .. } = &message.kind else {
         return Vec::new();
     };
     let text = text.clone();
+    let files = files.clone();
     state.transcript.remove(&session_id, rejection_id);
-    let submitted = state.composer.submit_text(&session_id, text.clone());
-    if state.composer.draft() == text {
-        state.composer.clear_draft();
+    let submitted = state.composer.retry(&session_id, text, files);
+    if let Some(entry) = state.composer.pending_mut(&submitted.client_id) {
+        entry.created = state.connection.now();
     }
-    let now = state.connection.now();
-    state.transcript.upsert(
-        &session_id,
-        TranscriptMessage {
-            id: submitted.client_id.clone(),
-            created: now,
-            kind: MessageKind::User {
-                text: submitted.text.clone(),
-            },
-            local: true,
-            revision: 0,
-        },
-    );
     vec![Effect::AdmitPrompt {
         client_id: submitted.client_id,
         prompt_id: submitted.prompt_id,
+        intent: submitted.intent,
         session_id,
         text: submitted.text,
         files: submitted.files,
@@ -2708,14 +3019,37 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             None => Vec::new(),
         },
-        "session.input.updated" => Vec::new(),
+        "session.input.updated" => match decode::<plasma_protocol::InputReceipt>(event) {
+            Some(receipt) => apply_receipt(state, receipt),
+            None => Vec::new(),
+        },
         "session.inbox.enqueued" => match decode::<InboxEnqueued>(event) {
             Some(data) => {
                 let text = data.item.payload.get("text").and_then(Value::as_str);
                 if let (Some(text), "user" | "synthetic") = (text, data.item.kind.as_str()) {
                     state.queued.insert(
-                        data.inbox_id,
+                        data.inbox_id.clone(),
                         crate::app::QueuedItem {
+                            created: event.created,
+                            files: data
+                                .item
+                                .payload
+                                .get("files")
+                                .and_then(Value::as_array)
+                                .into_iter()
+                                .flatten()
+                                .map(|file| {
+                                    format!(
+                                        "{} ({})",
+                                        file.get("name")
+                                            .and_then(Value::as_str)
+                                            .unwrap_or("attachment"),
+                                        file.get("mime")
+                                            .and_then(Value::as_str)
+                                            .unwrap_or("unknown type")
+                                    )
+                                })
+                                .collect(),
                             session_id: data.session_id,
                             synthetic: data.item.kind == "synthetic",
                             text: text.to_string(),
@@ -2740,12 +3074,26 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
                         },
                     );
                 }
-                Vec::new()
+                if let Some(receipt) = state.input_receipts.get(&data.inbox_id).cloned() {
+                    apply_receipt(state, receipt);
+                }
+                reconcile_inputs(state, false)
             }
             None => Vec::new(),
         },
         "session.inbox.cancelled" => match decode::<InboxRef>(event) {
             Some(data) => {
+                if state
+                    .queued
+                    .get(&data.inbox_id)
+                    .is_some_and(|item| !item.synthetic)
+                    || state
+                        .composer
+                        .pending()
+                        .any(|entry| entry.prompt_id == data.inbox_id)
+                {
+                    return reconcile_inputs(state, false);
+                }
                 state.queued.remove(&data.inbox_id);
                 state
                     .transcript
@@ -2938,6 +3286,17 @@ fn in_transcript_scope(state: &AppState, session_id: &str) -> bool {
 /// workflow, a resume) when it is delivered, so it sits before the reply it
 /// causes. This client's own prompts already have a row.
 fn inbox_delivered(state: &mut AppState, created: f64, data: &InboxRef) -> Vec<Effect> {
+    if state
+        .queued
+        .get(&data.inbox_id)
+        .is_some_and(|item| !item.synthetic)
+        || state
+            .composer
+            .pending()
+            .any(|entry| entry.prompt_id == data.inbox_id)
+    {
+        return reconcile_inputs(state, false);
+    }
     let queued = state.queued.remove(&data.inbox_id);
     let session_id = &data.session_id;
     let ours = state

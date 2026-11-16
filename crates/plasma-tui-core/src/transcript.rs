@@ -268,6 +268,7 @@ pub enum MessageKind {
         text: String,
         reason: String,
         retry_id: String,
+        files: Vec<crate::AttachedFile>,
     },
     Idle {
         outcome: SessionOutcome,
@@ -845,6 +846,7 @@ struct SessionTranscript {
     undelivered: BTreeSet<String>,
     /// Deliveries that arrived before this client's admission was recorded.
     delivered: BTreeSet<String>,
+    hidden: BTreeSet<String>,
 }
 
 impl SessionTranscript {
@@ -1019,9 +1021,16 @@ impl Transcript {
         self.upsert(session_id, message);
     }
 
+    /// Keep a pending prompt's history slot without projecting it yet.
+    pub(crate) fn hide(&mut self, session_id: &str, message_id: &str) {
+        let session = self.sessions.entry(session_id.to_string()).or_default();
+        session.hidden.insert(message_id.to_string());
+    }
+
     /// The kernel delivered a prompt: it stops being pinned below new messages.
     pub fn delivered(&mut self, session_id: &str, message_id: &str) {
         let session = self.sessions.entry(session_id.to_string()).or_default();
+        session.hidden.remove(message_id);
         let shown = session
             .messages
             .iter()
@@ -1046,6 +1055,7 @@ impl Transcript {
         session_id: &str,
         mut messages: Vec<TranscriptMessage>,
         cursor: Option<&str>,
+        position: u64,
     ) {
         for message in &mut messages {
             message.revision = self.bump();
@@ -1053,17 +1063,23 @@ impl Transcript {
         {
             let session = self.sessions.entry(session_id.to_string()).or_default();
             for message in &mut messages {
+                if let Some(existing) = session.messages.iter().find(|m| m.id == message.id)
+                    && existing.revision > position
+                    && matches!(existing.kind, MessageKind::Hook(_))
+                {
+                    message.kind = existing.kind.clone();
+                }
                 if let MessageKind::Assistant(incoming) = &mut message.kind
-                    && incoming.completed.is_none()
-                    && incoming.finish.is_none()
                     && let Some(existing) = session.messages.iter().find(|m| m.id == message.id)
                     && let MessageKind::Assistant(live) = &existing.kind
                 {
                     for (index, part) in live.content.iter().enumerate() {
-                        if matches!(part, AssistantPart::Tool(_)) {
+                        if !matches!(part, AssistantPart::Tool(_))
+                            && (incoming.completed.is_some() || incoming.finish.is_some())
+                        {
                             continue;
                         }
-                        let existing =
+                        let matching =
                             incoming
                                 .content
                                 .iter()
@@ -1074,10 +1090,37 @@ impl Transcript {
                                     (AssistantPart::Reasoning(a), AssistantPart::Reasoning(b)) => {
                                         a.ordinal == b.ordinal
                                     }
+                                    (AssistantPart::Tool(a), AssistantPart::Tool(b)) => {
+                                        a.id == b.id
+                                    }
                                     _ => false,
                                 });
-                        if let Some(existing) = existing {
-                            incoming.content[existing] = part.clone();
+                        if let Some(at) = matching {
+                            let keep_live = match (part, &incoming.content[at]) {
+                                (AssistantPart::Tool(live), AssistantPart::Tool(loaded)) => {
+                                    let live_state = (
+                                        matches!(
+                                            live.status,
+                                            ToolStatus::Completed | ToolStatus::Error
+                                        ),
+                                        live.status != ToolStatus::Streaming,
+                                    );
+                                    let loaded_state = (
+                                        matches!(
+                                            loaded.status,
+                                            ToolStatus::Completed | ToolStatus::Error
+                                        ),
+                                        loaded.status != ToolStatus::Streaming,
+                                    );
+                                    live_state > loaded_state
+                                        || (live_state == loaded_state
+                                            && existing.revision > position)
+                                }
+                                _ => true,
+                            };
+                            if keep_live {
+                                incoming.content[at] = part.clone();
+                            }
                         } else {
                             incoming
                                 .content
@@ -1097,7 +1140,9 @@ impl Transcript {
                 .iter()
                 .filter(|message| {
                     message.local
+                        || (message.revision > position && matches!(message.kind, MessageKind::Hook(_) | MessageKind::Assistant(_)))
                         || admitted.contains(&message.id)
+                        || session.hidden.contains(&message.id)
                         || matches!(&message.kind, MessageKind::Assistant(assistant) if assistant.completed.is_none() && assistant.finish.is_none())
                 })
                 .cloned()
@@ -1181,6 +1226,7 @@ impl Transcript {
         let tail = session.messages.split_off(index);
         for message in &tail {
             session.admitted.remove(&message.id);
+            session.hidden.remove(&message.id);
         }
         session.messages.extend(
             tail.into_iter()
@@ -1190,6 +1236,7 @@ impl Transcript {
 
     pub fn remove(&mut self, session_id: &str, message_id: &str) -> Option<TranscriptMessage> {
         let session = self.sessions.get_mut(session_id)?;
+        session.hidden.remove(message_id);
         let index = session
             .messages
             .iter()
@@ -1304,6 +1351,7 @@ impl Transcript {
         created: f64,
         text: &str,
         reason: &str,
+        files: Vec<crate::AttachedFile>,
     ) -> String {
         let id = self.local_id("rejected");
         self.upsert(
@@ -1315,12 +1363,30 @@ impl Transcript {
                     text: text.to_string(),
                     reason: reason.to_string(),
                     retry_id: id.clone(),
+                    files,
                 },
                 local: true,
                 revision: 0,
             },
         );
         id
+    }
+
+    pub(crate) fn user_ids(&self) -> Vec<(String, String)> {
+        self.sessions
+            .iter()
+            .flat_map(|(session_id, session)| {
+                session
+                    .messages
+                    .iter()
+                    .filter(|message| matches!(message.kind, MessageKind::User { .. }))
+                    .map(|message| (message.id.clone(), session_id.clone()))
+            })
+            .collect()
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.next_revision
     }
 
     fn bump(&mut self) -> u64 {
@@ -1465,7 +1531,10 @@ impl Transcript {
     /// cache, so a frame copies one pointer per block instead of every text
     /// and tool output of the session.
     pub fn blocks(&self, session_id: &str, reasoning_visible: bool) -> Vec<Arc<Block>> {
-        let messages = self.messages(session_id);
+        let Some(session) = self.sessions.get(session_id) else {
+            return Vec::new();
+        };
+        let messages = &session.messages;
         let mut cache = match self.blocks.0.lock() {
             Ok(cache) => cache,
             Err(poisoned) => poisoned.into_inner(),
@@ -1474,6 +1543,9 @@ impl Transcript {
             &mut cache.entry(session_id.to_string()).or_default()[usize::from(reasoning_visible)];
         let mut blocks = Vec::with_capacity(messages.len());
         for message in messages {
+            if session.hidden.contains(&message.id) {
+                continue;
+            }
             match cached.get(&message.id) {
                 Some((revision, projected)) if *revision == message.revision => {
                     blocks.extend(projected.iter().cloned());
@@ -1524,6 +1596,7 @@ impl Transcript {
             session_id: session_id.to_string(),
             blocks: session.messages[start..]
                 .iter()
+                .filter(|message| !session.hidden.contains(&message.id))
                 .flat_map(|message| message_blocks(message, reasoning_visible))
                 .collect(),
             omitted,
@@ -1539,8 +1612,13 @@ impl Transcript {
             return;
         }
         let excess = session.messages.len().saturating_sub(window);
+        let excess = session
+            .messages
+            .iter()
+            .position(|message| session.hidden.contains(&message.id))
+            .map_or(excess, |index| excess.min(index));
         session.messages.drain(..excess);
-        session.trimmed = true;
+        session.trimmed |= excess > 0;
     }
 }
 
@@ -1673,6 +1751,7 @@ fn message_blocks(message: &TranscriptMessage, reasoning_visible: bool) -> Vec<B
             text,
             reason,
             retry_id,
+            ..
         } => blocks.push(Block {
             id: BlockId::new(message.id.clone(), 0),
             kind: BlockKind::Rejected {

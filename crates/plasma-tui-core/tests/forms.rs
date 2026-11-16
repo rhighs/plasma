@@ -10,9 +10,11 @@ use serde_json::json;
 
 fn queued(state: &mut AppState, field: serde_json::Value) -> Test {
     let pending = form("frm_q", "ses_1", "Questions", field)?;
+    let generation = state.requests.generation();
     update(
         state,
         Msg::FormsLoaded {
+            generation,
             session_id: "ses_1".to_string(),
             forms: vec![pending],
         },

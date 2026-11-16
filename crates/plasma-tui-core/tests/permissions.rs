@@ -43,9 +43,11 @@ fn reloading_a_session_does_not_reorder_other_sessions() -> Test {
         "action": "shell",
         "resources": ["cargo test"]
     }))?;
+    let generation = state.requests.generation();
     update(
         &mut state,
         Msg::PermissionsLoaded {
+            generation,
             session_id: "ses_1".to_string(),
             requests: vec![loaded],
         },
@@ -57,5 +59,79 @@ fn reloading_a_session_does_not_reorder_other_sessions() -> Test {
         .map(|request| request.id.as_str())
         .collect();
     assert_eq!(permissions, ["per_1"]);
+    Ok(())
+}
+
+#[test]
+fn stale_snapshots_neither_hide_new_requests_nor_restore_resolved_ones() -> Test {
+    use common::{send, send_json};
+    use plasma_tui_core::{Effect, Msg, update};
+    use serde_json::json;
+
+    let mut state = ready();
+    let generation = state.requests.generation();
+    let events = fixture_events("permissions.jsonl")?;
+    send(&mut state, events[0].clone());
+    send(&mut state, events[2].clone());
+    let request = state.requests.permissions()[0].clone();
+    let form = state.requests.forms()[0].clone();
+    let effects = update(
+        &mut state,
+        Msg::PermissionsLoaded {
+            session_id: "ses_1".into(),
+            generation,
+            requests: vec![],
+        },
+    );
+    assert!(
+        matches!(&effects[..], [Effect::FetchPermissions { generation: next, .. }] if *next == state.requests.generation())
+    );
+    update(
+        &mut state,
+        Msg::FormsLoaded {
+            session_id: "ses_1".into(),
+            generation,
+            forms: vec![],
+        },
+    );
+    assert_eq!(state.requests.permissions().len(), 1);
+    assert_eq!(state.requests.forms().len(), 1);
+    assert!(state.requests.permission_head().is_some());
+
+    let generation = state.requests.generation();
+    send_json(
+        &mut state,
+        "resolved-permission",
+        "permission.replied",
+        1300.0,
+        json!({"sessionID":"ses_1", "requestID":"per_1", "reply":"once"}),
+    )?;
+    send_json(
+        &mut state,
+        "resolved-form",
+        "form.replied",
+        1301.0,
+        json!({"sessionID":"ses_1", "id":"frm_1", "answer":{"target":"linux"}}),
+    )?;
+    update(
+        &mut state,
+        Msg::PermissionsLoaded {
+            session_id: "ses_1".into(),
+            generation,
+            requests: vec![request],
+        },
+    );
+    update(
+        &mut state,
+        Msg::FormsLoaded {
+            session_id: "ses_1".into(),
+            generation,
+            forms: vec![form],
+        },
+    );
+    assert!(state.requests.permissions().is_empty());
+    assert!(state.requests.forms().is_empty());
+    assert!(state.requests.permission_head().is_none());
+    assert!(state.requests.form_head().is_none());
     Ok(())
 }

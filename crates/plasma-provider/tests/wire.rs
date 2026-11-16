@@ -319,12 +319,27 @@ async fn error_frames_and_truncation_are_classified() -> Test {
         );
     }
 
-    let failed = b"event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"error\":{\"code\":\"rate_limit_exceeded\",\"message\":\"\"}}}\n\n".to_vec();
-    let (out, _) = replay(Wire::OpenaiResponses, vec![failed], &request()).await?;
-    assert!(
-        matches!(out.as_slice(), [Err(e)] if e.to_string().contains("rate_limit_exceeded")),
-        "{out:?}"
-    );
+    for (code, retry) in [
+        ("rate_limit_exceeded", true),
+        ("server_error", true),
+        ("invalid_request_error", false),
+        ("invalid_prompt", false),
+        ("unknown_error", false),
+    ] {
+        for kind in [None, Some("invalid_request_error")] {
+            let error = json!({ "code": code, "type": kind, "message": "failed request" });
+            let failed = format!(
+                "event: response.failed\ndata: {}\n\n",
+                json!({ "type": "response.failed", "response": { "status": "failed", "error": error } })
+            );
+            let (out, _) =
+                replay(Wire::OpenaiResponses, vec![failed.into_bytes()], &request()).await?;
+            assert!(
+                matches!(out.as_slice(), [Err(e)] if e.retryable() == retry && e.to_string().contains(code)),
+                "{out:?}"
+            );
+        }
+    }
     Ok(())
 }
 

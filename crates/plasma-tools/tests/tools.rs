@@ -140,6 +140,101 @@ async fn edits_and_writes_restore_and_binary_is_refused() -> R {
     Ok(())
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn atomic_writes_preserve_modes_symlinks_and_read_first() -> R {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("target");
+    std::fs::write(&path, "one")?;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o751))?;
+    symlink("target", dir.path().join("link"))?;
+    let mut c = ctx(dir.path(), Rules::default(), answer(Reply::Allow).0);
+    c.read = Some(Default::default());
+    for (tool, args) in [
+        ("write", json!({ "path": "link", "content": "two" })),
+        (
+            "edit",
+            json!({ "path": "link", "old": "one", "new": "two" }),
+        ),
+    ] {
+        assert!(fail(&c, tool, args).await.contains("has not been read"));
+    }
+    assert_eq!(std::fs::read_to_string(&path)?, "one");
+    let (resolved, _) = run("read", json!({ "path": "link" }), &c)
+        .await?
+        .file
+        .ok_or("read returns a file")?;
+    c.read = Some([resolved.clone()].into());
+    for (tool, args, before, after) in [
+        (
+            "write",
+            json!({ "path": "link", "content": "two" }),
+            "one",
+            "two",
+        ),
+        (
+            "edit",
+            json!({ "path": "link", "old": "two", "new": "three" }),
+            "two",
+            "three",
+        ),
+    ] {
+        let out = run(tool, args, &c).await?;
+        let change = out.change.ok_or("overwrite returns a change")?;
+        assert_eq!(change.path, resolved);
+        assert_eq!(change.before.as_deref(), Some(before));
+        assert_eq!(change.after, after);
+        assert_eq!(out.file.ok_or("overwrite returns a file")?.0, resolved);
+        assert_eq!(std::fs::read_to_string(&path)?, after);
+        assert_eq!(
+            std::fs::metadata(&path)?.permissions().mode() & 0o7777,
+            0o751
+        );
+        assert_eq!(
+            std::fs::read_link(dir.path().join("link"))?,
+            Path::new("target")
+        );
+    }
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o551))?;
+    for (tool, args) in [
+        ("write", json!({ "path": "link", "content": "four" })),
+        (
+            "edit",
+            json!({ "path": "link", "old": "three", "new": "four" }),
+        ),
+    ] {
+        assert!(matches!(run(tool, args, &c).await, Err(Error::Failed(_))));
+        assert_eq!(std::fs::read_to_string(&path)?, "three");
+        assert_eq!(
+            std::fs::metadata(&path)?.permissions().mode() & 0o7777,
+            0o551
+        );
+    }
+    assert_eq!(std::fs::read_dir(dir.path())?.count(), 2);
+
+    symlink("new/file", dir.path().join("dangling"))?;
+    let out = run("write", json!({ "path": "dangling", "content": "new" }), &c).await?;
+    assert_eq!(out.change.ok_or("write returns a change")?.before, None);
+    assert_eq!(std::fs::read_to_string(dir.path().join("new/file"))?, "new");
+    assert_eq!(
+        std::fs::read_link(dir.path().join("dangling"))?,
+        Path::new("new/file")
+    );
+    std::fs::write(dir.path().join("normal"), "normal")?;
+    assert_eq!(
+        std::fs::metadata(dir.path().join("new/file"))?
+            .permissions()
+            .mode(),
+        std::fs::metadata(dir.path().join("normal"))?
+            .permissions()
+            .mode()
+    );
+    assert_eq!(std::fs::read_dir(dir.path().join("new"))?.count(), 1);
+    Ok(())
+}
+
 #[tokio::test]
 async fn edit_rejects_ambiguous_and_missing_matches() -> R {
     let dir = tempfile::tempdir()?;
@@ -238,6 +333,198 @@ async fn paths_and_symlinks_out_of_the_root_ask_first() -> R {
     Ok(())
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn symlink_parent_uses_native_target_for_files_and_shell_cwd() -> R {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().canonicalize()?;
+    std::fs::create_dir_all(root.join("build/generated"))?;
+    std::fs::write(root.join("config"), "root config")?;
+    std::fs::write(root.join("build/config"), "native config")?;
+    std::os::unix::fs::symlink("build/generated", root.join("link"))?;
+    let path = root.join("link/../config");
+    assert_eq!(std::fs::read_to_string(&path)?, "native config");
+    let (ask, log) = answer(Reply::Allow);
+    let mut c = ctx(&root, allow_shell()?, ask);
+    c.read = Some(Default::default());
+    for p in ["link/../config".to_owned(), path.display().to_string()] {
+        let out = run("read", json!({ "path": p }), &c).await?;
+        assert_eq!(out.text, "1\tnative config\n");
+        assert_eq!(out.file.ok_or("read file")?.0, root.join("build/config"));
+    }
+    for tool in ["write", "edit"] {
+        let args = if tool == "write" {
+            json!({ "path": "link/../config", "content": "written config" })
+        } else {
+            json!({ "path": "link/../config", "old": "written", "new": "edited" })
+        };
+        assert!(fail(&c, tool, args).await.contains("read it first"));
+    }
+    assert!(asked(&log).is_empty());
+    c.read = Some([root.join("build/config")].into_iter().collect());
+    run(
+        "write",
+        json!({ "path": "link/../config", "content": "written config" }),
+        &c,
+    )
+    .await?;
+    run(
+        "edit",
+        json!({ "path": "link/../config", "old": "written", "new": "edited" }),
+        &c,
+    )
+    .await?;
+    assert_eq!(std::fs::read_to_string(&path)?, "edited config");
+    assert_eq!(std::fs::read_to_string(root.join("config"))?, "root config");
+    for cwd in [
+        "link/..".to_owned(),
+        root.join("link/..").display().to_string(),
+    ] {
+        let out = run("shell", json!({ "command": "pwd -P", "cwd": cwd }), &c).await?;
+        assert_eq!(
+            out.text,
+            format!("{}\nExit code: 0", root.join("build").display())
+        );
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn symlink_parent_preserves_creation_and_path_errors() -> R {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().canonicalize()?;
+    std::fs::create_dir_all(root.join("build/generated"))?;
+    std::os::unix::fs::symlink("build/generated", root.join("link"))?;
+    std::os::unix::fs::symlink("build/missing/../new/config", root.join("dangling"))?;
+    let c = ctx(&root, Rules::default(), answer(Reply::Allow).0);
+    for path in ["dangling", "link/../new/config", "link/../absent/../other"] {
+        run("write", json!({ "path": path, "content": path }), &c).await?;
+    }
+    assert_eq!(
+        std::fs::read_to_string(root.join("build/new/config"))?,
+        "link/../new/config"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("build/other"))?,
+        "link/../absent/../other"
+    );
+    assert!(!root.join("new").exists());
+    assert!(!root.join("other").exists());
+    std::fs::write(root.join("config"), "unchanged")?;
+    std::fs::write(root.join("file"), "not a directory")?;
+    std::os::unix::fs::symlink("loop", root.join("loop"))?;
+    for path in ["file/../config", "loop/../config"] {
+        assert!(std::fs::read_to_string(root.join(path)).is_err());
+        for (tool, args) in [
+            ("read", json!({ "path": path })),
+            ("write", json!({ "path": path, "content": "wrong" })),
+            ("shell", json!({ "command": "pwd -P", "cwd": path })),
+        ] {
+            assert!(run(tool, args, &c).await.is_err(), "{tool}: {path}");
+        }
+    }
+    assert_eq!(std::fs::read_to_string(root.join("config"))?, "unchanged");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn symlink_parent_checks_resolved_permissions_and_root_escape() -> R {
+    let dir = tempfile::tempdir()?;
+    let base = dir.path().canonicalize()?;
+    let root = base.join("project");
+    std::fs::create_dir_all(root.join("build/generated"))?;
+    std::fs::create_dir(base.join("generated"))?;
+    std::fs::write(root.join("build/config"), "inside")?;
+    std::fs::write(base.join("config"), "outside")?;
+    std::os::unix::fs::symlink("build/generated", root.join("link"))?;
+    std::os::unix::fs::symlink("../generated", root.join("escape"))?;
+    let rules = Rules::new(vec![
+        Rule::new("*", "*", Action::Allow)?,
+        Rule::new("read", "build/config", Action::Deny)?,
+        Rule::new("write", "build/config", Action::Deny)?,
+        Rule::new("edit", "build/config", Action::Deny)?,
+    ]);
+    let (ask, log) = answer(Reply::Deny(None));
+    let c = ctx(&root, rules, ask);
+    for (tool, args) in [
+        ("read", json!({ "path": "link/../config" })),
+        (
+            "write",
+            json!({ "path": "link/../config", "content": "wrong" }),
+        ),
+        (
+            "edit",
+            json!({ "path": "link/../config", "old": "inside", "new": "wrong" }),
+        ),
+    ] {
+        assert!(matches!(run(tool, args, &c).await, Err(Error::Denied(_))));
+    }
+    assert!(asked(&log).is_empty());
+    for (tool, args) in [
+        ("read", json!({ "path": "escape/../config" })),
+        (
+            "write",
+            json!({ "path": "escape/../new/config", "content": "wrong" }),
+        ),
+        ("shell", json!({ "command": "pwd -P", "cwd": "escape/.." })),
+    ] {
+        assert!(matches!(run(tool, args, &c).await, Err(Error::Denied(_))));
+    }
+    assert_eq!(asked(&log).len(), 3);
+    assert!(
+        asked(&log)
+            .iter()
+            .all(|req| matches!(req, Request::Permission { outside: true, .. }))
+    );
+    assert_eq!(std::fs::read_to_string(base.join("config"))?, "outside");
+    assert_eq!(
+        std::fs::read_to_string(root.join("build/config"))?,
+        "inside"
+    );
+    assert!(!base.join("new").exists());
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn symlink_parent_follows_macos_tmp_before_parent() -> R {
+    let dir = tempfile::tempdir_in("/tmp")?;
+    let root = dir.path().canonicalize()?;
+    std::fs::write(root.join("config"), "native config")?;
+    let name = root.file_name().ok_or("temporary directory name")?;
+    let path = std::path::PathBuf::from("/tmp/../tmp")
+        .join(name)
+        .join("config");
+    assert_eq!(std::fs::read_to_string(&path)?, "native config");
+    let rules = Rules::new(vec![Rule::new("*", "*", Action::Allow)?]);
+    let mut c = ctx(&root, rules, answer(Reply::Deny(None)).0);
+    c.read = Some([root.join("config")].into_iter().collect());
+    assert_eq!(
+        run("read", json!({ "path": path }), &c).await?.text,
+        "1\tnative config\n"
+    );
+    run("write", json!({ "path": path, "content": "updated" }), &c).await?;
+    assert_eq!(std::fs::read_to_string(root.join("config"))?, "updated");
+    let out = run(
+        "shell",
+        json!({ "command": "pwd -P", "cwd": path.parent() }),
+        &c,
+    )
+    .await?;
+    assert_eq!(out.text, format!("{}\nExit code: 0", root.display()));
+    c.root = std::path::Path::new("/tmp/..").canonicalize()?;
+    let out = run(
+        "shell",
+        json!({ "command": "pwd -P", "cwd": "/tmp/.." }),
+        &c,
+    )
+    .await?;
+    assert_eq!(out.text, format!("{}\nExit code: 0", c.root.display()));
+    Ok(())
+}
+
 #[tokio::test]
 async fn grep_and_glob_respect_gitignore_dotfiles_and_read_denies() -> R {
     let dir = tempfile::tempdir()?;
@@ -255,7 +542,8 @@ async fn grep_and_glob_respect_gitignore_dotfiles_and_read_denies() -> R {
         std::fs::write(p, text)?;
     }
     let rules = Rules::new(vec![Rule::new("read", "keys/*", Action::Deny)?]);
-    let c = ctx(dir.path(), rules, answer(Reply::Allow).0);
+    let (ask, log) = answer(Reply::Deny(None));
+    let c = ctx(dir.path(), rules, ask);
     let text = |tool: &'static str, args: Value| {
         let c = &c;
         async move {
@@ -279,6 +567,107 @@ async fn grep_and_glob_respect_gitignore_dotfiles_and_read_denies() -> R {
         text("glob", json!({ "pattern": "**/*" })).await,
         [".github/workflows/ci.yml", ".gitignore", "src/kept.rs"]
     );
+    assert!(asked(&log).is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn grep_checks_explicit_read_asks_before_opening_candidates() -> R {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("protected.txt");
+    std::fs::write(dir.path().join("allowed.txt"), "allowed-marker\n")?;
+    for (reply, yolo) in [
+        (Reply::Deny(None), false),
+        (Reply::Allow, false),
+        (Reply::Cancel, false),
+        (Reply::Deny(None), true),
+    ] {
+        std::fs::write(&path, "protected-marker\n")?;
+        let (answer, log) = answer(reply.clone());
+        let protected = path.clone();
+        let ask: Ask = Arc::new(move |req| {
+            let reply = answer(req);
+            let protected = protected.clone();
+            Box::pin(async move {
+                tokio::task::yield_now().await;
+                let reply = reply.await;
+                if reply == Reply::Allow {
+                    assert!(
+                        tokio::fs::write(protected, "approved-marker\n")
+                            .await
+                            .is_ok()
+                    );
+                }
+                reply
+            })
+        });
+        let mut rules = Rules::new(vec![Rule::new("read", "protected.txt", Action::Ask)?]);
+        rules.set_yolo(yolo);
+        let c = ctx(dir.path(), rules, ask);
+        let result = run("grep", json!({ "pattern": "marker" }), &c).await;
+        if yolo || reply == Reply::Allow {
+            let text = result?.text;
+            assert!(text.contains("allowed.txt\n1:allowed-marker"), "{text}");
+            if yolo {
+                assert!(text.contains("protected.txt\n1:protected-marker"), "{text}");
+            } else {
+                assert!(text.contains("protected.txt\n1:approved-marker"), "{text}");
+                assert!(!text.contains("protected-marker"), "{text}");
+            }
+        } else if reply == Reply::Cancel {
+            assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+        } else {
+            assert!(matches!(result, Err(Error::Denied(_))), "{result:?}");
+        }
+        let expected = if yolo {
+            vec![]
+        } else {
+            vec![Request::Permission {
+                tool: "read".into(),
+                subject: "protected.txt".into(),
+                outside: false,
+            }]
+        };
+        assert_eq!(asked(&log), expected);
+        run("glob", json!({ "pattern": "*.txt" }), &c).await?;
+        assert_eq!(asked(&log), expected);
+        run(
+            "grep",
+            json!({ "pattern": "marker", "glob": "allowed.txt" }),
+            &c,
+        )
+        .await?;
+        assert_eq!(asked(&log), expected);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn grep_keeps_file_and_result_limits() -> R {
+    let dir = tempfile::tempdir()?;
+    let oversized = dir.path().join("oversized.txt");
+    std::fs::write(&oversized, "marker\n")?;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&oversized)?
+        .set_len(5 * 1024 * 1024 + 1)?;
+    std::fs::write(dir.path().join("binary.txt"), b"marker\0\n")?;
+    std::fs::write(dir.path().join("allowed.txt"), "marker\n".repeat(101))?;
+    let rules = Rules::new(vec![Rule::new("read", "oversized.txt", Action::Ask)?]);
+    let (ask, log) = answer(Reply::Deny(None));
+    let c = ctx(dir.path(), rules, ask);
+    let output = run("grep", json!({ "pattern": "marker" }), &c).await?;
+    assert!(output.text.starts_with("allowed.txt\n1:marker\n"));
+    assert!(output.text.contains("\n100:marker\n(stopped at 100;"));
+    assert!(!output.text.contains("101:marker"));
+    assert!(!output.text.contains("oversized.txt"));
+    assert!(!output.text.contains("binary.txt"));
+    assert_eq!(output.metadata["truncated"], true);
+    for glob in ["oversized.txt", "binary.txt"] {
+        let output = run("grep", json!({ "pattern": "marker", "glob": glob }), &c).await?;
+        assert_eq!(output.metadata["no_matches"], true);
+    }
+    assert!(asked(&log).is_empty());
     Ok(())
 }
 
@@ -491,5 +880,113 @@ async fn read_slices_from_either_end_and_suggests_close_names() -> R {
         let msg = fail(&c, "read", json!({ "path": p })).await;
         assert!(msg.contains(want), "{p}: {msg}");
     }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn macos_file_command(program: &str, args: &[&str], path: &Path) -> R<Vec<u8>> {
+    let output = std::process::Command::new(program)
+        .args(args)
+        .arg(path)
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{program} {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(output.stdout)
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn atomic_writes_preserve_macos_acl_xattrs_and_resource_fork() -> R {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("target");
+    std::fs::write(&path, "original content")?;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))?;
+    macos_file_command("/bin/chmod", &["+a", "user:nobody deny read"], &path)?;
+    macos_file_command("/usr/bin/xattr", &["-w", "plasma.test", "metadata"], &path)?;
+    macos_file_command(
+        "/usr/bin/xattr",
+        &["-wx", "com.apple.ResourceFork", "010203040506"],
+        &path,
+    )?;
+    let acl = |path: &Path| -> R<String> {
+        let output = macos_file_command("/bin/ls", &["-le"], path)?;
+        Ok(String::from_utf8(output)?.lines().skip(1).collect())
+    };
+    let before = acl(&path)?;
+    assert!(before.contains("user:nobody deny read"));
+    let c = ctx(dir.path(), Rules::default(), answer(Reply::Allow).0);
+    for (tool, args) in [
+        ("write", json!({ "path": "target", "content": "new" })),
+        (
+            "edit",
+            json!({ "path": "target", "old": "original content", "new": "new" }),
+        ),
+    ] {
+        let out = run(tool, args, &c).await?;
+        assert_eq!(std::fs::read_to_string(&path)?, "new");
+        for restore_original in [false, true] {
+            if restore_original {
+                restore(out.change.as_ref().ok_or("overwrite returns a change")?).await?;
+                assert_eq!(std::fs::read_to_string(&path)?, "original content");
+            }
+            assert_eq!(acl(&path)?, before);
+            assert_eq!(
+                std::fs::metadata(&path)?.permissions().mode() & 0o7777,
+                0o644
+            );
+            assert_eq!(
+                macos_file_command("/usr/bin/xattr", &["-p", "plasma.test"], &path)?,
+                b"metadata\n"
+            );
+            assert_eq!(
+                String::from_utf8(macos_file_command(
+                    "/usr/bin/xattr",
+                    &["-px", "com.apple.ResourceFork"],
+                    &path
+                )?)?
+                .split_whitespace()
+                .collect::<Vec<_>>(),
+                ["01", "02", "03", "04", "05", "06"]
+            );
+        }
+    }
+    assert_eq!(std::fs::read_dir(dir.path())?.count(), 1);
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn metadata_copy_failure_preserves_original_and_cleans_up() -> R {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("target");
+    std::fs::write(&path, "original content")?;
+    macos_file_command("/usr/bin/xattr", &["-w", "plasma.test", "metadata"], &path)?;
+    macos_file_command("/bin/chmod", &["+a", "everyone deny readextattr"], &path)?;
+    let c = ctx(dir.path(), Rules::default(), answer(Reply::Allow).0);
+    for (tool, args) in [
+        ("write", json!({ "path": "target", "content": "new" })),
+        (
+            "edit",
+            json!({ "path": "target", "old": "original content", "new": "new" }),
+        ),
+    ] {
+        assert!(matches!(run(tool, args, &c).await, Err(Error::Failed(_))));
+        assert_eq!(std::fs::read_to_string(&path)?, "original content");
+        assert_eq!(std::fs::read_dir(dir.path())?.count(), 1);
+        assert!(
+            String::from_utf8(macos_file_command("/bin/ls", &["-le"], &path)?)?
+                .contains("deny readextattr")
+        );
+    }
+    macos_file_command("/bin/chmod", &["-N"], &path)?;
+    assert_eq!(
+        macos_file_command("/usr/bin/xattr", &["-p", "plasma.test"], &path)?,
+        b"metadata\n"
+    );
     Ok(())
 }

@@ -9,6 +9,7 @@ use reqwest::header::{
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
+use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::oauth::{Auth, Refresh};
@@ -29,6 +30,7 @@ pub(crate) struct Link {
     version: Mutex<Option<String>>,
     next: AtomicU64,
     changed: mpsc::UnboundedSender<()>,
+    reader: Mutex<Option<JoinHandle<()>>>,
     dead: Arc<AtomicBool>,
     gone: Arc<Notify>,
 }
@@ -50,6 +52,7 @@ impl Link {
             version: Mutex::new(None),
             next: AtomicU64::new(1),
             changed,
+            reader: Mutex::new(None),
             dead: Arc::new(AtomicBool::new(false)),
             gone: Arc::new(Notify::new()),
         }
@@ -294,9 +297,9 @@ impl Link {
     /// The optional server-to-client stream, which carries `list_changed`.
     /// A server that has none answers 405.
     pub(crate) fn listen(self: &Arc<Self>) {
-        let link = Arc::clone(self);
-        tokio::spawn(async move {
-            let rb = link.decorate(link.http.get(&link.url).header(ACCEPT, "text/event-stream"));
+        let link = Arc::downgrade(self);
+        let rb = self.decorate(self.http.get(&self.url).header(ACCEPT, "text/event-stream"));
+        let task = tokio::spawn(async move {
             let Ok(res) = rb.send().await else { return };
             if !res.status().is_success() {
                 return;
@@ -305,12 +308,15 @@ impl Link {
             let mut body = res.bytes_stream();
             while let Some(Ok(chunk)) = body.next().await {
                 for data in sse.push(&chunk) {
-                    if let Ok(msg) = serde_json::from_str::<Value>(&data) {
+                    if let Ok(msg) = serde_json::from_str::<Value>(&data)
+                        && let Some(link) = link.upgrade()
+                    {
                         link.incoming(&msg);
                     }
                 }
             }
         });
+        *self.reader.lock().unwrap_or_else(PoisonError::into_inner) = Some(task);
     }
 
     pub(crate) async fn closed(&self) -> String {
@@ -326,6 +332,15 @@ impl Link {
     }
 
     pub(crate) async fn close(&self) {
+        let reader = self
+            .reader
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(task) = reader {
+            task.abort();
+            let _ = task.await;
+        }
         if self
             .session
             .lock()
@@ -338,6 +353,19 @@ impl Link {
             .decorate(self.http.delete(&self.url))
             .timeout(Duration::from_secs(3));
         let _ = rb.send().await;
+    }
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        if let Some(task) = self
+            .reader
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
+            task.abort();
+        }
     }
 }
 

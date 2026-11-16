@@ -93,6 +93,7 @@ pub enum Mode {
 pub struct Submitted {
     pub client_id: String,
     pub prompt_id: String,
+    pub intent: plasma_protocol::InputIntent,
     pub session_id: String,
     pub text: String,
     pub shell: bool,
@@ -387,26 +388,22 @@ impl Editor {
 
     /// Extend the selection one line up.
     pub fn select_up(&mut self) {
-        self.start_selection();
-        self.move_up();
+        self.select_move(Self::move_up);
     }
 
     /// Extend the selection one line down.
     pub fn select_down(&mut self) {
-        self.start_selection();
-        self.move_down();
+        self.select_move(Self::move_down);
     }
 
     /// Extend the selection to the start of the line.
     pub fn select_home(&mut self) {
-        self.start_selection();
-        self.move_home();
+        self.select_move(Self::move_home);
     }
 
     /// Extend the selection to the end of the line.
     pub fn select_end(&mut self) {
-        self.start_selection();
-        self.move_end();
+        self.select_move(Self::move_end);
     }
 
     pub fn select_all(&mut self) {
@@ -416,14 +413,15 @@ impl Editor {
 
     /// Delete the active selection and return whether anything was removed.
     pub fn delete_selection(&mut self) -> bool {
-        let Some((start, end)) = self.selection() else {
+        let selection = self.selection();
+        self.anchor = None;
+        let Some((start, end)) = selection else {
             return false;
         };
         let start_byte = self.byte_index(start);
         let end_byte = self.byte_index(end);
         self.text.replace_range(start_byte..end_byte, "");
         self.cursor = start;
-        self.anchor = None;
         true
     }
 
@@ -552,6 +550,12 @@ impl Editor {
         }
     }
 
+    fn select_move(&mut self, movement: fn(&mut Self)) {
+        let anchor = self.anchor.unwrap_or(self.cursor);
+        movement(self);
+        self.anchor = Some(anchor);
+    }
+
     fn reset_history_nav(&mut self) {
         self.history_at = None;
         self.before_history = None;
@@ -628,6 +632,7 @@ pub struct Composer {
     histories: BTreeMap<String, Vec<String>>,
     session: Option<String>,
     outbox: Outbox,
+    delivery: Option<plasma_protocol::InputIntent>,
     /// Files picked from the `@` popup: relative and absolute path. Only the
     /// ones still mentioned in the text are attached on submit.
     picked: Vec<(String, String)>,
@@ -638,6 +643,14 @@ pub struct Composer {
 }
 
 impl Composer {
+    pub fn delivery(&self) -> plasma_protocol::InputIntent {
+        self.delivery.unwrap_or(plasma_protocol::InputIntent::Steer)
+    }
+
+    pub fn set_delivery(&mut self, intent: plasma_protocol::InputIntent) {
+        self.delivery = Some(intent);
+    }
+
     pub fn revision(&self) -> u64 {
         self.revision
     }
@@ -809,9 +822,7 @@ impl Composer {
         let text = self.expand(&shown);
         self.prune_pastes();
         let files = mentioned(&std::mem::take(&mut self.picked), &text);
-        let mut submitted = self.enqueue(session_id, text, shell);
-        submitted.files = files;
-        Some(submitted)
+        Some(self.enqueue(session_id, text, shell, files))
     }
 
     /// Take the draft for a shell command or a slash command, which are not
@@ -828,9 +839,36 @@ impl Composer {
         Some(text)
     }
 
-    /// Submit text that is not in the draft: the first prompt of a created
-    /// session and the rejection retry. Picked files it mentions go with it.
+    /// Submit the first prompt of a created session. Picked files it mentions go with it.
     pub fn submit_text(&mut self, session_id: &str, text: String) -> Submitted {
+        let files = mentioned(&self.picked, &text);
+        self.picked
+            .retain(|(path, _)| !files.iter().any(|file| file.path == *path));
+        self.submit_files(session_id, text, files)
+    }
+
+    pub(crate) fn retry(
+        &mut self,
+        session_id: &str,
+        text: String,
+        files: Vec<AttachedFile>,
+    ) -> Submitted {
+        if self.session.as_deref() == Some(session_id)
+            && self.expand(self.editor.text()) == text
+            && mentioned(&self.picked, &text) == files
+        {
+            self.clear_draft();
+            self.picked.clear();
+        }
+        self.submit_files(session_id, text, files)
+    }
+
+    fn submit_files(
+        &mut self,
+        session_id: &str,
+        text: String,
+        files: Vec<AttachedFile>,
+    ) -> Submitted {
         if self.session.as_deref() == Some(session_id) {
             self.editor.record_history(&text);
         } else {
@@ -842,23 +880,29 @@ impl Composer {
             self.histories
                 .insert(session_id.to_string(), editor.history);
         }
-        let files = mentioned(&self.picked, &text);
-        self.picked
-            .retain(|(path, _)| !files.iter().any(|file| file.path == *path));
-        let mut submitted = self.enqueue(session_id, text, false);
-        submitted.files = files;
-        submitted
+        self.enqueue(session_id, text, false, files)
     }
 
-    fn enqueue(&mut self, session_id: &str, text: String, shell: bool) -> Submitted {
-        let entry = self.outbox.enqueue(session_id, text);
+    fn enqueue(
+        &mut self,
+        session_id: &str,
+        text: String,
+        shell: bool,
+        files: Vec<AttachedFile>,
+    ) -> Submitted {
+        let mut entry = self.outbox.enqueue(session_id, text, files);
+        entry.intent = self.delivery();
+        if let Some(pending) = self.outbox.get_mut(&entry.client_id) {
+            pending.intent = entry.intent;
+        }
         Submitted {
             client_id: entry.client_id,
             prompt_id: entry.prompt_id,
+            intent: entry.intent,
             session_id: entry.session_id,
             text: entry.text,
             shell,
-            files: Vec::new(),
+            files: entry.files,
         }
     }
 
@@ -874,18 +918,28 @@ impl Composer {
         if self.session.as_deref() == Some(&entry.session_id) {
             if self.editor.is_empty() {
                 self.editor.set_text(entry.text.clone());
+                self.picked = entry
+                    .files
+                    .iter()
+                    .map(|file| (file.path.clone(), file.absolute.clone()))
+                    .collect();
             }
         } else {
             self.drafts
                 .entry(entry.session_id.clone())
-                .or_insert_with(|| {
-                    Draft {
+                .or_insert_with(|| Snapshot {
+                    editor: Draft {
                         text: entry.text.clone(),
                         cursor: entry.text.chars().count(),
                         mode: Mode::Prompt,
                         ..Draft::default()
-                    }
-                    .into()
+                    },
+                    picked: entry
+                        .files
+                        .iter()
+                        .map(|file| (file.path.clone(), file.absolute.clone()))
+                        .collect(),
+                    ..Snapshot::default()
                 });
         }
         Some(entry)
@@ -894,6 +948,13 @@ impl Composer {
     /// Set the tag that makes this process's prompt ids unique.
     pub fn set_process(&mut self, process: String) {
         self.outbox.set_process(process);
+    }
+
+    pub(crate) fn pending_mut(
+        &mut self,
+        client_id: &str,
+    ) -> Option<&mut crate::prompt::OutboxEntry> {
+        self.outbox.get_mut(client_id)
     }
 
     pub fn pending(&self) -> impl Iterator<Item = &crate::prompt::OutboxEntry> {

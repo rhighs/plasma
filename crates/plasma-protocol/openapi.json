@@ -4668,7 +4668,7 @@
             }
           }
         },
-        "description": "Durably admit one session input and schedule agent-loop execution unless resume is false.",
+        "description": "Durably admit one session input using delivery: steer (default) joins the current turn or starts one; queue waits for the next turn.",
         "summary": "Send message",
         "requestBody": {
           "content": {

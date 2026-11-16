@@ -25,9 +25,11 @@ fn questions_survive_the_real_composer_height_and_selection_changes()
                 for width in [40, 80] {
                     let mut state = common::ready();
                     state.composer.set_draft("hidden draft");
+                    let generation = state.requests.generation();
                     update(
                         &mut state,
                         Msg::FormsLoaded {
+                            generation,
                             session_id: "ses_1".to_owned(),
                             forms: vec![serde_json::from_value(json!({
                                 "id": "frm_q", "sessionID": "ses_1", "title": "Questions",

@@ -104,7 +104,7 @@ fn keybindings_from_config_replace_the_defaults() -> Result<(), String> {
     let cfg = plasma_tui_core::CliConfig::parse(
         "[tui.keybinds]\n\"session.list\" = \"ctrl+y\"\n\"session.toggle.thinking\" = \"<leader>shift+t\"",
     )?;
-    let map = KeyMap::from_config(&cfg);
+    let map = KeyMap::from_config(&cfg).map_err(|error| error.to_string())?;
     let mut keys = KeyState::default();
     let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
     assert_eq!(keys.handle(ctrl('y'), &map), Some(Action::OpenSessions));

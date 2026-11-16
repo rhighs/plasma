@@ -21,7 +21,7 @@ The manifest lists 257 ids, because keybinds written for earlier clients must st
   "model.list" = "none"
   ```
 
-  A value is one chord, a comma-separated list (the first chord that parses is used), `"none"`, or `false`. `"none"` and `false` unbind the default. A chord that does not parse leaves the id unbound.
+  A value is one chord, a comma-separated list (the first chord that parses is used), `"none"`, or `false`. `"none"` and `false` unbind the default. A chord that does not parse leaves the id unbound. Unsupported modifier words such as `alt` or `meta` in any configured alternative are an error, even after a usable chord, never a bare-key binding.
 - Override limits in v1:
   - `session.toggle.thinking` is the only id that accepts a `<leader>` sequence. `leader` (default `ctrl+x`) only sets the first key of that sequence.
   - `session.interrupt`, `session.page.up` and `session.page.down` take a plain key or a `ctrl+` chord.
@@ -77,6 +77,16 @@ These keys are fixed. They apply when no popup, request, workflow surface or ove
 | `tab` | Insert a tab. |
 
 A bracketed paste is inserted as text. Its control bytes are removed, so a paste cannot submit, approve or launch anything. A paste over 800 characters or 10 lines shows as one placeholder, `[Pasted text #1 +42 lines]` (or `+1200 chars` for one long line): backspace and delete remove it whole, the cursor steps over it, and the prompt sends the full text. History keeps the placeholder, and a recalled prompt sends the full text again.
+
+## Prompt delivery
+
+The composer border names the delivery mode. `/delivery queue` queues future prompts for a later turn; `/delivery steer` restores the default, which steers the next model step while work is running. Changing the mode does not change prompts already accepted by the server. Both commands are available through the command palette.
+
+Pending prompts appear above the input: up to two previews, then a count of additional prompts. `/pending` opens their full text and attachment details. Compact terminals collapse the stack while retaining the working indicator, input, status and a transcript row. Submitting and preparing prompts have a small animated marker; `NO_COLOR` keeps it static. Prompt text itself never animates.
+
+`Submitting` means no acknowledgment yet; `Checking delivery` means the outcome needs reconciliation, not a safe automatic resend. `Steer next step`, `Queued next turn` and `Preparing` mean accepted but not yet included in a model step. `You · included in step` appears only with a consuming-step receipt, not merely acceptance; it does not prove the remote provider received the request. Included prompts leave the stack rather than gaining a duplicate transcript entry. Older history without receipts is labeled only `You`.
+
+Editing, withdrawing or changing the delivery of an already accepted prompt is not available: the server does not expose those operations. Use a new correction prompt instead. On reconnect, receipt checks recover known pending prompts and persisted user messages; a remote queued prompt with neither a retained event nor a persisted message cannot be discovered because the server has no inbox-list operation.
 
 ## Mouse
 
@@ -205,6 +215,8 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 
 | Command | Aliases | Key | Source | What it does |
 |---|---|---|---|---|
+| `/delivery [steer\|queue]` |  |  | client | Choose delivery for future prompts. |
+| `/pending` |  |  | client | Show pending prompt details. |
 | `/latest` |  |  | client | Jump to latest output (End). |
 | `/goal [text\|status\|clear\|pause\|resume]` |  |  | client | Show, set, clear, pause or resume the session goal. |
 | `/btw <question>` |  |  | client | Ask a side question; the answer is not added to the session. |

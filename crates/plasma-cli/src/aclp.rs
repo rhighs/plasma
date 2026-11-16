@@ -16,8 +16,7 @@ fn found() -> Result<(PathBuf, Vec<Found>), String> {
 }
 
 fn one<'a>(all: &'a [Found], name: &str) -> Result<&'a Found, String> {
-    all.iter()
-        .find(|f| f.entry.name == name)
+    bindings::select(all, name)?
         .ok_or_else(|| format!("no ACLP server named `{name}`; see plasma aclp list"))
 }
 
@@ -243,8 +242,10 @@ async fn remove(args: &[String]) -> Result<u8, String> {
     };
     let (_, all) = found()?;
     let f = one(&all, name)?;
-    if let Ok(b) = binding(f) {
-        let _ = bindings::handshake(&b, Handshake::Unregistered).await;
+    if let Ok(b) = bindings::resolve(std::slice::from_ref(f), |v| std::env::var(v).ok())
+        && let Some(b) = b.first()
+    {
+        let _ = bindings::handshake(b, Handshake::Unregistered).await;
     }
     bindings::remove(&f.file, name)?;
     println!("removed `{name}` from {}", f.file.display());

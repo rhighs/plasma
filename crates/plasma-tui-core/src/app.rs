@@ -276,6 +276,7 @@ impl FormInput {
 /// window without changing which request receives the answer.
 #[derive(Debug, Clone, Default)]
 pub struct Requests {
+    generation: u64,
     permissions: Vec<PermissionRequest>,
     forms: Vec<FormInfo>,
     inputs: BTreeMap<String, FormInput>,
@@ -283,6 +284,10 @@ pub struct Requests {
 }
 
 impl Requests {
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
     pub fn permissions(&self) -> &[PermissionRequest] {
         &self.permissions
     }
@@ -370,6 +375,7 @@ impl Requests {
 
     /// Queue a permission request. The same ID is only queued once.
     pub fn queue_permission(&mut self, request: PermissionRequest) {
+        self.generation = self.generation.wrapping_add(1);
         if self
             .permissions
             .iter()
@@ -382,6 +388,7 @@ impl Requests {
 
     /// Queue a form and prepare its editable answer. A known ID is ignored.
     pub fn queue_form(&mut self, form: FormInfo) {
+        self.generation = self.generation.wrapping_add(1);
         if self.forms.iter().any(|queued| queued.id == form.id) {
             return;
         }
@@ -391,6 +398,7 @@ impl Requests {
     }
 
     pub fn resolve_permission(&mut self, request_id: &str) -> Option<PermissionRequest> {
+        self.generation = self.generation.wrapping_add(1);
         let index = self
             .permissions
             .iter()
@@ -399,6 +407,7 @@ impl Requests {
     }
 
     pub fn resolve_form(&mut self, form_id: &str) -> Option<FormInfo> {
+        self.generation = self.generation.wrapping_add(1);
         let index = self.forms.iter().position(|form| form.id == form_id)?;
         self.inputs.remove(form_id);
         Some(self.forms.remove(index))
@@ -809,19 +818,23 @@ impl Requests {
 
     /// Replace one session's permissions without disturbing other sessions.
     pub fn replace_permissions(&mut self, session_id: &str, requests: Vec<PermissionRequest>) {
+        let generation = self.generation;
         self.permissions
             .retain(|request| request.session_id != session_id);
         for request in requests {
             self.queue_permission(request);
         }
+        self.generation = generation;
     }
 
     /// Replace one session's forms without disturbing other owners.
     pub fn replace_forms(&mut self, session_id: &str, forms: Vec<FormInfo>) {
+        let generation = self.generation;
         self.forms.retain(|form| form.session_id != session_id);
         for form in forms {
             self.queue_form(form);
         }
+        self.generation = generation;
     }
 
     pub fn clear(&mut self) {
@@ -1119,12 +1132,14 @@ pub struct AppState {
     /// The first prompt of a session create that is still in flight. A submit
     /// while it is set is ignored, so one Enter creates one session.
     pub creating: Option<String>,
+    pub creating_intent: Option<plasma_protocol::InputIntent>,
     /// A transient client-level notice shown on the status line, for
     /// outcomes that have no session to append to.
     pub notice: Option<Notice>,
     /// The newest message-page request per session. A response tagged with an
     /// older generation is stale and dropped.
     pub message_fetches: BTreeMap<String, u64>,
+    pub message_positions: BTreeMap<String, u64>,
     pub older_fetches: BTreeMap<String, String>,
     pub history_holds: BTreeSet<String>,
     pub history_prepended: bool,
@@ -1135,9 +1150,12 @@ pub struct AppState {
     /// execution event last set its running state. A snapshot requested no later
     /// than that event is older than it and leaves the session alone.
     pub status_events: BTreeMap<String, u64>,
-    /// Inbox items announced by `session.inbox.enqueued`, shown when their
-    /// `session.inbox.delivered` arrives.
+    /// Inbox items waiting for consumption (user) or delivery (synthetic).
     pub queued: BTreeMap<String, QueuedItem>,
+    pub input_receipts: BTreeMap<String, plasma_protocol::InputReceipt>,
+    pub input_checks: BTreeMap<String, f64>,
+    pub input_fetches: BTreeSet<String>,
+    pub input_missing: BTreeSet<String>,
     /// The fullscreen transcript position for the active session.
     pub scroll: TranscriptScroll,
     /// The session whose retained range is held because the operator is
@@ -1154,6 +1172,7 @@ pub struct AppState {
     pub keybinds: BTreeMap<String, String>,
     /// The newest `/btw` question and its answer, `None` while it is asked.
     pub btw: Option<(String, Option<String>)>,
+    pub pending_details: Option<String>,
     /// The agent and model the next created session starts with, carried
     /// from the session `/new` or `/clear` left, or picked before any exists.
     pub carry: Carry,
@@ -1213,6 +1232,8 @@ impl Notice {
 /// One enqueued user or synthetic inbox item awaiting delivery.
 #[derive(Debug, Clone, PartialEq)]
 pub struct QueuedItem {
+    pub created: f64,
+    pub files: Vec<String>,
     pub session_id: String,
     pub synthetic: bool,
     pub text: String,
@@ -1295,7 +1316,12 @@ impl AppState {
             return Vec::new();
         };
         let visible = self.overlays.reasoning_visible(session_id);
-        let blocks = self.transcript.blocks(session_id, visible);
+        let mut blocks = self.transcript.blocks(session_id, visible);
+        if self.screen == crate::config::ScreenMode::Inline && self.awaiting_input(session_id) {
+            for block in &mut blocks {
+                std::sync::Arc::make_mut(block).complete = false;
+            }
+        }
         // Inline mode has already written earlier rows to scrollback, so
         // only fullscreen can fold later calls into them.
         if self.settings.compact_tools() && self.screen == crate::config::ScreenMode::Fullscreen {
@@ -1304,9 +1330,81 @@ impl AppState {
         blocks
     }
 
+    /// Accepted inputs stay here until a receipt names the consuming step.
+    pub fn pending_prompts(&self) -> Vec<crate::prompt::PendingPrompt> {
+        use crate::prompt::{PendingPrompt, PromptSubmission, phase};
+        let Some(session_id) = self.active_session() else {
+            return Vec::new();
+        };
+        let mut entries: Vec<_> = self
+            .composer
+            .pending()
+            .filter(|entry| entry.session_id == session_id)
+            .collect();
+        entries.sort_by_key(|entry| entry.generation);
+        let mut pending: Vec<_> = entries
+            .iter()
+            .map(|entry| {
+                let receipt = self.input_receipts.get(&entry.prompt_id);
+                let intent = receipt.map_or(entry.intent, crate::prompt::intent);
+                let phase = phase(receipt, intent, entry.submission);
+                let created = self
+                    .queued
+                    .get(&entry.prompt_id)
+                    .map_or(entry.created, |item| item.created);
+                (
+                    created,
+                    PendingPrompt {
+                        text: entry.text.clone(),
+                        label: phase.label().to_string(),
+                        phase,
+                        attachments: entry.files.len(),
+                        intent,
+                    },
+                )
+            })
+            .collect();
+        for (id, item) in &self.queued {
+            if item.session_id != session_id
+                || item.synthetic
+                || entries.iter().any(|entry| entry.prompt_id == *id)
+            {
+                continue;
+            }
+            let receipt = self.input_receipts.get(id);
+            let intent = receipt.map_or(plasma_protocol::InputIntent::Queue, crate::prompt::intent);
+            let phase = phase(receipt, intent, PromptSubmission::Checking);
+            pending.push((
+                item.created,
+                PendingPrompt {
+                    text: item.text.clone(),
+                    label: phase.label().to_string(),
+                    phase,
+                    attachments: item.files.len(),
+                    intent,
+                },
+            ));
+        }
+        pending.sort_by(|(left, _), (right, _)| left.total_cmp(right));
+        pending.into_iter().map(|(_, prompt)| prompt).collect()
+    }
+
+    fn awaiting_input(&self, session_id: &str) -> bool {
+        self.composer
+            .pending()
+            .any(|entry| entry.session_id == session_id)
+            || self
+                .queued
+                .values()
+                .any(|item| item.session_id == session_id && !item.synthetic)
+    }
+
     /// The startup/session-switch page for the active session.
     pub fn emission(&self) -> Option<Emission> {
         let session_id = self.active_session()?;
+        if self.awaiting_input(session_id) {
+            return None;
+        }
         let visible = self.overlays.reasoning_visible(session_id);
         Some(self.transcript.emit_recent(session_id, visible))
     }

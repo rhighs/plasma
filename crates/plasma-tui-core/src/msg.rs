@@ -66,6 +66,15 @@ pub enum Msg {
         client_id: String,
         reason: String,
     },
+    PromptChecking {
+        client_id: String,
+    },
+    InputReceiptLoaded(plasma_protocol::InputReceipt),
+    InputReceiptFailed {
+        session_id: String,
+        input_id: String,
+        error: plasma_protocol::Error,
+    },
     /// Resubmit the text on one rejection line.
     RetryPrompt {
         rejection_id: String,
@@ -109,11 +118,13 @@ pub enum Msg {
     },
     /// A permission list response.
     PermissionsLoaded {
+        generation: u64,
         session_id: String,
         requests: Vec<PermissionRequest>,
     },
     /// A form list response.
     FormsLoaded {
+        generation: u64,
         session_id: String,
         forms: Vec<FormInfo>,
     },
@@ -486,9 +497,11 @@ pub enum Effect {
         generation: u64,
     },
     FetchPermissions {
+        generation: u64,
         session_id: String,
     },
     FetchForms {
+        generation: u64,
         session_id: String,
     },
     FetchTasks {
@@ -558,9 +571,14 @@ pub enum Effect {
     FetchAgents,
     FetchCommands,
     FetchReferences,
+    FetchInput {
+        session_id: String,
+        input_id: String,
+    },
     AdmitPrompt {
         client_id: String,
         prompt_id: String,
+        intent: plasma_protocol::InputIntent,
         session_id: String,
         text: String,
         files: Vec<AttachedFile>,

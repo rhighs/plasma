@@ -65,6 +65,8 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
         return server_command(state, spec.name.to_string(), arguments.to_string());
     }
     match spec.name {
+        "delivery" => delivery(state, arguments),
+        "pending" => pending(state),
         "help" => push_overlay(state, Overlay::Help),
         "exit" => vec![Effect::Quit],
         "settings" => push_overlay(state, Overlay::Settings),
@@ -241,6 +243,75 @@ pub(crate) fn germinate(state: &mut AppState) -> Vec<Effect> {
     }]
 }
 
+fn delivery(state: &mut AppState, arguments: &str) -> Vec<Effect> {
+    use plasma_protocol::InputIntent;
+    let intent = match arguments {
+        "steer" => InputIntent::Steer,
+        "queue" => InputIntent::Queue,
+        "" => {
+            let label = match state.composer.delivery() {
+                InputIntent::Steer => "steer",
+                InputIntent::Queue => "queue",
+            };
+            tell(
+                state,
+                &format!(
+                    "Delivery: {label}. Use /delivery steer or /delivery queue for future prompts."
+                ),
+            );
+            return Vec::new();
+        }
+        _ => {
+            warn(state, "usage: /delivery [steer|queue]");
+            return Vec::new();
+        }
+    };
+    state.composer.set_delivery(intent);
+    tell(
+        state,
+        if intent == InputIntent::Steer {
+            "Future prompts steer the next step when running."
+        } else {
+            "Future prompts queue for the next turn."
+        },
+    );
+    Vec::new()
+}
+
+fn pending(state: &mut AppState) -> Vec<Effect> {
+    let prompts = state.pending_prompts();
+    let mut lines = Vec::new();
+    for prompt in prompts {
+        lines.push(format!(
+            "{} — {} attachment(s)\n{}",
+            prompt.label, prompt.attachments, prompt.text
+        ));
+    }
+    if let Some(session_id) = state.active_session() {
+        for entry in state
+            .composer
+            .pending()
+            .filter(|entry| entry.session_id == session_id)
+        {
+            for file in &entry.files {
+                lines.push(format!("Attachment: {} (local file)", file.path));
+            }
+        }
+        for item in state
+            .queued
+            .values()
+            .filter(|item| item.session_id == session_id && !item.synthetic)
+        {
+            lines.extend(item.files.iter().map(|file| format!("Attachment: {file}")));
+        }
+    }
+    if lines.is_empty() {
+        lines.push("No pending prompts.".to_string());
+    }
+    state.pending_details = Some(lines.join("\n\n"));
+    push_overlay(state, Overlay::Answer)
+}
+
 fn new_session(state: &mut AppState, clear: bool) -> Vec<Effect> {
     if let Some(session_id) = state.active_session.take() {
         if let Some(summary) = state.sessions.get(&session_id) {
@@ -366,6 +437,7 @@ fn btw(state: &mut AppState, question: &str) -> Vec<Effect> {
     let Some(session_id) = session(state, "btw") else {
         return Vec::new();
     };
+    state.pending_details = None;
     state.btw = Some((question.to_string(), None));
     let mut effects = push_overlay(state, Overlay::Answer);
     if let Some(surface) = state.overlays.surface_mut(Overlay::Answer) {

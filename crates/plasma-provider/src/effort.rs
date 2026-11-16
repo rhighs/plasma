@@ -157,6 +157,18 @@ const FAMILIES: &[Fam] = &[
     Fam("claude-", CLAUDE, Some("high"), Think::Adaptive),
     Fam("gpt-5.5", GPT, Some("medium"), Think::Adaptive),
     Fam("gpt-6", GPT6, Some("medium"), Think::Adaptive),
+    Fam(
+        "gpt-5.1",
+        &["none", "low", "medium", "high"],
+        Some("none"),
+        Think::Adaptive,
+    ),
+    Fam(
+        "gpt-5.2",
+        &["none", "low", "medium", "high", "xhigh"],
+        Some("none"),
+        Think::Adaptive,
+    ),
     Fam("gpt-5", GPT5, Some("medium"), Think::Adaptive),
     Fam("gpt-oss", LMH, Some("medium"), Think::Adaptive),
     Fam("o1-mini", &[], None, Think::Adaptive),
@@ -174,7 +186,12 @@ const FAMILIES: &[Fam] = &[
 
 pub(crate) fn family(id: &str) -> Option<Levels> {
     let id = id.rsplit('/').next().unwrap_or(id).to_ascii_lowercase();
-    let f = FAMILIES.iter().find(|f| id.starts_with(f.0))?;
+    let f = FAMILIES.iter().find(|f| match f.0 {
+        "gpt-5.1" | "gpt-5.2" => id
+            .strip_prefix(f.0)
+            .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('-')),
+        _ => id.starts_with(f.0),
+    })?;
     Some(Levels {
         efforts: f.1.iter().filter_map(|l| l.parse().ok()).collect(),
         default: f.2.and_then(|d| d.parse().ok()),
@@ -584,6 +601,51 @@ mod tests {
         };
         c.tune(&mut req, &want.parse().expect("label"));
         crate::wire::body(c.wire, c.reasoning.style, &req).1
+    }
+
+    #[test]
+    fn gpt_5_versions_offer_only_their_supported_levels() {
+        let c = cell(
+            "gpt-versions",
+            "http://gpt-versions.test",
+            Wire::OpenaiResponses,
+        );
+        for model in ["gpt-5.1", "gpt-5.1-2025-11-13", "openai/gpt-5.1"] {
+            let l = c.levels(model);
+            assert_eq!(labels(&l), ["none", "low", "medium", "high"]);
+            assert_eq!(l.default, Some(Effort::NONE));
+            assert!(!l.efforts.contains(&"minimal".parse().expect("label")));
+            assert!(!l.efforts.contains(&"xhigh".parse().expect("label")));
+            for effort in ["none", "low", "medium", "high"] {
+                assert_eq!(body(&c, model, effort)["reasoning"]["effort"], effort);
+            }
+            assert_eq!(body(&c, model, "minimal")["reasoning"]["effort"], "none");
+        }
+        for model in ["gpt-5.2", "gpt-5.2-2025-12-11", "openai/gpt-5.2"] {
+            let l = c.levels(model);
+            assert_eq!(labels(&l), ["none", "low", "medium", "high", "xhigh"]);
+            assert_eq!(l.default, Some(Effort::NONE));
+            assert!(!l.efforts.contains(&"minimal".parse().expect("label")));
+            for effort in ["none", "low", "medium", "high", "xhigh"] {
+                assert_eq!(body(&c, model, effort)["reasoning"]["effort"], effort);
+            }
+            assert_eq!(body(&c, model, "minimal")["reasoning"]["effort"], "none");
+        }
+        for model in ["gpt-5", "gpt-5-mini", "gpt-5.10", "gpt-5.20", "gpt-5.3"] {
+            assert_eq!(labels(&c.levels(model)), GPT5);
+        }
+        let chat = cell("gpt-chat", "http://gpt-chat.test", Wire::OpenaiChat);
+        for model in ["gpt-5.1", "gpt-5.2"] {
+            assert_eq!(
+                labels(&chat.levels(model)),
+                ["none", "low", "medium", "high"]
+            );
+            assert_eq!(body(&chat, model, "xhigh")["reasoning_effort"], "high");
+            assert_eq!(body(&chat, model, "minimal")["reasoning_effort"], "none");
+            for effort in ["none", "low", "medium", "high"] {
+                assert_eq!(body(&chat, model, effort)["reasoning_effort"], effort);
+            }
+        }
     }
 
     #[test]

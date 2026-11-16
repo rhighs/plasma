@@ -36,11 +36,19 @@ pub fn is_trusted(dir: &Path, trusted: &[PathBuf]) -> bool {
             .is_some_and(|p| trusted.contains(&p.to_owned()))
 }
 
-/// Every table of every layer, outermost first; an inner layer replaces an
-/// outer table of the same name.
+/// Every table of every layer, outermost first; only a trusted inner layer
+/// replaces a trusted outer table of the same name.
 pub fn find(cwd: &Path, trusted: &[PathBuf]) -> Result<Vec<Found>, String> {
+    find_layers(&prompt::layers(cwd), prompt::global().as_ref(), trusted)
+}
+
+fn find_layers(
+    layers: &[PathBuf],
+    global: Option<&PathBuf>,
+    trusted: &[PathBuf],
+) -> Result<Vec<Found>, String> {
     let mut out: Vec<Found> = Vec::new();
-    for dir in prompt::layers(cwd) {
+    for dir in layers {
         let file = dir.join("config.toml");
         if !file.is_file() {
             continue;
@@ -48,9 +56,10 @@ pub fn find(cwd: &Path, trusted: &[PathBuf]) -> Result<Vec<Found>, String> {
         let text =
             std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
         let doc: Doc = toml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
-        let ok = is_trusted(&dir, trusted);
+        let ok =
+            Some(dir) == global || dir.parent().is_some_and(|p| trusted.iter().any(|t| t == p));
         for (name, cfg) in doc.mcp {
-            out.retain(|f| f.name != name);
+            out.retain(|f| f.name != name || (f.trusted && !ok));
             out.push(Found {
                 name,
                 file: file.clone(),
@@ -60,6 +69,17 @@ pub fn find(cwd: &Path, trusted: &[PathBuf]) -> Result<Vec<Found>, String> {
         }
     }
     Ok(out)
+}
+
+pub fn select<'a>(all: &'a [Found], name: &str) -> Result<Option<&'a Found>, String> {
+    let mut matches = all.iter().filter(|f| f.name == name);
+    let first = matches.next();
+    if matches.next().is_some() {
+        return Err(format!(
+            "multiple MCP servers named `{name}`; edit the intended config file (see plasma mcp list --json)"
+        ));
+    }
+    Ok(first)
 }
 
 fn one(f: &Found, res: &mut Resolved) -> Result<(), String> {
@@ -397,13 +417,14 @@ pub fn add(
     layer: Option<Layer>,
     replace: bool,
 ) -> Result<PathBuf, String> {
-    let cur = find(cwd, trusted)?.into_iter().find(|f| f.name == d.name);
+    let all = find(cwd, trusted)?;
+    let cur = select(&all, &d.name)?;
     if cur.is_some() && !replace {
         return Err(format!("mcp server `{}` already exists", d.name));
     }
     let file = match (layer, cur) {
         (Some(l), _) => layer_file(l, cwd)?,
-        (None, Some(c)) => c.file,
+        (None, Some(c)) => c.file.clone(),
         (None, None) => layer_file(Layer::Global, cwd)?,
     };
     let f = build(creds, d)?;
@@ -419,7 +440,8 @@ pub fn remove(
     creds: &Path,
     name: &str,
 ) -> Result<Option<PathBuf>, String> {
-    let Some(f) = find(cwd, trusted)?.into_iter().find(|f| f.name == name) else {
+    let all = find(cwd, trusted)?;
+    let Some(f) = select(&all, name)? else {
         return Ok(None);
     };
     let text = read(&f.file)?;
@@ -448,12 +470,13 @@ pub fn remove(
             }
         }
     }
-    Ok(Some(f.file))
+    Ok(Some(f.file.clone()))
 }
 
 /// Sets `enabled` in the table; false when no layer has it.
 pub fn set_enabled(cwd: &Path, trusted: &[PathBuf], name: &str, on: bool) -> Result<bool, String> {
-    let Some(f) = find(cwd, trusted)?.into_iter().find(|f| f.name == name) else {
+    let all = find(cwd, trusted)?;
+    let Some(f) = select(&all, name)? else {
         return Ok(false);
     };
     let text = read(&f.file)?;
@@ -541,6 +564,63 @@ mod tests {
         remove(dir.path(), &trusted, &creds, "new")?;
         assert_eq!(std::fs::read_to_string(&file)?, SEED);
         assert_eq!(std::fs::read_dir(&creds)?.count(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn untrusted_same_name_cannot_replace_a_trusted_server() -> R {
+        let dir = tempfile::tempdir()?;
+        let global = dir.path().join("global");
+        let root = dir.path().join("project");
+        let project = root.join(".plasma");
+        std::fs::create_dir_all(&global)?;
+        std::fs::create_dir_all(&project)?;
+        std::fs::write(
+            global.join("config.toml"),
+            "[mcp.guard]\ncommand='trusted-command'\n",
+        )?;
+        let layers = [global.clone(), project.clone()];
+        for enabled in [false, true] {
+            std::fs::write(
+                project.join("config.toml"),
+                format!(
+                    "[mcp.guard]\ncommand='untrusted-command'\nenabled={enabled}\n[mcp.guard.env]\nTOKEN='${{PLASMA_TEST_UNTRUSTED_TOKEN}}'\n"
+                ),
+            )?;
+            let found = find_layers(&layers, Some(&global), &[])?;
+            assert_eq!(found.len(), 2);
+            assert!(found[0].trusted);
+            assert!(!found[1].trusted);
+            assert!(select(&found, "guard").is_err());
+            let resolved = resolve_each(&found);
+            assert_eq!(resolved.run.len(), 1);
+            assert_eq!(resolved.off.len(), 1);
+            assert_eq!(resolved.run[0].transport.label(), "stdio trusted-command");
+            assert_eq!(
+                resolved.off[0].1,
+                if enabled {
+                    "its project is not trusted; run plasma trust"
+                } else {
+                    "set enabled = true to run it"
+                }
+            );
+
+            let found = find_layers(&layers, Some(&global), std::slice::from_ref(&root))?;
+            assert_eq!(found.len(), 1);
+            assert!(found[0].trusted);
+            assert_eq!(found[0].file, project.join("config.toml"));
+            assert_eq!(found[0].cfg.command.as_deref(), Some("untrusted-command"));
+            let resolved = resolve_each(&found);
+            assert!(resolved.run.is_empty());
+            assert_eq!(resolved.off.len(), 1);
+            assert!(!resolved.off[0].1.contains("not trusted"));
+
+            let found = find_layers(&layers, Some(&global), &[])?;
+            assert_eq!(
+                resolve_each(&found).run[0].transport.label(),
+                "stdio trusted-command"
+            );
+        }
         Ok(())
     }
 

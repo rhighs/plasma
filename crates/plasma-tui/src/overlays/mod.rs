@@ -145,6 +145,9 @@ pub fn view_in(
             Some(plasma_tui_core::manage::Kind::AclpAdd) => "add aclp server".to_string(),
             None => "server".to_string(),
         },
+        plasma_tui_core::Overlay::Answer if state.pending_details.is_some() => {
+            "pending prompts".to_string()
+        }
         kind => kind.title().to_string(),
     };
     Some(OverlayView {
