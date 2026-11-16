@@ -80,13 +80,7 @@ fn an_unfocused_prompt_keeps_the_draft_without_an_editor_cursor() {
 fn a_slash_popup_completes_known_commands_without_submitting() -> Test {
     let mut state = fixture::ready();
     state.composer.set_draft("/fork");
-    let popup = composer::popup(&state, 0).ok_or("a slash popup opens")?;
-    assert!(
-        popup
-            .selected_item()
-            .is_none_or(|item| item.value != "fork" || !item.known),
-        "a command the server cannot answer does not complete"
-    );
+    assert!(composer::popup(&state, 0).is_none());
 
     let mut state = ready();
     update(
@@ -100,12 +94,11 @@ fn a_slash_popup_completes_known_commands_without_submitting() -> Test {
     assert_eq!(state.composer.draft(), "/compact");
     assert_eq!(state.composer.outbox_len(), 0, "completion never submits");
 
-    state.composer.set_draft("/nope");
-    let popup = composer::popup(&state, 0).ok_or("a slash popup opens")?;
-    let first = popup.selected_item().ok_or("the unknown row is present")?;
-    assert!(!first.known);
-    assert!(!composer::accept(&mut state, &popup));
-    assert_eq!(state.composer.draft(), "/nope");
+    for text in ["/nope", "/tmp", "/usr/local/bin/plasma", "/help/file"] {
+        state.composer.set_draft(text);
+        assert!(composer::popup(&state, 0).is_none(), "{text}");
+        assert_eq!(state.composer.draft(), text);
+    }
     Ok(())
 }
 
@@ -221,7 +214,7 @@ fn popup_labels_and_details_from_the_server_are_sanitised_onto_one_line() -> Tes
 }
 
 #[test]
-fn enter_executes_the_scrolled_slash_selection_while_tab_only_completes() -> Test {
+fn tab_completes_the_slash_selection_and_enter_submits_the_draft() -> Test {
     use plasma_tui::keys::{Action, KeyContext, KeyMap, KeyState};
     use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -255,19 +248,47 @@ fn enter_executes_the_scrolled_slash_selection_while_tab_only_completes() -> Tes
     composer::accept(&mut state, &popup);
     assert_eq!(state.composer.draft(), "/help");
     assert!(state.overlays.is_empty());
-    state.composer.set_draft("/");
     assert_eq!(
         keys.dispatch(
             KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
             &map,
             &context
         ),
-        Some(Action::PopupSubmit)
+        Some(Action::Submit)
     );
-    composer::accept(&mut state, &popup);
     update(&mut state, Msg::SubmitPrompt);
     assert!(state.composer.draft().is_empty());
     assert_eq!(state.overlays.top(), Some(plasma_tui_core::Overlay::Help));
+    Ok(())
+}
+
+#[test]
+fn enter_does_not_replace_an_unknown_slash_name_with_a_fuzzy_match() -> Test {
+    use plasma_tui::keys::{Action, KeyContext, KeyMap, KeyState};
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    let mut state = ready();
+    state.composer.set_draft("/hel");
+    let popup = composer::popup(&state, 0).ok_or("missing slash popup")?;
+    assert_eq!(
+        popup
+            .selected_item()
+            .ok_or("missing help completion")?
+            .value,
+        "help"
+    );
+    let action = KeyState::default().dispatch(
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+        &KeyMap::default(),
+        &KeyContext {
+            popup: true,
+            slash_popup: true,
+            ..KeyContext::default()
+        },
+    );
+    assert_eq!(action, Some(Action::Submit));
+    let effects = update(&mut state, Msg::SubmitPrompt);
+    assert!(matches!(effects.as_slice(), [Effect::AdmitPrompt { text, .. }] if text == "/hel"));
     Ok(())
 }
 

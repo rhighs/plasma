@@ -313,7 +313,6 @@ pub enum Action {
     DeleteForward,
     Insert(char),
     PopupAccept,
-    PopupSubmit,
     PopupDismiss,
     PopupPrevious,
     PopupNext,
@@ -397,7 +396,7 @@ impl KeyState {
         // 1. The completion popup owns every key while it is open.
         if context.popup {
             if context.slash_popup && key.code == KeyCode::Enter && key.modifiers.is_empty() {
-                return Some(Action::PopupSubmit);
+                return Some(Action::Submit);
             }
             return popup_key(key);
         }

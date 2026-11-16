@@ -2201,15 +2201,15 @@ fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
     }
     let Some(session_id) = state.active_session.clone() else {
         // A fresh workspace has no session yet. Create one and admit the first
-        // prompt into it; a shell command or slash command still needs the
-        // session's context, so it waits for the next submit. The draft is
+        // prompt into it; a shell command still needs the session's context,
+        // so it waits for the next submit. The draft is
         // taken now, so a repeated Enter or text typed during the create can
         // neither create a second session nor resubmit the prompt.
         if state.creating.is_some() {
             return Vec::new();
         }
         let draft = state.composer.expand(state.composer.draft().trim());
-        if draft.is_empty() || state.composer.mode() == Mode::Shell || draft.starts_with('/') {
+        if draft.is_empty() || state.composer.mode() == Mode::Shell {
             return Vec::new();
         }
         state.composer.clear_draft();
@@ -2290,9 +2290,9 @@ fn session_created(state: &mut AppState, info: &SessionInfo, text: String) -> Ve
     if let Some(draft) = carried {
         state.composer.editor_mut().restore(draft);
     }
-    // Only a skill or server command reaches a create as `/name args`; a
-    // typed prompt that starts with `/` is a command and never creates one.
-    if let Some((name, args)) = crate::composer::slash_command(&text) {
+    if let Some((name, args)) = crate::composer::slash_command(&text)
+        .filter(|(name, _)| crate::composer::is_known_command(&state.catalog.commands.items, name))
+    {
         effects.push(Effect::RunCommand {
             session_id: info.id.clone(),
             name: name.to_string(),

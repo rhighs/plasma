@@ -69,7 +69,7 @@ Questions follow `pending -> answered / dismissed / cancelled / stale`; answerin
 
 ## Keyboard, focus and inline rules
 
-Current `keys.rs` precedence is chord-prefix handling, popup, permission, form, workflow, overlay, then transcript/running-turn/draft; a slash popup's plain Enter completes and executes the selected command, while Tab only completes it. Keep paste as insertion only. Permissions use r/a/d (once/always/reject); forms use Tab/BackTab, arrows, Enter and Esc. They must not become background optional questions by accident.
+Current `keys.rs` precedence is chord-prefix handling, popup, permission, form, workflow, overlay, then transcript/running-turn/draft; a slash popup's plain Enter submits the draft as typed, while Tab completes the selected command. Keep paste as insertion only. Permissions use r/a/d (once/always/reject); forms use Tab/BackTab, arrows, Enter and Esc. They must not become background optional questions by accident.
 
 Current portable paths: Ctrl+P palette, Ctrl+S sessions, Ctrl+A agents, Ctrl+T models, Ctrl+W workflows, Ctrl+G help, Ctrl+O expand, PageUp/PageDown history, End latest, Ctrl+J newline. Ctrl+M aliases Enter without Kitty and cannot be a new global chord. Preserve Ctrl+C/Esc context-specific behavior and composer selection bindings. Shift/Alt+Enter may enhance delivery selection but are not its sole access path.
 

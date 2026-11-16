@@ -97,7 +97,7 @@ Only the fullscreen screen reports the mouse. Inline mode leaves the wheel, sele
 | Key | Action |
 |---|---|
 | `tab` | Accept the selected item. |
-| `enter` | In the slash popup, complete and execute the selected command; in the mention popup, accept the selected item. |
+| `enter` | In the slash popup, submit the draft as typed; in the mention popup, accept the selected item. |
 | `esc` | Dismiss without interrupting. |
 | `ctrl+c` | Clear the draft and dismiss. |
 | `↑` / `↓` | Previous / next item. |
@@ -167,7 +167,7 @@ Saved approvals: `↑` `↓` or `k` `j` move, `x` or `d` revokes, `esc` goes bac
 
 ## Slash commands
 
-Only a draft that starts with `/` is a command; `clear` typed as a word is a prompt. `/` at the start of a word opens fuzzy completion over every name and alias below plus the server's own commands, and `/help` (or `f1`, `ctrl+g`, `?` on an empty draft) opens the same list grouped, with the live chord of each command. A command that switches a mode shows its current state in its completion row (`/fast on`, `/ultracode off`, `/effort high`, `/models provider/model`, `/theme auto`, `/goal` with its text), read from the same session state as the footer. An unknown `/name` sends nothing, keeps the draft and adds a notice naming the closest command (`unknown command /claer; did you mean /clear?`). Server commands that are not listed here (MCP prompts, commands from `command(s)/` directories and plugin commands, as `GET /api/command` lists them) run on the server.
+Only a draft that starts with a known `/name` runs a command; `clear` typed as a word is a prompt. `/` at the start of a word opens fuzzy completion over every name and alias below plus the server's own commands, and `/help` (or `f1`, `ctrl+g`, `?` on an empty draft) opens the same list grouped, with the live chord of each command. A command that switches a mode shows its current state in its completion row (`/fast on`, `/ultracode off`, `/effort high`, `/models provider/model`, `/theme auto`, `/goal` with its text), read from the same session state as the footer. An unknown `/name` submits as a prompt, so absolute paths work too. Server commands that are not listed here (MCP prompts, commands from `command(s)/` directories and plugin commands, as `GET /api/command` lists them) run on the server.
 
 The tables below are generated from the command manifest in `crates/plasma-tui-core/src/commands.rs`. Regenerate them with `PLASMA_UPDATE_CHEATSHEET=1 cargo test -p plasma-tui-core --test commands`; the same test fails when they drift.
 

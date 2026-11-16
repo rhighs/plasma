@@ -1116,15 +1116,6 @@ impl Runtime {
             Action::DeleteBackward => self.delete_backward(),
             Action::DeleteForward => self.edit(|editor| editor.delete_forward()),
             Action::Insert(value) => self.insert(value),
-            Action::PopupSubmit => {
-                let popup = self.view.popup.take();
-                self.view.popup_dismissed = true;
-                if let Some(popup) = popup {
-                    composer::accept(&mut self.state, &popup);
-                    self.send(Msg::SubmitPrompt);
-                }
-                self.dirty = true;
-            }
             Action::PopupAccept => {
                 let popup = self.view.popup.take();
                 let accepted = popup

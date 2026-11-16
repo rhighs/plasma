@@ -607,6 +607,38 @@ fn a_first_submit_creates_nothing_for_empty_shell_or_slash_drafts() -> Test {
 }
 
 #[test]
+fn a_first_prompt_starting_with_a_slash_is_not_run_as_a_command() -> Test {
+    for text in [
+        "/nope",
+        "/tmp",
+        "/usr/local/bin/plasma fix this",
+        "/help/file",
+    ] {
+        let mut state = fresh();
+        let effects = submitted(&mut state, text);
+        assert!(
+            matches!(effects.as_slice(), [Effect::CreateSession { text: sent, .. }] if sent == text)
+        );
+        let effects = update(
+            &mut state,
+            Msg::SessionCreated {
+                info: Box::new(common::session_info("ses_new", None, "", 1000.0, 0.0)?),
+                text: text.to_string(),
+            },
+        );
+        assert!(
+            matches!(effects.last(), Some(Effect::AdmitPrompt { text: sent, .. }) if sent == text)
+        );
+        assert!(
+            !effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::RunCommand { .. }))
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn a_created_session_is_selected_and_admits_the_first_prompt() -> Test {
     let mut state = fresh();
     submitted(&mut state, "Start the refactor");

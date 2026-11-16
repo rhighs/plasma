@@ -110,18 +110,23 @@ fn a_word_without_a_slash_stays_a_prompt() {
 }
 
 #[test]
-fn an_unknown_command_suggests_the_closest_name() {
-    let mut state = ready();
-    assert!(submitted(&mut state, "/claer").is_empty());
-    assert_eq!(state.composer.draft(), "/claer", "the text stays to fix it");
-    assert!(
-        last_notice(&state).contains("did you mean /clear?"),
-        "{:?}",
-        notices(&state)
-    );
-
-    assert!(submitted(&mut state, "/sesions").is_empty());
-    assert!(last_notice(&state).contains("did you mean /sessions?"));
+fn unknown_slash_names_and_absolute_paths_are_sent_as_prompts() {
+    for text in [
+        "/claer",
+        "/sesions",
+        "/tmp",
+        "/usr/local/bin/plasma fix this",
+        "/help/file",
+    ] {
+        let mut state = ready();
+        let effects = submitted(&mut state, text);
+        assert!(
+            matches!(effects.as_slice(), [Effect::AdmitPrompt { text: sent, .. }] if sent == text),
+            "{effects:?}"
+        );
+        assert!(state.composer.draft().is_empty());
+        assert!(notices(&state).is_empty());
+    }
 }
 
 #[test]

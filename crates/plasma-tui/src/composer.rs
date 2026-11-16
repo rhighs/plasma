@@ -80,12 +80,12 @@ impl Popup {
 /// Derive the popup for the current editor position.
 ///
 /// A slash or `@` trigger opens at a token boundary and closes once whitespace
-/// separates it from the cursor. A slash in the middle of a prompt only lists
-/// matching commands: it never offers an unknown one, so a path stays text.
+/// separates it from the cursor. Only matching commands are listed, so an
+/// unmatched slash token stays text.
 pub fn popup(state: &AppState, selected: usize) -> Option<Popup> {
     let (kind, start, cursor, query) = trigger(state)?;
     let items = match kind {
-        PopupKind::Slash => slash_items(state, &query, !mid_prompt(state, start)),
+        PopupKind::Slash => slash_items(state, &query),
         PopupKind::Mention => mention_items(state, &query),
     };
     if items.is_empty() {
@@ -136,16 +136,6 @@ fn trigger(state: &AppState) -> Option<(PopupKind, usize, usize, String)> {
     ))
 }
 
-fn mid_prompt(state: &AppState, start: usize) -> bool {
-    state
-        .composer
-        .editor()
-        .text()
-        .chars()
-        .take(start)
-        .any(|value| !value.is_whitespace())
-}
-
 /// A slash candidate before it becomes a popup row: names are scored first,
 /// so labels, usage and mode strings are built only for the matches.
 enum Slash<'a> {
@@ -162,7 +152,7 @@ impl Slash<'_> {
     }
 }
 
-fn slash_items(state: &AppState, query: &str, unknown: bool) -> Vec<PopupItem> {
+fn slash_items(state: &AppState, query: &str) -> Vec<PopupItem> {
     let server = state
         .catalog
         .commands
@@ -192,7 +182,7 @@ fn slash_items(state: &AppState, query: &str, unknown: bool) -> Vec<PopupItem> {
             .find(|(command, _)| *command == name)
             .map(|(_, mode)| mode.clone())
     };
-    let mut items: Vec<PopupItem> = matched
+    let items: Vec<PopupItem> = matched
         .into_iter()
         .map(|candidate| match candidate {
             Slash::Server(command) => PopupItem {
@@ -223,17 +213,6 @@ fn slash_items(state: &AppState, query: &str, unknown: bool) -> Vec<PopupItem> {
             },
         })
         .collect();
-    let exact = items.iter().any(|item| item.value == query);
-    if unknown && items.is_empty() && !query.is_empty() && !exact {
-        items.push(PopupItem {
-            value: query.to_string(),
-            label: format!("/{query}"),
-            detail: Some("unknown command".to_string()),
-            known: false,
-            file: None,
-            mode: None,
-        });
-    }
     items
 }
 
@@ -301,9 +280,7 @@ fn mention_items(state: &AppState, query: &str) -> Vec<PopupItem> {
     items
 }
 
-/// Insert the selected item. Returns false when the popup has no usable item,
-/// including an unknown command, which stays marked in the draft so submitting
-/// it explains what is wrong.
+/// Insert the selected item. Returns false when the popup has no usable item.
 pub fn accept(state: &mut AppState, popup: &Popup) -> bool {
     let Some(item) = popup.selected_item() else {
         return false;

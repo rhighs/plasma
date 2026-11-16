@@ -534,6 +534,8 @@ async fn claude_chat_gateways_send_an_output_limit_above_the_thinking_budget() -
     for (model, output) in [
         ("claude-haiku-4-5", 64_000),
         ("anthropic/claude-haiku-4-5", 64_000),
+        ("claude-sonnet-4-5", 64_000),
+        ("anthropic/claude-sonnet-4-5", 64_000),
         ("claude-sonnet-4-20250514", 64_000),
         ("anthropic/claude-opus-4-1-20250805", 32_000),
         ("claude-3-7-sonnet-20250219", 64_000),

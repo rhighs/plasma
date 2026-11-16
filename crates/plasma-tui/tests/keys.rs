@@ -102,7 +102,7 @@ fn a_popup_owns_enter_and_escape_and_slash_commands_submit_on_enter() {
             ..drafting()
         },
         &[
-            (key(KeyCode::Enter), Some(Action::PopupSubmit)),
+            (key(KeyCode::Enter), Some(Action::Submit)),
             (key(KeyCode::Tab), Some(Action::PopupAccept)),
             (key(KeyCode::Down), Some(Action::PopupNext)),
         ],

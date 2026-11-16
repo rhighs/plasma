@@ -148,7 +148,7 @@ fn shell_mode_submits_a_shell_command_instead_of_a_prompt() -> Test {
 }
 
 #[test]
-fn a_known_slash_command_runs_and_an_unknown_one_is_marked() -> Test {
+fn a_known_slash_command_runs() -> Test {
     let mut state = ready();
     update(&mut state, Msg::CommandsLoaded(vec![command("deploy")?]));
 

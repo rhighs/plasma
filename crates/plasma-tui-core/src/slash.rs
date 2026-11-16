@@ -2,8 +2,7 @@
 //!
 //! Only a draft that starts with `/` reaches this module: `clear` typed as a
 //! word is a prompt. A manifest name or alias runs here; a name only the
-//! server lists runs on the server; anything else is reported with the
-//! closest known name and nothing is sent.
+//! server lists runs on the server; anything else stays a prompt.
 
 use crate::app::{AppState, Carry, Notice};
 use crate::commands::{self, CommandSpec, Scope};
@@ -42,22 +41,7 @@ pub(crate) fn dispatch(state: &mut AppState) -> Option<Vec<Effect>> {
         state.composer.take_for_command();
         return Some(server_command(state, name, arguments));
     }
-    let catalog: Vec<String> = state
-        .catalog
-        .commands
-        .items
-        .iter()
-        .map(|command| command.name.clone())
-        .collect();
-    let mut known: Vec<&str> = commands::names().collect();
-    known.extend(catalog.iter().map(String::as_str));
-    let hint = commands::suggest(&name, known).map(str::to_string);
-    let text = match hint {
-        Some(hint) => format!("unknown command /{name}; did you mean /{hint}?"),
-        None => format!("unknown command /{name}; /help lists every command"),
-    };
-    warn(state, &text);
-    Some(Vec::new())
+    None
 }
 
 /// Runs `/name` with no arguments, as a `/settings` row does, without
