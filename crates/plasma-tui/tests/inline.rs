@@ -552,3 +552,13 @@ fn a_dialog_opens_in_the_composer_box_and_keeps_its_hint_when_clipped() -> Test 
     assert!(rows.last().is_some_and(|row| row.contains("sonnet")));
     Ok(())
 }
+
+#[test]
+fn a_titled_rule_spans_the_full_width_like_the_plain_rule() {
+    for width in [20u16, 60, 80] {
+        assert_eq!(
+            measure(&text(&layout::titled_rule("agents", width, theme()))),
+            usize::from(width)
+        );
+    }
+}

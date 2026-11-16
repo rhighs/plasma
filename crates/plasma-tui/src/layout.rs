@@ -884,7 +884,7 @@ pub fn rule_line(width: u16, theme: Theme) -> Line<'static> {
 pub fn titled_rule(title: &str, width: u16, theme: Theme) -> Line<'static> {
     let [left, right, _, _] = theme.corners();
     let title = sanitise(title);
-    let rest = usize::from(width).saturating_sub(measure(&title) + 6);
+    let rest = usize::from(width).saturating_sub(measure(&title) + 5);
     let border = theme.style(TextRole::ComposerBorder);
     Line::from(vec![
         Span::styled(format!("{left}{} ", theme.rule(1)), border),
