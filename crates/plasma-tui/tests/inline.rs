@@ -562,3 +562,12 @@ fn a_titled_rule_spans_the_full_width_like_the_plain_rule() {
         );
     }
 }
+
+#[test]
+fn durations_and_counts_carry_instead_of_showing_sixty_or_a_thousand() {
+    assert_eq!(layout::duration(119_600.0), "2m00s");
+    assert_eq!(layout::duration(3_599_700.0), "1h00m");
+    assert_eq!(layout::duration(59_600.0), "1m00s");
+    assert_eq!(layout::compact(999_950), "1M");
+    assert_eq!(layout::compact(999_949), "999.9k");
+}

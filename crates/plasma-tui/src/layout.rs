@@ -771,7 +771,7 @@ pub fn compact(value: u64) -> String {
     if value < 1_000 {
         return value.to_string();
     }
-    if value < 1_000_000 {
+    if value < 999_950 {
         return format!("{:.1}k", value as f64 / 1_000.0).replace(".0k", "k");
     }
     format!("{:.1}M", value as f64 / 1_000_000.0).replace(".0M", "M")
@@ -811,13 +811,13 @@ pub fn duration(milliseconds: f64) -> String {
     if seconds < 10.0 {
         return format!("{seconds:.1}s");
     }
-    if seconds < 60.0 {
-        return format!("{}s", seconds.round() as u64);
+    let seconds = seconds.round() as u64;
+    if seconds < 60 {
+        return format!("{seconds}s");
     }
-    let minutes = (seconds / 60.0).floor() as u64;
-    let remainder = (seconds % 60.0).round() as u64;
+    let minutes = seconds / 60;
     if minutes < 60 {
-        return format!("{minutes}m{remainder:02}s");
+        return format!("{minutes}m{:02}s", seconds % 60);
     }
     format!("{}h{:02}m", minutes / 60, minutes % 60)
 }
