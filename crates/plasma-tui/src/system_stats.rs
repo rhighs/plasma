@@ -5,11 +5,11 @@ use plasma_tui_core::SystemStats;
 /// Fresh host-wide CPU and RAM usage, plus available bytes on the workspace filesystem.
 /// Failed readings are absent; callers must await each sample before starting another.
 pub async fn sample(directory: &Path) -> SystemStats {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
     {
         supported::sample(directory).await
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
     {
         let _ = directory;
         SystemStats {
@@ -20,7 +20,7 @@ pub async fn sample(directory: &Path) -> SystemStats {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
 mod supported {
     use std::{io, process::Stdio, time::Duration};
 
@@ -81,9 +81,13 @@ mod supported {
     }
 
     async fn disk(directory: &Path) -> Option<u64> {
-        let output = command("/bin/df", &["-Pk", "."], Some(directory))
-            .await
-            .ok()?;
+        // Termux has no `/bin`; its `df` is on PATH under `$PREFIX/bin`.
+        let df = if cfg!(target_os = "android") {
+            "df"
+        } else {
+            "/bin/df"
+        };
+        let output = command(df, &["-Pk", "."], Some(directory)).await.ok()?;
         parse_disk(&output)
     }
 
@@ -110,7 +114,7 @@ mod supported {
         u8::try_from((u128::from(used) * 100 + u128::from(total) / 2) / u128::from(total)).ok()
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     async fn cpu() -> Option<u8> {
         let before = read_text(tokio::fs::File::open("/proc/stat").await.ok()?)
             .await
@@ -123,7 +127,7 @@ mod supported {
         cpu_delta(before, parse_cpu_ticks(&after)?)
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     async fn memory() -> Option<u8> {
         let output = read_text(tokio::fs::File::open("/proc/meminfo").await.ok()?)
             .await
@@ -131,7 +135,7 @@ mod supported {
         parse_linux_memory(&output)
     }
 
-    #[cfg(any(target_os = "linux", test))]
+    #[cfg(any(target_os = "linux", target_os = "android", test))]
     fn parse_cpu_ticks(output: &str) -> Option<[u64; 8]> {
         let mut fields = output.lines().next()?.split_whitespace();
         if fields.next()? != "cpu" {
@@ -145,7 +149,7 @@ mod supported {
         Some(ticks)
     }
 
-    #[cfg(any(target_os = "linux", test))]
+    #[cfg(any(target_os = "linux", target_os = "android", test))]
     fn cpu_delta(before: [u64; 8], after: [u64; 8]) -> Option<u8> {
         let mut total = 0_u64;
         let mut idle = 0_u64;
@@ -160,7 +164,7 @@ mod supported {
         percent(total.checked_sub(idle)?, total)
     }
 
-    #[cfg(any(target_os = "linux", test))]
+    #[cfg(any(target_os = "linux", target_os = "android", test))]
     fn parse_linux_memory(output: &str) -> Option<u8> {
         let kib = |name| {
             let mut fields = output

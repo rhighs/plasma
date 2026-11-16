@@ -295,12 +295,18 @@ fn stage_write(
 }
 
 fn copy_metadata(source: &Path, destination: &Path) -> std::io::Result<()> {
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
     {
-        let mut command = std::process::Command::new("/bin/cp");
+        // Termux has no `/bin`; its coreutils `cp` is on PATH.
+        let cp = if cfg!(target_os = "android") {
+            "cp"
+        } else {
+            "/bin/cp"
+        };
+        let mut command = std::process::Command::new(cp);
         #[cfg(target_os = "macos")]
         command.arg("-p");
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "android"))]
         command.arg("--preserve=mode,ownership,xattr");
         let output = command.arg("--").arg(source).arg(destination).output()?;
         if output.status.success() {
@@ -312,7 +318,7 @@ fn copy_metadata(source: &Path, destination: &Path) -> std::io::Result<()> {
             )))
         }
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "android")))]
     {
         let _ = (source, destination);
         Err(std::io::Error::new(

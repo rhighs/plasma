@@ -1063,6 +1063,8 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                     let opener = std::env::var("BROWSER").unwrap_or_else(|_| {
                         if cfg!(target_os = "macos") {
                             "open"
+                        } else if cfg!(target_os = "android") {
+                            "termux-open-url"
                         } else {
                             "xdg-open"
                         }

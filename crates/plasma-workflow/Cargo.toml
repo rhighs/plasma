@@ -17,6 +17,10 @@ sha2 = "0.10"
 tokio = { version = "1", features = ["macros", "rt", "sync"] }
 tokio-util = { version = "0.7", default-features = false }
 
+
+# rquickjs ships no prebuilt Android bindings; Termux builds generate them.
+[target.'cfg(target_os = "android")'.dependencies]
+rquickjs = { version = "0.14", default-features = false, features = ["std", "bindgen"] }
 [dev-dependencies]
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }

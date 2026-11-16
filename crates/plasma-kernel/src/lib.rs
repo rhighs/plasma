@@ -57,11 +57,14 @@ pub use hooks::{
 };
 pub use plasma_mcp::Status as McpStatus;
 
-/// Opens `url` with `$BROWSER`, else the default browser; no answer is waited for.
+/// Opens `url` with `$BROWSER`, else the default browser (`termux-open-url`
+/// under Termux); no answer is waited for.
 pub fn open_url(url: &str) {
     let tool = std::env::var("BROWSER").unwrap_or_else(|_| {
         if cfg!(target_os = "macos") {
             "open"
+        } else if cfg!(target_os = "android") {
+            "termux-open-url"
         } else {
             "xdg-open"
         }
