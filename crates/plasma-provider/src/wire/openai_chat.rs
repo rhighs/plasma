@@ -135,7 +135,7 @@ pub(super) fn body(req: &ModelRequest, style: Style) -> Value {
 
 #[derive(Default)]
 pub(crate) struct State {
-    open: Vec<(u64, u32)>,
+    open: Vec<(u64, u32, String)>,
     usage: Usage,
     finish: Option<Finish>,
     past: bool,
@@ -246,10 +246,11 @@ impl State {
         {
             let provider_idx = tc.get("index").and_then(Value::as_u64).unwrap_or(0);
             let id = text(tc, "/id");
-            if !id.is_empty() && !self.open.iter().any(|(i, _)| *i == provider_idx) {
+            let last = self.open.iter().rfind(|(i, ..)| *i == provider_idx);
+            if !id.is_empty() && last.is_none_or(|(.., open)| open != id) {
                 let idx = u32::try_from(self.open.len())
                     .map_err(|_| Error::Provider("too many tool calls".into()))?;
-                self.open.push((provider_idx, idx));
+                self.open.push((provider_idx, idx, id.to_owned()));
                 out.push_back(Delta::ToolStart {
                     idx,
                     id: id.to_owned(),
@@ -257,7 +258,7 @@ impl State {
                 });
             }
             let frag = text(tc, "/function/arguments");
-            if let Some((_, idx)) = self.open.iter().find(|(i, _)| *i == provider_idx)
+            if let Some((_, idx, _)) = self.open.iter().rfind(|(i, ..)| *i == provider_idx)
                 && !frag.is_empty()
             {
                 out.push_back(Delta::ToolArgs {
@@ -346,7 +347,7 @@ impl State {
     }
 
     fn close(&mut self, out: &mut VecDeque<Delta>) {
-        for (_, idx) in self.open.drain(..) {
+        for (_, idx, _) in self.open.drain(..) {
             out.push_back(Delta::ToolEnd { idx });
         }
     }

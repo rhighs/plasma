@@ -771,3 +771,32 @@ async fn chat_interleaved_tool_calls_keep_their_arguments() -> Test {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn chat_tool_calls_sharing_an_index_stay_apart() -> Test {
+    let data = concat!(
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"a\",\"function\":{\"name\":\"read\",\"arguments\":\"A\"}}]}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"b\",\"function\":{\"name\":\"glob\",\"arguments\":\"B\"}}]}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+        "data: [DONE]\n\n"
+    );
+    let (out, _) = replay(Wire::OpenaiChat, vec![data.as_bytes().to_vec()], &request()).await?;
+    let tools: Vec<_> = ok(out)?
+        .into_iter()
+        .filter_map(|d| match d {
+            Delta::ToolStart { idx, id, .. } => Some((idx, id)),
+            Delta::ToolArgs { idx, fragment } => Some((idx, fragment)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        tools,
+        vec![
+            (0, "a".into()),
+            (0, "A".into()),
+            (1, "b".into()),
+            (1, "B".into())
+        ]
+    );
+    Ok(())
+}
