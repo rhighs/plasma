@@ -3,8 +3,9 @@ name = "plasma-tools"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "Built-in file, shell and search tools for the Plasma coding agent."
 
 [dependencies]
 globset = { version = "0.4", default-features = false }

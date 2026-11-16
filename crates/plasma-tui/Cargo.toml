@@ -3,8 +3,9 @@ name = "plasma-tui"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "The Plasma terminal UI (`plasma-tui`), a client of `plasma serve`."
 
 [[bin]]
 name = "plasma-tui"
@@ -26,8 +27,8 @@ ratatui = { version = "0.30.2", default-features = false, features = [
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = { version = "1", default-features = false, features = ["display", "parse", "serde"] }
-plasma-tui-core = { path = "../plasma-tui-core" }
-plasma-protocol = { path = "../plasma-protocol" }
+plasma-tui-core = { path = "../plasma-tui-core", version = "=0.2.0" }
+plasma-protocol = { path = "../plasma-protocol", version = "=0.2.0" }
 syntect = { version = "5.3", default-features = false, features = [
   "dump-load",
   "parsing",

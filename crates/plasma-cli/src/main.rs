@@ -892,7 +892,7 @@ fn tui_bin() -> Result<PathBuf, String> {
         return Ok(p);
     }
     Err(format!(
-        "plasma-tui not found next to {}; build it with `cargo build -p plasma-tui` or set PLASMA_TUI_BIN",
+        "plasma-tui not found next to {}; install it with `cargo install plasma-tui`, build it with `cargo build -p plasma-tui`, or set PLASMA_TUI_BIN",
         exe.display()
     ))
 }

@@ -3,8 +3,9 @@ name = "plasma-server"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "The HTTP server behind `plasma serve`."
 
 [dependencies]
 log = "0.4"
@@ -15,18 +16,18 @@ hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 ignore = "0.4"
 mmdflux = { version = "2.6.1", default-features = false }
-plasma-kernel = { path = "../plasma-kernel" }
-plasma-protocol = { path = "../plasma-protocol" }
-plasma-provider = { path = "../plasma-provider" }
-plasma-store = { path = "../plasma-store" }
-plasma-workflow = { path = "../plasma-workflow" }
+plasma-kernel = { path = "../plasma-kernel", version = "=0.2.0" }
+plasma-protocol = { path = "../plasma-protocol", version = "=0.2.0" }
+plasma-provider = { path = "../plasma-provider", version = "=0.2.0" }
+plasma-store = { path = "../plasma-store", version = "=0.2.0" }
+plasma-workflow = { path = "../plasma-workflow", version = "=0.2.0" }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "net", "process", "rt", "sync", "time"] }
 tokio-util = { version = "0.7", default-features = false }
 unicode-width = "0.2"
 
 [dev-dependencies]
-plasma-mcp = { path = "../plasma-mcp" }
+plasma-mcp = { path = "../plasma-mcp", version = "=0.2.0" }
 reqwest = { version = "0.13", default-features = false, features = ["stream"] }
 tempfile = "3"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }

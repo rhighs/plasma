@@ -3,12 +3,13 @@ name = "plasma-agent"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "The Plasma agent loop: stream a model step, retry, run tools, repeat."
 
 [dependencies]
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
-plasma-provider = { path = "../plasma-provider" }
+plasma-provider = { path = "../plasma-provider", version = "=0.2.0" }
 reqwest = { version = "0.13", default-features = false }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "time"] }

@@ -1824,7 +1824,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "plasma-agent"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "futures-util",
  "plasma-provider",
@@ -1836,7 +1836,7 @@ dependencies = [
 
 [[package]]
 name = "plasma-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aclp",
  "base64 0.22.1",
@@ -1860,7 +1860,7 @@ dependencies = [
 
 [[package]]
 name = "plasma-kernel"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aclp",
  "futures-util",
@@ -1885,7 +1885,7 @@ dependencies = [
 
 [[package]]
 name = "plasma-mcp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
@@ -1905,7 +1905,7 @@ dependencies = [
 
 [[package]]
 name = "plasma-protocol"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -1921,7 +1921,7 @@ dependencies = [
 
 [[package]]
 name = "plasma-provider"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -1940,7 +1940,7 @@ dependencies = [
 
 [[package]]
 name = "plasma-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "futures-util",
@@ -1966,7 +1966,7 @@ dependencies = [
 
 [[package]]
 name = "plasma-store"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rusqlite",
  "serde",
@@ -1976,7 +1976,7 @@ dependencies = [
 
 [[package]]
 name = "plasma-tools"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "globset",
  "ignore",
@@ -1994,7 +1994,7 @@ dependencies = [
 
 [[package]]
 name = "plasma-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "plasma-protocol",
@@ -2015,7 +2015,7 @@ dependencies = [
 
 [[package]]
 name = "plasma-tui-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "plasma-protocol",
  "serde",
@@ -2026,7 +2026,7 @@ dependencies = [
 
 [[package]]
 name = "plasma-workflow"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "futures-util",
  "plasma-store",

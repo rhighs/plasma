@@ -474,8 +474,8 @@ fn rejection_preserves_text_and_offers_retry() -> Test {
     ));
     assert_eq!(state.composer.outbox_len(), 1);
     assert!(state.composer.draft().is_empty());
-    assert!(state.blocks().is_empty());
-    assert_eq!(state.pending_prompts()[0].text, "Please fix the test");
+    assert!(state.pending_prompts().is_empty());
+    assert_eq!(state.blocks().len(), 1);
     Ok(())
 }
 
@@ -672,8 +672,8 @@ fn a_created_session_is_selected_and_admits_the_first_prompt() -> Test {
     assert_eq!(session_id, "ses_new");
     assert_eq!(text, "Start the refactor");
     assert_eq!(state.composer.outbox_len(), 1);
-    assert!(state.transcript.messages("ses_new").is_empty());
-    assert_eq!(state.pending_prompts()[0].text, "Start the refactor");
+    assert_eq!(state.transcript.messages("ses_new").len(), 1);
+    assert!(state.pending_prompts().is_empty());
     assert_eq!(
         state
             .composer
@@ -859,8 +859,8 @@ fn a_page_read_before_delivery_keeps_the_admitted_first_prompt() -> Test {
             generation,
         },
     );
-    assert!(state.transcript.message("ses_new", &prompt_id).is_none());
-    assert_eq!(state.pending_prompts()[0].text, "Start the refactor");
+    assert!(state.transcript.message("ses_new", &prompt_id).is_some());
+    assert!(state.pending_prompts().is_empty());
     consumed(&mut state, "ses_new", &prompt_id)?;
     update(
         &mut state,

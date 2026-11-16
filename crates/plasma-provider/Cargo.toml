@@ -3,8 +3,9 @@ name = "plasma-provider"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "Streaming model provider clients (Anthropic, OpenAI and compatible) for the Plasma coding agent."
 
 [dependencies]
 log = "0.4"
