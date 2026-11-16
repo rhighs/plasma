@@ -12,6 +12,10 @@ rusqlite = { version = "0.41", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+# std's `File::try_lock` is unsupported on Android (Termux); lock with flock.
+[target.'cfg(target_os = "android")'.dependencies]
+rustix = { version = "1", default-features = false, features = ["std", "fs"] }
+
 [dev-dependencies]
 tempfile = "3"
 

@@ -2043,6 +2043,7 @@ name = "plasma-store"
 version = "0.2.0"
 dependencies = [
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

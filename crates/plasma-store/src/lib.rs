@@ -178,6 +178,22 @@ pub fn default_dir() -> Option<PathBuf> {
         .map(|d| d.join("plasma"))
 }
 
+#[cfg(not(target_os = "android"))]
+fn try_lock(file: &File) -> std::result::Result<(), TryLockError> {
+    file.try_lock()
+}
+
+/// std's `File::try_lock` returns "unsupported" on Android; flock works there.
+#[cfg(target_os = "android")]
+fn try_lock(file: &File) -> std::result::Result<(), TryLockError> {
+    use rustix::fs::{FlockOperation, flock};
+    match flock(file, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(()),
+        Err(e) if e == rustix::io::Errno::WOULDBLOCK => Err(TryLockError::WouldBlock),
+        Err(e) => Err(TryLockError::Error(e.into())),
+    }
+}
+
 #[derive(Debug)]
 pub struct Store {
     conn: Connection,
@@ -194,7 +210,7 @@ impl Store {
             .truncate(false)
             .write(true)
             .open(&lock_path)?;
-        match lock.try_lock() {
+        match try_lock(&lock) {
             Ok(()) => {}
             Err(TryLockError::WouldBlock) => return Err(Error::Locked(lock_path)),
             Err(TryLockError::Error(e)) => return Err(e.into()),

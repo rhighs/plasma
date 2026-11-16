@@ -1,9 +1,10 @@
 # Termux (Android)
 
-Plasma runs inside [Termux](https://termux.dev) on 64-bit ARM Android. It behaves as on Linux, with three differences:
+Plasma runs inside [Termux](https://termux.dev) on 64-bit ARM Android. It behaves as on Linux, with these differences:
 
 - Links open with `termux-open-url` (from the `termux-tools` package) unless `$BROWSER` is set.
 - File copies and the disk-space readout use the `cp` and `df` on `PATH`, since Android has no `/bin`.
+- The store lock uses `flock` directly, since Rust's `File::try_lock` is unsupported on Android.
 - `plasma service` installs nothing: Android has neither launchd nor systemd. Run `plasma` as usual; the server it starts stays up while Termux is running. Use `termux-wake-lock` to keep long turns alive with the screen off.
 
 ## Build on the device
@@ -32,3 +33,7 @@ cargo build --release --target aarch64-linux-android -p plasma-cli -p plasma-tui
 ```
 
 Copy `target/aarch64-linux-android/release/plasma` and `plasma-tui` into the same directory on the device, for example `~/.local/bin`.
+
+## Verified
+
+The cross-compiled binaries run in the `termux/termux-docker:aarch64` image: `plasma run` starts the detached server, completes a tool round against a local provider, a second `plasma serve` is refused by the store lock, `plasma stop` stops the server, and the TUI draws its composer and status line.
