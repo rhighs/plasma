@@ -764,9 +764,11 @@ mod tests {
                 &args[..5],
                 &["set-option", "-p", "-t", "%42", "@plasma-session"]
             );
-            let value: serde_json::Value = serde_json::from_str(args[5].to_str().unwrap()).unwrap();
-            assert_eq!(value["pid"], std::process::id());
-            assert_eq!(value["session_id"], serde_json::json!(session_id));
+            let value = serde_json::json!({
+                "pid": std::process::id(),
+                "session_id": session_id,
+            });
+            assert_eq!(args[5], value.to_string().as_str());
         }
     }
 }
