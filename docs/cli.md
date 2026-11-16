@@ -68,6 +68,12 @@ The server reads its configuration (`config.toml`, MCP servers, web search, ACLP
 
 On exit `plasma` restores the terminal (screen, cursor, mouse, paste, focus, keyboard mode and title) and prints one line, `plasma -s <session id>`, the command that resumes the session. New session ids are UUIDs; sessions created earlier keep their `ses_` ids. `plasma trace` also takes a unique prefix of an id; `-s` takes the whole id. A session with no messages prints nothing, and neither does a relaunch or a kill by signal. Fullscreen leaves the shell's screen untouched; `--inline` erases what it drew that is still on screen.
 
+## Restoring sessions with tmux
+
+The [tmux-assistant-resurrect fork](https://github.com/rhighs/tmux-assistant-resurrect) saves each Plasma pane's active session and restores it with `plasma --session <id>`. Configure it alongside tmux-resurrect and tmux-continuum. Rebuild and relaunch Plasma after installing support; clients already running do not publish this state.
+
+Inside tmux, the TUI writes the pane-local `@plasma-session` option as JSON containing its `pid` and current `session_id`. It updates on session switches and writes a null session on the home screen. The plugin checks the live TUI PID before saving, so an old pane value cannot restore a session after the client exits. It does not guess from the most recent session or restore the detached server.
+
 ## Colour in command output
 
 `doctor`, `sessions`, `trace`, `insights`, `aclp list|test`, error lines and the exit line use plain 16-colour SGR codes, and only when the stream is a terminal, `NO_COLOR` is unset or empty, `TERM` is not `dumb` and `PLASMA_COLOR` is not `mono`, `none` or `off`. Piped output and `--json` carry no escape bytes. Colour carries state only, as in the TUI: green is ok, ready or enabled; yellow is a warning, a hint or a state still moving (running, untrusted, no credential); red is a failure or an error. Cyan marks what you copy (session ids and the resume command), bold marks headings and the first column, and dim marks detail such as paths, URLs, ages and token counts.

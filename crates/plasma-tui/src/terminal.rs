@@ -208,6 +208,28 @@ pub fn require_capable(get: &impl Fn(&str) -> Option<String>) -> Result<(), Stri
     Ok(())
 }
 
+pub(crate) fn record_tmux_session(session_id: Option<&str>) {
+    let Ok(pane) = std::env::var("TMUX_PANE") else {
+        return;
+    };
+    let _ = tmux_session_command(&pane, session_id).status();
+}
+
+fn tmux_session_command(pane: &str, session_id: Option<&str>) -> std::process::Command {
+    let value = serde_json::json!({
+        "pid": std::process::id(),
+        "session_id": session_id,
+    });
+    let mut command = std::process::Command::new("tmux");
+    command
+        .args(["set-option", "-p", "-t", pane, "@plasma-session"])
+        .arg(value.to_string())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    command
+}
+
 /// What a clipboard write can honestly claim.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClipboardWrite {
@@ -725,5 +747,26 @@ fn bottom_row(height: u16) -> String {
 impl Drop for TerminalSession {
     fn drop(&mut self) {
         self.restore();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tmux_session_command;
+
+    #[test]
+    fn tmux_session_tracks_the_client_and_clears_on_home() {
+        for session_id in [Some("session-a"), Some("session-b"), None] {
+            let command = tmux_session_command("%42", session_id);
+            let args: Vec<_> = command.get_args().collect();
+            assert_eq!(command.get_program(), "tmux");
+            assert_eq!(
+                &args[..5],
+                &["set-option", "-p", "-t", "%42", "@plasma-session"]
+            );
+            let value: serde_json::Value = serde_json::from_str(args[5].to_str().unwrap()).unwrap();
+            assert_eq!(value["pid"], std::process::id());
+            assert_eq!(value["session_id"], serde_json::json!(session_id));
+        }
     }
 }

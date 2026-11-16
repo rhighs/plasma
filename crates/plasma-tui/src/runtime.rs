@@ -692,6 +692,7 @@ impl Runtime {
 
     /// Run until the operator quits.
     pub async fn run(mut self) -> Result<(), String> {
+        terminal::record_tmux_session(self.state.active_session());
         let mut next_tick = tokio::time::Instant::now() + TICK;
         loop {
             // A stream message only marks the screen dirty; the next input or
@@ -1752,6 +1753,7 @@ impl Runtime {
         }
         let active_after = self.state.active_session().map(str::to_string);
         if active_after != active_before {
+            terminal::record_tmux_session(active_after.as_deref());
             self.history_view = false;
             self.state.history_prepended = false;
             self.renderer.reset();
