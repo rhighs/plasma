@@ -58,7 +58,7 @@ Role marks reserve two cells: 🧭 planner, 🔎 explore, 🛠️ build, 🔍 re
 5. `TERM` containing `truecolor` or `24bit` gives `truecolor`; `TERM` containing `256` gives `256`.
 6. Anything else, including no `TERM`, `xterm`, `screen` and `vt100`, gives `16`. Truecolor is used only when the terminal reports it.
 
-Under tmux, set `COLORTERM=truecolor` (or `PLASMA_COLOR=truecolor`) if the outer terminal supports it.
+Under tmux, an unset `COLORTERM` is read from tmux's client features: the `RGB` feature counts as `truecolor`.
 
 The command-line outputs (`plasma doctor`, `sessions`, `trace`, `insights`, `aclp`) follow the same rule with plain 16-colour codes and no palette; see [CLI colour](cli.md#colour-in-command-output).
 
@@ -73,7 +73,7 @@ The command-line outputs (`plasma doctor`, `sessions`, `trace`, `insights`, `acl
 
 Assistant text wraps at 80 columns; code blocks and tables use the full width. `#` and `##` headings sit centred between rules, `> [!NOTE]` and `> **Note**` quotes draw as callout boxes (Note, Tip, Important, Warning, Caution), inline code sits on a background (none in mono), and task lists draw `☐`/`☑` (`[ ]`/`[x]` in `ascii`).
 
-Links are clickable OSC 8 hyperlinks, with the host shown beside the text so a link never hides where it goes. `PLASMA_HYPERLINKS=on` or `off` wins; otherwise Terminal.app, tmux, screen, `TERM=dumb` and `TERM=linux` show the full URL instead.
+Links are clickable OSC 8 hyperlinks, with the host shown beside the text so a link never hides where it goes. `PLASMA_HYPERLINKS=on` or `off` wins; under tmux, an unset `PLASMA_HYPERLINKS` turns links on when tmux's client features include `hyperlinks`; otherwise Terminal.app, tmux, screen, `TERM=dumb` and `TERM=linux` show the full URL instead.
 
 Role emoji are on only in the `blocks` tier. `emoji = false` under `[tui.terminal]`, or `PLASMA_EMOJI=off` (or `0`), turns them off and keeps the two-cell slot, so the columns do not move. `PLASMA_EMOJI=on` (or `1`) wins over `[tui.terminal]`.
 

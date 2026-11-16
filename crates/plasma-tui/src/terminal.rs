@@ -24,7 +24,7 @@ use ratatui::text::Line;
 use ratatui::{Terminal, TerminalOptions, Viewport};
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Mutex, MutexGuard, Once};
+use std::sync::{Mutex, MutexGuard, Once, OnceLock};
 
 /// Cursor-position queries and key reads share one input parser. Holding this
 /// lock keeps the input thread from consuming a `CSI 6 n` reply before the
@@ -230,6 +230,47 @@ fn tmux_session_command(pane: &str, session_id: Option<&str>) -> std::process::C
     command
 }
 
+/// The outer terminal's features as tmux reports them for this client, asked
+/// once. Empty outside tmux or when tmux cannot answer.
+fn tmux_features() -> &'static str {
+    static FEATURES: OnceLock<String> = OnceLock::new();
+    FEATURES.get_or_init(|| {
+        if std::env::var_os("TMUX").is_none() {
+            return String::new();
+        }
+        std::process::Command::new("tmux")
+            .args(["display-message", "-p", "#{client_termfeatures}"])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+            .unwrap_or_default()
+    })
+}
+
+/// What tmux hides from the environment: the outer terminal's truecolor and
+/// OSC 8 support live in tmux's client features, not `COLORTERM` or `TERM`.
+pub fn tmux_fallback(name: &str, features: impl FnOnce() -> &'static str) -> Option<String> {
+    let feature = match name {
+        "COLORTERM" => "RGB",
+        "PLASMA_HYPERLINKS" => "hyperlinks",
+        _ => return None,
+    };
+    features()
+        .split(',')
+        .any(|have| have == feature)
+        .then(|| if feature == "RGB" { "truecolor" } else { "on" }.to_string())
+}
+
+/// An environment variable, filled in from tmux's client features when unset.
+pub fn environment(name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .or_else(|| tmux_fallback(name, tmux_features))
+}
+
 /// What a clipboard write can honestly claim.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClipboardWrite {
@@ -247,10 +288,36 @@ pub fn clipboard_sequence(text: &str) -> String {
 /// Send one OSC 52 write. There is no reply to wait for, so a write is always
 /// reported as unconfirmed rather than pretending the clipboard changed.
 pub fn copy_to_clipboard(text: &str) -> io::Result<ClipboardWrite> {
+    // tmux drops an app's OSC 52 under its default `set-clipboard external`.
+    // Its own buffer always takes the text, and `-w` forwards it to the outer
+    // terminal's clipboard when that terminal has tmux's `clipboard` feature.
+    if std::env::var_os("TMUX").is_some()
+        && tmux_load_buffer(text)
+        && tmux_features().split(',').any(|have| have == "clipboard")
+    {
+        return Ok(ClipboardWrite::Confirmed);
+    }
     let mut stdout = io::stdout();
     stdout.write_all(clipboard_sequence(text).as_bytes())?;
     stdout.flush()?;
     Ok(ClipboardWrite::Unconfirmed)
+}
+
+fn tmux_load_buffer(text: &str) -> bool {
+    let child = std::process::Command::new("tmux")
+        .args(["load-buffer", "-w", "-"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    let Ok(mut child) = child else {
+        return false;
+    };
+    let written = child
+        .stdin
+        .take()
+        .is_some_and(|mut stdin| stdin.write_all(text.as_bytes()).is_ok());
+    child.wait().is_ok_and(|status| status.success()) && written
 }
 
 /// The user-facing notice for a write. A confirmed copy stays silent; an
@@ -752,7 +819,25 @@ impl Drop for TerminalSession {
 
 #[cfg(test)]
 mod tests {
-    use super::tmux_session_command;
+    use super::{tmux_fallback, tmux_session_command};
+
+    #[test]
+    fn tmux_features_fill_in_truecolor_and_hyperlinks() {
+        let both = || "bpaste,RGB,hyperlinks,title";
+        assert_eq!(
+            tmux_fallback("COLORTERM", both).as_deref(),
+            Some("truecolor")
+        );
+        assert_eq!(
+            tmux_fallback("PLASMA_HYPERLINKS", both).as_deref(),
+            Some("on")
+        );
+        assert_eq!(tmux_fallback("TERM", both), None);
+        let none = || "bpaste,RGBX,title";
+        assert_eq!(tmux_fallback("COLORTERM", none), None);
+        assert_eq!(tmux_fallback("PLASMA_HYPERLINKS", none), None);
+        assert_eq!(tmux_fallback("COLORTERM", || ""), None);
+    }
 
     #[test]
     fn tmux_session_tracks_the_client_and_clears_on_home() {

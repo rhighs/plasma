@@ -540,7 +540,7 @@ impl Runtime {
     pub async fn start() -> Result<Self, String> {
         // A dumb terminal cannot host an inline viewport. Refuse before the
         // handshake, so the operator gets the plain message immediately.
-        terminal::require_capable(&environment)?;
+        terminal::require_capable(&terminal::environment)?;
         let loaded = crate::config::load();
         let logger = Logger::init();
         if let Some(warning) = &loaded.warning {
@@ -550,7 +550,7 @@ impl Runtime {
         let theme = Theme::from_config(
             loaded.config.theme.as_deref(),
             loaded.config.terminal.emoji,
-            environment,
+            terminal::environment,
         );
         let handshake = wiring::read_handshake()?;
         let handshake_at = std::time::Instant::now();
@@ -3020,14 +3020,9 @@ fn now_ms() -> f64 {
         .unwrap_or(0.0)
 }
 
-/// Detect tiers from the real environment.
-fn environment(name: &str) -> Option<String> {
-    std::env::var(name).ok()
-}
-
 /// The theme with the colour tier `/theme` stored; `auto` keeps detection.
 fn themed(theme: Theme, settings: &plasma_tui_core::Settings) -> Theme {
-    let detected = Theme::detect(|name| std::env::var(name).ok());
+    let detected = Theme::detect(terminal::environment);
     let color = match settings.theme_name() {
         "auto" => detected.color_tier(),
         name => crate::theme::ColorTier::parse(name).unwrap_or(detected.color_tier()),
