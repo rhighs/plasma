@@ -1069,6 +1069,79 @@ async fn an_aclp_context_decision_records_its_text_and_counts() -> Test {
 }
 
 #[tokio::test]
+async fn aclp_context_over_the_cap_is_cut_once_and_injected_as_recorded() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![text("ok")]).await?;
+    let schema = result_schema()?;
+    let mut c = cfg(&e.data, &url);
+    let replies = [
+        json!({ "context": vec!["x"; 60] }),
+        json!({ "context": ["é".repeat(9000), "never sent"] }),
+    ];
+    for (i, reply) in replies.into_iter().enumerate() {
+        let cbs = Callbacks::new().request(&schema, move |_: InputSubmittedParams| {
+            let reply = reply.clone();
+            async move { Ok::<_, std::convert::Infallible>(reply) }
+        });
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let endpoint = format!("http://{}/events", listener.local_addr()?);
+        tokio::spawn(
+            Server::new(cbs, ServerOptions::new())?.serve(listener, std::future::pending()),
+        );
+        c.aclp.push(Binding::new(
+            &format!("mem{i}"),
+            &["input.submitted"],
+            &endpoint,
+            Delivery::Request,
+        ));
+    }
+    let (k, sid, mut rx) = open(&e, c).await?;
+    turn(&k, &mut rx, &sid, "r1", "hello").await?;
+
+    let evs = events(&k, &sid).await?;
+    let recorded: Vec<Value> = of(&evs, kind::HOOK_DECISION)
+        .iter()
+        .flat_map(|d| {
+            d.data["outcome"]["context"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        })
+        .collect();
+    let persisted: Vec<Value> = of(&evs, kind::MESSAGE_PART_UPDATED)
+        .iter()
+        .filter(|p| p.data["data"]["synthetic"] == true)
+        .map(|p| p.data["data"]["text"].clone())
+        .collect();
+    let sent = bodies_of(&bodies)?[0].to_string();
+    let bytes: usize = recorded
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::len)
+        .sum();
+    assert!(
+        bytes <= 16 * 1024 && recorded.len() <= 64,
+        "{bytes} bytes, {} items",
+        recorded.len()
+    );
+    assert_eq!(recorded.len(), 61);
+    assert_eq!(recorded, persisted);
+    let cut = recorded[60].as_str().ok_or("no cut item")?;
+    assert!(cut.chars().all(|ch| ch == 'é'));
+    assert!(sent.contains(cut) && !sent.contains("never sent"));
+    let second = of(&evs, kind::HOOK_DECISION)
+        .into_iter()
+        .find(|d| d.data["actor"] == "mem1")
+        .ok_or("no second decision")?;
+    assert_eq!(second.data["outcome"]["truncated"], true);
+    assert_eq!(second.data["outcome"]["offered_bytes"], 18_000 + 10);
+    assert_eq!(second.data["outcome"]["omitted_items"], 1);
+    assert_eq!(second.data["outcome"]["bytes"], cut.len());
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn set_aclp_keeps_a_global_guard_when_an_untrusted_project_shadows_it() -> Test {
     let e = env()?;
     let (url, _) = serve(vec![

@@ -530,39 +530,49 @@ pub(crate) struct Ruled {
     pub subject: Option<Value>,
     /// A rewrite's arguments before the hook changed them.
     pub before: Option<Value>,
+    /// A context reply's bytes and items as offered, before the shared bound.
+    pub offered: Option<(usize, usize)>,
 }
 
-/// Longest injected context recorded on a decision, in bytes.
+/// Most context bytes and items all hooks at one boundary may inject.
 const CONTEXT_CAP: usize = 16 * 1024;
+const CONTEXT_ITEMS: usize = 64;
 
-fn bounded(c: &[String]) -> (Vec<String>, bool) {
-    let mut left = CONTEXT_CAP;
-    let mut out = Vec::with_capacity(c.len());
+/// Takes what fits of `c` from the boundary's remaining budget, cutting the
+/// last item at a char boundary.
+fn bounded(c: &[String], left: &mut usize, items: &mut usize) -> Vec<String> {
+    let mut out = Vec::new();
     for t in c {
-        if t.len() <= left {
-            left -= t.len();
-            out.push(t.clone());
-            continue;
+        if *items == 0 || *left == 0 {
+            break;
         }
-        let mut cut = left;
+        let mut cut = t.len().min(*left);
         while !t.is_char_boundary(cut) {
             cut -= 1;
         }
+        if cut == 0 {
+            break;
+        }
+        *left -= cut;
+        *items -= 1;
         out.push(t[..cut].to_owned());
-        return (out, true);
+        if cut < t.len() {
+            break;
+        }
     }
-    (out, false)
+    out
 }
 
 impl Ruled {
     pub fn json(&self, method: &str, run_id: Option<&str>) -> Value {
         let mut outcome = self.outcome.json();
-        if let Outcome::Context(c) = &self.outcome {
-            let (kept, cut) = bounded(c);
-            outcome["context"] = json!(kept);
-            outcome["bytes"] = json!(c.iter().map(String::len).sum::<usize>());
-            if cut {
+        if let (Outcome::Context(c), Some((bytes, items))) = (&self.outcome, self.offered) {
+            let kept = c.iter().map(String::len).sum::<usize>();
+            outcome["bytes"] = json!(kept);
+            if kept < bytes || c.len() < items {
                 outcome["truncated"] = json!(true);
+                outcome["offered_bytes"] = json!(bytes);
+                outcome["omitted_items"] = json!(items - c.len());
             }
         }
         if let Some(b) = &self.before {
@@ -611,6 +621,7 @@ pub(crate) async fn decide(
     let method = ev.method();
     let mut d = Decision::default();
     let mut ruled = Vec::new();
+    let (mut left, mut items) = (CONTEXT_CAP, CONTEXT_ITEMS);
     for h in hooks
         .iter()
         .filter(|h| h.delivery(method) == Some(Delivery::Request))
@@ -652,6 +663,14 @@ pub(crate) async fn decide(
             continue;
         }
         let mut before = None;
+        let mut offered = None;
+        let outcome = match outcome {
+            Outcome::Context(c) => {
+                offered = Some((c.iter().map(String::len).sum(), c.len()));
+                Outcome::Context(bounded(&c, &mut left, &mut items))
+            }
+            o => o,
+        };
         match &outcome {
             Outcome::Deny(r) => d.deny = Some(r.clone()),
             Outcome::Allow => d.allow = true,
@@ -673,6 +692,7 @@ pub(crate) async fn decide(
             outcome,
             subject: subject(ev),
             before,
+            offered,
         });
         if stop {
             break;
