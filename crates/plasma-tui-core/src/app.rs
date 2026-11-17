@@ -304,18 +304,6 @@ impl Requests {
         self.forms.first()
     }
 
-    /// The first permission that belongs to the active session.
-    pub fn permission_for(&self, session_id: &str) -> Option<&PermissionRequest> {
-        self.permissions
-            .iter()
-            .find(|request| request.session_id == session_id)
-    }
-
-    /// The first form that belongs to the active session.
-    pub fn form_for(&self, session_id: &str) -> Option<&FormInfo> {
-        self.forms.iter().find(|form| form.session_id == session_id)
-    }
-
     /// The first permission raised by any session in `scope`, in arrival
     /// order: the active session and its descendants.
     pub fn permission_in(&self, scope: &[String]) -> Option<&PermissionRequest> {

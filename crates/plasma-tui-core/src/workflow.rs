@@ -1304,11 +1304,6 @@ impl WorkflowState {
         ))
     }
 
-    /// The approval entry selected in the approvals list for one project.
-    pub fn approval_at(&self, project: &str, index: usize) -> Option<ApprovalEntry> {
-        self.approvals.for_project(project).get(index).cloned()
-    }
-
     pub fn revoke_approval(&mut self, project: &str, workflow: &str) -> bool {
         self.approvals.revoke(project, workflow)
     }
@@ -1497,11 +1492,6 @@ impl WorkflowState {
             .is_some_and(|run| running(run.status));
         let agent = self.selected_agent()?;
         (agent.status(active) == AgentStatus::Running).then(|| (view.run_id.clone(), agent.step_id))
-    }
-
-    /// The selected run in the list, by overlay row index.
-    pub fn run_at_row(&self, index: usize) -> Option<&WorkflowRun> {
-        self.runs().nth(index)
     }
 
     /// The resume time of an unfinished run held on a provider wait: its own

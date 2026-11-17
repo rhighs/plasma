@@ -105,15 +105,6 @@ pub(crate) fn snapshot(t: &Task) -> plasma_store::NewEvent {
 impl Kernel {
     /// Runs one subagent to completion: the same path as a foreground
     /// `agent` tool call. Cancelling `cancel` stops the child.
-    pub async fn run_agent(
-        &self,
-        parent: &str,
-        spec: AgentSpec,
-        cancel: &CancellationToken,
-    ) -> Result<AgentResult> {
-        self.run_agent_with_effort(parent, spec, None, cancel).await
-    }
-
     pub(crate) async fn run_agent_with_effort(
         &self,
         parent: &str,

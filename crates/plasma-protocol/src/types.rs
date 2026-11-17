@@ -683,20 +683,6 @@ pub struct FormInfo {
     pub fields: Vec<FormField>,
 }
 
-/// A form plus its state.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FormDetail {
-    pub id: String,
-    #[serde(rename = "sessionID")]
-    pub session_id: String,
-    pub title: String,
-    #[serde(default)]
-    pub metadata: Option<BTreeMap<String, Value>>,
-    pub fields: Vec<FormField>,
-    pub state: FormState,
-}
-
 /// One form field, discriminated by `type`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(

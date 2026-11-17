@@ -101,12 +101,6 @@ pub fn save_to(path: &Path, approvals: &Approvals) -> Result<(), String> {
     write_document(path, &document)
 }
 
-/// Write preferences atomically with mode 0600, preserving approvals.
-pub fn save_preferences(preferences: &Preferences) -> Result<(), String> {
-    let path = path().ok_or_else(|| "no state directory is known".to_string())?;
-    save_preferences_to(&path, preferences)
-}
-
 pub fn save_preferences_to(path: &Path, preferences: &Preferences) -> Result<(), String> {
     let mut document = read_document(path).unwrap_or_default();
     document.preferences = preferences.clone();

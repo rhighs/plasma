@@ -18,9 +18,6 @@ pub enum ColorTier {
     Mono,
 }
 
-/// The one palette v1 ships. `[tui]` names are accepted and mapped here.
-pub const THEME_NAME: &str = "console";
-
 impl ColorTier {
     /// Resolve the tier from environment overrides.
     ///

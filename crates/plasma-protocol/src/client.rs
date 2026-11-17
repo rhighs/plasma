@@ -1525,11 +1525,6 @@ impl Endpoint {
         &self.url
     }
 
-    /// Whether plaintext outside loopback is permitted.
-    pub fn allows_plaintext(&self) -> bool {
-        self.allow_plaintext
-    }
-
     /// The `Authorization` header value, or `None` when the server has no password.
     pub fn authorization(&self) -> Option<String> {
         self.password
@@ -1891,20 +1886,6 @@ impl Client {
     pub async fn cancel_form(&self, session_id: &str, form_id: &str) -> Result<()> {
         let path = render_path(SESSION_FORM_CANCEL.path, &[session_id, form_id]);
         self.delete_empty(&SESSION_FORM_CANCEL, &path).await
-    }
-
-    /// `GET /api/permission/request`.
-    pub async fn pending_permissions(
-        &self,
-        location: Option<&LocationQuery>,
-    ) -> Result<Vec<PermissionRequest>> {
-        self.get::<LocationList<PermissionRequest>>(
-            &PERMISSION_REQUESTS,
-            PERMISSION_REQUESTS.path,
-            location_query(location),
-        )
-        .await
-        .map(|list| list.data)
     }
 
     /// `GET /api/command`.

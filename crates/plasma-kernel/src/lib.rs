@@ -506,11 +506,6 @@ impl Kernel {
         Ok(k)
     }
 
-    /// Notifications dropped because a hook queue was full or delivery failed.
-    pub fn hook_drops(&self) -> u64 {
-        self.inner.drops.load(Ordering::Relaxed)
-    }
-
     fn hook_list(&self) -> Arc<Vec<Arc<dyn Hook>>> {
         Arc::clone(
             &self

@@ -18,7 +18,7 @@ use crate::layout::{blank, clip_line, duration, wrap_spans, wrap_text};
 use crate::markdown::Markdown;
 use crate::sanitise::one_line;
 use crate::sanitise::sanitise;
-use crate::theme::{Role, TextRole, Theme};
+use crate::theme::{TextRole, Theme};
 use plasma_protocol::{TaskInfo, TaskStatus};
 use plasma_tui_core::{
     AppState, Block, BlockId, BlockKind, HookEffect, HookNote, ToolCall, ToolRunBlock, ToolStatus,
@@ -460,13 +460,6 @@ impl Renderer {
 
     pub fn expand_all(&self) -> bool {
         self.expand_all
-    }
-
-    pub fn is_open(&self, fold: &Fold) -> bool {
-        match fold {
-            Fold::Item(id) => self.open_items.contains(id),
-            Fold::Call(id) => self.open_calls.contains(id),
-        }
     }
 
     /// How many items were rendered from source rather than reused. Tests use
@@ -1750,72 +1743,6 @@ fn shows_output(name: &str) -> bool {
         name,
         "read" | "write" | "edit" | "patch" | "agent" | "subagent" | "task" | "question" | "skill"
     )
-}
-
-/// The agents overlay: every child, newest first.
-pub fn agents_overlay(
-    state: &AppState,
-    selected: usize,
-    width: u16,
-    theme: Theme,
-) -> Vec<Line<'static>> {
-    let rows = children(state);
-    if rows.is_empty() {
-        return vec![Line::from(Span::styled(
-            "no child sessions",
-            theme.style(TextRole::Faint),
-        ))];
-    }
-    rows.iter()
-        .enumerate()
-        .map(|(index, child)| {
-            let selected = index == selected;
-            let mark = if selected {
-                format!("{} ", theme.arrow())
-            } else {
-                "  ".to_string()
-            };
-            let role = Role::from_agent(child.agent.as_deref().unwrap_or("agent"));
-            let state_label = if child.running { "running" } else { "idle" };
-            let mut spans = vec![
-                Span::styled(mark, theme.style(TextRole::Primary)),
-                Span::styled(theme.mark(role).padded(), theme.style(TextRole::Primary)),
-                Span::styled(
-                    sanitise(&child.title),
-                    theme
-                        .style(if selected {
-                            TextRole::Primary
-                        } else {
-                            TextRole::Dim
-                        })
-                        .add_modifier(if selected {
-                            Modifier::BOLD
-                        } else {
-                            Modifier::empty()
-                        }),
-                ),
-                Span::styled(
-                    format!(" {} ", theme.separator()),
-                    theme.style(TextRole::Faint),
-                ),
-                Span::styled(
-                    state_label,
-                    theme.style(if child.running {
-                        TextRole::Running
-                    } else {
-                        TextRole::Queued
-                    }),
-                ),
-            ];
-            if child.cost > 0.0 {
-                spans.push(Span::styled(
-                    format!(" {} ${:.2}", theme.separator(), child.cost),
-                    theme.style(TextRole::Faint),
-                ));
-            }
-            clip_line(Line::from(spans), width, theme)
-        })
-        .collect()
 }
 
 /// `read` → `Reading`.

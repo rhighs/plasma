@@ -797,10 +797,6 @@ impl Composer {
         self.picked.clear();
     }
 
-    pub fn draft_for(&self, session_id: &str) -> Option<&Draft> {
-        self.drafts.get(session_id).map(|snapshot| &snapshot.editor)
-    }
-
     /// Record a file picked from the `@` popup.
     pub fn attach_file(&mut self, path: String, absolute: String) {
         self.revision += 1;
@@ -963,10 +959,6 @@ impl Composer {
 
     pub fn outbox_len(&self) -> usize {
         self.outbox.len()
-    }
-
-    pub fn is_pending(&self, client_id: &str) -> bool {
-        self.outbox.contains(client_id)
     }
 }
 

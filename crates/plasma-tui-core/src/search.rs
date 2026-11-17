@@ -186,10 +186,6 @@ impl Search {
     pub fn scroll(&mut self, delta: isize) {
         self.scroll = self.scroll.saturating_add_signed(delta);
     }
-
-    pub fn back_len(&self) -> usize {
-        self.back.len()
-    }
 }
 
 fn fold(text: &str) -> (String, Vec<Range<usize>>) {

@@ -29,13 +29,6 @@ pub struct Resolved {
     pub off: Vec<(String, String)>,
 }
 
-pub fn is_trusted(dir: &Path, trusted: &[PathBuf]) -> bool {
-    prompt::global().as_deref() == Some(dir)
-        || dir
-            .parent()
-            .is_some_and(|p| trusted.contains(&p.to_owned()))
-}
-
 /// Every table of every layer, outermost first; only a trusted inner layer
 /// replaces a trusted outer table of the same name.
 pub fn find(cwd: &Path, trusted: &[PathBuf]) -> Result<Vec<Found>, String> {
