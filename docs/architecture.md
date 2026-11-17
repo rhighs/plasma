@@ -99,7 +99,7 @@ A turn runs steps until the model stops; one step is one model call (`crates/pla
 | ACLP event | Emitted at |
 | --- | --- |
 | `session.started` / `session.ended` | `Kernel::create` / `Kernel::delete` |
-| `input.submitted` (guarded) | turn start, before the prompt enters history; `structuredContent` is the session's place: `{cwd, root, repo, branch, date}` (`root`, `repo` and `branch` only inside a git repository with a branch checked out) |
+| `input.submitted` (guarded) | turn start, before the prompt enters history; `structuredContent` is the session's place: `{cwd, root, repo, branch, date}` (`root`, `repo` and `branch` only inside a git repository with a branch checked out), plus `origin: {synthetic, source, description}` when Plasma, not the user, wrote the input (such as a task notification) |
 | `run.started` / `run.finished` | turn start / turn end (`run_id` is the turn id) |
 | `run.cancellation.requested` | `Kernel::interrupt` |
 | `model.requested` (guarded) / `model.finished` | before / after each step's provider call |

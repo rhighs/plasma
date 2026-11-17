@@ -1069,6 +1069,62 @@ async fn an_aclp_context_decision_records_its_text_and_counts() -> Test {
 }
 
 #[tokio::test]
+async fn aclp_input_marks_a_task_notification_as_synthetic_and_user_text_as_plain() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![
+        agent_call(true),
+        text("same"),
+        text("same"),
+        text("noted"),
+    ])
+    .await?;
+    let schema = result_schema()?;
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    let cbs = Callbacks::new().request(&schema, move |p: InputSubmittedParams| {
+        let log = log.clone();
+        async move {
+            if let Ok(mut l) = log.lock() {
+                l.push(p);
+            }
+            Ok::<_, std::convert::Infallible>(json!({}))
+        }
+    });
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}/events", listener.local_addr()?);
+    tokio::spawn(Server::new(cbs, ServerOptions::new())?.serve(listener, std::future::pending()));
+    let mut c = cfg(&e.data, &url);
+    c.aclp.push(Binding::new(
+        "mem",
+        &["input.submitted"],
+        &endpoint,
+        Delivery::Request,
+    ));
+    let (k, sid, mut rx) = open(&e, c).await?;
+    turn(&k, &mut rx, &sid, "r1", "delegate").await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+
+    let seen: Vec<_> = seen
+        .lock()
+        .map_err(|_| "poisoned")?
+        .iter()
+        .filter(|p| p.session_id == sid)
+        .cloned()
+        .collect();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    let user = seen[0].structured_content.clone().unwrap_or_default();
+    assert!(user.get("origin").is_none(), "{user}");
+    assert!(user.get("cwd").is_some());
+    let note = seen[1].structured_content.clone().unwrap_or_default();
+    assert_eq!(note["origin"]["synthetic"], true, "{note}");
+    assert_eq!(note["origin"]["source"], "task");
+    assert_eq!(note["origin"]["description"], "task look around finished");
+    assert!(note.get("cwd").is_some());
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn aclp_context_over_the_cap_is_cut_once_and_injected_as_recorded() -> Test {
     let e = env()?;
     let (url, bodies) = serve(vec![text("ok")]).await?;
