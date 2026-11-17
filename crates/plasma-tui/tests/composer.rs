@@ -53,8 +53,8 @@ fn an_unfocused_prompt_keeps_the_draft_without_an_editor_cursor() {
                 state.composer.set_draft(draft);
                 for cursor in [0, draft.chars().count()] {
                     state.composer.editor_mut().set_cursor(cursor);
-                    let focused = composer::prompt_lines_focused(&state, 60, theme, true);
-                    let unfocused = composer::prompt_lines_focused(&state, 60, theme, false);
+                    let focused = composer::prompt_lines_focused(&state, 60, theme, true, true);
+                    let unfocused = composer::prompt_lines_focused(&state, 60, theme, false, true);
                     let text = unfocused
                         .iter()
                         .map(line_text)
@@ -404,8 +404,14 @@ fn the_prompt_renders_multiline_text_a_shell_marker_and_a_selection() -> Test {
     assert_eq!(lines.len(), 2);
     assert!(line_text(&lines[0]).starts_with("› first line"));
     assert!(
-        line_text(&lines[1]).ends_with('▊'),
+        line_text(&lines[1]).ends_with('█'),
         "the cursor ends the last line"
+    );
+    let hidden = composer::prompt_lines_focused(&state, 40, theme(), true, false);
+    assert_eq!(
+        line_text(&hidden[1]),
+        line_text(&lines[1]).trim_end_matches('█'),
+        "the blink's off phase hides only the cursor"
     );
 
     state.composer.editor_mut().select_all();

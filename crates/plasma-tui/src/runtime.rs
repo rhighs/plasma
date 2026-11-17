@@ -48,6 +48,8 @@ const TICK: Duration = Duration::from_millis(33);
 /// The tick while nothing moves on screen. It only advances the clock and
 /// notices a stop signal, well inside the signal thread's grace period.
 const IDLE_TICK: Duration = Duration::from_millis(250);
+/// How long the composer cursor stays shown, then hidden, while idle.
+const BLINK: Duration = Duration::from_millis(530);
 /// Rows one wheel notch scrolls the fullscreen transcript.
 const WHEEL_ROWS: isize = 3;
 
@@ -123,7 +125,7 @@ pub fn composer_contents(
     rows: usize,
     theme: Theme,
 ) -> Vec<Line<'static>> {
-    composer_contents_focused(state, width, rows, theme, true)
+    composer_contents_focused(state, width, rows, theme, true, true)
 }
 
 fn composer_contents_focused(
@@ -132,12 +134,13 @@ fn composer_contents_focused(
     rows: usize,
     theme: Theme,
     focused: bool,
+    caret: bool,
 ) -> Vec<Line<'static>> {
     let inner = width.saturating_sub(layout::COMPOSER_INSET);
     let request =
         overlays::request_zone_in(&state.requests, &state.request_scope(), inner, rows, theme);
     if request.is_empty() {
-        return composer::prompt_lines_focused(state, inner, theme, focused);
+        return composer::prompt_lines_focused(state, inner, theme, focused, caret);
     }
     request
 }
@@ -505,6 +508,8 @@ pub struct Runtime {
     quit: bool,
     dirty: bool,
     focused: bool,
+    /// Whether the blinking cursor is in its shown phase, and since when.
+    caret: (bool, tokio::time::Instant),
     attention: bool,
     /// The session whose recent page was already written.
     emitted: Option<String>,
@@ -666,6 +671,7 @@ impl Runtime {
             quit: false,
             dirty: true,
             focused: true,
+            caret: (true, tokio::time::Instant::now()),
             attention: false,
             emitted: None,
             reemit_all: false,
@@ -708,6 +714,10 @@ impl Runtime {
             let (frame, ticked) = tokio::select! {
                 Some(input) = self.inputs.recv() => {
                     self.on_input(input);
+                    if !self.caret.0 {
+                        self.dirty = true;
+                    }
+                    self.caret = (true, tokio::time::Instant::now());
                     (true, None)
                 }
                 Some(msg) = self.inbox.recv() => {
@@ -715,6 +725,11 @@ impl Runtime {
                     (false, None)
                 }
                 () = tokio::time::sleep_until(next_tick) => (true, Some(self.on_tick())),
+                () = tokio::time::sleep_until(self.caret.1 + BLINK) => {
+                    self.caret = (!self.caret.0, tokio::time::Instant::now());
+                    self.dirty = true;
+                    (true, None)
+                }
             };
             // The fast tick runs only while a clock moves on screen or a
             // message left the screen dirty; an idle client wakes four times
@@ -2375,6 +2390,7 @@ impl Runtime {
                     rows,
                     self.theme,
                     self.view.agent_focus.is_none(),
+                    self.caret.0,
                 ),
                 composer::delivery_label(&self.state).map_or_else(
                     || layout::rule_line(width, self.theme),

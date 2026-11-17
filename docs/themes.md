@@ -66,7 +66,7 @@ The command-line outputs (`plasma doctor`, `sessions`, `trace`, `insights`, `acl
 
 | Tier | Rule, bar | Check, cross | Bullet, arrow, cursor | Separator, ellipsis, overflow |
 |---|---|---|---|---|
-| `blocks` | `─` `━` | `✓` `✗` | `•` `›` `▊` | `·` `…` `→` |
+| `blocks` | `─` `━` | `✓` `✗` | `•` `›` `█` | `·` `…` `→` |
 | `ascii` | `-` `=` | `+` `x` | `-` `>` `_` | `-` `~` `>` |
 
 `GlyphTier::detect`: `PLASMA_GLYPHS=ascii` or `PLASMA_GLYPHS=blocks` wins. Otherwise `TERM=dumb`, `TERM=linux`, a `vt100`-style `TERM`, or a locale that is not UTF-8 gives `ascii`. The locale is the first non-empty of `LC_ALL`, `LC_CTYPE` and `LANG`, so `C` and `POSIX` give `ascii` and `C.UTF-8` gives `blocks`. Everything else, including an unset locale, gives `blocks`.

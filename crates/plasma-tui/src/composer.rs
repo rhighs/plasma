@@ -316,6 +316,7 @@ fn groups(
     available: u16,
     theme: Theme,
     focused: bool,
+    caret: bool,
 ) -> (Vec<char>, Vec<(usize, Vec<Line<'static>>)>) {
     let editor = state.composer.editor();
     let chars: Vec<char> = editor.text().chars().collect();
@@ -340,7 +341,7 @@ fn groups(
         let spans = line_spans(
             &chars[line_start..line_end],
             line_start,
-            cursor,
+            (cursor, caret),
             selection,
             &cmds,
             &pastes,
@@ -492,14 +493,16 @@ pub fn pending_lines(
 
 /// The prompt rows, with the cursor and any selection drawn in place.
 pub fn prompt_lines(state: &AppState, width: u16, theme: Theme) -> Vec<Line<'static>> {
-    prompt_lines_focused(state, width, theme, true)
+    prompt_lines_focused(state, width, theme, true, true)
 }
 
+/// The prompt rows; `caret` is the blink phase, which hides only the cursor.
 pub fn prompt_lines_focused(
     state: &AppState,
     width: u16,
     theme: Theme,
     focused: bool,
+    caret: bool,
 ) -> Vec<Line<'static>> {
     let marker = marker_of(state, theme);
     let marker_width = u16::try_from(crate::layout::measure(&marker)).unwrap_or(2);
@@ -514,10 +517,10 @@ pub fn prompt_lines_focused(
                     .add_modifier(Modifier::BOLD),
             ),
             Span::styled(
-                if focused {
-                    theme.cursor().to_string()
-                } else {
-                    String::new()
+                match (focused, caret) {
+                    (true, true) => theme.cursor().to_string(),
+                    (true, false) => " ".to_string(),
+                    (false, _) => String::new(),
                 },
                 theme
                     .style(TextRole::ComposerText)
@@ -526,7 +529,7 @@ pub fn prompt_lines_focused(
         ])];
     }
 
-    let (_, grouped) = groups(state, available, theme, focused);
+    let (_, grouped) = groups(state, available, theme, focused, caret);
     let mut rows: Vec<Line<'static>> = grouped.into_iter().flat_map(|(_, rows)| rows).collect();
     for (index, row) in rows.iter_mut().enumerate() {
         let prefix = if index == 0 {
@@ -560,7 +563,7 @@ pub fn copy_rows(state: &AppState, width: u16, theme: Theme) -> Vec<CopyRow> {
     let cursor_style = theme
         .style(TextRole::ComposerText)
         .add_modifier(Modifier::BOLD);
-    let (chars, grouped) = groups(state, available, theme, true);
+    let (chars, grouped) = groups(state, available, theme, true, true);
     let mut out = Vec::new();
     for (start, rows) in grouped {
         let end = chars[start..]
@@ -616,7 +619,7 @@ pub fn copy_rows(state: &AppState, width: u16, theme: Theme) -> Vec<CopyRow> {
 fn line_spans(
     line: &[char],
     offset: usize,
-    cursor: usize,
+    (cursor, caret): (usize, bool),
     selection: Option<(usize, usize)>,
     cmds: &[(usize, usize)],
     pastes: &[(usize, usize)],
@@ -644,7 +647,7 @@ fn line_spans(
         if selected {
             style = style.add_modifier(Modifier::REVERSED);
         }
-        if under_cursor {
+        if under_cursor && caret {
             style = style
                 .add_modifier(Modifier::REVERSED)
                 .add_modifier(Modifier::BOLD);
@@ -655,7 +658,7 @@ fn line_spans(
     let line_end = offset + line.len();
     if cursor == line_end {
         spans.push(Span::styled(
-            theme.cursor().to_string(),
+            if caret { theme.cursor() } else { " " }.to_string(),
             theme
                 .style(TextRole::ComposerText)
                 .add_modifier(Modifier::BOLD),

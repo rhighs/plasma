@@ -794,7 +794,7 @@ impl Theme {
 
     pub fn cursor(self) -> &'static str {
         match self.glyph {
-            GlyphTier::Blocks => "▊",
+            GlyphTier::Blocks => "█",
             GlyphTier::Ascii => "_",
         }
     }
