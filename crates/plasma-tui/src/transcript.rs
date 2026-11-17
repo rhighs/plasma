@@ -1029,13 +1029,13 @@ impl Renderer {
             }
             HookEffect::Allow => body.push(note_row("the request continued unchanged")),
         }
-        if body.len() > HOOK_BODY_ROWS {
-            let more = body.len() - HOOK_BODY_ROWS;
-            body.truncate(HOOK_BODY_ROWS);
-            body.push(Line::from(Span::styled(
-                format!("… +{more} more rows; /aclp recent lists them whole"),
+        if cap_rows(&mut body, HOOK_BODY_ROWS, theme)
+            && let Some(last) = body.last_mut()
+        {
+            last.spans.push(Span::styled(
+                "; /aclp recent lists them whole",
                 theme.style(TextRole::Faint),
-            )));
+            ));
         }
         let head = vec![
             Span::styled(
@@ -1084,7 +1084,7 @@ impl Renderer {
             width.saturating_sub(INDENT + 2).min(PROSE_WIDTH),
             theme.style(TextRole::Dim),
         );
-        rows.truncate(EXPANDED_LINES);
+        cap_rows(&mut rows, EXPANDED_LINES, theme);
         self.render_strip(&block.id, head, rows, width)
     }
 
@@ -1120,7 +1120,7 @@ impl Renderer {
             width.saturating_sub(INDENT + 2).min(PROSE_WIDTH),
             theme.style(TextRole::Dim),
         );
-        rows.truncate(EXPANDED_LINES);
+        cap_rows(&mut rows, EXPANDED_LINES, theme);
         self.render_strip(&block.id, head, rows, width)
     }
 
@@ -1405,6 +1405,20 @@ const DIFF_LINES: usize = 8;
 const EXPANDED_LINES: usize = 200;
 /// Shorter durations are noise and are left out of a settled row.
 const SHOWN_DURATION: f64 = 100.0;
+
+/// Keep the first `limit` rows and count the rest on one faint row; true when
+/// it cut any.
+fn cap_rows(rows: &mut Vec<Line<'static>>, limit: usize, theme: Theme) -> bool {
+    let Some(more) = rows.len().checked_sub(limit).filter(|n| *n > 0) else {
+        return false;
+    };
+    rows.truncate(limit);
+    rows.push(Line::from(Span::styled(
+        format!("{} +{more} more rows", theme.ellipsis()),
+        theme.style(TextRole::Faint),
+    )));
+    true
+}
 
 fn indent(lines: Vec<Line<'static>>, columns: u16) -> Vec<Line<'static>> {
     lines

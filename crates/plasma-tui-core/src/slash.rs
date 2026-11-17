@@ -977,10 +977,18 @@ pub(crate) fn aclp_recent(state: &mut AppState, only: Option<&str>, head: &str) 
         .take(12)
         .map(|note| hook_line(note))
         .collect();
-    let body = if lines.is_empty() {
-        "no ACLP decisions in this session".to_string()
-    } else {
-        lines.join("\n")
+    let older = state
+        .active_session
+        .as_deref()
+        .is_some_and(|sid| state.transcript.truncated(sid));
+    let body = match (lines.is_empty(), older) {
+        (true, false) => "no ACLP decisions in this session".to_string(),
+        (true, true) => "no ACLP decisions in the loaded messages; older messages are not loaded, scroll up to load them".to_string(),
+        (false, false) => lines.join("\n"),
+        (false, true) => format!(
+            "{}\nolder messages are not loaded; scroll up to load them",
+            lines.join("\n")
+        ),
     };
     let text = if head.is_empty() {
         body

@@ -325,3 +325,35 @@ fn a_skill_expansion_is_a_strip_that_opens_to_its_text_in_every_tier() {
         }
     }
 }
+
+#[test]
+fn a_long_injection_or_skill_counts_the_rows_it_leaves_out() {
+    let body = (0..250)
+        .map(|i| format!("line {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for kind in [
+        BlockKind::Injection {
+            text: "context".into(),
+            body: body.clone(),
+        },
+        BlockKind::Skill {
+            name: "review".into(),
+            body: body.clone(),
+        },
+    ] {
+        for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let theme = Theme::new(ColorTier::TrueColor, glyphs, true);
+            let all: Vec<String> = lines(theme, kind.clone(), true, 80)
+                .iter()
+                .map(text)
+                .collect();
+            assert_eq!(all.len(), 1 + 200 + 1, "{glyphs:?}");
+            let last = all.last().cloned().unwrap_or_default();
+            assert!(last.contains("+50 more rows"), "{last}");
+            if glyphs == GlyphTier::Ascii {
+                assert!(last.is_ascii(), "{last}");
+            }
+        }
+    }
+}

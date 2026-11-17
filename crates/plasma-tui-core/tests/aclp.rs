@@ -255,3 +255,50 @@ fn live_decision_survives_old_messages_without_duplicate_rows() -> Test {
     );
     Ok(())
 }
+
+#[test]
+fn slash_aclp_recent_says_older_history_is_not_loaded() -> Test {
+    use common::user_message;
+    use plasma_tui_core::{Effect, Msg, update};
+
+    let mut state = ready();
+    let effects = update(
+        &mut state,
+        Msg::SelectSession {
+            session_id: "ses_1".into(),
+        },
+    );
+    let generation = effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::FetchMessages { generation, .. } => Some(*generation),
+            _ => None,
+        })
+        .ok_or("missing message fetch")?;
+    update(
+        &mut state,
+        Msg::MessagesLoaded {
+            session_id: "ses_1".into(),
+            generation,
+            messages: vec![user_message("new", "new", 2000.0)?],
+            cursor: Some("older".into()),
+        },
+    );
+    submitted(&mut state, "/aclp recent");
+    let text = state
+        .transcript
+        .messages("ses_1")
+        .iter()
+        .find_map(|m| match &m.kind {
+            MessageKind::Notice { text } => Some(text.clone()),
+            _ => None,
+        })
+        .ok_or("no notice")?;
+    assert!(!text.contains("in this session"), "{text}");
+    assert!(
+        text.contains("no ACLP decisions in the loaded messages"),
+        "{text}"
+    );
+    assert!(text.contains("older messages are not loaded"), "{text}");
+    Ok(())
+}
