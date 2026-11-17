@@ -1473,6 +1473,17 @@ fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
                     }),
                 ));
             }
+            for m in read.messages(&s.id)?.val {
+                for p in m.parts.into_iter().filter(|p| {
+                    p.kind == "tool"
+                        && matches!(p.data["status"].as_str(), Some("pending" | "running"))
+                }) {
+                    let mut data = p.data;
+                    data["status"] = json!("error");
+                    data["output"] = json!("interrupted by restart");
+                    out.push(turn::part(&s.id, &m.id, &p.id, "tool", data));
+                }
+            }
             for queued in evs.iter().filter(|e| e.kind == kind::PROMPT_QUEUED) {
                 if let Some(rid) = queued.data["request_id"].as_str()
                     && let Some(receipt) = read.input(&s.id, rid)?.val
