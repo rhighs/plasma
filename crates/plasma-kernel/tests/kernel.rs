@@ -992,7 +992,18 @@ async fn an_aclp_notification_counts_delivered_only_when_the_endpoint_accepts_it
     turn(&k, &mut rx, &sid, "r2", "two").await?;
     until(&mut rx, kind::HOOK_SKIPPED).await?;
 
-    let stats: std::collections::HashMap<_, _> = k.aclp_stats().into_iter().collect();
+    // Each binding drains its own queue; the refused skip says nothing about
+    // when the other binding's second post lands.
+    let stats = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let stats: std::collections::HashMap<_, _> = k.aclp_stats().into_iter().collect();
+            if stats["ok"].delivered + stats["ok"].failures >= 2 {
+                return stats;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?;
     let (ok, refused) = (&stats["ok"], &stats["refused"]);
     assert_eq!((ok.delivered, ok.failures), (2, 0), "{ok:?}");
     assert_eq!((refused.delivered, refused.failures), (0, 2), "{refused:?}");
