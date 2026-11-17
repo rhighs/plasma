@@ -11,6 +11,7 @@ use futures_util::future::BoxFuture;
 use plasma_store::{Event, NewEvent};
 use plasma_workflow::{self as wf, AgentCall, AgentOut, Detail};
 use serde_json::{Value, json};
+use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
 use crate::notify::Note;
@@ -48,9 +49,30 @@ impl wf::Runner for Flow {
                 prompt,
                 model: call.model,
             };
+            let (t, token) = self
+                .k
+                .start_task(
+                    &self.sid,
+                    spec,
+                    call.effort.as_deref(),
+                    false,
+                    Some(&cancel),
+                )
+                .await
+                .map_err(|e| e.to_string())?;
+            let task = ev(
+                &call.run_id,
+                wf::kind::STEP_TASK,
+                json!({ "key": call.key, "task_id": t.id, "session_id": t.session_id }),
+            );
+            if let Err(e) = self.k.append(vec![task]).await {
+                token.cancel();
+                let _ = self.k.finish_task(t, token).await;
+                return Err(e.to_string());
+            }
             let r = self
                 .k
-                .run_agent_with_effort(&self.sid, spec, call.effort.as_deref(), &cancel)
+                .finish_task(t, token)
                 .await
                 .map_err(|e| e.to_string())?;
             if r.status != "completed" {
@@ -182,6 +204,49 @@ impl Kernel {
         ctl.step(step_id, wf::StepAction::Skip)
             .await
             .map_err(Error::Invalid)
+    }
+
+    /// Restarts the live workflow agent running `task_id` as a new attempt in
+    /// a new child task and returns that task's id; None when no live
+    /// workflow runs that task.
+    pub(crate) async fn restart_workflow_task(&self, task_id: &str) -> Result<Option<String>> {
+        let live: Vec<(String, wf::Control)> = self
+            .live_workflows()
+            .iter()
+            .map(|(id, c)| (id.clone(), c.clone()))
+            .collect();
+        for (run_id, ctl) in live {
+            let Some(step) = self.workflow(&run_id)?.and_then(|d| {
+                d.steps
+                    .into_iter()
+                    .find(|s| s.task_id.as_deref() == Some(task_id))
+            }) else {
+                continue;
+            };
+            let mut rx = self.subscribe();
+            ctl.step(&step.id, wf::StepAction::Restart)
+                .await
+                .map_err(Error::Invalid)?;
+            loop {
+                let now = self
+                    .workflow(&run_id)?
+                    .and_then(|d| d.steps.into_iter().find(|s| s.id == step.id));
+                match now {
+                    Some(s) if s.state != wf::StepState::Running => {
+                        return Err(Error::Agent(format!(
+                            "agent {} stopped before restarting",
+                            step.id
+                        )));
+                    }
+                    Some(s) if s.task_id.is_some() => return Ok(s.task_id),
+                    _ => {}
+                }
+                if let Err(broadcast::error::RecvError::Closed) = rx.recv().await {
+                    return Err(Error::Agent("the kernel stopped".into()));
+                }
+            }
+        }
+        Ok(None)
     }
 
     /// Cancels a live run and its agents, or ends a stopped one.

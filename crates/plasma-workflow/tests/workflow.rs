@@ -297,6 +297,62 @@ async fn cancel_stops_in_flight_calls() -> Test {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn skip_and_restart_act_on_one_running_agent_only() -> Test {
+    let dir = tempfile::tempdir()?;
+    let mut fake = Fake::new(dir.path(), echo())?;
+    fake.delay = |c| {
+        if c.prompt == "done" {
+            Duration::ZERO
+        } else {
+            Duration::from_secs(3600)
+        }
+    };
+    let fake = Arc::new(fake);
+    let ctl = Control::default();
+    let src = format!(
+        "{META}return await parallel([() => agent('skip'), () => agent('again'), () => agent('sibling')])"
+    );
+    let s = start(&src, Value::Null)?;
+    let f = Arc::clone(&fake);
+    let c = ctl.clone();
+    let task = tokio::spawn(async move { run(&*f, s, &[], c).await });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let keys: Vec<String> = fold(&fake.history("run_1")?)
+        .ok_or("no run")?
+        .steps
+        .into_iter()
+        .filter(|s| s.kind == StepKind::Task)
+        .map(|s| s.id)
+        .collect();
+    let [skip, again, sibling] = keys.as_slice() else {
+        return Err(format!("steps: {keys:?}").into());
+    };
+    ctl.step(skip, StepAction::Skip).await?;
+    ctl.step(again, StepAction::Restart).await?;
+    assert!(ctl.step("agent:missing", StepAction::Skip).await.is_err());
+    let d = fold(&fake.history("run_1")?).ok_or("no run")?;
+    let step = |k: &str| d.steps.iter().find(|s| s.id == k).cloned().ok_or("no step");
+    assert_eq!(step(skip)?.state, StepState::Cancelled);
+    assert!(step(skip)?.skipped);
+    assert_eq!(step(skip)?.result, Some(Value::Null));
+    assert_eq!(step(again)?.state, StepState::Running);
+    assert_eq!(step(again)?.attempt, 2.0);
+    assert_eq!(step(sibling)?.state, StepState::Running);
+    assert_eq!(step(sibling)?.attempt, 1.0);
+    assert_eq!(
+        (
+            fake.calls_for("skip"),
+            fake.calls_for("again"),
+            fake.calls_for("sibling")
+        ),
+        (1, 2, 1)
+    );
+    ctl.cancel.cancel();
+    assert_eq!(task.await?, End::Cancelled);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_skipped_agent_resolves_to_null_and_replays_without_a_call() -> Test {
     let dir = tempfile::tempdir()?;
     let mut fake = Fake::new(dir.path(), echo())?;

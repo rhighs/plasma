@@ -260,10 +260,16 @@ impl Detail {
                         .get("prompt")
                         .cloned()
                         .map(|p| serde_json::json!({ "prompt": p }));
+                    s.task_id = None;
                     s.skipped = false;
                     s.time.started = Some(at);
                     s.time.updated = at;
                     s.time.completed = None;
+                }
+            }
+            kind::STEP_TASK => {
+                if let Some(s) = self.task(&key, at) {
+                    s.task_id = str_of("task_id");
                 }
             }
             kind::STEP_FINISHED => {
