@@ -53,7 +53,6 @@ const UNSUPPORTED: &[&str] = &[
     "integration.command.connect",
     "integration.command.status",
     "workflow.save",
-    "workflow.skip",
 ];
 
 #[derive(Debug, Clone)]

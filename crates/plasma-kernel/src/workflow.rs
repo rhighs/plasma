@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::notify::Note;
-use crate::{AgentSpec, Kernel, Result, ev, id, kind};
+use crate::{AgentSpec, Error, Kernel, Result, ev, id, kind};
 
 mod endurance;
 
@@ -172,6 +172,16 @@ impl Kernel {
             .get(run_id)
             .map(|c| c.pause.cancel())
             .is_some()
+    }
+
+    /// Skips one running agent of a live run: the agent stops and its
+    /// `agent()` call resolves to null, while its siblings keep running.
+    pub async fn skip_workflow_step(&self, run_id: &str, step_id: &str) -> Result<()> {
+        let ctl = self.live_workflows().get(run_id).cloned();
+        let ctl = ctl.ok_or_else(|| Error::Invalid(format!("workflow {run_id} is not running")))?;
+        ctl.step(step_id, wf::StepAction::Skip)
+            .await
+            .map_err(Error::Invalid)
     }
 
     /// Cancels a live run and its agents, or ends a stopped one.
