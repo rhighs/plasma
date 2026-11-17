@@ -3,7 +3,6 @@
 //! `Hook` trait, keyed by the event's method.
 
 use std::fmt;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -318,7 +317,7 @@ pub(crate) struct Aclp {
 }
 
 impl Aclp {
-    pub(crate) fn new(b: Binding, drops: Arc<AtomicU64>) -> Result<Self, String> {
+    pub(crate) fn new(b: Binding) -> Result<Self, String> {
         let name = b.name.clone();
         let err = |m: String| format!("ACLP binding `{name}`: {m}");
         if b.events.is_empty() {
@@ -335,10 +334,7 @@ impl Aclp {
                 )));
             }
         }
-        let client = client_for(&b, move |_| {
-            drops.fetch_add(1, Ordering::Relaxed);
-        })
-        .map_err(err)?;
+        let client = client_for(&b, |_| {}).map_err(err)?;
         Ok(Self {
             client,
             schema: result_schema().map_err(|e| e.to_string())?,
@@ -383,10 +379,19 @@ impl Hook for Aclp {
     fn call<'a>(&'a self, ev: &'a Lifecycle) -> BoxFuture<'a, Result<Outcome, String>> {
         Box::pin(async move {
             if self.b.delivery == Delivery::Notification {
-                return ev
-                    .notify(&self.client)
-                    .map(|()| Outcome::Noop)
-                    .map_err(|e| causes(&e));
+                // Only this hook's notifier task uses this client, one event at
+                // a time, so `flush` reports exactly this event's admission:
+                // an HTTP 202 from the endpoint, not that its callback ran.
+                ev.notify(&self.client).map_err(|e| causes(&e))?;
+                return match self.client.flush().await {
+                    Ok(()) => Ok(Outcome::Noop),
+                    Err(f) => Err(f
+                        .failures()
+                        .iter()
+                        .map(|e| causes(e))
+                        .collect::<Vec<_>>()
+                        .join("; ")),
+                };
             }
             ev.request(&self.client, &self.schema)
                 .await
