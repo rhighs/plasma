@@ -297,6 +297,14 @@ impl Kernel {
         let Some(text) = &job.text else {
             return Ok((evs, None));
         };
+        let mut place = crate::prompt::place(Path::new(&self.session(sid)?.directory));
+        if let Some(s) = &job.synthetic {
+            place["origin"] = json!({
+                "synthetic": true,
+                "source": s.metadata.as_ref().and_then(|m| m.get("source")),
+                "description": s.description,
+            });
+        }
         let d = self
             .guard(
                 sid,
@@ -306,9 +314,7 @@ impl Kernel {
                     run_id: Some(turn_id.to_owned()),
                     agent_id: None,
                     content: vec![ContentBlock::Text { text: text.clone() }],
-                    structured_content: Some(crate::prompt::place(Path::new(
-                        &self.session(sid)?.directory,
-                    ))),
+                    structured_content: Some(place),
                 }),
             )
             .await?;
