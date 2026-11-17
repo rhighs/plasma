@@ -101,7 +101,7 @@ fn the_viewport_is_bounded_and_its_stack_never_overlaps() {
     let v = viewport_layout(area, 1, 3, true, 2);
     assert_eq!(v.status, Rect::new(0, 23, 80, 1));
     assert_eq!(v.agents, Rect::new(0, 21, 80, 2));
-    assert_eq!(v.tail, Rect::new(0, 0, 80, 13));
+    assert_eq!(v.tail, Rect::new(0, 0, 80, 11));
     assert_eq!(v.request.bottom() + 1, v.live.top());
     let stack = [
         v.tail, v.request, v.live, v.rule, v.prompt, v.bottom, v.agents, v.status,
@@ -399,9 +399,9 @@ fn live_phases_stay_above_the_inline_composer_in_every_theme() -> Test {
                 .position(|row| row.contains("draft"))
                 .ok_or("missing draft")?;
             assert_eq!(
-                transcript + 2,
+                transcript + 2 + usize::from(layout::TAIL_GAP),
                 prompt,
-                "idle has only the top border between them: {rows:?}"
+                "idle has the gap and the top border between them: {rows:?}"
             );
         }
     }
@@ -447,7 +447,8 @@ fn the_composer_is_docked_at_the_bottom_with_the_notice_on_the_footer() -> Test 
         assert!(rows[last - 2].starts_with("│ › draft text") && rows[last - 2].ends_with('│'));
         assert!(!rows[last - 2].contains("restarting"));
         assert!(rows[last - 3].starts_with('╭'));
-        assert_eq!(rows[last - 4], "transcript row 29");
+        assert!(rows[last - 4].is_empty() && rows[last - 5].is_empty());
+        assert_eq!(rows[last - 6], "transcript row 29");
         assert!(rows.iter().all(|row| measure(row) <= usize::from(width)));
         assert_eq!(rows.iter().filter(|row| row.contains('›')).count(), 1);
         assert_eq!(
@@ -470,12 +471,14 @@ fn the_thinking_strip_has_a_blank_row_after_transcript_and_requests() -> Test {
             .position(|row| row == "thinking")
             .ok_or("live")?;
         assert!(rows[live - 1].is_empty(), "{rows:#?}");
-        let previous = if screen.request.is_empty() {
-            "transcript row 29"
+        if screen.request.is_empty() {
+            assert!(rows[live - 2].is_empty(), "{rows:#?}");
+            assert_eq!(rows[live - 3], "transcript row 29");
         } else {
-            "permission requested"
-        };
-        assert_eq!(rows[live - 2], previous);
+            assert_eq!(rows[live - 2], "permission requested");
+            assert!(rows[live - 3].is_empty() && rows[live - 4].is_empty());
+            assert_eq!(rows[live - 5], "transcript row 29");
+        }
     }
     Ok(())
 }

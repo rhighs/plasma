@@ -28,6 +28,9 @@ pub const AGENT_ROWS: u16 = 10;
 /// Columns the composer box takes from each prompt row: a border and a
 /// padding cell on both sides.
 pub const COMPOSER_INSET: u16 = 4;
+/// Blank rows between the transcript and the zone above the composer, given
+/// up before the transcript's last row.
+pub const TAIL_GAP: u16 = 2;
 
 pub fn inline_height(total: u16) -> u16 {
     let preferred = (total / 3).clamp(MIN_VIEWPORT, MAX_VIEWPORT);
@@ -100,8 +103,14 @@ pub fn viewport_with_pending(
     let pending_y = rule_y - pending_height;
     let live_y = pending_y - live_height;
     let request_y = live_y - live_gap - request_height;
+    // The live line's own gap already counts when nothing sits between it
+    // and the transcript.
+    let tail_height = request_y - area.y;
+    let gap = TAIL_GAP
+        .saturating_sub(if request_height == 0 { live_gap } else { 0 })
+        .min(tail_height.saturating_sub(1));
     Viewport {
-        tail: Rect::new(area.x, area.y, area.width, request_y - area.y),
+        tail: Rect::new(area.x, area.y, area.width, tail_height - gap),
         request: Rect::new(area.x, request_y, area.width, request_height),
         live: Rect::new(area.x, live_y, area.width, live_height),
         pending: Rect::new(area.x, pending_y, area.width, pending_height),
