@@ -166,6 +166,7 @@ pub fn messages(msgs: &[Message], evs: &[Event]) -> Vec<Value> {
         .collect();
     all.extend(
         evs.iter()
+            .rev()
             .filter_map(|e| Some((e.created, hook_message(e)?))),
     );
     all.sort_by(|a, b| b.0.cmp(&a.0));
