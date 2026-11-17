@@ -54,6 +54,46 @@ fn signal(pid: u32, sig: Signal) -> Result<(), String> {
     kill(Pid::from_raw(p), sig).map_err(|e| format!("cannot signal pid {pid}: {e}"))
 }
 
+/// Whether `pid` is still the server that wrote the registration: run by the
+/// registration's owner and started no later than it was written. A reused pid
+/// starts after the old server died, so it fails the second check.
+fn owned(pid: u32, started: Option<u64>, uid: u32) -> bool {
+    let Some(started) = started else {
+        return false;
+    };
+    let Ok(out) = std::process::Command::new("ps")
+        .args(["-o", "uid=,etime=", "-p", &pid.to_string()])
+        .output()
+    else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut cols = text.split_whitespace();
+    let (Some(owner), Some(etime)) = (cols.next(), cols.next()) else {
+        return false;
+    };
+    let Some(secs) = elapsed(etime) else {
+        return false;
+    };
+    // etime has whole-second resolution and rounds down.
+    out.status.success()
+        && owner.parse() == Ok(uid)
+        && now_ms().saturating_sub(secs * 1000) <= started + 2000
+}
+
+/// `ps` etime, `[[dd-]hh:]mm:ss`, in seconds.
+fn elapsed(s: &str) -> Option<u64> {
+    let (days, rest) = s.split_once('-').unwrap_or(("0", s));
+    let mut secs = days.parse::<u64>().ok()? * 86400;
+    let mut parts = rest.split(':').rev();
+    for unit in [1, 60, 3600] {
+        if let Some(p) = parts.next() {
+            secs += p.parse::<u64>().ok()? * unit;
+        }
+    }
+    parts.next().is_none().then_some(secs)
+}
+
 async fn live(path: &Path) -> Option<Reg> {
     let r = read(path)?;
     if r.pid.is_some_and(|p| !alive(p)) {
@@ -178,6 +218,16 @@ pub async fn stop(l: &Loaded, force: bool) -> Result<u8, String> {
             r.url
         ));
     }
+    if force {
+        use std::os::unix::fs::MetadataExt;
+        let meta = std::fs::metadata(&reg).map_err(|e| format!("{}: {e}", reg.display()))?;
+        if !owned(pid, r.started, meta.uid()) {
+            return Err(format!(
+                "pid {pid} cannot be confirmed as the server registered in {}; not killing it",
+                reg.display()
+            ));
+        }
+    }
     signal(
         pid,
         if force {
@@ -272,6 +322,33 @@ mod tests {
             super::read(&path).ok_or("missing valid registry")?.pid,
             Some(123)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn force_stop_only_trusts_a_pid_started_before_its_registration()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::os::unix::fs::MetadataExt;
+        let me = std::fs::metadata(std::env::current_exe()?)?.uid();
+        let mut child = std::process::Command::new("sleep").arg("30").spawn()?;
+        let pid = child.id();
+        let now = crate::now_ms();
+        let checks = [
+            super::owned(pid, Some(now), me),
+            super::owned(pid, Some(now - 60_000), me),
+            super::owned(pid, None, me),
+            super::owned(pid, Some(now), me + 1),
+        ];
+        child.kill()?;
+        child.wait()?;
+        assert_eq!(checks, [true, false, false, false]);
+        assert_eq!(super::elapsed("05"), Some(5));
+        assert_eq!(super::elapsed("01:02"), Some(62));
+        assert_eq!(
+            super::elapsed("2-03:04:05"),
+            Some(2 * 86400 + 3 * 3600 + 245)
+        );
+        assert_eq!(super::elapsed("1:2:3:4"), None);
         Ok(())
     }
 }
