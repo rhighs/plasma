@@ -113,7 +113,7 @@ impl Kernel {
                         crate::prompt::estimate(name) as u64
                             + crate::prompt::estimate(&input.to_string()) as u64
                     }
-                    Part::Reasoning { .. } => 0,
+                    Part::Reasoning { .. } | Part::Redacted(_) => 0,
                 })
                 .sum()
         };

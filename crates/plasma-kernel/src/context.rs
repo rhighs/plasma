@@ -174,6 +174,14 @@ impl Kernel {
                             response_reasoning = true;
                         }
                     }
+                    Part::Redacted(data) => {
+                        if model
+                            .as_ref()
+                            .is_some_and(|m| m.cell.wire == Wire::Anthropic)
+                        {
+                            reasoning.add(label.clone(), tokens(data));
+                        }
+                    }
                 }
             }
         }

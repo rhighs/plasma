@@ -45,8 +45,8 @@ impl Call {
 #[derive(Debug, Clone, Default)]
 pub struct Step {
     pub text: String,
-    pub reasoning: String,
-    pub signature: String,
+    /// Reasoning and redacted blocks, in the order they arrived.
+    pub thoughts: Vec<Part>,
     pub calls: Vec<Call>,
     pub usage: Usage,
     /// When the first text, reasoning or tool call arrived.
@@ -66,8 +66,26 @@ impl Step {
         }
         match delta {
             Delta::Text(t) => self.text.push_str(&t),
-            Delta::Reasoning(t) => self.reasoning.push_str(&t),
-            Delta::Signature(t) => self.signature.push_str(&t),
+            Delta::Reasoning(t) => match self.thoughts.last_mut() {
+                Some(Part::Reasoning {
+                    text,
+                    signature: None,
+                }) => text.push_str(&t),
+                _ => self.thoughts.push(Part::Reasoning {
+                    text: t,
+                    signature: None,
+                }),
+            },
+            Delta::Signature(s) => match self.thoughts.last_mut() {
+                Some(Part::Reasoning { signature, .. }) if signature.is_none() => {
+                    *signature = Some(s);
+                }
+                _ => self.thoughts.push(Part::Reasoning {
+                    text: String::new(),
+                    signature: Some(s),
+                }),
+            },
+            Delta::Redacted(d) => self.thoughts.push(Part::Redacted(d)),
             Delta::ToolStart { id, name, .. } => self.calls.push(Call {
                 id,
                 name,
@@ -90,13 +108,7 @@ impl Step {
 
     /// The assistant message this step adds to the history.
     pub fn message(&self) -> Message {
-        let mut parts = Vec::new();
-        if !self.reasoning.is_empty() || !self.signature.is_empty() {
-            parts.push(Part::Reasoning {
-                text: self.reasoning.clone(),
-                signature: (!self.signature.is_empty()).then(|| self.signature.clone()),
-            });
-        }
+        let mut parts = self.thoughts.clone();
         if !self.text.is_empty() {
             parts.push(Part::Text(self.text.clone()));
         }

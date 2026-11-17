@@ -101,6 +101,7 @@ fn part(p: &Part) -> Option<Value> {
         Part::Reasoning { text, signature } => {
             json!({ "type": "thinking", "thinking": text, "signature": signature.as_ref()? })
         }
+        Part::Redacted(data) => json!({ "type": "redacted_thinking", "data": data }),
         Part::ToolCall { id, name, input } => {
             json!({ "type": "tool_use", "id": id, "name": name, "input": input })
         }
@@ -123,6 +124,7 @@ pub(crate) struct State {
     next: u32,
     usage: Usage,
     finish: Option<Finish>,
+    signature: String,
 }
 
 impl State {
@@ -152,10 +154,13 @@ impl State {
                     name: text(&v, "/content_block/name").to_owned(),
                 });
             }
+            "content_block_start" if text(&v, "/content_block/type") == "redacted_thinking" => {
+                emit(out, text(&v, "/content_block/data"), Delta::Redacted)
+            }
             "content_block_delta" => match text(&v, "/delta/type") {
                 "text_delta" => emit(out, text(&v, "/delta/text"), Delta::Text),
                 "thinking_delta" => emit(out, text(&v, "/delta/thinking"), Delta::Reasoning),
-                "signature_delta" => emit(out, text(&v, "/delta/signature"), Delta::Signature),
+                "signature_delta" => self.signature.push_str(text(&v, "/delta/signature")),
                 "input_json_delta" => {
                     let frag = text(&v, "/delta/partial_json");
                     if let Some(&idx) = self.tools.get(&block)
@@ -170,6 +175,8 @@ impl State {
                 _ => {}
             },
             "content_block_stop" => {
+                let signature = std::mem::take(&mut self.signature);
+                emit(out, &signature, Delta::Signature);
                 if let Some(&idx) = self.tools.get(&block) {
                     out.push_back(Delta::ToolEnd { idx });
                 }
