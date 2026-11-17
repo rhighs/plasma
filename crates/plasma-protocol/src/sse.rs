@@ -15,6 +15,7 @@ use reqwest::header::{ACCEPT, AUTHORIZATION};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 /// The hard cap for one frame, counted in bytes before the terminating blank line.
@@ -323,7 +324,13 @@ impl EventClient {
             idle_timeout: self.idle_timeout,
         };
         let mut dropped = Dropped::default();
-        let first = read_next(&mut subscription, &mut dropped).await;
+        let mut first = read_next(&mut subscription, &mut dropped).await;
+        // `server.connected` resyncs everything, so a drop before it needs no reset.
+        while let Ok(Some(event)) = &first
+            && event.id.starts_with(CLIENT_RESET)
+        {
+            first = read_next(&mut subscription, &mut dropped).await;
+        }
         self.count(&dropped);
         let first = first?;
         let Some(first) = first else {
@@ -344,8 +351,9 @@ impl EventClient {
 }
 
 /// Read the next event. A frame that does not decode as an event is counted
-/// and skipped like an oversized one, so one bad frame never drops the events
-/// already decoded from the same chunk or forces a reconnect.
+/// and replaced by a `stream.reset` like an oversized one, so one bad frame
+/// never drops the events already decoded from the same chunk or forces a
+/// reconnect, and the caller still learns that an event may be missing.
 async fn read_next(
     subscription: &mut Subscription,
     dropped: &mut Dropped,
@@ -372,10 +380,43 @@ async fn read_next(
             match frame {
                 Frame::Data(data) => match serde_json::from_str::<Event>(&data) {
                     Ok(event) => subscription.pending.push_back(event),
-                    Err(_) => dropped.malformed = dropped.malformed.saturating_add(1),
+                    Err(_) => {
+                        dropped.malformed = dropped.malformed.saturating_add(1);
+                        push_reset(&mut subscription.pending);
+                    }
                 },
-                Frame::Oversized => dropped.oversized = dropped.oversized.saturating_add(1),
+                Frame::Oversized => {
+                    dropped.oversized = dropped.oversized.saturating_add(1);
+                    push_reset(&mut subscription.pending);
+                }
             }
         }
     }
+}
+
+const CLIENT_RESET: &str = "client-reset:";
+
+/// A dropped frame may have carried an event, so the caller sees the same
+/// `stream.reset` the server sends when it loses events. Consecutive drops
+/// share one reset.
+fn push_reset(pending: &mut VecDeque<Event>) {
+    static RESETS: AtomicU64 = AtomicU64::new(0);
+    if pending
+        .back()
+        .is_some_and(|event| event.event_type == "stream.reset")
+    {
+        return;
+    }
+    pending.push_back(Event {
+        id: format!(
+            "{CLIENT_RESET}{}",
+            RESETS.fetch_add(1, Ordering::Relaxed) + 1
+        ),
+        event_type: "stream.reset".to_string(),
+        created: 0.0,
+        data: serde_json::Value::Null,
+        durable: None,
+        metadata: None,
+        location: None,
+    });
 }
