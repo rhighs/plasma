@@ -61,6 +61,9 @@ pub(crate) fn request(msgs: &[plasma_store::Message], clear: bool, model: &str) 
                     s("text").unwrap_or_default()
                 ))),
                 "reasoning" if !own => {}
+                "reasoning" if s("redacted").is_some() => {
+                    parts.extend(s("redacted").map(Part::Redacted));
+                }
                 "reasoning" => parts.push(Part::Reasoning {
                     text: s("text").unwrap_or_default(),
                     signature: s("signature").filter(|x| !x.is_empty()),

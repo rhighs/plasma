@@ -15,7 +15,7 @@ use aclp::events::{
     ToolStartedParams,
 };
 use futures_util::{StreamExt, stream};
-use plasma_provider::{Delta, Error as ProviderError, Finish, ModelRequest, Tool, Usage};
+use plasma_provider::{Delta, Error as ProviderError, Finish, ModelRequest, Part, Tool, Usage};
 use plasma_store::{NewEvent, Session};
 use plasma_tools::{Action, Change, Chunk, Ctx, Output, Reply, Request, Rule, Rules, Stream};
 use serde_json::{Value, json};
@@ -799,16 +799,22 @@ impl Kernel {
             let calls: Vec<(&Call, Value)> = acc.calls.iter().map(|c| (c, c.input())).collect();
             out.text.clone_from(&acc.text);
             out.calls += calls.len();
-            let mut parts = Vec::new();
-            if !acc.reasoning.is_empty() || !acc.signature.is_empty() {
-                parts.push(part(
-                    sid,
-                    &mid,
-                    "reasoning",
-                    "reasoning",
-                    json!({ "text": acc.reasoning, "signature": acc.signature }),
-                ));
-            }
+            let mut parts: Vec<NewEvent> = acc
+                .thoughts
+                .iter()
+                .enumerate()
+                .filter_map(|(i, t)| {
+                    let data = match t {
+                        Part::Reasoning { text, signature } => {
+                            json!({ "text": text, "signature": signature.as_deref().unwrap_or_default() })
+                        }
+                        Part::Redacted(d) => json!({ "text": "", "redacted": d }),
+                        _ => return None,
+                    };
+                    let id = if i == 0 { "reasoning".to_owned() } else { format!("reasoning-{i}") };
+                    Some(part(sid, &mid, &id, "reasoning", data))
+                })
+                .collect();
             if !acc.text.is_empty() {
                 parts.push(part(sid, &mid, "text", "text", json!({ "text": acc.text })));
             }

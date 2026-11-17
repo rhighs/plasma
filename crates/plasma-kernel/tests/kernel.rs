@@ -2109,6 +2109,84 @@ fn anthropic_cfg(dir: &Path, url: &str) -> Result<Config, Box<dyn std::error::Er
 }
 
 #[tokio::test]
+async fn interleaved_thinking_blocks_replay_in_order_across_tool_results_and_restart() -> Test {
+    let e = env()?;
+    let start =
+        json!({"type":"message_start","message":{"usage":{"input_tokens":9,"output_tokens":1}}});
+    let think = |i: u32, t: &str, sig: &str| {
+        [
+            json!({"type":"content_block_start","index":i,"content_block":{"type":"thinking","thinking":""}}),
+            json!({"type":"content_block_delta","index":i,"delta":{"type":"thinking_delta","thinking":t}}),
+            json!({"type":"content_block_delta","index":i,"delta":{"type":"signature_delta","signature":sig}}),
+            json!({"type":"content_block_stop","index":i}),
+        ]
+    };
+    let mut frames = vec![start.clone()];
+    frames.extend(think(0, "first", "sig-a"));
+    frames.extend([
+        json!({"type":"content_block_start","index":1,"content_block":{"type":"redacted_thinking","data":"opaque"}}),
+        json!({"type":"content_block_stop","index":1}),
+    ]);
+    frames.extend(think(2, "second", "sig-b"));
+    frames.extend([
+        json!({"type":"content_block_start","index":3,"content_block":{"type":"tool_use","id":"toolu_1","name":"shell","input":{}}}),
+        json!({"type":"content_block_delta","index":3,"delta":{"type":"input_json_delta","partial_json":"{\"command\":\"true\"}"}}),
+        json!({"type":"content_block_stop","index":3}),
+        json!({"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":5}}),
+        json!({"type":"message_stop"}),
+    ]);
+    let done = |say: &str| {
+        anthropic(
+            &[
+                start.clone(),
+                json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
+                json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":say}}),
+                json!({"type":"content_block_stop","index":0}),
+                json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}),
+                json!({"type":"message_stop"}),
+            ],
+            false,
+        )
+    };
+    let want = json!([
+        {"type":"thinking","thinking":"first","signature":"sig-a"},
+        {"type":"redacted_thinking","data":"opaque"},
+        {"type":"thinking","thinking":"second","signature":"sig-b"},
+    ]);
+    let thoughts = |body: &Value| -> Value {
+        body["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|m| m["role"] == "assistant")
+            .flat_map(|m| m["content"].as_array().cloned().unwrap_or_default())
+            .filter(|c| c["type"] == "thinking" || c["type"] == "redacted_thinking")
+            .map(|mut c| {
+                c.as_object_mut().map(|o| o.remove("cache_control"));
+                c
+            })
+            .collect()
+    };
+
+    let (url, bodies) = serve(vec![anthropic(&frames, false), done("ok")]).await?;
+    let (k, sid, mut rx) = open(&e, anthropic_cfg(&e.data, &url)?).await?;
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
+    let b = bodies_of(&bodies)?;
+    assert_eq!(b.len(), 2);
+    assert_eq!(thoughts(&b[1]), want);
+    k.shutdown().await;
+    drop(k);
+
+    let (url, bodies) = serve(vec![done("again")]).await?;
+    let k = Kernel::open(&e.data, anthropic_cfg(&e.data, &url)?)?;
+    let mut rx = k.subscribe();
+    turn(&k, &mut rx, &sid, "r2", "more").await?;
+    assert_eq!(thoughts(&bodies_of(&bodies)?[0]), want);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn cache_marks_and_the_system_prompt_stay_stable_across_a_four_step_turn() -> Test {
     let e = env()?;
     workspace(&e)?;

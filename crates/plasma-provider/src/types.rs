@@ -76,6 +76,8 @@ pub enum Part {
         output: String,
         is_error: bool,
     },
+    /// An Anthropic `redacted_thinking` block's opaque `data`.
+    Redacted(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -168,12 +170,14 @@ impl TryFrom<String> for Effort {
 }
 
 /// `idx` is the tool call's ordinal within one response, starting at 0, on
-/// every wire.
+/// every wire. A `Signature` arrives whole and closes the reasoning block
+/// before it; later `Reasoning` starts a new block.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Delta {
     Text(String),
     Reasoning(String),
     Signature(String),
+    Redacted(String),
     ToolStart { idx: u32, id: String, name: String },
     ToolArgs { idx: u32, fragment: String },
     ToolEnd { idx: u32 },
