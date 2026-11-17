@@ -96,6 +96,8 @@ pub struct Step {
     pub error: Option<String>,
     #[serde(rename = "taskID")]
     pub task_id: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub skipped: bool,
     pub index: Option<u32>,
     pub phase: Option<String>,
     pub agent: Option<String>,
@@ -258,6 +260,7 @@ impl Detail {
                         .get("prompt")
                         .cloned()
                         .map(|p| serde_json::json!({ "prompt": p }));
+                    s.skipped = false;
                     s.time.started = Some(at);
                     s.time.updated = at;
                     s.time.completed = None;
@@ -265,9 +268,16 @@ impl Detail {
             }
             kind::STEP_FINISHED => {
                 if let Some(s) = self.task(&key, at) {
-                    s.state = StepState::Completed;
+                    s.skipped = e.data.get("skipped").and_then(Value::as_bool) == Some(true);
+                    s.state = if s.skipped {
+                        StepState::Cancelled
+                    } else {
+                        StepState::Completed
+                    };
                     s.result = e.data.get("value").cloned();
-                    s.task_id = str_of("task_id");
+                    if let Some(id) = str_of("task_id") {
+                        s.task_id = Some(id);
+                    }
                     s.time.completed = Some(at);
                 }
             }
@@ -323,6 +333,7 @@ impl Detail {
             result: None,
             error: None,
             task_id: None,
+            skipped: false,
             index: None,
             phase: None,
             agent: None,

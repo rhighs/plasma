@@ -595,6 +595,63 @@ async fn a_workflow_runs_its_agents_as_subagents_and_streams_its_run() -> Test {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn workflow_skip_resolves_a_running_agent_to_null_over_http() -> Test {
+    use plasma_protocol::{WorkflowRun, WorkflowStatus, WorkflowStepState};
+
+    // The first agent hangs mid-stream until it is skipped; the next one answers.
+    let h = Harness::start(vec![hang("stuck"), text(&["after"])]).await?;
+    let mut ev = h.events().await?;
+    let sid = h.session().await?;
+    let run = h.client.start_workflow(&sid, &plasma_protocol::WorkflowStartRequest {
+        workflow: "skip".into(),
+        input: None,
+        script: Some("export const meta = { name: 'skip', description: 'skip one agent', phases: [] }\nconst a = await agent('skip me')\nconst b = await agent('after')\nreturn { a, b }".into()),
+        path: None,
+        digest: None,
+    }).await?;
+    let step = tokio::time::timeout(WAIT, async {
+        loop {
+            let d = h.client.workflow(&run.id).await?;
+            if let Some(s) = d
+                .steps
+                .into_iter()
+                .find(|s| s.state == WorkflowStepState::Running)
+            {
+                return Ok::<_, plasma_protocol::Error>(s);
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .map_err(|_| "the agent never started")??;
+    // Let the hanging stream open before skipping it.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let skipped = h.client.skip_workflow_step(&run.id, &step.id).await?;
+    assert_eq!(skipped.skipped, Some(true));
+    assert_eq!(skipped.state, WorkflowStepState::Cancelled);
+    assert_eq!(skipped.result, None);
+    assert!(
+        h.client
+            .skip_workflow_step(&run.id, &step.id)
+            .await
+            .is_err()
+    );
+    loop {
+        let e = tokio::time::timeout(WAIT, ev.next()).await??;
+        if e.event_type == "workflow.run.updated" {
+            let updated: WorkflowRun = serde_json::from_value(e.data["run"].clone())?;
+            if updated.id == run.id && updated.status == WorkflowStatus::Completed {
+                assert_eq!(updated.result, Some(json!({ "a": null, "b": "after" })));
+                break;
+            }
+        }
+    }
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn workflow_retry_streams_running_attempt_before_completion() -> Test {
     use plasma_protocol::{WorkflowRun, WorkflowStatus, WorkflowStep, WorkflowStepState};
 

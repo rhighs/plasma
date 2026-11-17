@@ -22,7 +22,7 @@ pub use endurance::{EnduranceCall, endurance_command};
 pub use project::{
     Detail, Projection, Run, RunTime, Source, Status, Step, StepKind, StepState, StepTime, fold,
 };
-pub use run::{Control, End, Start, recover, run, started};
+pub use run::{Control, End, Start, StepAction, recover, run, started};
 pub use schema::{reply, validate};
 
 /// Reason a restart leaves on a run that was in flight.
