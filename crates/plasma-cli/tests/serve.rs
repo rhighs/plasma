@@ -698,6 +698,26 @@ fn tui_exit_leaves_the_server_and_a_second_launch_reuses_it() -> R {
 }
 
 #[test]
+fn force_stop_refuses_a_pid_reused_after_the_registration() -> R {
+    let env = Env::new()?;
+    let mut other = Proc(Command::new("sleep").arg("30").spawn()?);
+    std::fs::create_dir_all(env.data())?;
+    std::fs::write(
+        env.registration(),
+        format!(
+            "url='http://127.0.0.1:1/'\npassword='synthetic'\npid={}\nstarted=1\n",
+            other.0.id()
+        ),
+    )?;
+    let out = env.run(&["stop", "--force"])?;
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("not killing it"));
+    assert!(other.0.try_wait()?.is_none());
+    std::fs::remove_file(env.registration())?;
+    Ok(())
+}
+
+#[test]
 fn stop_reaps_the_server_while_the_launcher_is_alive() -> R {
     for args in [&["stop"][..], &["stop", "--force"][..]] {
         let env = Env::new()?;
