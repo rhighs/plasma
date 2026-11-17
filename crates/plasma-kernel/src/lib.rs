@@ -418,7 +418,7 @@ impl Kernel {
 
     pub fn open(dir: &Path, cfg: Config) -> Result<Self> {
         let drops = Arc::new(AtomicU64::new(0));
-        let hooks = hooks(&cfg, &drops)?;
+        let hooks = hooks(&cfg)?;
         let mut store = Store::open(dir)?;
         let mut queued = recover(&mut store)?;
         task::recover(&mut store)?;
@@ -521,7 +521,7 @@ impl Kernel {
     pub fn set_aclp(&self, bindings: Vec<Binding>) -> Result<()> {
         let mut cfg = self.inner.cfg.clone();
         cfg.aclp = bindings;
-        let hooks = hooks(&cfg, &self.inner.drops)?;
+        let hooks = hooks(&cfg)?;
         for (name, s) in self.aclp_stats() {
             if let Some(h) = hooks.iter().find(|h| h.actor() == name) {
                 h.restore(s);
@@ -1603,11 +1603,11 @@ fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
     Ok(queued)
 }
 
-fn hooks(cfg: &Config, drops: &Arc<AtomicU64>) -> Result<Vec<Arc<dyn Hook>>> {
+fn hooks(cfg: &Config) -> Result<Vec<Arc<dyn Hook>>> {
     let mut out = cfg.hooks.clone();
     for b in &cfg.aclp {
         out.push(Arc::new(
-            hooks::Aclp::new(b.clone(), Arc::clone(drops)).map_err(Error::Config)?,
+            hooks::Aclp::new(b.clone()).map_err(Error::Config)?,
         ));
     }
     Ok(out)

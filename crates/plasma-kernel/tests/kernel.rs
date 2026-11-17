@@ -946,6 +946,61 @@ async fn a_permission_hook_answers_before_the_operator_is_asked() -> Test {
 }
 
 #[tokio::test]
+async fn an_aclp_notification_counts_delivered_only_when_the_endpoint_accepts_it() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![text("one"), text("two")]).await?;
+    let ok = TcpListener::bind("127.0.0.1:0").await?;
+    let ok_url = format!("http://{}/events", ok.local_addr()?);
+    let cbs = Callbacks::new().notification(|_: aclp::events::RunFinishedParams| async {
+        Ok::<_, std::convert::Infallible>(())
+    });
+    tokio::spawn(Server::new(cbs, ServerOptions::new())?.serve(ok, std::future::pending()));
+    let refused = TcpListener::bind("127.0.0.1:0").await?;
+    let refused_url = format!("http://{}/events", refused.local_addr()?);
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = refused.accept().await {
+            tokio::spawn(async move {
+                let mut buf = vec![0; 64 * 1024];
+                let _ = s.read(&mut buf).await;
+                let _ = s
+                    .write_all(b"HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+                    .await;
+            });
+        }
+    });
+    let mut c = cfg(&e.data, &url);
+    for (name, endpoint) in [("ok", &ok_url), ("refused", &refused_url)] {
+        c.aclp.push(Binding::new(
+            name,
+            &["run.finished"],
+            endpoint,
+            Delivery::Notification,
+        ));
+    }
+    let (k, sid, mut rx) = open(&e, c).await?;
+    turn(&k, &mut rx, &sid, "r1", "one").await?;
+    match until(&mut rx, kind::HOOK_SKIPPED).await? {
+        Signal::Live { data, .. } => {
+            assert_eq!(data["actor"], "refused");
+            assert!(
+                data["reason"].as_str().unwrap_or_default().contains("503"),
+                "{data}"
+            );
+        }
+        Signal::Durable(_) => return Err("skip must be live".into()),
+    }
+    turn(&k, &mut rx, &sid, "r2", "two").await?;
+    until(&mut rx, kind::HOOK_SKIPPED).await?;
+
+    let stats: std::collections::HashMap<_, _> = k.aclp_stats().into_iter().collect();
+    let (ok, refused) = (&stats["ok"], &stats["refused"]);
+    assert_eq!((ok.delivered, ok.failures), (2, 0), "{ok:?}");
+    assert_eq!((refused.delivered, refused.failures), (0, 2), "{refused:?}");
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_hook_past_its_deadline_is_skipped_without_a_decision() -> Test {
     let e = env()?;
     std::fs::write(e.work.join("a.txt"), "hello\n")?;
