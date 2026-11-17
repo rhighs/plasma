@@ -1008,13 +1008,7 @@ impl WorkflowState {
     pub fn apply_detail(&mut self, detail: &WorkflowDetail, active_session: Option<&str>) {
         let run_id = detail.run.id.clone();
         let session_id = detail.run.session_id.clone();
-        let newer = self
-            .runs
-            .get(&run_id)
-            .is_some_and(|run| run.time.updated > detail.run.time.updated);
-        if !newer {
-            self.runs.insert(run_id.clone(), detail.run.clone());
-        }
+        self.insert_read(&detail.run);
         let local = self.steps.remove(&run_id).unwrap_or_default();
         let mut steps: Vec<WorkflowStep> = detail
             .steps
@@ -1043,16 +1037,27 @@ impl WorkflowState {
     /// Insert many runs from a session read and select the current one.
     pub fn apply_runs(&mut self, session_id: &str, runs: &[WorkflowRun]) -> Option<String> {
         for run in runs {
-            self.runs.insert(run.id.clone(), run.clone());
+            self.insert_read(run);
         }
         self.select_for_session(session_id)
+    }
+
+    /// Insert a run from a read unless an event already brought a newer write.
+    fn insert_read(&mut self, run: &WorkflowRun) {
+        let newer = self
+            .runs
+            .get(&run.id)
+            .is_some_and(|known| known.time.updated > run.time.updated);
+        if !newer {
+            self.runs.insert(run.id.clone(), run.clone());
+        }
     }
 
     /// Insert many runs from the across-session read without changing which
     /// run owns the live line.
     pub fn apply_recent(&mut self, runs: &[WorkflowRun]) {
         for run in runs {
-            self.runs.insert(run.id.clone(), run.clone());
+            self.insert_read(run);
         }
         self.rebuild_live();
     }

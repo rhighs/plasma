@@ -4,7 +4,7 @@ mod common;
 
 use common::{Test, fixture_events, ready, send};
 use plasma_protocol::{Event, TaskInfo, TaskStatus};
-use plasma_tui_core::{AppState, RowState};
+use plasma_tui_core::{AppState, Msg, RowState, update};
 use std::error::Error;
 
 fn apply_type(state: &mut AppState, events: &[Event], event_type: &str) -> Test {
@@ -277,5 +277,40 @@ fn the_newest_write_decides_the_state() -> Test {
         state.workflow.projection().agents[0].state,
         RowState::Waiting
     );
+    Ok(())
+}
+
+#[test]
+fn stale_run_reads_do_not_restore_a_completed_run() -> Test {
+    let events = fixture_events("workflow.jsonl")?;
+    let mut state = ready();
+    apply_type(&mut state, &events, "workflow.run.updated")?;
+    let mut run = serde_json::json!({
+        "id": "wfr_1", "sessionID": "ses_1", "workflow": "review",
+        "source": "project", "status": "completed",
+        "time": { "created": 1000.0, "updated": 6000.0, "completed": 6000.0 }
+    });
+    common::send_json(
+        &mut state,
+        "evt_run_done",
+        "workflow.run.updated",
+        6000.0,
+        serde_json::json!({ "run": run.clone() }),
+    )?;
+    assert!(state.workflow.live().is_none());
+    run["status"] = "running".into();
+    run["time"]["updated"] = 5000.0.into();
+    run["time"]["completed"] = serde_json::Value::Null;
+    let stale: plasma_protocol::WorkflowRun = serde_json::from_value(run)?;
+    update(
+        &mut state,
+        Msg::WorkflowsLoaded {
+            session_id: "ses_1".into(),
+            runs: vec![stale.clone()],
+        },
+    );
+    assert!(state.workflow.live().is_none(), "session read");
+    update(&mut state, Msg::WorkflowRecentLoaded(vec![stale]));
+    assert!(state.workflow.live().is_none(), "recent read");
     Ok(())
 }
