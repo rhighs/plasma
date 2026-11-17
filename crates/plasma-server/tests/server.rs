@@ -652,6 +652,82 @@ async fn workflow_skip_resolves_a_running_agent_to_null_over_http() -> Test {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn workflow_restart_replaces_one_running_agent_over_http() -> Test {
+    use plasma_protocol::{WorkflowRun, WorkflowStatus, WorkflowStepState};
+
+    // Both agents hang mid-stream; the restarted attempt then answers.
+    let h = Harness::start(vec![hang("stuck"), hang("stuck"), text(&["again"])]).await?;
+    let mut ev = h.events().await?;
+    let sid = h.session().await?;
+    let run = h.client.start_workflow(&sid, &plasma_protocol::WorkflowStartRequest {
+        workflow: "pair".into(),
+        input: None,
+        script: Some("export const meta = { name: 'pair', description: 'two agents', phases: [] }\nconst [a, b] = await parallel([() => agent('skip me'), () => agent('restart me')])\nreturn { a, b }".into()),
+        path: None,
+        digest: None,
+    }).await?;
+    let running = tokio::time::timeout(WAIT, async {
+        loop {
+            let d = h.client.workflow(&run.id).await?;
+            if d.steps.len() == 2 && d.steps.iter().all(|s| s.task_id.is_some()) {
+                return Ok::<_, plasma_protocol::Error>(d);
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .map_err(|_| "running agents never reported their tasks")??;
+    let by_title = |t: &str| {
+        running
+            .steps
+            .iter()
+            .find(|s| {
+                s.input.as_ref().is_some_and(|i| i.to_string().contains(t)) || s.title.contains(t)
+            })
+            .cloned()
+            .ok_or_else(|| format!("no step for {t}: {:?}", running.steps))
+    };
+    let skip = by_title("skip me")?;
+    let again = by_title("restart me")?;
+    let old_task = again.task_id.clone().ok_or("no task")?;
+
+    let skipped = h.client.skip_workflow_step(&run.id, &skip.id).await?;
+    assert_eq!(skipped.skipped, Some(true));
+    assert_eq!(skipped.state, WorkflowStepState::Cancelled);
+    assert_eq!(skipped.task_id, skip.task_id);
+    let restarted = h.client.restart_task(&old_task).await?;
+    assert_ne!(restarted.id, old_task);
+    assert_eq!(restarted.parent_id, sid);
+    loop {
+        let e = tokio::time::timeout(WAIT, ev.next()).await??;
+        if e.event_type == "workflow.run.updated" {
+            let updated: WorkflowRun = serde_json::from_value(e.data["run"].clone())?;
+            if updated.id == run.id && updated.status == WorkflowStatus::Completed {
+                assert_eq!(updated.result, Some(json!({ "a": null, "b": "again" })));
+                break;
+            }
+        }
+    }
+    let done = h.client.workflow(&run.id).await?;
+    let step = |id: &str| {
+        done.steps
+            .iter()
+            .find(|s| s.id == id)
+            .cloned()
+            .ok_or("no step")
+    };
+    assert_eq!(step(&skip.id)?.attempt, 1.0);
+    assert_eq!(step(&again.id)?.attempt, 2.0);
+    assert_eq!(
+        step(&again.id)?.task_id.as_deref(),
+        Some(restarted.id.as_str())
+    );
+    assert_eq!(h.client.tasks(&sid).await?.len(), 3);
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn workflow_retry_streams_running_attempt_before_completion() -> Test {
     use plasma_protocol::{WorkflowRun, WorkflowStatus, WorkflowStep, WorkflowStepState};
 
