@@ -713,6 +713,61 @@ async fn a_restart_marks_the_turn_interrupted_and_retry_runs_it() -> Test {
 }
 
 #[tokio::test]
+async fn a_restart_ends_unfinished_tool_parts_as_interrupted() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![calls(&[
+        ("c1", "shell", json!({"command": "echo done"})),
+        ("c2", "shell", json!({"command": "sleep 30"})),
+    ])])
+    .await?;
+    let k = Kernel::open(&e.data, shell_cfg(&e, &url, Action::Allow)?)?;
+    let sid = session(&k, &e).await?;
+    k.prompt(&sid, "r1", "go").await?;
+    let wait = async {
+        while tool_results(&k, &sid).await?.first().map(|r| r.0.as_str()) != Some("completed") {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        Ok::<_, Error>(())
+    };
+    tokio::time::timeout(Duration::from_secs(10), wait).await??;
+    k.shutdown().await;
+    drop(k);
+
+    let (url, _) = serve(vec![]).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let parts = tool_parts(&k, &sid).await?;
+    assert_eq!(parts.len(), 2);
+    assert_eq!(parts[0]["status"], "completed");
+    assert!(
+        parts[0]["output"]
+            .as_str()
+            .ok_or("no output")?
+            .contains("done")
+    );
+    assert_eq!(
+        (&parts[1]["call_id"], &parts[1]["name"], &parts[1]["input"]),
+        (
+            &json!("c2"),
+            &json!("shell"),
+            &json!({"command": "sleep 30"})
+        )
+    );
+    assert_eq!(
+        (&parts[1]["status"], &parts[1]["output"]),
+        (&json!("error"), &json!("interrupted by restart"))
+    );
+    let before = events(&k, &sid).await?.len();
+    k.shutdown().await;
+    drop(k);
+
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    assert_eq!(events(&k, &sid).await?.len(), before);
+    assert_eq!(tool_parts(&k, &sid).await?, parts);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_model_switch_applies_at_the_next_step() -> Test {
     let e = env()?;
     let (url, bodies) = serve(vec![
