@@ -1127,19 +1127,6 @@ impl Renderer {
             spans.append(&mut first.spans);
             *first = Line::from(spans);
         }
-        lines.insert(
-            0,
-            clip_line(
-                Line::from(Span::styled(
-                    "You",
-                    self.theme
-                        .style(TextRole::Prompt)
-                        .add_modifier(Modifier::BOLD),
-                )),
-                width,
-                self.theme,
-            ),
-        );
         lines
     }
 

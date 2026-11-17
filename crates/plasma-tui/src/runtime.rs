@@ -725,7 +725,7 @@ impl Runtime {
                     (false, None)
                 }
                 () = tokio::time::sleep_until(next_tick) => (true, Some(self.on_tick())),
-                () = tokio::time::sleep_until(self.caret.1 + BLINK) => {
+                () = tokio::time::sleep_until(self.caret.1 + BLINK), if self.focused => {
                     self.caret = (!self.caret.0, tokio::time::Instant::now());
                     self.dirty = true;
                     (true, None)

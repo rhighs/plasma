@@ -189,7 +189,7 @@ fn a_prompt_renders_without_a_step_label() {
     let mut renderer = Renderer::new(theme);
     let blocks = state.blocks();
     let history = renderer.render_item(plasma_tui::transcript::Item::Block(&blocks[0]), 0.0, 80);
-    assert!(text(&history).contains("You"));
+    assert!(!text(&history).contains("You"));
     assert!(!text(&history).contains("included in step"));
     assert_eq!(text(&history).matches("A visible prompt").count(), 1);
 }
