@@ -84,7 +84,7 @@ The composer border names the delivery mode. `/delivery queue` queues future pro
 
 Pending prompts appear above the input: up to two previews, then a count of additional prompts. `/pending` opens their full text and attachment details. Compact terminals collapse the stack while retaining the working indicator, input, status and a transcript row. Submitting and preparing prompts have a small animated marker; `NO_COLOR` keeps it static. Prompt text itself never animates.
 
-`Submitting` means no acknowledgment yet; `Checking delivery` means the outcome needs reconciliation, not a safe automatic resend. `Steer next step`, `Queued next turn` and `Preparing` mean accepted but not yet included in a model step. `You · included in step` appears only with a consuming-step receipt, not merely acceptance; it does not prove the remote provider received the request. Included prompts leave the stack rather than gaining a duplicate transcript entry. Older history without receipts is labeled only `You`.
+`Submitting` means no acknowledgment yet; `Checking delivery` means the outcome needs reconciliation, not a safe automatic resend. `Steer next step`, `Queued next turn` and `Preparing` mean accepted but not yet included in a model step. Included prompts leave the stack rather than gaining a duplicate transcript entry, labeled `You`.
 
 Editing, withdrawing or changing the delivery of an already accepted prompt is not available: the server does not expose those operations. Use a new correction prompt instead. On reconnect, receipt checks recover known pending prompts and persisted user messages; a remote queued prompt with neither a retained event nor a persisted message cannot be discovered because the server has no inbox-list operation.
 

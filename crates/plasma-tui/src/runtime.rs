@@ -2084,17 +2084,6 @@ impl Runtime {
     }
 
     fn draw(&mut self) -> io::Result<()> {
-        let included = self
-            .state
-            .input_receipts
-            .values()
-            .filter(|receipt| {
-                receipt.state == plasma_protocol::InputState::Consumed
-                    && receipt.first_step_id.is_some()
-            })
-            .map(|receipt| receipt.request_id.clone())
-            .collect();
-        self.renderer.set_included_prompts(included);
         // A cursor-position query (resize, inline insert) and the input thread's
         // key read share crossterm's parser; only one may run at a time.
         let _guard = terminal::lock_io();
@@ -2203,7 +2192,11 @@ impl Runtime {
             }
         })?;
         if let Some(text) = copied.filter(|text| !text.trim().is_empty()) {
-            terminal::copy_to_clipboard(&text)?;
+            let copied = terminal::copy_to_clipboard(&text)?;
+            self.send(Msg::Notice {
+                text: terminal::clipboard_notice(copied, &text),
+                error: false,
+            });
         }
         Ok(())
     }

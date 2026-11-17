@@ -23,9 +23,12 @@ fn the_clipboard_sequence_is_osc52_and_only_claims_what_it_knows() {
         "\x1b]52;c;aGVsbG8=\x07"
     );
     assert!(terminal::clipboard_sequence("two\nlines").contains("dHdvCmxpbmVz"));
-    assert_eq!(terminal::clipboard_notice(ClipboardWrite::Confirmed), None);
-    let notice = terminal::clipboard_notice(ClipboardWrite::Unconfirmed).unwrap_or_default();
-    assert!(notice.contains("OSC 52"));
+    assert_eq!(
+        terminal::clipboard_notice(ClipboardWrite::Confirmed, "hello"),
+        "Copied 5 chars to the clipboard"
+    );
+    let notice = terminal::clipboard_notice(ClipboardWrite::Unconfirmed, "two\nlines");
+    assert!(notice.starts_with("Copied 2 lines via OSC 52"));
 }
 
 #[test]

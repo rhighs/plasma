@@ -16,7 +16,7 @@ The TUI needs cursor addressing. Run it from a real terminal, or set `TERM=xterm
 Your terminal sends a bare Enter. Use `ctrl+j` or `alt+enter`, or in tmux 3.2+ run `set -s extended-keys on`.
 
 **A copy is reported as unconfirmed.**
-The TUI copies with OSC 52, which terminals never acknowledge. Under tmux it loads a tmux buffer instead and reports the copy confirmed when the outer terminal has tmux's `clipboard` feature; add it with `set -as terminal-features '<TERM>:clipboard'`.
+The TUI copies with OSC 52, which terminals never acknowledge, and says so on the status line after each copy. Under tmux it loads a tmux buffer instead and reports the copy confirmed when the outer terminal has tmux's `clipboard` feature; add it with `set -as terminal-features '<TERM>:clipboard'`.
 
 **A second `plasma serve` fails with a lock error.**
 One kernel owns a data directory at a time, and plain `plasma` already keeps one running in the background. Use it (plain `plasma` attaches), `plasma stop` it first, or point the second at other data with `XDG_DATA_HOME`.

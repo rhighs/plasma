@@ -320,13 +320,19 @@ fn tmux_load_buffer(text: &str) -> bool {
     child.wait().is_ok_and(|status| status.success()) && written
 }
 
-/// The user-facing notice for a write. A confirmed copy stays silent; an
-/// unconfirmed one says how to make the terminal accept it.
-pub fn clipboard_notice(result: ClipboardWrite) -> Option<&'static str> {
+/// The status-line notice for a copy: what was copied and, when the terminal
+/// cannot confirm it, where to look if the paste comes up empty.
+pub fn clipboard_notice(result: ClipboardWrite, text: &str) -> String {
+    let lines = text.lines().count().max(1);
+    let size = if lines == 1 {
+        format!("{} chars", text.chars().count())
+    } else {
+        format!("{lines} lines")
+    };
     match result {
-        ClipboardWrite::Confirmed => None,
-        ClipboardWrite::Unconfirmed => Some(
-            "Copied via OSC 52, but the terminal did not confirm clipboard access. Enable it in the terminal (tmux: set -g set-clipboard on).",
+        ClipboardWrite::Confirmed => format!("Copied {size} to the clipboard"),
+        ClipboardWrite::Unconfirmed => format!(
+            "Copied {size} via OSC 52; if pasting fails, allow clipboard access in your terminal"
         ),
     }
 }
