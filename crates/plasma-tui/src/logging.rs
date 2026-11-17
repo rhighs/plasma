@@ -21,6 +21,7 @@ pub struct Logger {
     path: Option<PathBuf>,
     transcript: bool,
     cap: u64,
+    client: String,
 }
 
 impl Logger {
@@ -39,6 +40,7 @@ impl Logger {
             path: None,
             transcript: false,
             cap: MAX_LOG_BYTES,
+            client: client_id(),
         }
     }
 
@@ -47,6 +49,7 @@ impl Logger {
             path: Some(path),
             transcript,
             cap: cap.max(1),
+            client: client_id(),
         }
     }
 
@@ -58,9 +61,14 @@ impl Logger {
         self.transcript
     }
 
+    /// The id that prefixes every line, so clients sharing the file stay apart.
+    pub fn client(&self) -> &str {
+        &self.client
+    }
+
     /// Append one diagnostic line. Redaction happens here, not at the call site.
     pub fn event(&self, message: &str) {
-        let line = format!("{} {}\n", timestamp(), redact(message));
+        let line = format!("{} {} {}\n", timestamp(), self.client, redact(message));
         let _ = self.append(&line);
     }
 
@@ -109,6 +117,35 @@ impl Logger {
         }
         Ok(())
     }
+}
+
+/// The process id plus a per-process counter.
+fn client_id() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    format!(
+        "client={}.{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+/// The longest connection error cause kept in one line.
+const MAX_CAUSE_CHARS: usize = 240;
+
+/// One connection change: `phase` is `subscribe` or `read`, and the cause is
+/// redacted before it is cut, so a cut never exposes part of a secret.
+pub fn connection_line(phase: &str, status: &str, attempt: u32, error: Option<&str>) -> String {
+    let line = format!("connection {status} attempt={attempt} phase={phase}");
+    let Some(error) = error else {
+        return line;
+    };
+    let cause = redact(error);
+    let cause = match cause.char_indices().nth(MAX_CAUSE_CHARS) {
+        Some((end, _)) => format!("{}…", &cause[..end]),
+        None => cause,
+    };
+    format!("{line} cause={cause:?}")
 }
 
 /// `$XDG_DATA_HOME/plasma/log/tui.log`, else

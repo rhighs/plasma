@@ -17,7 +17,7 @@ use crate::agents;
 use crate::composer::{self, Popup};
 use crate::keys::{Action, KeyContext, KeyMap, KeyState, WorkflowInput};
 use crate::layout::{self, StatusInput};
-use crate::logging::Logger;
+use crate::logging::{self, Logger};
 use crate::overlays;
 pub use crate::overlays::OverlayView;
 use crate::terminal::{self, TerminalSession};
@@ -596,8 +596,19 @@ impl Runtime {
         // prints the final line naming the log file.
         crate::logging::install_panic_hook(log.clone());
         log.event(&format!(
-            "start {} session={}",
+            "start {} built={} pid={} server={} session={}",
             wiring::version_line(),
+            std::env::current_exe()
+                .and_then(std::fs::metadata)
+                .and_then(|metadata| metadata.modified())
+                .ok()
+                .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |elapsed| elapsed.as_secs()),
+            std::process::id(),
+            handshake.endpoint().map_or_else(
+                |_| "-".into(),
+                |endpoint| endpoint.url().origin().ascii_serialization()
+            ),
             session_id.as_deref().unwrap_or("-")
         ));
 
@@ -1807,9 +1818,6 @@ impl Runtime {
             return;
         }
         let location_loaded = matches!(&msg, Msg::LocationLoaded(_));
-        if let Msg::Connection { status, .. } = &msg {
-            self.log.event(&format!("connection {status:?}"));
-        }
         // These lines carry the event type and session id only, never a
         // transcript body.
         if let Msg::Event(event) = &msg
@@ -2817,6 +2825,7 @@ fn spawn_events(
             match events.subscribe().await {
                 Ok(()) => {
                     attempt = 0;
+                    log.event(&logging::connection_line("subscribe", "Connected", 0, None));
                     if tx
                         .send(Msg::Connection {
                             status: ConnectionStatus::Connected,
@@ -2842,10 +2851,17 @@ fn spawn_events(
                                         "event stream dropped frames: oversized={oversized} malformed={malformed}"
                                     ));
                                 }
+                                let error = error.to_string();
+                                log.event(&logging::connection_line(
+                                    "read",
+                                    "Reconnecting",
+                                    attempt.saturating_add(1),
+                                    Some(&error),
+                                ));
                                 let _ = tx.send(Msg::Connection {
                                     status: ConnectionStatus::Reconnecting,
                                     attempt: attempt.saturating_add(1),
-                                    error: Some(error.to_string()),
+                                    error: Some(error),
                                 });
                                 break;
                             }
@@ -2853,10 +2869,17 @@ fn spawn_events(
                     }
                 }
                 Err(error) => {
+                    let error = error.to_string();
+                    log.event(&logging::connection_line(
+                        "subscribe",
+                        "Reconnecting",
+                        attempt.saturating_add(1),
+                        Some(&error),
+                    ));
                     let _ = tx.send(Msg::Connection {
                         status: ConnectionStatus::Reconnecting,
                         attempt: attempt.saturating_add(1),
-                        error: Some(error.to_string()),
+                        error: Some(error),
                     });
                 }
             }
