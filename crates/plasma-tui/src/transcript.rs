@@ -269,10 +269,10 @@ impl Item<'_> {
 
 /// The session's blocks with each subagent placed right after the tool run
 /// that spawned it, so a re-emit keeps the original order. The spawning run is
-/// the newest `subagent` or `session_resume` run that started before the task;
-/// failing that, the newest tool run that did. A subagent with neither, such
-/// as one spawned before the retained window, stays in agent details rather
-/// than being appended below newer conversation.
+/// the newest spawning-tool run that started before the task. A subagent
+/// without one, such as a workflow step or one spawned before the retained
+/// window, stays in agent details rather than under an unrelated run or below
+/// newer conversation.
 ///
 /// Each subagent is one block: the spawning calls of a run that anchors a
 /// subagent are left out, and a run of nothing else is left out whole.
@@ -312,25 +312,17 @@ fn spawning(call: &ToolCall) -> bool {
 }
 
 fn anchor(blocks: &[Arc<Block>], subagent: &SubagentBlock<'_>) -> Option<usize> {
-    let started_before = |block: &Block, spawning: bool| {
+    blocks.iter().rposition(|block| {
         let BlockKind::ToolRun(run) = &block.kind else {
             return false;
         };
         run.calls.iter().any(|call| {
-            (!spawning || SPAWNING_TOOLS.contains(&call.name.as_str()))
+            spawning(call)
                 && call
                     .started
                     .is_some_and(|started| started <= subagent.spawned())
         })
-    };
-    blocks
-        .iter()
-        .rposition(|block| started_before(block, true))
-        .or_else(|| {
-            blocks
-                .iter()
-                .rposition(|block| started_before(block, false))
-        })
+    })
 }
 
 /// What a cached rendering was made from. A rendering is reused only for the

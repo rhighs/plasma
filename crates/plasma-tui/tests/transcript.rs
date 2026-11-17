@@ -1518,3 +1518,56 @@ fn an_unsupported_mermaid_fence_stays_code() -> Test {
     assert!(text.contains("title Unsupported"), "{text}");
     Ok(())
 }
+
+#[test]
+fn a_subagent_without_a_spawning_call_never_hangs_under_an_unrelated_tool_run() -> Test {
+    let mut state = fixture::ready();
+    fixture::load(
+        &mut state,
+        vec![
+            fixture::user("msg_u1", "read the config", 90.0),
+            fixture::assistant(
+                "msg_a1",
+                100.0,
+                120.0,
+                vec![fixture::tool_completed(
+                    "call_read",
+                    "read",
+                    json!({"path": "config.toml"}),
+                    "read",
+                    100.0,
+                    110.0,
+                )],
+            ),
+            fixture::user("msg_u2", "next question", 200.0),
+        ],
+    );
+    update(
+        &mut state,
+        Msg::TasksLoaded {
+            session_id: "ses_1".into(),
+            tasks: vec![fixture::task(
+                "task_wf",
+                "ses_1",
+                "ses_wf",
+                "workflow step",
+                TaskStatus::Completed,
+                150.0,
+                180.0,
+            )],
+        },
+    );
+    let blocks = state.blocks();
+    let subs = transcript::subagents(&state.workflow, state.active_session());
+    let order: Vec<String> = transcript::sequence(&blocks, &subs)
+        .iter()
+        .map(|item| item.id().to_string())
+        .collect();
+    assert!(
+        !order.iter().any(|id| id.starts_with("subagent:")),
+        "no spawning call anchors it: {order:?}"
+    );
+    assert!(order.iter().any(|id| id == "msg_a1:0"), "{order:?}");
+    assert_eq!(transcript::children(&state).len(), 1);
+    Ok(())
+}
