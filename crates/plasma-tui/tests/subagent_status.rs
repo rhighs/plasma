@@ -282,10 +282,10 @@ fn subagent_time_stays_at_the_right_edge_beside_token_counts() {
                         width,
                         Theme::new(color, glyph, true),
                     );
-                    let line = &lines[2];
+                    let line = &lines[1];
                     let text = line.to_string();
                     assert!(text.ends_with(elapsed), "{text}");
-                    assert_eq!(line.width(), usize::from(width));
+                    assert_eq!(line.width(), usize::from(width - 2));
                     if width >= 40 {
                         assert!(text.contains("12k in 1.2k out"), "{text}");
                     }

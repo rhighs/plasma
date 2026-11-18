@@ -100,11 +100,11 @@ fn the_viewport_is_bounded_and_its_stack_never_overlaps() {
     let area = Rect::new(0, 0, 80, 24);
     let v = viewport_layout(area, 1, 3, true, 2);
     assert_eq!(v.status, Rect::new(0, 23, 80, 1));
-    assert_eq!(v.agents, Rect::new(0, 21, 80, 2));
-    assert_eq!(v.tail, Rect::new(0, 0, 80, 11));
+    assert_eq!(v.agents, Rect::new(0, 0, 80, 2));
+    assert_eq!(v.tail, Rect::new(0, 2, 80, 11));
     assert_eq!(v.request.bottom() + 1, v.live.top());
     let stack = [
-        v.tail, v.request, v.live, v.rule, v.prompt, v.bottom, v.agents, v.status,
+        v.agents, v.tail, v.request, v.live, v.rule, v.prompt, v.bottom, v.status,
     ];
     assert!(stack.windows(2).all(|w| w[0].bottom() <= w[1].top()));
     assert_eq!(viewport_layout(area, 1, 0, false, 0).live.height, 0);
@@ -126,7 +126,7 @@ fn live_layout_reserves_transcript_space_and_clips_chrome() {
                             let area = Rect::new(7, 11, width, height);
                             let v = viewport_layout(area, prompt, request, live, agents);
                             let stack = [
-                                v.tail, v.request, v.live, v.rule, v.prompt, v.bottom, v.agents,
+                                v.agents, v.tail, v.request, v.live, v.rule, v.prompt, v.bottom,
                                 v.status,
                             ];
                             assert!(
@@ -500,7 +500,7 @@ fn a_long_draft_wraps_inside_the_box() -> Test {
 }
 
 #[test]
-fn a_popup_sits_above_the_prompt_and_live_agents_stay_below_it() -> Test {
+fn a_popup_sits_above_the_prompt_and_live_agents_stay_at_the_top() -> Test {
     let mut screen = composer_screen(80, "/co", None);
     screen.popup = vec![Line::from("/compact"), Line::from("/review")];
     screen.agents = vec![
@@ -521,9 +521,9 @@ fn a_popup_sits_above_the_prompt_and_live_agents_stay_below_it() -> Test {
         .iter()
         .position(|row| row.starts_with('╰'))
         .ok_or("box")?;
-    assert!(rows[bottom + 1].contains("web-researcher"));
-    assert!(rows[bottom + 2].contains("explore"));
-    assert_eq!(bottom + 4, rows.len(), "the status row stays last");
+    assert!(rows[0].contains("web-researcher"));
+    assert!(rows[1].contains("explore"));
+    assert_eq!(bottom + 2, rows.len(), "the status row stays last");
     Ok(())
 }
 

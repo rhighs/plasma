@@ -15,10 +15,10 @@ Both screens use the same fixed stack, top to bottom (`layout::viewport_layout`)
 
 | Region | Contents | Size |
 |---|---|---|
+| Agents | The main session and its live agent tree. An arrow marks the session being viewed. A running agent spins here and at its spawning call in the transcript; finished results stay in the transcript, not in the pinned list. Narrow rows hide token counts before elapsed time. | Up to 10 rows. |
 | Transcript | Fullscreen: the scrolled transcript. Inline: blocks that are not yet committed (the open turn, the newest tool run, and blocks held behind a pending request). | The rows that remain. |
 | Request zone | A pending permission or form, drawn inside the composer box with numbered choices. Permission keys: `1`/`a` allow once, `2`/`s` allow always, `3`/`d` or `esc` reject; form choices take their number, `0` dismisses. | Up to 10 rows, then it scrolls (`↑` `↓` `pgup` `pgdn`). |
 | Live line | One workflow line for the active session's run. See [workflows](workflows.md#the-live-line). | 1 row, only while a run is live and the viewport has more than 10 rows. |
-| Agents | One row per child of the session that still runs or waits, nested under the agent that spawned it: spinner, agent, description and current activity, with input (upload) and output (download) token counts beside elapsed time at the right edge. Narrow rows hide token counts before the time. There is a summary row for those scrolled out of view. A finished agent leaves the panel (its result stays in the transcript). Hidden when none runs. | Up to 6 rows. |
 | Composer | A rounded box (`╭─╮ │ ╰─╯`, `+-+ |` in the ASCII tier) around the draft behind a `›` marker (`>` in the ASCII tier). The marker and the draft use the terminal's own foreground, so they read on a light or a dark background. A paste over 800 characters or 10 lines shows as one italic `[Pasted text #1 +42 lines]` placeholder that edits as a unit and sends the full text. | Grows with the draft, but always leaves room for its borders and the status line. |
 | Status | The footer: model, context usage (`% used/limit`), `↑in ↓out` tokens, cost, the session's goal, directory and branch, running agents, waiting requests and notices. | 1 row, always the last. |
 

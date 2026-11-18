@@ -1,4 +1,4 @@
-//! The agents panel below the composer, and the working line above it: the
+//! The agents panel at the top of the live view, and the working line: the
 //! agents of the active session that still run, as a tree with nested agents
 //! under the agent that spawned them. A finished agent leaves the panel.
 //!
@@ -18,6 +18,8 @@ use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use std::collections::HashSet;
 use std::ops::Range;
+
+const MARGIN: u16 = 2;
 
 /// One agent of the tree, placed under the agent that spawned it.
 #[derive(Debug, Clone, PartialEq)]
@@ -217,8 +219,7 @@ pub fn window(panel: &AgentPanel, focus: Option<usize>, scroll: Option<usize>) -
 }
 
 /// The panel rows: shown while an agent runs or a row is focused, at most
-/// [`AGENT_ROWS`] tall: a blank row apart from the composer, the agents,
-/// then the key hints.
+/// [`AGENT_ROWS`] tall: the agents, then the key hints and a blank row.
 pub fn panel_lines(
     panel: &AgentPanel,
     focus: Option<usize>,
@@ -234,13 +235,11 @@ pub fn panel_lines(
     let shown = window(panel, focus, scroll);
     let separator = format!(" {} ", theme.separator());
     let hidden = panel.agents.len() - shown.len();
-    let mut lines = vec![Line::default()];
-    lines.extend(
-        panel.agents[shown.clone()]
-            .iter()
-            .zip(shown)
-            .map(|(agent, index)| row(agent, focus == Some(index), now, width, theme)),
-    );
+    let mut lines: Vec<_> = panel.agents[shown.clone()]
+        .iter()
+        .zip(shown)
+        .map(|(agent, index)| row(agent, focus == Some(index), now, width, theme))
+        .collect();
     let mut summary = Vec::new();
     if hidden > 0 {
         summary.push(format!("+{hidden} more"));
@@ -254,14 +253,25 @@ pub fn panel_lines(
     } else {
         format!("{} select", theme.down())
     });
-    lines.push(Line::from(Span::styled(
-        format!("  {}", summary.join(&separator)),
-        theme.style(TextRole::Faint),
-    )));
+    if width >= 2 * MARGIN {
+        lines.push(clip_line(
+            Line::from(Span::styled(
+                format!("  {}", summary.join(&separator)),
+                theme.style(TextRole::Faint),
+            )),
+            width - MARGIN,
+            theme,
+        ));
+    }
+    lines.push(Line::default());
     lines
 }
 
 fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> Line<'static> {
+    let width = width.saturating_sub(MARGIN);
+    if width < MARGIN {
+        return Line::default();
+    }
     let separator = format!(" {} ", theme.separator());
     let branch = if agent.branch.is_empty() {
         String::new()
@@ -293,12 +303,18 @@ fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> L
     };
     let mut spans = vec![
         Span::styled(
-            if focused {
+            if agent.current {
                 format!("{} ", theme.arrow())
+            } else if focused {
+                format!("{} ", theme.bullet())
             } else {
                 "  ".to_string()
             },
-            theme.style(TextRole::FormSelected),
+            theme.style(if focused {
+                TextRole::FormSelected
+            } else {
+                TextRole::Prompt
+            }),
         ),
         Span::styled(branch, theme.style(TextRole::Faint)),
         Span::styled(format!("{mark} "), theme.style(role)),
@@ -344,6 +360,9 @@ fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> L
             elapsed
         };
     let room = usize::from(width).saturating_sub(measure(&stats));
+    if room <= 1 {
+        return clip_line(Line::from(spans), width, theme);
+    }
     let mut line = clip_line(Line::from(spans), room.saturating_sub(1) as u16, theme);
     let padding = room.saturating_sub(line.width());
     line.spans.push(Span::raw(" ".repeat(padding)));

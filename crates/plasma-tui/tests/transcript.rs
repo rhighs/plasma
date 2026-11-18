@@ -8,7 +8,7 @@ use plasma_protocol::TaskStatus;
 use plasma_tui::layout::measured;
 use plasma_tui::overlays::request_zone;
 use plasma_tui::sanitise::sanitise;
-use plasma_tui::theme::{ColorTier, GlyphTier, Theme};
+use plasma_tui::theme::{ColorTier, GlyphTier, TextRole, Theme};
 use plasma_tui::transcript::{self, Fold, Renderer};
 use plasma_tui_core::{BlockKind, Msg, SessionStatus, update};
 use serde_json::json;
@@ -463,7 +463,7 @@ fn a_long_run_of_one_kind_compacts_into_a_count_and_a_short_one_lists_each_call(
 }
 
 #[test]
-fn finished_subagents_render_inline_and_running_ones_stay_under_the_composer() -> Test {
+fn running_subagents_spin_until_they_can_commit_as_finished_rows() -> Test {
     let mut state = fixture::ready();
     fixture::load(
         &mut state,
@@ -521,14 +521,39 @@ fn finished_subagents_render_inline_and_running_ones_stay_under_the_composer() -
 
     let mut renderer = Renderer::new(theme());
     let plan = renderer.plan(&state.blocks(), &blocks, false, 5_000.0, 100);
-    let rendered = format!(
-        "{}\n{}",
-        all_text(&transcript::commit_lines(&plan)),
-        all_text(&transcript::tail_lines(&plan))
+    assert!(plan.commit.is_empty());
+    let running = &plan.tail[0].lines[0].spans[1];
+    assert_eq!(
+        running.content,
+        format!("{} ", plasma_tui::agents::spinner(5_000.0, theme()))
     );
-    assert!(rendered.contains("✓ sub"), "{rendered}");
+    assert_eq!(running.style, theme().style(TextRole::Running));
+    let next = renderer.plan(&state.blocks(), &blocks, false, 5_100.0, 100);
+    assert_ne!(running.content, next.tail[0].lines[0].spans[1].content);
+
+    let mut finished = blocks[0].task.clone();
+    finished.status = TaskStatus::Completed;
+    finished.time.completed = Some(5_150.0);
+    let completed = [
+        transcript::SubagentBlock {
+            id: blocks[0].id.clone(),
+            task: &finished,
+        },
+        blocks[1].clone(),
+    ];
+    let plan = renderer.plan(&state.blocks(), &completed, false, 5_200.0, 100);
     assert!(plan.tail.is_empty());
-    assert!(!rendered.contains("auth routes"), "{rendered}");
+    assert_eq!(plan.commit.len(), 2);
+    let mark = &plan.commit[0].lines[0].spans[1];
+    assert_eq!(mark.content, format!("{} ", theme().check()));
+    assert_eq!(mark.style, theme().style(TextRole::Done));
+    renderer.mark_committed(&plan.commit_ids());
+    assert!(
+        renderer
+            .plan(&state.blocks(), &completed, false, 5_300.0, 100)
+            .commit
+            .is_empty()
+    );
     Ok(())
 }
 
@@ -765,15 +790,18 @@ fn a_late_sub_completion_does_not_append_below_committed_conversation() -> Test 
     let mut state = fixture::ready();
     fixture::load(
         &mut state,
-        vec![fixture::assistant(
-            "msg_a",
-            100.0,
-            300.0,
-            vec![
-                fixture::tool_completed("spawn", "subagent", json!({}), "started", 10.0, 40.0),
-                fixture::text("The parent answer is already complete."),
-            ],
-        )],
+        vec![
+            fixture::assistant(
+                "msg_a",
+                100.0,
+                300.0,
+                vec![
+                    fixture::tool_completed("spawn", "subagent", json!({}), "started", 10.0, 40.0),
+                    fixture::text("The parent answer is already complete."),
+                ],
+            ),
+            fixture::user("msg_next", "Next question", 350.0),
+        ],
     );
     let mut renderer = Renderer::new(theme());
     let first = renderer.plan(&state.blocks(), &[], false, 400.0, 80);
@@ -797,10 +825,7 @@ fn a_late_sub_completion_does_not_append_below_committed_conversation() -> Test 
     let blocks = state.blocks();
     let late = renderer.plan(&blocks, &subs, false, 600.0, 80);
     assert!(late.commit.is_empty());
-    assert_eq!(late.tail.len(), 1);
-    assert!(
-        all_text(&transcript::tail_lines(&late)).contains("The parent answer is already complete.")
-    );
+    assert!(late.tail.is_empty());
     assert!(!all_text(&transcript::tail_lines(&late)).contains("old background work"));
     let items = transcript::sequence(&blocks, &subs);
     renderer.measure(&items, 600.0, 80);

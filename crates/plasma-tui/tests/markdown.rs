@@ -37,3 +37,49 @@ fn streaming_paragraphs_keep_their_spacing_without_reparsing_the_prefix() {
         }
     }
 }
+
+#[test]
+fn strong_prose_has_its_own_style_without_recoloring_code() -> Result<(), Box<dyn std::error::Error>>
+{
+    use plasma_tui::theme::TextRole;
+    use ratatui::style::Modifier;
+
+    for color in [
+        ColorTier::TrueColor,
+        ColorTier::Ansi256,
+        ColorTier::Ansi16,
+        ColorTier::Mono,
+    ] {
+        for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let theme = Theme::new(color, glyph, true);
+            let block = BlockId::new("strong", 0);
+            let mut markdown = Markdown::new();
+            let text = "plain **bold *nested* `literal` [link](https://example.com)** plain";
+            let live = markdown.render(&block, text, false, 80, theme, true);
+            let done = markdown.render(&block, text, true, 80, theme, true);
+            assert_eq!(live, done);
+            let spans: Vec<_> = done.iter().flat_map(|line| &line.spans).collect();
+            let strong = theme.style(TextRole::ProseStrong).fg;
+            assert_eq!(
+                strong == theme.style(TextRole::Primary).fg,
+                color == ColorTier::Mono
+            );
+            for word in ["bold", "nested", "link", "literal"] {
+                let span = spans
+                    .iter()
+                    .find(|span| span.content.contains(word))
+                    .ok_or(word)?;
+                assert!(span.style.add_modifier.contains(Modifier::BOLD), "{span:?}");
+                assert_eq!(
+                    span.style.fg,
+                    if word == "literal" {
+                        theme.style(TextRole::InlineCode).fg
+                    } else {
+                        strong
+                    }
+                );
+            }
+        }
+    }
+    Ok(())
+}

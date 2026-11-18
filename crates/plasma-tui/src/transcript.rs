@@ -297,12 +297,7 @@ pub fn sequence<'a>(blocks: &'a [Arc<Block>], subagents: &'a [SubagentBlock<'a>]
             Some((spawning, _)) if spawning > 0 => items.push(Item::Spawner(block)),
             _ => items.push(Item::Block(block)),
         }
-        items.extend(
-            children
-                .into_iter()
-                .filter(|child| child.complete())
-                .map(Item::Subagent),
-        );
+        items.extend(children.into_iter().map(Item::Subagent));
     }
     items
 }
@@ -311,7 +306,7 @@ fn spawning(call: &ToolCall) -> bool {
     SPAWNING_TOOLS.contains(&call.name.as_str())
 }
 
-fn anchor(blocks: &[Arc<Block>], subagent: &SubagentBlock<'_>) -> Option<usize> {
+pub(crate) fn anchor(blocks: &[Arc<Block>], subagent: &SubagentBlock<'_>) -> Option<usize> {
     blocks.iter().rposition(|block| {
         let BlockKind::ToolRun(run) = &block.kind else {
             return false;
@@ -700,7 +695,7 @@ impl Renderer {
             }
             if let Item::Subagent(child) = item {
                 let after_spawn = anchor(blocks, child).unwrap_or(0);
-                if blocks[after_spawn..]
+                if blocks[after_spawn.saturating_add(1)..]
                     .iter()
                     .any(|block| self.committed.contains(&block.id))
                 {
@@ -1277,6 +1272,7 @@ impl Renderer {
         // The same state marks as a tool row: one cell wide on every terminal,
         // where a role emoji's width is not.
         let glyph = match task.status {
+            TaskStatus::Running => crate::agents::spinner(now, theme),
             TaskStatus::Completed => theme.check(),
             TaskStatus::Failed | TaskStatus::TimedOut | TaskStatus::Cancelled => theme.cross(),
             _ => theme.arrow(),
