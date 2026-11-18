@@ -3595,3 +3595,29 @@ async fn the_request_prefix_is_byte_identical_with_model_loading_off_and_with_no
     k.shutdown().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn a_background_agent_fails_when_its_turn_cannot_open_a_reader() -> Test {
+    let e = env()?;
+    // The parent's follow-up and the child race for replies, so both hang
+    // until the idle timeout fails their steps.
+    let (url, _) = serve(vec![agent_call(true), hang(&[]), hang(&[])]).await?;
+    let mut c = cfg(&e.data, &url);
+    c.idle = Duration::from_millis(500);
+    let (k, sid, mut rx) = open(&e, c).await?;
+    k.prompt(&sid, "r1", "delegate").await?;
+    let t = task_status(&k, &sid, "running").await?;
+    // New readers fail, as when the process is out of descriptors; the
+    // writer keeps its open handle.
+    let db = e.data.join("kernel.db");
+    let away = e.data.join("kernel.db.away");
+    std::fs::rename(&db, &away)?;
+    std::fs::create_dir(&db)?;
+    let end = until_in(&mut rx, &t.session_id, kind::TURN_FINISHED).await;
+    std::fs::remove_dir(&db)?;
+    std::fs::rename(&away, &db)?;
+    assert_eq!(end?.data["reason"], "failed");
+    assert_eq!(task_status(&k, &sid, "failed").await?.id, t.id);
+    k.shutdown().await;
+    Ok(())
+}
