@@ -804,6 +804,7 @@ async fn run(args: &[String]) -> Result<u8, String> {
         "version": 1,
         "endpoint": { "url": url, "auth": { "username": "plasma", "password": password } },
         "clientVersion": VERSION,
+        "registrationFile": cfg!(unix).then(|| l.paths.registration()),
         "args": launch,
     });
     let stop = terminated(true);
