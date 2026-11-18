@@ -44,3 +44,21 @@ The TUI writes `~/.local/share/plasma/log/tui.log`; transcript bodies are left o
 Server diagnostics are off by default. Start a new server with `PLASMA_LOG=info plasma` for lifecycle, retry and provider failure records, or `PLASMA_LOG=debug plasma` for request operations, step and tool timing, provider response status and token counts. Run `plasma stop` first if a server is already running. Foreground `plasma serve` writes diagnostics to stderr; a detached server appends them to `$XDG_DATA_HOME/plasma/log/server.log` (otherwise `~/.local/share/plasma/log/server.log`). The file is mode 0600 and rotates to `server.log.1` at the next detached start after exceeding 5 MiB, not during a run. Service output follows its service manager instead; set `PLASMA_LOG` in the service environment and restart it.
 
 Diagnostic records are JSON lines with `time_ms` (Unix milliseconds), `level`, `component` and `data`. They exclude prompts, responses, tool arguments and output, credentials, URLs, request paths and free-form errors; provider failures report a category or HTTP status instead. The file can also contain ordinary server startup output and errors, which are not these structured records. The TUI log and its separate transcript opt-in are unchanged.
+
+### OpenTelemetry
+
+Set any of these variables in the server's environment before it starts to export that signal as OTLP/HTTP JSON. Each is opt-in and independent of `PLASMA_LOG`.
+
+| Variable | Example |
+| --- | --- |
+| `PLASMA_OTLP_LOGS_ENDPOINT` | `http://127.0.0.1:4318/v1/logs` |
+| `PLASMA_OTLP_TRACES_ENDPOINT` | `http://127.0.0.1:4318/v1/traces` |
+| `PLASMA_OTLP_METRICS_ENDPOINT` | `http://127.0.0.1:4318/v1/metrics` |
+
+Only numeric loopback HTTP addresses and the exact path for each signal are accepted. The exporter uses no proxy, redirects, credentials or custom headers. Export uses a separate field allowlist: no prompts, outputs, session IDs, paths, provider URLs or secrets. Logs may include generated turn IDs; traces use random span and trace IDs, and metric points have no event IDs or labels.
+
+Traces cover timed turns, logical model steps, individual turn provider attempts, and tool runs. Steps include retry waits. Attempts, tools, and steps are children of the turn. Server requests are separate spans. Provider calls outside the turn loop report transport metrics, but not spans. Response-head and stream-end timings both start at the provider request; stream-end alone doesn't indicate success. Paths without a timed finish don't produce a span. No tracing headers are read or propagated.
+
+Metrics use delta duration histograms in seconds and counters for errors, retries, reported tokens, tool calls and server lifecycle. Retry wait records the scheduled delay, not time actually slept. Token counts are observed values from the final step attempt, not total provider usage across retries.
+
+The signals share a background queue of 128 records, processed in batches of up to 32. A full queue drops new records, and trace correlation is limited to 128 active turns. Failed exports aren't retried; graceful shutdown allows up to 500 ms for a best-effort flush.

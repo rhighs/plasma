@@ -91,7 +91,15 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.workflow.clear_live();
             Vec::new()
         }
+        Msg::AcceptPromptSuggestion => {
+            if let Some(text) = state.prompt_suggestion().map(str::to_owned) {
+                state.clear_suggestion();
+                state.composer.set_draft(text);
+            }
+            Vec::new()
+        }
         Msg::SubmitPrompt => {
+            state.clear_suggestion();
             state.scroll.follow();
             submit_prompt(state)
         }
@@ -1275,6 +1283,7 @@ pub(crate) fn select_session(state: &mut AppState, session_id: &str) -> Vec<Effe
     // The session left keeps its scope until the next switch: going back
     // shows its page at once, and a child's parent may not be known yet.
     let mut scope = state.transcript_scope();
+    state.clear_suggestion();
     state.active_session = Some(session_id.to_string());
     state.composer.select_session(session_id);
     scope.extend(state.transcript_scope());
@@ -2024,6 +2033,7 @@ fn apply_connection(
     if status == ConnectionStatus::Connected {
         return connected(state);
     }
+    state.clear_suggestion();
     let lost = state.connection.disconnect(status, attempt, error);
     state.workflow.clear_live();
     if !lost {
@@ -2052,6 +2062,7 @@ fn connected(state: &mut AppState) -> Vec<Effect> {
 /// Events were lost (`stream.reset`, or a reconnect): refetch everything they
 /// could have changed.
 fn resync(state: &mut AppState) -> Vec<Effect> {
+    state.clear_suggestion();
     state.workflow.clear_live();
     let mut effects = refetch_active(state);
     effects.extend(reconcile_inputs(state, true));
@@ -2258,6 +2269,7 @@ fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
 /// Time a new prompt. With nothing running it skips the pending stack and
 /// shows in the transcript at once.
 fn stamp_prompt(state: &mut AppState, client_id: &str) {
+    state.clear_suggestion();
     let now = state.connection.now();
     let Some(entry) = state.composer.pending_mut(client_id) else {
         return;
@@ -2686,6 +2698,26 @@ fn retry_prompt(state: &mut AppState, rejection_id: &str) -> Vec<Effect> {
 
 fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
     match event.event_type.as_str() {
+        "session.prompt.suggested" => {
+            if let Some(data) = decode::<SuggestedPrompt>(event)
+                && event.durable.is_none()
+                && state.active_session() == Some(&data.session_id)
+                && state
+                    .suggestion_turn
+                    .as_ref()
+                    .is_some_and(|(turn, revision)| {
+                        *turn == data.turn_id && *revision == state.composer.revision()
+                    })
+                && state.suggestion.is_none()
+                && !data.text.trim().is_empty()
+                && data.text.chars().count() <= 120
+                && !data.text.chars().any(char::is_control)
+                && !data.text.trim_start().starts_with(['/', '!', '@'])
+            {
+                state.suggestion = Some(data.text);
+            }
+            Vec::new()
+        }
         "server.connected" => connected(state),
         "stream.reset" => resync(state),
         "session.step.started" => match decode::<StepStarted>(event) {
@@ -2991,6 +3023,9 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         },
         "session.inbox.enqueued" => match decode::<InboxEnqueued>(event) {
             Some(data) => {
+                if state.active_session() == Some(&data.session_id) {
+                    state.clear_suggestion();
+                }
                 let text = data.item.payload.get("text").and_then(Value::as_str);
                 if let (Some(text), "user" | "synthetic") = (text, data.item.kind.as_str()) {
                     state.queued.insert(
@@ -3152,6 +3187,9 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         },
         "session.execution.started" => match decode::<SessionRef>(event) {
             Some(data) => {
+                if state.active_session() == Some(&data.session_id) {
+                    state.clear_suggestion();
+                }
                 live_status(state, &data.session_id, SessionStatus::Running);
                 Vec::new()
             }
@@ -3163,6 +3201,13 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             Some(data) => {
                 live_status(state, &data.session_id, SessionStatus::Idle);
                 state.transcript.clear_active_retry(&data.session_id);
+                if state.active_session() == Some(&data.session_id) {
+                    state.clear_suggestion();
+                    if event.event_type == "session.execution.succeeded" {
+                        state.suggestion_turn =
+                            data.turn_id.map(|id| (id, state.composer.revision()));
+                    }
+                }
                 if let Some(err) = data.error {
                     let err = err.as_str().map_or_else(|| err.to_string(), str::to_owned);
                     state.transcript.append_notice(
@@ -3377,7 +3422,18 @@ struct SessionRef {
 }
 
 #[derive(Deserialize)]
+struct SuggestedPrompt {
+    #[serde(rename = "sessionID")]
+    session_id: String,
+    #[serde(rename = "turnID")]
+    turn_id: String,
+    text: String,
+}
+
+#[derive(Deserialize)]
 struct TurnEnded {
+    #[serde(rename = "turnID")]
+    turn_id: Option<String>,
     #[serde(rename = "sessionID")]
     session_id: String,
     #[serde(default)]

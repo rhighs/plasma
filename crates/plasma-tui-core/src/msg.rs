@@ -45,6 +45,7 @@ pub enum Msg {
 
     /// Submit the current draft.
     SubmitPrompt,
+    AcceptPromptSuggestion,
     /// The server admitted one optimistic prompt.
     PromptAdmitted {
         client_id: String,

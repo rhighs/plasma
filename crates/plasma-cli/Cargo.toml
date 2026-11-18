@@ -12,7 +12,9 @@ name = "plasma"
 path = "src/main.rs"
 
 [dependencies]
-log = "0.4"
+log = { version = "0.4", features = ["std"] }
+reqwest = { version = "0.13", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 base64 = "0.22"
 getrandom = "0.3"
 plasma-kernel = { path = "../plasma-kernel", version = "=0.2.0" }

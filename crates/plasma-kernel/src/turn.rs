@@ -62,15 +62,20 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
             run.cancel = Some(cancel.clone());
             (job, cancel)
         };
+        let turn_id = if job.shell.is_none() && job.compact.is_none() {
+            id("turn")
+        } else {
+            String::new()
+        };
         let started = Instant::now();
-        log::debug!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "turn.start"}));
+        log::debug!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "turn.start", "turn_id": turn_id}));
         let done = job.done.take();
         let cont = job
             .synthetic
             .as_ref()
             .and_then(|s| s.metadata.as_ref()?.get("goal")?.as_str())
             == Some("continue");
-        let mut out = match k.turn(&sid, job, &cancel).await {
+        let mut out = match k.turn(&sid, &turn_id, job, &cancel).await {
             Ok(o) => o,
             Err(e) => {
                 k.error(&sid, &FailureCause::from(&e).message);
@@ -80,12 +85,15 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
                 }
             }
         };
-        log::info!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "turn.finish", "reason": out.reason, "elapsed_ms": started.elapsed().as_millis()}));
+        log::info!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "turn.finish", "turn_id": turn_id, "reason": out.reason, "elapsed_ms": started.elapsed().as_millis()}));
         out.cont = cont;
         if !out.reason.is_empty()
             && let Err(e) = k.goal_step(&sid, &out).await
         {
             k.error(&sid, &e.to_string());
+        }
+        if let Some(turn_id) = out.suggest {
+            k.start_suggestion(&sid, turn_id);
         }
         if let Some(d) = done {
             let _ = d.send(());
@@ -101,6 +109,7 @@ pub(crate) struct Outcome {
     pub text: String,
     pub calls: usize,
     pub cont: bool,
+    suggest: Option<String>,
     pub warm: Option<crate::warm::Warm>,
 }
 
@@ -164,7 +173,13 @@ struct Owner {
 }
 
 impl Kernel {
-    async fn turn(&self, sid: &str, job: Job, cancel: &CancellationToken) -> Result<Outcome> {
+    async fn turn(
+        &self,
+        sid: &str,
+        turn_id: &str,
+        job: Job,
+        cancel: &CancellationToken,
+    ) -> Result<Outcome> {
         self.stop_warm(sid);
         if let Some(cmd) = &job.shell {
             return self
@@ -178,8 +193,7 @@ impl Kernel {
                 .await
                 .map(|()| Outcome::default());
         }
-        let turn_id = id("turn");
-        let (mut evs, denied) = self.user_message(sid, &turn_id, &job, "nextTurn").await?;
+        let (mut evs, denied) = self.user_message(sid, turn_id, &job, "nextTurn").await?;
         evs.push(ev(
             sid,
             kind::TURN_STARTED,
@@ -207,7 +221,7 @@ impl Kernel {
             sid,
             Lifecycle::RunStarted(RunStartedParams {
                 session_id: sid.to_owned(),
-                run_id: Some(turn_id.clone()),
+                run_id: Some(turn_id.to_owned()),
                 agent_id: None,
                 input: job.text.clone().map(|t| InputPayload {
                     content: vec![ContentBlock::Text { text: t }],
@@ -218,9 +232,9 @@ impl Kernel {
         );
         let mut out = Outcome::default();
         let res = match (&job.command, &job.agent, &job.text) {
-            (Some(c), _, _) => self.invoke(sid, &turn_id, c, cancel, &mut out).await,
-            (None, Some(a), Some(t)) => self.mentioned_agent(sid, &turn_id, a, t, cancel).await,
-            _ => self.steps(sid, &turn_id, cancel, &mut out).await,
+            (Some(c), _, _) => self.invoke(sid, turn_id, c, cancel, &mut out).await,
+            (None, Some(a), Some(t)) => self.mentioned_agent(sid, turn_id, a, t, cancel).await,
+            _ => self.steps(sid, turn_id, cancel, &mut out).await,
         };
         let (reason, err) = match res {
             Ok(r) => (r, None),
@@ -245,7 +259,7 @@ impl Kernel {
                 "Stopped at the output limit after {CONTINUATIONS} continuations."
             ));
         }
-        self.finish_inputs(sid, &turn_id).await?;
+        self.finish_inputs(sid, turn_id).await?;
         self.append(vec![
             ev(sid, kind::TURN_FINISHED, done),
             ev(sid, kind::SESSION_UPDATED, json!({ "status": "idle" })),
@@ -269,7 +283,7 @@ impl Kernel {
             sid,
             Lifecycle::RunFinished(RunFinishedParams {
                 session_id: sid.to_owned(),
-                run_id: Some(turn_id),
+                run_id: Some(turn_id.to_owned()),
                 agent_id: None,
                 outcome,
             }),
@@ -278,6 +292,9 @@ impl Kernel {
             return Err(e);
         }
         out.reason = reason;
+        if reason == "stop" && !out.text.trim().is_empty() && job.synthetic.is_none() {
+            out.suggest = Some(turn_id.to_owned());
+        }
         if let ("stop", Some(w)) = (reason, out.warm.take()) {
             self.start_warm(sid, w);
         }
@@ -768,7 +785,27 @@ impl Kernel {
             self.consume_inputs(sid, turn_id, &mid).await?;
             let mut tries = 0;
             let (acc, end) = loop {
+                self.append(vec![ev(
+                    sid,
+                    "step.provider.started",
+                    json!({"message_id": mid}),
+                )])
+                .await?;
+                let attempt_started = Instant::now();
                 let (acc, end) = self.call(sid, &mid, &m, &req, cancel).await;
+                let elapsed_ms = attempt_started.elapsed().as_millis();
+                self.append(vec![ev(
+                    sid,
+                    "step.provider.finished",
+                    json!({"message_id": mid}),
+                )])
+                .await?;
+                let outcome = match &end {
+                    End::Done(_) => "completed",
+                    End::Failed(_) => "failed",
+                    End::Cancelled => "cancelled",
+                };
+                log::debug!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "provider.attempt.finish", "turn_id": turn_id, "step": step, "outcome": outcome, "elapsed_ms": elapsed_ms}));
                 let End::Failed(e) = &end else {
                     break (acc, end);
                 };
@@ -885,6 +922,8 @@ impl Kernel {
                     match d.deny {
                         Some(r) => Err(plasma_tools::Error::Denied(r)),
                         None => {
+                            self.append(vec![tool_part(sid, &mid, c, &input, "running", None)])
+                                .await?;
                             self.emit(
                                 sid,
                                 Lifecycle::ToolStarted(ToolStartedParams {
@@ -1066,13 +1105,14 @@ impl Kernel {
             _ => None,
         };
         let owner = Arc::new(owner);
+        let ask_owner = Arc::clone(&owner);
         let ctx = Ctx {
             root: root.to_owned(),
             cwd: root.to_owned(),
             rules,
             cancel: cancel.clone(),
             ask: Arc::new(move |req| -> Pin<Box<dyn Future<Output = Reply> + Send>> {
-                Box::pin(k.clone().ask(Arc::clone(&owner), req))
+                Box::pin(k.clone().ask(Arc::clone(&ask_owner), req))
             }),
             out: Some(tx),
             read,
@@ -1102,7 +1142,7 @@ impl Kernel {
             delta(ch);
         }
         let res = self.unchanged(&sid, &name, &input, res).await;
-        log::debug!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "tool.finish", "ok": res.is_ok(), "elapsed_ms": started.elapsed().as_millis()}));
+        log::debug!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "tool.finish", "turn_id": owner.turn_id, "ok": res.is_ok(), "elapsed_ms": started.elapsed().as_millis()}));
         res
     }
 

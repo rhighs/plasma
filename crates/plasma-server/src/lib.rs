@@ -177,6 +177,18 @@ pub async fn serve(
 }
 
 async fn dispatch(app: Arc<App>, req: Request<Incoming>) -> Response<Body> {
+    let started = std::time::Instant::now();
+    let mut operation = None;
+    let response = dispatch_request(app, req, &mut operation).await;
+    log::debug!(target: "plasma_server::diagnostics", "{}", json!({"event": "request.finish", "operation": operation, "status": response.status().as_u16(), "elapsed_ms": started.elapsed().as_millis()}));
+    response
+}
+
+async fn dispatch_request(
+    app: Arc<App>,
+    req: Request<Incoming>,
+    operation: &mut Option<&'static str>,
+) -> Response<Body> {
     let given = req
         .headers()
         .get(hyper::header::AUTHORIZATION)
@@ -190,6 +202,7 @@ async fn dispatch(app: Arc<App>, req: Request<Incoming>) -> Response<Body> {
     let Some((op, params)) = route(req.method(), &path) else {
         return error(404, &format!("no route for {} {path}", req.method()));
     };
+    *operation = Some(op.id);
     log::debug!(target: "plasma_server::diagnostics", "{}", json!({"event": "request.start", "operation": op.id}));
     if op.response == ResponseKind::Sse {
         let after = q
@@ -231,14 +244,11 @@ async fn dispatch(app: Arc<App>, req: Request<Incoming>) -> Response<Body> {
             Err(e) => return error(400, &format!("invalid JSON body: {e}")),
         }
     };
-    let started = std::time::Instant::now();
-    let response = match handle(&app, op.id, &params, &q, &body).await {
+    match handle(&app, op.id, &params, &q, &body).await {
         Ok(_) if op.response == ResponseKind::Empty => respond(204, None),
         Ok(v) => respond(op.success, Some(&v)),
         Err(e) => error(e.0, &e.1),
-    };
-    log::debug!(target: "plasma_server::diagnostics", "{}", json!({"event": "request.finish", "operation": op.id, "status": response.status().as_u16(), "elapsed_ms": started.elapsed().as_millis()}));
-    response
+    }
 }
 
 /// Compares without an early exit on the first differing byte, so the time

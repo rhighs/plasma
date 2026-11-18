@@ -527,6 +527,8 @@ pub struct Runtime {
     reasoning_default: bool,
     reasoning_touched: BTreeSet<String>,
     log: Logger,
+    #[cfg(unix)]
+    incident: crate::incident::Sampler,
     /// When the handshake arrived (the server is ready); cleared by the first
     /// frame, which logs the cold-start time.
     handshake_at: Option<std::time::Instant>,
@@ -681,6 +683,8 @@ impl Runtime {
             reasoning_default,
             reasoning_touched: BTreeSet::new(),
             log,
+            #[cfg(unix)]
+            incident: crate::incident::Sampler::new(),
             handshake_at: Some(handshake_at),
             launch: handshake.args.clone(),
             reload_file: std::env::var_os(wiring::RELOAD_STATE_ENV).map(std::path::PathBuf::from),
@@ -705,6 +709,8 @@ impl Runtime {
     /// Run until the operator quits.
     pub async fn run(mut self) -> Result<(), String> {
         terminal::record_tmux_session(self.state.active_session());
+        #[cfg(unix)]
+        self.incident.publish(&self.state);
         let mut next_tick = tokio::time::Instant::now() + TICK;
         loop {
             // A stream message only marks the screen dirty; the next input or
@@ -854,6 +860,16 @@ impl Runtime {
                     self.context()
                 };
                 let action = self.keys.dispatch(key, &self.keymap, &context);
+                if self.last_width >= 20
+                    && !self.history_view
+                    && !context.popup
+                    && self.view.agent_focus.is_none()
+                    && action == Some(Action::Insert('\t'))
+                    && self.state.prompt_suggestion().is_some()
+                {
+                    self.send(Msg::AcceptPromptSuggestion);
+                    return;
+                }
                 if let Some(action) = action {
                     self.apply(action);
                 }
@@ -1736,6 +1752,8 @@ impl Runtime {
     /// Sessions, request queues and the title marker all move through here, so
     /// an overlay selection behaves exactly like a direct switch.
     fn reduce(&mut self, msg: Msg) -> Vec<Effect> {
+        #[cfg(unix)]
+        self.incident.observe(&self.state, &msg);
         let pending_before = pending(&self.state);
         let active_before = self.state.active_session().map(str::to_string);
         let older_ids: BTreeSet<String> = match &msg {
@@ -1777,6 +1795,8 @@ impl Runtime {
         }
         let active_after = self.state.active_session().map(str::to_string);
         if active_after != active_before {
+            #[cfg(unix)]
+            self.incident.reset_cursor();
             terminal::record_tmux_session(active_after.as_deref());
             self.history_view = false;
             self.state.history_prepended = false;
@@ -1915,6 +1935,8 @@ impl Runtime {
             return false;
         }
         let now = now_ms();
+        #[cfg(unix)]
+        self.incident.publish(&self.state);
         let had_stats = self.state.system_stats.is_some();
         let effects = self.reduce(Msg::Tick { now });
         self.effects.extend(effects);
@@ -2376,10 +2398,23 @@ impl Runtime {
                     self.view.agent_focus.is_none(),
                     self.caret.0,
                 ),
-                composer::delivery_label(&self.state).map_or_else(
-                    || layout::rule_line(width, self.theme),
-                    |label| layout::titled_rule(label, width, self.theme),
-                ),
+                if let Some(text) = self.state.prompt_suggestion().filter(|_| {
+                    width >= 20
+                        && !self.history_view
+                        && self.view.agent_focus.is_none()
+                        && self.view.popup.is_none()
+                }) {
+                    layout::clip_line(
+                        layout::titled_rule(&format!("Tab: {text}"), width, self.theme),
+                        width,
+                        self.theme,
+                    )
+                } else {
+                    composer::delivery_label(&self.state).map_or_else(
+                        || layout::rule_line(width, self.theme),
+                        |label| layout::titled_rule(label, width, self.theme),
+                    )
+                },
             ),
         };
         let kind = if overlay.is_some() {

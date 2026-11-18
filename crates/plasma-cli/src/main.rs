@@ -25,10 +25,12 @@ mod aclp;
 #[cfg(unix)]
 mod daemon;
 mod diagnostics;
+mod incident;
 mod insights;
 mod keys;
 mod mcp;
 mod memory;
+mod otlp;
 mod paint;
 mod run;
 mod service;
@@ -39,6 +41,7 @@ const HELP: &str = "plasma {v}
   plasma [-c|--continue] [-s|--session <id>] [--inline] [--yolo]
   plasma run|ask [--model <cell>/<model>] <prompt>
   plasma serve|stop|init|trust|doctor|sessions|trace|insights
+  plasma incident <session-id|last> --output <new-file>
   plasma config|login|logout|mcp|aclp|stem|service <subcommand>
   plasma skill approve <name>
   plasma bfm|memory|mem [arguments]
@@ -93,6 +96,7 @@ fn main() -> ExitCode {
             Some("stem") => stem::run(&args[1..]).await,
             Some("sessions") => insights::sessions(&Paths::get()?.data, &args[1..]),
             Some("trace") => insights::trace(&Paths::get()?.data, &args[1..]),
+            Some("incident") => incident::run(&Paths::get()?.data, &args[1..]),
             Some("insights") => insights::insights(&Paths::get()?.data, &args[1..]),
             _ => run(&args).await,
         }
@@ -116,6 +120,7 @@ struct FileCfg {
     effort: Option<Effort>,
     fast: Option<bool>,
     yolo: Option<bool>,
+    prompt_suggestions: Option<bool>,
     cache: Option<CacheCfg>,
     compaction: Option<CompactionCfg>,
     #[serde(default)]
@@ -233,6 +238,7 @@ struct Loaded {
     cache: Cache,
     buffer: Buffer,
     yolo: bool,
+    suggestion_preferences: Option<PathBuf>,
     skills: plasma_kernel::skills::Settings,
     rules: Rules,
     rule_count: usize,
@@ -271,6 +277,7 @@ fn load() -> Result<Loaded, String> {
     let mut cache = Cache::default();
     let mut buffer = Buffer::default();
     let mut yolo = false;
+    let mut suggestion_preferences = None;
     let mut skills = plasma_kernel::skills::Settings::default();
     let mut rules = Rules::default();
     let mut rule_count = 0;
@@ -332,6 +339,15 @@ fn load() -> Result<Loaded, String> {
             }
             if global.as_ref() == Some(&dir) {
                 yolo = cfg.yolo.unwrap_or(false);
+                suggestion_preferences = cfg
+                    .prompt_suggestions
+                    .unwrap_or(false)
+                    .then(|| dir.join("APPEND.md"));
+            } else if cfg.prompt_suggestions.is_some() {
+                return Err(format!(
+                    "{}: prompt_suggestions is only allowed in ~/.plasma/config.toml",
+                    file.display()
+                ));
             } else if cfg.yolo.is_some() {
                 return Err(format!(
                     "{}: yolo is only allowed in ~/.plasma/config.toml",
@@ -374,6 +390,7 @@ fn load() -> Result<Loaded, String> {
         cache,
         buffer,
         yolo,
+        suggestion_preferences,
         skills,
         rules,
         rule_count,
@@ -647,6 +664,7 @@ fn config(arg: Option<&str>) -> Result<u8, String> {
 }
 
 struct Running {
+    exporter: Option<otlp::Worker>,
     kernel: Kernel,
     stop: CancellationToken,
     server: tokio::task::JoinHandle<Result<(), plasma_kernel::Error>>,
@@ -672,6 +690,9 @@ impl Running {
         self.stop.cancel();
         let _ = self.server.await;
         self.kernel.shutdown().await;
+        if let Some(exporter) = self.exporter {
+            exporter.finish().await;
+        }
     }
 }
 
@@ -689,7 +710,6 @@ struct RegFile<'a> {
 /// Opens the store and serves it. `None` when another process holds the
 /// store; its registration names the server to use instead.
 async fn start(l: &Loaded, port: u16, yolo: bool) -> Result<Option<Running>, String> {
-    diagnostics::init();
     std::fs::create_dir_all(&l.paths.data).map_err(|e| e.to_string())?;
     let mut cfg = plasma_kernel::Config::new(l.cells.clone(), l.paths.creds());
     cfg.model = l.model.clone();
@@ -698,6 +718,7 @@ async fn start(l: &Loaded, port: u16, yolo: bool) -> Result<Option<Running>, Str
     }
     cfg.fast = l.fast;
     cfg.cache = l.cache;
+    cfg.suggestion_preferences = l.suggestion_preferences.clone();
     cfg.buffer = l.buffer;
     cfg.skills = l.skills;
     cfg.stems = plasma_kernel::prompt::global().map(|g| g.join("stems"));
@@ -737,6 +758,7 @@ async fn start(l: &Loaded, port: u16, yolo: bool) -> Result<Option<Running>, Str
         })
         .map_err(|e| e.to_string())?,
     )?;
+    let exporter = diagnostics::init();
     let stop = CancellationToken::new();
     let (clients, watching) = watch::channel(0);
     let opts = Opts {
@@ -756,6 +778,7 @@ async fn start(l: &Loaded, port: u16, yolo: bool) -> Result<Option<Running>, Str
         stop.clone(),
     ));
     Ok(Some(Running {
+        exporter,
         kernel,
         stop,
         server,

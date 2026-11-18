@@ -186,7 +186,7 @@ impl Translator {
                     "interrupted" => "session.execution.interrupted",
                     _ => "session.execution.succeeded",
                 };
-                let mut body = json!({ "sessionID": sid });
+                let mut body = json!({ "sessionID": sid, "turnID": d.get("turn_id") });
                 if ended == "session.execution.failed" {
                     if let Some(e) = d.get("error").filter(|e| !e.is_null()) {
                         body["error"] = e.clone();
@@ -329,6 +329,12 @@ impl Translator {
     }
 
     fn live(&mut self, sid: &str, k: &str, d: &Value) -> Vec<Out> {
+        if k == plasma_kernel::PROMPT_SUGGESTED {
+            return vec![Out {
+                seq: None,
+                json: envelope(&unique("live"), k, now(), d.clone(), None),
+            }];
+        }
         if k == kind::HOOK_SKIPPED {
             let data = json!({
                 "sessionID": sid,

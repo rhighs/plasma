@@ -1924,6 +1924,8 @@ dependencies = [
  "plasma-server",
  "plasma-store",
  "plasma-workflow",
+ "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "tempfile",

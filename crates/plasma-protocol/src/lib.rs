@@ -7,6 +7,7 @@
 
 pub mod client;
 pub mod error;
+pub mod incident;
 pub mod input;
 pub mod location;
 pub mod sse;

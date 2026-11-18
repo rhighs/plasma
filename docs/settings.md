@@ -18,6 +18,7 @@ Settings are TOML files. `plasma` reads `config.toml` and the cells directory; t
 ```toml
 model = "anthropic/claude-sonnet-5-5"   # default <cell>/<model>; PLASMA_MODEL wins
 effort = "high"                         # a level of your model (default high); /effort lists them
+prompt_suggestions = false              # opt into a separate model call after a reply
 fast = false                            # GPT priority tier for new sessions; /fast toggles one session
 
 [wording]
@@ -54,6 +55,8 @@ delivery = "request"                    # request (blocks, may inject or deny) o
 `fast` asks OpenAI for the priority processing tier (`service_tier = "priority"`): lower latency at a higher price, and a ChatGPT subscription spends its usage faster. It is sent only on the Responses wire (the `chatgpt` and `openai` cells, and gateway cells with `wire = "openai-responses"`) and for `gpt-*` models on a chat-wire cell; no other model or wire gets it, and a model that lacks it just runs normally. `fast = true` makes new sessions start with it on. `/fast [on|off]` sets it for one session (stored as the session's `fast` metadata, so it survives a restart) and the status line shows `fast` while it is on. A gateway must forward `service_tier` for it to take effect; compaction summaries never use it.
 
 Rules are evaluated deny > ask > allow; reads are allowed and everything else asks by default, and a path outside the project root always asks. Global rules are read at server start. Project rules and their trust status are read from each session's directory when resolving tool permissions, not inherited from the server's launch directory. Project rule and trust edits apply at the next permission check without restarting the server. "Allow always" in a permission prompt adds a grant for the session or the project; grants are stored in the database, not in this file.
+
+`prompt_suggestions` is off by default and can only be enabled in `~/.plasma/config.toml`. When enabled, after a successful top-level reply Plasma asks the session's model for one short next prompt. The extra call may cost money and sends recent conversation text, up to 12 snippets of actual prompts from other sessions, and the first 4 KiB of your global `~/.plasma/APPEND.md`. It does not include attachment bodies, tool results, or synthetic prompts. Press Tab on the suggestion to fill an empty draft; edit it or clear it before sending as usual. Suggestions aren't saved or replayed, and no suggestion is shown if the model declines or fails.
 
 ### Wording
 

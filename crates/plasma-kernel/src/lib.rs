@@ -23,6 +23,7 @@ pub mod skill;
 pub mod skills;
 pub mod stem;
 mod stems;
+mod suggestion;
 mod task;
 mod turn;
 mod warm;
@@ -56,6 +57,7 @@ pub use hooks::{
     result_schema,
 };
 pub use plasma_mcp::Status as McpStatus;
+pub use suggestion::PROMPT_SUGGESTED;
 
 /// Opens `url` with `$BROWSER`, else the default browser (`termux-open-url`
 /// under Termux); no answer is waited for.
@@ -164,6 +166,8 @@ pub struct Config {
     pub effort: Effort,
     /// New sessions start with the GPT priority tier on; `fast` session metadata overrides it.
     pub fast: bool,
+    /// Global APPEND.md for opt-in prompt suggestions; None disables the extra model call.
+    pub suggestion_preferences: Option<PathBuf>,
     pub queue: usize,
     pub idle: Duration,
     pub bus: usize,
@@ -207,6 +211,7 @@ impl Config {
             rules: Rules::default(),
             effort: Effort::HIGH,
             fast: false,
+            suggestion_preferences: None,
             queue: 32,
             idle: Duration::from_secs(600),
             bus: 1024,
@@ -322,6 +327,7 @@ struct Run {
     deleting: bool,
     /// Cancels the idle cache-warming pings.
     warm: Option<CancellationToken>,
+    suggestion: Option<CancellationToken>,
     /// Present while a step waits out its retry backoff; notifying it retries now.
     wake: Option<Arc<tokio::sync::Notify>>,
 }
@@ -696,6 +702,7 @@ impl Kernel {
             let run = runs.entry(sid.to_owned()).or_default();
             run.deleting = true;
             run.queue.clear();
+            run.stop_suggestion();
             if let Some(c) = run.warm.take() {
                 c.cancel();
             }
@@ -877,6 +884,9 @@ impl Kernel {
             version: 1,
             data,
         };
+        if let Some(run) = self.runs().get_mut(sid) {
+            run.stop_suggestion();
+        }
         match self.append(vec![queued]).await {
             Err(Error::Store(plasma_store::Error::Duplicate(_))) => {
                 return Ok(Admission::Duplicate);
@@ -1121,6 +1131,7 @@ impl Kernel {
     pub async fn shutdown(&self) {
         self.inner.stopping.store(true, Ordering::Release);
         for run in self.runs().values_mut() {
+            run.stop_suggestion();
             if let Some(c) = run.warm.take() {
                 c.cancel();
             }
@@ -1167,6 +1178,7 @@ impl Kernel {
         if let Some(c) = run.warm.take() {
             c.cancel();
         }
+        run.stop_suggestion();
         run.queue.push_back(job);
         if run.task.is_some() {
             return Ok(Admission::Queued(run.queue.len()));

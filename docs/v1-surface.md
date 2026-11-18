@@ -159,7 +159,7 @@ Deferred: 9 of 94 operations.
 | `session.execution.failed` | SSE live or durable |
 | `session.execution.interrupted` | SSE live or durable |
 | `session.execution.started` | SSE live or durable |
-| `session.execution.succeeded` | SSE live or durable |
+| `session.execution.succeeded` | SSE live or durable; `turnID` identifies the finished turn |
 | `session.hook.decided` | SSE live or durable |
 | `session.hook.skipped` | SSE live or durable |
 | `session.idle` | SSE live or durable |
@@ -168,6 +168,7 @@ Deferred: 9 of 94 operations.
 | `session.inbox.delivered` | SSE live or durable |
 | `session.inbox.enqueued` | SSE live or durable |
 | `session.mcp.failed` | SSE live or durable |
+| `session.prompt.suggested` | Live only, opt-in; `sessionID`, `turnID`, `text` |
 | `session.reasoning.delta` | SSE live or durable |
 | `session.reasoning.ended` | SSE live or durable |
 | `session.reasoning.started` | SSE live or durable |
@@ -226,6 +227,10 @@ projected at that event's durable cursor so replay cannot expose later state.
 ## Deferred events
 
 None. A deferred surface emits no events because its emitters are deleted with it.
+
+## Local incident capture
+
+`plasma incident <session-id|last> --output <new-file>` writes a private, bounded metadata snapshot on Unix. It reads the local store, a recent matching TUI metadata sample when available, and logs, not HTTP or SSE. See [CLI](cli.md) for the fields it reports and what it cannot observe.
 
 ## Kept TUI commands
 

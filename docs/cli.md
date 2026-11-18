@@ -28,6 +28,7 @@ plasma config get <key> | set <key> <value> | path
 plasma doctor
 plasma sessions [--limit <n>] [--json]
 plasma trace <id|last> [--json]
+plasma incident <session-id|last> --output <new-file>
 plasma insights [--since 7d] [--dir <path>] [--json]
 plasma --version
 ```
@@ -51,6 +52,7 @@ plasma --version
 | `plasma skill approve <folder>` | From the repository, approve one skill folder under `.plasma/skills` on this machine. Pass the folder name, not the slash command name. If `SKILL.md` or any supporting file changes, review the bundle and run the command again. See [Skills](settings.md#skills). |
 | `plasma config get\|set\|path` | Read or change `model`, `effort`, `yolo`, `web.allow_private`, `web.search.provider`, `web.search.key_env` or `web.search.url` in `~/.plasma/config.toml`, in place. `set` runs the startup parser and puts the file back when it refuses. `plasma config` alone still shows the effective settings. |
 | `plasma doctor` | Print versions, the server (pid, URL, uptime, yolo, sessions running), paths, cells and their credential state, the default model, rule count and the first-request token estimate. |
+| `plasma incident` | Save a local, metadata-only incident snapshot without talking to the server. |
 | `plasma sessions`, `trace`, `insights` | Past sessions, one session's steps and tool calls, and where tokens were wasted; read-only, safe while `plasma` runs. See [insights](insights.md). |
 
 | Environment | Effect |
@@ -63,6 +65,14 @@ plasma --version
 The server reads its configuration (`config.toml`, MCP servers, web search, ACLP servers, cells, environment variables such as API keys) once, when it starts. `plasma mcp` and `plasma aclp` changes, and the `/mcp` and `/aclp` lists, apply to the running server at once. After changing anything else, or reinstalling `plasma`, run `plasma stop` and then `plasma`. A `plasma` newer than the running server prints `plasma: the running server is older than this binary; run plasma stop to restart it` on stderr and keeps using the server. `--yolo` is a server property: a launch whose mode differs from the running server's is refused until `plasma stop`. Without unix signals (non-unix builds) `plasma` keeps the old behaviour: the server runs inside the process and ends with it.
 
 On exit `plasma` restores the terminal (screen, cursor, mouse, paste, focus, keyboard mode and title) and prints one line, `plasma -s <session id>`, the command that resumes the session. New session ids are UUIDs; sessions created earlier keep their `ses_` ids. `plasma trace` also takes a unique prefix of an id; `-s` takes the whole id. A session with no messages prints nothing, and neither does a relaunch or a kill by signal. Fullscreen leaves the shell's screen untouched; `--inline` erases what it drew that is still on screen.
+
+Use `plasma incident <session-id|last> --output ./incident.json` while work is still running. On Unix this creates a new file with mode `0600`; it never overwrites an existing file, starts or signals a process, or makes a network request. `last` selects the most recently updated root session. Keep the bundle private: it still contains internal IDs and timing metadata.
+
+The bundle includes one read-only store snapshot: the latest 32 message headers, session status and durable event cursors, the active recorded turn and step, retry breadcrumbs, unfinished tool-part count, recorded unresolved permission/question counts (up to 64 request events per active turn), and up to 16 direct child sessions. An open step is not proof a provider call is in flight, and unfinished tool parts can be queued rather than running. It records the capture CLI version and the unverified server registration PID/version. It samples the last 16 KiB of each current server and TUI log separately, returning at most 16 allowlisted breadcrumbs per file; they can be stale or belong to another session. It never includes prompt, response, tool, error, credential, or raw log text.
+
+On Unix the TUI also publishes a private `tui-incident.json` in the Plasma data directory, at most once a second while a session is selected. Capture uses only a sample for the selected session that is no more than five seconds old. The latest writer wins across TUIs; this is not a client inventory, a liveness check, or an atomic read with the store. A sample can remain briefly after the TUI exits or switches away. It reports the TUI's PID (unverified), screen mode, connection state and reconnect attempt, and the session status as seen by the reducer. `observed_session_seq` is the largest durable aggregate sequence the TUI saw for its selected session since selection, reconnect or stream reset; it is null until observed and does not prove complete delivery.
+
+The TUI sample also reports whether its transcript is loaded or truncated, how many messages it retained, the fullscreen scroll offset, and its pending request count. It does not capture transcript text or request details. The store distinguishes a recorded provider attempt in flight from an open step, and a running tool from a queued tool. These are recorded states, not process liveness checks. Verified process identities and global client and server SSE delivery cursors are still unavailable. Neither the store watermark nor the observed aggregate sequence is a global SSE cursor.
 
 ## Restoring sessions with tmux
 

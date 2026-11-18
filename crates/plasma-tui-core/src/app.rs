@@ -1103,6 +1103,8 @@ pub struct AppState {
     pub system_stats: Option<(String, crate::footer::SystemStats, f64)>,
     pub sessions: Sessions,
     pub active_session: Option<String>,
+    pub suggestion_turn: Option<(String, u64)>,
+    pub suggestion: Option<String>,
     pub transcript: Transcript,
     pub search: Option<crate::search::Search>,
     pub composer: Composer,
@@ -1317,6 +1319,30 @@ impl AppState {
     }
 
     /// Accepted inputs stay here until a receipt names the consuming step.
+    pub fn prompt_suggestion(&self) -> Option<&str> {
+        let (_, revision) = self.suggestion_turn.as_ref()?;
+        let sid = self.active_session()?;
+        let text = self.suggestion.as_deref()?;
+        if *revision != self.composer.revision()
+            || self.sessions.is_running(sid)
+            || !self.composer.draft().is_empty()
+            || self.composer.mode() != crate::composer::Mode::Prompt
+            || !self.overlays.is_empty()
+            || self.queued.values().any(|entry| entry.session_id == sid)
+            || self.composer.pending().any(|entry| entry.session_id == sid)
+        {
+            return None;
+        }
+        let scope = self.request_scope();
+        (self.requests.permission_in(&scope).is_none() && self.requests.form_in(&scope).is_none())
+            .then_some(text)
+    }
+
+    pub(crate) fn clear_suggestion(&mut self) {
+        self.suggestion_turn = None;
+        self.suggestion = None;
+    }
+
     pub fn pending_prompts(&self) -> Vec<crate::prompt::PendingPrompt> {
         use crate::prompt::{PendingPrompt, PromptSubmission, phase};
         let Some(session_id) = self.active_session() else {

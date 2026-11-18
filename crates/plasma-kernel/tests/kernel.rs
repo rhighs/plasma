@@ -3852,3 +3852,61 @@ async fn resume_follows_an_existing_turn_without_starting_another() -> Test {
     k.shutdown().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn prompt_suggestion_replays_with_preferences_and_real_cross_session_prompts() -> Test {
+    let (url, bodies) = serve(vec![
+        text("Earlier reply"),
+        text("null"),
+        text("The replay now passes."),
+        text(r#""Check the reconnect case next.""#),
+    ])
+    .await?;
+    let e = env()?;
+    let preferences = e.work.join("APPEND.md");
+    std::fs::write(&preferences, "Use short concrete prompts.")?;
+    let mut config = cfg(&e.data, &url);
+    config.suggestion_preferences = Some(preferences);
+    let (k, earlier, mut rx) = open(&e, config).await?;
+    turn(&k, &mut rx, &earlier, "first", "Run only the focused test.").await?;
+    // Wait for the first suggestion request (which replays `null`).
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while bodies.lock().map_or(0, |b| b.len()) < 2 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
+    let sid = session(&k, &e).await?;
+    let finished = turn(&k, &mut rx, &sid, "second", "Implement replay.").await?;
+    let Signal::Live {
+        session_id, data, ..
+    } = until(&mut rx, plasma_kernel::PROMPT_SUGGESTED).await?
+    else {
+        return Err("suggestion must be live only".into());
+    };
+    assert_eq!(session_id, sid);
+    assert_eq!(data["turnID"], finished.data["turn_id"]);
+    assert_eq!(data["text"], "Check the reconnect case next.");
+    let requests = bodies.lock().map_err(|_| "requests poisoned")?;
+    assert_eq!(requests.len(), 4);
+    let request = &requests[3];
+    assert!(request.get("tools").is_none());
+    let input: Value = serde_json::from_str(
+        request["messages"][1]["content"]
+            .as_str()
+            .ok_or("missing suggestion input")?,
+    )?;
+    assert_eq!(input["saved_preferences"], "Use short concrete prompts.");
+    assert_eq!(
+        input["previous_user_prompts"],
+        json!(["Run only the focused test."])
+    );
+    assert_eq!(
+        input["conversation"],
+        json!([
+            ["user", "Implement replay."],
+            ["assistant", "The replay now passes."]
+        ])
+    );
+    Ok(())
+}

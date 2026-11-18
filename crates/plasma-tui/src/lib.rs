@@ -12,6 +12,8 @@ pub mod diagram;
 pub mod diff;
 pub mod export;
 pub mod highlight;
+#[cfg(unix)]
+mod incident;
 pub mod keys;
 pub mod layout;
 pub mod link;

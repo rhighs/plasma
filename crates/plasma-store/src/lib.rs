@@ -13,6 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, ErrorCode, OpenFlags, Row, Transaction, TransactionBehavior, params};
 use serde_json::Value;
 
+mod incident;
 pub mod input;
 mod project;
 
@@ -155,6 +156,8 @@ pub struct Message {
     pub created: i64,
     pub parts: Vec<Part>,
 }
+
+pub type SuggestionContext = (Vec<(String, String)>, Vec<String>);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct MessagePage {
@@ -391,6 +394,36 @@ impl Reader {
             }
             Ok(msgs)
         })
+    }
+
+    /// A bounded text-only sample. The second list contains only prompts actually
+    /// promoted in other sessions, not queued inputs or injected text.
+    pub fn suggestion_context(&self, sid: &str) -> Result<SuggestionContext> {
+        const USER: &str = "(m.role = 'user' AND json_type(m.data, '$.request_id') = 'text'
+            AND json_extract(m.data, '$.synthetic') IS NOT 1
+            AND json_extract(m.data, '$.denied') IS NOT 1)";
+        const TEXT: &str = "FROM messages m JOIN message_parts p ON p.message_id = m.id
+            AND p.id = 'text' AND p.kind = 'text' WHERE";
+        self.snapshot(|tx| {
+            let mut stmt = tx.prepare_cached(&format!(
+                "SELECT m.role, substr(json_extract(p.data, '$.text'), 1, 1200) {TEXT}
+                 m.session_id = ?1 AND ({USER} OR m.role = 'assistant')
+                 ORDER BY m.ord DESC LIMIT 10"
+            ))?;
+            let mut recent = stmt
+                .query_map([sid], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            recent.reverse();
+            let mut stmt = tx.prepare_cached(&format!(
+                "SELECT substr(json_extract(p.data, '$.text'), 1, 400) {TEXT}
+                 m.session_id != ?1 AND {USER} ORDER BY m.ord DESC LIMIT 12"
+            ))?;
+            let examples = stmt
+                .query_map([sid], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            Ok((recent, examples))
+        })
+        .map(|s| s.val)
     }
 
     /// Select transcript ids before loading parts and step payloads; None means an unknown cursor.

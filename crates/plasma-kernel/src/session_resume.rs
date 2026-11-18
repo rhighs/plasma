@@ -194,14 +194,14 @@ impl Kernel {
             }
         }
         loop {
-            if turn.is_none() {
-                if let Some(receipt) = self.read().input(&child, &rid)?.val {
-                    turn = receipt["turnID"].as_str().map(str::to_owned);
-                    if turn.is_none()
-                        && matches!(receipt["state"].as_str(), Some("rejected" | "cancelled"))
-                    {
-                        return Ok(("cancelled", Some("Resume prompt was not delivered".into())));
-                    }
+            if turn.is_none()
+                && let Some(receipt) = self.read().input(&child, &rid)?.val
+            {
+                turn = receipt["turnID"].as_str().map(str::to_owned);
+                if turn.is_none()
+                    && matches!(receipt["state"].as_str(), Some("rejected" | "cancelled"))
+                {
+                    return Ok(("cancelled", Some("Resume prompt was not delivered".into())));
                 }
             }
             if let Some(turn) = &turn {

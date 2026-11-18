@@ -75,3 +75,45 @@ fn unknown_events_are_ignored() -> Test {
     assert_eq!(before, format!("{:?}", state.blocks()));
     Ok(())
 }
+
+fn suggestion_frame(
+    state: &mut plasma_tui_core::AppState,
+    id: &str,
+    kind: &str,
+    turn: &str,
+) -> Test {
+    let event = serde_json::from_value(serde_json::json!({
+        "id": id, "type": kind,
+        "data": {"sessionID": "ses_1", "turnID": turn, "text": "Test reconnect next."}
+    }))?;
+    update(state, Msg::Event(Box::new(event)));
+    Ok(())
+}
+
+#[test]
+fn replay_accepts_only_the_current_suggestion_into_an_empty_draft() -> Test {
+    let mut state = ready();
+    let success = "session.execution.succeeded";
+    let suggest = "session.prompt.suggested";
+    suggestion_frame(&mut state, "1", success, "old")?;
+    suggestion_frame(&mut state, "2", "session.execution.started", "new")?;
+    suggestion_frame(&mut state, "3", success, "new")?;
+    suggestion_frame(&mut state, "4", suggest, "old")?;
+    assert_eq!(state.prompt_suggestion(), None);
+    suggestion_frame(&mut state, "5", suggest, "new")?;
+    assert_eq!(state.prompt_suggestion(), Some("Test reconnect next."));
+    assert!(update(&mut state, Msg::AcceptPromptSuggestion).is_empty());
+    assert_eq!(state.composer.draft(), "Test reconnect next.");
+    assert_eq!(state.prompt_suggestion(), None);
+    state.composer.set_draft("My own draft");
+    suggestion_frame(&mut state, "6", success, "third")?;
+    suggestion_frame(&mut state, "7", suggest, "third")?;
+    assert!(update(&mut state, Msg::AcceptPromptSuggestion).is_empty());
+    assert_eq!(state.composer.draft(), "My own draft");
+    state.composer.clear_draft();
+    suggestion_frame(&mut state, "8", success, "fourth")?;
+    suggestion_frame(&mut state, "9", "stream.reset", "fourth")?;
+    suggestion_frame(&mut state, "10", suggest, "fourth")?;
+    assert_eq!(state.prompt_suggestion(), None);
+    Ok(())
+}

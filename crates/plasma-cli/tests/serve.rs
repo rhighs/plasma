@@ -3,6 +3,8 @@
 //! A shell script stands in for `plasma-tui`: it records the handshake and
 //! exits when its quit file appears.
 
+#[cfg(unix)]
+use std::io::BufRead;
 use std::io::{BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -103,6 +105,9 @@ impl Env {
             .env_remove("XDG_DATA_HOME")
             .env_remove("PLASMA_MODEL")
             .env_remove("PLASMA_LOG")
+            .env_remove("PLASMA_OTLP_LOGS_ENDPOINT")
+            .env_remove("PLASMA_OTLP_TRACES_ENDPOINT")
+            .env_remove("PLASMA_OTLP_METRICS_ENDPOINT")
             .env("PLASMA_TUI_BIN", &self.tui)
             .env("TUI_OUT", self.root.join(format!("{name}.handshake")))
             .env("TUI_QUIT", self.root.join(format!("{name}.quit")))
@@ -212,6 +217,7 @@ struct Provider {
     url: String,
     seen: Arc<AtomicBool>,
     release: Arc<AtomicBool>,
+    fail: Arc<AtomicBool>,
 }
 
 /// An OpenAI-compatible server: one content chunk, then the rest of the
@@ -223,19 +229,25 @@ fn provider() -> R<Provider> {
         Arc::new(AtomicBool::new(false)),
         Arc::new(AtomicBool::new(false)),
     );
-    let (s2, r2) = (Arc::clone(&seen), Arc::clone(&release));
+    let fail = Arc::new(AtomicBool::new(false));
+    let (s2, r2, f2) = (Arc::clone(&seen), Arc::clone(&release), Arc::clone(&fail));
     std::thread::spawn(move || {
         for conn in listener.incoming().flatten() {
-            let (seen, release) = (Arc::clone(&s2), Arc::clone(&r2));
+            let (seen, release, fail) = (Arc::clone(&s2), Arc::clone(&r2), Arc::clone(&f2));
             std::thread::spawn(move || {
-                let _ = answer(conn, &seen, &release);
+                let _ = answer(conn, &seen, &release, &fail);
             });
         }
     });
-    Ok(Provider { url, seen, release })
+    Ok(Provider {
+        url,
+        seen,
+        release,
+        fail,
+    })
 }
 
-fn answer(mut conn: TcpStream, seen: &AtomicBool, release: &AtomicBool) -> R {
+fn answer(mut conn: TcpStream, seen: &AtomicBool, release: &AtomicBool, fail: &AtomicBool) -> R {
     let mut buf = Vec::new();
     let mut tmp = [0u8; 8192];
     let (end, len) = loop {
@@ -269,6 +281,10 @@ fn answer(mut conn: TcpStream, seen: &AtomicBool, release: &AtomicBool) -> R {
         conn.write_all(
             b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
         )?;
+        return Ok(());
+    }
+    if fail.load(Ordering::SeqCst) {
+        conn.write_all(b"HTTP/1.1 400 Bad Request\r\ncontent-length: 23\r\nconnection: close\r\n\r\nprovider-error-sentinel")?;
         return Ok(());
     }
     let chunk = |v: Value| format!("data: {v}\n\n");
@@ -441,10 +457,21 @@ fn a_running_turn_survives_the_tui_exiting() -> R {
     std::fs::create_dir_all(env.root.join("home/.plasma"))?;
     std::fs::write(
         env.root.join("home/.plasma/config.toml"),
-        "model = \"fake/m\"\n",
+        "model = \"fake/m\"\n[web.search]\nprovider = \"none\"\n",
     )?;
 
-    let mut tui = env.plasma(&env.root.join("w"), "tui", &[])?;
+    let mut tui = Proc(
+        env.cmd(
+            Path::new(env!("CARGO_BIN_EXE_plasma")),
+            &env.root.join("w"),
+            "tui",
+            &[],
+        )?
+        .env("PLASMA_LOG", "debug")
+        .env("NO_PROXY", "*")
+        .env("no_proxy", "*")
+        .spawn()?,
+    );
     env.handshake("tui")?;
     let r = env.reg()?;
     let (status, body) = http(&r.url, &r.password, "POST", "/api/session", "{}")?;
@@ -460,7 +487,7 @@ fn a_running_turn_survives_the_tui_exiting() -> R {
         &r.password,
         "POST",
         &format!("/api/session/{id}/prompt"),
-        "{\"text\":\"go\"}",
+        "{\"text\":\"INCIDENT_PRIVATE_PROMPT\"}",
     )?;
     assert!(status < 300, "{body}");
     until(|| fake.seen.load(Ordering::SeqCst))?;
@@ -469,6 +496,9 @@ fn a_running_turn_survives_the_tui_exiting() -> R {
             .1
             .contains(&id)
     );
+
+    #[cfg(unix)]
+    assert_live_incident(&env, &r, &id, &mut tui)?;
 
     env.quit("tui")?;
     assert_eq!(wait(&mut tui)?.0, Some(0));
@@ -486,6 +516,91 @@ fn a_running_turn_survives_the_tui_exiting() -> R {
         http(&r.url, &r.password, "GET", &path, "").is_ok_and(|(_, b)| b.contains("survived"))
     })?;
     assert_eq!(env.reg()?.pid, r.pid);
+    Ok(())
+}
+
+#[cfg(unix)]
+fn assert_live_incident(env: &Env, reg: &Reg, id: &str, tui: &mut Proc) -> R {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let head = || plasma_store::Reader::open_read_only(&env.data())?.head();
+    until(|| env.log().contains("provider.response"))?;
+    let before = head()?;
+    let log = env.data().join("log/tui.log");
+    let fake_log = [vec![b'x'; 20 * 1024], b"\n123 transcript INCIDENT_PRIVATE_LOG\n124 start plasma-tui 0.2.0 session=-\n125 connection Connected\n".to_vec()].concat();
+    std::fs::write(&log, &fake_log)?;
+    let path = env.root.join("incident.json");
+    let dest = path.to_str().ok_or("non-UTF-8 fixture path")?;
+    let args = ["incident", id, "--output", dest];
+    let out = env.run(&args)?;
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.stdout.is_empty());
+    let body = std::fs::read_to_string(&path)?;
+    for secret in [
+        "INCIDENT_PRIVATE_PROMPT",
+        "INCIDENT_PRIVATE_LOG",
+        "working ",
+        &reg.password,
+        &reg.url,
+    ] {
+        assert!(!body.contains(secret));
+    }
+    let bundle: Value = serde_json::from_str(&body)?;
+    assert_eq!(bundle["store_head"], before);
+    assert_eq!(head()?, before);
+    assert_eq!(bundle["store"]["session"]["id"], id);
+    assert_eq!(bundle["store"]["session"]["status"], "running");
+    let turn = &bundle["store"]["session"]["active_turn"];
+    assert!(turn["id"].as_str().is_some());
+    assert_eq!(turn["recorded_phase"], "provider_in_flight");
+    assert_eq!(turn["step"]["number"], 1);
+    assert_eq!(
+        bundle["store"]["transcript"]["messages"][0]["role"],
+        "assistant"
+    );
+    assert_eq!(bundle["processes"]["server_registration"]["pid"], reg.pid);
+    assert_eq!(
+        bundle["live"]["client_sse_cursor"],
+        "unavailable_not_published"
+    );
+    assert_eq!(bundle["logs"]["tui"]["scanned_bytes"], 16 * 1024);
+    assert_eq!(bundle["logs"]["tui"]["truncated"], true);
+    assert_eq!(bundle["logs"]["tui"]["events"][1]["state"], "connected");
+    assert!(
+        bundle["logs"]["server"]["events"]
+            .as_array()
+            .is_some_and(|events| {
+                events
+                    .iter()
+                    .any(|event| event["event"] == "provider.response")
+            })
+    );
+    assert_eq!(
+        std::fs::metadata(&path)?.permissions().mode() & 0o777,
+        0o600
+    );
+    assert!(!env.run(&args)?.status.success());
+    let link = env.root.join("existing-link");
+    symlink(&path, &link)?;
+    assert!(
+        !env.run(&[
+            "incident",
+            "last",
+            "--output",
+            link.to_str().ok_or("non-UTF-8 fixture path")?
+        ])?
+        .status
+        .success()
+    );
+    assert_eq!(std::fs::read_to_string(&path)?, body);
+    assert_eq!(std::fs::read(log)?, fake_log);
+    assert_eq!(head()?, before);
+    assert_eq!(env.reg()?.pid, reg.pid);
+    assert!(tui.0.try_wait()?.is_none());
     Ok(())
 }
 
@@ -765,6 +880,279 @@ fn stop_reaps_the_server_while_the_launcher_is_alive() -> R {
         assert!(launcher.0.try_wait()?.is_none());
         env.quit("tui")?;
         assert_eq!(wait(&mut launcher)?.0, Some(0));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn collect(mut conn: TcpStream) -> R<(String, Value)> {
+    conn.set_read_timeout(Some(Duration::from_secs(2)))?;
+    let mut reader = BufReader::new(&mut conn);
+    let mut line = String::new();
+    reader.read_line(&mut line)?;
+    let path = line
+        .trim_end()
+        .strip_prefix("POST ")
+        .and_then(|s| s.strip_suffix(" HTTP/1.1"))
+        .ok_or("unexpected collector request")?
+        .to_owned();
+    let mut len = 0;
+    loop {
+        line.clear();
+        if reader.read_line(&mut line)? == 0 || line == "\r\n" {
+            break;
+        }
+        if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+            len = n.trim().parse()?;
+        }
+    }
+    let mut body = vec![0; len];
+    reader.read_exact(&mut body)?;
+    conn.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}")?;
+    Ok((path, serde_json::from_slice(&body)?))
+}
+
+#[cfg(unix)]
+#[test]
+fn otlp_exports_safe_lifecycle_to_loopback_collector() -> R {
+    let env = Env::new()?;
+    let fake = provider()?;
+    // Startup discovers models for installed cells. Keep every discovery local.
+    let cells = env.root.join("home/.config/plasma/cells");
+    for builtin in plasma_provider::builtins() {
+        let path = cells.join(builtin.name);
+        std::fs::create_dir_all(&path)?;
+        std::fs::write(
+            path.join("cell.toml"),
+            format!(
+                "kind = \"provider\"\nwire = \"openai-chat\"\nbase_url = \"{}\"\n",
+                fake.url,
+            ),
+        )?;
+    }
+    let cell = env.root.join("home/.config/plasma/cells/fake");
+    std::fs::create_dir_all(&cell)?;
+    std::fs::write(
+        cell.join("cell.toml"),
+        format!(
+            "kind = \"provider\"\nwire = \"openai-chat\"\nbase_url = \"{}\"\nauth = {{ env = \"FAKE_DIAGNOSTIC_KEY\" }}\n\n[[models]]\nid = \"m\"\n",
+            fake.url
+        ),
+    )?;
+    std::fs::create_dir_all(env.root.join("home/.plasma"))?;
+    std::fs::write(
+        env.root.join("home/.plasma/config.toml"),
+        "model = \"fake/m\"\n[web.search]\nprovider = \"none\"\n",
+    )?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (_lifetime, mut stop) = tokio::sync::oneshot::channel::<()>();
+    listener.set_nonblocking(true)?;
+    std::thread::spawn(move || {
+        while matches!(
+            stop.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ) {
+            match listener.accept() {
+                Ok((conn, _)) => {
+                    if tx.send(collect(conn).map_err(|e| e.to_string())).is_err() {
+                        break;
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    let mut cmd = env.cmd(
+        Path::new(env!("CARGO_BIN_EXE_plasma")),
+        &env.root,
+        "otel",
+        &["serve"],
+    )?;
+    let mut child = Proc(
+        cmd.env("PLASMA_OTLP_LOGS_ENDPOINT", format!("{endpoint}/v1/logs"))
+            .env(
+                "PLASMA_OTLP_TRACES_ENDPOINT",
+                format!("{endpoint}/v1/traces"),
+            )
+            .env(
+                "PLASMA_OTLP_METRICS_ENDPOINT",
+                format!("{endpoint}/v1/metrics"),
+            )
+            .env("FAKE_DIAGNOSTIC_KEY", "secret-key-sentinel")
+            .env_remove("HTTP_PROXY")
+            .env_remove("http_proxy")
+            .env_remove("ALL_PROXY")
+            .env_remove("all_proxy")
+            .spawn()?,
+    );
+    until(|| env.reg().is_ok_and(|r| answers(&r)))?;
+    let r = env.reg()?;
+    let mut records = Vec::<Value>::new();
+    let mut traces = Vec::<Value>::new();
+    let mut metrics = Vec::<Value>::new();
+    let mut ingest = |(path, body): (String, Value), records: &mut Vec<Value>| -> R {
+        match path.as_str() {
+            "/v1/logs" => {
+                let scope = &body["resourceLogs"][0]["scopeLogs"][0];
+                assert_eq!(scope["scope"]["name"], "plasma.diagnostics");
+                records.extend(
+                    scope["logRecords"]
+                        .as_array()
+                        .ok_or("no logRecords")?
+                        .iter()
+                        .cloned(),
+                );
+            }
+            "/v1/traces" => traces.push(body),
+            "/v1/metrics" => metrics.push(body),
+            _ => return Err(format!("unexpected collector path: {path}").into()),
+        }
+        Ok(())
+    };
+    let mut receive = |event: &str, attr: Option<(&str, &str)>| -> R<Value> {
+        let end = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(row) = records.iter().find(|row| {
+                row["body"]["stringValue"] == event
+                    && attr.is_none_or(|(key, value)| {
+                        row["attributes"].as_array().is_some_and(|attrs| {
+                            attrs.iter().any(|a| {
+                                a["key"] == key
+                                    && (a["value"]["stringValue"] == value
+                                        || a["value"]["intValue"] == value)
+                            })
+                        })
+                    })
+            }) {
+                return Ok(row.clone());
+            }
+            ingest(
+                rx.recv_timeout(end.saturating_duration_since(Instant::now()))
+                    .map_err(|e| format!("waiting for {event} {attr:?}: {e}"))??,
+                &mut records,
+            )?;
+        }
+    };
+    receive("server.start", None)?;
+    assert_eq!(http(&r.url, "wrong", "GET", "/api/session", "")?.0, 401);
+    assert_eq!(
+        http(&r.url, &r.password, "GET", "/fixture-not-found", "")?.0,
+        404
+    );
+    assert_eq!(
+        http(&r.url, &r.password, "POST", "/api/session", "{")?.0,
+        400
+    );
+    for status in ["401", "404", "400"] {
+        receive("request.finish", Some(("status", status)))?;
+    }
+    let prompt = || -> R<String> {
+        let (status, body) = http(&r.url, &r.password, "POST", "/api/session", "{}")?;
+        assert!(status < 300, "{body}");
+        let id = body
+            .split("\"id\":\"")
+            .nth(1)
+            .and_then(|s| s.split('"').next())
+            .ok_or("no session id")?;
+        let (status, body) = http(
+            &r.url,
+            &r.password,
+            "POST",
+            &format!("/api/session/{id}/prompt"),
+            r#"{"text":"private-prompt-sentinel"}"#,
+        )?;
+        assert!(status < 300, "{body}");
+        Ok(id.to_owned())
+    };
+    let id = prompt()?;
+    receive("request.finish", Some(("operation", "session.prompt")))?;
+    // Interrupt once the local stream has stalled after sending its first chunk.
+    until(|| fake.seen.load(Ordering::SeqCst))?;
+    let (status, body) = http(
+        &r.url,
+        &r.password,
+        "POST",
+        &format!("/api/session/{id}/interrupt"),
+        "{}",
+    )?;
+    assert!(status < 300, "{body}");
+    receive("step.finish", Some(("outcome", "cancelled")))?;
+    receive("turn.finish", Some(("reason", "interrupted")))?;
+    fake.release.store(true, Ordering::SeqCst);
+    prompt()?;
+    let finished = receive("turn.finish", Some(("reason", "stop")))?;
+    let turn = finished["attributes"]
+        .as_array()
+        .ok_or("missing attributes")?
+        .iter()
+        .find(|a| a["key"] == "turn_id")
+        .and_then(|a| a["value"]["stringValue"].as_str())
+        .ok_or("missing turn id")?;
+    receive("step.finish", Some(("turn_id", turn)))?;
+    receive("provider.stream_finished", None)?;
+    fake.fail.store(true, Ordering::SeqCst);
+    prompt()?;
+    receive("provider.http_error", Some(("status", "400")))?;
+    receive("turn.finish", Some(("reason", "failed")))?;
+    signal("-TERM", child.0.id())?;
+    assert_eq!(wait(&mut child)?.0, Some(0));
+    receive("server.stop", None)?;
+    for batch in rx.try_iter() {
+        ingest(batch?, &mut records)?;
+    }
+    let spans = traces
+        .iter()
+        .filter_map(|batch| batch["resourceSpans"][0]["scopeSpans"][0]["spans"].as_array())
+        .flatten()
+        .collect::<Vec<_>>();
+    assert!(spans.iter().any(|span| span["name"] == "plasma.turn"));
+    assert!(spans.iter().any(|span| span["name"] == "plasma.step"
+        && spans.iter().any(|parent| {
+            parent["name"] == "plasma.turn"
+                && parent["spanId"] == span["parentSpanId"]
+                && parent["traceId"] == span["traceId"]
+        })));
+    for outcome in ["cancelled", "completed", "failed"] {
+        assert!(
+            spans
+                .iter()
+                .any(|span| span["name"] == "plasma.provider.attempt"
+                    && span["attributes"]
+                        .as_array()
+                        .is_some_and(|attrs| attrs.iter().any(|attr| {
+                            attr["key"] == "outcome" && attr["value"]["stringValue"] == outcome
+                        }))
+                    && spans.iter().any(|parent| parent["name"] == "plasma.turn"
+                        && parent["spanId"] == span["parentSpanId"]
+                        && parent["traceId"] == span["traceId"])),
+            "missing attempt: {outcome}"
+        );
+    }
+    assert!(metrics.iter().any(|batch| {
+        batch["resourceMetrics"][0]["scopeMetrics"][0]["metrics"]
+            .as_array()
+            .is_some_and(|points| !points.is_empty())
+    }));
+    let exported = serde_json::to_string(&(records, traces, metrics))?;
+    for private in [
+        "secret-key-sentinel",
+        "private-prompt-sentinel",
+        "survived",
+        "provider-error-sentinel",
+        &r.password,
+        &endpoint,
+        &fake.url,
+        &id,
+    ] {
+        assert!(
+            !exported.contains(private),
+            "collector received private data"
+        );
     }
     Ok(())
 }
