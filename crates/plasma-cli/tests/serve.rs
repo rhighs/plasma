@@ -717,6 +717,17 @@ fn tui_exit_leaves_the_server_and_a_second_launch_reuses_it() -> R {
 }
 
 #[test]
+fn the_tui_is_told_to_follow_the_registration_of_a_restarted_server() -> R {
+    let env = Env::new()?;
+    let (h, _) = env.launch_and_leave(&env.root.join("w"), "tui")?;
+    assert_eq!(
+        h["registrationFile"].as_str().map(PathBuf::from),
+        Some(env.registration())
+    );
+    Ok(())
+}
+
+#[test]
 fn force_stop_refuses_a_pid_reused_after_the_registration() -> R {
     let env = Env::new()?;
     let mut other = Proc(Command::new("sleep").arg("30").spawn()?);
