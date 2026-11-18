@@ -666,7 +666,7 @@ async fn a_repeated_request_id_admits_once() -> Test {
 }
 
 #[tokio::test]
-async fn a_restart_marks_the_turn_interrupted_and_retry_runs_it() -> Test {
+async fn a_restart_marks_the_turn_interrupted_and_resumes_it() -> Test {
     let e = env()?;
     let (url, _) = serve(vec![hang(&[])]).await?;
     let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
@@ -677,11 +677,12 @@ async fn a_restart_marks_the_turn_interrupted_and_retry_runs_it() -> Test {
 
     let (url, _) = serve(vec![text("recovered")]).await?;
     let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let r = k.reader().await?;
-    assert_eq!(r.session(&sid)?.val.map(|s| s.status), Some("idle".into()));
-    let evs = r.aggregate(&sid)?;
+    let mut rx = k.subscribe();
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    let evs = k.reader().await?.aggregate(&sid)?;
     let done = of(&evs, kind::TURN_FINISHED);
-    assert_eq!(done.len(), 1);
+    assert_eq!(done.len(), 2);
+    assert_eq!(done[1].data["reason"], "stop");
     assert_eq!(done[0].data["reason"], "interrupted");
     assert_eq!(done[0].data["by"], "restart");
     assert_eq!(done[0].data["retryable"], true);
@@ -699,10 +700,6 @@ async fn a_restart_marks_the_turn_interrupted_and_retry_runs_it() -> Test {
         failed[0].data["message_id"],
         of(&evs, kind::STEP_STARTED)[0].data["message_id"]
     );
-
-    let mut rx = k.subscribe();
-    assert_eq!(k.retry(&sid).await?, Admission::Started);
-    until(&mut rx, kind::TURN_FINISHED).await?;
     let msgs = k.reader().await?.messages(&sid)?.val;
     assert_eq!(
         texts(&msgs).last(),
@@ -1653,8 +1650,10 @@ async fn a_restart_marks_a_running_task_interrupted_and_restart_reruns_it() -> T
     k.shutdown().await;
     drop(k);
 
-    let (url, _) = serve(vec![text("second try"), text("noted")]).await?;
+    let (url, _) = serve(vec![text("resumed"), text("second try"), text("noted")]).await?;
     let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let mut rx = k.subscribe();
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
     let t = k.tasks(&sid)?.remove(0);
     assert_eq!(t.status, "cancelled");
     assert!(t.error.as_deref().is_some_and(|m| m.contains("restarted")));
@@ -3718,7 +3717,7 @@ async fn a_queued_skill_command_survives_a_restart() -> Test {
     k.shutdown().await;
     drop(k);
 
-    let (url, _) = serve(vec![text("noted")]).await?;
+    let (url, _) = serve(vec![text("resumed"), text("noted")]).await?;
     let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
     let wait = async {
         loop {

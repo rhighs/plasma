@@ -376,8 +376,8 @@ pub struct Attachment {
 
 impl Kernel {
     /// Opens the store and marks every turn a previous process left running
-    /// as interrupted. Only the prompts still queued behind those turns run
-    /// again, in order.
+    /// as interrupted. Each interrupted top-level turn runs again, then the
+    /// prompts still queued behind it, in order.
     pub fn compaction_buffer(&self) -> Buffer {
         self.inner.cfg.buffer
     }
@@ -1435,8 +1435,8 @@ fn write_loop(
     }
 }
 
-/// Interrupt running turns and requeue undelivered top-level prompts,
-/// including those admitted while idle.
+/// Interrupt running turns, retry the top-level ones that started, and
+/// requeue undelivered top-level prompts, including those admitted while idle.
 fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
     let read = store.reader()?;
     let mut queued = Vec::new();
@@ -1496,6 +1496,12 @@ fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
                 json!({ "status": "idle" }),
             ));
             store.append(out)?;
+            let started = evs
+                .iter()
+                .any(|e| e.kind == kind::TURN_STARTED && e.data["turn_id"] == turn_id);
+            if s.parent_id.is_none() && started {
+                queued.push((s.id.clone(), Job::default()));
+            }
         }
         if s.parent_id.is_some() {
             continue;

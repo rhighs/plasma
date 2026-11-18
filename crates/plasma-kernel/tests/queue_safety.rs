@@ -365,10 +365,14 @@ async fn restart_uses_captured_attachments_and_delivery_metadata() {
     std::fs::write(&path, "changed bytes").unwrap();
     let recovered = Kernel::open(&dir.path().join("original"), replay.config(&dir)).unwrap();
     replay.received(2).await;
-    let sent = replay.requests.lock().unwrap()[1].to_string();
+    let resumed = replay.requests.lock().unwrap()[1].to_string();
+    assert!(!resumed.contains("use snapshot"));
+    replay.gate.add_permits(2);
+    replay.received(3).await;
+    let sent = replay.requests.lock().unwrap()[2].to_string();
     assert!(sent.contains("original bytes"));
     assert!(!sent.contains("changed bytes"));
-    replay.gate.add_permits(2);
+    replay.gate.add_permits(1);
     idle(&recovered, &sid).await;
     assert_eq!(
         recovered
@@ -383,7 +387,7 @@ async fn restart_uses_captured_attachments_and_delivery_metadata() {
         1
     );
     let receipt = recovered.input(&sid, "snapshot").await.unwrap().unwrap();
-    assert_consumed(&recovered, &sid, &receipt, "nextTurn").await;
+    assert_consumed(&recovered, &sid, &receipt, "steer").await;
     assert_eq!(receipt["intent"], "steer");
     assert_eq!(receipt["admission"], "steering");
     let prior = events
