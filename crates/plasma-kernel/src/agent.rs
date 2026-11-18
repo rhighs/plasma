@@ -8,6 +8,32 @@ use serde_json::{Value, json};
 
 pub const NAME: &str = "agent";
 
+pub(crate) fn slug(name: &str, sid: &str) -> String {
+    let mut out = String::new();
+    let mut separator = false;
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() {
+            if separator && !out.is_empty() {
+                out.push('-');
+            }
+            out.push(ch.to_ascii_lowercase());
+            separator = false;
+        } else {
+            separator = true;
+        }
+    }
+    out.truncate(48);
+    if out.is_empty() {
+        return sid
+            .strip_prefix("ses_")
+            .unwrap_or(sid)
+            .chars()
+            .take(8)
+            .collect();
+    }
+    out.trim_end_matches('-').to_owned()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Def {
     pub name: String,

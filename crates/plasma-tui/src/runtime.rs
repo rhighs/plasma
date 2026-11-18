@@ -3420,6 +3420,7 @@ mod mouse_tests {
             agents: (0..10)
                 .map(|i| agents::AgentRow {
                     name: String::new(),
+                    resumed: false,
                     title: String::new(),
                     status: TaskStatus::Running,
                     started: 0.0,

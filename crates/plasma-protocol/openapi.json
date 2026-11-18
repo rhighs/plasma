@@ -33297,6 +33297,10 @@
           "background": {
             "type": "boolean"
           },
+          "slug": {
+            "type": ["string", "null"],
+            "description": "The saved agent label, separate from the task and session IDs."
+          },
           "kind": {
             "type": "string",
             "enum": ["agent", "shell", "resumed"]

@@ -538,6 +538,7 @@ fn running_subagents_spin_until_they_can_commit_as_finished_rows() -> Test {
         transcript::SubagentBlock {
             id: blocks[0].id.clone(),
             task: &finished,
+            name: blocks[0].name.clone(),
         },
         blocks[1].clone(),
     ];
@@ -777,7 +778,8 @@ fn a_finished_subagent_commits_once_without_a_following_answer() -> Test {
     let plan = renderer.plan(&blocks, &subs, false, 400.0, 80);
     assert!(plan.tail.is_empty(), "a completed sub must not stay pinned");
     let output = all_text(&transcript::commit_lines(&plan));
-    assert!(output.contains("sub · review the patch"), "{output}");
+    assert!(output.contains("review the patch"), "{output}");
+    assert!(!output.contains("sub ·"), "{output}");
     renderer.mark_committed(&plan.commit_ids());
     let next = renderer.plan(&blocks, &subs, false, 500.0, 80);
     assert!(next.commit.is_empty());

@@ -11,6 +11,7 @@ struct SessionCreated {
     directory: String,
     model: Option<String>,
     agent: Option<String>,
+    slug: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -19,6 +20,7 @@ struct SessionUpdated {
     directory: Option<String>,
     model: Option<String>,
     agent: Option<String>,
+    slug: Option<String>,
     status: Option<String>,
     metadata: Option<Value>,
 }
@@ -58,10 +60,10 @@ pub(crate) fn apply(tx: &Transaction<'_>, ev: &Event) -> Result<()> {
         kind::SESSION_CREATED => {
             let d = SessionCreated::deserialize(&ev.data)?;
             tx.prepare_cached(
-                "INSERT INTO sessions (id, parent_id, title, directory, model, agent, status, created, updated)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'idle', ?7, ?7) ON CONFLICT (id) DO NOTHING",
+                "INSERT INTO sessions (id, parent_id, title, directory, model, agent, status, created, updated, slug)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'idle', ?7, ?7, ?8) ON CONFLICT (id) DO NOTHING",
             )?
-            .execute(params![sid, d.parent_id, d.title, d.directory, d.model, d.agent, ev.created])?;
+            .execute(params![sid, d.parent_id, d.title, d.directory, d.model, d.agent, ev.created, d.slug])?;
             tx.prepare_cached("UPDATE aggregates SET deleted = 0 WHERE id = ?1")?
                 .execute([sid])?;
         }
@@ -71,7 +73,7 @@ pub(crate) fn apply(tx: &Transaction<'_>, ev: &Event) -> Result<()> {
                 "UPDATE sessions SET title = coalesce(?2, title), model = coalesce(?3, model),
                  agent = coalesce(?4, agent), status = coalesce(?5, status),
                  directory = coalesce(?7, directory), metadata = coalesce(?8, metadata),
-                 updated = ?6 WHERE id = ?1",
+                 slug = coalesce(slug, ?9), updated = ?6 WHERE id = ?1",
             )?
             .execute(params![
                 sid,
@@ -81,7 +83,8 @@ pub(crate) fn apply(tx: &Transaction<'_>, ev: &Event) -> Result<()> {
                 d.status,
                 ev.created,
                 d.directory,
-                d.metadata.map(|m| m.to_string())
+                d.metadata.map(|m| m.to_string()),
+                d.slug
             ])?;
         }
         kind::SESSION_DELETED => {

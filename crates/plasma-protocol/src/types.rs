@@ -1019,6 +1019,8 @@ pub struct TaskInfo {
     #[serde(default)]
     pub agent: Option<String>,
     #[serde(default)]
+    pub slug: Option<String>,
+    #[serde(default)]
     pub model: Option<String>,
     pub background: bool,
     /// `agent`, `shell` or `resumed`; absent from older servers.

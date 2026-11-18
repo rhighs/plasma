@@ -21,6 +21,8 @@ pub struct Task {
     pub parent_id: String,
     pub session_id: String,
     pub agent: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slug: Option<String>,
     /// `agent`, `shell` or `resumed`.
     #[serde(default = "agent_kind")]
     pub kind: String,
@@ -349,6 +351,7 @@ impl Kernel {
         let t = Task {
             id: id("task"),
             parent_id: parent.to_owned(),
+            slug: self.session(&child)?.slug,
             session_id: child,
             agent: def.map_or(DEFAULT, |d| &d.name).to_owned(),
             kind: agent_kind(),

@@ -349,3 +349,35 @@ fn resumed_sessions_show_queued_and_blocked_without_counting_as_running() {
         }
     }
 }
+
+#[test]
+fn matching_slugs_show_session_ids_in_the_panel_and_transcript() {
+    let mut state = fixture::ready();
+    let tasks = ["ses_one", "ses_two"].map(|id| {
+        let mut task = fixture::task(
+            id,
+            "ses_1",
+            id,
+            "Review a patch",
+            TaskStatus::Running,
+            100.0,
+            100.0,
+        );
+        task.slug = Some("reviewer".into());
+        task
+    });
+    update(
+        &mut state,
+        Msg::TasksLoaded {
+            session_id: "ses_1".into(),
+            tasks: tasks.into(),
+        },
+    );
+    let panel = agents::panel(&state);
+    let blocks = plasma_tui::transcript::subagents(&state.workflow, state.active_session());
+    for (index, name) in ["reviewer (one)", "reviewer (two)"].into_iter().enumerate() {
+        assert_eq!(panel.agents[index + 1].name, name);
+        assert_eq!(blocks[index].name, name);
+        assert_eq!(blocks[index].task.slug.as_deref(), Some("reviewer"));
+    }
+}

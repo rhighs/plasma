@@ -83,6 +83,7 @@ pub fn commit_lines(plan: &Plan) -> Vec<Line<'static>> {
 pub struct SubagentBlock<'a> {
     pub id: BlockId,
     pub task: &'a TaskInfo,
+    pub name: String,
 }
 
 impl SubagentBlock<'_> {
@@ -217,11 +218,25 @@ pub fn subagents<'a>(workflow: &'a WorkflowState, active: Option<&str>) -> Vec<S
             .total_cmp(&right.time.created)
             .then_with(|| left.id.cmp(&right.id))
     });
+    let names: Vec<_> = tasks
+        .iter()
+        .map(|task| crate::agents::task_name(task))
+        .collect();
+    let mut counts = std::collections::HashMap::new();
+    for name in &names {
+        *counts.entry(name.as_str()).or_insert(0) += 1;
+    }
     tasks
         .into_iter()
-        .map(|task| SubagentBlock {
+        .zip(&names)
+        .map(|(task, name)| SubagentBlock {
             id: BlockId::new(format!("subagent:{}", task.id), 0),
             task,
+            name: if counts[name.as_str()] > 1 {
+                crate::agents::with_short_id(name, task.session_id.as_deref().unwrap_or(&task.id))
+            } else {
+                name.clone()
+            },
         })
         .collect()
 }
@@ -350,7 +365,7 @@ enum CacheKey {
         started: u64,
         completed: Option<u64>,
         title: usize,
-        agent: usize,
+        name: String,
         result: usize,
     },
     /// Output that moves with the clock, such as a live tool run.
@@ -612,7 +627,7 @@ impl Renderer {
                 started: block.started().to_bits(),
                 completed: block.task.time.completed.map(f64::to_bits),
                 title: block.task.title.len(),
-                agent: block.task.agent.as_ref().map_or(0, String::len),
+                name: block.name.clone(),
                 result: block.task.result.as_ref().map_or(0, String::len),
             },
             Item::Subagent(_) => CacheKey::Live,
@@ -1322,12 +1337,27 @@ impl Renderer {
         let mut header = vec![
             Span::styled(format!("{glyph} "), theme.style(tone)),
             Span::styled(
-                if resumed { "resumed" } else { "sub" },
+                one_line(&block.name),
                 theme.style(TextRole::Primary).add_modifier(Modifier::BOLD),
             ),
-            Span::styled(separator.clone(), theme.style(TextRole::Faint)),
-            Span::styled(one_line(&task.title), theme.style(TextRole::Dim)),
         ];
+        if resumed {
+            header.push(Span::styled(
+                separator.clone(),
+                theme.style(TextRole::Faint),
+            ));
+            header.push(Span::styled("resumed", theme.style(TextRole::Dim)));
+        }
+        if task.slug.as_ref().is_some_and(|slug| slug != &task.title) {
+            header.push(Span::styled(
+                separator.clone(),
+                theme.style(TextRole::Faint),
+            ));
+            header.push(Span::styled(
+                one_line(&task.title),
+                theme.style(TextRole::Dim),
+            ));
+        }
         if task.status != TaskStatus::Completed {
             header.push(Span::styled(separator, theme.style(TextRole::Faint)));
             header.push(Span::styled(label, theme.style(tone)));

@@ -44,6 +44,7 @@ impl Kernel {
             parent_id: sid.to_owned(),
             session_id: String::new(),
             agent: "shell".into(),
+            slug: None,
             kind: "shell".into(),
             title: title(&cmd),
             prompt: cmd,

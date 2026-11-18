@@ -664,6 +664,8 @@ impl Kernel {
             self.resolve(m).await?;
         }
         let sid = session_id()?;
+        let slug = (s.parent_id.is_some() || s.agent.is_some())
+            .then(|| agent::slug(s.agent.as_deref().unwrap_or(&s.title), &sid));
         self.append(vec![ev(
             &sid,
             kind::SESSION_CREATED,
@@ -673,6 +675,7 @@ impl Kernel {
                 "directory": s.directory,
                 "model": s.model,
                 "agent": s.agent,
+                "slug": slug,
             }),
         )])
         .await?;

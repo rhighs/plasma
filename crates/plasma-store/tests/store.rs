@@ -95,7 +95,7 @@ fn rebuild_matches_live_projection() -> R {
             "e3",
             "s1",
             kind::SESSION_UPDATED,
-            json!({ "model": "m", "status": "running" }),
+            json!({ "model": "m", "status": "running", "slug": "reviewer" }),
         ),
         ev(
             "e4",
@@ -151,6 +151,7 @@ fn rebuild_matches_live_projection() -> R {
     let reader = store.reader()?;
     let live = state(&reader)?;
     assert_eq!(live.0.len(), 1);
+    assert_eq!(live.0[0].slug.as_deref(), Some("reviewer"));
     let msgs = &live.1[0].1;
     assert_eq!(
         msgs.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),

@@ -2004,6 +2004,23 @@ async fn native_workflow_children_use_the_selected_model_and_effort() -> Test {
         assert_eq!(requests[i]["model"], *model, "request {i}");
         assert_eq!(requests[i]["reasoning_effort"], *effort, "request {i}");
         assert_eq!(tasks[i].model.as_deref(), Some(*stored));
+        assert_eq!(
+            tasks[i].slug.as_deref(),
+            Some(if (2..=4).contains(&i) {
+                "worker"
+            } else {
+                "reply-done"
+            })
+        );
+        assert_eq!(
+            k.reader()
+                .await?
+                .session(&tasks[i].session_id)?
+                .val
+                .ok_or("missing child")?
+                .slug,
+            tasks[i].slug
+        );
         assert_eq!(tasks[i].status, "completed");
         assert_eq!(
             detail.steps[i].task_id.as_deref(),
@@ -3843,6 +3860,18 @@ async fn resume_follows_an_existing_turn_without_starting_another() -> Test {
     turn(&k, &mut rx, &parent, "parent", "resume it").await?;
     let task = task_status(&k, &parent, "running").await?;
     assert_eq!(task.kind, "resumed");
+    assert_eq!(task.slug.as_deref(), Some("t"));
+    k.set_title(&child, "renamed").await?;
+    assert_eq!(
+        k.reader()
+            .await?
+            .session(&child)?
+            .val
+            .ok_or("missing child")?
+            .slug
+            .as_deref(),
+        Some("t")
+    );
     assert_eq!(task.session_id, child);
     assert_eq!(task.call_id.as_deref(), Some("resume"));
     assert_eq!(k.tasks(&parent)?.len(), 1);

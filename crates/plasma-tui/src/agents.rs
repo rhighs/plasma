@@ -16,7 +16,7 @@ use plasma_tui_core::transcript::tool_detail;
 use plasma_tui_core::{AppState, AssistantPart, MessageKind, ToolStatus};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 const MARGIN: u16 = 2;
@@ -25,6 +25,7 @@ const MARGIN: u16 = 2;
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentRow {
     pub name: String,
+    pub resumed: bool,
     pub title: String,
     pub status: TaskStatus,
     pub started: f64,
@@ -62,6 +63,30 @@ impl AgentPanel {
             .filter(|agent| live(agent.status))
             .count()
     }
+}
+
+pub(crate) fn task_name(task: &TaskInfo) -> String {
+    if let Some(slug) = task.slug.as_ref().filter(|slug| !slug.is_empty()) {
+        return slug.clone();
+    }
+    if !task.title.trim().is_empty() {
+        return task.title.trim().to_owned();
+    }
+    short_id(task.session_id.as_deref().unwrap_or(&task.id))
+}
+
+fn short_id(id: &str) -> String {
+    if let Some(legacy) = id.strip_prefix("ses_") {
+        return legacy
+            .get(legacy.len().saturating_sub(8)..)
+            .unwrap_or(legacy)
+            .to_owned();
+    }
+    id.chars().take(8).collect()
+}
+
+pub(crate) fn with_short_id(name: &str, id: &str) -> String {
+    format!("{name} ({})", short_id(id))
 }
 
 fn live(status: TaskStatus) -> bool {
@@ -111,6 +136,7 @@ pub fn panel(state: &AppState) -> AgentPanel {
             0,
             AgentRow {
                 name: "main".to_string(),
+                resumed: false,
                 title: summary
                     .and_then(|session| session.title.clone())
                     .unwrap_or_else(|| root.to_string()),
@@ -133,6 +159,17 @@ pub fn panel(state: &AppState) -> AgentPanel {
                 current: root == active,
             },
         );
+    }
+    let mut counts = HashMap::new();
+    for row in &agents {
+        *counts.entry(row.name.clone()).or_insert(0) += 1;
+    }
+    for row in &mut agents {
+        if counts[&row.name] > 1
+            && let Some(id) = &row.session_id
+        {
+            row.name = with_short_id(&row.name, id);
+        }
     }
     AgentPanel { agents }
 }
@@ -181,13 +218,13 @@ fn collect(
             })
             .unwrap_or_default();
         out.push(AgentRow {
-            name: if task.kind.as_deref() == Some("resumed") {
-                "resumed"
-            } else {
-                "sub"
-            }
-            .into(),
-            title: task.title.clone(),
+            name: task_name(task),
+            resumed: task.kind.as_deref() == Some("resumed"),
+            title: task
+                .slug
+                .as_ref()
+                .filter(|slug| *slug != &task.title)
+                .map_or_else(String::new, |_| task.title.clone()),
             status: task.status,
             started: started(task),
             completed: task.time.completed,
@@ -330,9 +367,7 @@ fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> L
     };
     let running = live(agent.status);
     let (mark, role) = match agent.status {
-        TaskStatus::Running if agent.name == "resumed" => {
-            (spinner(now, theme), TextRole::ResumedRunning)
-        }
+        TaskStatus::Running if agent.resumed => (spinner(now, theme), TextRole::ResumedRunning),
         TaskStatus::Running => (spinner(now, theme), TextRole::Running),
         TaskStatus::Waiting => (theme.bullet(), TextRole::Waiting),
         TaskStatus::Completed => (theme.check(), TextRole::Done),
@@ -369,15 +404,26 @@ fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> L
                 theme.style(TextRole::Dim)
             },
         ),
-        Span::styled(separator.clone(), theme.style(TextRole::Faint)),
-        Span::styled(sanitise(&agent.title), theme.style(TextRole::Dim)),
     ];
+    for label in [
+        agent.resumed.then_some("resumed"),
+        (!agent.title.is_empty()).then_some(&agent.title),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        spans.push(Span::styled(
+            separator.clone(),
+            theme.style(TextRole::Faint),
+        ));
+        spans.push(Span::styled(sanitise(label), theme.style(TextRole::Dim)));
+    }
     if agent.status == TaskStatus::Waiting {
         spans.push(Span::styled(
             format!("{separator}needs you · enter"),
             theme.style(TextRole::Waiting),
         ));
-    } else if agent.name == "resumed"
+    } else if agent.resumed
         && matches!(
             agent.status,
             TaskStatus::Pending | TaskStatus::Blocked | TaskStatus::Ready

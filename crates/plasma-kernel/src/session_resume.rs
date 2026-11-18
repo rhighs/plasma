@@ -120,6 +120,21 @@ impl Kernel {
                 attached.push(json!({"id": child.id, "task": t.id, "status": t.status}));
                 continue;
             }
+            let slug = match child.slug {
+                Some(slug) => slug,
+                None => {
+                    let name = child.agent.as_deref().filter(|name| *name != "build");
+                    let slug = crate::agent::slug(name.unwrap_or(&child.title), &child.id);
+                    self.append(vec![crate::ev(
+                        &child.id,
+                        kind::SESSION_UPDATED,
+                        json!({"slug": slug}),
+                    )])
+                    .await
+                    .map_err(fail)?;
+                    slug
+                }
+            };
             let time = now();
             let t = Task {
                 id: id("task"),
@@ -127,6 +142,7 @@ impl Kernel {
                 session_id: child.id,
                 agent: child.agent.unwrap_or_else(|| "build".into()),
                 kind: "resumed".into(),
+                slug: Some(slug),
                 title: child.title,
                 prompt: prompt.into(),
                 model: child.model,

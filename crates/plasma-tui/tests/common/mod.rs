@@ -223,6 +223,7 @@ pub fn task(
         status,
         dependencies: Vec::new(),
         agent: Some("explore".to_string()),
+        slug: None,
         model: None,
         background: true,
         kind: None,

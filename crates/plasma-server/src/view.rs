@@ -485,6 +485,7 @@ pub fn task(t: &Task, usage: Option<&Totals>) -> Value {
         "status": t.status,
         "dependencies": [],
         "agent": t.agent,
+        "slug": t.slug,
         "model": t.model,
         "background": t.background,
         "kind": t.kind,

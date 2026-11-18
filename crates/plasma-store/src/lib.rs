@@ -39,6 +39,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0002_grants.sql"),
     include_str!("../migrations/0003_session_metadata.sql"),
     include_str!("../migrations/0004_event_type.sql"),
+    include_str!("../migrations/0005_agent_slug.sql"),
 ];
 const EVENT_SELECT: &str =
     "SELECT stream_seq, id, aggregate_id, aggregate_seq, type, version, data, created FROM events";
@@ -141,6 +142,7 @@ pub struct Session {
     pub directory: String,
     pub model: Option<String>,
     pub agent: Option<String>,
+    pub slug: Option<String>,
     pub status: String,
     pub created: i64,
     pub updated: i64,
@@ -337,7 +339,7 @@ impl Reader {
     pub fn sessions(&self) -> Result<Snapshot<Vec<Session>>> {
         self.snapshot(|tx| {
             let mut stmt = tx.prepare_cached(
-                "SELECT id, parent_id, title, directory, model, agent, status, created, updated, metadata
+                "SELECT id, parent_id, title, directory, model, agent, status, created, updated, metadata, slug
                  FROM sessions ORDER BY created, id",
             )?;
             let rows = stmt.query_map([], session)?;
@@ -348,7 +350,7 @@ impl Reader {
     pub fn session(&self, id: &str) -> Result<Snapshot<Option<Session>>> {
         self.snapshot(|tx| {
             let mut stmt = tx.prepare_cached(
-                "SELECT id, parent_id, title, directory, model, agent, status, created, updated, metadata
+                "SELECT id, parent_id, title, directory, model, agent, status, created, updated, metadata, slug
                  FROM sessions WHERE id = ?1",
             )?;
             let mut rows = stmt.query_map([id], session)?;
@@ -668,6 +670,7 @@ fn session(r: &Row<'_>) -> rusqlite::Result<Session> {
         metadata: r
             .get::<_, Option<String>>(9)?
             .and_then(|m| serde_json::from_str(&m).ok()),
+        slug: r.get(10)?,
     })
 }
 
