@@ -2,6 +2,11 @@
 
 All notable changes to Plasma. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [Unreleased]
+
+- **skills:** Discover `SKILL.md` folders under `~/.plasma/skills` and `.plasma/skills` as slash commands. The frontmatter name defaults to the folder name. Global skills need no approval; project skills require local `plasma skill approve <folder>` and reapproval after bundle changes. Project skills can't override built-in or global commands.
+- **tui:** Show `Loading skill /name…` below the invocation, then update the line when loading succeeds, fails or is canceled. Keep the skill body collapsed by default.
+
 ## [0.2.0] - 2026-11-16
 
 ### Features
@@ -45,11 +50,10 @@ All notable changes to Plasma. Generated from conventional commits with `git cli
 - **provider:** Chat models get the latest step's reasoning back, so they continue a plan instead of re-planning each step
 - **tui:** Enter runs a slash command as typed and only tab completes it, slash names are scored before rows are built, and /reload is gone
 - **kernel:** Parse and expand SKILL.md templates with uses, arguments, mentions and commands
-- **kernel:** Skill capsules imported from harnesses, directories, git and https tarballs, digest-verified and pinned per project, with plasma capsule
 - **cli:** Plasma ask prints only the final reply, with --max-chars and --json-schema, and help shrinks to one compact block with one-line usage errors
 - **cli:** Plasma login and logout take any key provider, such as gemini or opencode-go, storing the key through the server
-- **server:** Skills run by /name through session.command, with command and skill lists, [skills] settings and capsule operations
-- **tui:** Skills in /settings with capsule toggles, /update-capsules, argument hints and a skill(name) strip; /skills inserts /name instead of an @ mention
+- **server:** Skills run by /name through session.command, with command and skill lists, [skills] settings
+- **tui:** Skills in /settings with argument hints; /skills inserts /name into the draft
 - Improve diagnostics and transcript rendering
 - **workflow:** Report squads through native Endurance host effects
 - **inspect:** Visualize retained context partitions
@@ -133,7 +137,6 @@ All notable changes to Plasma. Generated from conventional commits with `git cli
 - Slim server, cli, mcp, tools, provider, protocol, workflow and store suites by about 40%
 - **tui:** Cut duplicate, cosmetic and near-identical renderer tests by 42%
 - **kernel:** The skill tool loads by name only with [skills] model on, stays bounded with 200 skills, and leaves the prefix byte-identical when off
-- **cli:** Capsules import, toggle and update through the real server and plasma capsule
 - **kernel:** Avoid expect in wording validation
 - **tui:** Wait for idle turns in history resume coverage
 - **tui:** Keep tmux session check lint clean

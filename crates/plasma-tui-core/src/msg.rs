@@ -374,10 +374,6 @@ pub enum Msg {
         settings: plasma_protocol::SkillSettings,
         saved: bool,
     },
-    /// A `capsule.list` response.
-    CapsulesLoaded(plasma_protocol::CapsuleList),
-    /// What enabling, disabling or updating capsules did.
-    CapsulesChanged(Vec<plasma_protocol::CapsuleChanged>),
     /// An `aclp.server.test` answer, or why it failed.
     AclpTested {
         name: String,
@@ -677,14 +673,7 @@ pub enum Effect {
     },
     FetchSkills,
     FetchSkillSettings,
-    FetchCapsules,
     SetSkillSettings(plasma_protocol::SkillSettingsPatch),
-    SetCapsule {
-        name: String,
-        enabled: bool,
-    },
-    /// `/update-capsules`: fetch every capsule from its source again.
-    UpdateCapsules,
     FetchMcp,
     FetchStems,
     RunStem {

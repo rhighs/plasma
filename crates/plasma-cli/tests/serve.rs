@@ -541,52 +541,49 @@ fn login_stores_a_provider_key_through_the_server_and_logout_removes_it() -> R {
 }
 
 #[test]
-fn capsules_import_toggle_and_update_through_the_server_and_the_cli() -> R {
+fn skill_approval_is_local_and_enables_project_commands() -> R {
     let env = Env::new()?;
-    let skill = env.root.join("home/.codex/skills/hello");
-    std::fs::create_dir_all(&skill)?;
-    std::fs::write(
-        skill.join("SKILL.md"),
-        "---\ndescription: Hi\n---\nSay hi.\n",
-    )?;
-    env.launch_and_leave(&env.root.join("w"), "a")?;
+    let work = env.root.join("w");
+    for (folder, text) in [
+        (env.root.join("home/.plasma/skills/hello"), "Say hi."),
+        (work.join(".plasma/skills/ship"), "Ship it."),
+        (work.join(".plasma/skills/draft"), "Draft it."),
+    ] {
+        std::fs::create_dir_all(&folder)?;
+        std::fs::write(folder.join("SKILL.md"), text)?;
+    }
+    let bin = Path::new(env!("CARGO_BIN_EXE_plasma"));
+    let approve = |name| -> R<Output> {
+        Ok(env
+            .cmd(bin, &work, "approve", &["skill", "approve", name])?
+            .output()?)
+    };
+    assert!(!approve("missing")?.status.success());
+    let out = approve("ship")?;
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!env.registration().exists());
+
+    env.launch_and_leave(&work, "a")?;
     let r = env.reg()?;
-    let call = |method: &str, path: &str, body: &str| -> R<(u16, Value)> {
-        let (status, raw) = http(&r.url, &r.password, method, path, body)?;
-        let json = raw.split_once("\r\n\r\n").map_or("", |(_, b)| b);
-        Ok((status, serde_json::from_str(json).unwrap_or(Value::Null)))
-    };
-    let names = |v: &Value| -> Vec<String> {
-        v["data"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|c| c["name"].as_str().map(str::to_owned))
-            .collect()
-    };
-    let (_, list) = call("GET", "/api/capsule", "")?;
-    let fresh = list["data"]["sources"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|s| s["id"] == "codex" && s["imported"] == false && s["count"] == 1);
-    assert!(fresh, "{list}");
-    let (status, set) = call("PATCH", "/api/capsule/codex", r#"{"enabled":true}"#)?;
-    assert_eq!(status, 200, "{set}");
-    assert_eq!(set["data"]["diff"]["added"], serde_json::json!(["hello"]));
-    let (_, commands) = call("GET", "/api/command", "")?;
-    assert_eq!(names(&commands), ["review", "init", "hello"]);
-    let (status, _) = call("PATCH", "/api/capsule/nope", r#"{"enabled":true}"#)?;
-    assert_eq!(status, 404);
+    let (status, raw) = http(&r.url, &r.password, "GET", "/api/command", "")?;
+    assert_eq!(status, 200, "{raw}");
+    let (_, body) = raw.split_once("\r\n\r\n").ok_or("no response body")?;
+    let json: Value = serde_json::from_str(body)?;
+    let data = json["data"].as_array().ok_or("no command list")?;
+    let names: Vec<_> = data.iter().filter_map(|c| c["name"].as_str()).collect();
+    assert_eq!(names, ["review", "init", "hello", "ship"]);
 
-    assert!(env.run(&["capsule", "disable", "codex"])?.status.success());
-    let (_, commands) = call("GET", "/api/command", "")?;
-    assert_eq!(names(&commands), ["review", "init"]);
-    let (status, updated) = call("POST", "/api/capsule/update", "{}")?;
-    assert_eq!(status, 200, "{updated}");
-    assert_eq!(names(&updated), ["codex"]);
-
-    let (status, _) = call("POST", "/api/skill/settings", r#"{"model":true}"#)?;
+    let (status, _) = http(
+        &r.url,
+        &r.password,
+        "POST",
+        "/api/skill/settings",
+        r#"{"model":true}"#,
+    )?;
     assert_eq!(status, 200);
     let cfg = std::fs::read_to_string(env.root.join("home/.plasma/config.toml"))?;
     assert!(cfg.contains("[skills]\nmodel = true\n"), "{cfg}");

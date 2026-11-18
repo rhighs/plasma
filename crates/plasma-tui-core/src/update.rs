@@ -14,7 +14,7 @@ use crate::session::SessionStatus;
 use crate::settings::{Setting, step_theme};
 use crate::slash::{self, tell, warn};
 use crate::transcript::{MESSAGE_WINDOW, MessageKind, PAGE_SIZE, TranscriptMessage};
-use crate::transcript::{ToolInput, ToolStatus};
+use crate::transcript::{SkillLoadStatus, ToolInput, ToolStatus};
 use crate::workflow::{
     ApprovalDecision, ApprovalDialog, WorkflowDialog, definition_digest, script_digest,
 };
@@ -764,9 +764,7 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     (None, Some(id @ ("info:fast" | "info:ultracode" | "info:reasoning here"))) => {
                         session_setting(state, id)
                     }
-                    (None, Some(id)) if id.starts_with("skill:") || id.starts_with("capsule:") => {
-                        session_setting(state, id)
-                    }
+                    (None, Some(id)) if id.starts_with("skill:") => session_setting(state, id),
                     _ => Vec::new(),
                 }
             }
@@ -840,15 +838,6 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             );
             state.catalog.commands.begin();
             vec![Effect::FetchCommands]
-        }
-        Msg::CapsulesLoaded(list) => {
-            state.capsules = list;
-            Vec::new()
-        }
-        Msg::CapsulesChanged(changed) => {
-            capsules_changed(state, &changed);
-            state.catalog.commands.begin();
-            vec![Effect::FetchCapsules, Effect::FetchCommands]
         }
         Msg::AclpChanged => {
             if let Some(surface) = state.overlays.surface_mut(Overlay::Aclp) {
@@ -1176,23 +1165,6 @@ fn session_setting(state: &mut AppState, id: &str) -> Vec<Effect> {
             };
             vec![Effect::SetSkillSettings(patch)]
         }
-        id if id.starts_with("capsule:") => {
-            let name = &id["capsule:".len()..];
-            let on = state
-                .capsules
-                .capsules
-                .iter()
-                .find(|c| c.name == name)
-                .is_some_and(|c| c.state != "disabled");
-            tell(
-                state,
-                &format!("{} {name}", if on { "disabling" } else { "enabling" }),
-            );
-            vec![Effect::SetCapsule {
-                name: name.to_string(),
-                enabled: !on,
-            }]
-        }
         id if id.starts_with("key:") => {
             tell(
                 state,
@@ -1201,44 +1173,6 @@ fn session_setting(state: &mut AppState, id: &str) -> Vec<Effect> {
             Vec::new()
         }
         _ => Vec::new(),
-    }
-}
-
-/// One notice for what enabling or updating capsules changed.
-fn capsules_changed(state: &mut AppState, changed: &[plasma_protocol::CapsuleChanged]) {
-    if changed.is_empty() {
-        tell(state, "no capsules to update");
-        return;
-    }
-    let mut failed = false;
-    let lines: Vec<String> = changed
-        .iter()
-        .map(|c| {
-            if let Some(e) = &c.error {
-                failed = true;
-                return format!("{} failed: {e}", c.name);
-            }
-            let Some(d) = &c.diff else {
-                return format!("{} saved", c.name);
-            };
-            let mut parts: Vec<String> = d.added.iter().map(|s| format!("+{s}")).collect();
-            parts.extend(d.changed.iter().map(|s| format!("~{s}")));
-            parts.extend(d.removed.iter().map(|s| format!("-{s}")));
-            if !d.commands.is_empty() {
-                parts.push(format!("new commands: {}", d.commands.join(", ")));
-            }
-            if parts.is_empty() {
-                format!("{} unchanged", c.name)
-            } else {
-                format!("{} {}", c.name, parts.join(" "))
-            }
-        })
-        .collect();
-    let text = lines.join("; ");
-    if failed {
-        warn(state, &text);
-    } else {
-        tell(state, &text);
     }
 }
 
@@ -1490,12 +1424,6 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
                 .blocks(plasma_protocol::client::SKILL_SETTINGS_GET.id)
             {
                 effects.push(Effect::FetchSkillSettings);
-            }
-            if !state
-                .unsupported
-                .blocks(plasma_protocol::client::CAPSULE_LIST.id)
-            {
-                effects.push(Effect::FetchCapsules);
             }
         }
         Overlay::Themes | Overlay::Answer | Overlay::Goal | Overlay::Form | Overlay::Import => {}
@@ -3140,6 +3068,29 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             Some(data) => inbox_delivered(state, event.created, &data),
             None => Vec::new(),
         },
+        "skill.loading" | "skill.loaded" | "skill.failed" | "skill.canceled" => {
+            let status = match event.event_type.as_str() {
+                "skill.loading" => SkillLoadStatus::Loading,
+                "skill.loaded" => SkillLoadStatus::Loaded,
+                "skill.failed" => SkillLoadStatus::Failed,
+                _ => SkillLoadStatus::Canceled,
+            };
+            let session_id = event
+                .data
+                .get("sessionID")
+                .and_then(Value::as_str)
+                .or_else(|| event.durable.as_ref().map(|e| e.aggregate_id.as_str()));
+            if let Some(session_id) = session_id
+                && in_transcript_scope(state, session_id)
+                && let Some(name) = event.data.get("name").and_then(Value::as_str)
+                && !name.trim().is_empty()
+            {
+                state
+                    .transcript
+                    .skill_load(session_id, &event.id, event.created, name, status);
+            }
+            Vec::new()
+        }
         "session.hook.decided" => {
             if let Some(data) = decode::<HookDecided>(event)
                 && in_transcript_scope(state, &data.session_id)

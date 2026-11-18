@@ -1136,12 +1136,12 @@ fn a_skill_typed_before_any_session_creates_one_and_then_runs() -> Test {
 }
 
 #[test]
-fn settings_toggle_skills_and_capsules_and_update_capsules_reports_changes() -> Test {
+fn settings_toggle_skills() -> Test {
     let mut state = common::ready();
     state.unsupported = plasma_tui_core::Unsupported(&[]);
     assert_eq!(
         submitted(&mut state, "/settings"),
-        [Effect::FetchSkillSettings, Effect::FetchCapsules]
+        [Effect::FetchSkillSettings]
     );
     update(
         &mut state,
@@ -1152,13 +1152,6 @@ fn settings_toggle_skills_and_capsules_and_update_capsules_reports_changes() -> 
             saved: false,
         },
     );
-    update(
-        &mut state,
-        Msg::CapsulesLoaded(serde_json::from_value(serde_json::json!({
-            "capsules": [{ "name": "team", "scope": "global", "state": "enabled", "skills": ["a", "b"] }],
-            "sources": [{ "id": "codex", "label": "Codex", "scope": "global", "count": 3, "imported": false, "enabled": false }],
-        }))?),
-    );
     let rows =
         plasma_tui_core::surface_rows(&state, state.overlays.top_surface().ok_or("no settings")?)
             .items()
@@ -1166,14 +1159,6 @@ fn settings_toggle_skills_and_capsules_and_update_capsules_reports_changes() -> 
     let row = |id: &str| rows.iter().find(|r| r.id == id).map(|r| r.detail.clone());
     assert_eq!(row("skill:enabled"), Some(Some("on".into())));
     assert_eq!(row("skill:model"), Some(Some("off".into())));
-    assert_eq!(
-        row("capsule:team"),
-        Some(Some("enabled · 2 skills · global".into()))
-    );
-    assert_eq!(
-        row("capsule:codex"),
-        Some(Some("not imported · 3 skills from Codex".into()))
-    );
     let pick = |state: &mut plasma_tui_core::AppState, id: &str| {
         let Some(surface) = state.overlays.top_surface() else {
             return Vec::new();
@@ -1197,42 +1182,60 @@ fn settings_toggle_skills_and_capsules_and_update_capsules_reports_changes() -> 
             }
         )]
     );
-    assert_eq!(
-        pick(&mut state, "capsule:team"),
-        [Effect::SetCapsule {
-            name: "team".into(),
-            enabled: false,
-        }]
-    );
-    assert_eq!(
-        pick(&mut state, "capsule:codex"),
-        [Effect::SetCapsule {
-            name: "codex".into(),
-            enabled: true,
-        }]
-    );
+    Ok(())
+}
 
-    assert_eq!(
-        submitted(&mut state, "/update-capsules"),
-        [Effect::UpdateCapsules]
-    );
-    let effects = update(
-        &mut state,
-        Msg::CapsulesChanged(serde_json::from_value(serde_json::json!([
-            { "name": "team", "diff": { "added": ["c"], "removed": [], "changed": ["a"], "commands": ["c: !`ls`"] } },
-            { "name": "web", "error": "clone failed" },
-        ]))?),
-    );
-    assert_eq!(effects, [Effect::FetchCapsules, Effect::FetchCommands]);
-    let notice = state
-        .notice
-        .as_ref()
-        .map(|n| n.text.clone())
-        .unwrap_or_default();
-    assert_eq!(
-        notice,
-        "team +c ~a new commands: c: !`ls`; web failed: clone failed"
-    );
+#[test]
+fn skill_load_outcomes_replace_the_loading_line() -> Test {
+    for (kind, label) in [
+        ("skill.loaded", "Loaded skill /review"),
+        ("skill.failed", "Failed to load skill /review"),
+        ("skill.canceled", "Canceled loading skill /review"),
+    ] {
+        let mut state = ready();
+        let loading = serde_json::from_value(serde_json::json!({
+            "id": "load", "type": "skill.loading", "created": 1001.0,
+            "data": { "name": "review" },
+            "durable": { "aggregateID": "ses_1", "seq": 1, "version": 1 }
+        }))?;
+        send(&mut state, loading);
+        let blocks = state.blocks();
+        let [row] = blocks.as_slice() else {
+            return Err("expected one loading row".into());
+        };
+        assert!(
+            matches!(&row.kind, BlockKind::Notice { text } if text == "Loading skill /review…")
+        );
+        assert!(!row.complete);
+        let id = row.id.clone();
+
+        send_json(
+            &mut state,
+            "other",
+            kind,
+            1002.0,
+            serde_json::json!({ "sessionID": "ses_other", "name": "review" }),
+        )?;
+        assert!(!state.transcript.has_session("ses_other"));
+        send_json(
+            &mut state,
+            "end",
+            kind,
+            1003.0,
+            serde_json::json!({ "sessionID": "ses_1", "name": "review" }),
+        )?;
+        let blocks = state.blocks();
+        let [row] = blocks.as_slice() else {
+            return Err("expected one finished row".into());
+        };
+        assert_eq!(row.id, id);
+        assert!(row.complete);
+        if kind == "skill.failed" {
+            assert!(matches!(&row.kind, BlockKind::Failed { text } if text == label));
+        } else {
+            assert!(matches!(&row.kind, BlockKind::Notice { text } if text == label));
+        }
+    }
     Ok(())
 }
 

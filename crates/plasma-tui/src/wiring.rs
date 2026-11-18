@@ -893,21 +893,6 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 saved: true,
             },
         ),
-        Effect::FetchCapsules => client
-            .capsules(location)
-            .await
-            .map_or_else(|error| failed(error.to_string()), Msg::CapsulesLoaded),
-        Effect::SetCapsule { name, enabled } => client
-            .set_capsule(&name, enabled, location)
-            .await
-            .map_or_else(
-                |error| failed(error.to_string()),
-                |changed| Msg::CapsulesChanged(vec![changed]),
-            ),
-        Effect::UpdateCapsules => client
-            .update_capsules(location)
-            .await
-            .map_or_else(|error| failed(error.to_string()), Msg::CapsulesChanged),
         Effect::FetchAclp if !supported(ACLP_LIST.id) => Msg::AclpLoaded(Vec::new()),
         Effect::FetchAclp => client.aclp(location).await.map_or_else(
             |error| catalog_failed(CatalogPart::Aclp, error),
@@ -1312,8 +1297,6 @@ pub fn is_ordered(effect: &Effect) -> bool {
             | Effect::ExportSession { .. }
             | Effect::FetchSkills
             | Effect::FetchSkillSettings
-            | Effect::FetchCapsules
-            | Effect::UpdateCapsules
             | Effect::FetchMcp
             | Effect::FetchStems
             | Effect::FetchAclp

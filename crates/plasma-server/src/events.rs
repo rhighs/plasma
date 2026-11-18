@@ -226,6 +226,10 @@ impl Translator {
                     ),
                 ]
             }
+            "skill.loading" | "skill.loaded" | "skill.failed" | "skill.canceled" => vec![(
+                e.kind.as_str(),
+                json!({ "sessionID": sid, "name": d["name"], "turnID": d["turn_id"] }),
+            )],
             kind::HOOK_DECISION => view::hook_message(e)
                 .map(|m| {
                     vec![(

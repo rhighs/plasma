@@ -245,7 +245,12 @@ A cell's key comes from its environment variable, else from `~/.local/share/plas
 
 ## Skills
 
-A skill is a `SKILL.md` prompt template you run as `/name args` (see [cli](cli.md) for `plasma capsule`, which imports them). `/review` and `/init` are built in; capsule skills follow, global before project, and never replace a built-in.
+Put each skill in its own folder:
+
+- Global: `~/.plasma/skills/<folder>/SKILL.md`. Global skills appear in slash completion and run as soon as Plasma discovers them. For example, an installed `~/.plasma/skills/superflow/SKILL.md` is ready to use as `/superflow brainstorm` without separate registration.
+- Project: `.plasma/skills/<folder>/SKILL.md` at the repository root. Review the skill and its supporting files, then run `plasma skill approve <folder>` from the repository. Approval is local to this machine. Until approved, the skill doesn't appear in slash completion and can't run. Adding, editing, renaming or removing any bundled file, including `SKILL.md`, requires reapproval.
+
+Keep supporting files alongside `SKILL.md` or in subfolders of the skill folder. The `name` in `SKILL.md` frontmatter sets the slash command; if omitted or empty, Plasma uses the folder name. For example, `.plasma/skills/checks/SKILL.md` with `name: check-release` runs as `/check-release`, but you approve it with `plasma skill approve checks`. A project skill can't replace a built-in command or a global skill, even after approval. `/review` and `/init` are built-in skills.
 
 ```toml
 [skills]
@@ -253,7 +258,9 @@ enabled = true    # off: no skill commands, nothing loaded
 model = false     # on: the model may load skills itself with the `skill` tool
 ```
 
-`/settings` changes both, writing them here, and they apply at once; it also lists each capsule and each harness not yet imported, and enter turns one on or off (importing it first). `/update-capsules` fetches every capsule from its source again. The typed `/name args` stays in the transcript, with the expansion behind a `→ skill(name)` strip. Each `` !`cmd` `` in a skill runs in the session's directory under the session's permission rules (a prompt, or nothing with `--yolo`), and a denied command fails the turn. `$ARGUMENTS` and `$1`…`$9` are shell-quoted inside a command. The `skill` tool lists the first 50 skill names and leaves out skills marked `disable-model-invocation: true`.
+Change both settings in `/settings`; they apply at once. Run a skill as `/name args` or use `/skills` to insert its command into the draft. See [the transcript display](tui-interfaces.md#skill-invocations).
+
+Each `` !`cmd` `` in a skill runs in the session's directory under the session's permission rules (a prompt, or nothing with `--yolo`), and a denied command fails the turn. `$ARGUMENTS` and `$1`…`$9` are shell-quoted inside a command. The `skill` tool lists the first 50 skill names and leaves out skills marked `disable-model-invocation: true`.
 
 ## Agents and workflows
 

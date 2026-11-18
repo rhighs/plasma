@@ -346,7 +346,6 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
             }
             aclp::reload(app, &dir())?;
             mcp::reload(app, &dir()).await?;
-            app.k.reload_skills();
             Ok(Value::Null)
         }
         "session.background" => Ok(Value::Null),
@@ -429,9 +428,7 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
         | "experimental.mcp.disconnect") => mcp::handle(app, o, p, &dir(), body).await,
         o if o.starts_with("stem.") => stem::handle(app, o, p, body).await,
         o @ ("command.list" | "skill.list" | "session.command" | "skill.settings.get"
-        | "skill.settings.set" | "capsule.list" | "capsule.set" | "capsule.update") => {
-            skills::handle(app, o, p, &dir(), body).await
-        }
+        | "skill.settings.set") => skills::handle(app, o, p, &dir(), body).await,
         o if o.starts_with("integration.") => login::handle(app, o, p, &dir(), body).await,
         "session.list" => {
             let asc = asc(q)?;

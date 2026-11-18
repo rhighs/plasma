@@ -243,7 +243,6 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 | Command | Aliases | Key | Source | What it does |
 |---|---|---|---|---|
 | `/skills` |  |  | client | Browse skills; enter starts its /name in the draft. |
-| `/update-capsules` |  |  | client | Fetch every skill capsule from its source again. |
 | `/inspect` |  |  | client | Inspect session usage, context and integrations. |
 | `/mcp [add\|import\|remove\|login\|logout <name>]` | `/mcps` |  | client | MCP servers: enter connects or disconnects, a adds, e edits, d deletes, i imports, l logs in, x logs out. |
 | `/stem [new]` | `/stems` |  | client | Stems: scheduled agents; enter opens the latest run, n germinates, r runs, p pauses, m sets the model, d deletes. |

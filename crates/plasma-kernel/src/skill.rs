@@ -7,7 +7,9 @@
 //! inlines `@other-skill` and `@./file`, and replaces each `` !`cmd` `` with
 //! the command's output, which the caller produces.
 
-use std::path::{Path, PathBuf};
+use std::collections::BTreeMap;
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 /// The largest expansion, in bytes; a template that grows past it fails
 /// rather than flooding the request.
@@ -26,6 +28,7 @@ pub struct Skill {
     pub body: String,
     /// The directory `@./file` and commands resolve against.
     pub dir: PathBuf,
+    pub(crate) files: Option<Arc<BTreeMap<PathBuf, Vec<u8>>>>,
 }
 
 /// Parses one skill file. `fallback` names it when the frontmatter does not
@@ -46,6 +49,7 @@ pub fn parse(src: &str, dir: &Path, fallback: &str) -> Option<Skill> {
         model: true,
         body: body.to_owned(),
         dir: dir.to_path_buf(),
+        files: None,
     };
     let lines: Vec<&str> = head.lines().collect();
     let mut i = 0;
@@ -203,7 +207,7 @@ fn one(
             rest = &tail[cmd.len() + 3..];
         } else if let Some(word) = mention(&rest[..at], tail) {
             if let Some(file) = word.strip_prefix("./") {
-                out.push_str(&include(&s.dir, file)?);
+                out.push_str(&include(s, file)?);
             } else if skills.iter().any(|x| x.name == word) {
                 one(word, args, skills, run, stack, out)?;
             } else {
@@ -266,10 +270,28 @@ fn substitute(text: &str, args: &str, shell: bool) -> String {
 
 /// A file the skill ships, resolved inside its directory: a path that leaves
 /// it, directly or through a symlink, is refused.
-fn include(dir: &Path, rel: &str) -> Result<String, String> {
-    let root = dir
+fn include(skill: &Skill, rel: &str) -> Result<String, String> {
+    if let Some(files) = &skill.files {
+        let mut path = PathBuf::new();
+        for component in Path::new(rel).components() {
+            match component {
+                Component::Normal(name) => path.push(name),
+                Component::CurDir => (),
+                Component::ParentDir if path.pop() => (),
+                _ => return Err(format!("@./{rel} is outside the skill's directory")),
+            }
+        }
+        let bytes = files
+            .get(&path)
+            .ok_or_else(|| format!("@./{rel}: file not found"))?;
+        return std::str::from_utf8(bytes)
+            .map(str::to_owned)
+            .map_err(|e| format!("@./{rel}: {e}"));
+    }
+    let root = skill
+        .dir
         .canonicalize()
-        .map_err(|e| format!("{}: {e}", dir.display()))?;
+        .map_err(|e| format!("{}: {e}", skill.dir.display()))?;
     let path = root
         .join(rel)
         .canonicalize()
@@ -293,6 +315,7 @@ mod tests {
             model: true,
             body: body.into(),
             dir: std::env::temp_dir(),
+            files: None,
         }
     }
 

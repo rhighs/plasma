@@ -6,7 +6,6 @@ pub mod agent;
 mod bgshell;
 pub mod bindings;
 pub mod cache;
-pub mod capsule;
 mod compact;
 mod context;
 mod goal;
@@ -193,7 +192,7 @@ pub struct Config {
     /// Seconds east of UTC for stem schedules; the system's when `None`.
     pub utc_offset: Option<i64>,
     pub skills: skills::Settings,
-    /// Where capsule skills come from; `capsule::skills` outside tests.
+    /// Where installed skills come from; `skills::discover` outside tests.
     pub skill_load: skills::Load,
 }
 
@@ -224,7 +223,7 @@ impl Config {
             stem_projects: None,
             utc_offset: None,
             skills: skills::Settings::default(),
-            skill_load: capsule::skills,
+            skill_load: skills::discover,
         }
     }
 }
@@ -300,8 +299,6 @@ struct Inner {
     workflows: Mutex<HashMap<String, plasma_workflow::Control>>,
     stem_seen: Mutex<HashMap<String, stems::Seen>>,
     skill_cfg: std::sync::RwLock<skills::Settings>,
-    /// Built on first use per project root; cleared when skills change.
-    skill_idx: Mutex<HashMap<PathBuf, Arc<skills::Index>>>,
 }
 
 enum Cmd {
@@ -362,9 +359,6 @@ struct Job {
 struct Invocation {
     name: String,
     args: String,
-    /// The skills when it was admitted; `None` after a restart, when the
-    /// index is read again.
-    skills: Option<Arc<skills::Index>>,
 }
 
 #[derive(Clone)]
@@ -476,7 +470,6 @@ impl Kernel {
                 notes: Mutex::new(HashMap::new()),
                 workflows: Mutex::new(HashMap::new()),
                 stem_seen: Mutex::new(HashMap::new()),
-                skill_idx: Mutex::new(HashMap::new()),
             }),
         };
         for (sid, job) in queued {
@@ -778,7 +771,6 @@ impl Kernel {
             command: Some(Invocation {
                 name: name.to_owned(),
                 args: args.to_owned(),
-                skills: Some(idx),
             }),
             ..Job::default()
         };
@@ -800,16 +792,6 @@ impl Kernel {
             .skill_cfg
             .write()
             .unwrap_or_else(PoisonError::into_inner) = s;
-        self.reload_skills();
-    }
-
-    /// Drops every built index, after capsules or settings change.
-    pub fn reload_skills(&self) {
-        self.inner
-            .skill_idx
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
     }
 
     /// The skills `dir`'s project offers; none while `[skills] enabled` is
@@ -818,23 +800,7 @@ impl Kernel {
         if !self.skill_settings().enabled {
             return Arc::default();
         }
-        let root = prompt::root(dir);
-        if let Some(i) = self
-            .inner
-            .skill_idx
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&root)
-        {
-            return Arc::clone(i);
-        }
-        let idx = Arc::new(skills::build(dir, self.inner.cfg.skill_load));
-        self.inner
-            .skill_idx
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(root, Arc::clone(&idx));
-        idx
+        Arc::new(skills::build(&prompt::root(dir), self.inner.cfg.skill_load))
     }
 
     /// Admits a message the model reads like a prompt but the transcript
@@ -1584,7 +1550,6 @@ fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
                         Some(Invocation {
                             name: c.get("name")?.as_str()?.to_owned(),
                             args: c.get("args")?.as_str()?.to_owned(),
-                            skills: None,
                         })
                     }),
                     synthetic: (e.data.get("synthetic") == Some(&json!(true))).then(|| Synthetic {

@@ -381,11 +381,10 @@ impl Kernel {
         out: &mut Outcome,
     ) -> Result<&'static str> {
         let s = self.session(sid)?;
-        let idx = c
-            .skills
-            .clone()
-            .unwrap_or_else(|| self.skills(Path::new(&s.directory)));
         let rules = self.rules(sid, &s.directory)?;
+        let status = |kind| ev(sid, kind, json!({"name": c.name, "turn_id": turn_id}));
+        self.append(vec![status("skill.loading")]).await?;
+        let idx = self.skills(Path::new(&s.directory));
         let run = async {
             let mut outs = Vec::new();
             for cmd in skills::commands(&c.name, &c.args, &idx.skills)? {
@@ -403,13 +402,21 @@ impl Kernel {
             }
             skills::fill(&c.name, &c.args, &idx.skills, outs)
         };
-        let text = match run.await {
+        let result = run.await;
+        if cancel.is_cancelled() {
+            self.append(vec![status("skill.canceled")]).await?;
+            return Ok("interrupted");
+        }
+        let text = match result {
             Ok(t) => t,
-            Err(_) if cancel.is_cancelled() => return Ok("interrupted"),
-            Err(e) => return Err(Error::Invalid(format!("/{}: {e}", c.name))),
+            Err(e) => {
+                self.append(vec![status("skill.failed")]).await?;
+                return Err(Error::Invalid(format!("/{}: {e}", c.name)));
+            }
         };
         let mid = id("msg");
         self.append(vec![
+            status("skill.loaded"),
             ev(
                 sid,
                 kind::MESSAGE_CREATED,

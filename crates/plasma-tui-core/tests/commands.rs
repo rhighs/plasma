@@ -339,7 +339,7 @@ fn settings_change_and_persist_client_preferences() -> Test {
     let mut state = ready();
     assert_eq!(
         submitted(&mut state, "/settings"),
-        [Effect::FetchSkillSettings, Effect::FetchCapsules]
+        [Effect::FetchSkillSettings]
     );
     assert_eq!(state.overlays.top(), Some(Overlay::Settings));
     // Row 0 is the screen.

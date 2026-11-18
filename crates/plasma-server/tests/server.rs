@@ -281,16 +281,16 @@ impl Harness {
     }
 }
 
-/// Skills the test wrote to `<location>/.skills`, never the user's capsules.
+/// Skills the test wrote to `<location>/.skills`, never the user's installed skills.
 fn skill_dir(
     cwd: &std::path::Path,
     _: &[&str],
 ) -> (
-    Vec<(plasma_kernel::capsule::Scope, plasma_kernel::skill::Skill)>,
+    Vec<(plasma_kernel::skills::Scope, plasma_kernel::skill::Skill)>,
     Vec<String>,
 ) {
     let found = plasma_kernel::skill::load(&cwd.join(".skills"));
-    let scope = plasma_kernel::capsule::Scope::Project;
+    let scope = plasma_kernel::skills::Scope::Project;
     (found.into_iter().map(|s| (scope, s)).collect(), Vec::new())
 }
 
@@ -1304,6 +1304,8 @@ async fn skills_list_run_by_slash_and_turn_off_over_http() -> Test {
         "{missing:?}"
     );
     h.client.command(&sid, &run("review", "HEAD~1")).await?;
+    until(&mut ev, "skill.loading").await?;
+    until(&mut ev, "skill.loaded").await?;
     until(&mut ev, "session.execution.succeeded").await?;
     assert!(h.last_body().contains("Input: HEAD~1"), "{}", h.last_body());
     let page = h

@@ -5,8 +5,8 @@ use std::time::Duration;
 use aclp::events::{InputSubmittedParams, ToolRequestedParams};
 use aclp::{Callbacks, Server, ServerOptions};
 use futures_util::future::BoxFuture;
-use plasma_kernel::capsule::Scope;
 use plasma_kernel::skill::Skill;
+use plasma_kernel::skills::Scope;
 use plasma_kernel::{
     Action, Admission, Binding, Config, Delivery, Error, Hook, Kernel, Lifecycle, NewSession,
     OnError, Outcome, Reply, Rule, Rules, Signal, kind, result_schema,
@@ -212,7 +212,7 @@ fn cfg(dir: &Path, url: &str) -> Config {
 }
 
 /// The skills a test wrote to `<session dir>/.skills`, in place of the
-/// user's capsules.
+/// user's installed skills.
 fn skill_dir(cwd: &Path, _: &[&str]) -> (Vec<(Scope, Skill)>, Vec<String>) {
     let found = plasma_kernel::skill::load(&cwd.join(".skills"));
     (

@@ -22,7 +22,6 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 mod aclp;
-mod capsule;
 #[cfg(unix)]
 mod daemon;
 mod diagnostics;
@@ -40,7 +39,8 @@ const HELP: &str = "plasma {v}
   plasma [-c|--continue] [-s|--session <id>] [--inline] [--yolo]
   plasma run|ask [--model <cell>/<model>] <prompt>
   plasma serve|stop|init|trust|doctor|sessions|trace|insights
-  plasma config|login|logout|mcp|aclp|capsule|stem|service <subcommand>
+  plasma config|login|logout|mcp|aclp|stem|service <subcommand>
+  plasma skill approve <name>
   plasma bfm|memory|mem [arguments]
 docs: docs/cli.md";
 
@@ -88,7 +88,7 @@ fn main() -> ExitCode {
             Some("trust") => trust(args.get(1).map(String::as_str)),
             Some("aclp") => aclp::run(&args[1..]).await,
             Some("mcp") => mcp::run(&args[1..]).await,
-            Some("capsule") => capsule::run(&args[1..]).await,
+            Some("skill") => skill(&args[1..]),
             Some("service") => service::main(&args[1..]).await,
             Some("stem") => stem::run(&args[1..]).await,
             Some("sessions") => insights::sessions(&Paths::get()?.data, &args[1..]),
@@ -454,6 +454,18 @@ fn search(s: SearchCfg, creds: &Path) -> Result<Option<Search>, String> {
         key,
         url: s.url,
     }))
+}
+
+fn skill(args: &[String]) -> Result<u8, String> {
+    match args {
+        [action, name] if action == "approve" => {
+            let cwd = std::env::current_dir()
+                .map_err(|e| format!("cannot read the working directory: {e}"))?;
+            plasma_kernel::skills::approve(&cwd, name)?;
+            Ok(0)
+        }
+        _ => Err("usage: plasma skill approve <name>".into()),
+    }
 }
 
 /// `~/.plasma/trusted`: one absolute directory per line.

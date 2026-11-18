@@ -357,13 +357,6 @@ pub const COMMANDS: &[CommandSpec] = &[
         "browse skills; enter starts its /name in the draft",
     ),
     client(
-        "update-capsules",
-        &[],
-        Group::Tools,
-        "",
-        "fetch every skill capsule from its source again",
-    ),
-    client(
         "inspect",
         &[],
         Group::Tools,
@@ -451,7 +444,6 @@ pub fn available(unsupported: Unsupported, name: &str) -> bool {
         "btw" => &[&client::SESSION_GENERATE],
         "context" => &[&client::SESSION_CONTEXT],
         "skills" => &[&client::SKILL_LIST],
-        "update-capsules" => &[&client::CAPSULE_UPDATE],
         "mcp" => &[&client::MCP_LIST],
         "aclp" => &[&client::ACLP_LIST],
         "stem" => &[&client::STEM_LIST],

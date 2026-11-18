@@ -113,9 +113,9 @@ A turn runs steps until the model stops; one step is one model call (`crates/pla
 
 ## Skills (Rust)
 
-`plasma_kernel::skill` parses and expands `SKILL.md`; `capsule` keeps plasma's copies; `skills` indexes the built-in skills (`review`, `init`) and the enabled capsules per project root, built at server start and dropped by `location.reload`, capsule operations and `skill.settings.set`.
+`plasma_kernel::skill` parses and expands `SKILL.md`. `skills` discovers [skill folders](settings.md#skills) under `~/.plasma/skills` and the repository's `.plasma/skills`. It indexes built-in skills first, then global skills, then project skills with matching local approval. An earlier command takes precedence over a project skill with the same name.
 
-- `session.command` resolves the skill at admission and queues it like a prompt (`prompt.queued` carries `command: {name, args}`, so a restart requeues it). It never steers a running turn.
+- `session.command` resolves the skill at admission and queues it like a prompt (`prompt.queued` carries `command: {name, args}`, so a restart requeues it). It never steers a running turn. The kernel checks availability again before expanding a queued skill, so a bundle change while it waits still requires reapproval.
 - At turn start the typed `/name args` is the user message. The skill's `` !`cmd` `` lines, found in its raw text before substitution, run as `shell` calls under the session's rules, then the expansion is appended as a synthetic user message with `metadata.source = "skill"`. A failed command fails the turn before the model runs.
 - With `[skills] model = true` and at least one model-loadable skill, the `skill` tool joins the cached prefix; otherwise the prefix is byte-identical to a kernel without skills.
 

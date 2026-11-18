@@ -105,11 +105,10 @@ Guidelines applied: `general/rust` (`GEN-RS-001`–`GEN-RS-020`),
 | `skill.list` | GET | `/api/skill` |
 | `skill.settings.get` | GET | `/api/skill/settings` |
 | `skill.settings.set` | POST | `/api/skill/settings` |
-| `capsule.list` | GET | `/api/capsule` |
-| `capsule.set` | PATCH | `/api/capsule/{name}` |
-| `capsule.update` | POST | `/api/capsule/update` |
 
-Kept: 78 of 87 operations.
+Kept: 85 of 94 operations.
+
+`plasma skill approve <folder>` approves a project skill locally, without an HTTP operation.
 
 Context breakdown is a read-only estimate of the next request's shared system/tool
 prefix and projected history, including compaction and cleared or deduplicated
@@ -129,8 +128,7 @@ Task usage retains cumulative cost and tokens; `lastStepTokens` reports only the
 most recent model step with usage. The live agents panel shows that step rather
 than summing the prompt again on every tool round trip.
 
-Capsule imports support Agents, Codex, opencode and Pi. MCP imports support
-Codex, opencode and Endurance.
+MCP imports support Codex, opencode and Endurance.
 
 ## Deferred HTTP operations
 
@@ -146,7 +144,7 @@ Codex, opencode and Endurance.
 | `integration.command.connect` | POST | `/api/integration/{integrationID}/connect/command` |
 | `integration.command.status` | GET | `/api/integration/{integrationID}/connect/command/{attemptID}` |
 
-Deferred: 9 of 87 operations.
+Deferred: 9 of 94 operations.
 
 ## Kept events
 
@@ -188,12 +186,18 @@ Deferred: 9 of 87 operations.
 | `session.tool.progress` | SSE live or durable |
 | `session.tool.success` | SSE live or durable |
 | `session.updated` | SSE live or durable |
+| `skill.canceled` | Durable skill load status |
+| `skill.failed` | Durable skill load status |
+| `skill.loaded` | Durable skill load status |
+| `skill.loading` | Durable skill load status |
 | `task.updated` | SSE live or durable |
 | `workflow.run.updated` | SSE live or durable |
 | `workflow.step.updated` | SSE live or durable |
 
-Kept: 37 events. There are no deferred events: every event the TUI reducer
-handles belongs to the conversation loop or orchestration.
+Kept: 43 events. There are no deferred events: every event the TUI reducer
+handles belongs to the conversation loop or orchestration. The skill lifecycle
+events (`skill.loading`, `skill.loaded`, `skill.failed`, `skill.canceled`)
+update the [skill status line](tui-interfaces.md#skill-invocations).
 
 Failure events `session.step.failed` and `session.execution.failed` may include
 `cause` (`type`: `provider` or `execution`, `message`, `retryable`, optional HTTP
@@ -264,9 +268,8 @@ None. A deferred surface emits no events because its emitters are deleted with i
 | `review` | server skill |
 | `init` | server skill |
 | `skills` | client |
-| `update-capsules` | client |
 
-Kept: 35 commands.
+Kept: 37 commands.
 
 ## Deferred TUI commands
 

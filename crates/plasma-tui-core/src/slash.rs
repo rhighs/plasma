@@ -101,10 +101,6 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
         "models" => models(state, arguments),
         "agents" => agents(state, arguments),
         "skills" => push_overlay(state, Overlay::Skills),
-        "update-capsules" => {
-            tell(state, "updating skill capsules");
-            vec![Effect::UpdateCapsules]
-        }
         "inspect" => push_overlay(state, Overlay::Inspect),
         "search" => push_overlay(state, Overlay::Search),
         "mcp" => mcp(state, arguments),

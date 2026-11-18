@@ -62,7 +62,7 @@ pub use settings::{Setting, Settings, THEMES};
 pub use transcript::{
     Assistant, AssistantPart, Block, BlockId, BlockKind, Emission, FileChange, HookEffect,
     HookNote, MESSAGE_WINDOW, MessageKind, OMITTED_LINE, PAGE_SIZE, RECENT_MESSAGES, ReasoningPart,
-    TextPart, ToolCall, ToolInput, ToolPart, ToolRunBlock, ToolStatus, Transcript,
+    SkillLoadStatus, TextPart, ToolCall, ToolInput, ToolPart, ToolRunBlock, ToolStatus, Transcript,
     TranscriptMessage,
 };
 pub use update::{CONNECTION_LOST, update};

@@ -261,6 +261,10 @@ pub enum MessageKind {
         name: String,
         text: String,
     },
+    SkillLoad {
+        name: String,
+        status: SkillLoadStatus,
+    },
     Notice {
         text: String,
     },
@@ -360,6 +364,14 @@ impl HookNote {
             effect,
         })
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkillLoadStatus {
+    Loading,
+    Loaded,
+    Failed,
+    Canceled,
 }
 
 /// One retained message.
@@ -1244,6 +1256,41 @@ impl Transcript {
         Some(session.messages.remove(index))
     }
 
+    pub(crate) fn skill_load(
+        &mut self,
+        session_id: &str,
+        event_id: &str,
+        created: f64,
+        name: &str,
+        status: SkillLoadStatus,
+    ) {
+        // A session runs one slash command at a time. Update only the pending
+        // row, so another invocation of the same skill gets its own row.
+        let pending = (status != SkillLoadStatus::Loading)
+            .then(|| {
+                self.messages(session_id).iter().rev().find(|message| {
+                    matches!(&message.kind, MessageKind::SkillLoad {
+                        name: pending_name,
+                        status: SkillLoadStatus::Loading,
+                    } if pending_name == name)
+                })
+            })
+            .flatten();
+        self.upsert(
+            session_id,
+            TranscriptMessage {
+                id: pending.map_or_else(|| format!("skill-load:{event_id}"), |row| row.id.clone()),
+                created: pending.map_or(created, |row| row.created),
+                kind: MessageKind::SkillLoad {
+                    name: name.to_string(),
+                    status,
+                },
+                local: true,
+                revision: 0,
+            },
+        );
+    }
+
     /// Append a client notice and return its stable local ID.
     pub fn append_notice(&mut self, session_id: &str, created: f64, text: &str) -> String {
         let id = self.local_id("notice");
@@ -1739,6 +1786,28 @@ fn message_blocks(message: &TranscriptMessage, reasoning_visible: bool) -> Vec<B
             complete: !message.local,
             version: message.revision,
         }),
+        MessageKind::SkillLoad { name, status } => {
+            let kind = match status {
+                SkillLoadStatus::Loading => BlockKind::Notice {
+                    text: format!("Loading skill /{name}…"),
+                },
+                SkillLoadStatus::Loaded => BlockKind::Notice {
+                    text: format!("Loaded skill /{name}"),
+                },
+                SkillLoadStatus::Failed => BlockKind::Failed {
+                    text: format!("Failed to load skill /{name}"),
+                },
+                SkillLoadStatus::Canceled => BlockKind::Notice {
+                    text: format!("Canceled loading skill /{name}"),
+                },
+            };
+            blocks.push(Block {
+                id: BlockId::new(message.id.clone(), 0),
+                kind,
+                complete: *status != SkillLoadStatus::Loading,
+                version: message.revision,
+            });
+        }
         // A notice carries no interactive affordance: a permission record,
         // a shell echo or a connection line is final as soon as it exists.
         MessageKind::Notice { text } => blocks.push(Block {
