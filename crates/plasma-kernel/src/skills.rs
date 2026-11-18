@@ -418,7 +418,10 @@ mod tests {
         std::fs::write(&guide, "approved").map_err(|e| e.to_string())?;
         let mut approved = BTreeMap::new();
         assert!(approved_project(&root, &approved).is_empty());
-        approved.insert(bundle.to_str().unwrap().into(), project_skill(&bundle)?.1);
+        approved.insert(
+            bundle.to_str().ok_or("invalid skill path")?.into(),
+            project_skill(&bundle)?.1,
+        );
         let loaded: Vec<_> = approved_project(&root, &approved)
             .into_iter()
             .map(|(_, skill)| skill)
