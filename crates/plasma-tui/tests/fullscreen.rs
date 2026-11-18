@@ -396,7 +396,7 @@ fn opening_children_keeps_main_siblings_and_the_current_session_visible() -> Tes
                     assert!(
                         matches!((prompt, main, research, review),
                             (Some(prompt), Some(main), Some(research), Some(review))
-                                if main == 0 && main < research && research < review && review < prompt),
+                                if prompt < main && main < research && research < review),
                         "{rows:#?}"
                     );
                     let selected = rows.iter().position(|row| row.contains(&current.title));

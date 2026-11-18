@@ -1,4 +1,4 @@
-//! The agents panel at the top of the live view, and the working line: the
+//! The agents panel below the prompt, and the working line: the
 //! agents of the active session that still run, as a tree with nested agents
 //! under the agent that spawned them. A finished agent leaves the panel.
 //!
