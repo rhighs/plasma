@@ -350,17 +350,10 @@ fn overlay_accept_switches_sessions_fills_the_palette_and_picks_a_model() -> Tes
     );
     update(&mut state, Msg::ModelsLoaded(vec![model("m1", "p")?]));
     let effects = update(&mut state, Msg::OverlayAccept);
-    let [
-        Effect::SwitchModel { model, session_id },
-        Effect::PersistModel(slug),
-    ] = effects.as_slice()
-    else {
-        return Err("picking a model switches it and remembers it".into());
+    let [Effect::SelectModel(selection)] = effects.as_slice() else {
+        return Err("picking a model updates the shared choice".into());
     };
-    assert_eq!(session_id, "ses_2");
-    assert_eq!(model.id, "m1");
-    assert_eq!(model.provider_id, "p");
-    assert_eq!(slug, "p/m1");
+    assert_eq!(selection.model, plasma_tui_core::parse_model_slug("p/m1"));
     assert!(state.overlays.is_empty());
     Ok(())
 }

@@ -13,7 +13,7 @@ use crate::transcript::{Block, Emission, Transcript};
 use crate::workflow::WorkflowState;
 use plasma_protocol::{
     AclpInfo, AgentInfo, CommandInfo, FileEntry, FormAnswer, FormField, FormInfo, FormOption,
-    FormValue, IntegrationInfo, LocationInfo, McpServer, ModelInfo, ModelRef, PermissionReply,
+    FormValue, IntegrationInfo, LocationInfo, McpServer, ModelInfo, PermissionReply,
     PermissionRequest, ReferenceInfo, SkillInfo, StemInfo,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -1159,12 +1159,9 @@ pub struct AppState {
     /// The newest `/btw` question and its answer, `None` while it is asked.
     pub btw: Option<(String, Option<String>)>,
     pub pending_details: Option<String>,
-    /// The agent and model the next created session starts with, carried
-    /// from the session `/new` or `/clear` left, or picked before any exists.
+    /// The agent carried from the session `/new` or `/clear` left.
     pub carry: Carry,
-    /// The model picked last, in this or an earlier run; a session created
-    /// without a carried model starts on it.
-    pub preferred_model: Option<ModelRef>,
+    pub model_selection: Option<plasma_protocol::ModelSelection>,
     /// The rejected prompt to resend once a model is picked.
     pub model_retry: Option<String>,
     /// The stem the model list opened from `/stem` sets.
@@ -1189,7 +1186,6 @@ pub struct OAuthCode {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Carry {
     pub agent: Option<String>,
-    pub model: Option<ModelRef>,
 }
 
 /// A status-line notice and whether it reports a failure.

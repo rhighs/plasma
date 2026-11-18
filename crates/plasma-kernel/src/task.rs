@@ -382,7 +382,7 @@ impl Kernel {
                 def.and_then(|d| d.model.clone())
                     .filter(|m| m.contains('/'))
             })
-            .or(p.model);
+            .or(self.selected_for(&p)?);
         if let Some(effort) = effort {
             let selected = model
                 .as_deref()

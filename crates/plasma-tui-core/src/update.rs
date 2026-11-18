@@ -597,10 +597,21 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             Vec::new()
         }
         Msg::ActionCompleted => Vec::new(),
-        Msg::ModelSwitched { .. } => match state.model_retry.take() {
-            Some(rejection_id) => retry_prompt(state, &rejection_id),
-            None => Vec::new(),
-        },
+        Msg::ModelSelectionLoaded(selection) => {
+            apply_model_selection(state, selection);
+            Vec::new()
+        }
+        Msg::ModelSelectionSaved(Ok(selection)) => {
+            apply_model_selection(state, selection);
+            match state.model_retry.take() {
+                Some(rejection_id) => retry_prompt(state, &rejection_id),
+                None => Vec::new(),
+            }
+        }
+        Msg::ModelSelectionSaved(Err(error)) => {
+            warn(state, &error);
+            Vec::new()
+        }
         Msg::ActionFailed { message } => {
             let Some(session_id) = state.active_session.clone() else {
                 return Vec::new();
@@ -2007,19 +2018,21 @@ pub(crate) fn switch_model(
         provider_id: provider_id.to_string(),
         variant,
     };
-    let Some(session_id) = state.active_session.clone() else {
-        state.notice = Some(Notice::info(format!(
-            "the next session starts on {provider_id}/{model_id}"
-        )));
-        state.preferred_model = Some(model.clone());
-        let persist = Effect::PersistModel(crate::session::model_slug(&model));
-        state.carry.model = Some(model);
-        return vec![persist];
-    };
-    state.sessions.set_model(&session_id, model.clone());
-    state.preferred_model = Some(model.clone());
-    let persist = Effect::PersistModel(crate::session::model_slug(&model));
-    vec![Effect::SwitchModel { session_id, model }, persist]
+    let _ = state;
+    vec![Effect::SelectModel(plasma_protocol::ModelSelectionUpdate {
+        model: Some(model),
+        effort: None,
+    })]
+}
+
+fn apply_model_selection(state: &mut AppState, selection: plasma_protocol::ModelSelection) {
+    if state
+        .model_selection
+        .as_ref()
+        .is_none_or(|old| old.revision <= selection.revision)
+    {
+        state.model_selection = Some(selection);
+    }
 }
 
 fn apply_connection(
@@ -2061,6 +2074,7 @@ fn connected(state: &mut AppState) -> Vec<Effect> {
 fn resync(state: &mut AppState) -> Vec<Effect> {
     state.workflow.clear_live();
     let mut effects = refetch_active(state);
+    effects.push(Effect::FetchModelSelection);
     effects.extend(reconcile_inputs(state, true));
     // A request in another session may have been answered while the stream
     // was down; its reply event is lost, so re-read every queue still held.
@@ -2187,17 +2201,6 @@ fn refetch_active(state: &mut AppState) -> Vec<Effect> {
 
 /// The model a session the client creates starts with: the one carried from
 /// the last session, else the preferred one when the server has no default.
-pub(crate) fn new_session_model(state: &AppState) -> Option<plasma_protocol::ModelRef> {
-    state.carry.model.clone().or_else(|| {
-        state
-            .location
-            .config
-            .model
-            .is_none()
-            .then(|| state.preferred_model.clone())
-            .flatten()
-    })
-}
 
 fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
     if state.composer.mode() == Mode::Prompt
@@ -2231,7 +2234,7 @@ fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
         return vec![Effect::CreateSession {
             text: draft,
             agent: state.carry.agent.clone(),
-            model: new_session_model(state),
+            model: None,
         }];
     };
     if state.composer.mode() == Mode::Shell {
@@ -2695,6 +2698,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
     match event.event_type.as_str() {
         "server.connected" => connected(state),
         "stream.reset" => resync(state),
+        "model.selected" => vec![Effect::FetchModelSelection],
         "session.step.started" => match decode::<StepStarted>(event) {
             Some(data) => step_started(state, event, &data),
             None => Vec::new(),

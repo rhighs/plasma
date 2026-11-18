@@ -1970,6 +1970,31 @@ async fn a_request_carries_the_models_output_cap_and_the_configured_effort() -> 
 }
 
 #[tokio::test]
+async fn model_and_effort_choices_apply_to_existing_sessions_and_survive_restart() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![text("a"), text("b")]).await?;
+    let (k, first, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    let second = session(&k, &e).await?;
+    let (model_revision, _) = k.select_model(Some("fake/m2"), None).await?;
+    let (effort_revision, _) = k.select_model(None, Some("low")).await?;
+    assert!(effort_revision > model_revision);
+    turn(&k, &mut rx, &first, "r1", "one").await?;
+    k.shutdown().await;
+
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let mut rx = k.subscribe();
+    turn(&k, &mut rx, &second, "r2", "two").await?;
+    let requests = bodies_of(&bodies)?;
+    assert_eq!(requests.len(), 2);
+    for request in requests {
+        assert_eq!(request["model"], "m2");
+        assert_eq!(request["reasoning_effort"], "low");
+    }
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn native_workflow_children_use_the_selected_model_and_effort() -> Test {
     let e = env()?;
     let agents = e.work.join(".plasma/agents");

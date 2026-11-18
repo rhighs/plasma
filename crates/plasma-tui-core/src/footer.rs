@@ -101,8 +101,8 @@ impl AppState {
             return slug;
         };
         match item.variants.iter().find(|variant| variant.default) {
-            Some(variant) => format!("{slug}#default ({})", variant.id),
-            None => format!("{slug}#default"),
+            Some(variant) => format!("{slug}#{}", variant.id),
+            None => slug,
         }
     }
 
@@ -124,12 +124,12 @@ impl AppState {
                     _ => None,
                 })
         });
-        let selected = summary
-            .and_then(|summary| summary.model.clone())
-            .or_else(|| newest.and_then(|assistant| assistant.model.as_ref().map(model_slug)))
-            .or_else(|| self.carry.model.as_ref().map(model_slug))
-            .or_else(|| self.location.config.model.clone())
-            .or_else(|| self.preferred_model.as_ref().map(model_slug));
+        let selected = match &self.model_selection {
+            Some(selection) => selection.model.as_ref().map(model_slug),
+            None => summary
+                .and_then(|summary| summary.model.clone())
+                .or_else(|| self.location.config.model.clone()),
+        };
         let slug = selected.map(|slug| self.with_effort(slug));
         let mut ancestor = session_id;
         let mut visited = Vec::new();

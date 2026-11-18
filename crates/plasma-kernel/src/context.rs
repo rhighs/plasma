@@ -54,11 +54,9 @@ impl Kernel {
     /// Estimates the retained request without running tools, compacting, or authenticating.
     pub async fn context(&self, sid: &str) -> Result<ContextBreakdown> {
         let s = self.session(sid)?;
-        let model = s
-            .model
-            .as_deref()
-            .or(self.inner.cfg.model.as_deref())
-            .map(|m| self.describe_model(m))
+        let model = self
+            .selected_for(&s)?
+            .map(|m| self.describe_model(&m))
             .transpose()?;
         let sid = sid.to_owned();
         let stored = self.query(move |r| Ok(r.messages(&sid)?.val)).await?;

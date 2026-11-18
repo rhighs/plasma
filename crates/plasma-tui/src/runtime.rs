@@ -63,7 +63,7 @@ pub struct Screen {
     pub popup: Vec<Line<'static>>,
     pub live: Option<Line<'static>>,
     pub pending: Vec<Line<'static>>,
-    /// The running-agents panel above the transcript.
+    /// The running-agents panel below the composer.
     pub agents: Vec<Line<'static>>,
     pub rule: Option<Line<'static>>,
     pub prompt: Vec<Line<'static>>,
@@ -621,10 +621,6 @@ impl Runtime {
             .or(config.session.thinking)
             .unwrap_or(true);
         update(&mut state, Msg::SettingsLoaded(settings));
-        state.preferred_model = crate::state::load_preferences()
-            .model
-            .as_deref()
-            .and_then(plasma_tui_core::parse_model_slug);
         if let Some(session_id) = session_id {
             update(&mut state, Msg::SelectSession { session_id });
         }
@@ -1972,13 +1968,6 @@ impl Runtime {
                 }
                 Effect::ClearScreen => {
                     self.clear_screen();
-                    continue;
-                }
-                Effect::PersistModel(slug) => {
-                    match crate::state::save_model(&slug) {
-                        Ok(()) => self.log.event(&format!("model saved: {slug}")),
-                        Err(error) => self.log.event(&format!("model not saved: {error}")),
-                    }
                     continue;
                 }
                 Effect::PersistSettings(settings) => {

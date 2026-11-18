@@ -9050,6 +9050,17 @@
         "summary": "List browser-safe provider and model metadata"
       }
     },
+    "/api/model/selection": {
+      "get": {
+        "operationId": "model.selection.get",
+        "responses": {"200": {"description": "The shared model and effort", "content": {"application/json": {"schema": {"type": "object"}}}}}
+      },
+      "post": {
+        "operationId": "model.selection.set",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"model": {"type": "object", "properties": {"id": {"type": "string"}, "providerID": {"type": "string"}, "variant": {"type": "string"}}, "required": ["id", "providerID"]}, "effort": {"type": "string"}}}}}},
+        "responses": {"200": {"description": "The saved model and effort", "content": {"application/json": {"schema": {"type": "object"}}}}}
+      }
+    },
     "/api/model": {
       "get": {
         "tags": ["model"],

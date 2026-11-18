@@ -331,10 +331,8 @@ pub enum Msg {
     },
     /// Switch the session switcher between every directory and this one.
     SessionsScope,
-    /// The server accepted a model switch for a session.
-    ModelSwitched {
-        session_id: String,
-    },
+    ModelSelectionLoaded(plasma_protocol::ModelSelection),
+    ModelSelectionSaved(Result<plasma_protocol::ModelSelection, String>),
     /// Scroll the request zone without changing the answer target.
     ScrollRequests {
         delta: isize,
@@ -600,10 +598,8 @@ pub enum Effect {
     Background {
         session_id: String,
     },
-    SwitchModel {
-        session_id: String,
-        model: ModelRef,
-    },
+    FetchModelSelection,
+    SelectModel(plasma_protocol::ModelSelectionUpdate),
     ReplyPermission {
         session_id: String,
         request_id: String,
@@ -630,8 +626,6 @@ pub enum Effect {
     /// Store the settings in `state.toml` and apply the theme. The runtime
     /// performs it.
     PersistSettings(Settings),
-    /// Remember the model last picked, as `provider/model#variant`.
-    PersistModel(String),
     SwitchAgent {
         session_id: String,
         agent: String,

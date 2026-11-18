@@ -2,7 +2,6 @@ use crate::app::AppState;
 use crate::config::ScreenMode;
 use crate::goal::GoalState;
 use crate::settings::screen_label;
-use crate::slash::{current_model, default_effort, efforts};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModeState {
@@ -51,17 +50,6 @@ impl AppState {
 
     pub fn modes(&self) -> Vec<(&'static str, ModeState)> {
         let footer = self.footer();
-        let effort = current_model(self).map(|model| {
-            let loaded = self.catalog.models.loaded;
-            match (&model.variant, efforts(self, &model).is_empty() && loaded) {
-                (_, true) => ModeState::value("none"),
-                (Some(level), _) => ModeState::value(level.clone()),
-                (None, _) => ModeState::value(match default_effort(self, &model) {
-                    Some(level) => format!("{level} (default)"),
-                    None => "default".to_string(),
-                }),
-            }
-        });
         let model = footer
             .model
             .as_deref()
@@ -97,9 +85,6 @@ impl AppState {
             ),
             ("inline", ModeState::flag(self.screen == ScreenMode::Inline)),
         ];
-        if let Some(effort) = effort {
-            rows.push(("effort", effort));
-        }
         if let Some(model) = model {
             rows.push(("models", ModeState::value(model)));
         }

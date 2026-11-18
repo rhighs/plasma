@@ -187,7 +187,7 @@ fn help_opens_the_grouped_sheet_generated_from_the_manifest() {
 }
 
 #[test]
-fn new_leaves_the_session_and_the_next_prompt_carries_its_agent_and_model() -> Test {
+fn new_leaves_the_session_and_the_next_prompt_carries_its_agent() -> Test {
     let mut state = ready();
     update(
         &mut state,
@@ -201,11 +201,7 @@ fn new_leaves_the_session_and_the_next_prompt_carries_its_agent_and_model() -> T
         vec![Effect::CreateSession {
             text: "next task".to_string(),
             agent: Some("build".to_string()),
-            model: Some(ModelRef {
-                id: "m".to_string(),
-                provider_id: "p".to_string(),
-                variant: None,
-            }),
+            model: None,
         }]
     );
     Ok(())
@@ -247,17 +243,10 @@ fn models_opens_the_picker_or_switches_by_name() -> Test {
     let effects = submitted(&mut state, "/models openai/gpt");
     assert_eq!(
         effects,
-        vec![
-            Effect::SwitchModel {
-                session_id: "ses_1".to_string(),
-                model: ModelRef {
-                    id: "gpt".to_string(),
-                    provider_id: "openai".to_string(),
-                    variant: None,
-                },
-            },
-            Effect::PersistModel("openai/gpt".to_string()),
-        ]
+        vec![Effect::SelectModel(plasma_protocol::ModelSelectionUpdate {
+            model: plasma_tui_core::parse_model_slug("openai/gpt"),
+            effort: None,
+        })]
     );
     assert!(submitted(&mut state, "/models nothing-like-it").is_empty());
     assert!(last_notice(&state).contains("no model matches"));
@@ -277,18 +266,12 @@ fn a_model_picked_before_a_session_exists_starts_the_next_session() -> Test {
     let effects = update(&mut state, Msg::OverlayAccept);
     assert_eq!(
         effects,
-        vec![Effect::PersistModel("openai/gpt".to_string())]
+        vec![Effect::SelectModel(plasma_protocol::ModelSelectionUpdate {
+            model: plasma_tui_core::parse_model_slug("openai/gpt"),
+            effort: None
+        })]
     );
     assert_eq!(state.overlays.top(), None);
-    let carried = state.carry.model.clone().ok_or("the pick is carried")?;
-    assert_eq!(
-        format!("{}/{}", carried.provider_id, carried.id),
-        "openai/gpt"
-    );
-    assert_eq!(
-        state.notice.as_ref().map(|notice| notice.text.as_str()),
-        Some("the next session starts on openai/gpt")
-    );
     Ok(())
 }
 
@@ -669,21 +652,28 @@ fn effort_opens_a_picker_and_sets_the_session_models_effort() -> Test {
         other => return Err(format!("{other:?}").into()),
     };
     let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
-    assert_eq!(ids, ["default", "low", "high"]);
+    assert_eq!(ids, ["low", "high"]);
     state.overlays.pop();
     assert_eq!(
         submitted(&mut state, "/effort high"),
-        vec![
-            Effect::SwitchModel {
-                session_id: "ses_1".to_string(),
-                model: ModelRef {
-                    id: "sonnet".to_string(),
-                    provider_id: "anthropic".to_string(),
-                    variant: Some("high".to_string()),
-                },
-            },
-            Effect::PersistModel("anthropic/sonnet#high".to_string()),
-        ]
+        vec![Effect::SelectModel(plasma_protocol::ModelSelectionUpdate {
+            model: None,
+            effort: Some("high".into())
+        })]
+    );
+    update(
+        &mut state,
+        Msg::ModelSelectionSaved(Ok(plasma_protocol::ModelSelection {
+            revision: 2,
+            model: plasma_tui_core::parse_model_slug("anthropic/sonnet#high"),
+        })),
+    );
+    update(
+        &mut state,
+        Msg::ModelSelectionLoaded(plasma_protocol::ModelSelection {
+            revision: 1,
+            model: plasma_tui_core::parse_model_slug("anthropic/sonnet#low"),
+        }),
     );
     assert!(state.notice.is_none());
     assert!(

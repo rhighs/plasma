@@ -119,6 +119,23 @@ pub struct ModelRef {
     pub variant: Option<String>,
 }
 
+/// The daemon's shared model selection, in durable write order.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ModelSelection {
+    pub revision: i64,
+    pub model: Option<ModelRef>,
+}
+
+/// Omitted fields leave the last selection unchanged.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ModelSelectionUpdate {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<ModelRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+}
+
 /// Token accounting for one message or session.
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
