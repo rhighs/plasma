@@ -1454,7 +1454,10 @@ impl Runtime {
             Some(_) if agents == 0 => None,
             Some(0) if delta < 0 => None,
             Some(focus) => Some(focus.saturating_add_signed(delta).min(agents - 1)),
-            None if delta > 0 && panel.running() > 0 && self.state.composer.draft().is_empty() => {
+            None if delta > 0
+                && panel.agents.len() > 1
+                && self.state.composer.draft().is_empty() =>
+            {
                 Some(agents::window(&panel, None, self.view.agent_scroll).start)
             }
             None if delta < 0 => return self.edit(|editor| editor.move_up_or_history()),

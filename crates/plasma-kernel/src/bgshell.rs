@@ -53,6 +53,7 @@ impl Kernel {
             attempt: 1,
             result: None,
             error: None,
+            call_id: None,
             log: Some(log.to_string_lossy().into_owned()),
             created: at,
             updated: at,

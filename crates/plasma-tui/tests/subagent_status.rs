@@ -298,3 +298,54 @@ fn subagent_time_stays_at_the_right_edge_beside_token_counts() {
         }
     }
 }
+
+#[test]
+fn resumed_sessions_show_queued_and_blocked_without_counting_as_running() {
+    let mut state = fixture::ready();
+    let make = |id, title, status| {
+        let mut task = fixture::task(id, "ses_1", id, title, status, 100.0, 100.0);
+        task.kind = Some("resumed".into());
+        task
+    };
+    update(
+        &mut state,
+        Msg::TasksLoaded {
+            session_id: "ses_1".into(),
+            tasks: vec![
+                make("a", "Replay", TaskStatus::Pending),
+                make("b", "Telemetry", TaskStatus::Blocked),
+                make("c", "Suggestions", TaskStatus::Running),
+                make("d", "Finished", TaskStatus::Completed),
+            ],
+        },
+    );
+    let panel = agents::panel(&state);
+    assert_eq!(panel.agents.len(), 4);
+    assert_eq!(panel.running_subs(), 1);
+    for tier in [
+        ColorTier::TrueColor,
+        ColorTier::Ansi256,
+        ColorTier::Ansi16,
+        ColorTier::Mono,
+    ] {
+        for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let theme = Theme::new(tier, glyph, true);
+            let lines = agents::panel_lines(&panel, None, None, 200.0, 100, theme);
+            let text: Vec<String> = lines
+                .iter()
+                .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+                .collect();
+            assert!(
+                text.iter()
+                    .any(|line| line.contains("resumed") && line.contains("queued"))
+            );
+            assert!(
+                text.iter()
+                    .any(|line| line.contains("resumed") && line.contains("blocked"))
+            );
+            assert!(lines.iter().flat_map(|line| &line.spans).any(|s| s.content
+                == format!("{} ", agents::spinner(200.0, theme))
+                && s.style == theme.style(plasma_tui::theme::TextRole::ResumedRunning)));
+        }
+    }
+}

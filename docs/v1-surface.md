@@ -285,3 +285,12 @@ Kept: 37 commands.
 | `context` | context breakdown is deferred |
 
 Deferred: 8 commands.
+
+### Resuming sessions as subagents
+
+Ask Plasma to resume named existing sessions here. Plasma previews the selected
+session IDs before resuming a broad selection. The `session_resume` tool accepts
+those IDs and a continuation prompt; without a prompt it just previews them.
+An active turn is followed instead of prompted again. Each attachment keeps the
+original session and directory and appears in the Agents tree and on the tool's
+transcript entry. A purple spinner and the `resumed` label mark active work.

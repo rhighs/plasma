@@ -33299,8 +33299,9 @@
           },
           "kind": {
             "type": "string",
-            "enum": ["agent", "shell"]
+            "enum": ["agent", "shell", "resumed"]
           },
+          "callID": { "type": ["string", "null"] },
           "isolation": {
             "type": "string",
             "enum": ["worktree"]

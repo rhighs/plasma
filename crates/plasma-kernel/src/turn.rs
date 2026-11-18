@@ -24,7 +24,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     AgentSpec, Error, Invocation, Job, Kernel, Lifecycle, Pending, Resolved, Result, agent,
-    compact, ev, history, id, kind, model_ref, prompt, session_errors, skills,
+    compact, ev, history, id, kind, model_ref, prompt, session_errors, session_resume, skills,
 };
 
 /// Retries come from [`plasma_agent::retry_wait`]. Nothing of a failed
@@ -632,6 +632,11 @@ impl Kernel {
                 schema,
             });
         }
+        if s0.parent_id.is_none()
+            && allowed.is_none_or(|a| a.iter().any(|n| n == session_resume::NAME))
+        {
+            tools.push(session_resume::spec());
+        }
         tools.extend(self.stem_tools(s0));
         if self.skill_settings().model
             && allowed.is_none_or(|a| a.iter().any(|n| n == skills::TOOL))
@@ -1085,7 +1090,7 @@ impl Kernel {
                 json!({ "message_id": mid, "part_id": part_id, "stream": stream, "delta": ch.data }),
             );
         };
-        let run = self.dispatch(&sid, &name, input.clone(), &ctx);
+        let run = self.dispatch(&sid, &name, &part_id, input.clone(), &ctx);
         tokio::pin!(run);
         let res = loop {
             tokio::select! {
@@ -1103,7 +1108,19 @@ impl Kernel {
 
     /// MCP tools ask under the tool name `mcp` with the full tool name as the
     /// subject, so `pattern = "mcp__github__*"` covers one server.
-    async fn dispatch(&self, sid: &str, name: &str, input: Value, ctx: &Ctx) -> ToolRes {
+    async fn dispatch(
+        &self,
+        sid: &str,
+        name: &str,
+        part_id: &str,
+        input: Value,
+        ctx: &Ctx,
+    ) -> ToolRes {
+        if name == session_resume::NAME {
+            return self
+                .session_resume_tool(sid, part_id.trim_start_matches("tool:"), &input, ctx)
+                .await;
+        }
         if matches!(name, "shell" | "bash") {
             if plasma_tools::shell_is_background(&input) {
                 return self.shell_bg(sid, input, ctx).await;
