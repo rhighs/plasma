@@ -386,7 +386,7 @@ fn recorded_phase_titles_claim_declared_phases_by_prefix() -> Test {
     // not started; groups no declared phase claimed follow in call order.
     assert_eq!(
         titles,
-        vec!["Plan", "Build", "Review", "Ship", "Phase 0", "Extra"]
+        vec!["Plan", "Build", "Review", "Ship", "phase 0", "Extra"]
     );
     assert_eq!(projection.phases[2].agents, vec![1, 2]);
     assert_eq!(projection.phases[2].status, PhaseStatus::Running);
@@ -864,7 +864,7 @@ fn a_save_collision_arms_an_overwrite_until_the_name_changes() -> Test {
             assert_eq!(
                 dialog.error.as_deref(),
                 Some(
-                    "/work/.plasma/workflows/wfr_n.js already exists. Press Enter again to overwrite, or change the name."
+                    "/work/.plasma/workflows/wfr_n.js already exists. press enter again to overwrite, or change the name."
                 )
             );
         }

@@ -111,7 +111,24 @@ pub async fn ensure(l: &Loaded, yolo: bool) -> Result<(String, String), String> 
     let reg = l.paths.registration();
     let r = match live(&reg).await {
         Some(r) => r,
-        None => spawn(l, yolo).await?,
+        None => match crate::service::active_for_store() {
+            Some(log) => {
+                let deadline = Instant::now() + READY;
+                loop {
+                    if let Some(r) = live(&reg).await {
+                        break r;
+                    }
+                    if Instant::now() >= deadline {
+                        return Err(format!(
+                            "the managed server is not answering; see {}",
+                            log.display()
+                        ));
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            }
+            None => spawn(l, yolo).await?,
+        },
     };
     if r.yolo != yolo {
         return Err(
@@ -135,8 +152,8 @@ pub async fn ensure(l: &Loaded, yolo: bool) -> Result<(String, String), String> 
 async fn spawn(l: &Loaded, yolo: bool) -> Result<Reg, String> {
     use std::process::Stdio;
     let reg = l.paths.registration();
-    if read(&reg).is_some_and(|r| r.pid.is_some_and(|p| !alive(p))) {
-        let _ = std::fs::remove_file(&reg);
+    if let Some(r) = live(&reg).await {
+        return Ok(r);
     }
     let log = l.paths.data.join("log");
     std::fs::create_dir_all(&log).map_err(|e| format!("{}: {e}", log.display()))?;
@@ -178,7 +195,8 @@ async fn spawn(l: &Loaded, yolo: bool) -> Result<Reg, String> {
         .spawn()
         .map_err(|e| format!("cannot start the server: {e}"))?;
     let deadline = Instant::now() + READY;
-    let mut exited = None;
+    let mut exited = false;
+    let mut deadline = deadline;
     loop {
         if let Some(r) = live(&reg).await {
             std::thread::spawn(move || {
@@ -186,15 +204,18 @@ async fn spawn(l: &Loaded, yolo: bool) -> Result<Reg, String> {
             });
             return Ok(r);
         }
-        if exited.is_none() && child.try_wait().map_err(|e| e.to_string())?.is_some() {
-            exited = Some(Instant::now() + Duration::from_secs(3));
+        if !exited && let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            exited = true;
+            if !status.success() {
+                deadline = deadline.min(Instant::now() + Duration::from_secs(3));
+            }
         }
-        if exited.is_some_and(|t| Instant::now() >= t) || Instant::now() >= deadline {
+        if Instant::now() >= deadline {
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    if exited.is_none() {
+    if !exited {
         let _ = child.kill();
         let _ = child.wait();
     }

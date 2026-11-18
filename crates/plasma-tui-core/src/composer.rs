@@ -18,21 +18,22 @@ pub const PASTE_LIMIT: usize = 64 * 1024;
 /// How many submitted prompts are remembered.
 pub const HISTORY_LIMIT: usize = 100;
 /// A paste longer than this many characters, or with more lines than
-/// [`PASTE_LINES`], shows as one `[Pasted text #N ...]` placeholder.
+/// [`PASTE_LINES`], shows as one `[pasted text #N ...]` placeholder.
 pub const PASTE_CHARS: usize = 800;
 pub const PASTE_LINES: usize = 10;
 
-const PLACEHOLDER: &str = "[Pasted text #";
+const PLACEHOLDER: &str = "[pasted text #";
 
 /// The char ranges of the paste placeholders in `text`, in order, each with
 /// its paste number.
 pub fn placeholders(text: &str) -> Vec<(usize, usize, u64)> {
     let chars: Vec<char> = text.chars().collect();
     let head: Vec<char> = PLACEHOLDER.chars().collect();
+    let legacy_head: Vec<char> = "[Pasted text #".chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
     while i + head.len() <= chars.len() {
-        if chars[i..i + head.len()] != head[..] {
+        if !chars[i..].starts_with(&head) && !chars[i..].starts_with(&legacy_head) {
             i += 1;
             continue;
         }
@@ -636,7 +637,7 @@ pub struct Composer {
     /// Files picked from the `@` popup: relative and absolute path. Only the
     /// ones still mentioned in the text are attached on submit.
     picked: Vec<(String, String)>,
-    /// The text behind each `[Pasted text #N ...]` placeholder, kept while a
+    /// The text behind each `[pasted text #N ...]` placeholder, kept while a
     /// draft or a history entry still shows it.
     pastes: BTreeMap<u64, String>,
     next_paste: u64,

@@ -869,8 +869,8 @@ pub fn field_options(field: &FormField) -> &[FormOption] {
 pub fn field_choices(field: &FormField) -> Vec<(String, String)> {
     match field {
         FormField::Boolean { .. } => vec![
-            ("true".to_string(), "Yes".to_string()),
-            ("false".to_string(), "No".to_string()),
+            ("true".to_string(), "yes".to_string()),
+            ("false".to_string(), "no".to_string()),
         ],
         field => field_options(field)
             .iter()

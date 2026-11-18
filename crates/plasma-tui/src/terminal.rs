@@ -330,9 +330,9 @@ pub fn clipboard_notice(result: ClipboardWrite, text: &str) -> String {
         format!("{lines} lines")
     };
     match result {
-        ClipboardWrite::Confirmed => format!("Copied {size} to the clipboard"),
+        ClipboardWrite::Confirmed => format!("copied · {size}"),
         ClipboardWrite::Unconfirmed => format!(
-            "Copied {size} via OSC 52; if pasting fails, allow clipboard access in your terminal"
+            "copied · {size} via OSC 52; if pasting fails, allow clipboard access in your terminal"
         ),
     }
 }

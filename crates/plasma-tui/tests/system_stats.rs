@@ -50,7 +50,7 @@ fn metrics_are_right_aligned_and_use_the_dedicated_role_at_every_tier() {
         let line = layout::status_line(&input(), 120, theme);
         let shown = text(&line);
         let expected = format!(
-            "CPU 18% {} RAM 59% {} Disk 31G free",
+            "CPU 18% {} RAM 59% {} disk 31G free",
             theme.separator(),
             theme.separator()
         );
@@ -63,7 +63,7 @@ fn metrics_are_right_aligned_and_use_the_dedicated_role_at_every_tier() {
             assert!(style.fg.is_none() && style.bg.is_none());
             assert!(style.add_modifier.contains(ratatui::style::Modifier::DIM));
         }
-        for label in ["CPU 18%", "RAM 59%", "Disk 31G free"] {
+        for label in ["CPU 18%", "RAM 59%", "disk 31G free"] {
             let span = line.spans.iter().find(|span| span.content == label);
             assert_eq!(
                 span.map(|span| span.style),
@@ -79,12 +79,12 @@ fn missing_sample_shows_no_metrics_and_unknown_is_not_zero() {
         let mut input = input();
         input.system_stats = None;
         let absent = text(&layout::status_line(&input, 120, theme));
-        for label in ["CPU", "RAM", "Disk"] {
+        for label in ["CPU", "RAM", "disk"] {
             assert!(!absent.contains(label), "{absent}");
         }
         input.system_stats = Some(SystemStats::default());
         let unknown = text(&layout::status_line(&input, 120, theme));
-        for label in ["CPU ?", "RAM ?", "Disk ?"] {
+        for label in ["CPU ?", "RAM ?", "disk ?"] {
             assert!(unknown.contains(label), "{unknown}");
         }
         assert!(!unknown.contains("0%"), "{unknown}");
@@ -96,7 +96,7 @@ fn missing_sample_shows_no_metrics_and_unknown_is_not_zero() {
         let zero = text(&layout::status_line(&input, 120, theme));
         assert!(zero.contains("CPU 0%"), "{zero}");
         assert!(zero.contains("RAM 0%"), "{zero}");
-        assert!(zero.contains("Disk 0"), "{zero}");
+        assert!(zero.contains("disk 0"), "{zero}");
         assert!(!zero.contains('?'), "{zero}");
     }
 }
@@ -113,7 +113,7 @@ fn full_percentage_range_is_not_reported_as_unknown() {
         let shown = text(&layout::status_line(&input, 120, theme));
         assert!(shown.contains("CPU 100%"), "{shown}");
         assert!(shown.contains("RAM 100%"), "{shown}");
-        assert!(shown.contains("Disk ?"), "{shown}");
+        assert!(shown.contains("disk ?"), "{shown}");
     }
 }
 
@@ -135,7 +135,7 @@ fn shrinking_width_drops_disk_then_ram_then_cpu_without_clipping_the_model() {
             assert!(shown.starts_with("sonnet"), "{width}: {shown}");
             let cpu = shown.contains("CPU 18%");
             let ram = shown.contains("RAM 59%");
-            let disk = shown.contains("Disk 31G free");
+            let disk = shown.contains("disk 31G free");
             assert!(!disk || ram, "disk outlived RAM at {width}: {shown}");
             assert!(!ram || cpu, "RAM outlived CPU at {width}: {shown}");
             match (cpu, ram, disk) {
@@ -183,7 +183,7 @@ fn long_directory_is_shortened_instead_of_displacing_all_stats() {
         assert!(shown.contains("plasma"), "{shown}");
         assert!(shown.contains("CPU 18%"), "{shown}");
         assert!(shown.contains("RAM 59%"), "{shown}");
-        assert!(shown.contains("Disk 31G free"), "{shown}");
+        assert!(shown.contains("disk 31G free"), "{shown}");
         assert!(!shown.contains("/an/extremely/long/checkout"), "{shown}");
         assert!(layout::measured(&line) <= 100);
     }

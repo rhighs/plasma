@@ -200,6 +200,7 @@ impl Markdown {
             inline: Vec::new(),
             prefix: Vec::new(),
             modifiers: Modifier::empty(),
+            strong: 0,
             link: None,
             list: Vec::new(),
             quote: 0,
@@ -246,11 +247,11 @@ struct Callout {
 impl Callout {
     fn of(kind: BlockQuoteKind) -> Self {
         let (label, role) = match kind {
-            BlockQuoteKind::Note => ("Note", TextRole::Info),
-            BlockQuoteKind::Tip => ("Tip", TextRole::Info),
-            BlockQuoteKind::Important => ("Important", TextRole::Info),
-            BlockQuoteKind::Warning => ("Warning", TextRole::FeedbackWarning),
-            BlockQuoteKind::Caution => ("Caution", TextRole::FeedbackError),
+            BlockQuoteKind::Note => ("note", TextRole::Info),
+            BlockQuoteKind::Tip => ("tip", TextRole::Info),
+            BlockQuoteKind::Important => ("important", TextRole::Info),
+            BlockQuoteKind::Warning => ("warning", TextRole::FeedbackWarning),
+            BlockQuoteKind::Caution => ("caution", TextRole::FeedbackError),
         };
         Self { label, role }
     }
@@ -299,6 +300,7 @@ struct Emitter<'a> {
     inline: Vec<Span<'static>>,
     prefix: Vec<Span<'static>>,
     modifiers: Modifier,
+    strong: usize,
     /// The open link's URL and where its text starts in `inline`.
     link: Option<(String, usize)>,
     list: Vec<ListState>,
@@ -337,7 +339,7 @@ impl Emitter<'_> {
                 let style = self
                     .theme
                     .style(TextRole::InlineCode)
-                    .add_modifier(self.modifiers);
+                    .add_modifier(self.inline_modifiers());
                 self.inline.push(Span::styled(sanitise(&text), style));
             }
             Event::SoftBreak => {
@@ -382,6 +384,14 @@ impl Emitter<'_> {
             Event::FootnoteReference(label) => {
                 self.push_text(&format!("[{label}]"));
             }
+        }
+    }
+
+    fn inline_modifiers(&self) -> Modifier {
+        if self.strong > 0 {
+            self.modifiers | Modifier::BOLD
+        } else {
+            self.modifiers
         }
     }
 
@@ -483,7 +493,7 @@ impl Emitter<'_> {
                 }
             }
             Tag::Emphasis => self.modifiers.insert(Modifier::ITALIC),
-            Tag::Strong => self.modifiers.insert(Modifier::BOLD),
+            Tag::Strong => self.strong += 1,
             Tag::Strikethrough => self.modifiers.insert(Modifier::CROSSED_OUT),
             Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } => {
                 self.modifiers.insert(Modifier::UNDERLINED);
@@ -617,7 +627,7 @@ impl Emitter<'_> {
                 }
             }
             TagEnd::Emphasis => self.modifiers.remove(Modifier::ITALIC),
-            TagEnd::Strong => self.modifiers.remove(Modifier::BOLD),
+            TagEnd::Strong => self.strong = self.strong.saturating_sub(1),
             TagEnd::Strikethrough => self.modifiers.remove(Modifier::CROSSED_OUT),
             TagEnd::Superscript | TagEnd::Subscript => {}
             TagEnd::Link | TagEnd::Image => {
@@ -671,10 +681,12 @@ impl Emitter<'_> {
         if text.is_empty() {
             return;
         }
-        let style = self
-            .theme
-            .style(TextRole::Primary)
-            .add_modifier(self.modifiers);
+        let role = if self.strong > 0 {
+            TextRole::ProseStrong
+        } else {
+            TextRole::Primary
+        };
+        let style = self.theme.style(role).add_modifier(self.inline_modifiers());
         let floor = self.link.as_ref().map_or(0, |(_, start)| *start);
         if self.inline.len() > floor
             && let Some(last) = self.inline.last_mut()

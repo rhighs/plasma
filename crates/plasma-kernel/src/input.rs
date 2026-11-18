@@ -49,22 +49,12 @@ impl Kernel {
         let turn = turn_id.to_owned();
         let pending = self
             .query(move |r| {
-                let mut pending = Vec::new();
-                for e in r.aggregate(&s)? {
-                    if e.kind != crate::kind::PROMPT_QUEUED {
-                        continue;
-                    }
-                    let Some(rid) = e.data["request_id"].as_str() else {
-                        continue;
-                    };
-                    if let Some(input) = r.input(&s, rid)?.val
-                        && input["state"] == "delivered"
-                        && input["turnID"] == turn
-                    {
-                        pending.push(rid.to_owned());
-                    }
-                }
-                Ok(pending)
+                Ok(r.inputs_at(&s, i64::MAX)?
+                    .val
+                    .into_iter()
+                    .filter(|(_, input)| input["state"] == "delivered" && input["turnID"] == turn)
+                    .map(|(rid, _)| rid)
+                    .collect::<Vec<_>>())
             })
             .await?;
         let events = pending

@@ -11,7 +11,7 @@ use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
 /// The answers in key order.
-const CHOICES: [&str; 3] = ["Allow once", "Allow always", "Reject"];
+const CHOICES: [&str; 3] = ["allow once", "allow always", "reject"];
 
 /// The permission header, its resources, the numbered answers and the hints.
 pub fn lines(request: &PermissionRequest, width: u16, theme: Theme) -> Vec<Line<'static>> {

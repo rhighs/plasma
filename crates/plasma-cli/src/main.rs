@@ -961,11 +961,13 @@ async fn serve(args: &[String]) -> Result<u8, String> {
     let mut port = 0;
     let mut yolo = false;
     let mut detached = false;
+    let mut managed = false;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--yolo" => yolo = true,
             "--detached" => detached = true,
+            "--managed" => managed = true,
             "--port" => {
                 let n = it.next().ok_or("--port needs a number")?;
                 port = n.parse().map_err(|_| format!("bad port `{n}`"))?;
@@ -979,14 +981,19 @@ async fn serve(args: &[String]) -> Result<u8, String> {
     }
     let l = load()?;
     yolo |= l.yolo;
+    let r = loop {
+        match start(&l, port, yolo).await? {
+            Some(r) => break r,
+            None if managed => tokio::time::sleep(std::time::Duration::from_secs(2)).await,
+            None if detached => return Ok(0),
+            None => return Err("another plasma already serves this store".into()),
+        }
+    };
     if yolo {
         eprintln!(
             "plasma: YOLO mode: permission prompts bypassed, including outside the project; deny rules and safety checks still apply"
         );
     }
-    let r = start(&l, port, yolo)
-        .await?
-        .ok_or("another plasma already serves this store")?;
     println!(
         "{}",
         json!({ "url": r.url, "registration": r.registration })

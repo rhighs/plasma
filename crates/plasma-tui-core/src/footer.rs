@@ -201,8 +201,12 @@ impl AppState {
 
 /// The tokens one step leaves in the window: its prompt, cache and output.
 pub fn context_tokens(tokens: &TokenUsage) -> u64 {
+    input_tokens(tokens).saturating_add(count(tokens.output))
+}
+
+/// Input sent on one step, including the cached part of the prompt.
+pub fn input_tokens(tokens: &TokenUsage) -> u64 {
     count(tokens.input)
-        .saturating_add(count(tokens.output))
         .saturating_add(count(tokens.cache.read))
         .saturating_add(count(tokens.cache.write))
 }

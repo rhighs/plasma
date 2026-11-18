@@ -280,14 +280,12 @@ fn running_agents_draw_in_one_tree_finished_ones_leave_and_the_focused_one_is_ma
 
     let lines = panel_text(&panel, None);
     assert!(
-        lines[3].contains("└─") && lines[3].contains("grep code"),
+        lines[2].contains("└─") && lines[2].contains("grep code"),
         "{lines:#?}"
     );
     let focused = panel_text(&panel, Some(2));
-    assert!(
-        focused[3].starts_with("› ") && !focused[2].starts_with("› "),
-        "{focused:#?}"
-    );
+    assert!(focused[0].starts_with(theme().arrow()), "{focused:#?}");
+    assert!(focused[2].starts_with(theme().bullet()), "{focused:#?}");
 }
 
 #[test]
@@ -367,10 +365,10 @@ fn opening_children_keeps_main_siblings_and_the_current_session_visible() -> Tes
                 {
                     let lines =
                         plasma_tui::agents::panel_lines(&panel, focus, None, 5_000.0, 120, theme);
-                    for (index, line) in lines.iter().skip(1).enumerate() {
+                    for (index, line) in lines.iter().take(panel.agents.len()).enumerate() {
                         assert_eq!(
                             text(line).starts_with(&format!("{} ", theme.arrow())),
-                            focus == Some(index),
+                            panel.agents[index].current,
                             "{active} {color:?} {glyph:?} {focus:?}: {lines:?}"
                         );
                     }
@@ -398,12 +396,12 @@ fn opening_children_keeps_main_siblings_and_the_current_session_visible() -> Tes
                     assert!(
                         matches!((prompt, main, research, review),
                             (Some(prompt), Some(main), Some(research), Some(review))
-                                if prompt < main && main < research && research < review),
+                                if main == 0 && main < research && research < review && review < prompt),
                         "{rows:#?}"
                     );
                     let selected = rows.iter().position(|row| row.contains(&current.title));
                     assert!(
-                        !rows[selected.ok_or("current agent missing")?]
+                        rows[selected.ok_or("current agent missing")?]
                             .starts_with(&format!("{} ", theme.arrow()))
                     );
                 }
@@ -492,7 +490,7 @@ fn a_long_tree_shows_the_newest_running_agents_and_scrolls_to_the_focus() {
         1..9
     );
     let lines = plasma_tui::agents::panel_lines(&panel, None, Some(0), 5_000.0, 120, theme());
-    assert!(lines[1].to_string().contains("main"));
+    assert!(lines[0].to_string().contains("main"));
 }
 
 #[test]

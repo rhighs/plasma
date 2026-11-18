@@ -18,11 +18,11 @@ use unicode_width::UnicodeWidthStr;
 pub const MIN_VIEWPORT: u16 = 6;
 /// The most rows the inline viewport takes, so scrollback keeps most of the screen.
 pub const MAX_VIEWPORT: u16 = 22;
-/// Below this width secondary status segments drop. 60 itself keeps them.
+/// Below this width the status row uses compact labels and fewer fields.
 pub const NARROW_WIDTH: u16 = 60;
 /// Rows a pending request may occupy in the composer box before it scrolls.
 pub const REQUEST_ROWS: u16 = 10;
-/// Rows the agents panel may occupy: a blank row under the composer, the
+/// Rows the agents panel may occupy: the
 /// agents and the hint row.
 pub const AGENT_ROWS: u16 = 10;
 /// Columns the composer box takes from each prompt row: a border and a
@@ -96,8 +96,8 @@ pub fn viewport_with_pending(
         .min(remaining - agents_height);
     let live_gap = live_gap.max(live_height.min(remaining - agents_height - request_height));
     let status_y = area.bottom() - status_height;
-    let agents_y = status_y - agents_height;
-    let bottom_y = agents_y - bottom_height;
+    let tail_y = area.y + agents_height;
+    let bottom_y = status_y - bottom_height;
     let prompt_y = bottom_y - prompt_height;
     let rule_y = prompt_y - rule_height;
     let pending_y = rule_y - pending_height;
@@ -105,16 +105,16 @@ pub fn viewport_with_pending(
     let request_y = live_y - live_gap - request_height;
     // The live line's own gap already counts when nothing sits between it
     // and the transcript.
-    let tail_height = request_y - area.y;
+    let tail_height = request_y - tail_y;
     let gap = TAIL_GAP
         .saturating_sub(if request_height == 0 { live_gap } else { 0 })
         .min(tail_height.saturating_sub(1));
     Viewport {
-        tail: Rect::new(area.x, area.y, area.width, tail_height - gap),
+        tail: Rect::new(area.x, tail_y, area.width, tail_height - gap),
         request: Rect::new(area.x, request_y, area.width, request_height),
         live: Rect::new(area.x, live_y, area.width, live_height),
         pending: Rect::new(area.x, pending_y, area.width, pending_height),
-        agents: Rect::new(area.x, agents_y, area.width, agents_height),
+        agents: Rect::new(area.x, area.y, area.width, agents_height),
         rule: Rect::new(area.x, rule_y, area.width, rule_height),
         prompt: Rect::new(area.x, prompt_y, area.width, prompt_height),
         bottom: Rect::new(area.x, bottom_y, area.width, bottom_height),
@@ -478,11 +478,20 @@ impl Segment {
 
 /// Build the full status line, before width fitting.
 pub fn status_segments(input: &StatusInput<'_>) -> Vec<Segment> {
+    status_segments_for_width(input, false)
+}
+
+fn status_segments_for_width(input: &StatusInput<'_>, narrow: bool) -> Vec<Segment> {
     let mut segments = Vec::new();
     if let Some(model) = input.model {
         let (name, effort) = model
             .split_once('#')
             .map_or((model, None), |(name, effort)| (name, Some(effort)));
+        let name = if narrow && !name.contains(' ') {
+            name.rsplit('/').next().unwrap_or(name)
+        } else {
+            name
+        };
         segments.push(Segment::plain(
             SegmentKind::Model,
             sanitise(name),
@@ -525,11 +534,15 @@ pub fn status_segments(input: &StatusInput<'_>) -> Vec<Segment> {
         };
         segments.push(Segment::plain(
             SegmentKind::Context,
-            format!(
-                "{percent:.0}% {}/{}",
-                plasma_tui_core::token_count(context.used),
-                plasma_tui_core::token_count(window)
-            ),
+            if narrow {
+                format!("ctx {percent:.0}%")
+            } else {
+                format!(
+                    "{percent:.0}% {}/{}",
+                    plasma_tui_core::token_count(context.used),
+                    plasma_tui_core::token_count(window)
+                )
+            },
             role,
         ));
     }
@@ -617,9 +630,11 @@ pub fn status_segments(input: &StatusInput<'_>) -> Vec<Segment> {
             (SegmentKind::SystemCpu, "CPU", stats.cpu_percent),
             (SegmentKind::SystemRam, "RAM", stats.memory_percent),
         ] {
-            let value = value
-                .filter(|value| *value <= 100)
-                .map_or_else(|| "?".to_string(), |value| format!("{value}%"));
+            let value = value.filter(|value| *value <= 100);
+            if narrow && value.is_none() {
+                continue;
+            }
+            let value = value.map_or_else(|| "?".to_string(), |value| format!("{value}%"));
             segments.push(Segment::plain(
                 kind,
                 format!("{label} {value}"),
@@ -638,11 +653,13 @@ pub fn status_segments(input: &StatusInput<'_>) -> Vec<Segment> {
                 }
             },
         );
-        segments.push(Segment::plain(
-            SegmentKind::SystemDisk,
-            format!("Disk {disk}"),
-            TextRole::SystemStats,
-        ));
+        if !narrow || stats.disk_available.is_some() {
+            segments.push(Segment::plain(
+                SegmentKind::SystemDisk,
+                if narrow { disk } else { format!("disk {disk}") },
+                TextRole::SystemStats,
+            ));
+        }
     }
     if let Some(goal) = input.goal {
         segments.push(goal_segment(goal));
@@ -650,13 +667,21 @@ pub fn status_segments(input: &StatusInput<'_>) -> Vec<Segment> {
     segments
 }
 
-/// Fit the status segments to the width without wrapping. Below 60 columns the
-/// secondary segments drop; at 60 they stay. If the line still does not fit,
-/// segments keep dropping in the fixed order and the whole line clips last.
+/// Fit the status segments to the width without wrapping.
 pub fn fitted_segments(input: &StatusInput<'_>, width: u16, theme: Theme) -> Vec<Segment> {
-    let mut segments = status_segments(input);
-    if width < NARROW_WIDTH {
-        segments.retain(|segment| segment.kind.is_primary());
+    let narrow = width < NARROW_WIDTH;
+    let mut segments = status_segments_for_width(input, narrow);
+    if narrow {
+        segments.retain(|segment| {
+            segment.kind.is_primary()
+                || matches!(
+                    segment.kind,
+                    SegmentKind::Context
+                        | SegmentKind::SystemCpu
+                        | SegmentKind::SystemRam
+                        | SegmentKind::SystemDisk
+                )
+        });
     }
     loop {
         let rendered = render_segments(&segments, theme);
@@ -961,14 +986,14 @@ pub fn latest_area(rule: Rect, below: usize, theme: Theme) -> Option<Rect> {
 fn latest_label(below: usize, width: u16, theme: Theme) -> Option<String> {
     [
         format!(
-            " {} {below} rows below {} latest (End) ",
+            " {} {below} rows below {} latest (end) ",
             theme.down(),
             theme.separator()
         ),
         format!(" {below} rows below {} latest ", theme.separator()),
-        " latest (End) ".to_string(),
+        " latest (end) ".to_string(),
         " latest ".to_string(),
-        "End".to_string(),
+        "end".to_string(),
     ]
     .into_iter()
     .find(|label| measure(label) + 3 <= usize::from(width))

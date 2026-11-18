@@ -1975,7 +1975,7 @@ pub fn task_notification(text: &str) -> Option<String> {
     let summary = body
         .split_once("<summary>")
         .and_then(|(_, rest)| rest.split_once("</summary>"))
-        .map_or("Background agent finished", |(summary, _)| summary.trim());
+        .map_or("background agent finished", |(summary, _)| summary.trim());
     Some(summary.to_string())
 }
 
@@ -2153,7 +2153,7 @@ fn assistant_blocks(
                 index = index.saturating_add(1);
             }
             AssistantPart::Reasoning(reasoning) => {
-                if reasoning_visible || (!message_complete && reasoning.completed.is_none()) {
+                if reasoning_visible {
                     blocks.push(Block {
                         id: BlockId::new(message.id.clone(), index),
                         kind: BlockKind::Reasoning {

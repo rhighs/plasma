@@ -297,12 +297,7 @@ pub fn sequence<'a>(blocks: &'a [Arc<Block>], subagents: &'a [SubagentBlock<'a>]
             Some((spawning, _)) if spawning > 0 => items.push(Item::Spawner(block)),
             _ => items.push(Item::Block(block)),
         }
-        items.extend(
-            children
-                .into_iter()
-                .filter(|child| child.complete())
-                .map(Item::Subagent),
-        );
+        items.extend(children.into_iter().map(Item::Subagent));
     }
     items
 }
@@ -311,7 +306,7 @@ fn spawning(call: &ToolCall) -> bool {
     SPAWNING_TOOLS.contains(&call.name.as_str())
 }
 
-fn anchor(blocks: &[Arc<Block>], subagent: &SubagentBlock<'_>) -> Option<usize> {
+pub(crate) fn anchor(blocks: &[Arc<Block>], subagent: &SubagentBlock<'_>) -> Option<usize> {
     blocks.iter().rposition(|block| {
         let BlockKind::ToolRun(run) = &block.kind else {
             return false;
@@ -700,7 +695,20 @@ impl Renderer {
             }
             if let Item::Subagent(child) = item {
                 let after_spawn = anchor(blocks, child).unwrap_or(0);
-                if blocks[after_spawn..]
+                let later_blocks = &blocks[after_spawn.saturating_add(1)..];
+                if !child.complete()
+                    && later_blocks.iter().any(|block| {
+                        block.complete
+                            && matches!(block.kind, BlockKind::Text { .. } | BlockKind::User { .. })
+                    })
+                {
+                    plan.tail.push(Rendered {
+                        id: item.id().clone(),
+                        lines: self.render_item(*item, now, width),
+                    });
+                    continue;
+                }
+                if later_blocks
                     .iter()
                     .any(|block| self.committed.contains(&block.id))
                 {
@@ -1277,6 +1285,7 @@ impl Renderer {
         // The same state marks as a tool row: one cell wide on every terminal,
         // where a role emoji's width is not.
         let glyph = match task.status {
+            TaskStatus::Running => crate::agents::spinner(now, theme),
             TaskStatus::Completed => theme.check(),
             TaskStatus::Failed | TaskStatus::TimedOut | TaskStatus::Cancelled => theme.cross(),
             _ => theme.arrow(),
@@ -1741,21 +1750,21 @@ fn shows_output(name: &str) -> bool {
 /// `read` → `Reading`.
 pub fn tool_verb(name: &str) -> &'static str {
     match name {
-        "read" => "Reading",
-        "write" => "Writing",
-        "edit" | "patch" => "Editing",
-        "grep" | "glob" | "search" => "Searching",
-        "bash" | "shell" => "Running",
-        "webfetch" | "web_fetch" | "fetch" => "Fetching",
-        "websearch" | "web_search" => "Searching the web",
-        "agent" | "subagent" | "task" => "Starting",
-        "question" => "Asking",
-        "list" => "Listing",
-        _ => "Calling",
+        "read" => "reading",
+        "write" => "writing",
+        "edit" | "patch" => "editing",
+        "grep" | "glob" | "search" => "searching",
+        "bash" | "shell" => "running",
+        "webfetch" | "web_fetch" | "fetch" => "fetching",
+        "websearch" | "web_search" => "searching the web",
+        "agent" | "subagent" | "task" => "starting",
+        "question" => "asking",
+        "list" => "listing",
+        _ => "calling",
     }
 }
 
-/// The name a settled call row shows: `read` → `Read`.
+/// The name a settled call row shows: `bash` → `shell`.
 fn tool_label(name: &str, theme: Theme) -> String {
     if let Some(rest) = name.strip_prefix("mcp__") {
         return rest.split_once("__").map_or_else(
@@ -1764,17 +1773,12 @@ fn tool_label(name: &str, theme: Theme) -> String {
         );
     }
     match name {
-        "bash" | "shell" => "Shell".to_string(),
-        "webfetch" | "web_fetch" | "fetch" => "Fetch".to_string(),
-        "websearch" | "web_search" => "Web search".to_string(),
-        "agent" | "subagent" | "task" => "Agent".to_string(),
-        "question" => "Asked".to_string(),
-        other => {
-            let mut chars = other.chars();
-            chars.next().map_or_else(String::new, |first| {
-                first.to_uppercase().chain(chars).collect()
-            })
-        }
+        "bash" | "shell" => "shell".to_string(),
+        "webfetch" | "web_fetch" | "fetch" => "fetch".to_string(),
+        "websearch" | "web_search" => "web search".to_string(),
+        "agent" | "subagent" | "task" => "agent".to_string(),
+        "question" => "asked".to_string(),
+        other => other.to_string(),
     }
 }
 

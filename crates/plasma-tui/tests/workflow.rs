@@ -202,7 +202,7 @@ fn the_view_shows_two_panes_at_120_columns_and_stacks_them_at_60() -> Test {
             .all(|row| plasma_tui::layout::measure(row) <= 120)
     );
     assert!(wide.contains("24/27 agents · 14m26s"), "{wide}");
-    assert!(wide.contains("╭ Phases"), "{wide}");
+    assert!(wide.contains("╭ phases"), "{wide}");
     assert!(wide.contains("Review · 20 agents"), "{wide}");
     assert!(wide.contains("❯✔ REVIEW:15"), "{wide}");
     assert!(wide.contains("idle 2m 10s"), "{wide}");
@@ -213,7 +213,7 @@ fn the_view_shows_two_panes_at_120_columns_and_stacks_them_at_60() -> Test {
             .lines()
             .all(|row| plasma_tui::layout::measure(row) <= 60)
     );
-    assert!(!narrow.contains("╭ Phases"), "{narrow}");
+    assert!(!narrow.contains("╭ phases"), "{narrow}");
     assert!(
         narrow.lines().any(|row| row.starts_with("❯ 3 Review")),
         "{narrow}"
@@ -252,17 +252,17 @@ fn an_agent_card_shows_its_status_prompt_and_outcome_and_filters_apply() -> Test
     plasma_tui_core::update(&mut state, Msg::WorkflowDrill);
     let text = view_text(&state, 120, ROWS)?;
     for needle in [
-        "✔ Completed · Opus 5.5",
+        "✔ completed · Opus 5.5",
         "Review REVIEW:15",
-        "No tool calls.",
+        "no tool calls.",
         "REVIEW:15 done",
     ] {
         assert!(text.contains(needle), "{needle}: {text}");
     }
     plasma_tui_core::update(&mut state, Msg::WorkflowMove { delta: 2 });
     let text = view_text(&state, 120, ROWS)?;
-    assert!(text.contains("● Running · Opus 5.5"), "{text}");
-    assert!(text.contains("Still running…"), "{text}");
+    assert!(text.contains("● running · Opus 5.5"), "{text}");
+    assert!(text.contains("still running…"), "{text}");
     assert!(text.contains("x stop · r restart"), "{text}");
 
     let mut state = screenshot_state()?;

@@ -99,10 +99,10 @@ fn acceptance_and_assignment_are_not_consumption_and_intent_is_snapshotted() -> 
         &mut state,
         Msg::InputReceiptLoaded(receipt(prompt_id, InputState::Delivered, 2)),
     );
-    assert_eq!(state.pending_prompts()[0].label, "Preparing");
+    assert_eq!(state.pending_prompts()[0].label, "preparing");
     let consumed = receipt(prompt_id, InputState::Consumed, 3);
     update(&mut state, Msg::InputReceiptLoaded(consumed.clone()));
-    assert_eq!(state.pending_prompts()[0].label, "Checking delivery");
+    assert_eq!(state.pending_prompts()[0].label, "checking delivery");
     assert!(state.blocks().is_empty());
     let mut consumed = consumed;
     consumed.first_step_id = Some("step_1".into());
@@ -241,7 +241,7 @@ fn uncertain_delivery_polls_but_never_resubmits_and_rejection_can_retry() -> Tes
             .iter()
             .all(|effect| matches!(effect, Effect::FetchInput { .. }))
     );
-    assert_eq!(state.pending_prompts()[0].label, "Checking delivery");
+    assert_eq!(state.pending_prompts()[0].label, "checking delivery");
     let effects = update(
         &mut state,
         Msg::InputReceiptFailed {
@@ -303,7 +303,7 @@ fn actual_delivery_wins_and_history_does_not_promote_pending() -> Test {
     );
     assert!(state.blocks().is_empty());
     assert_eq!(state.pending_prompts().len(), 1);
-    assert_eq!(state.pending_prompts()[0].label, "Queued next turn");
+    assert_eq!(state.pending_prompts()[0].label, "queued next turn");
     Ok(())
 }
 
@@ -634,7 +634,7 @@ fn history_before_consumption_reveals_the_original_prompt_slot_once() -> Test {
         for _ in 0..2 {
             load_messages(&mut state, "ses_1", messages.clone());
             assert_eq!(state.pending_prompts().len(), 1);
-            assert_eq!(state.pending_prompts()[0].label, "Queued next turn");
+            assert_eq!(state.pending_prompts()[0].label, "queued next turn");
             assert_eq!(
                 state
                     .transcript
@@ -661,9 +661,21 @@ fn history_before_consumption_reveals_the_original_prompt_slot_once() -> Test {
         assert!(state.emission().is_none());
         consumed.first_step_id = Some("step_1".into());
         consumed.revision = 3;
-        for _ in 0..2 {
-            update(&mut state, Msg::InputReceiptLoaded(consumed.clone()));
+        update(&mut state, Msg::InputReceiptLoaded(consumed.clone()));
+        let mut block_ids = None;
+        for refresh in 0..3 {
+            if refresh > 0 {
+                load_messages(&mut state, "ses_1", messages.clone());
+            }
+            if refresh == 2 {
+                update(&mut state, Msg::InputReceiptLoaded(consumed.clone()));
+            }
             let blocks = state.blocks();
+            let ids = blocks
+                .iter()
+                .map(|block| block.id.clone())
+                .collect::<Vec<_>>();
+            assert_eq!(block_ids.get_or_insert_with(|| ids.clone()), &ids);
             assert_eq!(
                 blocks
                     .iter()
@@ -683,7 +695,6 @@ fn history_before_consumption_reveals_the_original_prompt_slot_once() -> Test {
                     .collect::<Vec<_>>(),
                 ["previous", id, "answer"]
             );
-            load_messages(&mut state, "ses_1", messages.clone());
         }
     }
     Ok(())

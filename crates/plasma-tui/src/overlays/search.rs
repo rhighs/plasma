@@ -18,7 +18,7 @@ pub(super) fn view(state: &AppState, width: u16, rows: usize, theme: Theme) -> O
     if let Some(search) = &state.search {
         if query.is_empty() {
             lines.extend(wrap_text(
-                "Type a literal search. Only retained history is searched.",
+                "type a literal search. only retained history is searched.",
                 width,
                 theme.style(TextRole::Faint),
             ));
@@ -44,7 +44,7 @@ pub(super) fn view(state: &AppState, width: u16, rows: usize, theme: Theme) -> O
             lines.extend(wrapped.into_iter().skip(offset));
         } else {
             lines.extend(wrap_text(
-                "No matching retained history.",
+                "no matching retained history.",
                 width,
                 theme.style(TextRole::Faint),
             ));

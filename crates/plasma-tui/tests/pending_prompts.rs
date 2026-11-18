@@ -53,8 +53,8 @@ fn pending_stack_has_two_previews_and_an_overflow_count_in_every_tier() {
             let lines = composer::pending_lines(&prompts, 90, 3, 0.0, theme);
             assert_eq!(lines.len(), 3);
             let rendered = text(&lines);
-            assert!(rendered.contains("Keep the public API"));
-            assert!(rendered.contains("Update docs"));
+            assert!(rendered.contains("steer next step: Keep the public API"));
+            assert!(rendered.contains("queued next turn: Update docs"));
             assert!(rendered.contains("+2 pending"));
             assert!(!rendered.contains("Check migrations"));
             assert_eq!(lines[0].spans[1].style.fg, theme.style(TextRole::Prompt).fg);
@@ -117,6 +117,7 @@ fn pending_layout_is_safe_for_zero_and_offset_rectangles() {
             let area = Rect::new(4, 7, width, height);
             let view = layout::viewport_with_pending(area, 100, 100, true, 100, 100);
             let rects = [
+                view.agents,
                 view.tail,
                 view.request,
                 view.live,
@@ -124,7 +125,6 @@ fn pending_layout_is_safe_for_zero_and_offset_rectangles() {
                 view.rule,
                 view.prompt,
                 view.bottom,
-                view.agents,
                 view.status,
             ];
             for rect in rects {
@@ -156,7 +156,7 @@ fn pending_stack_is_above_the_composer_in_the_drawn_screen()
             tail: vec![Line::from("transcript")],
             live: Some(Line::from("Working")),
             pending: composer::pending_lines(&prompts, 80, rows, 0.0, theme),
-            rule: Some(layout::titled_rule("Delivery: Steer next step", 80, theme)),
+            rule: Some(layout::titled_rule("Delivery: steer next step", 80, theme)),
             prompt: vec![Line::from("draft")],
             agents: vec![Line::from("agent")],
             status: Line::from("status"),

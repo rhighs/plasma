@@ -58,10 +58,11 @@ fn reasoning_policy_and_live_text_hold_across_color_and_glyph_tiers() {
                 );
             }
             let mut renderer = Renderer::new(Theme::new(color, glyph, false));
-            for _ in 0..2 {
+            for shown in [false, true] {
                 let visible = rendered(&mut renderer, &state);
-                assert!(
+                assert_eq!(
                     visible.contains("private live thought"),
+                    shown,
                     "{color:?}/{glyph:?}: {visible}"
                 );
                 update(&mut state, Msg::ToggleReasoning);

@@ -125,6 +125,10 @@ context injected by request hooks is excluded. The Context tab shows an opening-
 snapshot: `r` refreshes it, up/down selects a category, and Page Up/Page Down scrolls
 its item details.
 
+Task usage retains cumulative cost and tokens; `lastStepTokens` reports only the
+most recent model step with usage. The live agents panel shows that step rather
+than summing the prompt again on every tool round trip.
+
 Capsule imports support Agents, Codex, opencode and Pi. MCP imports support
 Codex, opencode and Endurance.
 

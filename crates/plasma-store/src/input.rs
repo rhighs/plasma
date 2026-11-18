@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use serde_json::{Value, json};
 
 use crate::{Event, Reader, Result, Snapshot};
@@ -17,6 +19,35 @@ impl Reader {
             ))?;
             let events = crate::collect(stmt.query(rusqlite::params![sid, seq])?)?;
             Ok(receipt(events.iter(), sid, rid))
+        })
+    }
+
+    pub fn inputs_at(&self, sid: &str, seq: i64) -> Result<Snapshot<Vec<(String, Value)>>> {
+        self.snapshot(|tx| {
+            let mut stmt = tx.prepare_cached(&format!(
+                "{} WHERE aggregate_id = ?1 AND stream_seq <= ?2
+                 AND type IN ('prompt.queued', 'input.updated', 'prompt.cancelled', 'message.created')
+                 ORDER BY aggregate_seq",
+                crate::EVENT_SELECT
+            ))?;
+            let events = crate::collect(stmt.query(rusqlite::params![sid, seq])?)?;
+            let mut order = Vec::new();
+            let mut by_request = HashMap::<&str, Vec<&Event>>::new();
+            for e in &events {
+                if let Some(rid) = e.data["request_id"].as_str() {
+                    if e.kind == "prompt.queued" {
+                        order.push(rid);
+                    }
+                    by_request.entry(rid).or_default().push(e);
+                }
+            }
+            Ok(order
+                .into_iter()
+                .filter_map(|rid| {
+                    receipt(by_request.get(rid)?.iter().copied(), sid, rid)
+                        .map(|value| (rid.to_owned(), value))
+                })
+                .collect())
         })
     }
 }

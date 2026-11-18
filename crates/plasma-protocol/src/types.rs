@@ -996,6 +996,8 @@ pub enum AgentMode {
 pub struct TaskUsage {
     pub cost: f64,
     pub tokens: TokenUsage,
+    #[serde(default)]
+    pub last_step_tokens: Option<TokenUsage>,
 }
 
 /// A task spawned by a session.

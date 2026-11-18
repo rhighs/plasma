@@ -325,7 +325,7 @@ fn answer(
             row.extend(typed(if custom { value } else { "" }));
         }
         if !custom {
-            row.push(Span::styled("Type something", theme.style(TextRole::Faint)));
+            row.push(Span::styled("type something", theme.style(TextRole::Faint)));
         }
         if current {
             highlight = lines.len()..lines.len() + 1;

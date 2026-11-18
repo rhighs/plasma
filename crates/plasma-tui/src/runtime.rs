@@ -63,7 +63,7 @@ pub struct Screen {
     pub popup: Vec<Line<'static>>,
     pub live: Option<Line<'static>>,
     pub pending: Vec<Line<'static>>,
-    /// The running-agents panel under the composer.
+    /// The running-agents panel above the transcript.
     pub agents: Vec<Line<'static>>,
     pub rule: Option<Line<'static>>,
     pub prompt: Vec<Line<'static>>,
@@ -305,6 +305,7 @@ pub struct HistoryEmission {
     pub omitted: Option<Line<'static>>,
     pub rows: Vec<Line<'static>>,
     pub ids: Vec<BlockId>,
+    omitted_ids: Vec<BlockId>,
 }
 
 /// Render every retained block for the active session. `ctrl+l` uses this so a
@@ -320,10 +321,10 @@ pub fn reemit(
     let blocks = state.blocks();
     let subagents = transcript::subagents(&state.workflow, state.active_session());
     let mut output = HistoryEmission::default();
-    for item in transcript::sequence(&blocks, &subagents) {
-        if !item.complete() {
-            continue;
-        }
+    for item in transcript::sequence(&blocks, &subagents)
+        .into_iter()
+        .take_while(|item| item.complete())
+    {
         output.ids.push(item.id().clone());
         output.rows.extend(renderer.render_item(item, now, width));
         output.rows.push(Line::default());
@@ -354,33 +355,30 @@ pub fn emission(
     // inside it, and one spawned before the page stays outside it.
     let blocks = state.blocks();
     let subagents = transcript::subagents(&state.workflow, state.active_session());
-    let items = transcript::sequence(&blocks, &subagents);
-    // A run left out because its subagents draw it has no item; the page
-    // starts at the first of its blocks that has one.
-    let start = match emission.blocks.first() {
-        Some(_) => emission
-            .blocks
-            .iter()
-            .find_map(|block| items.iter().position(|item| item.id() == &block.id)),
-        None => items
-            .iter()
-            .rposition(|item| {
-                matches!(
-                    item,
-                    transcript::Item::Block(_) | transcript::Item::Spawner(_)
-                )
-            })
-            .map(|index| index + 1),
-    }
-    .unwrap_or(0);
-    for item in &items[start..] {
-        // An open turn is not part of a frozen page: it stays in the viewport
-        // and keeps streaming, so writing it here would duplicate it.
-        if !item.complete() {
+    let start = emission
+        .blocks
+        .first()
+        .and_then(|first| blocks.iter().position(|block| block.id == first.id))
+        .unwrap_or(blocks.len());
+    let older: std::collections::HashSet<_> =
+        blocks[..start].iter().map(|block| &block.id).collect();
+    // Keep a live item and everything after it editable in the viewport.
+    for item in transcript::sequence(&blocks, &subagents)
+        .into_iter()
+        .take_while(|item| item.complete())
+    {
+        let omitted = match item {
+            transcript::Item::Subagent(child) => {
+                transcript::anchor(&blocks, child).is_some_and(|anchor| anchor < start)
+            }
+            _ => older.contains(item.id()),
+        };
+        if omitted {
+            output.omitted_ids.push(item.id().clone());
             continue;
         }
         output.ids.push(item.id().clone());
-        output.rows.extend(renderer.render_item(*item, now, width));
+        output.rows.extend(renderer.render_item(item, now, width));
         output.rows.push(Line::default());
     }
     if renderer.markdown_mut().diagrams_mut().waiting() {
@@ -460,7 +458,7 @@ struct View {
     trail: Trail,
     /// The `@` query the last file lookup was sent for.
     file_query: Option<String>,
-    /// The agent row under the composer the arrows moved to.
+    /// The agent row the arrows moved to.
     agent_focus: Option<usize>,
     agent_scroll: Option<usize>,
 }
@@ -1448,7 +1446,7 @@ impl Runtime {
             self.send(Msg::OverlayMove { delta });
             return;
         }
-        // Down from an empty draft walks into the agents under the composer;
+        // Down from an empty draft moves focus into the agents;
         // up from the first of them returns to the draft.
         let panel = agents::panel(&self.state);
         let agents = panel.agents.len();
@@ -2268,17 +2266,7 @@ impl Runtime {
                 self.terminal.insert(&rows)?;
             }
             self.renderer.mark_committed(&page.ids);
-            // Every older complete block is deliberately outside the page and
-            // must never be painted: the omission line stands in for it.
-            let blocks = self.state.blocks();
-            let subagents =
-                transcript::subagents(&self.state.workflow, self.state.active_session());
-            let suppressed: Vec<BlockId> = transcript::sequence(&blocks, &subagents)
-                .into_iter()
-                .filter(|item| item.complete())
-                .map(|item| item.id().clone())
-                .collect();
-            self.renderer.mark_committed(&suppressed);
+            self.renderer.mark_committed(&page.omitted_ids);
             self.emitted = active.clone();
         }
 
@@ -3010,10 +2998,7 @@ fn agent_hits(
     agents::window(panel, focus, scroll)
         .enumerate()
         .filter_map(|(offset, index)| {
-            let row = area
-                .y
-                .saturating_add(1)
-                .saturating_add(u16::try_from(offset).ok()?);
+            let row = area.y.saturating_add(u16::try_from(offset).ok()?);
             if row >= area.y.saturating_add(area.height) {
                 return None;
             }
@@ -3092,7 +3077,7 @@ mod dialog_tests {
                                 .ok_or("picker")?;
                                 let screen = Screen {
                                     tail: vec![Line::from("transcript")],
-                                    live: live.then(|| Line::from("Thinking")),
+                                    live: live.then(|| Line::from("thinking")),
                                     agents: vec![Line::from("agent"); agents],
                                     rule: Some(layout::titled_rule(&view.title, 80, theme)),
                                     prompt: dialog_contents(&view, Some("s"), rows, theme),
@@ -3412,16 +3397,16 @@ mod mouse_tests {
         };
         assert_eq!(
             agent_hits(&panel, None, None, Rect::new(0, 10, 80, 4), 10),
-            vec![(11, "2".into()), (13, "4".into())]
+            vec![(10, "2".into()), (12, "4".into()), (13, "5".into())]
         );
         assert_eq!(
             agent_hits(&panel, None, Some(0), Rect::new(0, 10, 80, 4), 10),
-            vec![(11, "0".into()), (12, "1".into()), (13, "2".into())]
+            vec![(10, "0".into()), (11, "1".into()), (12, "2".into())]
         );
         assert!(agent_hits(&panel, None, None, Rect::new(0, 10, 80, 0), 0).is_empty());
         assert_eq!(
             agent_hits(&panel, Some(0), None, Rect::new(0, 10, 80, 2), 10),
-            vec![(11, "0".into())]
+            vec![(10, "0".into()), (11, "1".into())]
         );
     }
 }

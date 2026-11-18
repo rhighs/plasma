@@ -177,17 +177,17 @@ fn inspect_renders_all_tabs_without_a_session() -> R {
     );
     update(&mut state, Msg::McpLoaded(Vec::new()));
     for (tab, expected) in [
-        (0, "No active session"),
-        (1, "No active session"),
-        (2, "No MCP servers configured"),
-        (0, "No active session"),
+        (0, "no active session"),
+        (1, "no active session"),
+        (2, "no MCP servers configured"),
+        (0, "no active session"),
     ] {
         assert_eq!(
             state.overlays.top_surface().ok_or("inspect")?.inspect_tab(),
             tab
         );
         let shown = body(&state, theme())?;
-        assert!(shown.contains("Overview  Context  Servers"), "{shown}");
+        assert!(shown.contains("overview  context  servers"), "{shown}");
         assert!(shown.contains(expected), "{shown}");
         update(&mut state, Msg::OverlaySideways { delta: 1 });
     }
@@ -201,24 +201,30 @@ fn inspect_overview_shows_session_totals_and_connections() -> R {
         &mut state,
         Msg::SessionsLoaded(vec![common::session("ses_1", None, 5_000.0)]),
     );
-    update(
-        &mut state,
-        Msg::PushOverlay {
-            overlay: Overlay::Inspect,
-        },
-    );
+    let map = KeyMap::default();
+    let mut keys = KeyState::default();
+    for ch in "/inspect".chars() {
+        let key = KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE);
+        assert_eq!(keys.handle(key, &map), Some(Action::Insert(ch)));
+        state.composer.editor_mut().insert_char(ch);
+    }
+    let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+    let context = plasma_tui::runtime::key_context(&state, false, Default::default());
+    assert_eq!(keys.dispatch(enter, &map, &context), Some(Action::Submit));
+    update(&mut state, Msg::SubmitPrompt);
+    assert_eq!(state.overlays.top(), Some(Overlay::Inspect));
     update(&mut state, Msg::McpLoaded(Vec::new()));
     let shown = body(&state, theme())?;
     for expected in [
-        "MODEL",
-        "SESSION",
+        "model",
+        "session",
         "ses_1",
-        "Input",
+        "total input (uncached)",
         "1,200 tokens",
-        "Output",
+        "total output",
         "300 tokens",
         "$0.1200",
-        "CONNECTIONS",
+        "connections",
         "0 servers configured",
     ] {
         assert!(shown.contains(expected), "missing {expected}: {shown}");
@@ -249,7 +255,7 @@ fn context_partitions_are_proportional_and_use_theme_styles_in_every_tier() -> R
                 "40% used",
                 "4,000 used",
                 "6,000 available",
-                "1 / 3  Instructions",
+                "1 / 3  instructions",
                 "50% of used",
                 "AGENTS.md",
                 "~2,000",
@@ -263,7 +269,7 @@ fn context_partitions_are_proportional_and_use_theme_styles_in_every_tier() -> R
             let start = view
                 .lines
                 .iter()
-                .position(|line| line_text(line).contains("WHAT’S INSIDE"))
+                .position(|line| line_text(line).contains("what’s inside"))
                 .ok_or("partition heading")?
                 + 1;
             let tiles = &view.lines[start..start + 8];
@@ -343,7 +349,7 @@ fn context_skewed_partitions_use_proportional_bars_not_inflated_rectangles() -> 
                 let start = view
                     .lines
                     .iter()
-                    .position(|line| line_text(line).contains("WHAT’S INSIDE"))
+                    .position(|line| line_text(line).contains("what’s inside"))
                     .ok_or("partition heading")?
                     + 1;
                 let bar = &view.lines[start];
@@ -378,7 +384,7 @@ fn context_skewed_partitions_use_proportional_bars_not_inflated_rectangles() -> 
                     .collect::<Vec<_>>()
                     .join("\n");
                 assert!(
-                    shown.contains("1 Instructions") && shown.contains("2 Tool definitions"),
+                    shown.contains("1 instructions") && shown.contains("2 tool definitions"),
                     "{shown}"
                 );
                 assert!(shown.contains("100"), "{shown}");
@@ -433,10 +439,10 @@ fn context_selection_changes_item_details_and_wraps_only_nonempty_categories() -
         ..KeyContext::idle()
     };
     for (code, expected, item) in [
-        (KeyCode::Down, "2 / 3  Tool definitions", "read"),
-        (KeyCode::Down, "3 / 3  Conversation", "User message"),
-        (KeyCode::Down, "1 / 3  Instructions", "AGENTS.md"),
-        (KeyCode::Up, "3 / 3  Conversation", "User message"),
+        (KeyCode::Down, "2 / 3  tool definitions", "read"),
+        (KeyCode::Down, "3 / 3  conversation", "User message"),
+        (KeyCode::Down, "1 / 3  instructions", "AGENTS.md"),
+        (KeyCode::Up, "3 / 3  conversation", "User message"),
     ] {
         let delta = match resolver.dispatch(KeyEvent::new(code, KeyModifiers::NONE), &map, &context)
         {
@@ -458,7 +464,7 @@ fn context_selection_changes_item_details_and_wraps_only_nonempty_categories() -
 #[test]
 fn context_handles_loading_errors_empty_and_unknown_limits() -> R {
     let mut state = context_state();
-    assert!(body(&state, theme())?.contains("Loading context"));
+    assert!(body(&state, theme())?.contains("loading context"));
     update(
         &mut state,
         Msg::InspectContextLoaded {
@@ -468,7 +474,7 @@ fn context_handles_loading_errors_empty_and_unknown_limits() -> R {
     );
     let shown = body(&state, theme())?;
     assert!(
-        shown.contains("Context could not be loaded") && shown.contains("offline"),
+        shown.contains("context could not be loaded") && shown.contains("offline"),
         "{shown}"
     );
     let mut context = context_fixture()?;
@@ -479,14 +485,14 @@ fn context_handles_loading_errors_empty_and_unknown_limits() -> R {
     assert!(
         shown.contains("0% used")
             && shown.contains("10,000 available")
-            && shown.contains("No context content"),
+            && shown.contains("no context content"),
         "{shown}"
     );
     context.limit.context = 0;
     load_context(&mut state, context);
     let shown = body(&state, theme())?;
     assert!(
-        shown.contains("limit unknown") && shown.contains("No context content"),
+        shown.contains("limit unknown") && shown.contains("no context content"),
         "{shown}"
     );
     let mut context = context_fixture()?;
@@ -496,7 +502,7 @@ fn context_handles_loading_errors_empty_and_unknown_limits() -> R {
     let shown = body(&state, theme())?;
     assert!(shown.contains("4,000 tokens · limit unknown"), "{shown}");
     assert!(
-        shown.contains("Snapshot · category sizes estimated · excludes hooks")
+        shown.contains("snapshot · category sizes estimated · excludes hooks")
             && !shown.contains("Next request preview"),
         "{shown}"
     );
@@ -520,7 +526,7 @@ fn context_handles_loading_errors_empty_and_unknown_limits() -> R {
     let mut context = context_fixture()?;
     context.categories.clear();
     load_context(&mut state, context);
-    assert!(body(&state, theme())?.contains("Category breakdown not available"));
+    assert!(body(&state, theme())?.contains("category breakdown not available"));
     Ok(())
 }
 
@@ -544,12 +550,12 @@ fn context_short_views_reserve_selected_summary_and_item_details() -> R {
                     .collect::<Vec<_>>()
                     .join("\n");
                 for expected in [
-                    "CONTEXT",
+                    "context",
                     "1 / 3",
                     "AGENTS",
                     "~2,000",
-                    "Items 1–1 of 1",
-                    "Snapshot",
+                    "items 1–1 of 1",
+                    "snapshot",
                 ] {
                     assert!(
                         shown.contains(expected),
@@ -576,10 +582,10 @@ fn context_scrolls_items_and_keeps_the_last_partial_page() -> R {
     let mut state = context_state();
     load_context(&mut state, context.clone());
     for (delta, expected, first, last) in [
-        (0, "Items 1–7 of 30", "Detail 00", "Detail 06"),
-        (10, "Items 11–17 of 30", "Detail 10", "Detail 16"),
-        (18, "Items 29–30 of 30", "Detail 28", "Detail 29"),
-        (100, "Items 30–30 of 30", "Detail 29", "Detail 29"),
+        (0, "items 1–7 of 30", "Detail 00", "Detail 06"),
+        (10, "items 11–17 of 30", "Detail 10", "Detail 16"),
+        (18, "items 29–30 of 30", "Detail 28", "Detail 29"),
+        (100, "items 30–30 of 30", "Detail 29", "Detail 29"),
     ] {
         update(&mut state, Msg::InspectScroll { delta });
         let shown = body(&state, theme())?;
@@ -594,7 +600,7 @@ fn context_scrolls_items_and_keeps_the_last_partial_page() -> R {
     load_context(&mut state, context);
     let shown = body(&state, theme())?;
     assert!(
-        shown.contains("Items 2–2 of 2") && shown.contains("Detail 01"),
+        shown.contains("items 2–2 of 2") && shown.contains("Detail 01"),
         "{shown}"
     );
     update(&mut state, Msg::InspectScroll { delta: -100 });
@@ -606,7 +612,7 @@ fn context_scrolls_items_and_keeps_the_last_partial_page() -> R {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(
-        shown.contains("Detail 00") && shown.contains("Items 1–1 of 2"),
+        shown.contains("Detail 00") && shown.contains("items 1–1 of 2"),
         "{shown}"
     );
     let footer = line_text(view.footer.as_ref().ok_or("inspect footer")?);

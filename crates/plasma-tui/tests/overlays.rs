@@ -321,7 +321,7 @@ fn a_subagent_choice_names_its_session_and_stays_out_of_scope_elsewhere() -> Tes
     let rendered = text(&request_zone(&state.requests, &scope, 120, theme()));
     assert!(rendered.contains("from subagent ses_child"), "{rendered}");
     assert!(rendered.contains("› 2. Large"), "{rendered}");
-    assert!(rendered.contains("3. Type something"), "{rendered}");
+    assert!(rendered.contains("3. type something"), "{rendered}");
     assert!(request_zone(&state.requests, &scope[..1], 120, theme()).is_empty());
     Ok(())
 }
@@ -415,7 +415,7 @@ fn tiny_forms_keep_the_question_answer_and_hints_before_chrome() -> Test {
                     for answer in [
                         "1. Small".to_string(),
                         "2. Large".to_string(),
-                        format!("3. {}Type something", theme.cursor()),
+                        format!("3. {}type something", theme.cursor()),
                     ] {
                         for rows in 0..=6 {
                             let zone = plasma_tui::overlays::request_zone_in(
@@ -694,7 +694,7 @@ fn a_pending_permission_replaces_the_draft_inside_the_composer_box() {
     let rows = plasma_tui::runtime::composer_contents(&state, 60, 20, theme());
     let rendered = text(&rows);
     assert!(!rendered.contains("half typed"), "{rendered}");
-    assert!(rendered.contains("Allow once"), "{rendered}");
+    assert!(rendered.contains("allow once"), "{rendered}");
     assert!(
         rows.iter()
             .all(|line| layout::measured(line) <= usize::from(60 - layout::COMPOSER_INSET))

@@ -272,18 +272,20 @@ async fn real_server_history_survives_fresh_clients_and_restart() -> R {
             )
             .await?;
         let deadline = Instant::now() + Duration::from_secs(20);
+        let expected = format!("history-final-{turn:03}");
         loop {
-            let page = client
-                .messages(&session.id, &MessageListQuery::default())
-                .await?;
-            if page.data.iter().any(|message| {
-                matches!(message, SessionMessage::Assistant(message)
-                    if message.finish == Some(FinishReason::Stop)
-                    && message.content.iter().any(|part| matches!(part,
-                        AssistantPart::Text { text } if text.contains(&format!("history-final-{turn:03}")))))
-            }) && !client.active_sessions().await?.contains(&session.id)
-            {
-                break;
+            if !client.active_sessions().await?.contains(&session.id) {
+                let page = client
+                    .messages(&session.id, &MessageListQuery::default())
+                    .await?;
+                if page.data.iter().any(|message| {
+                    matches!(message, SessionMessage::Assistant(message)
+                        if message.finish == Some(FinishReason::Stop)
+                        && message.content.iter().any(|part| matches!(part,
+                            AssistantPart::Text { text } if text.contains(&expected))))
+                }) {
+                    break;
+                }
             }
             assert!(
                 Instant::now() < deadline,

@@ -8,7 +8,7 @@ use plasma_protocol::TaskStatus;
 use plasma_tui::layout::measured;
 use plasma_tui::overlays::request_zone;
 use plasma_tui::sanitise::sanitise;
-use plasma_tui::theme::{ColorTier, GlyphTier, Theme};
+use plasma_tui::theme::{ColorTier, GlyphTier, TextRole, Theme};
 use plasma_tui::transcript::{self, Fold, Renderer};
 use plasma_tui_core::{BlockKind, Msg, SessionStatus, update};
 use serde_json::json;
@@ -83,7 +83,7 @@ fn a_finished_answer_commits_the_preceding_tool_run_once() -> Test {
             let committed = all_text(&transcript::commit_lines(&plan));
             assert!(committed.contains("add retry backoff"));
             assert!(committed.contains("Retry now waits"));
-            assert!(committed.contains("Read src/upload.ts"));
+            assert!(committed.contains("read src/upload.ts"));
             assert!(!committed.contains("The header parse lives in client.ts."));
             assert_eq!(plan.tail.len(), 1);
             assert!(
@@ -132,7 +132,7 @@ fn a_finished_answer_commits_the_preceding_tool_run_once() -> Test {
                     .count(),
                 1
             );
-            assert!(!committed.contains("Read src/upload.ts"));
+            assert!(!committed.contains("read src/upload.ts"));
             renderer.mark_committed(&next.commit_ids());
             let repeated = renderer.plan(&blocks, &[], false, 6_100.0, 80);
             assert!(repeated.commit.is_empty());
@@ -234,7 +234,7 @@ fn a_streaming_answer_keeps_its_tool_run_live_until_it_finishes() -> Test {
     let plan = renderer.plan(&state.blocks(), &[], false, 5_000.0, 80);
     assert!(plan.commit.is_empty());
     let tail = all_text(&transcript::tail_lines(&plan));
-    assert!(tail.contains("Read results.txt"));
+    assert!(tail.contains("read results.txt"));
     assert!(tail.contains("The final answer is streaming."));
     Ok(())
 }
@@ -458,12 +458,12 @@ fn a_long_run_of_one_kind_compacts_into_a_count_and_a_short_one_lists_each_call(
     assert_eq!(reads(12), [" ✓ 12 reads · 2.1s"]);
     let few = reads(3);
     assert_eq!(few.len(), 3, "{few:?}");
-    assert!(few.iter().all(|l| l.contains("Read src/file_")), "{few:?}");
+    assert!(few.iter().all(|l| l.contains("read src/file_")), "{few:?}");
     Ok(())
 }
 
 #[test]
-fn finished_subagents_render_inline_and_running_ones_stay_under_the_composer() -> Test {
+fn running_subagents_spin_until_they_can_commit_as_finished_rows() -> Test {
     let mut state = fixture::ready();
     fixture::load(
         &mut state,
@@ -521,14 +521,39 @@ fn finished_subagents_render_inline_and_running_ones_stay_under_the_composer() -
 
     let mut renderer = Renderer::new(theme());
     let plan = renderer.plan(&state.blocks(), &blocks, false, 5_000.0, 100);
-    let rendered = format!(
-        "{}\n{}",
-        all_text(&transcript::commit_lines(&plan)),
-        all_text(&transcript::tail_lines(&plan))
+    assert!(plan.commit.is_empty());
+    let running = &plan.tail[0].lines[0].spans[1];
+    assert_eq!(
+        running.content,
+        format!("{} ", plasma_tui::agents::spinner(5_000.0, theme()))
     );
-    assert!(rendered.contains("✓ sub"), "{rendered}");
+    assert_eq!(running.style, theme().style(TextRole::Running));
+    let next = renderer.plan(&state.blocks(), &blocks, false, 5_100.0, 100);
+    assert_ne!(running.content, next.tail[0].lines[0].spans[1].content);
+
+    let mut finished = blocks[0].task.clone();
+    finished.status = TaskStatus::Completed;
+    finished.time.completed = Some(5_150.0);
+    let completed = [
+        transcript::SubagentBlock {
+            id: blocks[0].id.clone(),
+            task: &finished,
+        },
+        blocks[1].clone(),
+    ];
+    let plan = renderer.plan(&state.blocks(), &completed, false, 5_200.0, 100);
     assert!(plan.tail.is_empty());
-    assert!(!rendered.contains("auth routes"), "{rendered}");
+    assert_eq!(plan.commit.len(), 2);
+    let mark = &plan.commit[0].lines[0].spans[1];
+    assert_eq!(mark.content, format!("{} ", theme().check()));
+    assert_eq!(mark.style, theme().style(TextRole::Done));
+    renderer.mark_committed(&plan.commit_ids());
+    assert!(
+        renderer
+            .plan(&state.blocks(), &completed, false, 5_300.0, 100)
+            .commit
+            .is_empty()
+    );
     Ok(())
 }
 
@@ -765,18 +790,42 @@ fn a_late_sub_completion_does_not_append_below_committed_conversation() -> Test 
     let mut state = fixture::ready();
     fixture::load(
         &mut state,
-        vec![fixture::assistant(
-            "msg_a",
-            100.0,
-            300.0,
-            vec![
-                fixture::tool_completed("spawn", "subagent", json!({}), "started", 10.0, 40.0),
-                fixture::text("The parent answer is already complete."),
-            ],
-        )],
+        vec![
+            fixture::assistant(
+                "msg_a",
+                100.0,
+                300.0,
+                vec![
+                    fixture::tool_completed("spawn", "subagent", json!({}), "started", 10.0, 40.0),
+                    fixture::text("The parent answer is already complete."),
+                ],
+            ),
+            fixture::user("msg_next", "Next question", 350.0),
+        ],
+    );
+    update(
+        &mut state,
+        Msg::TasksLoaded {
+            session_id: "ses_1".into(),
+            tasks: vec![fixture::task(
+                "task_late",
+                "ses_1",
+                "ses_child",
+                "old background work",
+                TaskStatus::Running,
+                50.0,
+                50.0,
+            )],
+        },
     );
     let mut renderer = Renderer::new(theme());
-    let first = renderer.plan(&state.blocks(), &[], false, 400.0, 80);
+    let subs = transcript::subagents(&state.workflow, state.active_session());
+    let first = renderer.plan(&state.blocks(), &subs, false, 400.0, 80);
+    assert!(
+        all_text(&transcript::commit_lines(&first))
+            .contains("The parent answer is already complete.")
+    );
+    assert!(all_text(&transcript::tail_lines(&first)).contains("old background work"));
     renderer.mark_committed(&first.commit_ids());
     update(
         &mut state,
@@ -797,10 +846,7 @@ fn a_late_sub_completion_does_not_append_below_committed_conversation() -> Test 
     let blocks = state.blocks();
     let late = renderer.plan(&blocks, &subs, false, 600.0, 80);
     assert!(late.commit.is_empty());
-    assert_eq!(late.tail.len(), 1);
-    assert!(
-        all_text(&transcript::tail_lines(&late)).contains("The parent answer is already complete.")
-    );
+    assert!(late.tail.is_empty());
     assert!(!all_text(&transcript::tail_lines(&late)).contains("old background work"));
     let items = transcript::sequence(&blocks, &subs);
     renderer.measure(&items, 600.0, 80);
@@ -1116,7 +1162,7 @@ fn a_completed_write_names_its_file_and_counts_the_lines_it_changed() -> Test {
     let lines = render_all(&state);
     let text: Vec<String> = lines.iter().map(line_text).collect();
     assert!(
-        text.contains(&" ✓ Write src/new.rs:1-2 +2 −0 · 0.4s".to_string()),
+        text.contains(&" ✓ write src/new.rs:1-2 +2 −0 · 0.4s".to_string()),
         "{text:?}"
     );
     assert!(text.contains(&"   + fn a() {}".to_string()), "{text:?}");
@@ -1209,12 +1255,12 @@ fn the_exit_code_line_moves_to_the_row_and_only_a_failure_shows() -> Test {
     assert!(!joined.contains("(no output)"), "{joined}");
     let ok = text
         .iter()
-        .position(|l| l == " ✓ Shell git status")
+        .position(|l| l == " ✓ shell git status")
         .ok_or(joined.clone())?;
     assert_eq!(text[ok + 1], "   ⎿ M a.rs");
     let bad = text
         .iter()
-        .position(|l| l == " ✗ Shell cargo build · exit 101")
+        .position(|l| l == " ✗ shell cargo build · exit 101")
         .ok_or(joined.clone())?;
     assert_eq!(text[bad + 1], "   ⎿ error: boom");
     Ok(())
@@ -1288,11 +1334,11 @@ fn the_working_line_names_the_phase_in_every_tier_and_never_the_tool() -> Test {
         );
         let thinking = label(vec![done("t1")])?;
         assert!(
-            thinking.contains(&format!("{}{tail}", word("Thinking"))),
+            thinking.contains(&format!("{}{tail}", word("thinking"))),
             "{thinking}"
         );
         let working = label(vec![done("t1"), running("t2")])?;
-        assert!(working.contains(&word("Working")), "{working}");
+        assert!(working.contains(&word("working")), "{working}");
         assert!(!working.contains("cargo") && !working.contains("shell"));
         let streaming_args = label(vec![tool_part(
             "t1",
@@ -1301,11 +1347,11 @@ fn the_working_line_names_the_phase_in_every_tier_and_never_the_tool() -> Test {
             },
         )])?;
         assert!(
-            streaming_args.contains(&word("Thinking")),
+            streaming_args.contains(&word("thinking")),
             "{streaming_args}"
         );
         let writing = label(vec![done("t1"), fixture::text("All done.")])?;
-        assert!(writing.contains(&word("Writing")), "{writing}");
+        assert!(writing.contains(&word("writing")), "{writing}");
     }
     Ok(())
 }

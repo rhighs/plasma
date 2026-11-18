@@ -240,17 +240,34 @@ fn a_long_paste_shows_as_one_placeholder_and_sends_in_full() -> Test {
     let pasted = long_paste(42);
     composer.paste(&pasted);
     composer.editor_mut().insert(" done");
-    assert_eq!(composer.draft(), "short [Pasted text #1 +42 lines] done");
+    assert_eq!(composer.draft(), "short [pasted text #1 +42 lines] done");
 
     let submitted = composer.submit("ses_1").ok_or("the draft submits")?;
     assert_eq!(submitted.text, format!("short {pasted} done"));
 
     composer.editor_mut().history_previous();
-    assert_eq!(composer.draft(), "short [Pasted text #1 +42 lines] done");
+    assert_eq!(composer.draft(), "short [pasted text #1 +42 lines] done");
     let again = composer
         .submit("ses_1")
         .ok_or("the recalled draft submits")?;
     assert_eq!(again.text, format!("short {pasted} done"));
+    Ok(())
+}
+
+#[test]
+fn a_legacy_paste_placeholder_still_expands_when_a_draft_is_restored() -> Test {
+    let mut composer = Composer::default();
+    let pasted = "Keep MiXeD Case\n".repeat(20);
+    composer.paste(&pasted);
+    let mut snapshot = composer.snapshot();
+    snapshot.editor.text = "[Pasted text #1 +20 lines]".into();
+
+    let mut restored = Composer::default();
+    restored.restore_snapshot(snapshot);
+    let submitted = restored
+        .submit("ses_1")
+        .ok_or("the restored draft submits")?;
+    assert_eq!(submitted.text, pasted);
     Ok(())
 }
 

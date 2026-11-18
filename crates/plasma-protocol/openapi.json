@@ -33844,7 +33844,12 @@
             "$ref": "#/components/schemas/Money.USD"
           },
           "tokens": {
-            "$ref": "#/components/schemas/TokenUsage.Info"
+            "$ref": "#/components/schemas/TokenUsage.Info",
+            "description": "Cumulative usage across model steps."
+          },
+          "lastStepTokens": {
+            "anyOf": [{ "$ref": "#/components/schemas/TokenUsage.Info" }, { "type": "null" }],
+            "description": "Usage for the latest step that reported tokens."
           }
         },
         "required": ["cost", "tokens"],

@@ -105,18 +105,10 @@ impl AgentStatus {
 
     /// The name an agent card shows.
     pub fn name(self) -> &'static str {
-        match self {
-            Self::Queued => "Queued",
-            Self::Running => "Running",
-            Self::Done => "Completed",
-            Self::Failed => "Failed",
-            Self::Skipped => "Skipped",
-            Self::Blocked => "Blocked",
-            Self::Interrupted => "Stopped",
-        }
+        self.label()
     }
 
-    /// The filter label: the name in lower case.
+    /// The status filter label.
     pub fn label(self) -> &'static str {
         match self {
             Self::Queued => "queued",
@@ -1290,7 +1282,7 @@ impl WorkflowState {
             .split_once(". Use a different name")
             .map_or(rest, |(path, _)| path);
         dialog.error = Some(format!(
-            "{path} already exists. Press Enter again to overwrite, or change the name."
+            "{path} already exists. press enter again to overwrite, or change the name."
         ));
         dialog.overwrite = true;
     }
@@ -1580,14 +1572,14 @@ fn agent_kind(kind: WorkflowStepKind) -> bool {
 /// Group agents into phases. Each declared phase claims the first unclaimed
 /// group whose title matches it; a declared phase with no group has not
 /// started. Groups no declared phase claimed follow in the order the run
-/// reached them. Unphased agents form `Phase 0` beside phased ones, or one
-/// `Agents` phase when no agent has a phase. That phase also shows beside
+/// reached them. Unphased agents form `phase 0` beside phased ones, or one
+/// `agents` phase when no agent has a phase. That phase also shows beside
 /// declared phases so no agent drops out.
 fn group_phases(declared: &[&str], agents: &mut [AgentRow]) -> Vec<PhaseGroup> {
     let unphased = if agents.iter().any(|agent| agent.group.is_some()) {
-        "Phase 0"
+        "phase 0"
     } else {
-        "Agents"
+        "agents"
     };
     let mut groups: Vec<(usize, String, Vec<usize>)> = Vec::new();
     let mut extra = 0;

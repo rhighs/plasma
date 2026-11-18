@@ -10,23 +10,23 @@ use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
 /// The dialog's title on the composer edge.
-pub const TITLE: &str = "Save dynamic workflow";
+pub const TITLE: &str = "save dynamic workflow";
 
 /// Build the save dialog; the last line is its key hint.
 pub fn lines(dialog: &SaveDialog, theme: Theme) -> Vec<Line<'static>> {
     let name = slug(&dialog.name);
     let extension = dialog.extension;
     let destination = match dialog.scope {
-        SaveScope::Project => format!("Project scope · .plasma/workflows/{name}{extension}"),
+        SaveScope::Project => format!("project scope · .plasma/workflows/{name}{extension}"),
         SaveScope::Personal => {
-            format!("User scope · ~/.config/plasma/workflows/{name}{extension}")
+            format!("user scope · ~/.config/plasma/workflows/{name}{extension}")
         }
     };
     let mut lines = vec![
         Line::from(Span::styled(destination, theme.style(TextRole::Faint))),
         Line::default(),
         Line::from(Span::styled(
-            "Save as:",
+            "save as:",
             theme.style(TextRole::Primary).add_modifier(Modifier::BOLD),
         )),
         Line::from(vec![

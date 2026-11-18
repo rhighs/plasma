@@ -1,7 +1,7 @@
 mod common;
 
 use common as fixture;
-use plasma_protocol::{TaskStatus, TaskUsage, TokenUsage};
+use plasma_protocol::{TaskStatus, TaskUsage, TokenCache, TokenUsage};
 use plasma_tui::agents;
 use plasma_tui::layout::{self, SegmentKind, StatusInput};
 use plasma_tui::theme::{ColorTier, GlyphTier, Theme};
@@ -133,18 +133,8 @@ fn status_count_is_visible_in_all_theme_tiers_and_hidden_at_zero() {
 }
 
 #[test]
-fn subagent_tokens_follow_refreshed_usage_without_double_counting_steps() {
+fn subagent_tokens_show_one_step_not_the_task_total() {
     let mut state = fixture::ready();
-    update(
-        &mut state,
-        Msg::Event(Box::new(fixture::event(
-            "status_a",
-            "session.status",
-            1_000.0,
-            serde_json::json!({ "sessionID": "ses_a", "status": { "type": "busy" } }),
-        ))),
-    );
-    assert!(state.sessions.get("ses_a").is_some());
     let mut task = fixture::task(
         "task_a",
         "ses_1",
@@ -154,13 +144,16 @@ fn subagent_tokens_follow_refreshed_usage_without_double_counting_steps() {
         1_000.0,
         1_000.0,
     );
+    let step = |input, read, output| TokenUsage {
+        input,
+        output,
+        cache: TokenCache { read, write: 0.0 },
+        ..TokenUsage::default()
+    };
     task.usage = Some(TaskUsage {
         cost: 0.0,
-        tokens: TokenUsage {
-            input: 12_000.0,
-            output: 1_200.0,
-            ..TokenUsage::default()
-        },
+        tokens: step(10_000_000.0, 0.0, 80_000.0),
+        last_step_tokens: Some(step(2_000.0, 10_000.0, 1_200.0)),
     });
     update(
         &mut state,
@@ -169,47 +162,44 @@ fn subagent_tokens_follow_refreshed_usage_without_double_counting_steps() {
             tasks: vec![task.clone()],
         },
     );
-    let rows = agents::panel(&state);
-    assert_eq!(
-        (rows.agents[1].input, rows.agents[1].output),
-        (12_000, 1_200)
-    );
-    for index in 1..=2 {
+    let shown = |state: &plasma_tui_core::AppState| {
+        let row = &agents::panel(state).agents[1];
+        (row.input, row.output)
+    };
+    assert_eq!(shown(&state), (12_000, 1_200));
+
+    for (index, input) in [(1, 15_000), (2, 8_000)] {
+        let now = 2_000.0 + f64::from(index);
+        let message = format!("msg_{index}");
+        update(
+            &mut state,
+            Msg::Event(Box::new(fixture::event(
+                &format!("start_{index}"),
+                "session.step.started",
+                now,
+                serde_json::json!({
+                    "sessionID": "ses_a", "assistantMessageID": message,
+                    "agent": "explore", "model": { "id": "m", "providerID": "p" }, "started": now
+                }),
+            ))),
+        );
         let effects = update(
             &mut state,
             Msg::Event(Box::new(fixture::event(
                 &format!("step_{index}"),
                 "session.step.ended",
-                2_000.0 + index as f64,
+                now + 0.5,
                 serde_json::json!({
-                    "sessionID": "ses_a",
-                    "assistantMessageID": format!("msg_{index}"),
-                    "finish": "stop",
-                    "cost": 0.0,
-                    "tokens": TokenUsage {
-                        input: 15_000.0,
-                        output: 2_500.0,
-                        ..TokenUsage::default()
-                    }
+                    "sessionID": "ses_a", "assistantMessageID": message,
+                    "finish": "stop", "cost": 0.0,
+                    "tokens": step(1_000.0, f64::from(input) - 1_000.0, 2_500.0),
                 }),
             ))),
         );
-        assert!(effects.iter().any(|effect| matches!(
-            effect,
-            Effect::FetchTasks { session_id } if session_id == "ses_1"
-        )));
-        let input = 12_000 + 15_000 * (index - 1);
-        let output = 1_200 + 2_500 * (index - 1);
-        let rows = agents::panel(&state);
-        assert_eq!(
-            (rows.agents[1].input, rows.agents[1].output),
-            (input, output)
-        );
-        let stale = task.clone();
-        if let Some(usage) = &mut task.usage {
-            usage.tokens.input = (input + 15_000) as f64;
-            usage.tokens.output = (output + 2_500) as f64;
-        }
+        assert!(effects.iter().any(
+            |effect| matches!(effect, Effect::FetchTasks { session_id } if session_id == "ses_1")
+        ));
+        assert_eq!(shown(&state), (input as u64, 2_500));
         update(
             &mut state,
             Msg::TasksLoaded {
@@ -217,23 +207,7 @@ fn subagent_tokens_follow_refreshed_usage_without_double_counting_steps() {
                 tasks: vec![task.clone()],
             },
         );
-        let rows = agents::panel(&state);
-        assert_eq!(
-            (rows.agents[1].input, rows.agents[1].output),
-            (input + 15_000, output + 2_500)
-        );
-        update(
-            &mut state,
-            Msg::TasksLoaded {
-                session_id: "ses_1".into(),
-                tasks: vec![stale],
-            },
-        );
-        let rows = agents::panel(&state);
-        assert_eq!(
-            (rows.agents[1].input, rows.agents[1].output),
-            (input + 15_000, output + 2_500)
-        );
+        assert_eq!(shown(&state), (input as u64, 2_500));
     }
 }
 
@@ -256,6 +230,11 @@ fn subagent_time_stays_at_the_right_edge_beside_token_counts() {
             output: 1_200.0,
             ..TokenUsage::default()
         },
+        last_step_tokens: Some(TokenUsage {
+            input: 12_000.0,
+            output: 1_200.0,
+            ..TokenUsage::default()
+        }),
     });
     update(
         &mut state,
@@ -282,12 +261,37 @@ fn subagent_time_stays_at_the_right_edge_beside_token_counts() {
                         width,
                         Theme::new(color, glyph, true),
                     );
-                    let line = &lines[2];
+                    let line = &lines[1];
                     let text = line.to_string();
                     assert!(text.ends_with(elapsed), "{text}");
-                    assert_eq!(line.width(), usize::from(width));
+                    assert_eq!(line.width(), usize::from(width - 2));
                     if width >= 40 {
-                        assert!(text.contains("12k in 1.2k out"), "{text}");
+                        assert!(
+                            text.contains("12k in") && text.contains("1.2k out"),
+                            "{text}"
+                        );
+                        let mut changed = rows.clone();
+                        changed.agents[1].title = "short".into();
+                        changed.agents[1].input = 9;
+                        changed.agents[1].output = 100_000;
+                        let changed = agents::panel_lines(
+                            &changed,
+                            Some(1),
+                            None,
+                            now,
+                            width,
+                            Theme::new(color, glyph, true),
+                        );
+                        let changed = changed[1].to_string();
+                        let column = |text: &str, word: &str| {
+                            text.split_once(word)
+                                .map(|(prefix, _)| layout::measure(prefix))
+                        };
+                        for word in [" in ", " out ", elapsed] {
+                            let original = column(&text, word);
+                            assert!(original.is_some(), "missing {word:?} in {text:?}");
+                            assert_eq!(original, column(&changed, word));
+                        }
                     }
                 }
             }

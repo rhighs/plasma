@@ -407,10 +407,10 @@ fn marker_of(state: &AppState, theme: Theme) -> String {
 /// than send.
 pub fn delivery_label(state: &AppState) -> Option<&'static str> {
     if state.composer.editor().mode() == Mode::Shell {
-        return Some("Shell command");
+        return Some("shell command");
     }
     (state.composer.delivery() == plasma_protocol::InputIntent::Queue)
-        .then_some("Queue next turn · /delivery steer")
+        .then_some("queue next turn · /delivery steer")
 }
 
 pub fn pending_lines(

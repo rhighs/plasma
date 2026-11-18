@@ -226,7 +226,7 @@ impl<'a> Model<'a> {
     fn body(&self) -> Vec<Line<'static>> {
         if self.projection.phases.is_empty() {
             return vec![Line::from(Span::styled(
-                " No agents yet.",
+                " no agents yet.",
                 self.theme.style(TextRole::Faint),
             ))];
         }
@@ -261,7 +261,7 @@ impl<'a> Model<'a> {
         let resume = run.and_then(|run| self.state.workflow.resume_at(run));
         let subtext = match resume {
             Some(resume) => format!(
-                "Paused · usage limit resets in {}",
+                "paused · usage limit resets in {}",
                 resume_in(self.now, resume)
             ),
             None => run
@@ -319,7 +319,7 @@ impl<'a> Model<'a> {
         let phases = &self.projection.phases;
         let phase_window = window(self.phase, phases.len(), viewport);
         let agent_window = window(self.agent, self.agents.len(), viewport);
-        let label_width = label_width(self.agent_labels(), right.saturating_sub(4));
+        let label_width = label_width(right.saturating_sub(4));
         let right_title = format!(
             "{} · {}",
             self.group().map_or("", |group| group.title.as_str()),
@@ -327,7 +327,7 @@ impl<'a> Model<'a> {
         );
         let mut lines = vec![self.border(
             true,
-            (left, Some("Phases"), None),
+            (left, Some("phases"), None),
             (right, Some(&right_title), None),
         )];
         for row in 0..viewport {
@@ -559,7 +559,7 @@ impl<'a> Model<'a> {
                 width,
             ));
         }
-        let label_width = label_width(self.agent_labels(), width.saturating_sub(5));
+        let label_width = label_width(width.saturating_sub(5));
         for position in agent_window.0..agent_window.1 {
             let Some(agent) = self.agent_at(position) else {
                 continue;
@@ -583,25 +583,16 @@ impl<'a> Model<'a> {
         lines
     }
 
-    fn agent_labels(&self) -> usize {
-        self.agents
-            .iter()
-            .filter_map(|index| self.projection.agents.get(*index))
-            .map(|agent| measure(&sanitise(&agent.title)))
-            .max()
-            .unwrap_or(0)
-    }
-
     fn empty_message(&self) -> String {
         if self
             .group()
             .is_some_and(|group| group.status == PhaseStatus::NotStarted)
         {
-            return "Not started yet".to_string();
+            return "not started yet".to_string();
         }
         match self.filter_label() {
-            Some(label) => format!("No {label} agents"),
-            None => "No agents".to_string(),
+            Some(label) => format!("no {label} agents"),
+            None => "no agents".to_string(),
         }
     }
 
@@ -801,7 +792,7 @@ impl<'a> Model<'a> {
             notes.push("worktree".to_string());
         }
         if let Some(tokens) = agent.tokens() {
-            notes.push(format!("{} tok", token_count(tokens)));
+            notes.push(format!("{} tok total", token_count(tokens)));
         }
         if let Some(idle) = agent.idle(status, self.now) {
             notes.push(format!("idle {}", duration_text(idle)));
@@ -1096,15 +1087,9 @@ fn plural(count: u32, word: &str) -> String {
     }
 }
 
-/// The label column: wide enough for the longest label, between 12 and 40
-/// columns, leaving the tail room for a model, tokens and the time.
-fn label_width(widest: usize, width: usize) -> usize {
-    let limit = 40.min(width.saturating_sub(30).max(22)).min(
-        width
-            .min(width.saturating_sub(TIME_COLUMN + 1).max(12))
-            .max(4),
-    );
-    widest.max(12).min(limit)
+/// Keep the detail columns in place as agent names and filters change.
+fn label_width(width: usize) -> usize {
+    width.saturating_sub(30).clamp(12, 28).min(width)
 }
 
 /// The visible window `(from, to)` that keeps `selected` in view.

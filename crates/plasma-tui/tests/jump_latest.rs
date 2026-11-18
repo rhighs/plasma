@@ -37,7 +37,7 @@ fn latest_rule_and_hit_area_fit_tiny_layouts_in_every_tier() {
             }
             let text = layout::latest_rule(37, 100, theme).to_string();
             assert!(text.contains("37 rows below"));
-            assert!(text.contains("latest (End)"));
+            assert!(text.contains("latest (end)"));
         }
     }
 }

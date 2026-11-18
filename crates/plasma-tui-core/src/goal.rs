@@ -99,7 +99,7 @@ pub fn footer(metadata: Option<&Value>) -> Option<GoalFooter> {
 /// One line describing the goal, or that none is set.
 pub fn summary(metadata: Option<&Value>) -> String {
     let Some(goal) = goal(metadata) else {
-        return "No goal set".to_string();
+        return "no goal set".to_string();
     };
     let text = goal.get("text").and_then(Value::as_str).unwrap_or_default();
     let status = goal
@@ -136,9 +136,9 @@ pub fn summary(metadata: Option<&Value>) -> String {
         notes.push(reason.to_string());
     }
     if notes.is_empty() {
-        return format!("Goal {status}: {text}");
+        return format!("goal {status}: {text}");
     }
-    format!("Goal {status}: {text} ({})", notes.join(", "))
+    format!("goal {status}: {text} ({})", notes.join(", "))
 }
 
 /// The metadata with `goal` replaced, or removed when `goal` is `None`. Every

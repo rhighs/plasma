@@ -5,9 +5,6 @@ all-features = true
 yanked = "deny"
 unmaintained = "workspace"
 ignore = [
-    # Expires 2027-05-01: re-review then. bincode 1.x is pulled in only by syntect's
-    # bundled syntax dumps (plasma-tui highlighting); it deserializes data compiled
-    # into the binary, never untrusted input.
     { id = "RUSTSEC-2025-0141", reason = "bincode is unmaintained; reachable only through syntect's embedded syntax set" },
 ]
 
@@ -26,6 +23,7 @@ allow = [
     "Unicode-3.0",
     "CDLA-Permissive-2.0",
     "Unlicense",
+
     # Decision: BSL-1.0 (Boost) is permissive; allowed.
     "BSL-1.0",
 ]

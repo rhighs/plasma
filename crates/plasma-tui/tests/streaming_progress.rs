@@ -49,9 +49,9 @@ fn streamed_text_and_progress_reach_the_inline_screen_before_completion()
             let mut renderer = Renderer::new(theme);
             let mut terminal = Terminal::new(TestBackend::new(80, layout::inline_height(24)))?;
             for (index, (delta, expected)) in [
-                ("", "Thinking"),
-                ("Hello", "Writing"),
-                (" world", "Writing"),
+                ("", "thinking"),
+                ("Hello", "writing"),
+                (" world", "writing"),
             ]
             .iter()
             .enumerate()

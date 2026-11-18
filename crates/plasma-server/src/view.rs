@@ -49,6 +49,7 @@ pub fn location(dir: &str) -> Value {
 pub struct Totals {
     cost: f64,
     tokens: Tokens,
+    last_step_tokens: Option<Tokens>,
     outcome: Option<&'static str>,
     idle: Option<i64>,
 }
@@ -99,9 +100,11 @@ pub fn totals(evs: &[Event]) -> Totals {
         match e.kind.as_str() {
             kind::STEP_FINISHED | kind::STEP_FAILED => {
                 t.cost += e.data.get("cost").and_then(Value::as_f64).unwrap_or(0.0);
-                t.tokens.add(Tokens::from_usage(
-                    e.data.get("usage").unwrap_or(&Value::Null),
-                ));
+                if let Some(usage) = e.data.get("usage").filter(|usage| usage.is_object()) {
+                    let tokens = Tokens::from_usage(usage);
+                    t.tokens.add(tokens);
+                    t.last_step_tokens = Some(tokens);
+                }
             }
             kind::TURN_FINISHED => {
                 t.outcome = Some(outcome(e.data.get("reason").and_then(Value::as_str)));
@@ -488,7 +491,11 @@ pub fn task(t: &Task, usage: Option<&Totals>) -> Value {
         "attempt": t.attempt,
         "result": t.result,
         "error": t.error,
-        "usage": usage.map(|u| json!({ "cost": u.cost, "tokens": u.tokens.json() })),
+        "usage": usage.map(|u| json!({
+            "cost": u.cost,
+            "tokens": u.tokens.json(),
+            "lastStepTokens": u.last_step_tokens.map(Tokens::json),
+        })),
         "time": {
             "created": t.created,
             "updated": t.updated,

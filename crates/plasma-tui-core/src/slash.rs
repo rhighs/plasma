@@ -256,7 +256,7 @@ fn delivery(state: &mut AppState, arguments: &str) -> Vec<Effect> {
             tell(
                 state,
                 &format!(
-                    "Delivery: {label}. Use /delivery steer or /delivery queue for future prompts."
+                    "delivery: {label}. use /delivery steer or /delivery queue for future prompts."
                 ),
             );
             return Vec::new();
@@ -270,9 +270,9 @@ fn delivery(state: &mut AppState, arguments: &str) -> Vec<Effect> {
     tell(
         state,
         if intent == InputIntent::Steer {
-            "Future prompts steer the next step when running."
+            "future prompts steer the next step when running."
         } else {
-            "Future prompts queue for the next turn."
+            "future prompts queue for the next turn."
         },
     );
     Vec::new()
@@ -294,7 +294,7 @@ fn pending(state: &mut AppState) -> Vec<Effect> {
             .filter(|entry| entry.session_id == session_id)
         {
             for file in &entry.files {
-                lines.push(format!("Attachment: {} (local file)", file.path));
+                lines.push(format!("attachment: {} (local file)", file.path));
             }
         }
         for item in state
@@ -302,11 +302,11 @@ fn pending(state: &mut AppState) -> Vec<Effect> {
             .values()
             .filter(|item| item.session_id == session_id && !item.synthetic)
         {
-            lines.extend(item.files.iter().map(|file| format!("Attachment: {file}")));
+            lines.extend(item.files.iter().map(|file| format!("attachment: {file}")));
         }
     }
     if lines.is_empty() {
-        lines.push("No pending prompts.".to_string());
+        lines.push("no pending prompts.".to_string());
     }
     state.pending_details = Some(lines.join("\n\n"));
     push_overlay(state, Overlay::Answer)
@@ -386,12 +386,12 @@ fn goal(state: &mut AppState, arguments: &str) -> Vec<Effect> {
     let (next, notice) = match command {
         GoalCommand::Status => return push_overlay(state, Overlay::Goal),
         GoalCommand::Clear if current.is_none() => {
-            tell(state, "No goal set");
+            tell(state, "no goal set");
             return Vec::new();
         }
         GoalCommand::Clear => (
             goal::with_goal(metadata.as_ref(), None),
-            "Goal cleared".to_string(),
+            "goal cleared".to_string(),
         ),
         GoalCommand::Pause if current.as_deref() != Some("active") => {
             warn(state, "only an active goal can be paused");
@@ -402,7 +402,7 @@ fn goal(state: &mut AppState, arguments: &str) -> Vec<Effect> {
                 metadata.as_ref(),
                 goal::with_status(metadata.as_ref(), "paused"),
             ),
-            "Goal paused".to_string(),
+            "goal paused".to_string(),
         ),
         GoalCommand::Resume if current.as_deref() != Some("paused") => {
             warn(state, "only a paused goal can be resumed");
@@ -413,11 +413,11 @@ fn goal(state: &mut AppState, arguments: &str) -> Vec<Effect> {
                 metadata.as_ref(),
                 goal::with_status(metadata.as_ref(), "active"),
             ),
-            "Goal resumed".to_string(),
+            "goal resumed".to_string(),
         ),
         GoalCommand::Set(text) => (
             goal::with_goal(metadata.as_ref(), Some(goal::new_goal(&text))),
-            format!("Goal active: {text}"),
+            format!("goal active: {text}"),
         ),
     };
     state.sessions.set_metadata(&session_id, next.clone());

@@ -5,7 +5,7 @@ Plasma is an all-Rust, TUI-first coding agent. Keep it fast, lightweight and min
 ## Architecture
 
 - The TUI uses `plasma-protocol` → `plasma-tui-core` → `plasma-tui` and has no server-crate dependencies. Core is a pure reducer without I/O.
-- `plasma` is a client of a persistent detached `plasma serve` (registered in `server.toml`); exiting the TUI must never stop the server. Config applies at server start (`plasma stop`, then `plasma`). `crates/plasma-cli/tests/serve.rs` covers it against the real binary.
+- `plasma` is a client of a persistent detached `plasma serve` (registered in `server.toml`); exiting the TUI must never stop the server. Config applies at server start. `crates/plasma-cli/tests/serve.rs` covers it against the real binary.
 - Change protocol operations, server routes and `crates/plasma-protocol/openapi.json` together; run `cargo test -p plasma-protocol --test contract`. Keep `docs/v1-surface.md` aligned with operations, events and commands.
 - Keep tool descriptions short; `crates/plasma-kernel/tests/prompt.rs` checks the prompt budget.
 - Do not call Anomaly/OpenCode-operated services at runtime. Provider integrations require user configuration, except the one default hosted call: `web_search` to Exa (`mcp.exa.ai`), disabled with `[web.search] provider = "none"`. Retain upstream spelling for external identifiers.
@@ -13,7 +13,8 @@ Plasma is an all-Rust, TUI-first coding agent. Keep it fast, lightweight and min
 
 ## Development
 
-- Build with `cargo build -p plasma-cli -p plasma-tui`, then run `target/debug/plasma`. Rebuild and relaunch after changes. `./install.sh` installs release binaries.
+- For development and verification, do not build with `--release` or run `./install.sh`. When checks need the binaries, build with `cargo build -p plasma-cli -p plasma-tui` in the worktree's target directory.
+- Do not connect to, stop, restart, or signal the user's live `plasma serve` or other live services. Use only isolated test instances with temporary homes.
 - See `docs/settings.md` for configuration and state locations.
 - Use semantic `TextRole` styles and `Theme` glyph helpers, not literal colors or glyphs in TUI components. State colors represent state, not agent identity. Add a role when needed rather than repurposing one.
 - For theme changes, verify all color tiers (including `NO_COLOR`) and both glyph tiers; run `cargo test -p plasma-tui`. See `docs/themes.md`.

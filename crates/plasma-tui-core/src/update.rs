@@ -2575,9 +2575,9 @@ fn finish_receipt(state: &mut AppState, receipt: plasma_protocol::InputReceipt) 
             state.transcript.delivered(&entry.session_id, message_id);
         } else {
             let label = if receipt.state == InputState::Cancelled {
-                "Withdrawn"
+                "withdrawn"
             } else {
-                "Rejected"
+                "rejected"
             };
             let reason = receipt.reason.as_ref().map_or(label.to_string(), |reason| {
                 format!("{label}: {}", reason.message)
@@ -2620,9 +2620,9 @@ fn finish_receipt(state: &mut AppState, receipt: plasma_protocol::InputReceipt) 
         if let Some(text) = text {
             state.transcript.remove(&receipt.session_id, id);
             let label = if receipt.state == InputState::Cancelled {
-                "Withdrawn"
+                "withdrawn"
             } else {
-                "Rejected"
+                "rejected"
             };
             let reason = receipt.reason.as_ref().map_or(label.to_string(), |reason| {
                 format!("{label}: {}", reason.message)

@@ -1,4 +1,4 @@
-//! The agents panel below the composer, and the working line above it: the
+//! The agents panel at the top of the live view, and the working line: the
 //! agents of the active session that still run, as a tree with nested agents
 //! under the agent that spawned them. A finished agent leaves the panel.
 //!
@@ -11,13 +11,15 @@ use crate::sanitise::sanitise;
 use crate::theme::{GlyphTier, TextRole, Theme};
 use crate::transcript::tool_verb;
 use plasma_protocol::{TaskInfo, TaskStatus};
-use plasma_tui_core::footer::count;
+use plasma_tui_core::footer::{count, input_tokens};
 use plasma_tui_core::transcript::tool_detail;
 use plasma_tui_core::{AppState, AssistantPart, MessageKind, ToolStatus};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use std::collections::HashSet;
 use std::ops::Range;
+
+const MARGIN: u16 = 2;
 
 /// One agent of the tree, placed under the agent that spawned it.
 #[derive(Debug, Clone, PartialEq)]
@@ -93,6 +95,7 @@ pub fn panel(state: &AppState) -> AgentPanel {
     collect(state, root, None, &lineage, &mut seen, &mut agents);
     if !agents.is_empty() {
         let summary = state.sessions.get(root);
+        let (input, output) = step_usage(state, root).unwrap_or_default();
         agents.insert(
             0,
             AgentRow {
@@ -111,8 +114,8 @@ pub fn panel(state: &AppState) -> AgentPanel {
                     .last()
                     .map_or(0.0, |message| message.created),
                 completed: None,
-                input: summary.map_or(0, |session| count(session.tokens.input)),
-                output: summary.map_or(0, |session| count(session.tokens.output)),
+                input,
+                output,
                 activity: activity(state, root),
                 session_id: Some(root.to_string()),
                 branch: String::new(),
@@ -152,25 +155,28 @@ fn collect(
     tasks.sort_by(|left, right| {
         started(left)
             .total_cmp(&started(right))
-            .then_with(|| left.title.cmp(&right.title))
+            .then_with(|| left.id.cmp(&right.id))
     });
     let total = tasks.len();
     for (index, task) in tasks.into_iter().enumerate() {
         let last = index + 1 == total;
-        let tokens = task.usage.as_ref().map(|usage| &usage.tokens).or_else(|| {
-            task.session_id
-                .as_deref()
-                .and_then(|id| state.sessions.get(id))
-                .map(|session| &session.tokens)
-        });
+        let (input, output) = task
+            .session_id
+            .as_deref()
+            .and_then(|id| step_usage(state, id))
+            .or_else(|| {
+                let tokens = task.usage.as_ref()?.last_step_tokens.as_ref()?;
+                Some((input_tokens(tokens), count(tokens.output)))
+            })
+            .unwrap_or_default();
         out.push(AgentRow {
             name: "sub".to_string(),
             title: task.title.clone(),
             status: task.status,
             started: started(task),
             completed: task.time.completed,
-            input: tokens.map_or(0, |tokens| count(tokens.input)),
-            output: tokens.map_or(0, |tokens| count(tokens.output)),
+            input,
+            output,
             activity: task
                 .session_id
                 .as_deref()
@@ -191,6 +197,21 @@ fn collect(
             collect(state, session_id, Some(&nested), lineage, seen, out);
         }
     }
+}
+
+fn step_usage(state: &AppState, session_id: &str) -> Option<(u64, u64)> {
+    state
+        .transcript
+        .messages(session_id)
+        .iter()
+        .rev()
+        .find_map(|message| {
+            let MessageKind::Assistant(assistant) = &message.kind else {
+                return None;
+            };
+            let tokens = assistant.tokens.as_ref()?;
+            Some((input_tokens(tokens), count(tokens.output)))
+        })
 }
 
 /// The rows of the tree on screen: the newest running agents when nothing
@@ -217,8 +238,7 @@ pub fn window(panel: &AgentPanel, focus: Option<usize>, scroll: Option<usize>) -
 }
 
 /// The panel rows: shown while an agent runs or a row is focused, at most
-/// [`AGENT_ROWS`] tall: a blank row apart from the composer, the agents,
-/// then the key hints.
+/// [`AGENT_ROWS`] tall: the agents, then the key hints and a blank row.
 pub fn panel_lines(
     panel: &AgentPanel,
     focus: Option<usize>,
@@ -234,16 +254,17 @@ pub fn panel_lines(
     let shown = window(panel, focus, scroll);
     let separator = format!(" {} ", theme.separator());
     let hidden = panel.agents.len() - shown.len();
-    let mut lines = vec![Line::default()];
-    lines.extend(
-        panel.agents[shown.clone()]
-            .iter()
-            .zip(shown)
-            .map(|(agent, index)| row(agent, focus == Some(index), now, width, theme)),
-    );
+    let mut lines: Vec<_> = panel.agents[shown.clone()]
+        .iter()
+        .zip(shown)
+        .map(|(agent, index)| row(agent, focus == Some(index), now, width, theme))
+        .collect();
     let mut summary = Vec::new();
     if hidden > 0 {
         summary.push(format!("+{hidden} more"));
+    }
+    if width >= 40 {
+        summary.push("in/out: latest step".to_string());
     }
     summary.push(if focus.is_some() {
         format!(
@@ -254,14 +275,25 @@ pub fn panel_lines(
     } else {
         format!("{} select", theme.down())
     });
-    lines.push(Line::from(Span::styled(
-        format!("  {}", summary.join(&separator)),
-        theme.style(TextRole::Faint),
-    )));
+    if width >= 2 * MARGIN {
+        lines.push(clip_line(
+            Line::from(Span::styled(
+                format!("  {}", summary.join(&separator)),
+                theme.style(TextRole::Faint),
+            )),
+            width - MARGIN,
+            theme,
+        ));
+    }
+    lines.push(Line::default());
     lines
 }
 
 fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> Line<'static> {
+    let width = width.saturating_sub(MARGIN);
+    if width < MARGIN {
+        return Line::default();
+    }
     let separator = format!(" {} ", theme.separator());
     let branch = if agent.branch.is_empty() {
         String::new()
@@ -293,12 +325,18 @@ fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> L
     };
     let mut spans = vec![
         Span::styled(
-            if focused {
+            if agent.current {
                 format!("{} ", theme.arrow())
+            } else if focused {
+                format!("{} ", theme.bullet())
             } else {
                 "  ".to_string()
             },
-            theme.style(TextRole::FormSelected),
+            theme.style(if focused {
+                TextRole::FormSelected
+            } else {
+                TextRole::Prompt
+            }),
         ),
         Span::styled(branch, theme.style(TextRole::Faint)),
         Span::styled(format!("{mark} "), theme.style(role)),
@@ -331,19 +369,25 @@ fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> L
     } else {
         agent.completed.map(|completed| completed - agent.started)
     };
-    let elapsed = elapsed.map(duration).unwrap_or_default();
-    let tokens = format!("{} in {} out", compact(agent.input), compact(agent.output));
-    let stats =
-        if measure(&tokens) + measure(&separator) + measure(&elapsed) + 12 <= usize::from(width) {
-            if elapsed.is_empty() {
-                tokens
-            } else {
-                format!("{tokens}{separator}{elapsed}")
-            }
-        } else {
-            elapsed
+    let elapsed = elapsed.map_or_else(String::new, |ms| duration(ms.min(3_599_940_000.0)));
+    let stats = if width + MARGIN >= 40 {
+        let format_count = |n| match n {
+            0 if agent.input == 0 && agent.output == 0 => "-".to_string(),
+            1_000_000_000.. => "1B+".to_string(),
+            n => compact(n),
         };
+        format!(
+            "{:>6} in {:>6} out{separator}{elapsed:>7}",
+            format_count(agent.input),
+            format_count(agent.output)
+        )
+    } else {
+        format!("{elapsed:>7}")
+    };
     let room = usize::from(width).saturating_sub(measure(&stats));
+    if room <= 1 {
+        return clip_line(Line::from(spans), width, theme);
+    }
     let mut line = clip_line(Line::from(spans), room.saturating_sub(1) as u16, theme);
     let padding = room.saturating_sub(line.width());
     line.spans.push(Span::raw(" ".repeat(padding)));
@@ -384,9 +428,9 @@ pub fn working(
         .or_else(|| messages.last())
         .map_or(now, |message| message.created);
     let (text, role) = match turn_phase(state, session_id) {
-        Phase::Working => ("Working", TextRole::Running),
-        Phase::Writing => ("Writing", TextRole::Primary),
-        Phase::Thinking => ("Thinking", TextRole::Thinking),
+        Phase::Working => ("working", TextRole::Running),
+        Phase::Writing => ("writing", TextRole::Primary),
+        Phase::Thinking => ("thinking", TextRole::Thinking),
     };
     let separator = format!(" {} ", theme.separator());
     Some(clip_line(

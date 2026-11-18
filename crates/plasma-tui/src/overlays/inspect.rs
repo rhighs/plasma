@@ -9,7 +9,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph, Widget};
 
 pub fn view(state: &AppState, tab: usize, width: u16, rows: usize, theme: Theme) -> OverlayView {
-    let tabs = ["Overview", "Context", "Servers"]
+    let tabs = ["overview", "context", "servers"]
         .iter()
         .enumerate()
         .map(|(index, name)| {
@@ -57,48 +57,48 @@ pub fn view(state: &AppState, tab: usize, width: u16, rows: usize, theme: Theme)
 
 fn overview(state: &AppState, lines: &mut Vec<Line<'static>>, theme: Theme) {
     let footer = state.footer();
-    lines.push(text("MODEL", TextRole::Faint, theme));
+    lines.push(text("model", TextRole::Faint, theme));
     lines.push(text(
-        footer.model.as_deref().unwrap_or("Not available"),
+        footer.model.as_deref().unwrap_or("not available"),
         TextRole::Title,
         theme,
     ));
     lines.push(Line::default());
-    lines.push(text("SESSION", TextRole::Faint, theme));
+    lines.push(text("session", TextRole::Faint, theme));
     let Some(id) = state.active_session() else {
-        lines.push(text("No active session", TextRole::Dim, theme));
+        lines.push(text("no active session", TextRole::Dim, theme));
         return;
     };
     lines.push(pair("ID", id, theme));
     if let Some(session) = state.sessions.get(id) {
         lines.push(pair(
-            "Input",
+            "total input (uncached)",
             &format!("{} tokens", number(footer.input)),
             theme,
         ));
         lines.push(pair(
-            "Output",
+            "total output",
             &format!("{} tokens", number(footer.output)),
             theme,
         ));
         let cost = if session.cost.is_finite() && session.cost >= 0.0 {
             format!("${:.4}", session.cost)
         } else {
-            "Not available".to_string()
+            "not available".to_string()
         };
-        lines.push(pair("Cost", &cost, theme));
+        lines.push(pair("cost", &cost, theme));
     } else {
-        lines.push(text("Session summary not available", TextRole::Dim, theme));
+        lines.push(text("session summary not available", TextRole::Dim, theme));
     }
     lines.push(Line::default());
-    lines.push(text("CONNECTIONS", TextRole::Faint, theme));
+    lines.push(text("connections", TextRole::Faint, theme));
     let mcp = &state.catalog.mcp;
     let value = if mcp.loaded {
         format!("{} servers configured", mcp.items.len())
     } else if mcp.loading {
-        "Loading servers".to_string()
+        "loading servers".to_string()
     } else {
-        "Not available".to_string()
+        "not available".to_string()
     };
     lines.push(pair("MCP", &value, theme));
 }
@@ -111,7 +111,7 @@ fn context(
     theme: Theme,
 ) {
     let Some(session_id) = state.active_session() else {
-        lines.push(text("No active session", TextRole::Dim, theme));
+        lines.push(text("no active session", TextRole::Dim, theme));
         return;
     };
     let result = state
@@ -119,14 +119,14 @@ fn context(
         .as_ref()
         .filter(|(id, _)| id == session_id);
     let Some((_, result)) = result else {
-        lines.push(text("Loading context…", TextRole::Dim, theme));
+        lines.push(text("loading context…", TextRole::Dim, theme));
         return;
     };
     let context = match result {
         Ok(context) => context,
         Err(error) => {
             lines.push(text(
-                "Context could not be loaded",
+                "context could not be loaded",
                 TextRole::FeedbackError,
                 theme,
             ));
@@ -136,7 +136,7 @@ fn context(
     };
     capacity(context, lines, width, rows < 12, theme);
     if context.total == 0 {
-        lines.push(text("No context content", TextRole::Dim, theme));
+        lines.push(text("no context content", TextRole::Dim, theme));
         return;
     }
     let categories = context
@@ -146,7 +146,7 @@ fn context(
         .collect::<Vec<_>>();
     if categories.is_empty() {
         lines.push(text(
-            "Category breakdown not available",
+            "category breakdown not available",
             TextRole::Dim,
             theme,
         ));
@@ -161,7 +161,7 @@ fn context(
     let reserved = 3 + usize::from(!category.items.is_empty());
     let mut available = rows.saturating_sub(lines.len() + reserved);
     if available >= 2 {
-        lines.push(text("WHAT’S INSIDE", TextRole::Faint, theme));
+        lines.push(text("what’s inside", TextRole::Faint, theme));
         available -= 1;
     }
     let tiles = if available >= 6 && width >= 24 && categories.len() <= usize::from(width / 4) {
@@ -222,11 +222,11 @@ fn context(
         ));
     }
     if category.items.is_empty() {
-        lines.push(text("No item details available", TextRole::Dim, theme));
+        lines.push(text("no item details available", TextRole::Dim, theme));
     } else if shown > 0 {
         lines.push(text(
             format!(
-                "Items {}–{} of {}",
+                "items {}–{} of {}",
                 offset + 1,
                 offset + shown,
                 category.items.len()
@@ -236,7 +236,7 @@ fn context(
         ));
     }
     lines.push(text(
-        "Snapshot · category sizes estimated · excludes hooks",
+        "snapshot · category sizes estimated · excludes hooks",
         TextRole::Faint,
         theme,
     ));
@@ -255,7 +255,7 @@ fn capacity(
         if compact {
             lines.push(text(
                 format!(
-                    "CONTEXT {percent:.0}% used · {} / {} tokens",
+                    "context {percent:.0}% used · {} / {} tokens",
                     number(context.total),
                     number(limit)
                 ),
@@ -266,7 +266,7 @@ fn capacity(
         }
         lines.push(text(
             format!(
-                "CONTEXT  {percent:.0}% used{}",
+                "context  {percent:.0}% used{}",
                 if context.estimated {
                     " · estimated"
                 } else {
@@ -295,7 +295,7 @@ fn capacity(
         ));
     } else {
         lines.push(text(
-            format!("CONTEXT  {} tokens · limit unknown", number(context.total)),
+            format!("context  {} tokens · limit unknown", number(context.total)),
             TextRole::Title,
             theme,
         ));
@@ -444,9 +444,9 @@ fn partitions(
 
 fn servers(state: &AppState, lines: &mut Vec<Line<'static>>, rows: usize, theme: Theme) {
     let mcp = &state.catalog.mcp;
-    lines.push(text("MCP SERVERS", TextRole::Faint, theme));
+    lines.push(text("MCP servers", TextRole::Faint, theme));
     if mcp.loading {
-        lines.push(text("Loading servers…", TextRole::Dim, theme));
+        lines.push(text("loading servers…", TextRole::Dim, theme));
     }
     if let Some(error) = &mcp.error {
         lines.push(text(error, TextRole::FeedbackError, theme));
@@ -455,7 +455,7 @@ fn servers(state: &AppState, lines: &mut Vec<Line<'static>>, rows: usize, theme:
         return;
     }
     if mcp.items.is_empty() {
-        lines.push(text("No MCP servers configured", TextRole::Dim, theme));
+        lines.push(text("no MCP servers configured", TextRole::Dim, theme));
         return;
     }
     let selected = state
@@ -490,7 +490,7 @@ fn servers(state: &AppState, lines: &mut Vec<Line<'static>>, rows: usize, theme:
         lines.push(text(error, TextRole::FeedbackError, theme));
     }
     lines.push(text(
-        format!("Server {} of {}", selected + 1, mcp.items.len()),
+        format!("server {} of {}", selected + 1, mcp.items.len()),
         TextRole::Faint,
         theme,
     ));
@@ -498,13 +498,13 @@ fn servers(state: &AppState, lines: &mut Vec<Line<'static>>, rows: usize, theme:
 
 fn category_name(category: &str) -> &str {
     match category {
-        "instructions" | "system" => "Instructions",
-        "tool_definitions" | "tools" => "Tool definitions",
-        "conversation" | "messages" => "Conversation",
-        "files" => "Files",
-        "tool_results" => "Tool results",
-        "reasoning" => "Reasoning",
-        "other" => "Other",
+        "instructions" | "system" => "instructions",
+        "tool_definitions" | "tools" => "tool definitions",
+        "conversation" | "messages" => "conversation",
+        "files" => "files",
+        "tool_results" => "tool results",
+        "reasoning" => "reasoning",
+        "other" => "other",
         other => other,
     }
 }

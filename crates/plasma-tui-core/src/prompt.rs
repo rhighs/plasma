@@ -67,11 +67,11 @@ pub(crate) fn phase(
 impl PendingPhase {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Submitting => "Submitting",
-            Self::Checking => "Checking delivery",
-            Self::Steer => "Steer next step",
-            Self::Queued => "Queued next turn",
-            Self::Preparing => "Preparing",
+            Self::Submitting => "submitting",
+            Self::Checking => "checking delivery",
+            Self::Steer => "steer next step",
+            Self::Queued => "queued next turn",
+            Self::Preparing => "preparing",
         }
     }
 }

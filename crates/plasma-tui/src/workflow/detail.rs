@@ -54,9 +54,9 @@ pub fn card(
             &format!(
                 "  {}",
                 match status {
-                    AgentStatus::Queued => "Available once the agent starts.",
-                    AgentStatus::Running => "Not available yet (agent still running).",
-                    _ => "Transcript not available.",
+                    AgentStatus::Queued => "available once the agent starts.",
+                    AgentStatus::Running => "not available yet (agent still running).",
+                    _ => "transcript not available.",
                 }
             ),
             theme,
@@ -64,7 +64,7 @@ pub fn card(
     };
     let mut expandable = section(
         &mut lines,
-        "Prompt",
+        "prompt",
         prompt,
         PROMPT_LINES,
         expanded,
@@ -86,7 +86,7 @@ pub fn card(
     let outcome = outcome(agent, status, text, theme);
     expandable |= section(
         &mut lines,
-        "Outcome",
+        "outcome",
         outcome,
         OUTCOME_LINES,
         expanded,
@@ -96,7 +96,7 @@ pub fn card(
     Card { lines, expandable }
 }
 
-/// `● Running · Opus 5.5 · general · attempt 2 (stalled)`.
+/// `● running · Opus 5.5 · general · attempt 2 (stalled)`.
 fn status_line(agent: &AgentRow, status: AgentStatus, width: usize, theme: Theme) -> Line<'static> {
     let (glyph, role) = status_glyph(status, theme);
     let mut meta: Vec<String> = Vec::new();
@@ -109,14 +109,12 @@ fn status_line(agent: &AgentRow, status: AgentStatus, width: usize, theme: Theme
         meta.push("from resume journal".to_string());
     }
     meta.extend(agent.attempt_note());
-    let head = measure(&glyph) + 1 + measure(status.name());
+    let label = status.label();
+    let head = measure(&glyph) + 1 + measure(label);
     let mut spans = vec![
         Span::styled(glyph, theme.style(role)),
         Span::raw(" "),
-        Span::styled(
-            status.name().to_string(),
-            theme.style(role).add_modifier(Modifier::BOLD),
-        ),
+        Span::styled(label, theme.style(role).add_modifier(Modifier::BOLD)),
     ];
     if !meta.is_empty() {
         spans.push(Span::styled(
@@ -134,7 +132,7 @@ fn status_line(agent: &AgentRow, status: AgentStatus, width: usize, theme: Theme
 fn stats(agent: &AgentRow, detail: &AgentDetail, status: AgentStatus, now: f64) -> Vec<String> {
     let mut stats = Vec::new();
     if let Some(tokens) = agent.tokens() {
-        stats.push(format!("{} tok", token_count(tokens)));
+        stats.push(format!("{} tok total", token_count(tokens)));
     }
     let calls = agent
         .tool_calls
@@ -220,7 +218,7 @@ fn tasks(
         .filter(|task| task.state == RowState::Completed)
         .count();
     lines.push(Line::from(vec![
-        heading("Tasks", theme),
+        heading("tasks", theme),
         Span::styled(
             format!(" · {done}/{} done", detail.tasks.len()),
             theme.style(TextRole::Faint),
@@ -311,11 +309,11 @@ fn activity(
         );
     }
     let expand = format!(" · {} expand", theme.enter());
-    let room = width.saturating_sub(measure("Activity"));
+    let room = width.saturating_sub(measure("activity"));
     if !expanded && !calls.is_empty() && measure(&tag) + measure(&expand) <= room {
         tag.push_str(&expand);
     }
-    let mut header = vec![heading("Activity", theme)];
+    let mut header = vec![heading("activity", theme)];
     if !tag.is_empty() {
         header.push(Span::styled(
             truncate(&tag, room, theme),
@@ -326,9 +324,9 @@ fn activity(
     if calls.is_empty() {
         lines.push(dim(
             if status == AgentStatus::Running {
-                "  No tool calls yet."
+                "  no tool calls yet."
             } else {
-                "  No tool calls."
+                "  no tool calls."
             },
             theme,
         ));
@@ -421,10 +419,10 @@ fn outcome(
     theme: Theme,
 ) -> Vec<Line<'static>> {
     let note = match status {
-        AgentStatus::Queued => Some("Waiting for an agent slot."),
-        AgentStatus::Running => Some("Still running…"),
-        AgentStatus::Interrupted => Some("The workflow stopped before this agent finished."),
-        AgentStatus::Skipped => Some("Skipped by user."),
+        AgentStatus::Queued => Some("waiting for an agent slot."),
+        AgentStatus::Running => Some("still running…"),
+        AgentStatus::Interrupted => Some("the workflow stopped before this agent finished."),
+        AgentStatus::Skipped => Some("skipped by user."),
         AgentStatus::Failed | AgentStatus::Blocked | AgentStatus::Done => None,
     };
     if let Some(note) = note {

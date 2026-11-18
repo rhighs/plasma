@@ -298,6 +298,28 @@ fn answer(mut conn: TcpStream, seen: &AtomicBool, release: &AtomicBool) -> R {
 }
 
 #[test]
+fn the_managed_server_takes_over_without_interrupting_the_existing_server() -> R {
+    let env = Env::new()?;
+    let mut first = env.plasma(&env.root, "first", &["serve"])?;
+    until(|| env.reg().is_ok_and(|r| answers(&r)))?;
+    let pid = env.reg()?.pid;
+    let mut managed = env.plasma(&env.root, "managed", &["serve", "--managed"])?;
+    let detached = env.run(&["serve", "--detached"])?;
+    assert!(detached.status.success());
+    assert!(detached.stderr.is_empty());
+    assert_eq!(env.reg()?.pid, pid);
+    first.0.kill()?;
+    first.0.wait()?;
+    until(|| {
+        env.reg()
+            .is_ok_and(|r| r.pid == managed.0.id() && answers(&r))
+    })?;
+    managed.0.kill()?;
+    managed.0.wait()?;
+    Ok(())
+}
+
+#[test]
 fn the_server_outlives_a_tui_that_crashes() -> R {
     let env = Env::new()?;
     env.quit("a")?;

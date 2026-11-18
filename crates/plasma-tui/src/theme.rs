@@ -114,6 +114,8 @@ fn utf8(locale: &str) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TextRole {
     Primary,
+    /// Strong emphasis in Markdown prose.
+    ProseStrong,
     Dim,
     Faint,
     User,
@@ -224,6 +226,7 @@ impl TextRole {
     pub fn rgb(self) -> (u8, u8, u8) {
         match self {
             Self::Primary | Self::User | Self::Hover => (0xe6, 0xe7, 0xea),
+            Self::ProseStrong => (0x9c, 0xc7, 0xd7),
             Self::Prompt => (0xff, 0x8f, 0x2e),
             Self::Dim | Self::SystemStats => (0x8b, 0x90, 0x9c),
             // At least 3:1 on common dark backgrounds and on white.
@@ -285,6 +288,7 @@ impl TextRole {
             | Self::OverlayBorder
             | Self::FormOrdinal
             | Self::DiagramLine => (0x5f, 0x66, 0x72),
+            Self::ProseStrong => (0x26, 0x5d, 0x72),
             Self::DiagramEdge => (0x0f, 0x76, 0x6e),
             Self::Running | Self::BarFill => (0xa3, 0x5c, 0x00),
             Self::Waiting
@@ -319,6 +323,7 @@ impl TextRole {
                 Color::Reset
             }
             Self::ComposerMarker | Self::ComposerText | Self::DiagramText => Color::Reset,
+            Self::ProseStrong => Color::LightCyan,
             Self::DiagramEdge => Color::Cyan,
             Self::DiagramLine
             | Self::Dim

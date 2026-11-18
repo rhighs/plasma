@@ -25,7 +25,7 @@ pub fn plist(exe: &str, home: &str, path: &str, log: &str, xdg: &[(&str, &str)])
         })
         .collect();
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key><string>{LABEL}</string>\n  <key>ProgramArguments</key><array><string>{exe}</string><string>serve</string></array>\n  <key>RunAtLoad</key><true/>\n  <key>KeepAlive</key><true/>\n  <key>ProcessType</key><string>Background</string>\n  <key>StandardOutPath</key><string>{log}</string>\n  <key>StandardErrorPath</key><string>{log}</string>\n  <key>EnvironmentVariables</key>\n  <dict>\n    <key>HOME</key><string>{home}</string>\n    <key>PATH</key><string>{path}</string>\n{xdg}  </dict>\n</dict>\n</plist>\n"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key><string>{LABEL}</string>\n  <key>ProgramArguments</key><array><string>{exe}</string><string>serve</string><string>--managed</string></array>\n  <key>LimitLoadToSessionType</key><string>Background</string>\n  <key>RunAtLoad</key><true/>\n  <key>KeepAlive</key><true/>\n  <key>ProcessType</key><string>Background</string>\n  <key>StandardOutPath</key><string>{log}</string>\n  <key>StandardErrorPath</key><string>{log}</string>\n  <key>EnvironmentVariables</key>\n  <dict>\n    <key>HOME</key><string>{home}</string>\n    <key>PATH</key><string>{path}</string>\n{xdg}  </dict>\n</dict>\n</plist>\n"
     )
 }
 
@@ -44,7 +44,7 @@ pub fn unit(exe: &str, home: &str, path: &str, xdg: &[(&str, &str)]) -> String {
         .map(|(key, value)| format!("Environment={}\n", quoted(&format!("{key}={value}"))))
         .collect();
     format!(
-        "[Unit]\nDescription=plasma server (stems and sessions)\n\n[Service]\nExecStart={} serve\nRestart=always\nRestartSec=3\nEnvironment={}\nEnvironment={}\n{xdg}\n[Install]\nWantedBy=default.target\n",
+        "[Unit]\nDescription=plasma server (stems and sessions)\n\n[Service]\nExecStart={} serve --managed\nRestart=always\nRestartSec=3\nEnvironment={}\nEnvironment={}\n{xdg}\n[Install]\nWantedBy=default.target\n",
         quoted(exe),
         quoted(&format!("HOME={home}")),
         quoted(&format!("PATH={path}")),
@@ -164,6 +164,47 @@ fn uid() -> Result<String, String> {
     Ok(String::from_utf8_lossy(&o.stdout).trim().to_owned())
 }
 
+fn mac_targets(uid: &str) -> [String; 2] {
+    [format!("user/{uid}/{LABEL}"), format!("gui/{uid}/{LABEL}")]
+}
+
+fn mac_loaded(uid: &str) -> bool {
+    mac_targets(uid)
+        .iter()
+        .any(|target| run("launchctl", &["print", target]))
+}
+
+fn unload(uid: &str) -> Result<(), String> {
+    for target in mac_targets(uid) {
+        if run("launchctl", &["print", &target]) && !run("launchctl", &["bootout", &target]) {
+            return Err(format!("launchctl could not unload {target}"));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+pub fn active_for_store() -> Option<PathBuf> {
+    let c = Ctx::get().ok()?;
+    let data = &c.xdg.iter().find(|(key, _)| *key == "XDG_DATA_HOME")?.1;
+    if cfg!(target_os = "macos") {
+        let text = std::fs::read_to_string(c.plist_path()).ok()?;
+        (text.contains(&format!(
+            "<key>XDG_DATA_HOME</key><string>{}</string>",
+            xml(data)
+        )) && mac_loaded(&uid().ok()?))
+        .then_some(c.log)
+    } else if cfg!(target_os = "linux") {
+        let text = std::fs::read_to_string(c.unit_path()).ok()?;
+        (text.lines().any(|line| {
+            line == format!("Environment={}", quoted(&format!("XDG_DATA_HOME={data}")))
+        }) && run("systemctl", &["--user", "is-active", "--quiet", UNIT]))
+        .then_some(c.log)
+    } else {
+        None
+    }
+}
+
 fn dir_arg(args: &[String]) -> Result<Option<PathBuf>, String> {
     match args {
         [] => Ok(None),
@@ -192,25 +233,32 @@ async fn install(dir: Option<PathBuf>) -> Result<u8, String> {
     if !cfg!(unix) || !(cfg!(target_os = "macos") || cfg!(target_os = "linux")) {
         return Err("plasma service supports macOS (launchd) and Linux (systemd --user)".into());
     }
-    let l = crate::load()?;
-    if crate::daemon::read(&l.paths.registration())
-        .is_some_and(|r| r.pid.is_some_and(crate::daemon::alive))
-    {
-        return Err(
-            "a plasma server is already running and holds the store; run plasma stop first (it ends the sessions it runs), then plasma service install"
-                .into(),
-        );
-    }
     if let Some(d) = c.log.parent() {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }
     if cfg!(target_os = "macos") {
         let p = c.plist_path();
-        write(&p, &c.plist_text())?;
-        let domain = format!("gui/{}", uid()?);
-        let _ = run("launchctl", &["bootout", &format!("{domain}/{LABEL}")]);
-        if !run("launchctl", &["bootstrap", &domain, &p.to_string_lossy()]) {
-            return Err(format!("launchctl could not load {}", p.display()));
+        let text = c.plist_text();
+        let uid = uid()?;
+        if mac_loaded(&uid) {
+            if std::fs::read_to_string(&p).is_ok_and(|old| old == text) {
+                println!("{} is already installed", p.display());
+                return Ok(0);
+            }
+            return Err("the LaunchAgent is loaded with different settings; run `plasma service uninstall` before installing again (this stops the managed server)".into());
+        }
+        write(&p, &text)?;
+        let out = Command::new("launchctl")
+            .args(["bootstrap", &format!("user/{uid}")])
+            .arg(&p)
+            .output()
+            .map_err(|e| format!("launchctl bootstrap: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "launchctl could not load {}: {}",
+                p.display(),
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
         }
         println!(
             "installed {}; the server starts now and at every login",
@@ -229,6 +277,7 @@ async fn install(dir: Option<PathBuf>) -> Result<u8, String> {
             p.display()
         );
     }
+    println!("if a server already holds the store, the service takes over when it exits");
     println!("plasma stop restarts it with new settings; plasma service uninstall removes it");
     Ok(0)
 }
@@ -242,10 +291,7 @@ fn uninstall(dir: Option<PathBuf>) -> Result<u8, String> {
         return Ok(0);
     }
     if cfg!(target_os = "macos") {
-        let _ = run(
-            "launchctl",
-            &["bootout", &format!("gui/{}/{LABEL}", uid()?)],
-        );
+        unload(&uid()?)?;
         let _ = std::fs::remove_file(c.plist_path());
     } else if cfg!(target_os = "linux") {
         let _ = run("systemctl", &["--user", "disable", "--now", UNIT]);
@@ -262,7 +308,7 @@ async fn status() -> Result<u8, String> {
     let c = Ctx::get()?;
     let (file, loaded) = if cfg!(target_os = "macos") {
         let f = c.plist_path();
-        let on = run("launchctl", &["print", &format!("gui/{}/{LABEL}", uid()?)]);
+        let on = mac_loaded(&uid()?);
         (f, on)
     } else {
         (
@@ -309,6 +355,8 @@ mod tests {
         assert!(
             p.contains("<key>KeepAlive</key><true/>") && p.contains("<key>RunAtLoad</key><true/>")
         );
+        assert!(p.contains("<key>LimitLoadToSessionType</key><string>Background</string>"));
+        assert!(p.contains("<string>--managed</string>"));
         assert!(p.contains("<key>PATH</key><string>/bin:/x&amp;y</string>"));
         assert!(p.contains("<key>HOME</key><string>/Users/u</string>"));
         assert!(p.contains("<key>XDG_CONFIG_HOME</key><string>/a &amp; b/config</string>"));
@@ -327,7 +375,7 @@ mod tests {
                 ("XDG_DATA_HOME", "/data/100%"),
             ],
         );
-        assert!(u.contains("ExecStart=\"/a b/plasma\" serve\n"));
+        assert!(u.contains("ExecStart=\"/a b/plasma\" serve --managed\n"));
         assert!(u.contains("Restart=always\n") && u.contains("WantedBy=default.target\n"));
         assert!(u.contains("Environment=\"PATH=/bin:/100%%\"\n"));
         assert!(u.contains("Environment=\"HOME=/home/u\"\n"));
