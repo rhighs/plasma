@@ -751,7 +751,7 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             skip_titles(state, delta, rows);
             Vec::new()
         }
-        Msg::OverlayAccept => overlay_accept(state),
+        Msg::OverlayAccept => overlay_accept(state, false),
         Msg::OverlaySideways { delta } => match state.overlays.top() {
             Some(Overlay::Inspect) => {
                 if let Some(surface) = state.overlays.top_surface_mut() {
@@ -1024,6 +1024,7 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             Vec::new()
         }
         Msg::OverlayKey { key } => match state.overlays.top() {
+            Some(Overlay::Sessions) if key == 'r' => overlay_accept(state, true),
             Some(overlay) => crate::manage::key(state, overlay, key),
             None => Vec::new(),
         },
@@ -1448,7 +1449,7 @@ fn settle(state: &mut AppState, overlay: Overlay) {
     }
 }
 
-fn overlay_accept(state: &mut AppState) -> Vec<Effect> {
+fn overlay_accept(state: &mut AppState, resume: bool) -> Vec<Effect> {
     let Some(surface) = state.overlays.top_surface() else {
         return Vec::new();
     };
@@ -1467,7 +1468,13 @@ fn overlay_accept(state: &mut AppState) -> Vec<Effect> {
             ));
             Vec::new()
         }
-        Overlay::Sessions | Overlay::Agents => select_session(state, &row.id),
+        Overlay::Sessions | Overlay::Agents => {
+            let mut effects = select_session(state, &row.id);
+            if resume && state.connection.is_connected() {
+                effects.push(Effect::RetryNow { session_id: row.id });
+            }
+            effects
+        }
         Overlay::Models => {
             let Some(model) = state
                 .catalog
@@ -1706,7 +1713,7 @@ fn open_workflow(state: &mut AppState, run_id: String) -> Vec<Effect> {
 
 fn workflow_drill(state: &mut AppState) -> Vec<Effect> {
     if state.workflow.view().is_none() {
-        return overlay_accept(state);
+        return overlay_accept(state, false);
     }
     // A card's tool calls live in the child transcript; read its newest page
     // when the card opens.

@@ -210,6 +210,7 @@ pub fn footer(kind: plasma_tui_core::Overlay, theme: Theme) -> Line<'static> {
         };
         parts.push(keys.unwrap_or("type to filter").to_string());
         if kind == Overlay::Sessions {
+            parts.push("r resume".to_string());
             parts.push("tab all or this directory".to_string());
         }
     }

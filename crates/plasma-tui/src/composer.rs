@@ -309,6 +309,46 @@ pub fn accept(state: &mut AppState, popup: &Popup) -> bool {
     true
 }
 
+pub(crate) fn complete_for_submit(state: &mut AppState, popup: &Popup) {
+    if popup.kind != PopupKind::Slash || state.composer.mode() != Mode::Prompt {
+        return;
+    }
+    let draft = state.composer.draft();
+    if draft.chars().take(popup.start).all(char::is_whitespace)
+        && draft.chars().nth(popup.end).is_none_or(char::is_whitespace)
+    {
+        accept(state, popup);
+    }
+}
+
+#[cfg(test)]
+mod completion_tests {
+    use super::{AppState, complete_for_submit, popup};
+    use plasma_tui_core::{Msg, Overlay, update};
+
+    #[test]
+    fn submit_runs_the_highlighted_command_without_rewriting_prose() {
+        let mut state = AppState::default();
+        state.composer.set_draft("/");
+        let mut menu = popup(&state, 0).expect("slash menu");
+        menu.selected = menu
+            .items
+            .iter()
+            .position(|item| item.value == "help")
+            .expect("help command");
+        complete_for_submit(&mut state, &menu);
+        assert_eq!(state.composer.draft(), "/help");
+        update(&mut state, Msg::SubmitPrompt);
+        assert_eq!(state.overlays.top(), Some(Overlay::Help));
+        assert!(state.composer.draft().is_empty());
+
+        state.composer.set_draft("text /hel");
+        let menu = popup(&state, 0).expect("slash menu in prose");
+        complete_for_submit(&mut state, &menu);
+        assert_eq!(state.composer.draft(), "text /hel");
+    }
+}
+
 /// The wrapped rows of every logical line of the draft, with the cursor and
 /// any selection drawn in place and the marker not yet added.
 fn groups(
