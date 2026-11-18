@@ -45,7 +45,15 @@ fn is_event(value: &str) -> bool {
     let root = parts.next().unwrap_or_default();
     if !matches!(
         root,
-        "config" | "form" | "location" | "permission" | "server" | "session" | "task" | "workflow"
+        "config"
+            | "form"
+            | "location"
+            | "permission"
+            | "server"
+            | "session"
+            | "skill"
+            | "task"
+            | "workflow"
     ) {
         return false;
     }

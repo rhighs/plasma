@@ -37,7 +37,14 @@ pub(crate) fn dispatch(state: &mut AppState) -> Option<Vec<Effect>> {
         }
         return Some(run(state, spec, &arguments));
     }
-    if is_known_command(&state.catalog.commands.items, &name) {
+    if is_known_command(&state.catalog.commands.items, &name)
+        || state
+            .catalog
+            .skills
+            .items
+            .iter()
+            .any(|skill| skill.name == name)
+    {
         state.composer.take_for_command();
         return Some(server_command(state, name, arguments));
     }

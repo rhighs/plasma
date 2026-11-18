@@ -487,6 +487,10 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             Vec::new()
         }
         Msg::LocationLoaded(info) => {
+            if state.location.directory() != Some(info.directory.as_str()) {
+                state.catalog.commands = Default::default();
+                state.catalog.skills = Default::default();
+            }
             state.location.info = Some(*info);
             vec![Effect::FetchVcs]
         }

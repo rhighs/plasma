@@ -430,6 +430,9 @@ mod tests {
         std::fs::write(&guide, "changed").map_err(|e| e.to_string())?;
         assert!(approved_project(&root, &approved).is_empty());
         assert_eq!(fill("project-skill", "", &loaded, vec![])?, "approved");
+        std::fs::write(bundle.join("SKILL.md"), "!`printf blocked`").map_err(|e| e.to_string())?;
+        let (skill, _) = project_skill(&bundle)?;
+        assert!(commands("project-skill", "", &[skill]).is_err());
         Ok(())
     }
 

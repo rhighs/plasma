@@ -248,7 +248,7 @@ A cell's key comes from its environment variable, else from `~/.local/share/plas
 Put each skill in its own folder:
 
 - Global: `~/.plasma/skills/<folder>/SKILL.md`. Global skills appear in slash completion and run as soon as Plasma discovers them. For example, an installed `~/.plasma/skills/superflow/SKILL.md` is ready to use as `/superflow brainstorm` without separate registration.
-- Project: `.plasma/skills/<folder>/SKILL.md` at the repository root. Review the skill and its supporting files, then run `plasma skill approve <folder>` from the repository. Approval is local to this machine. Until approved, the skill doesn't appear in slash completion and can't run. Adding, editing, renaming or removing any bundled file, including `SKILL.md`, requires reapproval.
+- Project: `.plasma/skills/<folder>/SKILL.md` at the repository root. Review the skill and its supporting files, then run `plasma skill approve <folder>` from the repository. Approval is local to this machine. Until approved, the skill doesn't appear in slash completion and can't run. Adding, editing, renaming or removing any bundled file, including `SKILL.md`, requires reapproval. Project skills can include bundled text, but cannot run inline shell commands.
 
 Keep supporting files alongside `SKILL.md` or in subfolders of the skill folder. The `name` in `SKILL.md` frontmatter sets the slash command; if omitted or empty, Plasma uses the folder name. For example, `.plasma/skills/checks/SKILL.md` with `name: check-release` runs as `/check-release`, but you approve it with `plasma skill approve checks`. A project skill can't replace a built-in command or a global skill, even after approval. `/review` and `/init` are built-in skills.
 

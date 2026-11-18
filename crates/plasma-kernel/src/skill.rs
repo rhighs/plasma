@@ -203,6 +203,15 @@ fn one(
             .and_then(|t| t.split_once('`'))
             .map(|(c, _)| c)
         {
+            if stack.iter().any(|name| {
+                skills
+                    .iter()
+                    .any(|skill| &skill.name == name && skill.files.is_some())
+            }) {
+                return Err(format!(
+                    "project skill {name} cannot run inline shell commands"
+                ));
+            }
             out.push_str(&run(&substitute(cmd, args, true), &s.dir)?);
             rest = &tail[cmd.len() + 3..];
         } else if let Some(word) = mention(&rest[..at], tail) {
