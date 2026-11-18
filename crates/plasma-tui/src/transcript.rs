@@ -242,26 +242,26 @@ pub fn revealed_reasoning(state: &AppState) -> Vec<BlockId> {
 const SPAWNING_TOOLS: &[&str] = &["agent", "subagent", "session_resume"];
 
 /// One unit of the transcript in reading order.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub enum Item<'a> {
     Block(&'a Block),
     /// A tool run whose subagent calls are drawn by the subagent blocks that
     /// follow it; only its other calls render.
-    Spawner(&'a Block),
+    Spawner(&'a Block, Vec<&'a str>),
     Subagent(&'a SubagentBlock<'a>),
 }
 
 impl Item<'_> {
     pub fn id(&self) -> &BlockId {
         match self {
-            Item::Block(block) | Item::Spawner(block) => &block.id,
+            Item::Block(block) | Item::Spawner(block, _) => &block.id,
             Item::Subagent(block) => &block.id,
         }
     }
 
     pub fn complete(&self) -> bool {
         match self {
-            Item::Block(block) | Item::Spawner(block) => block.complete,
+            Item::Block(block) | Item::Spawner(block, _) => block.complete,
             Item::Subagent(block) => block.complete(),
         }
     }
@@ -285,16 +285,26 @@ pub fn sequence<'a>(blocks: &'a [Arc<Block>], subagents: &'a [SubagentBlock<'a>]
     }
     let mut items = Vec::with_capacity(blocks.len() + subagents.len());
     for (block, children) in blocks.iter().zip(anchored) {
-        let spawns = match &block.kind {
+        match &block.kind {
             BlockKind::ToolRun(run) if !children.is_empty() => {
-                let spawning = run.calls.iter().filter(|call| spawning(call)).count();
-                Some((spawning, run.calls.len()))
+                let replaced: Vec<_> = run
+                    .calls
+                    .iter()
+                    .filter(|call| {
+                        spawning(call)
+                            && children.iter().any(|child| match &child.task.call_id {
+                                Some(id) => id == &call.id,
+                                None => call.name != "session_resume",
+                            })
+                    })
+                    .map(|call| call.id.as_str())
+                    .collect();
+                if replaced.is_empty() {
+                    items.push(Item::Block(block));
+                } else if replaced.len() < run.calls.len() {
+                    items.push(Item::Spawner(block, replaced));
+                }
             }
-            _ => None,
-        };
-        match spawns {
-            Some((spawning, total)) if spawning == total => {}
-            Some((spawning, _)) if spawning > 0 => items.push(Item::Spawner(block)),
             _ => items.push(Item::Block(block)),
         }
         items.extend(children.into_iter().map(Item::Subagent));
@@ -312,7 +322,11 @@ pub(crate) fn anchor(blocks: &[Arc<Block>], subagent: &SubagentBlock<'_>) -> Opt
             return false;
         };
         run.calls.iter().any(|call| {
-            spawning(call)
+            if let Some(id) = &subagent.task.call_id {
+                return call.id == *id && spawning(call);
+            }
+            call.name != "session_resume"
+                && spawning(call)
                 && call
                     .started
                     .is_some_and(|started| started <= subagent.spawned())
@@ -327,7 +341,7 @@ enum CacheKey {
     /// A block at one message revision.
     Block(u64),
     /// A tool run at one revision drawn without its subagent calls.
-    Spawner(u64),
+    Spawner(u64, Vec<String>),
     /// A finished subagent, by a fingerprint of what its rows show: it is
     /// projected from tasks and carries no revision of its own, and a
     /// finished task's text does not change.
@@ -511,7 +525,7 @@ impl Renderer {
     pub fn measure(&mut self, items: &[Item<'_>], now: f64, width: u16) -> usize {
         let mut rows = items.len().saturating_sub(1);
         for item in items {
-            rows = rows.saturating_add(self.lines(*item, now, width).len());
+            rows = rows.saturating_add(self.lines(item, now, width).len());
         }
         if self.cache.len() > items.len() {
             let live: BTreeSet<&BlockId> = items.iter().map(Item::id).collect();
@@ -581,12 +595,17 @@ impl Renderer {
 
     /// The wrapped rows of one item, rendered from source only when the
     /// width, the item's version or the clock it shows changed.
-    fn lines(&mut self, item: Item<'_>, now: f64, width: u16) -> &[Line<'static>] {
+    fn lines(&mut self, item: &Item<'_>, now: f64, width: u16) -> &[Line<'static>] {
         let key = match item {
-            Item::Block(block) | Item::Spawner(block) => match &block.kind {
+            Item::Block(block) | Item::Spawner(block, _) => match &block.kind {
                 BlockKind::ToolRun(run) if run.live => CacheKey::Live,
-                _ if matches!(item, Item::Spawner(_)) => CacheKey::Spawner(block.version),
-                _ => CacheKey::Block(block.version),
+                _ => match item {
+                    Item::Spawner(_, ids) => CacheKey::Spawner(
+                        block.version,
+                        ids.iter().map(|id| (*id).to_owned()).collect(),
+                    ),
+                    _ => CacheKey::Block(block.version),
+                },
             },
             Item::Subagent(block) if block.complete() => CacheKey::Subagent {
                 status: block.task.status,
@@ -609,7 +628,7 @@ impl Renderer {
                         | BlockKind::Skill { .. }
                 )
             }
-            Item::Spawner(_) | Item::Subagent(_) => true,
+            Item::Spawner(..) | Item::Subagent(_) => true,
         };
         let folds = if foldable { self.folds } else { 0 };
         let hit = key != CacheKey::Live
@@ -620,20 +639,23 @@ impl Renderer {
             self.wraps = self.wraps.saturating_add(1);
             let inner = width.saturating_sub(GUTTER);
             let (lines, targets) = match item {
-                Item::Block(block) | Item::Spawner(block) => match &block.kind {
-                    BlockKind::ToolRun(run) if matches!(item, Item::Spawner(_)) => {
-                        let rest = ToolRunBlock {
-                            calls: run
-                                .calls
-                                .iter()
-                                .filter(|call| !spawning(call))
-                                .cloned()
-                                .collect(),
-                            ..run.clone()
-                        };
-                        self.render_tool_run(&block.id, &rest, now, inner)
+                Item::Block(block) | Item::Spawner(block, _) => match &block.kind {
+                    BlockKind::ToolRun(run) => {
+                        if let Item::Spawner(_, ids) = item {
+                            let rest = ToolRunBlock {
+                                calls: run
+                                    .calls
+                                    .iter()
+                                    .filter(|call| !ids.contains(&call.id.as_str()))
+                                    .cloned()
+                                    .collect(),
+                                ..run.clone()
+                            };
+                            self.render_tool_run(&block.id, &rest, now, inner)
+                        } else {
+                            self.render_tool_run(&block.id, run, now, inner)
+                        }
                     }
-                    BlockKind::ToolRun(run) => self.render_tool_run(&block.id, run, now, inner),
                     BlockKind::TaskNote { .. } => self.render_task_note(block, inner),
                     BlockKind::Hook(note) => self.render_hook(&block.id, note, inner),
                     BlockKind::Injection { .. } => self.render_injection(block, inner),
@@ -673,7 +695,7 @@ impl Renderer {
     ) -> Plan {
         let items = sequence(blocks, subagents);
         let newest_run = items.iter().rposition(|item| {
-            matches!(item, Item::Block(block) | Item::Spawner(block) if matches!(block.kind, BlockKind::ToolRun(_)))
+            matches!(item, Item::Block(block) | Item::Spawner(block, _) if matches!(block.kind, BlockKind::ToolRun(_)))
         }).filter(|index| {
             !items[index + 1..].iter().any(|item| {
                 matches!(item, Item::Subagent(_))
@@ -704,7 +726,7 @@ impl Renderer {
                 {
                     plan.tail.push(Rendered {
                         id: item.id().clone(),
-                        lines: self.render_item(*item, now, width),
+                        lines: self.lines(item, now, width).to_vec(),
                     });
                     continue;
                 }
@@ -718,7 +740,7 @@ impl Renderer {
             }
             let rendered = Rendered {
                 id: item.id().clone(),
-                lines: self.render_item(*item, now, width),
+                lines: self.lines(item, now, width).to_vec(),
             };
             // A block written to scrollback is never drawn again, so it waits
             // for the diagrams it shows.
@@ -739,7 +761,7 @@ impl Renderer {
 
     /// Render one block or subagent from its source.
     pub fn render_item(&mut self, item: Item<'_>, now: f64, width: u16) -> Vec<Line<'static>> {
-        self.lines(item, now, width).to_vec()
+        self.lines(&item, now, width).to_vec()
     }
 
     /// Render reasoning with the same streaming markdown layout as prose.
@@ -1280,7 +1302,13 @@ impl Renderer {
         let theme = self.theme;
         let width = width.min(ROW_WIDTH);
         let task = block.task;
-        let (label, tone) = task_label(task.status);
+        let resumed = task.kind.as_deref() == Some("resumed");
+        let (label, tone) = match task.status {
+            TaskStatus::Running if resumed => ("running", TextRole::ResumedRunning),
+            TaskStatus::Blocked if resumed => ("blocked", TextRole::Blocked),
+            TaskStatus::Pending | TaskStatus::Ready if resumed => ("queued", TextRole::Queued),
+            _ => task_label(task.status),
+        };
         let elapsed = task.time.completed.unwrap_or(now) - block.started();
         // The same state marks as a tool row: one cell wide on every terminal,
         // where a role emoji's width is not.
@@ -1294,7 +1322,7 @@ impl Renderer {
         let mut header = vec![
             Span::styled(format!("{glyph} "), theme.style(tone)),
             Span::styled(
-                "sub",
+                if resumed { "resumed" } else { "sub" },
                 theme.style(TextRole::Primary).add_modifier(Modifier::BOLD),
             ),
             Span::styled(separator.clone(), theme.style(TextRole::Faint)),
@@ -1303,6 +1331,12 @@ impl Renderer {
         if task.status != TaskStatus::Completed {
             header.push(Span::styled(separator, theme.style(TextRole::Faint)));
             header.push(Span::styled(label, theme.style(tone)));
+        }
+        if resumed && let Some(error) = &task.error {
+            header.push(Span::styled(
+                format!(" {} {}", theme.separator(), one_line(error)),
+                theme.style(TextRole::Dim),
+            ));
         }
         header.push(Span::styled(
             format!(" {} {}", theme.separator(), duration(elapsed)),
@@ -1327,7 +1361,7 @@ impl Renderer {
             .filter(|result| !result.is_empty());
         // The header already names a failed or cancelled run.
         let Some(result) = result else {
-            if task.status == TaskStatus::Completed {
+            if task.status == TaskStatus::Completed && !resumed {
                 lines.push(Line::from(vec![
                     Span::styled(elbow, theme.style(TextRole::Faint)),
                     Span::styled("returned to parent", theme.style(TextRole::Faint)),

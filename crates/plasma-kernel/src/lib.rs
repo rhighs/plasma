@@ -18,6 +18,7 @@ mod notify;
 pub mod permission;
 pub mod prompt;
 mod session_errors;
+mod session_resume;
 pub mod skill;
 pub mod skills;
 pub mod stem;
@@ -295,6 +296,7 @@ struct Inner {
     /// Set by `shutdown`; nothing is admitted after it.
     stopping: AtomicBool,
     tasks: Mutex<HashMap<String, task::Live>>,
+    resume: tokio::sync::Mutex<()>,
     notes: Mutex<HashMap<String, notify::Notes>>,
     workflows: Mutex<HashMap<String, plasma_workflow::Control>>,
     stem_seen: Mutex<HashMap<String, stems::Seen>>,
@@ -467,6 +469,7 @@ impl Kernel {
                 drops,
                 stopping: AtomicBool::new(false),
                 tasks: Mutex::new(HashMap::new()),
+                resume: tokio::sync::Mutex::new(()),
                 notes: Mutex::new(HashMap::new()),
                 workflows: Mutex::new(HashMap::new()),
                 stem_seen: Mutex::new(HashMap::new()),

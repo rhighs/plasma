@@ -21,7 +21,7 @@ pub struct Task {
     pub parent_id: String,
     pub session_id: String,
     pub agent: String,
-    /// `agent` or `shell`.
+    /// `agent`, `shell` or `resumed`.
     #[serde(default = "agent_kind")]
     pub kind: String,
     pub title: String,
@@ -36,6 +36,8 @@ pub struct Task {
     /// The output file of a `shell` task.
     #[serde(default)]
     pub log: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call_id: Option<String>,
     pub created: i64,
     pub updated: i64,
     pub started: Option<i64>,
@@ -158,6 +160,11 @@ impl Kernel {
         if t.kind == "shell" {
             return Err(Error::Agent("a shell task cannot be restarted".into()));
         }
+        if t.kind == "resumed" {
+            return Err(Error::Agent(
+                "use session_resume to attach this session again".into(),
+            ));
+        }
         if !t.done() {
             return match self.restart_workflow_task(task_id).await? {
                 Some(id) => self
@@ -243,17 +250,21 @@ impl Kernel {
     /// Marks the task running in `child` as waiting on the operator, or back
     /// to running.
     pub(crate) async fn task_waiting(&self, child: &str, waiting: bool) {
-        let t = self
+        let snapshots = self
             .live_tasks()
             .values_mut()
-            .find(|l| l.task.session_id == child)
+            .filter(|l| {
+                l.task.session_id == child
+                    && matches!(l.task.status.as_str(), "running" | "waiting")
+            })
             .map(|l| {
                 l.task.status = if waiting { "waiting" } else { "running" }.into();
                 l.task.updated = now();
-                l.task.clone()
-            });
-        if let Some(t) = t {
-            let _ = self.append(vec![snapshot(&t)]).await;
+                snapshot(&l.task)
+            })
+            .collect::<Vec<_>>();
+        if !snapshots.is_empty() {
+            let _ = self.append(snapshots).await;
         }
     }
 
@@ -356,6 +367,7 @@ impl Kernel {
             result: None,
             error: None,
             log: None,
+            call_id: None,
             created: now,
             updated: now,
             started: Some(now),
@@ -578,7 +590,7 @@ impl Kernel {
     }
 }
 
-fn reason(e: &Event) -> String {
+pub(crate) fn reason(e: &Event) -> String {
     e.data
         .get("reason")
         .and_then(Value::as_str)

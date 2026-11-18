@@ -3893,3 +3893,43 @@ async fn a_background_agent_fails_when_its_turn_cannot_open_a_reader() -> Test {
     k.shutdown().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn resume_follows_an_existing_turn_without_starting_another() -> Test {
+    let e = env()?;
+    let child = {
+        let k = Kernel::open(&e.data, cfg(&e.data, "http://127.0.0.1:1/v1"))?;
+        let child = session(&k, &e).await?;
+        k.shutdown().await;
+        child
+    };
+    let (url, bodies) = serve(vec![
+        hang(&["working"]),
+        tool("preview", "session_resume", json!({"session_ids": [child]})),
+        tool(
+            "resume",
+            "session_resume",
+            json!({"session_ids": [child, child], "prompt": "continue"}),
+        ),
+        text("parent done"),
+    ])
+    .await?;
+    let mut config = cfg(&e.data, &url);
+    config.rules = Rules::new(vec![Rule::new("session_resume", "*", Action::Allow)?]);
+    let (k, parent, mut rx) = open(&e, config).await?;
+    k.prompt(&child, "original", "keep working").await?;
+    until_in(&mut rx, &child, kind::STEP_STARTED).await?;
+    turn(&k, &mut rx, &parent, "parent", "resume it").await?;
+    let task = task_status(&k, &parent, "running").await?;
+    assert_eq!(task.kind, "resumed");
+    assert_eq!(task.session_id, child);
+    assert_eq!(task.call_id.as_deref(), Some("resume"));
+    assert_eq!(k.tasks(&parent)?.len(), 1);
+    let before = events(&k, &child).await?;
+    assert_eq!(of(&before, kind::PROMPT_QUEUED).len(), 1);
+    assert!(k.interrupt(&child));
+    task_status(&k, &parent, "cancelled").await?;
+    assert_eq!(bodies.lock().map_err(|_| "poisoned")?.len(), 4);
+    k.shutdown().await;
+    Ok(())
+}

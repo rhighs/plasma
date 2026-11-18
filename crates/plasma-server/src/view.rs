@@ -489,6 +489,7 @@ pub fn task(t: &Task, usage: Option<&Totals>) -> Value {
         "model": t.model,
         "background": t.background,
         "kind": t.kind,
+        "callID": t.call_id,
         "attempt": t.attempt,
         "result": t.result,
         "error": t.error,
