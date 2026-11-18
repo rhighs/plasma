@@ -245,7 +245,11 @@ impl Kernel {
                 "Stopped at the output limit after {CONTINUATIONS} continuations."
             ));
         }
-        self.finish_inputs(sid, &turn_id).await?;
+        // The end is recorded even if inputs cannot settle, or the session
+        // and any task waiting on it stay running.
+        if let Err(e) = self.finish_inputs(sid, &turn_id).await {
+            self.error(sid, &e.to_string());
+        }
         self.append(vec![
             ev(sid, kind::TURN_FINISHED, done),
             ev(sid, kind::SESSION_UPDATED, json!({ "status": "idle" })),
