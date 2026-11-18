@@ -718,3 +718,60 @@ fn stop_reaps_the_server_while_the_launcher_is_alive() -> R {
     }
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn concurrent_shells_start_under_a_low_inherited_descriptor_limit() -> R {
+    let env = Env::new()?;
+    let bin = env!("CARGO_BIN_EXE_plasma");
+    let _server = Proc(
+        env.cmd(
+            Path::new("sh"),
+            &env.root.join("w"),
+            "serve",
+            &["-c", "ulimit -Sn 64 && exec \"$0\" serve --port 0", bin],
+        )?
+        .spawn()?,
+    );
+    until(|| env.registration().exists())?;
+    let r = env.reg()?;
+    until(|| answers(&r))?;
+    let mut ids = Vec::new();
+    for _ in 0..30 {
+        let (status, body) = http(&r.url, &r.password, "POST", "/api/session", "{}")?;
+        assert!(status < 300, "{body}");
+        let id = body
+            .split("\"id\":\"")
+            .nth(1)
+            .and_then(|s| s.split('"').next())
+            .ok_or("no session id")?
+            .to_owned();
+        ids.push(id);
+    }
+    let shells: Vec<_> = ids
+        .iter()
+        .map(|id| {
+            let (url, password) = (r.url.clone(), r.password.clone());
+            let path = format!("/api/session/{id}/shell");
+            std::thread::spawn(move || {
+                http(&url, &password, "POST", &path, "{\"command\":\"sleep 2\"}")
+                    .map(|(s, _)| s)
+                    .map_err(|e| e.to_string())
+            })
+        })
+        .collect();
+    for s in shells {
+        assert!(s.join().map_err(|_| "shell request panicked")?? < 300);
+    }
+    for id in ids {
+        let path = format!("/api/session/{id}/message");
+        let mut body = String::new();
+        until(|| {
+            body =
+                http(&r.url, &r.password, "GET", &path, "").map_or_else(|_| String::new(), |r| r.1);
+            body.contains("Exit code") || body.contains("cannot start")
+        })?;
+        assert!(body.contains("Exit code: 0"), "{body}");
+    }
+    Ok(())
+}

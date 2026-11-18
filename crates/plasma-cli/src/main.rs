@@ -974,8 +974,11 @@ async fn serve(args: &[String]) -> Result<u8, String> {
         }
     }
     #[cfg(unix)]
-    if detached {
-        daemon::detach();
+    {
+        if detached {
+            daemon::detach();
+        }
+        daemon::raise_nofile();
     }
     let l = load()?;
     yolo |= l.yolo;
