@@ -402,6 +402,8 @@ async fn a_prompt_runs_one_turn_and_counts_usage_once() -> Test {
             kind::SESSION_UPDATED,
             kind::STEP_STARTED,
             kind::MESSAGE_CREATED,
+            "step.provider.started",
+            "step.provider.finished",
             kind::MESSAGE_PART_UPDATED,
             kind::STEP_FINISHED,
             kind::TURN_FINISHED,
