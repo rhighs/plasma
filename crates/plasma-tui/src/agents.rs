@@ -68,6 +68,15 @@ fn live(status: TaskStatus) -> bool {
     matches!(status, TaskStatus::Running | TaskStatus::Waiting)
 }
 
+fn visible(task: &TaskInfo) -> bool {
+    live(task.status)
+        || (task.kind.as_deref() == Some("resumed")
+            && matches!(
+                task.status,
+                TaskStatus::Pending | TaskStatus::Ready | TaskStatus::Blocked
+            ))
+}
+
 /// Collect the main session and its tree, even when viewing a child.
 pub fn panel(state: &AppState) -> AgentPanel {
     let Some(active) = state.active_session() else {
@@ -82,7 +91,9 @@ pub fn panel(state: &AppState) -> AgentPanel {
             .and_then(|session| session.parent_id.as_deref())
             .or_else(|| {
                 state.workflow.tasks().find_map(|task| {
-                    (task.session_id.as_deref() == Some(root)).then_some(task.parent_id.as_str())
+                    (task.session_id.as_deref() == Some(root)
+                        && (task.kind.as_deref() != Some("resumed") || visible(task)))
+                    .then_some(task.parent_id.as_str())
                 })
             });
         let Some(parent) = parent.filter(|parent| !lineage.contains(*parent)) else {
@@ -145,7 +156,7 @@ fn collect(
         .filter(|task| {
             task.parent_id == parent
                 && task.kind.as_deref() != Some("shell")
-                && (live(task.status)
+                && (visible(task)
                     || task
                         .session_id
                         .as_ref()
@@ -170,7 +181,12 @@ fn collect(
             })
             .unwrap_or_default();
         out.push(AgentRow {
-            name: "sub".to_string(),
+            name: if task.kind.as_deref() == Some("resumed") {
+                "resumed"
+            } else {
+                "sub"
+            }
+            .into(),
             title: task.title.clone(),
             status: task.status,
             started: started(task),
@@ -314,6 +330,9 @@ fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> L
     };
     let running = live(agent.status);
     let (mark, role) = match agent.status {
+        TaskStatus::Running if agent.name == "resumed" => {
+            (spinner(now, theme), TextRole::ResumedRunning)
+        }
         TaskStatus::Running => (spinner(now, theme), TextRole::Running),
         TaskStatus::Waiting => (theme.bullet(), TextRole::Waiting),
         TaskStatus::Completed => (theme.check(), TextRole::Done),
@@ -357,6 +376,21 @@ fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> L
         spans.push(Span::styled(
             format!("{separator}needs you · enter"),
             theme.style(TextRole::Waiting),
+        ));
+    } else if agent.name == "resumed"
+        && matches!(
+            agent.status,
+            TaskStatus::Pending | TaskStatus::Blocked | TaskStatus::Ready
+        )
+    {
+        let label = if agent.status == TaskStatus::Blocked {
+            "blocked · waiting for current work"
+        } else {
+            "queued"
+        };
+        spans.push(Span::styled(
+            format!("{separator}{label}"),
+            theme.style(role),
         ));
     } else if let Some(activity) = &agent.activity {
         spans.push(Span::styled(

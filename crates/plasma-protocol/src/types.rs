@@ -1021,9 +1021,11 @@ pub struct TaskInfo {
     #[serde(default)]
     pub model: Option<String>,
     pub background: bool,
-    /// `agent` or `shell`; absent from older servers, which only ran agents.
+    /// `agent`, `shell` or `resumed`; absent from older servers.
     #[serde(default)]
     pub kind: Option<String>,
+    #[serde(rename = "callID", default)]
+    pub call_id: Option<String>,
     #[serde(default)]
     pub isolation: Option<TaskIsolation>,
     #[serde(default)]

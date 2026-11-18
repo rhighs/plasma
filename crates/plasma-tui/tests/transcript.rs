@@ -645,13 +645,13 @@ fn a_finished_subagent_shows_its_answer_once_as_a_bounded_preview_that_expands()
     let fold = Fold::Item(subagents[0].id.clone());
     renderer.set_clickable(true);
     let item = transcript::Item::Subagent(&subagents[0]);
-    let collapsed = all_text(&renderer.render_item(item, 5_000.0, 100));
+    let collapsed = all_text(&renderer.render_item(item.clone(), 5_000.0, 100));
     assert!(!collapsed.contains("The date is"), "{collapsed}");
     assert!(collapsed.contains("click to expand"), "{collapsed}");
-    let total = renderer.measure(&[item], 5_000.0, 100);
+    let total = renderer.measure(std::slice::from_ref(&item), 5_000.0, 100);
     assert!(
         renderer
-            .targets(&[item], 0..total)
+            .targets(std::slice::from_ref(&item), 0..total)
             .iter()
             .all(|target| target.as_ref() == Some(&fold)),
         "every row of a finished subagent toggles it"
@@ -1773,7 +1773,7 @@ fn endurance_ticket_card_matches_live_success_and_loaded_history() -> Test {
             .ok_or("missing run")?;
         let item = transcript::Item::Block(block);
         assert_eq!(
-            all_text(&renderer.render_item(item, 5_000.0, width))
+            all_text(&renderer.render_item(item.clone(), 5_000.0, width))
                 .matches("Endurance END-42")
                 .count(),
             1
@@ -1784,5 +1784,71 @@ fn endurance_ticket_card_matches_live_success_and_loaded_history() -> Test {
         assert!(!raw.contains("Endurance END-42"));
         renderer.toggle(Fold::Call("call_1".into()));
     }
+    Ok(())
+}
+
+#[test]
+fn resumed_subagent_anchors_to_its_own_call_and_spins_purple() -> Test {
+    let mut state = fixture::ready();
+    fixture::load(
+        &mut state,
+        vec![
+            fixture::assistant(
+                "msg_first",
+                100.0,
+                110.0,
+                vec![fixture::tool_completed(
+                    "resume",
+                    "session_resume",
+                    json!({}),
+                    "started",
+                    100.0,
+                    110.0,
+                )],
+            ),
+            fixture::assistant(
+                "msg_later",
+                200.0,
+                210.0,
+                vec![fixture::tool_completed(
+                    "other",
+                    "session_resume",
+                    json!({}),
+                    "preview",
+                    200.0,
+                    210.0,
+                )],
+            ),
+        ],
+    );
+    let mut task = fixture::task(
+        "attached",
+        "ses_1",
+        "ses_original",
+        "Original title",
+        TaskStatus::Running,
+        300.0,
+        300.0,
+    );
+    task.kind = Some("resumed".into());
+    task.call_id = Some("resume".into());
+    update(
+        &mut state,
+        Msg::TasksLoaded {
+            session_id: "ses_1".into(),
+            tasks: vec![task.clone()],
+        },
+    );
+    let blocks = state.blocks();
+    let children = transcript::subagents(&state.workflow, state.active_session());
+    let sequence = transcript::sequence(&blocks, &children);
+    assert!(
+        matches!(sequence.as_slice(), [transcript::Item::Spawner(_, ids), transcript::Item::Subagent(_)] if ids == &["resume"])
+    );
+    let mut renderer = Renderer::new(theme());
+    let plan = renderer.plan(&blocks, &children, false, 5_000.0, 100);
+    let mark = &plan.tail.last().ok_or("missing resumed row")?.lines[0].spans[1];
+    assert_eq!(mark.style, theme().style(TextRole::ResumedRunning));
+
     Ok(())
 }

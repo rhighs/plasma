@@ -213,6 +213,7 @@ pub fn task(
     updated: f64,
 ) -> TaskInfo {
     TaskInfo {
+        call_id: None,
         id: id.to_string(),
         title: title.to_string(),
         description: None,

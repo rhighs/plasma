@@ -123,6 +123,7 @@ pub enum TextRole {
     /// findable when scrolling back through a long session.
     Prompt,
     Running,
+    ResumedRunning,
     Waiting,
     Done,
     Failed,
@@ -232,6 +233,7 @@ impl TextRole {
             // At least 3:1 on common dark backgrounds and on white.
             Self::Faint => (0x6b, 0x72, 0x80),
             Self::Running | Self::BarFill => (0xe9, 0xa1, 0x3b),
+            Self::ResumedRunning => (0xbe, 0xa0, 0xff),
             Self::Waiting => (0x7a, 0xa7, 0xff),
             Self::Done | Self::ModeOn => (0x6f, 0xd3, 0x9a),
             Self::Failed => (0xef, 0x6f, 0x6b),
@@ -305,6 +307,7 @@ impl TextRole {
             Self::Blocked => (0x9a, 0x4a, 0x1f),
             Self::Attention => (0x00, 0x78, 0x8a),
             Self::Info | Self::ModeValue | Self::ComposerPaste => (0x5b, 0x62, 0x70),
+            Self::ResumedRunning => (0x6a, 0x3e, 0xab),
             Self::Thinking => (0x6b, 0x4f, 0xc4),
             Self::Injection => (0x7e, 0x22, 0xce),
             Self::DiffHunk => (0x3d, 0x5a, 0x99),
@@ -345,6 +348,7 @@ impl TextRole {
             // background itself, so no text uses it.
             Self::BarTrack => Color::DarkGray,
             Self::Running | Self::BarFill => Color::Yellow,
+            Self::ResumedRunning => Color::LightMagenta,
             Self::Waiting => Color::LightBlue,
             Self::Done | Self::ModeOn => Color::LightGreen,
             Self::Failed => Color::LightRed,
