@@ -304,6 +304,75 @@ pub(crate) fn render(res: &Value) -> Result<String, String> {
     Ok(text)
 }
 
+pub(crate) fn render_with_metadata(name: &str, res: &Value) -> Result<(String, Value), String> {
+    let text = render(res)?;
+    let metadata = if name == "mcp__endurance__ticket_get" {
+        endurance_ticket(res).map_or(Value::Null, |ticket| json!({ "endurance_ticket": ticket }))
+    } else {
+        Value::Null
+    };
+    Ok((text, metadata))
+}
+
+fn endurance_ticket(res: &Value) -> Option<Value> {
+    let parsed;
+    let result = if let Some(value) = res.get("structuredContent").filter(|v| v.is_object()) {
+        value
+    } else {
+        let content = res.get("content")?.as_array()?;
+        let [part] = content.as_slice() else {
+            return None;
+        };
+        if part.get("type")?.as_str()? != "text" {
+            return None;
+        }
+        parsed = serde_json::from_str::<Value>(part.get("text")?.as_str()?).ok()?;
+        &parsed
+    };
+    let bounded = |value: &Value, limit| {
+        value
+            .as_str()
+            .filter(|s| !s.trim().is_empty() && s.encode_utf16().take(limit + 1).count() <= limit)
+            .map(str::to_owned)
+    };
+    let key = bounded(result.get("key")?, 32)?;
+    let ticket = result.get("ticket")?;
+    let title = bounded(ticket.get("title")?, 160)?;
+    let status = bounded(ticket.get("status")?, 32)?;
+    let blockers = result.get("openBlockers").and_then(Value::as_u64);
+    let resume = result
+        .get("work")
+        .and_then(|w| w.get("resume"))
+        .and_then(|v| bounded(v, 200));
+    Some(
+        json!({ "key": key, "ticket": { "title": title, "status": status },
+        "openBlockers": blockers, "work": { "resume": resume } }),
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn large_endurance_reply_keeps_card_fields_separate_from_tool_text() -> Result<(), String> {
+    let ticket = json!({"key":"END-42","ticket":{"title":"Ship cards","status":"blocked"},
+        "comments":["a".repeat(RESULT_MAX)],"openBlockers":2,"work":{"resume":"Review"}});
+    let reply = json!({"content":[{"type":"text","text":ticket.to_string()}]});
+    let name = "mcp__endurance__ticket_get";
+    let (text, meta) = render_with_metadata(name, &reply)?;
+    assert!(text.contains("[truncated: showing"));
+    assert_eq!(text, render(&reply)?);
+    assert_eq!(meta["endurance_ticket"]["ticket"]["title"], "Ship cards");
+    assert_eq!(meta["endurance_ticket"]["work"]["resume"], "Review");
+    assert!(meta["endurance_ticket"].get("comments").is_none());
+    assert_eq!(
+        render_with_metadata("mcp__other__ticket_get", &reply)?.1,
+        Value::Null
+    );
+    assert!(
+        render_with_metadata(name, &json!({"isError": true, "content":reply["content"]})).is_err()
+    );
+    Ok(())
+}
+
 fn truncate(text: String) -> String {
     let total = text.chars().count();
     if total <= RESULT_MAX {

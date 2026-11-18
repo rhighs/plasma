@@ -1154,9 +1154,15 @@ impl Kernel {
             return plasma_tools::run(name, input, ctx).await;
         }
         plasma_tools::permit(ctx, "mcp", name).await?;
-        match self.inner.mcp.call(name, input, &ctx.cancel).await {
-            Ok(text) => Ok(Output {
+        match self
+            .inner
+            .mcp
+            .call_with_metadata(name, input, &ctx.cancel)
+            .await
+        {
+            Ok((text, metadata)) => Ok(Output {
                 text,
+                metadata,
                 ..Output::default()
             }),
             Err(plasma_mcp::CallError::Cancelled) => Err(plasma_tools::Error::Cancelled),

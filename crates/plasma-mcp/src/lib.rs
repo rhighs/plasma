@@ -481,6 +481,17 @@ impl Servers {
         args: Value,
         cancel: &CancellationToken,
     ) -> Result<String, CallError> {
+        self.call_with_metadata(name, args, cancel)
+            .await
+            .map(|(text, _)| text)
+    }
+
+    pub async fn call_with_metadata(
+        &self,
+        name: &str,
+        args: Value,
+        cancel: &CancellationToken,
+    ) -> Result<(String, Value), CallError> {
         let (mut e, mut tool) = self
             .find(name)
             .ok_or_else(|| CallError::Unknown(name.to_owned()))?;
@@ -529,7 +540,7 @@ impl Servers {
             }
             other => CallError::Failed(other.to_string()),
         })?;
-        tools::render(&res).map_err(CallError::Failed)
+        tools::render_with_metadata(name, &res).map_err(CallError::Failed)
     }
 
     /// Starts a login for a remote server that needs one: the URL for the

@@ -5,6 +5,7 @@
 //! library so the rendering rules can be tested without a terminal.
 
 pub mod agents;
+mod cards;
 pub mod composer;
 pub mod config;
 pub mod diagram;

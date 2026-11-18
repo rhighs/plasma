@@ -125,12 +125,12 @@ impl Markdown {
         };
         if closed {
             self.frozen.remove(block);
-            return self.parse(block, &text, width, theme, visible);
+            return self.parse(block, &text, width, theme, visible, true);
         }
         let boundary = stable_boundary(&text);
         if boundary == 0 {
             let tail = held_tail(&text);
-            return self.parse(block, tail, width, theme, visible);
+            return self.parse(block, tail, width, theme, visible, false);
         }
 
         let mut frozen = match self.frozen.remove(block) {
@@ -146,7 +146,7 @@ impl Markdown {
         };
         if boundary > frozen.boundary {
             let segment = text[frozen.boundary..boundary].to_string();
-            let mut lines = self.parse(block, &segment, width, theme, visible);
+            let mut lines = self.parse(block, &segment, width, theme, visible, false);
             trim_trailing_blank(&mut lines);
             if !frozen.lines.is_empty() && !lines.is_empty() {
                 frozen.lines.push(Line::default());
@@ -156,7 +156,7 @@ impl Markdown {
         }
         let mut lines = frozen.lines.clone();
         let tail = held_tail(&text[frozen.boundary..]);
-        let tail_lines = self.parse(block, tail, width, theme, visible);
+        let tail_lines = self.parse(block, tail, width, theme, visible, false);
         // The frozen prefix ends at a blank line, but a parse never emits a
         // leading or trailing gap, so the break the source carries between the
         // prefix and the live tail has to be put back here. Without it the tail
@@ -178,6 +178,7 @@ impl Markdown {
         width: u16,
         theme: Theme,
         visible: bool,
+        final_text: bool,
     ) -> Vec<Line<'static>> {
         self.parses = self.parses.saturating_add(1);
         let mut options = Options::empty();
@@ -194,6 +195,7 @@ impl Markdown {
             diagrams: &mut self.diagrams,
             highlight: visible,
             source: text,
+            final_text,
             code_start: 0,
             code_indented: false,
             raw: Vec::new(),
@@ -312,6 +314,7 @@ struct Emitter<'a> {
     code_start: usize,
     code_indented: bool,
     source: &'a str,
+    final_text: bool,
     table: Option<TableState>,
 }
 
@@ -550,6 +553,19 @@ impl Emitter<'_> {
                     let closed = self.code_indented
                         || fence_closed(&self.source[self.code_start..range.end]);
                     let code = code.strip_suffix('\n').unwrap_or(&code).to_string();
+                    let source = &self.source[self.code_start..range.end];
+                    if language.as_deref() == Some("ui")
+                        && (self.final_text
+                            || source.ends_with('\n')
+                            || self.source[range.end..].starts_with('\n')
+                            || self.source[range.end..].starts_with("\r\n"))
+                        && ui_fence_closed(source)
+                        && let Some(lines) = crate::cards::fence(&code, self.width, self.theme)
+                    {
+                        self.raw.push(Raw::Fixed(lines));
+                        self.raw.push(Raw::Blank);
+                        return;
+                    }
                     let mermaid = closed
                         && language.as_deref().is_some_and(|language| {
                             language.split_whitespace().next() == Some("mermaid")
@@ -1092,6 +1108,19 @@ fn fence_closed(source: &str) -> bool {
         .is_some_and(|line| {
             let line = line.trim_start();
             line.starts_with("```") || line.starts_with("~~~")
+        })
+}
+
+fn ui_fence_closed(source: &str) -> bool {
+    let mut lines = source.lines();
+    let Some(open) = lines.next().map(str::trim_start) else {
+        return false;
+    };
+    let count = open.bytes().take_while(|byte| *byte == b'`').count();
+    count >= 3
+        && lines.next_back().is_some_and(|line| {
+            let line = line.trim();
+            line.len() >= count && line.bytes().all(|byte| byte == b'`')
         })
 }
 

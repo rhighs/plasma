@@ -1635,6 +1635,20 @@ fn call_body(
         }
         return lines;
     }
+    if !expanded
+        && call.status == ToolStatus::Completed
+        && call.executed
+        && call.error.is_none()
+        && call.name == "mcp__endurance__ticket_get"
+        && let Some(card) = crate::cards::ticket(
+            call.endurance_ticket.as_ref(),
+            call.output.as_deref(),
+            width.saturating_sub(INDENT),
+            theme,
+        )
+    {
+        return indent(card, INDENT);
+    }
     if !expanded && !shows_output(&call.name) {
         return lines;
     }

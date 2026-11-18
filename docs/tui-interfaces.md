@@ -40,6 +40,25 @@ Two operations write history again:
 - **Session switch.** The client clears the viewport and sends `CSI 3 J` to clear the terminal's scrollback. Then it writes the recent page of the new session: the last 50 messages plus the last turn, with one omission line when older history exists. A terminal that ignores `CSI 3 J` keeps the old rows above.
 - **`ctrl+l` re-emit.** The client writes every retained block again at the current width, with no omission line. Use it after a resize: committed rows keep the width they were written at.
 
+## Transcript cards
+
+Assistant messages can use a fenced `ui` block with one JSON object per line. Plasma supports two components from the desktop catalog: `key-value` and `table`. Use normal Markdown when it reads better.
+
+````markdown
+```ui
+{"type":"key-value","title":"Build","items":[{"key":"Checks passed","value":3},{"key":"Ready","value":true}]}
+{"type":"table","caption":"Plans","columns":["Plan","Seats"],"rows":[["Free",1],["Team",10]]}
+```
+````
+
+`title` and `caption` are optional. Values can be strings, numbers, booleans or `null` (empty). Use up to 16 facts or 8 columns and 40 rows per component. Plasma waits for the closing fence, then renders the block using the terminal's theme and width. Tables that don't fit as columns show labeled rows and report how many rows didn't fit the display limit. Unsupported components, invalid JSON and blocks that exceed the display limits stay as source. Cards are read-only; they don't execute actions or change the saved message.
+
+A successful result from the `endurance` MCP server's `ticket_get` tool gets a separate Endurance ticket card once the tool call is visible. It shows the ticket's status, open blocker count and next step when supplied by Endurance. Expand the call in fullscreen to see the tool output, subject to the usual MCP output limit. Other tool results still use the normal output view.
+
+To encourage cards and diagrams, add a note like this to your global `~/.plasma/APPEND.md` (see [settings](settings.md)):
+
+> Use a `ui` card for a short collection of facts (`key-value` with `items: [{key, value}]`) or a comparison (`table` with `columns` and `rows`). Write one complete JSON object per line in the fence. Don't repeat a visible Endurance ticket card or present inferred ticket status as fact. When explaining systems or flows, proactively use a small fenced `mermaid` diagram if it makes relationships, branches, state or handoffs clearer. Prefer `flowchart TD` or `sequenceDiagram`, keep labels short, and state the takeaway in prose so a source-only fallback still makes sense.
+
 ## Where things live
 
 - **Session switching.** `ctrl+s` opens the sessions overlay. It lists every session with its agent, its running or idle state, its cost and its last activity, newest first. `enter` switches. `ctrl+a` lists the children of the active session: loaded child sessions plus parented workflow tasks. `enter` on an empty draft opens the newest child session, and `esc` returns to the parent, one level for each press. There are no tabs and no sidebar.

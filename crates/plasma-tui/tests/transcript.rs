@@ -1617,3 +1617,172 @@ fn a_subagent_without_a_spawning_call_never_hangs_under_an_unrelated_tool_run() 
     assert_eq!(transcript::children(&state).len(), 1);
     Ok(())
 }
+
+#[test]
+fn ui_cards_render_after_close_and_keep_source_for_unsupported_blocks() -> Test {
+    let source = r#"```ui
+{"type":"key-value","title":"Build","items":[{"key":"Checks","value":3},{"key":"Clean","value":true},{"key":"Note","value":"\u001b[31m安全\u202e"}]}
+{"type":"table","caption":"Plans","columns":["Plan","Contributors"],"rows":[["Free",120],["Team",40]]}"#;
+    let mut renderer = Renderer::new(Theme::new(ColorTier::Mono, GlyphTier::Ascii, false));
+    let mut state = fixture::ready();
+    fixture::load(&mut state, vec![fixture::user("msg_u", "test", 1.0)]);
+    let id = state
+        .blocks()
+        .first()
+        .ok_or("missing user block")?
+        .id
+        .clone();
+    let md = renderer.markdown_mut();
+    let ascii = Theme::new(ColorTier::Mono, GlyphTier::Ascii, false);
+    let partial = all_text(&md.render(&id, source, false, 80, ascii, true));
+    assert!(!partial.contains("Checks: 3"));
+    let pending_close = format!("{source}\n```");
+    let text = |lines: Vec<_>| all_text(&lines);
+    assert!(!text(md.render(&id, &pending_close, false, 80, ascii, true)).contains("| Checks: 3"));
+    let not_a_close = format!("{pending_close}more\n");
+    assert!(!text(md.render(&id, &not_a_close, false, 80, ascii, true)).contains("| Checks: 3"));
+    let terminated = format!("{pending_close}  \r\n");
+    assert!(text(md.render(&id, &terminated, false, 80, ascii, true)).contains("| Checks: 3"));
+    assert!(text(md.render(&id, &pending_close, true, 80, ascii, true)).contains("| Checks: 3"));
+    let closed = format!("{source}\n```\n\n```mermaid\nflowchart TD\nA --> B\n```");
+    let wide = md.render(&id, &closed, true, 80, ascii, true);
+    let text = all_text(&wide);
+    assert!(text.contains("| Checks: 3"));
+    assert!(text.contains("| Clean: true"));
+    assert!(text.contains("| Note: 安全"));
+    assert!(text.contains("| Free  120"));
+    assert!(text.contains("A --> B"));
+    assert_no_controls(&wide);
+    let narrow = md.render(&id, &closed, true, 19, ascii, true);
+    assert!(narrow.iter().all(|line| measured(line) <= 19));
+    assert!(all_text(&narrow).contains("| Row 1"));
+    assert!(all_text(&narrow).contains("120"));
+    for invalid in [
+        format!("{source}\n{{\"type\":\"action\"}}\n```"),
+        format!("{source}\n{{not json}}\n```"),
+        format!("`{source}\n```"),
+        format!("{source}\n{}\n```", "x".repeat(16 * 1024 + 1)),
+    ] {
+        let raw = all_text(&md.render(&id, &invalid, true, 80, ascii, true));
+        assert!(raw.contains("\"key-value\""));
+        assert!(!raw.contains("| Checks: 3"));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_maximum_table_keeps_whole_rows_when_narrow() -> Test {
+    let columns: Vec<_> = (1..=8).map(|n| format!("Column {n}")).collect();
+    let rows: Vec<_> = (1..=40).map(|n| vec![format!("Value {n}"); 8]).collect();
+    let source = format!(
+        "```ui\n{}\n```",
+        json!({"type":"table","caption":"Results","columns":columns,"rows":rows})
+    );
+    let mut state = fixture::ready();
+    fixture::load(&mut state, vec![fixture::user("msg_u", "test", 1.0)]);
+    let id = state.blocks().first().ok_or("missing block")?.id.clone();
+    for glyphs in [GlyphTier::Ascii, GlyphTier::Blocks] {
+        let theme = Theme::new(ColorTier::Mono, glyphs, false);
+        let mut renderer = Renderer::new(theme);
+        let md = renderer.markdown_mut();
+        let wide = all_text(&md.render(&id, &source, true, 100, theme, true));
+        assert!(wide.contains("Value 40"));
+        let narrow = md.render(&id, &source, true, 20, theme, true);
+        assert!(narrow.len() <= 240 && narrow.iter().all(|line| measured(line) <= 20));
+        let text = all_text(&narrow);
+        assert!(text.contains("Column 8: Value 1"));
+        assert!(text.contains("Value 26") && !text.contains("Value 27"));
+        assert!(text.contains("14 rows omitted"));
+    }
+    Ok(())
+}
+
+#[test]
+fn endurance_ticket_card_matches_live_success_and_loaded_history() -> Test {
+    let tool = "mcp__endurance__ticket_get";
+    let metadata = json!({"endurance_ticket":{"key":"END-42","ticket":{"status":"blocked","title":"Ship cards"},"openBlockers":2,"work":{"resume":"Write a replay test"}}});
+    let mut output = format!(r#"{{"comments":["{}"#, "a".repeat(25_000));
+    output.truncate(25_000);
+    output.push_str("\n[truncated: showing 25000 of 25005 characters]");
+    let input = json!({"ref":"END-42"});
+    let mut live = fixture::ready();
+    let mut history = fixture::ready();
+    for (state, mut call) in [
+        (
+            &mut live,
+            fixture::tool_running("call_1", tool, input.clone(), 1_200.0),
+        ),
+        (
+            &mut history,
+            fixture::tool_completed("call_1", tool, input.clone(), &output, 1_200.0, 1_500.0),
+        ),
+    ] {
+        if let plasma_protocol::AssistantPart::Tool {
+            state:
+                plasma_protocol::ToolState::Completed {
+                    metadata: saved, ..
+                },
+            ..
+        } = &mut call
+        {
+            *saved = Some(metadata.clone());
+        }
+        fixture::load(
+            state,
+            vec![fixture::assistant(
+                "msg_a",
+                1_100.0,
+                2_500.0,
+                vec![call, fixture::text("A note after the result.")],
+            )],
+        );
+    }
+    update(
+        &mut live,
+        Msg::Event(Box::new(fixture::event(
+            "evt_result",
+            "session.tool.success",
+            1_500.0,
+            json!({
+                "sessionID":"ses_1","assistantMessageID":"msg_a","id":"call_1","input":input,
+                "content":[{"type":"text","text":output}],"metadata":metadata,"executed":true
+            }),
+        ))),
+    );
+    let mut renderer = Renderer::new(theme());
+    let loaded = history.blocks();
+    let live = live.blocks();
+    for width in [34, 80] {
+        let plan = renderer.plan(&live, &[], false, 5_000.0, width);
+        let rows = all_text(&transcript::commit_lines(&plan));
+        assert_eq!(rows.matches("Endurance END-42").count(), 1);
+        assert!(rows.contains("Open blockers: 2"));
+        renderer.mark_committed(&plan.commit_ids());
+        assert!(
+            renderer
+                .plan(&live, &[], false, 5_000.0, width)
+                .commit
+                .is_empty()
+        );
+        renderer.reset();
+        let replay = renderer.plan(&loaded, &[], false, 5_000.0, width);
+        assert_eq!(rows, all_text(&transcript::commit_lines(&replay)));
+        let block = loaded
+            .iter()
+            .find(|b| matches!(b.kind, BlockKind::ToolRun(_)))
+            .ok_or("missing run")?;
+        let item = transcript::Item::Block(block);
+        assert_eq!(
+            all_text(&renderer.render_item(item, 5_000.0, width))
+                .matches("Endurance END-42")
+                .count(),
+            1
+        );
+        renderer.toggle(Fold::Call("call_1".into()));
+        let raw = all_text(&renderer.render_item(item, 5_000.0, 100));
+        assert!(raw.contains("\"comments\":["));
+        assert!(!raw.contains("Endurance END-42"));
+        renderer.toggle(Fold::Call("call_1".into()));
+    }
+    Ok(())
+}

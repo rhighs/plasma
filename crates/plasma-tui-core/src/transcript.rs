@@ -711,6 +711,7 @@ pub struct ToolCall {
     pub files: Vec<FileChange>,
     /// The call's text output, collapsed to its first lines by the renderer.
     pub output: Option<String>,
+    pub endurance_ticket: Option<serde_json::Value>,
     /// The failure message of a call that errored.
     pub error: Option<String>,
 }
@@ -2253,6 +2254,11 @@ fn assistant_blocks(
                         detail: span_detail(tool),
                         files: file_changes(tool),
                         output: tool_output(tool),
+                        endurance_ticket: tool
+                            .metadata
+                            .as_ref()
+                            .and_then(|v| v.get("endurance_ticket"))
+                            .cloned(),
                         error: tool.error.as_ref().map(|error| error.message.clone()),
                     });
                     index = index.saturating_add(1);
