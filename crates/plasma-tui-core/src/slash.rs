@@ -420,7 +420,7 @@ fn goal(state: &mut AppState, arguments: &str) -> Vec<Effect> {
         ),
         GoalCommand::Set(text) => (
             goal::with_goal(metadata.as_ref(), Some(goal::new_goal(&text))),
-            format!("goal active: {text}"),
+            "goal set".to_string(),
         ),
     };
     state.sessions.set_metadata(&session_id, next.clone());
