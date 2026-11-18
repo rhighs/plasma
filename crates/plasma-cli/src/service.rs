@@ -12,8 +12,15 @@ fn xml(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
-pub fn plist(exe: &str, home: &str, path: &str, log: &str, xdg: &[(&str, &str)]) -> String {
-    let (exe, home, path, log) = (xml(exe), xml(home), xml(path), xml(log));
+pub fn plist(
+    exe: &str,
+    user: &str,
+    home: &str,
+    path: &str,
+    log: &str,
+    xdg: &[(&str, &str)],
+) -> String {
+    let (exe, user, home, path, log) = (xml(exe), xml(user), xml(home), xml(path), xml(log));
     let xdg: String = xdg
         .iter()
         .map(|(key, value)| {
@@ -25,7 +32,7 @@ pub fn plist(exe: &str, home: &str, path: &str, log: &str, xdg: &[(&str, &str)])
         })
         .collect();
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key><string>{LABEL}</string>\n  <key>ProgramArguments</key><array><string>{exe}</string><string>serve</string><string>--managed</string></array>\n  <key>LimitLoadToSessionType</key><string>Background</string>\n  <key>RunAtLoad</key><true/>\n  <key>KeepAlive</key><true/>\n  <key>ProcessType</key><string>Background</string>\n  <key>StandardOutPath</key><string>{log}</string>\n  <key>StandardErrorPath</key><string>{log}</string>\n  <key>EnvironmentVariables</key>\n  <dict>\n    <key>HOME</key><string>{home}</string>\n    <key>PATH</key><string>{path}</string>\n{xdg}  </dict>\n</dict>\n</plist>\n"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key><string>{LABEL}</string>\n  <key>ProgramArguments</key><array><string>{exe}</string><string>serve</string><string>--managed</string></array>\n  <key>UserName</key><string>{user}</string>\n  <key>RunAtLoad</key><true/>\n  <key>KeepAlive</key><true/>\n  <key>ProcessType</key><string>Background</string>\n  <key>StandardOutPath</key><string>{log}</string>\n  <key>StandardErrorPath</key><string>{log}</string>\n  <key>EnvironmentVariables</key>\n  <dict>\n    <key>HOME</key><string>{home}</string>\n    <key>PATH</key><string>{path}</string>\n{xdg}  </dict>\n</dict>\n</plist>\n"
     )
 }
 
@@ -53,6 +60,7 @@ pub fn unit(exe: &str, home: &str, path: &str, xdg: &[(&str, &str)]) -> String {
 
 struct Ctx {
     exe: String,
+    user: String,
     home: PathBuf,
     path: String,
     log: PathBuf,
@@ -70,6 +78,7 @@ impl Ctx {
                 .map_err(|e| e.to_string())?
                 .to_string_lossy()
                 .into_owned(),
+            user: std::env::var("USER").map_err(|_| "set USER")?,
             path: std::env::var("PATH").unwrap_or_default(),
             log: data.join("log/service.log"),
             xdg: ["XDG_CONFIG_HOME", "XDG_DATA_HOME"]
@@ -98,9 +107,7 @@ impl Ctx {
     }
 
     fn plist_path(&self) -> PathBuf {
-        self.home
-            .join("Library/LaunchAgents")
-            .join(format!("{LABEL}.plist"))
+        Path::new("/Library/LaunchDaemons").join(format!("{LABEL}.plist"))
     }
 
     fn unit_path(&self) -> PathBuf {
@@ -114,6 +121,7 @@ impl Ctx {
     fn plist_text(&self) -> String {
         plist(
             &self.exe,
+            &self.user,
             &self.home.to_string_lossy(),
             &self.path,
             &self.log.to_string_lossy(),
@@ -156,29 +164,28 @@ fn run(cmd: &str, args: &[&str]) -> bool {
         .is_ok_and(|s| s.success())
 }
 
-fn uid() -> Result<String, String> {
-    let o = Command::new("id")
-        .arg("-u")
-        .output()
-        .map_err(|e| e.to_string())?;
-    Ok(String::from_utf8_lossy(&o.stdout).trim().to_owned())
+fn sudo(args: &[&str]) -> Result<(), String> {
+    let ok = Command::new("sudo")
+        .args(args)
+        .status()
+        .is_ok_and(|s| s.success());
+    if !ok {
+        return Err(format!("sudo {} failed", args.join(" ")));
+    }
+    Ok(())
 }
 
-fn mac_targets(uid: &str) -> [String; 2] {
-    [format!("user/{uid}/{LABEL}"), format!("gui/{uid}/{LABEL}")]
+fn mac_target() -> String {
+    format!("system/{LABEL}")
 }
 
-fn mac_loaded(uid: &str) -> bool {
-    mac_targets(uid)
-        .iter()
-        .any(|target| run("launchctl", &["print", target]))
+fn mac_loaded() -> bool {
+    run("launchctl", &["print", &mac_target()])
 }
 
-fn unload(uid: &str) -> Result<(), String> {
-    for target in mac_targets(uid) {
-        if run("launchctl", &["print", &target]) && !run("launchctl", &["bootout", &target]) {
-            return Err(format!("launchctl could not unload {target}"));
-        }
+fn unload() -> Result<(), String> {
+    if mac_loaded() {
+        sudo(&["launchctl", "bootout", &mac_target()])?;
     }
     Ok(())
 }
@@ -192,7 +199,7 @@ pub fn active_for_store() -> Option<PathBuf> {
         (text.contains(&format!(
             "<key>XDG_DATA_HOME</key><string>{}</string>",
             xml(data)
-        )) && mac_loaded(&uid().ok()?))
+        )) && mac_loaded())
         .then_some(c.log)
     } else if cfg!(target_os = "linux") {
         let text = std::fs::read_to_string(c.unit_path()).ok()?;
@@ -239,29 +246,24 @@ async fn install(dir: Option<PathBuf>) -> Result<u8, String> {
     if cfg!(target_os = "macos") {
         let p = c.plist_path();
         let text = c.plist_text();
-        let uid = uid()?;
-        if mac_loaded(&uid) {
+        if mac_loaded() {
             if std::fs::read_to_string(&p).is_ok_and(|old| old == text) {
                 println!("{} is already installed", p.display());
                 return Ok(0);
             }
-            return Err("the LaunchAgent is loaded with different settings; run `plasma service uninstall` before installing again (this stops the managed server)".into());
+            return Err("the LaunchDaemon is loaded with different settings; run `plasma service uninstall` before installing again (this stops the managed server)".into());
         }
-        write(&p, &text)?;
-        let out = Command::new("launchctl")
-            .args(["bootstrap", &format!("user/{uid}")])
-            .arg(&p)
-            .output()
-            .map_err(|e| format!("launchctl bootstrap: {e}"))?;
-        if !out.status.success() {
-            return Err(format!(
-                "launchctl could not load {}: {}",
-                p.display(),
-                String::from_utf8_lossy(&out.stderr).trim()
-            ));
-        }
+        let tmp = c.log.with_file_name(format!("{LABEL}.plist"));
+        write(&tmp, &text)?;
+        let (tmp_s, p_s) = (tmp.to_string_lossy(), p.to_string_lossy());
+        let copied = sudo(&[
+            "install", "-m", "644", "-o", "root", "-g", "wheel", &tmp_s, &p_s,
+        ]);
+        let _ = std::fs::remove_file(&tmp);
+        copied?;
+        sudo(&["launchctl", "bootstrap", "system", &p_s])?;
         println!(
-            "installed {}; the server starts now and at every login",
+            "installed {}; the server starts now and at every boot",
             p.display()
         );
     } else {
@@ -291,8 +293,11 @@ fn uninstall(dir: Option<PathBuf>) -> Result<u8, String> {
         return Ok(0);
     }
     if cfg!(target_os = "macos") {
-        unload(&uid()?)?;
-        let _ = std::fs::remove_file(c.plist_path());
+        unload()?;
+        let p = c.plist_path();
+        if p.exists() {
+            sudo(&["rm", "-f", &p.to_string_lossy()])?;
+        }
     } else if cfg!(target_os = "linux") {
         let _ = run("systemctl", &["--user", "disable", "--now", UNIT]);
         let _ = std::fs::remove_file(c.unit_path());
@@ -308,7 +313,7 @@ async fn status() -> Result<u8, String> {
     let c = Ctx::get()?;
     let (file, loaded) = if cfg!(target_os = "macos") {
         let f = c.plist_path();
-        let on = mac_loaded(&uid()?);
+        let on = mac_loaded();
         (f, on)
     } else {
         (
@@ -342,6 +347,7 @@ mod tests {
     fn the_plist_keeps_the_server_alive_with_the_users_path_and_escapes_xml() {
         let p = plist(
             "/a b/plasma",
+            "u&v",
             "/Users/u",
             "/bin:/x&y",
             "/l/service.log",
@@ -355,7 +361,8 @@ mod tests {
         assert!(
             p.contains("<key>KeepAlive</key><true/>") && p.contains("<key>RunAtLoad</key><true/>")
         );
-        assert!(p.contains("<key>LimitLoadToSessionType</key><string>Background</string>"));
+        assert!(p.contains("<key>UserName</key><string>u&amp;v</string>"));
+        assert!(!p.contains("LimitLoadToSessionType"));
         assert!(p.contains("<string>--managed</string>"));
         assert!(p.contains("<key>PATH</key><string>/bin:/x&amp;y</string>"));
         assert!(p.contains("<key>HOME</key><string>/Users/u</string>"));
