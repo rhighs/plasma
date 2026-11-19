@@ -455,7 +455,7 @@ impl Reader {
                     FROM messages WHERE session_id = ?1
                     UNION ALL
                     SELECT id, 'hook', created, 1, aggregate_seq, 'msg_aclp_' || id
-                    FROM events WHERE aggregate_id = ?1 AND type = 'hook.decision'
+                    FROM events INDEXED BY events_type WHERE aggregate_id = ?1 AND type = 'hook.decision'
                         AND json_extract(data, '$.source') = 'aclp'
                         AND json_extract(data, '$.outcome.type') IN ('allow', 'deny', 'rewrite', 'context')
                 ), ordered AS (

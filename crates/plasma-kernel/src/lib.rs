@@ -1610,7 +1610,17 @@ fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
             continue;
         }
         let evs = if s.status == "running" {
-            read.aggregate(&s.id)?
+            read.aggregate_of(
+                &s.id,
+                &[
+                    kind::SESSION_UPDATED,
+                    kind::STEP_STARTED,
+                    kind::STEP_FINISHED,
+                    kind::STEP_FAILED,
+                    kind::PROMPT_QUEUED,
+                    kind::TURN_STARTED,
+                ],
+            )?
         } else {
             Vec::new()
         };

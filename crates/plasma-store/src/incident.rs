@@ -99,7 +99,7 @@ fn session(tx: &Transaction<'_>, sid: &str) -> Result<Value> {
 fn active_turn(tx: &Transaction<'_>, sid: &str) -> Result<Value> {
     let turn = tx
         .query_row(
-            "SELECT aggregate_seq, type, json_extract(data, '$.turn_id'), created FROM events
+            "SELECT aggregate_seq, type, json_extract(data, '$.turn_id'), created FROM events INDEXED BY events_type
          WHERE aggregate_id = ?1 AND type IN ('turn.started', 'turn.finished')
          ORDER BY aggregate_seq DESC LIMIT 1",
             [sid],
