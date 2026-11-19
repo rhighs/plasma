@@ -1939,3 +1939,75 @@ fn resumed_subagent_anchors_to_its_own_call_and_spins_purple() -> Test {
 
     Ok(())
 }
+
+#[test]
+fn a_resume_batch_shows_blocked_children_alongside_attached_children() -> Test {
+    let mut state = fixture::ready();
+    let output = json!([
+        {"id": "ses_attached", "task": "task_attached", "status": "pending"},
+        {"id": "ses_blocked", "status": "blocked", "reason": "already attached to another session"}
+    ])
+    .to_string();
+    fixture::load(
+        &mut state,
+        vec![fixture::assistant(
+            "msg_batch",
+            100.0,
+            110.0,
+            vec![
+                fixture::tool_completed("read", "read", json!({}), "file content", 100.0, 101.0),
+                fixture::tool_completed(
+                    "resume",
+                    "session_resume",
+                    json!({}),
+                    &output,
+                    101.0,
+                    110.0,
+                ),
+            ],
+        )],
+    );
+    let mut task = fixture::task(
+        "task_attached",
+        "ses_1",
+        "ses_attached",
+        "Existing work",
+        TaskStatus::Running,
+        101.0,
+        111.0,
+    );
+    task.kind = Some("resumed".into());
+    task.call_id = Some("resume".into());
+    update(
+        &mut state,
+        Msg::TasksLoaded {
+            session_id: "ses_1".into(),
+            tasks: vec![task],
+        },
+    );
+    let blocks = state.blocks();
+    let children = transcript::subagents(&state.workflow, state.active_session());
+    assert_eq!(children.len(), 1);
+    for compact in [false, true] {
+        let mut renderer = Renderer::new(theme());
+        renderer.set_compact(compact);
+        let plan = renderer.plan(&blocks, &children, false, 112.0, 100);
+        let text = format!(
+            "{}\n{}",
+            all_text(&transcript::commit_lines(&plan)),
+            all_text(&transcript::tail_lines(&plan))
+        );
+        assert_eq!(
+            text.matches("Blocked ses_blocked: already attached to another session")
+                .count(),
+            1,
+            "{text}"
+        );
+        assert!(
+            text.contains("Existing work") && text.contains("resumed"),
+            "{text}"
+        );
+        assert!(!text.contains("\"status\""), "{text}");
+    }
+    Ok(())
+}

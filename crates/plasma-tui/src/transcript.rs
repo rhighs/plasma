@@ -307,6 +307,7 @@ pub fn sequence<'a>(blocks: &'a [Arc<Block>], subagents: &'a [SubagentBlock<'a>]
                     .iter()
                     .filter(|call| {
                         spawning(call)
+                            && blocked_resumes(call).is_empty()
                             && children.iter().any(|child| match &child.task.call_id {
                                 Some(id) => id == &call.id,
                                 None => call.name != "session_resume",
@@ -329,6 +330,29 @@ pub fn sequence<'a>(blocks: &'a [Arc<Block>], subagents: &'a [SubagentBlock<'a>]
 
 fn spawning(call: &ToolCall) -> bool {
     SPAWNING_TOOLS.contains(&call.name.as_str())
+}
+
+fn blocked_resumes(call: &ToolCall) -> Vec<(String, String)> {
+    if call.name != "session_resume" || call.status != ToolStatus::Completed {
+        return Vec::new();
+    }
+    let Some(entries) = call
+        .output
+        .as_deref()
+        .and_then(|output| serde_json::from_str::<Vec<serde_json::Value>>(output).ok())
+    else {
+        return Vec::new();
+    };
+    entries
+        .into_iter()
+        .filter(|entry| entry["status"] == "blocked")
+        .filter_map(|entry| {
+            Some((
+                entry["id"].as_str()?.into(),
+                entry["reason"].as_str()?.into(),
+            ))
+        })
+        .collect()
 }
 
 pub(crate) fn anchor(blocks: &[Arc<Block>], subagent: &SubagentBlock<'_>) -> Option<usize> {
@@ -1222,8 +1246,29 @@ impl Renderer {
         now: f64,
         width: u16,
     ) -> (Vec<Line<'static>>, Vec<(Range<usize>, Fold)>) {
-        let theme = self.theme;
         let width = width.min(ROW_WIDTH);
+        let (mut lines, targets) = self.render_call_rows(id, run, now, width);
+        for (session, reason) in run.calls.iter().flat_map(blocked_resumes) {
+            lines.extend(indent(
+                wrap_text(
+                    &format!("Blocked {}: {}", one_line(&session), one_line(&reason)),
+                    width.saturating_sub(INDENT),
+                    self.theme.style(TextRole::Blocked),
+                ),
+                INDENT,
+            ));
+        }
+        (lines, targets)
+    }
+
+    fn render_call_rows(
+        &self,
+        id: &BlockId,
+        run: &ToolRunBlock,
+        now: f64,
+        width: u16,
+    ) -> (Vec<Line<'static>>, Vec<(Range<usize>, Fold)>) {
+        let theme = self.theme;
         let open = self.expand_all || self.open_items.contains(id);
         let fold = || Fold::Item(id.clone());
         let kinds: Vec<&str> = run.calls.iter().map(|call| tool_kind(&call.name)).collect();
@@ -1751,7 +1796,7 @@ fn call_body(
     {
         return indent(card, INDENT);
     }
-    if !expanded && !shows_output(&call.name) {
+    if !expanded && (!shows_output(&call.name) || !blocked_resumes(call).is_empty()) {
         return lines;
     }
     // The shell tool tells the model "(no output)" and the exit code; the row
