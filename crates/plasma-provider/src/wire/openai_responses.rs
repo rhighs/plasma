@@ -158,14 +158,21 @@ impl State {
                 emit(out, text(&v, "/delta"), Delta::Reasoning)
             }
             kind @ ("response.completed" | "response.incomplete") => {
-                let cached = num(&v, "/response/usage/input_tokens_details/cached_tokens");
-                out.push_back(Delta::Usage(Usage {
-                    input: num(&v, "/response/usage/input_tokens").saturating_sub(cached),
-                    output: num(&v, "/response/usage/output_tokens"),
-                    cache_read: cached,
-                    cache_write: 0,
-                    reasoning: num(&v, "/response/usage/output_tokens_details/reasoning_tokens"),
-                }));
+                if let Some(u) = v.pointer("/response/usage")
+                    && let (Some(input), Some(output)) = (
+                        u.get("input_tokens").and_then(Value::as_u64),
+                        u.get("output_tokens").and_then(Value::as_u64),
+                    )
+                {
+                    let cached = num(u, "/input_tokens_details/cached_tokens").min(input);
+                    out.push_back(Delta::Usage(Usage {
+                        input: input - cached,
+                        output,
+                        cache_read: cached,
+                        cache_write: 0,
+                        reasoning: num(u, "/output_tokens_details/reasoning_tokens"),
+                    }));
+                }
                 let finish = match (kind, text(&v, "/response/incomplete_details/reason")) {
                     ("response.incomplete", "max_output_tokens") => Finish::Length,
                     ("response.incomplete", r) => Finish::Other(r.to_owned()),

@@ -136,7 +136,6 @@ pub(super) fn body(req: &ModelRequest, style: Style) -> Value {
 #[derive(Default)]
 pub(crate) struct State {
     open: Vec<(u64, u32, String)>,
-    usage: Usage,
     finish: Option<Finish>,
     past: bool,
     inside: bool,
@@ -215,15 +214,20 @@ impl State {
         if let Some(e) = v.get("error") {
             return Err(stream_error(e));
         }
-        if let Some(u) = v.get("usage").filter(|u| u.is_object()) {
-            let cached = num(u, "/prompt_tokens_details/cached_tokens");
-            self.usage = Usage {
-                input: num(u, "/prompt_tokens").saturating_sub(cached),
-                output: num(u, "/completion_tokens"),
+        if let Some(u) = v.get("usage")
+            && let (Some(input), Some(output)) = (
+                u.get("prompt_tokens").and_then(Value::as_u64),
+                u.get("completion_tokens").and_then(Value::as_u64),
+            )
+        {
+            let cached = num(u, "/prompt_tokens_details/cached_tokens").min(input);
+            out.push_back(Delta::Usage(Usage {
+                input: input - cached,
+                output,
                 cache_read: cached,
                 cache_write: 0,
                 reasoning: num(u, "/completion_tokens_details/reasoning_tokens"),
-            };
+            }));
         }
         let Some(choice) = v.pointer("/choices/0") else {
             return Ok(false);
@@ -355,7 +359,6 @@ impl State {
     fn end(&mut self, out: &mut VecDeque<Delta>) {
         self.flush(out);
         self.close(out);
-        out.push_back(Delta::Usage(self.usage));
         out.push_back(Delta::Finish(self.finish.take().unwrap_or(Finish::Stop)));
     }
 }

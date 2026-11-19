@@ -164,7 +164,7 @@ impl Translator {
                     "assistantMessageID": mid,
                     "finish": view::finish(d.get("finish").and_then(Value::as_str)),
                     "cost": d.get("cost").and_then(Value::as_f64).unwrap_or(0.0),
-                    "tokens": view::Tokens::from_usage(d.get("usage").unwrap_or(&Value::Null)).json(),
+                    "tokens": view::Tokens::reported(d).map(view::Tokens::json),
                 }),
             )],
             kind::STEP_FAILED if !mid.is_empty() => {
@@ -178,6 +178,9 @@ impl Translator {
                 }) {
                     body["recoverable"] = json!(cause.retryable);
                     body["cause"] = json!(cause);
+                }
+                if let Some(tokens) = view::Tokens::reported(d) {
+                    body["tokens"] = tokens.json();
                 }
                 vec![("session.step.failed", body)]
             }

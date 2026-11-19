@@ -889,7 +889,7 @@ impl Kernel {
                 End::Failed(_) => "failed",
                 End::Cancelled => "cancelled",
             };
-            log::debug!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "step.finish", "turn_id": turn_id, "step": step, "outcome": outcome, "elapsed_ms": started.elapsed().as_millis(), "tool_calls": acc.calls.len(), "input_tokens": acc.usage.input, "output_tokens": acc.usage.output}));
+            log::debug!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "step.finish", "turn_id": turn_id, "step": step, "outcome": outcome, "elapsed_ms": started.elapsed().as_millis(), "tool_calls": acc.calls.len(), "input_tokens": acc.usage.map(|u| u.input), "output_tokens": acc.usage.map(|u| u.output)}));
             self.emit(sid, model_finished(sid, turn_id, &mid, &m.full, &acc, &end));
             let calls: Vec<(&Call, Value)> = acc.calls.iter().map(|c| (c, c.input())).collect();
             out.text.clone_from(&acc.text);
@@ -923,12 +923,13 @@ impl Kernel {
             }
             let finish = match end {
                 End::Cancelled => {
-                    self.aborted(sid, turn_id, step, &mid, &acc.usage).await?;
+                    self.aborted(sid, turn_id, step, &mid, acc.usage.as_ref())
+                        .await?;
                     return Ok("interrupted");
                 }
                 End::Failed(e) => {
                     let error = Error::Provider(e);
-                    self.fail(sid, turn_id, step, Some(&mid), Some(&acc.usage), &error)
+                    self.fail(sid, turn_id, step, Some(&mid), acc.usage.as_ref(), &error)
                         .await?;
                     return Err(error);
                 }
@@ -1067,7 +1068,8 @@ impl Kernel {
                     self.emit(sid, tool_finished(sid, turn_id, c, &input, &res));
                 }
                 if cancel.is_cancelled() {
-                    self.aborted(sid, turn_id, step, &mid, &acc.usage).await?;
+                    self.aborted(sid, turn_id, step, &mid, acc.usage.as_ref())
+                        .await?;
                     return Ok("interrupted");
                 }
             }
@@ -1080,18 +1082,22 @@ impl Kernel {
                     "step": step,
                     "message_id": mid,
                     "model": m.full,
-                    "usage": usage_json(&u),
-                    "cost": m.cell.price(&m.id).map(|p| u.cost(&p)),
+                    "usage": u.as_ref().map(usage_json),
+                    "cost": u.and_then(|u| m.cell.price(&m.id).map(|p| u.cost(&p))),
                     "finish": finish_str(&finish),
                     "first_token_ms": acc.first.and_then(|t| u64::try_from(t.duration_since(started).as_millis()).ok()),
                 }),
             )])
             .await?;
             if self.inner.cfg.cache.warm {
-                out.warm = crate::warm::Warm::of(&req, &m, turn_id, &u);
+                out.warm = u
+                    .as_ref()
+                    .and_then(|u| crate::warm::Warm::of(&req, &m, turn_id, u));
             }
-            self.compact_after(sid, turn_id, step, &m, &req, &u, cancel)
-                .await?;
+            if let Some(u) = u {
+                self.compact_after(sid, turn_id, step, &m, &req, &u, cancel)
+                    .await?;
+            }
             if cancel.is_cancelled() {
                 return Ok("interrupted");
             }
@@ -1723,12 +1729,12 @@ impl Kernel {
         turn_id: &str,
         step: u32,
         mid: &str,
-        usage: &Usage,
+        usage: Option<&Usage>,
     ) -> Result<()> {
         self.append(vec![ev(
             sid,
             kind::STEP_FAILED,
-            json!({ "turn_id": turn_id, "step": step, "message_id": mid, "error": "Step interrupted", "aborted": true, "retryable": true, "usage": usage_json(usage) }),
+            json!({ "turn_id": turn_id, "step": step, "message_id": mid, "error": "Step interrupted", "aborted": true, "retryable": true, "usage": usage.map(usage_json) }),
         )])
         .await?;
         Ok(())
@@ -1894,7 +1900,6 @@ fn model_finished(
             output: None,
         },
     };
-    let u = &acc.usage;
     Lifecycle::ModelFinished(ModelFinishedParams {
         session_id: sid.to_owned(),
         run_id: Some(turn_id.to_owned()),
@@ -1902,7 +1907,7 @@ fn model_finished(
         model: Some(model_ref(model)),
         model_call_id: Some(mid.to_owned()),
         outcome,
-        usage: Some(aclp::events::Usage {
+        usage: acc.usage.map(|u| aclp::events::Usage {
             input_tokens: Some(u.input.into()),
             output_tokens: Some(u.output.into()),
             cached_input_tokens: Some(u.cache_read.into()),

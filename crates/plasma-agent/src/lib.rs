@@ -48,7 +48,7 @@ pub struct Step {
     /// Reasoning and redacted blocks, in the order they arrived.
     pub thoughts: Vec<Part>,
     pub calls: Vec<Call>,
-    pub usage: Usage,
+    pub usage: Option<Usage>,
     /// When the first text, reasoning or tool call arrived.
     pub first: Option<Instant>,
 }
@@ -100,7 +100,7 @@ impl Step {
                 }
             }
             Delta::ToolEnd { .. } => {}
-            Delta::Usage(u) => self.usage = u,
+            Delta::Usage(u) => self.usage = Some(u),
             Delta::Finish(f) => return Some(f),
         }
         None

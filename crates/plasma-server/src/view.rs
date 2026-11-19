@@ -49,7 +49,7 @@ pub fn location(dir: &str) -> Value {
 pub struct Totals {
     cost: f64,
     tokens: Tokens,
-    last_step_tokens: Option<Tokens>,
+    last_step: Option<(i64, Option<Tokens>)>,
     outcome: Option<&'static str>,
     idle: Option<i64>,
 }
@@ -64,6 +64,14 @@ pub struct Tokens {
 }
 
 impl Tokens {
+    pub fn reported(data: &Value) -> Option<Self> {
+        let usage = data.get("usage")?;
+        ["input", "output", "cache_read", "cache_write", "reasoning"]
+            .iter()
+            .any(|key| usage.get(key).and_then(Value::as_u64).is_some())
+            .then(|| Self::from_usage(usage))
+    }
+
     pub fn from_usage(u: &Value) -> Self {
         let f = |k: &str| u.get(k).and_then(Value::as_f64).unwrap_or(0.0);
         Self {
@@ -100,10 +108,18 @@ pub fn totals(evs: &[Event]) -> Totals {
         match e.kind.as_str() {
             kind::STEP_FINISHED | kind::STEP_FAILED => {
                 t.cost += e.data.get("cost").and_then(Value::as_f64).unwrap_or(0.0);
-                if let Some(usage) = e.data.get("usage").filter(|usage| usage.is_object()) {
-                    let tokens = Tokens::from_usage(usage);
+                let tokens = Tokens::reported(&e.data);
+                if let Some(tokens) = tokens {
                     t.tokens.add(tokens);
-                    t.last_step_tokens = Some(tokens);
+                }
+                if e.data["message_id"]
+                    .as_str()
+                    .is_some_and(|id| !id.is_empty())
+                    && e.data.get("warming") != Some(&json!(true))
+                    && e.data.get("compaction") != Some(&json!(true))
+                    && t.last_step.is_none_or(|(seq, _)| e.aggregate_seq > seq)
+                {
+                    t.last_step = Some((e.aggregate_seq, tokens));
                 }
             }
             kind::TURN_FINISHED => {
@@ -311,7 +327,7 @@ fn compaction(m: &Message, step: Option<&Event>) -> Value {
         "summary": m.parts.iter().find_map(|p| p.data.get("text")),
         "model": d.and_then(|d| d.get("model")?.as_str()).map(model_ref),
         "cost": d.and_then(|d| d.get("cost")?.as_f64()),
-        "tokens": d.map(|d| Tokens::from_usage(d.get("usage").unwrap_or(&Value::Null)).json()),
+        "tokens": d.and_then(Tokens::reported).map(Tokens::json),
     })
 }
 
@@ -328,6 +344,9 @@ fn assistant(m: &Message, step: Option<&Event>) -> Value {
     let Some(e) = step else {
         return v;
     };
+    if let Some(tokens) = Tokens::reported(&e.data) {
+        v["tokens"] = tokens.json();
+    }
     if e.kind == kind::STEP_FAILED {
         v["finish"] = json!("error");
         let kind = if e.data.get("aborted") == Some(&json!(true)) {
@@ -340,7 +359,6 @@ fn assistant(m: &Message, step: Option<&Event>) -> Value {
     }
     v["finish"] = json!(finish(e.data.get("finish").and_then(Value::as_str)));
     v["cost"] = json!(e.data.get("cost").and_then(Value::as_f64).unwrap_or(0.0));
-    v["tokens"] = Tokens::from_usage(e.data.get("usage").unwrap_or(&Value::Null)).json();
     v
 }
 
@@ -524,7 +542,8 @@ pub fn task(t: &Task, usage: Option<&Totals>) -> Value {
         "usage": usage.map(|u| json!({
             "cost": u.cost,
             "tokens": u.tokens.json(),
-            "lastStepTokens": u.last_step_tokens.map(Tokens::json),
+            "lastStepTokens": u.last_step.and_then(|(_, tokens)| tokens).map(Tokens::json),
+            "lastStepSeq": u.last_step.map(|(seq, _)| seq),
         })),
         "time": {
             "created": t.created,
@@ -538,6 +557,60 @@ pub fn task(t: &Task, usage: Option<&Totals>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_latest_step_distinguishes_missing_usage_from_zero() {
+        let event = |seq, kind: &str, mut data: Value| {
+            data["message_id"] = json!(format!("msg_{seq}"));
+            Event {
+                id: format!("evt_{seq}"),
+                aggregate_id: "child".into(),
+                aggregate_seq: seq,
+                stream_seq: seq,
+                version: 1,
+                kind: kind.into(),
+                created: 1,
+                data,
+            }
+        };
+        let first = event(
+            2,
+            kind::STEP_FINISHED,
+            json!({"usage":{"input":2,"cache_read":10,"cache_write":3,"output":7,"reasoning":4}}),
+        );
+        let newer = event(
+            4,
+            kind::STEP_FINISHED,
+            json!({"usage":{"input":4,"output":1}}),
+        );
+        let warming = event(
+            5,
+            kind::STEP_FINISHED,
+            json!({"warming":true,"usage":{"input":1000,"output":8}}),
+        );
+        let missing = event(6, kind::STEP_FINISHED, json!({"usage":null}));
+        let zero = event(
+            7,
+            kind::STEP_FAILED,
+            json!({"aborted":true,"usage":{"input":0,"output":0}}),
+        );
+        let steps = [newer, first, warming, missing, zero];
+        let usage = totals(&steps[..3]);
+        assert_eq!(usage.tokens.input, 1006.0);
+        assert_eq!(usage.tokens.output, 16.0);
+        assert_eq!(
+            usage.last_step.map(|(seq, t)| (seq, t.map(|t| t.output))),
+            Some((4, Some(1.0)))
+        );
+        assert!(matches!(totals(&steps[..4]).last_step, Some((6, None))));
+        assert_eq!(
+            totals(&steps)
+                .last_step
+                .and_then(|(_, t)| t)
+                .map(|t| t.output),
+            Some(0.0)
+        );
+    }
 
     fn msg(parts: &[(&str, &str, bool)]) -> Message {
         Message {

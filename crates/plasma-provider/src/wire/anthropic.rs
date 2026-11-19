@@ -122,7 +122,7 @@ fn part(p: &Part) -> Option<Value> {
 pub(crate) struct State {
     tools: HashMap<u64, u32>,
     next: u32,
-    usage: Usage,
+    usage: Option<Usage>,
     finish: Option<Finish>,
     signature: String,
 }
@@ -133,16 +133,27 @@ impl State {
         let block = num(&v, "/index");
         match text(&v, "/type") {
             "message_start" => {
-                self.usage = Usage {
-                    input: num(&v, "/message/usage/input_tokens"),
-                    output: num(&v, "/message/usage/output_tokens"),
-                    cache_read: num(&v, "/message/usage/cache_read_input_tokens"),
-                    cache_write: num(&v, "/message/usage/cache_creation_input_tokens"),
-                    reasoning: 0,
-                };
-                // Input and cache counts are final here; sending them now
-                // lets a step that fails mid-stream still record them.
-                out.push_back(Delta::Usage(self.usage));
+                if let Some(u) = v.pointer("/message/usage").filter(|u| u.is_object())
+                    && [
+                        "input_tokens",
+                        "output_tokens",
+                        "cache_read_input_tokens",
+                        "cache_creation_input_tokens",
+                    ]
+                    .iter()
+                    .any(|key| u.get(key).and_then(Value::as_u64).is_some())
+                {
+                    let usage = Usage {
+                        input: num(u, "/input_tokens"),
+                        output: num(u, "/output_tokens"),
+                        cache_read: num(u, "/cache_read_input_tokens"),
+                        cache_write: num(u, "/cache_creation_input_tokens"),
+                        reasoning: 0,
+                    };
+                    // Keep the input counts even if the stream fails before message_stop.
+                    self.usage = Some(usage);
+                    out.push_back(Delta::Usage(usage));
+                }
             }
             "content_block_start" if text(&v, "/content_block/type") == "tool_use" => {
                 let idx = self.next;
@@ -191,11 +202,13 @@ impl State {
                     });
                 }
                 if let Some(n) = v.pointer("/usage/output_tokens").and_then(Value::as_u64) {
-                    self.usage.output = n;
+                    self.usage.get_or_insert_with(Usage::default).output = n;
                 }
             }
             "message_stop" => {
-                out.push_back(Delta::Usage(self.usage));
+                if let Some(usage) = self.usage.take() {
+                    out.push_back(Delta::Usage(usage));
+                }
                 out.push_back(Delta::Finish(self.finish.take().unwrap_or(Finish::Stop)));
                 return Ok(true);
             }

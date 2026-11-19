@@ -169,6 +169,53 @@ fn ok(out: Vec<Result<Delta, Error>>) -> Result<Vec<Delta>, Error> {
 }
 
 #[tokio::test]
+async fn missing_usage_is_not_a_reported_zero() -> Test {
+    for (wire, missing, zero) in [
+        (
+            Wire::OpenaiChat,
+            "data: [DONE]\n\n",
+            r#"data: {"choices":[],"usage":{"prompt_tokens":0,"completion_tokens":0}}"#,
+        ),
+        (
+            Wire::OpenaiResponses,
+            "",
+            r#"data: {"type":"response.completed","response":{"usage":{"input_tokens":0,"output_tokens":0}}}"#,
+        ),
+        (
+            Wire::Anthropic,
+            "data: {\"type\":\"message_stop\"}\n\n",
+            r#"data: {"type":"message_start","message":{"usage":{"input_tokens":0,"output_tokens":0}}}"#,
+        ),
+    ] {
+        let without = if matches!(wire, Wire::OpenaiResponses) {
+            "data: {\"type\":\"response.completed\",\"response\":{}}\n\n"
+        } else {
+            missing
+        };
+        for (body, expected) in [
+            (without.to_string(), None),
+            (format!("{zero}\n\n{missing}"), Some(Usage::default())),
+        ] {
+            let (result, _) = replay(wire, vec![body.into_bytes()], &request()).await?;
+            let deltas = ok(result)?;
+            assert!(
+                deltas.iter().any(|d| matches!(d, Delta::Finish(_))),
+                "{wire:?}"
+            );
+            let usage = deltas
+                .iter()
+                .filter_map(|d| match d {
+                    Delta::Usage(u) => Some(*u),
+                    _ => None,
+                })
+                .next_back();
+            assert_eq!(usage, expected, "{wire:?}");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn every_wire_yields_the_same_deltas() -> Test {
     let (a, _) = run(Wire::Anthropic, fixture_for(Wire::Anthropic)).await?;
     let (c, _) = run(Wire::OpenaiChat, fixture_for(Wire::OpenaiChat)).await?;
