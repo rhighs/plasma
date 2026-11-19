@@ -948,3 +948,46 @@ async fn inspect_context_decode_failure_is_scoped_to_the_session() -> Test {
     assert_eq!(recorded(handle)?.len(), 1);
     Ok(())
 }
+
+#[tokio::test]
+async fn background_reads_against_an_unreachable_server_report_nothing() -> Test {
+    let url = {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        format!("http://{}", listener.local_addr()?)
+    };
+    let client = Client::new(Endpoint::parse(&url)?)?;
+    let sid = || "ses_1".to_string();
+    let reads = vec![
+        Effect::FetchSession { session_id: sid() },
+        Effect::FetchMessages {
+            session_id: sid(),
+            limit: 10,
+            cursor: None,
+            generation: 0,
+        },
+        Effect::FetchPermissions {
+            generation: 0,
+            session_id: sid(),
+        },
+        Effect::FetchForms {
+            session_id: sid(),
+            generation: 0,
+        },
+        Effect::FetchTasks { session_id: sid() },
+        Effect::FetchWorkflow {
+            run_id: "run_1".to_string(),
+        },
+        Effect::FetchLocation,
+        Effect::FetchConfig,
+        Effect::FetchSkillSettings,
+    ];
+    for effect in reads {
+        let name = format!("{effect:?}");
+        let msg = execute(&client, None, effect).await;
+        assert!(
+            matches!(msg, Msg::ActionCompleted),
+            "{name} produced {msg:?}"
+        );
+    }
+    Ok(())
+}

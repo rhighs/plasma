@@ -375,10 +375,10 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 error: error.to_string(),
             },
         },
-        Effect::FetchSession { session_id } => client.session(&session_id).await.map_or_else(
-            |error| failed(error.to_string()),
-            |info| Msg::SessionLoaded(Box::new(info)),
-        ),
+        Effect::FetchSession { session_id } => client
+            .session(&session_id)
+            .await
+            .map_or_else(read_failed, |info| Msg::SessionLoaded(Box::new(info))),
         // A best-effort state read: an older server without the route keeps
         // the event-driven state and is not reported as a failed action.
         // A failed lookup leaves the popup on agents and references; it is
@@ -429,7 +429,7 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                         message: error.to_string(),
                     };
                 }
-                Err(error) => return failed(error.to_string()),
+                Err(error) => return read_failed(error),
             };
             let mut messages = page.data;
             messages.reverse();
@@ -471,10 +471,10 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 generation,
             },
         ),
-        Effect::FetchTasks { session_id } => client.tasks(&session_id).await.map_or_else(
-            |error| failed(error.to_string()),
-            |tasks| Msg::TasksLoaded { session_id, tasks },
-        ),
+        Effect::FetchTasks { session_id } => client
+            .tasks(&session_id)
+            .await
+            .map_or_else(read_failed, |tasks| Msg::TasksLoaded { session_id, tasks }),
         Effect::FetchWorkflows { session_id } => client.workflows(&session_id).await.map_or_else(
             |error| Msg::CatalogFailed {
                 part: CatalogPart::Workflows,
@@ -606,18 +606,18 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             |message| Msg::WorkflowActionFailed { message },
             |()| Msg::ActionCompleted,
         ),
-        Effect::FetchWorkflow { run_id } => client.workflow(&run_id).await.map_or_else(
-            |error| failed(error.to_string()),
-            |detail| Msg::WorkflowLoaded(Box::new(detail)),
-        ),
-        Effect::FetchLocation => client.location(location).await.map_or_else(
-            |error| failed(error.to_string()),
-            |info| Msg::LocationLoaded(Box::new(info)),
-        ),
+        Effect::FetchWorkflow { run_id } => client
+            .workflow(&run_id)
+            .await
+            .map_or_else(read_failed, |detail| Msg::WorkflowLoaded(Box::new(detail))),
+        Effect::FetchLocation => client
+            .location(location)
+            .await
+            .map_or_else(read_failed, |info| Msg::LocationLoaded(Box::new(info))),
         Effect::FetchConfig => client
             .config(location)
             .await
-            .map_or_else(|error| failed(error.to_string()), Msg::ConfigLoaded),
+            .map_or_else(read_failed, Msg::ConfigLoaded),
         Effect::RenderMermaid { source, width, .. } if !supported(MERMAID_RENDER.id) => {
             Msg::MermaidRendered {
                 diagram: None,
@@ -885,13 +885,15 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             .stem_remove(&name, location)
             .await
             .map_or_else(|error| failed(error.to_string()), |()| Msg::StemsChanged),
-        Effect::FetchSkillSettings => client.skill_settings().await.map_or_else(
-            |error| failed(error.to_string()),
-            |settings| Msg::SkillSettingsLoaded {
-                settings,
-                saved: false,
-            },
-        ),
+        Effect::FetchSkillSettings => {
+            client
+                .skill_settings()
+                .await
+                .map_or_else(read_failed, |settings| Msg::SkillSettingsLoaded {
+                    settings,
+                    saved: false,
+                })
+        }
         Effect::SetSkillSettings(patch) => client.set_skill_settings(&patch).await.map_or_else(
             |error| failed(error.to_string()),
             |settings| Msg::SkillSettingsLoaded {
@@ -1359,6 +1361,13 @@ pub fn expand_dir(dir: &str, var: impl Fn(&str) -> Option<String>) -> Result<Str
 
 fn failed(message: String) -> Msg {
     Msg::ActionFailed { message }
+}
+
+fn read_failed(error: plasma_protocol::Error) -> Msg {
+    if error.is_retryable() {
+        return Msg::ActionCompleted;
+    }
+    failed(error.to_string())
 }
 
 fn catalog_failed(part: CatalogPart, error: plasma_protocol::Error) -> Msg {
