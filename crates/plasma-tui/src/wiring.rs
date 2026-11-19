@@ -453,7 +453,7 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             session_id,
             generation,
         } => client.permissions(&session_id).await.map_or_else(
-            |error| failed(error.to_string()),
+            |_| Msg::ActionCompleted,
             |requests| Msg::PermissionsLoaded {
                 session_id,
                 requests,
@@ -464,7 +464,7 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             session_id,
             generation,
         } => client.forms(&session_id).await.map_or_else(
-            |error| failed(error.to_string()),
+            |_| Msg::ActionCompleted,
             |forms| Msg::FormsLoaded {
                 session_id,
                 forms,
