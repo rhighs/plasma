@@ -84,6 +84,7 @@ Overlays are on a stack. Only the top overlay receives keys, and each overlay fi
 | theme | `/theme` | The colour tiers; `enter` stores one. |
 | skills | `/skills` | Browse built-in, global and approved project skills. `enter` starts `/name ` in the draft. |
 | mcp servers | `/mcp` | Configured MCP servers and their state. `enter` connects or disconnects one. |
+| inspect | `/inspect` | Four tabs: overview, context, tools, servers. Tabs cycle with `←`/`→` or `tab`/`shift+tab`; `up`/`down` moves the active tab's selection; `r` refreshes; `esc` closes. |
 | integrations | `/connect`, `/login` | Every provider cell that needs a credential, and `custom`. `enter` starts an OAuth login, or `/login <id> ` in the draft for a key or a custom URL. |
 | btw | `/btw <question>` | The side answer from `session.generate`; nothing is added to the session. |
 

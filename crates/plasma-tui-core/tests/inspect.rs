@@ -39,7 +39,7 @@ fn inspect_fetches_context_and_servers_while_context_command_is_unchanged() -> R
     let mut state = common::ready();
     let effects = common::submitted(&mut state, "/inspect");
     assert!(
-        matches!(effects.as_slice(), [Effect::FetchInspectContext { session_id }, Effect::FetchMcp] if session_id == "ses_1")
+        matches!(effects.as_slice(), [Effect::FetchInspectContext { session_id }, Effect::FetchInspectTools { .. }, Effect::FetchMcp] if session_id == "ses_1")
     );
     assert_eq!(state.overlays.top(), Some(Overlay::Inspect));
     assert!(state.inspect_context.is_none());
@@ -53,7 +53,7 @@ fn inspect_fetches_context_and_servers_while_context_command_is_unchanged() -> R
     let effects = common::submitted(&mut state, "/inspect");
     assert!(matches!(
         effects.as_slice(),
-        [Effect::FetchInspectContext { .. }, Effect::FetchMcp]
+        [Effect::FetchInspectContext { .. }, Effect::FetchInspectTools { .. }, Effect::FetchMcp]
     ));
     assert!(state.inspect_context.is_none());
     Ok(())
@@ -68,11 +68,11 @@ fn inspect_without_a_session_only_fetches_servers() {
 }
 
 #[test]
-fn inspect_has_three_tabs_and_selection_counts_only_nonempty_categories() -> R {
+fn inspect_has_four_tabs_and_selection_counts_only_nonempty_categories() -> R {
     let mut state = common::ready();
     common::submitted(&mut state, "/inspect");
     loaded(&mut state)?;
-    for (delta, tab) in [(-1, 2), (1, 0), (1, 1)] {
+    for (delta, tab) in [(-1, 3), (1, 0), (1, 1)] {
         update(&mut state, Msg::OverlaySideways { delta });
         assert_eq!(
             state.overlays.top_surface().ok_or("inspect")?.inspect_tab(),

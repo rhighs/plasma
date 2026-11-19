@@ -490,6 +490,7 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
         }
         "session.get" => Ok(json!({ "data": app.info(sid()).await? })),
         "session.contextBreakdown" => Ok(json!({ "data": app.k.context(sid()).await? })),
+        "session.tools" => Ok(json!({ "data": app.k.inspect_tools(sid()).await? })),
         "session.input.get" => {
             let session = sid().to_owned();
             let request = p[1].to_owned();

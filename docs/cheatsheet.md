@@ -141,7 +141,7 @@ Sessions, models, agents, tasks, commands, skills, MCP servers, integrations, th
 | `↑` / `↓`, `pgup` / `pgdn` | Move the selection. |
 | typing, `backspace` | Filter the rows. |
 
-The `/inspect` overlay uses `left` / `right` or `tab` / `shift+tab` to cycle tabs, `up` / `down` to scroll servers, and `esc` to close.
+The `/inspect` overlay uses `left` / `right` or `tab` / `shift+tab` to cycle tabs, `up` / `down` to scroll the active tab's rows, and `esc` to close.
 
 ## Workflow surfaces
 

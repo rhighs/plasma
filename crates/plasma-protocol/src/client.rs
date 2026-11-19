@@ -9,7 +9,7 @@ use crate::error::{Error, Result};
 use crate::location::{LocationQuery, encode_component};
 use crate::types::{
     AclpDraft, AclpInfo, AclpProbe, AgentInfo, AttemptStatus, CommandAttempt, CommandInfo,
-    ConfigEntry, ContextBreakdown, DataEnvelope, FileDiff, FileEntry, FormAnswer, FormInfo,
+    ConfigEntry, ContextBreakdown, DataEnvelope, FileDiff, FileEntry, FormAnswer, FormInfo, ToolsInfo,
     GenerateAnswer, InboxUser, IntegrationInfo, InterruptResponse, LocationInfo, LocationList,
     McpCandidate, McpConfig, McpDraft, McpImported, McpLogin, McpSaved, McpServer, MermaidDiagram,
     MermaidRequest, MessagePage, ModelInfo, ModelRef, OAuthAttempt, PermissionReply,
@@ -1262,6 +1262,18 @@ operation!(
     &[]
 );
 operation!(
+    SESSION_TOOLS,
+    "session.tools",
+    Get,
+    "/api/session/{sessionID}/tools",
+    Envelope,
+    200,
+    SchemaCheck::EnvelopeRef("SessionTools.Info"),
+    &["tools"],
+    QUERY_NONE,
+    &[]
+);
+operation!(
     SESSION_DIFF,
     "session.diff",
     Get,
@@ -1381,6 +1393,7 @@ pub const OPERATIONS: &[&OperationSpec] = &[
     &INTEGRATION_COMMAND,
     &INTEGRATION_COMMAND_STATUS,
     &SESSION_CONTEXT,
+    &SESSION_TOOLS,
     &SESSION_DIFF,
     &EVENT_SUBSCRIBE,
 ];
@@ -2608,6 +2621,14 @@ impl Client {
     pub async fn context_breakdown(&self, session_id: &str) -> Result<ContextBreakdown> {
         let path = render_path(SESSION_CONTEXT.path, &[session_id]);
         self.get::<DataEnvelope<ContextBreakdown>>(&SESSION_CONTEXT, &path, None)
+            .await
+            .map(|envelope| envelope.data)
+    }
+
+    /// `GET /api/session/:sessionID/tools`.
+    pub async fn session_tools(&self, session_id: &str) -> Result<ToolsInfo> {
+        let path = render_path(SESSION_TOOLS.path, &[session_id]);
+        self.get::<DataEnvelope<ToolsInfo>>(&SESSION_TOOLS, &path, None)
             .await
             .map(|envelope| envelope.data)
     }

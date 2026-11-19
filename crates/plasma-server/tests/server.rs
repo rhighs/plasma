@@ -1539,6 +1539,59 @@ async fn context_breakdown_matches_retained_request() -> Test {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn session_tools_match_the_model_visible_tools() -> Test {
+    let h = Harness::start_with(
+        vec![
+            tool("insp_1", "session_inspect", json!({})),
+            text(&["Done"]),
+        ],
+        |cfg| {
+            cfg.hooks.clear();
+            cfg.rules.set_yolo(true);
+        },
+    )
+    .await?;
+    let mut ev = h.events().await?;
+    let sid = h.session().await?;
+    h.prompt(&sid, "first", "Inspect the session.").await?;
+    until(&mut ev, "session.idle").await?;
+    let tools = h.client.session_tools(&sid).await?;
+    assert!(!tools.tools.is_empty());
+    assert!(tools.tools.iter().any(|t| t.name == "session_inspect"));
+    assert!(
+        tools
+            .tools
+            .iter()
+            .all(|t| matches!(t.source.as_str(), "builtin" | "session" | "stems" | "mcp"))
+    );
+    assert!(
+        tools
+            .tools
+            .iter()
+            .all(|t| matches!(t.permission.as_str(), "allow" | "ask" | "deny"))
+    );
+    let body: Value = serde_json::from_str(&h.last_body())?;
+    let model_tools: Vec<String> = body["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["function"]["name"].as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(
+        tools.tools.iter().map(|t| t.name.clone()).collect::<Vec<_>>(),
+        model_tools
+    );
+    assert_eq!(
+        status(&h, Method::GET, "api/session/missing/tools", None)
+            .await?
+            .0,
+        404
+    );
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn prompt_delivery_preserves_steer_and_queue_at_http_boundary() -> Test {
     use plasma_protocol::{InputAdmission, InputDelivery, InputIntent, InputState};
 

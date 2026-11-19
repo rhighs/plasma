@@ -2,9 +2,9 @@ use std::collections::HashMap;
 
 use plasma_provider::{Part, Role, Style, Wire};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use crate::{Kernel, Result, compact, history, prompt};
+use crate::{Kernel, Result, compact, history, prompt, session_inspect};
 
 #[derive(Debug, Serialize)]
 pub struct ContextBreakdown {
@@ -204,6 +204,80 @@ impl Kernel {
             estimated: true,
             categories,
         })
+    }
+
+    /// The session snapshot the `/inspect` dashboard and the `session_inspect`
+    /// tool share: effective model, context, tools visible to the model with
+    /// their source and permission, and MCP server state.
+    pub async fn inspect_snapshot(&self, sid: &str) -> Result<Value> {
+        let s = self.session(sid)?;
+        let model = s
+            .model
+            .as_deref()
+            .or(self.inner.cfg.model.as_deref())
+            .map(|m| {
+                let (model, variant) = m.split_once('#').map_or((m, None), |(a, b)| (a, Some(b)));
+                let (provider, id) = model.split_once('/').unwrap_or(("", model));
+                let mut r = json!({ "id": id, "providerID": provider });
+                if let Some(effort) = variant {
+                    r["variant"] = json!(effort);
+                }
+                r
+            });
+        let rules = self.rules(sid, &s.directory)?;
+        let (_, tools) = self.prefix(&s)?;
+        let tool_list: Vec<Value> = tools
+            .iter()
+            .map(|t| {
+                json!({
+                    "name": t.name,
+                    "source": session_inspect::classify(&t.name),
+                    "permission": rules.effective(&t.name, "*"),
+                })
+            })
+            .collect();
+        Ok(json!({
+            "model": model,
+            "context": self.context(sid).await?,
+            "tools": tool_list,
+            "servers": self
+                .inner
+                .mcp
+                .status()
+                .into_iter()
+                .map(|st| {
+                    json!({
+                        "name": st.name,
+                        "state": st.state,
+                        "error": st.error,
+                        "transport": st.transport,
+                        "tools": st.tools,
+                        "tokens": st.tokens,
+                        "protocol": st.protocol,
+                    })
+                })
+                .collect::<Vec<_>>(),
+        }))
+    }
+
+    /// The model-visible tools for one session: name, source and effective
+    /// permission. Backs the Tools tab of `/inspect` and `session.tools`.
+    pub async fn inspect_tools(&self, sid: &str) -> Result<Value> {
+        let s = self.session(sid)?;
+        let rules = self.rules(sid, &s.directory)?;
+        let (_, tools) = self.prefix(&s)?;
+        Ok(json!({
+            "tools": tools
+                .iter()
+                .map(|t| {
+                    json!({
+                        "name": t.name,
+                        "source": session_inspect::classify(&t.name),
+                        "permission": rules.effective(&t.name, "*"),
+                    })
+                })
+                .collect::<Vec<_>>(),
+        }))
     }
 }
 

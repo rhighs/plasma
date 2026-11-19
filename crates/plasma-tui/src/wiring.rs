@@ -1112,6 +1112,13 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 .map_err(|error| error.to_string()),
             session_id,
         },
+        Effect::FetchInspectTools { session_id } => Msg::InspectToolsLoaded {
+            result: client
+                .session_tools(&session_id)
+                .await
+                .map_err(|error| error.to_string()),
+            session_id,
+        },
         Effect::FetchContext { session_id } => {
             client.context_breakdown(&session_id).await.map_or_else(
                 |error| failed(error.to_string()),
@@ -1309,6 +1316,7 @@ pub fn is_ordered(effect: &Effect) -> bool {
             | Effect::ConnectCommand { .. }
             | Effect::FetchContext { .. }
             | Effect::FetchInspectContext { .. }
+            | Effect::FetchInspectTools { .. }
             | Effect::FetchDiff { .. }
             | Effect::FetchStatus
     )

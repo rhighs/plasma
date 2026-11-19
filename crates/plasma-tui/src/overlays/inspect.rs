@@ -9,7 +9,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph, Widget};
 
 pub fn view(state: &AppState, tab: usize, width: u16, rows: usize, theme: Theme) -> OverlayView {
-    let tabs = ["overview", "context", "servers"]
+    let tabs = ["overview", "context", "tools", "servers"]
         .iter()
         .enumerate()
         .map(|(index, name)| {
@@ -30,6 +30,7 @@ pub fn view(state: &AppState, tab: usize, width: u16, rows: usize, theme: Theme)
     match tab {
         0 => overview(state, &mut lines, theme),
         1 => context(state, &mut lines, width, rows, theme),
+        2 => tools(state, &mut lines, rows, theme),
         _ => servers(state, &mut lines, rows, theme),
     }
     lines = lines
@@ -45,7 +46,8 @@ pub fn view(state: &AppState, tab: usize, width: u16, rows: usize, theme: Theme)
         .collect();
     let hint = match tab {
         1 => "left/right tabs · up/down partitions · pgup/down items · r refresh · esc close",
-        2 => "left/right tabs · up/down servers · r refresh · esc close",
+        2 => "left/right tabs · up/down tools · r refresh · esc close",
+        3 => "left/right tabs · up/down servers · r refresh · esc close",
         _ => "left/right or tab/shift-tab tabs · r refresh · esc close",
     };
     OverlayView {
@@ -440,6 +442,92 @@ fn partitions(
             })
             .collect(),
     )
+}
+
+fn tools(state: &AppState, lines: &mut Vec<Line<'static>>, rows: usize, theme: Theme) {
+    let Some(session_id) = state.active_session() else {
+        lines.push(text("no active session", TextRole::Dim, theme));
+        return;
+    };
+    let Some((_, result)) = state
+        .inspect_tools
+        .as_ref()
+        .filter(|(id, _)| id == session_id)
+    else {
+        lines.push(text("loading tools…", TextRole::Dim, theme));
+        return;
+    };
+    let tools = match result {
+        Ok(tools) => tools,
+        Err(_) => {
+            lines.push(text(
+                "tools could not be loaded",
+                TextRole::FeedbackError,
+                theme,
+            ));
+            return;
+        }
+    };
+    if tools.tools.is_empty() {
+        lines.push(text("no tools visible to the model", TextRole::Dim, theme));
+        return;
+    }
+    let selected = state
+        .overlays
+        .top_surface()
+        .map_or(0, |surface| surface.selected())
+        .min(tools.tools.len() - 1);
+    let tool = &tools.tools[selected];
+    lines.push(text(
+        format!("{} tools visible to the model", tools.tools.len()),
+        TextRole::Title,
+        theme,
+    ));
+    let visible = rows.saturating_sub(lines.len() + 4).max(1);
+    let start = selected.saturating_sub(visible - 1);
+    for (index, t) in tools.tools.iter().enumerate().skip(start).take(visible) {
+        let role = if index == selected {
+            TextRole::Selected
+        } else {
+            TextRole::Primary
+        };
+        lines.push(text(
+            format!(
+                "{} {:<26} {:<8} {}",
+                if index == selected {
+                    theme.arrow()
+                } else {
+                    " "
+                },
+                t.name,
+                t.source,
+                t.permission
+            ),
+            role,
+            theme,
+        ));
+    }
+    lines.push(text(
+        format!("tool {} of {}", selected + 1, tools.tools.len()),
+        TextRole::Faint,
+        theme,
+    ));
+    lines.push(pair("source", &tool.source, theme));
+    lines.push(pair(
+        "permission",
+        &format!(
+            "{}{}",
+            tool.permission,
+            if tool.permission == "allow" {
+                " · runs without asking"
+            } else if tool.permission == "deny" {
+                " · refused"
+            } else {
+                " · asks before running"
+            }
+        ),
+        theme,
+    ));
 }
 
 fn servers(state: &AppState, lines: &mut Vec<Line<'static>>, rows: usize, theme: Theme) {

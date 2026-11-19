@@ -666,7 +666,9 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             let mut effects = vec![Effect::FetchMcp];
             if let Some(session_id) = state.active_session.clone() {
                 state.inspect_context = None;
-                effects.push(Effect::FetchInspectContext { session_id });
+                state.inspect_tools = None;
+                effects.push(Effect::FetchInspectContext { session_id: session_id.clone() });
+                effects.push(Effect::FetchInspectTools { session_id });
             }
             effects
         }
@@ -727,7 +729,13 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                                         .filter(|category| category.tokens > 0)
                                         .count()
                                 }),
-                            2 => state.catalog.mcp.items.len(),
+                            2 => state
+                                .inspect_tools
+                                .as_ref()
+                                .filter(|(id, _)| Some(id.as_str()) == state.active_session())
+                                .and_then(|(_, result)| result.as_ref().ok())
+                                .map_or(0, |tools| tools.tools.len()),
+                            3 => state.catalog.mcp.items.len(),
                             _ => 0,
                         }
                     } else {
@@ -1093,6 +1101,12 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             Vec::new()
         }
+        Msg::InspectToolsLoaded { session_id, result } => {
+            if state.active_session() == Some(session_id.as_str()) {
+                state.inspect_tools = Some((session_id, result));
+            }
+            Vec::new()
+        }
         Msg::Notice { text, error } => {
             if error {
                 warn(state, &text);
@@ -1380,8 +1394,10 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
         }
         Overlay::Inspect => {
             state.inspect_context = None;
+            state.inspect_tools = None;
             if let Some(session_id) = state.active_session.clone() {
-                effects.push(Effect::FetchInspectContext { session_id });
+                effects.push(Effect::FetchInspectContext { session_id: session_id.clone() });
+                effects.push(Effect::FetchInspectTools { session_id });
             }
             state.catalog.mcp.begin();
             effects.push(Effect::FetchMcp);
