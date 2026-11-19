@@ -336,6 +336,23 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
             "urls": [app.url],
             "paths": { "tmp": std::env::temp_dir() },
         })),
+        "model.selection.get" => {
+            let (revision, model) = app.k.model_selection()?;
+            Ok(json!({ "revision": revision, "model": model.as_deref().map(view::model_ref) }))
+        }
+        "model.selection.set" => {
+            let update: plasma_protocol::ModelSelectionUpdate =
+                serde_json::from_value(body.clone()).map_err(|e| bad(&e.to_string()))?;
+            if update.model.is_none() && update.effort.is_none() {
+                return Err(bad("a model or effort is required"));
+            }
+            let model = body.get("model").and_then(view::model_slug);
+            let (revision, model) = app
+                .k
+                .select_model(model.as_deref(), update.effort.as_deref())
+                .await?;
+            Ok(json!({ "revision": revision, "model": model.as_deref().map(view::model_ref) }))
+        }
         "config.get" => Ok(json!([{
             "type": "document",
             "path": app.opts.config,

@@ -452,7 +452,7 @@ impl Overlays {
 /// Derive the rows of one surface. `filter` usually comes from the surface.
 pub fn rows(state: &AppState, overlay: Overlay, filter: &str) -> Rows {
     let needle = filter.trim().to_ascii_lowercase();
-    let items = match overlay {
+    let mut items = match overlay {
         Overlay::Inspect => Vec::new(),
         Overlay::Search => Vec::new(),
         Overlay::Sessions => session_rows(state),
@@ -484,6 +484,9 @@ pub fn rows(state: &AppState, overlay: Overlay, filter: &str) -> Rows {
         )],
         Overlay::Effort => effort_rows(state),
     };
+    if matches!(overlay, Overlay::Palette | Overlay::Help) && !state.scroll.following() {
+        items.push(Row::new("latest", "latest").detail("jump to the newest transcript output"));
+    }
     // The palette ranks by the fuzzy scorer; lists keep their own order. A
     // filtered help sheet drops its section titles.
     let filtered: Vec<Row> = if overlay == Overlay::Palette {
@@ -1313,30 +1316,15 @@ pub fn integration_rows(state: &AppState) -> Vec<Row> {
         .collect()
 }
 
-/// The colour tiers; the stored one is marked running.
-/// `default` and every effort level the session's model offers; the one in
-/// use is marked.
 pub fn effort_rows(state: &AppState) -> Vec<Row> {
     let Some(model) = crate::slash::current_model(state) else {
         return Vec::new();
     };
-    let offered = crate::slash::efforts(state, &model);
-    if offered.is_empty() {
-        return Vec::new();
-    }
-    let current = model.variant.as_deref().unwrap_or("default");
-    let slug = format!("{}/{}", model.provider_id, model.id);
-    let fallback = crate::slash::default_effort(state, &model);
-    std::iter::once("default".to_string())
-        .chain(offered)
+    crate::slash::efforts(state, &model)
+        .into_iter()
         .map(|level| {
-            let mut row = Row::new(level.clone(), level.clone());
-            if level == "default" {
-                row = row.detail(format!("{slug} decides"));
-            } else if fallback.as_deref() == Some(level.as_str()) {
-                row = row.detail("the model's default");
-            }
-            row.state(if level == current {
+            let selected = model.variant.as_deref() == Some(level.as_str());
+            Row::new(level.clone(), level).state(if selected {
                 RowState::Running
             } else {
                 RowState::Ready

@@ -18,6 +18,7 @@ pub mod input;
 mod project;
 
 pub mod kind {
+    pub const MODEL_SELECTED: &str = "model.selected";
     pub const SESSION_CREATED: &str = "session.created";
     pub const SESSION_UPDATED: &str = "session.updated";
     pub const SESSION_DELETED: &str = "session.deleted";
@@ -541,6 +542,13 @@ impl Reader {
             }
         }
         Ok(out)
+    }
+
+    pub fn model_selection(&self) -> Result<Option<Event>> {
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "{EVENT_SELECT} WHERE aggregate_id = 'settings:model' ORDER BY aggregate_seq DESC LIMIT 1"
+        ))?;
+        Ok(collect(stmt.query([])?)?.pop())
     }
 
     pub fn aggregate(&self, id: &str) -> Result<Vec<Event>> {

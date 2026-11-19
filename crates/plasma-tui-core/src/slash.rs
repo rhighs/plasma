@@ -181,7 +181,7 @@ fn server_command(state: &mut AppState, name: String, text: String) -> Vec<Effec
     vec![Effect::CreateSession {
         text: line,
         agent: state.carry.agent.clone(),
-        model: crate::update::new_session_model(state),
+        model: None,
     }]
 }
 
@@ -227,7 +227,7 @@ fn theme(state: &mut AppState, arguments: &str) -> Vec<Effect> {
 }
 
 /// Leave the session for a fresh one created by the next prompt, carrying its
-/// agent and model.
+/// agent.
 fn stem(state: &mut AppState, arguments: &str) -> Vec<Effect> {
     match arguments.trim() {
         "" => push_overlay(state, Overlay::Stems),
@@ -250,11 +250,7 @@ pub(crate) fn germinate(state: &mut AppState) -> Vec<Effect> {
     vec![Effect::CreateSession {
         text,
         agent: Some("stem".to_string()),
-        model: state
-            .carry
-            .model
-            .clone()
-            .or_else(|| state.preferred_model.clone()),
+        model: None,
     }]
 }
 
@@ -332,7 +328,6 @@ fn new_session(state: &mut AppState) -> Vec<Effect> {
         if let Some(summary) = state.sessions.get(&session_id) {
             state.carry = Carry {
                 agent: summary.agent.clone(),
-                model: summary.model_ref.clone(),
             };
         }
         state.composer.deselect();
@@ -691,11 +686,13 @@ pub(crate) fn connect_interactive(state: &mut AppState, integration: &str) -> Ve
 
 /// The model the next prompt uses: the session's, or the carried pick.
 pub(crate) fn current_model(state: &AppState) -> Option<plasma_protocol::ModelRef> {
+    if let Some(selection) = &state.model_selection {
+        return selection.model.clone();
+    }
     state
         .active_session()
         .and_then(|session_id| state.sessions.get(session_id))
         .and_then(|summary| summary.model_ref.clone())
-        .or_else(|| state.carry.model.clone())
 }
 
 /// The effort levels a model offers, in catalogue order.
@@ -715,25 +712,8 @@ pub(crate) fn efforts(state: &AppState, model: &plasma_protocol::ModelRef) -> Ve
         .unwrap_or_default()
 }
 
-/// The effort a model uses when none is sent, when the catalogue says.
-pub(crate) fn default_effort(
-    state: &AppState,
-    model: &plasma_protocol::ModelRef,
-) -> Option<String> {
-    state
-        .catalog
-        .models
-        .items
-        .iter()
-        .find(|item| item.provider_id == model.provider_id && item.model_id == model.id)?
-        .variants
-        .iter()
-        .find(|variant| variant.default)
-        .map(|variant| variant.id.clone())
-}
-
 /// `/effort` opens the effort picker for the session's model; `/effort <level>`
-/// sets one, and `/effort default` clears it.
+/// sets one across sessions.
 pub(crate) fn effort(state: &mut AppState, name: &str) -> Vec<Effect> {
     let Some(current) = current_model(state) else {
         warn(state, "/effort needs a model; pick one with /models");
@@ -743,11 +723,8 @@ pub(crate) fn effort(state: &mut AppState, name: &str) -> Vec<Effect> {
         return push_overlay(state, Overlay::Effort);
     }
     let offered = efforts(state, &current);
-    let variant = (name != "default").then(|| name.to_string());
-    if let Some(variant) = &variant
-        && state.catalog.models.loaded
-        && !offered.contains(variant)
-    {
+    let variant = name.to_string();
+    if state.catalog.models.loaded && !offered.contains(&variant) {
         let slug = format!("{}/{}", current.provider_id, current.id);
         warn(
             state,
@@ -764,7 +741,10 @@ pub(crate) fn effort(state: &mut AppState, name: &str) -> Vec<Effect> {
         );
         return Vec::new();
     }
-    switch_model(state, &current.provider_id, &current.id, variant)
+    vec![Effect::SelectModel(plasma_protocol::ModelSelectionUpdate {
+        model: None,
+        effort: Some(variant),
+    })]
 }
 
 /// `/fast` toggles the session's fast mode; `on` and `off` set it.

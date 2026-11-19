@@ -286,6 +286,7 @@ struct Inner {
     http: reqwest::Client,
     tx: mpsc::Sender<Cmd>,
     read: Mutex<Reader>,
+    model_selection: tokio::sync::Mutex<()>,
     bus: broadcast::Sender<Signal>,
     head: Arc<AtomicI64>,
     runs: Mutex<HashMap<String, Run>>,
@@ -465,6 +466,7 @@ impl Kernel {
                 dir: dir.to_owned(),
                 tx,
                 read: Mutex::new(read),
+                model_selection: tokio::sync::Mutex::new(()),
                 bus,
                 head,
                 runs: Mutex::new(HashMap::new()),
@@ -1110,7 +1112,7 @@ impl Kernel {
     /// Applies from the next step on.
     pub async fn set_model(&self, sid: &str, model: &str) -> Result<()> {
         self.session(sid)?;
-        self.resolve(model).await?;
+        self.select_model(Some(model), None).await?;
         self.append(vec![ev(
             sid,
             kind::SESSION_UPDATED,
@@ -1368,17 +1370,116 @@ impl Kernel {
             .unwrap_or(false)
     }
 
-    async fn model_for(&self, s: &Session) -> Result<Resolved> {
-        let model = s
-            .model
+    fn model_choice(&self) -> Result<(i64, Option<String>, Option<String>)> {
+        let event = self.read().model_selection()?;
+        let model = event
+            .as_ref()
+            .and_then(|e| e.data["model"].as_str())
+            .map(str::to_owned)
+            .or_else(|| {
+                self.inner
+                    .cfg
+                    .model
+                    .as_deref()
+                    .map(|m| m.split('#').next().unwrap_or(m).to_owned())
+            });
+        let effort = event
+            .as_ref()
+            .and_then(|e| e.data["effort"].as_str())
+            .map(str::to_owned)
+            .or_else(|| {
+                self.inner
+                    .cfg
+                    .model
+                    .as_deref()
+                    .and_then(|m| m.split_once('#'))
+                    .map(|(_, e)| e.to_owned())
+            });
+        Ok((event.map_or(0, |e| e.stream_seq), model, effort))
+    }
+
+    fn resolve_choice(&self, model: &str, effort: Option<&str>) -> Result<String> {
+        let chosen = self.describe_model(model)?;
+        let want = effort
+            .map(str::parse::<Effort>)
+            .transpose()
+            .map_err(Error::NoModel)?;
+        let levels = chosen.cell.levels(&chosen.id);
+        let effective = levels.resolve(want.as_ref().unwrap_or(&chosen.effort));
+        Ok(match effective {
+            Some(effort) => format!("{}#{effort}", chosen.full),
+            None => chosen.full,
+        })
+    }
+
+    pub fn model_selection(&self) -> Result<(i64, Option<String>)> {
+        let (rev, model, effort) = self.model_choice()?;
+        let effective = model
             .as_deref()
-            .or(self.inner.cfg.model.as_deref())
-            .ok_or_else(|| {
-                Error::NoModel(
-                    "no model selected: run /models, or set model in ~/.plasma/config.toml".into(),
-                )
-            })?;
-        self.resolve(model).await
+            .map(|m| self.resolve_choice(m, effort.as_deref()))
+            .transpose()?;
+        Ok((rev, effective))
+    }
+
+    pub async fn select_model(
+        &self,
+        model: Option<&str>,
+        effort: Option<&str>,
+    ) -> Result<(i64, Option<String>)> {
+        let _guard = self.inner.model_selection.lock().await;
+        let (_, previous, prior_effort) = self.model_choice()?;
+        let (model, inline) = match model {
+            Some(value) => match value.split_once('#') {
+                Some((model, effort)) => (Some(model.to_owned()), Some(effort)),
+                None => (Some(value.to_owned()), None),
+            },
+            None => (previous, None),
+        };
+        let model =
+            model.ok_or_else(|| Error::NoModel("no model selected: run /models first".into()))?;
+        let explicit = effort.or(inline);
+        let selected = self.resolve(&model).await?;
+        let effort = if let Some(value) = explicit {
+            let parsed = value.parse::<Effort>().map_err(Error::NoModel)?;
+            if !selected.cell.levels(&selected.id).efforts.contains(&parsed) {
+                return Err(Error::NoModel(format!("{model} has no effort `{parsed}`")));
+            }
+            Some(parsed.to_string())
+        } else {
+            prior_effort
+        };
+        let effective = self.resolve_choice(&model, effort.as_deref())?;
+        let events = self
+            .append(vec![ev(
+                "settings:model",
+                plasma_store::kind::MODEL_SELECTED,
+                json!({ "model": model, "effort": effort }),
+            )])
+            .await?;
+        Ok((events.first().map_or(0, |e| e.stream_seq), Some(effective)))
+    }
+
+    fn selected_for(&self, s: &Session) -> Result<Option<String>> {
+        if s.parent_id.is_some() && s.model.is_some() {
+            return Ok(s.model.clone());
+        }
+        let (revision, model, effort) = self.model_choice()?;
+        if revision == 0 && s.model.is_some() {
+            return Ok(s.model.clone());
+        }
+        model
+            .as_deref()
+            .map(|m| self.resolve_choice(m, effort.as_deref()))
+            .transpose()
+    }
+
+    async fn model_for(&self, s: &Session) -> Result<Resolved> {
+        let model = self.selected_for(s)?.ok_or_else(|| {
+            Error::NoModel(
+                "no model selected: run /models, or set model in ~/.plasma/config.toml".into(),
+            )
+        })?;
+        self.resolve(&model).await
     }
 
     async fn resolve(&self, model: &str) -> Result<Resolved> {

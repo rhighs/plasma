@@ -46,6 +46,8 @@ Guidelines applied: `general/rust` (`GEN-RS-001`–`GEN-RS-020`),
 | `permission.request.list` | GET | `/api/permission/request` |
 | `reference.list` | GET | `/api/reference` |
 | `model.list` | GET | `/api/model` |
+| `model.selection.get` | GET | `/api/model/selection` |
+| `model.selection.set` | POST | `/api/model/selection` |
 | `agent.list` | GET | `/api/agent` |
 | `task.list` | GET | `/api/session/{sessionID}/task` |
 | `task.get` | GET | `/api/task/{taskID}` |
@@ -163,6 +165,7 @@ Deferred: 8 of 94 operations.
 | `form.replied` | SSE live or durable |
 | `permission.asked` | SSE live or durable |
 | `permission.replied` | SSE live or durable |
+| `model.selected` | Durable notification to reload the shared model selection |
 | `server.connected` | SSE live or durable |
 | `session.execution.failed` | SSE live or durable |
 | `session.execution.interrupted` | SSE live or durable |

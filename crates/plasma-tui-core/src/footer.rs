@@ -101,8 +101,8 @@ impl AppState {
             return slug;
         };
         match item.variants.iter().find(|variant| variant.default) {
-            Some(variant) => format!("{slug}#default ({})", variant.id),
-            None => format!("{slug}#default"),
+            Some(variant) => format!("{slug}#{}", variant.id),
+            None => slug,
         }
     }
 
@@ -124,13 +124,16 @@ impl AppState {
                     _ => None,
                 })
         });
-        let selected = summary
-            .and_then(|summary| summary.model.clone())
-            .or_else(|| newest.and_then(|assistant| assistant.model.as_ref().map(model_slug)))
-            .or_else(|| self.carry.model.as_ref().map(model_slug))
-            .or_else(|| self.location.config.model.clone())
-            .or_else(|| self.preferred_model.as_ref().map(model_slug));
+        let step_model = newest.and_then(|assistant| assistant.model.as_ref().map(model_slug));
+        let selected = match &self.model_selection {
+            Some(selection) => selection.model.as_ref().map(model_slug),
+            None => summary
+                .and_then(|summary| summary.model.clone())
+                .or_else(|| step_model.clone())
+                .or_else(|| self.location.config.model.clone()),
+        };
         let slug = selected.map(|slug| self.with_effort(slug));
+        let context_model = step_model.as_deref().or(slug.as_deref());
         let mut ancestor = session_id;
         let mut visited = Vec::new();
         let mut agent = None;
@@ -162,8 +165,8 @@ impl AppState {
         Footer {
             context: ContextUsage {
                 used,
-                window: context_window(&self.catalog.models.items, slug.as_deref()),
-                free: self.compaction_buffer(slug.as_deref()),
+                window: context_window(&self.catalog.models.items, context_model),
+                free: self.compaction_buffer(context_model),
             },
             no_model,
             model,

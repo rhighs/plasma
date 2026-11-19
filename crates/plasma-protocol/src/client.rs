@@ -12,11 +12,11 @@ use crate::types::{
     ConfigEntry, ContextBreakdown, DataEnvelope, FileDiff, FileEntry, FormAnswer, FormInfo,
     GenerateAnswer, InboxUser, IntegrationInfo, InterruptResponse, LocationInfo, LocationList,
     McpCandidate, McpConfig, McpDraft, McpImported, McpLogin, McpSaved, McpServer, MermaidDiagram,
-    MermaidRequest, MessagePage, ModelInfo, ModelRef, OAuthAttempt, PermissionReply,
-    PermissionRequest, ReferenceInfo, RetryResponse, ServerInfo, SessionExport, SessionInfo,
-    SessionPage, SkillInfo, SkillSettings, SkillSettingsPatch, StemInfo, StemPatch, StemRun,
-    StemStarted, TaskInfo, VcsFileStatus, VcsInfo, VcsResponse, WorkflowDefinition, WorkflowDetail,
-    WorkflowRun, WorkflowScript, WorkflowStep,
+    MermaidRequest, MessagePage, ModelInfo, ModelRef, ModelSelection, ModelSelectionUpdate,
+    OAuthAttempt, PermissionReply, PermissionRequest, ReferenceInfo, RetryResponse, ServerInfo,
+    SessionExport, SessionInfo, SessionPage, SkillInfo, SkillSettings, SkillSettingsPatch,
+    StemInfo, StemPatch, StemRun, StemStarted, TaskInfo, VcsFileStatus, VcsInfo, VcsResponse,
+    WorkflowDefinition, WorkflowDetail, WorkflowRun, WorkflowScript, WorkflowStep,
 };
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -165,6 +165,30 @@ operation!(
     200,
     SchemaCheck::Ref("ServerInfo"),
     SERVER_INFO_REQUIRED,
+    QUERY_NONE,
+    &[]
+);
+operation!(
+    MODEL_SELECTION_GET,
+    "model.selection.get",
+    Get,
+    "/api/model/selection",
+    Json,
+    200,
+    SchemaCheck::None,
+    &[],
+    QUERY_NONE,
+    &[]
+);
+operation!(
+    MODEL_SELECTION_SET,
+    "model.selection.set",
+    Post,
+    "/api/model/selection",
+    Json,
+    200,
+    SchemaCheck::None,
+    &[],
     QUERY_NONE,
     &[]
 );
@@ -1291,6 +1315,8 @@ operation!(
 pub const OPERATIONS: &[&OperationSpec] = &[
     &MERMAID_RENDER,
     &SERVER_INFO,
+    &MODEL_SELECTION_GET,
+    &MODEL_SELECTION_SET,
     &CONFIG_GET,
     &LOCATION_GET,
     &VCS_GET,
@@ -1397,7 +1423,6 @@ pub const UNSUPPORTED: &[&str] = &[
     "experimental.session.export",
     "integration.command.connect",
     "integration.command.status",
-    "workflow.save",
     "workflow.skip",
 ];
 
@@ -1628,6 +1653,16 @@ impl Client {
     }
 
     /// `GET /api/config`.
+    pub async fn model_selection(&self) -> Result<ModelSelection> {
+        self.get(&MODEL_SELECTION_GET, MODEL_SELECTION_GET.path, None)
+            .await
+    }
+
+    pub async fn select_model(&self, update: &ModelSelectionUpdate) -> Result<ModelSelection> {
+        self.post(&MODEL_SELECTION_SET, MODEL_SELECTION_SET.path, update)
+            .await
+    }
+
     pub async fn config(&self, location: Option<&LocationQuery>) -> Result<Vec<ConfigEntry>> {
         self.get(&CONFIG_GET, CONFIG_GET.path, location_query(location))
             .await

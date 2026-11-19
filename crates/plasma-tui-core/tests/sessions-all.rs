@@ -175,12 +175,7 @@ fn a_no_model_rejection_opens_the_picker_and_resends_after_the_pick() -> Test {
     );
 
     let picked = update(&mut state, Msg::OverlayAccept);
-    assert!(
-        picked
-            .iter()
-            .any(|e| matches!(e, Effect::SwitchModel { .. }))
-    );
-    assert!(picked.contains(&Effect::PersistModel("chatgpt/gpt-x".to_string())));
+    assert!(picked.iter().any(|e| matches!(e, Effect::SelectModel(_))));
     assert!(
         state.model_retry.is_some(),
         "the resend waits for the server"
@@ -188,9 +183,10 @@ fn a_no_model_rejection_opens_the_picker_and_resends_after_the_pick() -> Test {
 
     let resent = update(
         &mut state,
-        Msg::ModelSwitched {
-            session_id: "ses_1".to_string(),
-        },
+        Msg::ModelSelectionSaved(Ok(plasma_protocol::ModelSelection {
+            revision: 1,
+            model: parse_model_slug("chatgpt/gpt-x"),
+        })),
     );
     assert!(matches!(
         resent.as_slice(),
@@ -202,23 +198,17 @@ fn a_no_model_rejection_opens_the_picker_and_resends_after_the_pick() -> Test {
 }
 
 #[test]
-fn a_picked_model_is_the_default_for_the_next_session() -> Test {
+fn new_sessions_leave_model_resolution_to_the_server() -> Test {
     let mut state = plasma_tui_core::AppState {
-        preferred_model: parse_model_slug("chatgpt/gpt-x#high"),
+        model_selection: Some(plasma_protocol::ModelSelection {
+            revision: 1,
+            model: parse_model_slug("chatgpt/gpt-x#high"),
+        }),
         ..Default::default()
     };
-    let effects = submitted(&mut state, "first prompt");
-    let [Effect::CreateSession { model, .. }] = effects.as_slice() else {
-        return Err("a session is created".into());
-    };
-    let model = model.as_ref().ok_or("the preferred model is sent")?;
-    assert_eq!(
-        (
-            model.provider_id.as_str(),
-            model.id.as_str(),
-            model.variant.as_deref()
-        ),
-        ("chatgpt", "gpt-x", Some("high"))
-    );
+    assert!(matches!(
+        submitted(&mut state, "first prompt").as_slice(),
+        [Effect::CreateSession { model: None, .. }]
+    ));
     Ok(())
 }

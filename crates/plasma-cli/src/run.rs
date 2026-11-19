@@ -534,12 +534,21 @@ async fn open(o: &Opts, quiet: bool) -> Result<(Run, mpsc::Receiver<Event>), Str
                     directory: dir_str.clone(),
                 }),
                 agent: None,
-                model,
+                model: None,
             })
             .await
             .map_err(err)?
             .id
     };
+    if let Some(model) = model {
+        client
+            .select_model(&plasma_protocol::ModelSelectionUpdate {
+                model: Some(model),
+                effort: None,
+            })
+            .await
+            .map_err(err)?;
+    }
     if o.archived {
         archive(&client, &sid).await?;
     }
