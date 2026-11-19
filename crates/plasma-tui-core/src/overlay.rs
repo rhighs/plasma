@@ -10,7 +10,7 @@ use crate::commands::{self, COMMANDS, Group};
 use crate::settings::{Setting, THEMES, screen_label};
 use crate::workflow::{RowState, duration_text, resume_in, token_count};
 use plasma_protocol::{AgentMode, StemInfo, TaskStatus, WorkflowStatus};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// One summoned surface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -164,6 +164,10 @@ pub struct Row {
     pub kind: RowKind,
     /// The row's subject is gone; it renders dim.
     pub missing: bool,
+    /// Sibling rails from the root to this row; the last is its own branch.
+    pub branches: Vec<bool>,
+    pub resumed: bool,
+    pub subagent: bool,
 }
 
 impl Row {
@@ -177,6 +181,9 @@ impl Row {
             updated: None,
             kind: RowKind::Item,
             missing: false,
+            branches: Vec::new(),
+            resumed: false,
+            subagent: false,
         }
     }
 
@@ -455,7 +462,7 @@ pub fn rows(state: &AppState, overlay: Overlay, filter: &str) -> Rows {
     let mut items = match overlay {
         Overlay::Inspect => Vec::new(),
         Overlay::Search => Vec::new(),
-        Overlay::Sessions => session_rows(state),
+        Overlay::Sessions => session_tree(state, &needle),
         Overlay::Models => model_rows(state),
         Overlay::Agents => agent_rows(state),
         Overlay::Workflows => workflow_rows(state),
@@ -489,7 +496,9 @@ pub fn rows(state: &AppState, overlay: Overlay, filter: &str) -> Rows {
     }
     // The palette ranks by the fuzzy scorer; lists keep their own order. A
     // filtered help sheet drops its section titles.
-    let filtered: Vec<Row> = if overlay == Overlay::Palette {
+    let filtered: Vec<Row> = if overlay == Overlay::Sessions {
+        items
+    } else if overlay == Overlay::Palette {
         crate::fuzzy::filter(items, &needle, |row| row.title.as_str())
     } else if overlay == Overlay::Help && !needle.is_empty() {
         items
@@ -522,34 +531,77 @@ pub fn surface_rows(state: &AppState, surface: &Surface) -> Rows {
     rows(state, surface.kind(), surface.filter())
 }
 
-/// Every session, newest first, with its directory, state, cost and last
-/// activity. `here_only` keeps the sessions of the current directory.
+/// Recent session trees, with parents preceding their subagents.
 pub fn session_rows(state: &AppState) -> Vec<Row> {
+    session_tree(state, "")
+}
+
+fn session_tree(state: &AppState, needle: &str) -> Vec<Row> {
     let here = state.location.directory();
-    state
+    let candidates: Vec<_> = state
         .sessions
         .summaries()
         .into_iter()
-        .filter(|summary| !state.sessions.here_only || summary.directory.as_deref() == here)
-        .map(|summary| {
-            let mut row = Row::new(
-                summary.id.clone(),
-                summary.title.clone().unwrap_or_else(|| summary.id.clone()),
-            )
-            .state(match summary.status {
-                crate::session::SessionStatus::Running => RowState::Running,
-                crate::session::SessionStatus::Idle => RowState::Idle,
-            })
-            .usage(summary.cost, summary.updated);
-            row.missing = summary.missing;
-            match (&summary.directory, summary.missing) {
-                (Some(dir), true) => row = row.detail(format!("{dir} (missing)")),
-                (Some(dir), false) => row = row.detail(dir.clone()),
-                (None, _) => {}
+        .filter(|s| !state.sessions.here_only || s.directory.as_deref() == here)
+        .map(|s| {
+            let mut row = Row::new(&s.id, s.title.as_deref().unwrap_or(&s.id))
+                .state(if state.sessions.is_running(&s.id) {
+                    RowState::Running
+                } else {
+                    RowState::Idle
+                })
+                .usage(s.cost, s.updated);
+            row.missing = s.missing;
+            if let Some(dir) = &s.directory {
+                row.detail = Some(if s.missing {
+                    format!("{dir} (missing)")
+                } else {
+                    dir.clone()
+                });
             }
-            row
+            row.resumed = s.resumed_parent_id.is_some();
+            let parent = s.resumed_parent_id.as_deref().or(s.parent_id.as_deref());
+            row.subagent = parent.is_some();
+            (row, parent)
         })
-        .collect()
+        .filter(|(row, _)| matches(row, needle))
+        .collect();
+    let indices: HashMap<_, _> = candidates
+        .iter()
+        .enumerate()
+        .map(|(i, (row, _))| (row.id.as_str(), i))
+        .collect();
+    let mut children: HashMap<_, Vec<_>> = HashMap::new();
+    let mut roots = Vec::new();
+    for (i, (_, parent)) in candidates.iter().enumerate() {
+        if let Some(p) = parent.and_then(|id| indices.get(id)) {
+            children.entry(*p).or_default().push(i);
+        } else {
+            roots.push(i);
+        }
+    }
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    // The fallback keeps every row reachable even if old data has a cycle.
+    for root in roots.into_iter().chain(0..candidates.len()) {
+        let mut stack = vec![(root, Vec::new())];
+        while let Some((i, branches)) = stack.pop() {
+            if !seen.insert(i) {
+                continue;
+            }
+            if let Some(kids) = children.get(&i) {
+                for (n, &kid) in kids.iter().enumerate().rev() {
+                    let mut path = branches.clone();
+                    path.push(n + 1 < kids.len());
+                    stack.push((kid, path));
+                }
+            }
+            let mut row = candidates[i].0.clone();
+            row.branches = branches;
+            out.push(row);
+        }
+    }
+    out
 }
 
 /// Every enabled model, provider ordered.

@@ -26,7 +26,7 @@ Guidelines applied: `general/rust` (`GEN-RS-001`–`GEN-RS-020`),
 | `location.get` | GET | `/api/location` |
 | `vcs.get` | GET | `/api/vcs` |
 | `location.reload` | POST | `/api/location/reload` |
-| `session.list` | GET | `/api/session` |
+| `session.list` | GET | `/api/session` (`tree=true` includes child sessions and their ancestors; active attachments carry `resumedParentID`) |
 | `session.create` | POST | `/api/session` |
 | `session.active` | GET | `/api/session/active` |
 | `session.get` | GET | `/api/session/{sessionID}` |

@@ -175,6 +175,7 @@ pub fn session(id: &str, parent: Option<&str>, updated: f64) -> SessionInfo {
     SessionInfo {
         id: id.to_string(),
         parent_id: parent.map(ToString::to_string),
+        resumed_parent_id: None,
         project_id: "proj_1".to_string(),
         agent: Some("explore".to_string()),
         model: Some(ModelRef {

@@ -2589,6 +2589,12 @@ pub fn tick_redraws(state: &AppState) -> bool {
         .active_session()
         .is_some_and(|session_id| state.requests.pending_for(session_id) > 0);
     let agents = agents::panel(state).running() > 0;
+    let session_tree_running = state.overlays.top() == Some(Overlay::Sessions)
+        && state
+            .sessions
+            .summaries()
+            .iter()
+            .any(|s| state.sessions.is_running(&s.id));
     let submitting = state.pending_prompts().iter().any(|item| {
         matches!(
             item.phase,
@@ -2597,7 +2603,13 @@ pub fn tick_redraws(state: &AppState) -> bool {
         )
     });
     state.connection.is_connected()
-        && (live || running || workflow_open || waiting || agents || submitting)
+        && (live
+            || running
+            || workflow_open
+            || waiting
+            || agents
+            || session_tree_running
+            || submitting)
 }
 
 /// The rows a fullscreen view shows, and what a click on each toggles.

@@ -20,6 +20,7 @@ pub struct SessionSummary {
     pub id: String,
     pub title: Option<String>,
     pub parent_id: Option<String>,
+    pub resumed_parent_id: Option<String>,
     pub agent: Option<String>,
     pub model: Option<String>,
     pub cost: f64,
@@ -43,6 +44,7 @@ impl SessionSummary {
             id: id.to_string(),
             title: None,
             parent_id: None,
+            resumed_parent_id: None,
             agent: None,
             model: None,
             cost: 0.0,
@@ -62,6 +64,7 @@ impl SessionSummary {
             id: info.id.clone(),
             title: info.title.clone(),
             parent_id: info.parent_id.clone(),
+            resumed_parent_id: info.resumed_parent_id.clone(),
             agent: info.agent.clone(),
             model: info.model.as_ref().map(model_slug),
             cost: info.cost,
@@ -181,6 +184,7 @@ impl Sessions {
         let mut summary = SessionSummary::from_info(info);
         if let Some(existing) = self.entries.get(&info.id) {
             summary.status = existing.status;
+            summary.resumed_parent_id = existing.resumed_parent_id.clone();
             summary.metadata_event_time = existing.metadata_event_time;
             // An equal millisecond cannot establish that the read includes the event.
             if existing
@@ -191,6 +195,12 @@ impl Sessions {
             }
         }
         self.entries.insert(info.id.clone(), summary);
+    }
+
+    pub(crate) fn set_attachment(&mut self, id: &str, parent: Option<String>) {
+        if let Some(entry) = self.entries.get_mut(id) {
+            entry.resumed_parent_id = parent;
+        }
     }
 
     /// Update token and cost accounting from a session fact.

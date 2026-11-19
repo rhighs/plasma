@@ -3003,6 +3003,16 @@
             "required": false
           },
           {
+            "name": "tree",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "Include child sessions and add the ancestors of each result beyond the limit."
+            },
+            "required": false
+          },
+          {
             "name": "search",
             "in": "query",
             "schema": {
@@ -31357,6 +31367,10 @@
           },
           "harness": {
             "$ref": "#/components/schemas/Harness.Binding"
+          },
+          "resumedParentID": {
+            "type": "string",
+            "description": "The active attachment parent, present only in tree listings."
           },
           "parentID": {
             "type": "string",

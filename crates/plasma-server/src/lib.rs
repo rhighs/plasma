@@ -12,7 +12,7 @@ mod skills;
 mod stem;
 mod view;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -25,6 +25,7 @@ use http_body_util::{BodyExt, Full, StreamBody};
 use hyper::body::{Frame, Incoming};
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
+use plasma_kernel::kind::TASK_UPDATED;
 use plasma_kernel::{Admission, Attachment, Kernel, NewSession, Reply, Signal, Tail};
 use plasma_protocol::{Method, OPERATIONS, OperationSpec, ResponseKind, USERNAME};
 use plasma_provider::{Cell, Listed};
@@ -460,24 +461,61 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
             let asc = asc(q)?;
             let limit = limit(q)?;
             let archived = q.get("archived") == Some("true");
+            let tree = q.get("tree") == Some("true");
             app.blocking(move |r| {
                 let mut all = r.sessions()?.val;
-                all.retain(|s| s.parent_id.is_none());
+                all.retain(|s| tree || s.parent_id.is_none());
                 all.retain(|s| archived || !is_archived(s));
                 all.sort_by_key(|s| std::cmp::Reverse(s.updated));
                 if asc {
                     all.reverse();
                 }
-                let data: Vec<Value> = all
-                    .iter()
-                    .take(limit.unwrap_or(all.len()))
-                    .map(|s| {
-                        Ok(view::session(
-                            s,
-                            &view::totals(&r.aggregate_of(&s.id, &view::USAGE_KINDS)?),
-                        ))
-                    })
-                    .collect::<Result<_, ApiErr>>()?;
+                let limit = limit.unwrap_or(all.len());
+                let mut resumed = HashMap::new();
+                if tree {
+                    for parent in r.aggregates_with(TASK_UPDATED)? {
+                        for task in
+                            plasma_kernel::fold_tasks(&r.aggregate_of(&parent, &[TASK_UPDATED])?)
+                        {
+                            if task.kind == "resumed" && !task.done() {
+                                resumed.insert(task.session_id, task.parent_id);
+                            }
+                        }
+                    }
+                }
+                let data: Vec<Value> = if tree {
+                    let by_id: HashMap<_, _> = all.iter().map(|s| (s.id.as_str(), s)).collect();
+                    let mut include = HashSet::new();
+                    for session in all.iter().take(limit) {
+                        let mut next = Some(session);
+                        while let Some(s) = next {
+                            if !include.insert(s.id.as_str()) {
+                                break;
+                            }
+                            next = resumed
+                                .get(&s.id)
+                                .or(s.parent_id.as_ref())
+                                .and_then(|id| by_id.get(id.as_str()).copied());
+                        }
+                    }
+                    all.iter()
+                        .filter(|s| include.contains(s.id.as_str()))
+                        .collect::<Vec<_>>()
+                } else {
+                    all.iter().take(limit).collect()
+                }
+                .into_iter()
+                .map(|s| {
+                    let mut row = view::session(
+                        s,
+                        &view::totals(&r.aggregate_of(&s.id, &view::USAGE_KINDS)?),
+                    );
+                    if let Some(parent) = resumed.get(&s.id) {
+                        row["resumedParentID"] = json!(parent);
+                    }
+                    Ok(row)
+                })
+                .collect::<Result<_, ApiErr>>()?;
                 Ok(json!({ "data": data, "cursor": {} }))
             })
             .await

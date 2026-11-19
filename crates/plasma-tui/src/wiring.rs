@@ -335,6 +335,7 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             .sessions(&SessionListQuery {
                 limit: Some(limit),
                 order: Some(Order::Desc),
+                tree: true,
                 ..SessionListQuery::default()
             })
             .await

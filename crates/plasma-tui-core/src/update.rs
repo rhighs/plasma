@@ -515,6 +515,9 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             for info in &sessions {
                 state.sessions.insert(info);
                 state
+                    .sessions
+                    .set_attachment(&info.id, info.resumed_parent_id.clone());
+                state
                     .workflow
                     .apply_usage(&info.id, info.cost, &info.tokens);
             }
@@ -1319,12 +1322,15 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
     let mut effects = Vec::new();
     match overlay {
         Overlay::Sessions => {
-            if !state.sessions.loaded() {
-                state.sessions.begin();
-                if let Some(surface) = state.overlays.surface_mut(overlay) {
+            if !state.sessions.loading() {
+                if !state.sessions.loaded()
+                    && let Some(surface) = state.overlays.surface_mut(overlay)
+                {
                     surface.begin();
                 }
+                state.sessions.begin();
                 effects.push(Effect::FetchSessions { limit: 50 });
+                effects.push(fetch_active(state));
             }
         }
         Overlay::Models | Overlay::Effort => {
@@ -3261,6 +3267,21 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         "task.updated" => match decode::<TaskUpdated>(event) {
             Some(data) => {
                 state.workflow.apply_task(&data.task);
+                if data.task.kind.as_deref() == Some("resumed")
+                    && let Some(id) = data.task.session_id.as_deref()
+                {
+                    let live = matches!(
+                        data.task.status,
+                        plasma_protocol::TaskStatus::Pending
+                            | plasma_protocol::TaskStatus::Blocked
+                            | plasma_protocol::TaskStatus::Ready
+                            | plasma_protocol::TaskStatus::Running
+                            | plasma_protocol::TaskStatus::Waiting
+                    );
+                    state
+                        .sessions
+                        .set_attachment(id, live.then_some(data.task.parent_id));
+                }
                 Vec::new()
             }
             None => Vec::new(),

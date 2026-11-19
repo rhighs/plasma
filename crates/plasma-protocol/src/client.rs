@@ -1694,6 +1694,7 @@ impl Client {
             parameter("limit", limit.as_deref()),
             parameter("order", query.order.map(Order::as_str)),
             parameter("archived", query.archived.then_some("true")),
+            parameter("tree", query.tree.then_some("true")),
         ]);
         self.get(&SESSION_LIST, SESSION_LIST.path, encoded).await
     }
@@ -2800,6 +2801,7 @@ pub struct SessionListQuery {
     pub limit: Option<u32>,
     pub order: Option<Order>,
     pub archived: bool,
+    pub tree: bool,
 }
 
 /// Optional filters for `workflow.recent`.

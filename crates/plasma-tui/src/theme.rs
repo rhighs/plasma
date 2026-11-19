@@ -861,6 +861,17 @@ impl Theme {
         }
     }
 
+    pub fn tree_branch(self, more: bool, end: bool) -> &'static str {
+        match (self.glyph, more, end) {
+            (GlyphTier::Blocks, true, true) => "├─ ",
+            (GlyphTier::Blocks, false, true) => "└─ ",
+            (GlyphTier::Blocks, true, false) => "│  ",
+            (GlyphTier::Ascii, _, true) => "+- ",
+            (GlyphTier::Ascii, true, false) => "|  ",
+            (_, false, false) => "   ",
+        }
+    }
+
     /// The spinner frame for a clock reading in milliseconds, 80 ms a frame.
     pub fn spinner(self, now: f64) -> &'static str {
         const BRAILLE: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];

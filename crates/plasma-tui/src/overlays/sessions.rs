@@ -1,12 +1,14 @@
-//! The session switcher rows: state, cost and last activity.
+//! The recent session tree. Fixed columns keep scan targets aligned.
 
-use crate::overlays::{marker, row_line, state_label};
+use super::{marker, state_label};
+use crate::layout::{clip_line, measured};
+use crate::sanitise::one_line;
 use crate::theme::{TextRole, Theme};
-use plasma_tui_core::{Row, format_age};
+use plasma_tui_core::RowState;
+use plasma_tui_core::overlay::{Row, format_age};
+use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
-/// One row per session. The active session has no special marker: the state
-/// hue and the trailing activity are the facts the operator needs.
 pub fn lines(
     rows: &[Row],
     selected: usize,
@@ -14,44 +16,115 @@ pub fn lines(
     width: u16,
     theme: Theme,
 ) -> Vec<Line<'static>> {
-    let max = usize::from(width / 2).max(16);
+    let directory_width = if width >= 68 { (width / 3).min(32) } else { 0 };
+    let usage_width = if width >= 92 {
+        19
+    } else if width >= 51 {
+        10
+    } else {
+        0
+    };
+    let status_width = 10;
+    let title_width = width.saturating_sub(directory_width + usage_width + status_width + 6);
     rows.iter()
         .enumerate()
-        .map(|(index, row)| {
-            let mut row = row.clone();
-            row.detail = row.detail.map(|dir| short_dir(&dir, max, theme.ellipsis()));
-            let row = &row;
-            let cost = row
-                .cost
-                .filter(|cost| *cost > 0.0)
-                .map(|cost| format!(" ${cost:.2}"))
-                .unwrap_or_default();
-            let age = row
-                .updated
-                .map(|updated| format_age(now, updated))
-                .filter(|age| !age.is_empty())
-                .map(|age| format!(" {} {age}", theme.separator()))
-                .unwrap_or_default();
-            row_line(
-                row,
-                index == selected,
-                Some(format!("{cost}{age}")),
-                width,
+        .map(|(i, row)| {
+            let selected = i == selected;
+            let (label, status_role) = state_label(row.state);
+            let role = if row.state == RowState::Running && row.subagent {
+                TextRole::ResumedRunning
+            } else {
+                status_role
+            };
+            let mut line = Line::from(Span::styled(
+                marker(selected, theme),
+                theme.style(TextRole::Primary),
+            ));
+            let depth = row.branches.len();
+            let max_depth = usize::from(title_width.saturating_sub(6) / 3);
+            let mut tree: String = row
+                .branches
+                .iter()
+                .enumerate()
+                .skip(depth.saturating_sub(max_depth))
+                .map(|(i, &more)| theme.tree_branch(more, i + 1 == depth))
+                .collect();
+            if row.resumed {
+                tree.push_str("resumed ");
+            } else if row.subagent && depth == 0 {
+                tree.push_str("agent ");
+            }
+            let title_role = if selected {
+                TextRole::Primary
+            } else if row.missing {
+                TextRole::Faint
+            } else {
+                TextRole::Dim
+            };
+            let title = Span::styled(
+                one_line(&row.title),
+                theme.style(title_role).add_modifier(if selected {
+                    Modifier::BOLD
+                } else {
+                    Modifier::empty()
+                }),
+            );
+            if title_width < 12 {
+                line.spans.push(title);
+                line.spans
+                    .push(Span::styled(format!(" {label}"), theme.style(role)));
+                return clip_line(line, width, theme);
+            }
+            let title = Line::from(vec![
+                Span::styled(tree, theme.style(TextRole::Faint)),
+                title,
+            ]);
+            column(&mut line, title, title_width, theme);
+            let icon = if row.state == RowState::Running {
+                theme.spinner(now)
+            } else {
+                theme.dotted()
+            };
+            column(
+                &mut line,
+                Line::styled(format!("{icon} {label}"), theme.style(role)),
+                status_width,
                 theme,
-            )
+            );
+            if directory_width > 0 {
+                let dir = row.detail.as_deref().map(one_line).unwrap_or_default();
+                column(
+                    &mut line,
+                    Line::styled(
+                        short_dir(&dir, usize::from(directory_width), theme.overflow()),
+                        theme.style(TextRole::Faint),
+                    ),
+                    directory_width,
+                    theme,
+                );
+            }
+            if usage_width > 0 {
+                let age = row
+                    .updated
+                    .map(|updated| format_age(now, updated))
+                    .unwrap_or_default();
+                let usage = match row.cost {
+                    Some(cost) if cost > 0.0 && usage_width > 10 => format!("${cost:.2}  {age}"),
+                    _ => age,
+                };
+                line.spans
+                    .push(Span::styled(usage, theme.style(TextRole::Faint)));
+            }
+            clip_line(line, width, theme)
         })
         .collect()
 }
 
-/// The selected row's summary, used by the status line while the switcher is
-/// open so the same facts never appear twice.
-pub fn summary(row: &Row, theme: Theme) -> Line<'static> {
-    let (label, role) = state_label(row.state);
-    Line::from(vec![
-        Span::styled(marker(true, theme), theme.style(TextRole::Primary)),
-        Span::styled(row.title.clone(), theme.style(TextRole::Primary)),
-        Span::styled(format!(" {label}"), theme.style(role)),
-    ])
+fn column(line: &mut Line<'static>, value: Line<'static>, width: u16, theme: Theme) {
+    let value = clip_line(value, width, theme);
+    let pad = usize::from(width).saturating_sub(measured(&value)) + 1;
+    line.spans.extend(value.spans);
+    line.spans.push(Span::raw(" ".repeat(pad)));
 }
 
 /// A directory with `$HOME` written as `~`, cut in the middle past `max` cells.

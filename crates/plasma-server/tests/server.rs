@@ -1838,3 +1838,41 @@ async fn context_breakdown_does_not_authenticate() -> Test {
     h.shutdown().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn session_tree_keeps_ancestors_outside_the_result_limit()
+-> Result<(), Box<dyn std::error::Error>> {
+    use plasma_kernel::NewSession;
+    use plasma_protocol::{Order, SessionListQuery};
+
+    let h = Harness::start(Vec::new()).await?;
+    let root = h.session().await?;
+    let child = h
+        .kernel
+        .create(NewSession {
+            directory: h.work.to_string_lossy().into_owned(),
+            parent_id: Some(root.clone()),
+            title: "tree child".into(),
+            ..Default::default()
+        })
+        .await?;
+    let flat = h.client.sessions(&SessionListQuery::default()).await?;
+    assert_eq!(flat.data.len(), 1);
+    assert_eq!(flat.data[0].id, root);
+    let tree = h
+        .client
+        .sessions(&SessionListQuery {
+            tree: true,
+            limit: Some(1),
+            order: Some(Order::Desc),
+            ..Default::default()
+        })
+        .await?;
+    assert!(tree.data.iter().any(|s| s.id == root));
+    assert!(
+        tree.data
+            .iter()
+            .any(|s| s.id == child && s.parent_id.as_deref() == Some(root.as_str()))
+    );
+    Ok(())
+}
