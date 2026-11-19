@@ -153,7 +153,11 @@ pub fn panel(state: &AppState) -> AgentPanel {
                 completed: None,
                 input,
                 output,
-                activity: activity(state, root),
+                activity: state
+                    .sessions
+                    .is_running(root)
+                    .then(|| activity(state, root))
+                    .flatten(),
                 session_id: Some(root.to_string()),
                 branch: String::new(),
                 current: root == active,

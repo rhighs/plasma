@@ -469,3 +469,38 @@ fn an_idle_child_row_shows_its_task_outcome() {
         ]
     );
 }
+
+#[test]
+fn an_idle_main_session_shows_no_activity() {
+    let mut state = fixture::ready();
+    fixture::load(
+        &mut state,
+        vec![fixture::assistant(
+            "msg_a",
+            1.0,
+            2.0,
+            vec![fixture::text("done")],
+        )],
+    );
+    update(
+        &mut state,
+        Msg::TasksLoaded {
+            session_id: "ses_1".into(),
+            tasks: vec![fixture::task(
+                "child",
+                "ses_1",
+                "ses_c",
+                "child",
+                TaskStatus::Running,
+                100.0,
+                200.0,
+            )],
+        },
+    );
+    let panel = agents::panel(&state);
+    let main = panel
+        .agents
+        .iter()
+        .find(|row| row.session_id.as_deref() == Some("ses_1"));
+    assert_eq!(main.map(|row| row.activity.clone()), Some(None));
+}
