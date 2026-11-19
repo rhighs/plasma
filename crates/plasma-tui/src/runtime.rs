@@ -3469,7 +3469,7 @@ mod mouse_tests {
                     resumed: false,
                     title: String::new(),
                     status: TaskStatus::Running,
-                    started: 0.0,
+                    started: None,
                     completed: None,
                     input: 0,
                     output: 0,

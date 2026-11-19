@@ -112,7 +112,14 @@ fn a_running_call_shows_under_the_summary_of_the_finished_ones() {
             .any(|l| l.contains("ran 2 commands, read 1 file, called endurance 2 times")),
         "{shown:#?}"
     );
-    assert!(shown.iter().any(|l| l.contains("cargo test")), "{shown:#?}");
+    assert!(
+        shown.iter().any(|l| l.contains("shell · 3.1s")),
+        "{shown:#?}"
+    );
+    assert!(
+        !shown.iter().any(|l| l.contains("cargo test")),
+        "{shown:#?}"
+    );
 }
 
 #[test]

@@ -626,6 +626,18 @@ fn running_subagents_spin_until_they_can_commit_as_finished_rows() -> Test {
         format!("{} ", plasma_tui::agents::spinner(5_000.0, theme()))
     );
     assert_eq!(running.style, theme().style(TextRole::Running));
+    let text = all_text(&plan.tail[0].lines);
+    assert!(
+        text.contains("explore (a) · auth routes · running · 4.0s"),
+        "{text}"
+    );
+
+    let panel = plasma_tui::agents::panel(&state);
+    let rows = plasma_tui::agents::panel_lines(&panel, None, None, 5_000.0, 80, theme());
+    let text = all_text(&rows);
+    assert!(text.contains("explore · auth routes"), "{text}");
+    assert!(text.contains("4.0s"), "{text}");
+
     let next = renderer.plan(&state.blocks(), &blocks, false, 5_100.0, 100);
     assert_ne!(running.content, next.tail[0].lines[0].spans[1].content);
 
@@ -837,6 +849,126 @@ fn sanitise_strips_control_and_keeps_layout() {
 }
 
 #[test]
+fn a_held_tool_stays_named_and_private_in_inline_and_fullscreen() {
+    use plasma_tui::runtime::fullscreen_tail;
+    use plasma_tui_core::config::ScreenMode;
+
+    for (theme, interrupted) in [
+        (theme(), true),
+        (Theme::new(ColorTier::Mono, GlyphTier::Ascii, true), false),
+    ] {
+        let mut state = fixture::ready();
+        let mut message = fixture::assistant(
+            "msg_a",
+            1_000.0,
+            2_000.0,
+            (0..6)
+                .map(|i| {
+                    fixture::tool_completed(
+                        &format!("read_{i}"),
+                        "read",
+                        json!({"path": "public.txt"}),
+                        "ok",
+                        1_050.0,
+                        1_100.0,
+                    )
+                })
+                .collect(),
+        );
+        if let plasma_protocol::SessionMessage::Assistant(assistant) = &mut message {
+            assistant.time.completed = None;
+            assistant.time.streamed = None;
+            assistant.finish = None;
+        }
+        let next = fixture::assistant(
+            "msg_b",
+            2_100.0,
+            2_300.0,
+            vec![fixture::tool_completed(
+                "other",
+                "read",
+                json!({"path": "other.txt"}),
+                "ok",
+                2_150.0,
+                2_200.0,
+            )],
+        );
+        fixture::load(&mut state, vec![message, next]);
+        let send = |state: &mut _, kind: &str, at: f64, fields: serde_json::Value| {
+            let mut data =
+                json!({"sessionID": "ses_1", "assistantMessageID": "msg_a", "id": "held"});
+            for (key, value) in fields.as_object().into_iter().flatten() {
+                data[key] = value.clone();
+            }
+            update(
+                state,
+                Msg::Event(Box::new(fixture::event(kind, kind, at, data))),
+            );
+        };
+        let name = format!("mcpbox {} lookup", theme.arrow());
+        let mut inline = Renderer::new(theme);
+        let mut fullscreen = Renderer::new(theme);
+        fullscreen.set_compact(true);
+        let mut draw = |state: &mut plasma_tui_core::AppState, now, check: &dyn Fn(&str)| {
+            state.screen = ScreenMode::Inline;
+            let plan = inline.plan(&state.blocks(), &[], false, now, 24);
+            check(&all_text(&transcript::tail_lines(&plan)));
+            state.screen = ScreenMode::Fullscreen;
+            let view = fullscreen_tail(&mut fullscreen, state, now, 24, 40, theme);
+            assert!(view.lines.iter().all(|line| line.width() <= 24));
+            check(&all_text(&view.lines));
+        };
+        send(
+            &mut state,
+            "session.tool.input.started",
+            1_200.0,
+            json!({"name": "mcp__mcpbox__lookup"}),
+        );
+        send(
+            &mut state,
+            "session.tool.input.ended",
+            1_300.0,
+            json!({"text": "private-arg"}),
+        );
+        draw(&mut state, 2_000.0, &|text| {
+            assert!(text.contains(&name) && text.contains("0.8s"), "{text}");
+            assert!(
+                !text.contains("private-arg") && !text.contains("Calling"),
+                "{text}"
+            );
+        });
+        send(
+            &mut state,
+            "session.tool.called",
+            2_000.0,
+            json!({"input": {"query": "private-arg"}, "executed": true}),
+        );
+        for (now, elapsed) in [(3_100.0, "1.1s"), (4_700.0, "2.7s")] {
+            draw(&mut state, now, &|text| {
+                assert!(text.contains(&name) && text.contains(elapsed), "{text}");
+                assert!(!text.contains("private-arg"), "{text}");
+            });
+        }
+        let (event, data) = if interrupted {
+            (
+                "session.tool.failed",
+                json!({"error": {"type": "tool", "message": "interrupted"}, "executed": true}),
+            )
+        } else {
+            ("session.tool.success", json!({"executed": true}))
+        };
+        send(&mut state, event, 5_000.0, data);
+        draw(&mut state, 8_000.0, &|text| {
+            assert!(!text.contains("6.0s") && !text.contains("2.7s"), "{text}");
+            assert!(
+                !text.contains(&format!("{} {name}", theme.arrow())),
+                "{text}"
+            );
+        });
+    }
+}
+
+#[test]
 fn a_finished_subagent_commits_once_without_a_following_answer() -> Test {
     let mut state = fixture::ready();
     fixture::load(
@@ -878,6 +1010,8 @@ fn a_finished_subagent_commits_once_without_a_following_answer() -> Test {
     let output = all_text(&transcript::commit_lines(&plan));
     assert!(output.contains("review the patch"), "{output}");
     assert!(!output.contains("sub ·"), "{output}");
+    assert!(output.contains("explore · review the patch"), "{output}");
+    assert!(!output.contains("0.3s"), "no completion time: {output}");
     renderer.mark_committed(&plan.commit_ids());
     let next = renderer.plan(&blocks, &subs, false, 500.0, 80);
     assert!(next.commit.is_empty());

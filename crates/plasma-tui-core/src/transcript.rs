@@ -1694,7 +1694,7 @@ pub fn group_tools(blocks: Vec<Arc<Block>>) -> Vec<Arc<Block>> {
                     id: last.id.clone(),
                     kind: BlockKind::ToolRun(ToolRunBlock {
                         calls,
-                        live: next.live,
+                        live: prev.live || next.live,
                         complete: prev.complete && next.complete,
                         started: prev.started.or(next.started),
                         completed: next.completed,

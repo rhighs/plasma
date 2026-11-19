@@ -9,10 +9,9 @@
 use crate::layout::{AGENT_ROWS, clip_line, compact, duration, measure};
 use crate::sanitise::sanitise;
 use crate::theme::{GlyphTier, TextRole, Theme};
-use crate::transcript::tool_verb;
+use crate::transcript::{elapsed_between, pending_tool_label};
 use plasma_protocol::{TaskInfo, TaskStatus};
 use plasma_tui_core::footer::{count, input_tokens};
-use plasma_tui_core::transcript::tool_detail;
 use plasma_tui_core::{AppState, AssistantPart, MessageKind, ToolStatus};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
@@ -28,7 +27,7 @@ pub struct AgentRow {
     pub resumed: bool,
     pub title: String,
     pub status: TaskStatus,
-    pub started: f64,
+    pub started: Option<f64>,
     pub completed: Option<f64>,
     pub input: u64,
     pub output: u64,
@@ -66,8 +65,13 @@ impl AgentPanel {
 }
 
 pub(crate) fn task_name(task: &TaskInfo) -> String {
-    if let Some(slug) = task.slug.as_ref().filter(|slug| !slug.is_empty()) {
-        return slug.clone();
+    if let Some(name) = [task.slug.as_deref(), task.agent.as_deref()]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|name| !name.is_empty())
+    {
+        return name.to_owned();
     }
     if !task.title.trim().is_empty() {
         return task.title.trim().to_owned();
@@ -180,7 +184,7 @@ pub fn panel(state: &AppState) -> AgentPanel {
                     .transcript
                     .messages(root)
                     .last()
-                    .map_or(0.0, |message| message.created),
+                    .map(|message| message.created),
                 completed: None,
                 input,
                 output,
@@ -267,7 +271,7 @@ fn collect(
             resumed: task.kind.as_deref() == Some("resumed"),
             title: task.title.clone(),
             status: task.status,
-            started: started(task),
+            started: task.time.started,
             completed: task.time.completed,
             input,
             output,
@@ -498,16 +502,17 @@ fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> L
         ));
     } else if let Some(activity) = &agent.activity {
         spans.push(Span::styled(
-            format!("{separator}{}", sanitise(activity)),
+            format!(
+                "{separator}{}",
+                sanitise(&pending_tool_label(activity, theme))
+            ),
             theme.style(TextRole::Faint),
         ));
     }
-    let elapsed = if running {
-        Some(now - agent.started)
-    } else {
-        agent.completed.map(|completed| completed - agent.started)
-    };
-    let elapsed = elapsed.map_or_else(String::new, |ms| duration(ms.min(3_599_940_000.0)));
+    let end = if running { Some(now) } else { agent.completed };
+    let elapsed = elapsed_between(agent.started, end)
+        .map(|ms| duration(ms.min(3_599_940_000.0)))
+        .unwrap_or_default();
     let stats = if width + MARGIN >= 40 {
         let format_count = |n| match n {
             0 if agent.input == 0 && agent.output == 0 => "-".to_string(),
@@ -637,17 +642,18 @@ fn activity(state: &AppState, session_id: &str) -> Option<String> {
             MessageKind::Assistant(assistant) => Some(assistant),
             _ => None,
         })?;
-    match assistant.content.last()? {
-        AssistantPart::Tool(tool) => {
-            let verb = tool_verb(&tool.name);
-            Some(match tool_detail(tool) {
-                Some(detail) => format!(
-                    "{verb} {}",
-                    detail.lines().next().unwrap_or_default().trim()
-                ),
-                None => format!("{verb} {}", tool.name),
-            })
+    if let Some(tool) = assistant.content.iter().rev().find_map(|part| match part {
+        AssistantPart::Tool(tool)
+            if matches!(tool.status, ToolStatus::Running | ToolStatus::Streaming) =>
+        {
+            Some(tool)
         }
+        _ => None,
+    }) {
+        return Some(tool.name.clone());
+    }
+    match assistant.content.last()? {
+        AssistantPart::Tool(_) => None,
         AssistantPart::Reasoning(_) => Some("thinking".to_string()),
         AssistantPart::Text(_) => Some("writing".to_string()),
     }

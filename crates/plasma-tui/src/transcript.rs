@@ -92,10 +92,6 @@ impl SubagentBlock<'_> {
         self.task.time.created
     }
 
-    pub fn started(&self) -> f64 {
-        self.task.time.started.unwrap_or(self.task.time.created)
-    }
-
     pub fn complete(&self) -> bool {
         matches!(
             self.task.status,
@@ -386,7 +382,7 @@ enum CacheKey {
     /// finished task's text does not change.
     Subagent {
         status: TaskStatus,
-        started: u64,
+        started: Option<u64>,
         completed: Option<u64>,
         title: usize,
         name: String,
@@ -669,7 +665,7 @@ impl Renderer {
             },
             Item::Subagent(block) if block.complete() => CacheKey::Subagent {
                 status: block.task.status,
-                started: block.started().to_bits(),
+                started: block.task.time.started.map(f64::to_bits),
                 completed: block.task.time.completed.map(f64::to_bits),
                 title: block.task.title.len(),
                 name: block.name.clone(),
@@ -1311,14 +1307,19 @@ impl Renderer {
             lines.extend(summary_line(run, width, theme));
             targets.push((0..lines.len(), fold()));
         }
-        for (index, call) in run.calls.iter().take(shown).enumerate() {
-            if index > 0 || !lines.is_empty() {
+        for (index, call) in run.calls.iter().enumerate() {
+            if index >= shown && !running(call) {
+                continue;
+            }
+            if !lines.is_empty() {
                 lines.push(Line::default());
             }
             let start = lines.len();
             let expanded = self.expand_all || self.open_calls.contains(&call.id);
             lines.extend(call_line(call, expanded, now, width, theme));
-            lines.extend(call_body(call, expanded, self.clickable, width, theme));
+            if !running(call) {
+                lines.extend(call_body(call, expanded, self.clickable, width, theme));
+            }
             targets.push((start..lines.len(), Fold::Call(call.id.clone())));
         }
         let separator = theme.separator();
@@ -1330,16 +1331,18 @@ impl Renderer {
                 plural("call", run.calls.len())
             ))
         } else {
-            let hidden = &run.calls[CALL_ROWS..];
-            let more = format!(
-                "  +{} more {separator} {}",
-                hidden.len(),
-                one_line(&kinds_text(hidden))
-            );
-            Some(if self.clickable {
-                format!("{more} {separator} {}", diff::EXPAND_HINT)
-            } else {
-                more
+            let hidden = run.calls[CALL_ROWS..].iter().filter(|call| !running(call));
+            let count = hidden.clone().count();
+            (count > 0).then(|| {
+                let more = format!(
+                    "  +{count} more {separator} {}",
+                    one_line(&kinds_text(hidden))
+                );
+                if self.clickable {
+                    format!("{more} {separator} {}", diff::EXPAND_HINT)
+                } else {
+                    more
+                }
             })
         };
         if let Some(footer) = footer {
@@ -1368,7 +1371,6 @@ impl Renderer {
         for call in run.calls.iter().filter(|c| running(c)) {
             let start = lines.len();
             lines.extend(call_line(call, false, now, width, theme));
-            lines.extend(call_body(call, false, self.clickable, width, theme));
             targets.push((start..lines.len(), Fold::Call(call.id.clone())));
         }
         (lines, targets)
@@ -1407,7 +1409,10 @@ impl Renderer {
             TaskStatus::Pending | TaskStatus::Ready if resumed => ("queued", TextRole::Queued),
             _ => task_label(task.status),
         };
-        let elapsed = task.time.completed.unwrap_or(now) - block.started();
+        let end = task
+            .time
+            .completed
+            .or_else(|| (!block.complete()).then_some(now));
         // The same state marks as a tool row: one cell wide on every terminal,
         // where a role emoji's width is not.
         let glyph = match task.status {
@@ -1431,7 +1436,7 @@ impl Renderer {
             ));
             header.push(Span::styled("resumed", theme.style(TextRole::Dim)));
         }
-        if task.slug.as_ref().is_some_and(|slug| slug != &task.title) {
+        if !task.title.trim().is_empty() && block.name != task.title.trim() {
             header.push(Span::styled(
                 separator.clone(),
                 theme.style(TextRole::Faint),
@@ -1451,10 +1456,12 @@ impl Renderer {
                 theme.style(TextRole::Dim),
             ));
         }
-        header.push(Span::styled(
-            format!(" {} {}", theme.separator(), duration(elapsed)),
-            theme.style(TextRole::Faint),
-        ));
+        if let Some(elapsed) = elapsed_between(task.time.started, end) {
+            header.push(Span::styled(
+                format!(" {} {}", theme.separator(), duration(elapsed)),
+                theme.style(TextRole::Faint),
+            ));
+        }
         let open = self.expand_all || self.open_items.contains(&block.id);
         if block.complete() && self.clickable && !open {
             header.push(Span::styled(
@@ -1588,9 +1595,8 @@ fn tinted(lines: Vec<Line<'static>>, style: ratatui::style::Style) -> Vec<Line<'
         .collect()
 }
 
-/// One call row: state glyph, tool name and its key argument, wrapped under
-/// the name for at most [`CALL_LINES`] rows (all of them once expanded), then
-/// the line counts it changed and how long it took.
+/// One call row: state glyph and tool name. Pending rows add only elapsed
+/// time; settled rows can also show arguments and result details.
 fn call_line(
     call: &ToolCall,
     expanded: bool,
@@ -1598,7 +1604,7 @@ fn call_line(
     width: u16,
     theme: Theme,
 ) -> Vec<Line<'static>> {
-    let running = matches!(call.status, ToolStatus::Running | ToolStatus::Streaming);
+    let pending = running(call);
     let exit = call
         .output
         .as_deref()
@@ -1613,13 +1619,13 @@ fn call_line(
     let mut spans = vec![
         Span::styled(format!("{glyph} "), theme.style(tone)),
         Span::styled(
-            one_line(&if running {
-                tool_verb(&call.name).to_string()
+            one_line(&if pending {
+                pending_tool_label(&call.name, theme)
             } else {
                 tool_label(&call.name, theme)
             }),
             theme
-                .style(if running {
+                .style(if pending {
                     TextRole::Running
                 } else {
                     TextRole::Primary
@@ -1627,7 +1633,14 @@ fn call_line(
                 .add_modifier(Modifier::BOLD),
         ),
     ];
-    if let Some(detail) = &call.detail {
+    if pending {
+        if let Some(elapsed) = elapsed_between(call.started, Some(now)) {
+            spans.push(Span::styled(
+                format!(" {} {}", theme.separator(), duration(elapsed)),
+                theme.style(TextRole::Faint),
+            ));
+        }
+    } else if let Some(detail) = &call.detail {
         // A command is code: it sits on the code surface.
         let shell = matches!(call.name.as_str(), "bash" | "shell");
         spans.push(Span::raw(" "));
@@ -1645,7 +1658,7 @@ fn call_line(
     let (added, removed) = call.files.iter().fold((0, 0), |(added, removed), file| {
         (added + file.additions, removed + file.deletions)
     });
-    if added > 0 || removed > 0 {
+    if !pending && (added > 0 || removed > 0) {
         spans.push(Span::styled(
             format!(" +{added}"),
             theme.style(TextRole::DiffAdded),
@@ -1655,25 +1668,23 @@ fn call_line(
             theme.style(TextRole::DiffRemoved),
         ));
     }
-    let elapsed = match (call.started, call.completed) {
-        (Some(started), Some(completed)) => Some(completed - started),
-        (Some(started), None) if running => Some(now - started),
-        _ => None,
-    };
-    if let Some(elapsed) = elapsed.filter(|elapsed| running || *elapsed >= SHOWN_DURATION) {
+    if !pending
+        && let Some(elapsed) =
+            elapsed_between(call.started, call.completed).filter(|ms| *ms >= SHOWN_DURATION)
+    {
         spans.push(Span::styled(
             format!(" {} {}", theme.separator(), duration(elapsed)),
             theme.style(TextRole::Faint),
         ));
     }
-    if let Some(code) = exit {
+    if !pending && let Some(code) = exit {
         spans.push(Span::styled(
             format!(" {} exit {code}", theme.separator()),
             theme.style(TextRole::Failed),
         ));
     }
     let mut rows = wrap_spans(&body, width.saturating_sub(2));
-    if !expanded && rows.len() > CALL_LINES {
+    if !pending && !expanded && rows.len() > CALL_LINES {
         rows.truncate(CALL_LINES);
         if let Some(last) = rows.last_mut() {
             let room = width.saturating_sub(3);
@@ -1908,20 +1919,16 @@ fn shows_output(name: &str) -> bool {
     )
 }
 
-/// `read` → `Reading`.
-pub fn tool_verb(name: &str) -> &'static str {
-    match name {
-        "read" => "reading",
-        "write" => "writing",
-        "edit" | "patch" => "editing",
-        "grep" | "glob" | "search" => "searching",
-        "bash" | "shell" => "running",
-        "webfetch" | "web_fetch" | "fetch" => "fetching",
-        "websearch" | "web_search" => "searching the web",
-        "agent" | "subagent" | "task" => "starting",
-        "question" => "asking",
-        "list" => "listing",
-        _ => "calling",
+pub(crate) fn elapsed_between(start: Option<f64>, end: Option<f64>) -> Option<f64> {
+    let elapsed = end? - start?;
+    (elapsed.is_finite() && elapsed >= 0.0).then_some(elapsed)
+}
+
+pub(crate) fn pending_tool_label(name: &str, theme: Theme) -> String {
+    if name.starts_with("mcp__") {
+        tool_label(name, theme)
+    } else {
+        name.to_string()
     }
 }
 
@@ -2061,7 +2068,7 @@ fn did_text(calls: &[ToolCall]) -> String {
 }
 
 /// `3 reads, 1 search` for a set of calls.
-fn kinds_text(calls: &[ToolCall]) -> String {
+fn kinds_text<'a>(calls: impl Iterator<Item = &'a ToolCall>) -> String {
     let mut kinds: Vec<(&str, usize)> = Vec::new();
     for call in calls {
         let kind = tool_kind(&call.name);
