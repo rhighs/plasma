@@ -443,29 +443,30 @@ fn watch_signals() -> io::Result<()> {
     Ok(())
 }
 
-/// Turn the capabilities on and arm the panic and signal restores once per
-/// process; a screen-mode switch only changes the setup they restore.
-///
-/// A panic restores the terminal and then ends the process: a panic in a
-/// spawned task would otherwise leave the client drawing onto a cooked,
-/// echoing terminal.
-fn enter(setup: Setup) -> io::Result<()> {
-    set_active(Some(setup));
+/// Arm the panic and signal restores before entering raw mode. A screen-mode
+/// switch changes the active setup, not the hooks.
+fn arm_restore() -> io::Result<()> {
     let mut armed = Ok(());
     HOOKS.call_once(|| {
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             if let Some(setup) = active() {
                 restore_now(setup);
+            } else {
+                let _ = disable_raw_mode();
             }
             previous(info);
         }));
         armed = watch_signals();
     });
+    armed
+}
+
+fn enter(setup: Setup) -> io::Result<()> {
+    set_active(Some(setup));
     let mut stdout = io::stdout();
     stdout.write_all(setup.startup().as_bytes())?;
-    stdout.flush()?;
-    armed
+    stdout.flush()
 }
 
 /// The terminal the runtime draws on.
@@ -482,6 +483,7 @@ pub struct FrameBackend<W: Write> {
     inner: CrosstermBackend<W>,
     batch: Batch,
     cursor_hidden: bool,
+    restoring: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -497,6 +499,7 @@ impl<W: Write> FrameBackend<W> {
             inner: CrosstermBackend::new(writer),
             batch: Batch::Off,
             cursor_hidden: false,
+            restoring: false,
         }
     }
 
@@ -584,8 +587,10 @@ impl<W: Write> Backend for FrameBackend<W> {
     }
 
     fn show_cursor(&mut self) -> io::Result<()> {
-        self.open()?;
-        self.inner.show_cursor()?;
+        if !self.restoring {
+            self.open()?;
+            self.inner.show_cursor()?;
+        }
         self.cursor_hidden = false;
         Ok(())
     }
@@ -641,21 +646,6 @@ impl<W: Write> Backend for FrameBackend<W> {
     }
 }
 
-/// What `ratatui::try_init_with_options` does, on the quiet backend: a panic
-/// restores the terminal before the report, and raw mode is on.
-fn init_screen(viewport: Viewport) -> io::Result<Screen> {
-    let hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        ratatui::restore();
-        hook(info);
-    }));
-    enable_raw_mode()?;
-    Terminal::with_options(
-        FrameBackend::new(io::stdout()),
-        TerminalOptions { viewport },
-    )
-}
-
 /// The live terminal plus the capability setup it owns.
 pub struct TerminalSession {
     terminal: Screen,
@@ -692,7 +682,13 @@ impl TerminalSession {
                 Viewport::Inline(inline_height(height))
             }
         };
-        let terminal = init_screen(viewport).inspect_err(|_| {
+        arm_restore()?;
+        enable_raw_mode()?;
+        let terminal = Terminal::with_options(
+            FrameBackend::new(io::stdout()),
+            TerminalOptions { viewport },
+        )
+        .inspect_err(|_| {
             let _ = disable_raw_mode();
         })?;
         let setup = Setup::new(kitty_keyboard && probe_keyboard())
@@ -801,6 +797,9 @@ impl TerminalSession {
             return;
         }
         self.restored = true;
+        // The restore sequence shows the cursor. Clear Ratatui's hidden flag
+        // without I/O so its destructor won't retry and print to broken stderr.
+        self.terminal.backend_mut().restoring = true;
         let _ = self.terminal.show_cursor();
         restore_now(self.setup);
         set_active(None);

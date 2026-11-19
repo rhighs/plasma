@@ -185,6 +185,112 @@ fn attach_terminal_moves_the_stdout_terminal_onto_a_piped_stdin() -> Test {
     Ok(())
 }
 
+#[cfg(unix)]
+#[test]
+fn terminal_teardown_child() -> Test {
+    use plasma_tui::logging::{self, Logger};
+    use plasma_tui_core::ScreenMode;
+    use std::fs::File;
+    use std::io::{Read as _, Write as _};
+
+    let Ok(mode) = std::env::var("PLASMA_TEST_TEARDOWN") else {
+        return Ok(());
+    };
+    let mut control = File::from(rustix::io::dup(rustix::stdio::stderr())?);
+    let mut session = terminal::TerminalSession::start_with(false, true, ScreenMode::Fullscreen)?;
+    session.terminal_mut().hide_cursor()?;
+    assert!(ratatui::crossterm::terminal::is_raw_mode_enabled()?);
+    control.write_all(&[1])?;
+    control.read_exact(&mut [0])?;
+    if mode != "healthy" {
+        assert!(std::io::stdout().write_all(b"hung up\n").is_err());
+        rustix::stdio::dup2_stderr(rustix::stdio::stdout())?;
+        assert!(writeln!(std::io::stderr(), "unwritable").is_err());
+    }
+    logging::install_panic_hook(Logger::disabled());
+    if mode == "panic" {
+        panic!("isolated panic after PTY hangup");
+    }
+    drop(session);
+    if mode == "healthy" {
+        assert!(!ratatui::crossterm::terminal::is_raw_mode_enabled()?);
+    }
+    // The test harness would write to stdout after returning from this test.
+    std::process::exit(0);
+}
+
+#[cfg(unix)]
+#[test]
+fn terminal_teardown_survives_hangup_and_restores_a_healthy_pty() -> Test {
+    use rustix::fs::{OFlags, fcntl_setfl};
+    use rustix::io::{FdFlags, fcntl_setfd};
+    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+    use rustix::termios::{Winsize, tcsetwinsize};
+    use std::fs::{File, OpenOptions};
+    use std::io::{ErrorKind, Read as _, Write as _};
+    use std::os::fd::OwnedFd;
+    use std::os::unix::net::UnixStream;
+    use std::time::Duration;
+
+    for (mode, expected_exit) in [("healthy", 0), ("hangup", 0), ("panic", 101)] {
+        let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY)?;
+        fcntl_setfd(&master, FdFlags::CLOEXEC)?;
+        grantpt(&master)?;
+        unlockpt(&master)?;
+        let name = ptsname(&master, Vec::new())?;
+        let slave = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(name.to_str()?)?;
+        tcsetwinsize(
+            &slave,
+            Winsize {
+                ws_row: 24,
+                ws_col: 80,
+                ws_xpixel: 0,
+                ws_ypixel: 0,
+            },
+        )?;
+
+        let (mut control, child_control) = UnixStream::pair()?;
+        control.set_read_timeout(Some(Duration::from_secs(5)))?;
+        let mut child = Command::new(std::env::current_exe()?)
+            .args(["--exact", "terminal_teardown_child", "--nocapture"])
+            .env("PLASMA_TEST_TEARDOWN", mode)
+            .stdin(Stdio::from(slave.try_clone()?))
+            .stdout(Stdio::from(slave.try_clone()?))
+            .stderr(Stdio::from(OwnedFd::from(child_control)))
+            .spawn()?;
+        let mut ready = [0];
+        let ready_result = control.read_exact(&mut ready);
+        let mut master = Some(master);
+        if mode != "healthy" {
+            drop(master.take());
+        }
+        let go_result = control.write_all(&[1]);
+        drop(control);
+        let status = child.wait()?;
+        ready_result?;
+        go_result?;
+        assert_eq!(ready, [1]);
+        assert_eq!(status.code(), Some(expected_exit), "{mode}: {status}");
+
+        if let Some(master) = master {
+            fcntl_setfl(&master, OFlags::NONBLOCK)?;
+            let mut bytes = Vec::new();
+            let err = File::from(master).read_to_end(&mut bytes).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::WouldBlock);
+            let output = String::from_utf8_lossy(&bytes);
+            let setup = terminal::Setup::new(false)
+                .with_title(true)
+                .with_fullscreen(true);
+            assert!(output.contains(&setup.startup()), "{output:?}");
+            assert!(output.contains(&setup.restore()), "{output:?}");
+        }
+    }
+    Ok(())
+}
+
 #[derive(Clone, Default)]
 struct Sink(std::rc::Rc<std::cell::RefCell<Vec<u8>>>);
 
