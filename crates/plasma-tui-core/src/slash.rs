@@ -1,8 +1,9 @@
 //! Slash commands from the manifest, answered by the client.
 //!
-//! Only a draft that starts with `/` reaches this module: `clear` typed as a
-//! word is a prompt. A manifest name or alias runs here; a name only the
-//! server lists runs on the server; anything else stays a prompt.
+//! Only a draft that starts with `/` reaches this module: `new` typed as a
+//! word is a prompt. A manifest name runs here; a name only the
+//! server lists runs on the server. A discovered workflow asks for approval;
+//! anything else stays a prompt.
 
 use crate::app::{AppState, Carry, Notice};
 use crate::commands::{self, CommandSpec, Scope};
@@ -20,6 +21,11 @@ pub(crate) fn dispatch(state: &mut AppState) -> Option<Vec<Effect>> {
     let draft = state.composer.expand(state.composer.draft());
     let (name, arguments) = slash_command(&draft)
         .map(|(name, arguments)| (name.to_string(), arguments.trim().to_string()))?;
+    if name == "login" {
+        state.composer.editor_mut().take();
+        warn(state, "Use /connect instead of /login");
+        return Some(Vec::new());
+    }
     if let Some(spec) = commands::find(&name) {
         if spec.name == "connect" && !arguments.is_empty() {
             // An API key never enters the prompt history.
@@ -48,7 +54,20 @@ pub(crate) fn dispatch(state: &mut AppState) -> Option<Vec<Effect>> {
         state.composer.take_for_command();
         return Some(server_command(state, name, arguments));
     }
-    None
+    if state.stem_run() {
+        return None;
+    }
+    let session_id = state.active_session()?.to_string();
+    state.workflow.definition(&session_id, &name)?;
+    state.composer.take_for_command();
+    state.notice = None;
+    let input = (!arguments.is_empty()).then_some(arguments);
+    Some(crate::update::launch_definition(
+        state,
+        &session_id,
+        &name,
+        input,
+    ))
 }
 
 /// Runs `/name` with no arguments, as a `/settings` row does, without
@@ -78,10 +97,8 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
         "exit" => vec![Effect::Quit],
         "settings" => push_overlay(state, Overlay::Settings),
         "theme" => theme(state, arguments),
-        "mode" | "fullscreen" | "inline" => screen(state, spec.name, arguments),
-        "latest" => crate::update::update(state, crate::Msg::FollowTranscript),
-        "new" => new_session(state, false),
-        "clear" => new_session(state, true),
+        "mode" => screen(state, arguments),
+        "new" => new_session(state),
         "sessions" => push_overlay(state, Overlay::Sessions),
         "rename" => rename(state, arguments),
         "fork" => session(state, "fork")
@@ -114,20 +131,15 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
         "stem" => stem(state, arguments),
         "aclp" => aclp(state, arguments),
         "connect" => connect(state, arguments),
-        "status" => vec![Effect::FetchStatus],
-        "context" => session(state, "context")
-            .map(|session_id| vec![Effect::FetchContext { session_id }])
-            .unwrap_or_default(),
         "diff" => session(state, "diff")
             .map(|session_id| vec![Effect::FetchDiff { session_id }])
             .unwrap_or_default(),
         "effort" => effort(state, arguments),
         "workflows" => push_overlay(state, Overlay::Workflows),
         "approvals" => push_overlay(state, Overlay::Approvals),
-        "ultracode" => ultracode(state, arguments),
         "fast" => fast(state, arguments),
         "cd" => change_directory(state, arguments),
-        "save-agent" | "save-agent-global" => save_agent(state, spec.name, arguments),
+        "save-agent" => save_agent(state, arguments),
         _ => Vec::new(),
     }
 }
@@ -185,12 +197,12 @@ fn session(state: &mut AppState, name: &str) -> Option<String> {
     session_id
 }
 
-fn screen(state: &mut AppState, name: &str, arguments: &str) -> Vec<Effect> {
-    let mode = match (name, arguments) {
-        ("mode", "") => None,
-        ("fullscreen", _) | ("mode", "fullscreen") => Some(ScreenMode::Fullscreen),
-        ("inline", _) | ("mode", "inline") => Some(ScreenMode::Inline),
-        (_, other) => {
+fn screen(state: &mut AppState, arguments: &str) -> Vec<Effect> {
+    let mode = match arguments {
+        "" => None,
+        "fullscreen" => Some(ScreenMode::Fullscreen),
+        "inline" => Some(ScreenMode::Inline),
+        other => {
             state.notice = Some(Notice::error(format!(
                 "/mode takes fullscreen or inline, not {other}"
             )));
@@ -215,7 +227,7 @@ fn theme(state: &mut AppState, arguments: &str) -> Vec<Effect> {
 }
 
 /// Leave the session for a fresh one created by the next prompt, carrying its
-/// agent and model. `/clear` also clears the screen.
+/// agent and model.
 fn stem(state: &mut AppState, arguments: &str) -> Vec<Effect> {
     match arguments.trim() {
         "" => push_overlay(state, Overlay::Stems),
@@ -232,7 +244,7 @@ pub(crate) fn germinate(state: &mut AppState) -> Vec<Effect> {
     if state.creating.is_some() {
         return Vec::new();
     }
-    new_session(state, false);
+    new_session(state);
     let text = "I want to create a stem.".to_string();
     state.creating = Some(text.clone());
     vec![Effect::CreateSession {
@@ -315,7 +327,7 @@ fn pending(state: &mut AppState) -> Vec<Effect> {
     push_overlay(state, Overlay::Answer)
 }
 
-fn new_session(state: &mut AppState, clear: bool) -> Vec<Effect> {
+fn new_session(state: &mut AppState) -> Vec<Effect> {
     if let Some(session_id) = state.active_session.take() {
         if let Some(summary) = state.sessions.get(&session_id) {
             state.carry = Carry {
@@ -329,9 +341,6 @@ fn new_session(state: &mut AppState, clear: bool) -> Vec<Effect> {
         state.overlays.close(Overlay::Agents);
     }
     state.notice = Some(Notice::info("new session: the next prompt starts it"));
-    if clear {
-        return vec![Effect::ClearScreen];
-    }
     Vec::new()
 }
 
@@ -592,7 +601,7 @@ fn connect(state: &mut AppState, arguments: &str) -> Vec<Effect> {
     if integration == "custom" {
         let mut words = key.split_whitespace();
         let (Some(name), Some(base_url)) = (words.next(), words.next()) else {
-            tell(state, "/login custom <name> <base-url> [key]");
+            tell(state, "/connect custom <name> <base-url> [key]");
             return Vec::new();
         };
         tell(state, &format!("adding {name} at {base_url}"));
@@ -669,7 +678,7 @@ pub(crate) fn connect_interactive(state: &mut AppState, integration: &str) -> Ve
     if methods.iter().any(|method| method.kind == "key") || methods.is_empty() {
         tell(
             state,
-            &format!("paste the API key: /login {integration} <key>"),
+            &format!("paste the API key: /connect {integration} <key>"),
         );
         return Vec::new();
     }
@@ -758,28 +767,9 @@ pub(crate) fn effort(state: &mut AppState, name: &str) -> Vec<Effect> {
     switch_model(state, &current.provider_id, &current.id, variant)
 }
 
-/// `/ultracode` and `/fast` toggle a boolean in the session's metadata; `on`
-/// and `off` set it.
-fn ultracode(state: &mut AppState, arguments: &str) -> Vec<Effect> {
-    flag(
-        state,
-        "ultracode",
-        arguments,
-        "ultracode on: each substantive task is planned as a dynamic workflow",
-    )
-}
-
+/// `/fast` toggles the session's fast mode; `on` and `off` set it.
 fn fast(state: &mut AppState, arguments: &str) -> Vec<Effect> {
-    flag(
-        state,
-        "fast",
-        arguments,
-        "fast on: GPT models use the priority tier, which is faster and costs more",
-    )
-}
-
-fn flag(state: &mut AppState, key: &str, arguments: &str, on_text: &str) -> Vec<Effect> {
-    let Some(session_id) = session(state, key) else {
+    let Some(session_id) = session(state, "fast") else {
         return Vec::new();
     };
     let metadata = state
@@ -788,7 +778,7 @@ fn flag(state: &mut AppState, key: &str, arguments: &str, on_text: &str) -> Vec<
         .and_then(|summary| summary.metadata.clone());
     let current = metadata
         .as_ref()
-        .and_then(|metadata| metadata.get(key))
+        .and_then(|metadata| metadata.get("fast"))
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false);
     let on = match arguments.to_lowercase().as_str() {
@@ -796,7 +786,7 @@ fn flag(state: &mut AppState, key: &str, arguments: &str, on_text: &str) -> Vec<
         "on" => true,
         "off" => false,
         other => {
-            warn(state, &format!("/{key} takes on or off, not {other}"));
+            warn(state, &format!("/fast takes on or off, not {other}"));
             return Vec::new();
         }
     };
@@ -804,15 +794,15 @@ fn flag(state: &mut AppState, key: &str, arguments: &str, on_text: &str) -> Vec<
         Some(serde_json::Value::Object(map)) => map,
         _ => serde_json::Map::new(),
     };
-    next.insert(key.to_string(), serde_json::Value::Bool(on));
+    next.insert("fast".to_string(), serde_json::Value::Bool(on));
     let next = serde_json::Value::Object(next);
     state.sessions.set_metadata(&session_id, next.clone());
     tell(
         state,
-        &if on {
-            on_text.to_string()
+        if on {
+            "fast on: GPT models use the priority tier, which is faster and costs more"
         } else {
-            format!("{key} off")
+            "fast off"
         },
     );
     vec![Effect::UpdateSession {
@@ -873,19 +863,23 @@ fn resolve_directory(base: Option<&str>, directory: &str) -> String {
     resolved.to_string_lossy().into_owned()
 }
 
-/// `/save-agent <id>` and `/save-agent-global <id>` save the session's agent.
-fn save_agent(state: &mut AppState, name: &str, id: &str) -> Vec<Effect> {
-    if id.is_empty() {
-        warn(state, &format!("/{name} takes an agent id: /{name} <id>"));
-        return Vec::new();
-    }
-    let Some(session_id) = session(state, name) else {
+fn save_agent(state: &mut AppState, arguments: &str) -> Vec<Effect> {
+    let words: Vec<_> = arguments.split_whitespace().collect();
+    let (id, global) = match words.as_slice() {
+        [id] if !id.starts_with('-') => (*id, false),
+        [id, "--global"] if !id.starts_with('-') => (*id, true),
+        _ => {
+            warn(state, "usage: /save-agent <id> [--global]");
+            return Vec::new();
+        }
+    };
+    let Some(session_id) = session(state, "save-agent") else {
         return Vec::new();
     };
     vec![Effect::SaveAgent {
         session_id,
         id: id.to_string(),
-        global: name == "save-agent-global",
+        global,
     }]
 }
 

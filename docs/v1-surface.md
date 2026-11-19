@@ -56,6 +56,7 @@ Guidelines applied: `general/rust` (`GEN-RS-001`–`GEN-RS-020`),
 | `workflow.definition.list` | GET | `/api/session/{sessionID}/workflow/definition` |
 | `workflow.definition.source` | GET | `/api/session/{sessionID}/workflow/definition/{workflow}/source` |
 | `workflow.start` | POST | `/api/session/{sessionID}/workflow` |
+| `workflow.save` | POST | `/api/workflow/{runID}/save` |
 | `workflow.get` | GET | `/api/workflow/{runID}` |
 | `workflow.pause` | POST | `/api/workflow/{runID}/pause` |
 | `workflow.resume` | POST | `/api/workflow/{runID}/resume` |
@@ -89,7 +90,7 @@ Guidelines applied: `general/rust` (`GEN-RS-001`–`GEN-RS-020`),
 | `mcp.server.get` | GET | `/api/mcp/server/{name}` |
 | `mcp.server.set` | POST | `/api/mcp/server/{name}` |
 | `mcp.server.remove` | DELETE | `/api/mcp/server/{name}` |
-| `mcp.server.login` | POST | `/api/mcp/server/{name}/login` |
+| `mcp.server.login` | POST | `/api/mcp/server/{name}/connect` |
 | `mcp.server.logout` | POST | `/api/mcp/server/{name}/logout` |
 | `mcp.import.list` | GET | `/api/mcp/import` |
 | `mcp.import.run` | POST | `/api/mcp/import` |
@@ -106,7 +107,7 @@ Guidelines applied: `general/rust` (`GEN-RS-001`–`GEN-RS-020`),
 | `skill.settings.get` | GET | `/api/skill/settings` |
 | `skill.settings.set` | POST | `/api/skill/settings` |
 
-Kept: 85 of 94 operations.
+Kept: 86 of 94 operations.
 
 `plasma skill approve <folder>` approves a project skill locally, without an HTTP operation.
 
@@ -128,13 +129,20 @@ Task usage retains cumulative cost and tokens; `lastStepTokens` reports only the
 most recent model step with usage. The live agents panel shows that step rather
 than summing the prompt again on every tool round trip.
 
+`workflow.save` saves a run's journaled script under a reusable name in the
+project's `.plasma/workflows/` or the server user's `~/.plasma/workflows/`. It
+returns the saved definition without overwriting existing files. Dynamic Cascade
+plans cannot be saved as unrestricted scripts. The TUI refreshes
+discovery after saving. `workflow.start` accepts optional JSON `args`; when
+present, even `null`, it supplies the script's `args` instead of the legacy
+string `input`.
+
 MCP imports support Codex, opencode and Endurance.
 
 ## Deferred HTTP operations
 
 | Operation | Method | Path |
 | --- | --- | --- |
-| `workflow.save` | POST | `/api/workflow/{runID}/save` |
 | `agent.save` | POST | `/api/agent` |
 | `session.fork` | POST | `/api/session/{sessionID}/fork` |
 | `session.generate` | POST | `/api/session/{sessionID}/generate` |
@@ -144,7 +152,7 @@ MCP imports support Codex, opencode and Endurance.
 | `integration.command.connect` | POST | `/api/integration/{integrationID}/connect/command` |
 | `integration.command.status` | GET | `/api/integration/{integrationID}/connect/command/{attemptID}` |
 
-Deferred: 9 of 94 operations.
+Deferred: 8 of 94 operations.
 
 ## Kept events
 
@@ -268,13 +276,16 @@ None. A deferred surface emits no events because its emitters are deleted with i
 | `inspect` | client |
 | `workflows` | client |
 | `approvals` | client |
-| `ultracode` | client |
 | `compact` | client |
 | `review` | server skill |
 | `init` | server skill |
 | `skills` | client |
 
-Kept: 37 commands.
+Kept: 36 fixed commands.
+
+`/<workflow-name> [input]` launches a discovered workflow for the active session
+through the same script approval as `/workflows`. Extra text becomes the string
+input. Built-in slash commands, server commands and skills keep precedence.
 
 ## Deferred TUI commands
 

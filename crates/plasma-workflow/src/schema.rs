@@ -7,6 +7,9 @@ pub fn validate(schema: &Value, v: &Value) -> Result<(), String> {
 }
 
 fn check(schema: &Value, v: &Value, at: &str) -> Result<(), String> {
+    if schema == &Value::Bool(false) {
+        return Err(format!("{at}: forbidden by schema"));
+    }
     if let Some(allowed) = schema.get("enum").and_then(Value::as_array)
         && !allowed.contains(v)
     {

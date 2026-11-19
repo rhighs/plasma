@@ -21059,9 +21059,19 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
           }
         },
-        "description": "Start a workflow run owned by a session, by name or from a dynamic script or script path.",
+        "description": "Start a workflow run owned by a session, by name or from a dynamic script.",
         "summary": "Start workflow",
         "requestBody": {
           "content": {
@@ -21081,6 +21091,9 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "args": {
+                    "description": "Any JSON value. When present, including null, it takes precedence over input as the script's args."
                   },
                   "script": {
                     "anyOf": [
@@ -22114,7 +22127,7 @@
             }
           }
         },
-        "description": "Copy a run's script into the project or global workflows directory so it can be run by name.",
+        "description": "Save a run's journaled script as a named workflow in the project or global workflows directory. Existing files are not overwritten.",
         "summary": "Save workflow",
         "requestBody": {
           "content": {
@@ -22144,9 +22157,10 @@
                     ]
                   },
                   "overwrite": {
+                    "description": "The native server accepts false or null; replacing an existing workflow is not supported.",
                     "anyOf": [
                       {
-                        "type": "boolean"
+                        "const": false
                       },
                       {
                         "type": "null"

@@ -13,16 +13,24 @@ use plasma_workflow::{self as wf, AgentCall, AgentOut, Detail};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-use crate::notify::Note;
 use crate::{AgentSpec, Kernel, Result, ev, id, kind};
+use crate::{cascade, notify::Note};
 
 mod endurance;
 
 const PARALLEL: usize = 4;
 
+fn cascade_origin(history: &[Event]) -> Option<&str> {
+    history
+        .iter()
+        .find(|e| e.kind == wf::kind::STARTED)
+        .and_then(|e| e.data["cascade_turn"].as_str())
+}
+
 struct Flow {
     k: Kernel,
     sid: String,
+    cascade_turn: Option<String>,
 }
 
 impl wf::Runner for Flow {
@@ -48,11 +56,15 @@ impl wf::Runner for Flow {
                 prompt,
                 model: call.model,
             };
-            let r = self
-                .k
-                .run_agent_with_effort(&self.sid, spec, call.effort.as_deref(), &cancel)
-                .await
-                .map_err(|e| e.to_string())?;
+            let agent =
+                self.k
+                    .run_agent_with_effort(&self.sid, spec, call.effort.as_deref(), &cancel);
+            let r = if self.cascade_turn.is_some() {
+                cascade::CHILD_OF.scope(self.sid.clone(), agent).await
+            } else {
+                agent.await
+            }
+            .map_err(|e| e.to_string())?;
             if r.status != "completed" {
                 return Err(r.error.unwrap_or(r.status));
             }
@@ -79,8 +91,21 @@ impl wf::Runner for Flow {
         async move { endurance::invoke(Path::new("endurance"), &call, cancel).await }.boxed()
     }
 
-    fn record(&self, evs: Vec<NewEvent>) -> BoxFuture<'_, std::result::Result<(), String>> {
+    fn record(&self, mut evs: Vec<NewEvent>) -> BoxFuture<'_, std::result::Result<(), String>> {
         async move {
+            if let Some(turn) = &self.cascade_turn
+                && let Some(end) = evs.iter().find(|e| {
+                    matches!(
+                        e.kind.as_str(),
+                        wf::kind::COMPLETED | wf::kind::FAILED | wf::kind::CANCELLED
+                    )
+                })
+            {
+                let run = &end.aggregate_id;
+                let history = self.k.read().aggregate(run).map_err(|e| e.to_string())?;
+                let report = cascade::report(run, &history, end);
+                evs.extend(cascade::message(&self.sid, Some(turn), Some(run), &report));
+            }
             self.k
                 .append(evs)
                 .await
@@ -116,21 +141,65 @@ impl Kernel {
         def: wf::Def,
         input: Option<String>,
     ) -> Result<Detail> {
+        self.start_workflow_with_args(sid, def, input, None).await
+    }
+
+    pub async fn start_workflow_with_args(
+        &self,
+        sid: &str,
+        def: wf::Def,
+        input: Option<String>,
+        args: Option<Value>,
+    ) -> Result<Detail> {
+        self.launch_workflow(sid, def, input, args, None).await
+    }
+
+    pub(crate) async fn start_cascade(
+        &self,
+        sid: &str,
+        turn: &str,
+        def: wf::Def,
+        input: &str,
+    ) -> Result<Detail> {
+        self.launch_workflow(sid, def, Some(input.into()), None, Some(turn))
+            .await
+    }
+
+    async fn launch_workflow(
+        &self,
+        sid: &str,
+        def: wf::Def,
+        input: Option<String>,
+        args: Option<Value>,
+        cascade_turn: Option<&str>,
+    ) -> Result<Detail> {
         self.session(sid)?;
+        if self.cascade_child(sid)? {
+            return Err(crate::Error::Invalid(
+                "Cascade agents cannot start workflows".into(),
+            ));
+        }
         let start = wf::Start {
             run_id: id("wfr"),
             session_id: sid.to_owned(),
             def,
-            args: input.clone().map_or(Value::Null, Value::String),
+            args: args
+                .or_else(|| input.clone().map(Value::String))
+                .unwrap_or(Value::Null),
             input,
             parallel: PARALLEL,
         };
-        let link = ev(
+        let mut link = ev(
             sid,
             kind::WORKFLOW_LINKED,
             json!({ "run_id": start.run_id }),
         );
-        let evs = self.append(vec![link, wf::started(&start)]).await?;
+        let mut started = wf::started(&start);
+        if let Some(turn) = cascade_turn {
+            link.data["turn_id"] = json!(turn);
+            started.data["cascade_turn"] = json!(turn);
+        }
+        let evs = self.append(vec![link, started]).await?;
         let history: Vec<Event> = evs
             .into_iter()
             .filter(|e| e.aggregate_id == start.run_id)
@@ -142,6 +211,74 @@ impl Kernel {
             .insert(start.run_id.clone(), ctl.clone());
         self.spawn_workflow(start, history, ctl);
         Ok(detail)
+    }
+
+    pub async fn save_workflow(
+        &self,
+        sid: &str,
+        run_id: &str,
+        name: &str,
+        scope: &str,
+    ) -> Result<()> {
+        use std::io::Write as _;
+
+        let invalid = crate::Error::Invalid;
+        if name.is_empty()
+            || name.len() > 80
+            || !name.as_bytes()[0].is_ascii_alphanumeric()
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        {
+            return Err(invalid("Use 1–80 letters, numbers, hyphens or underscores for the workflow name; start with a letter or number".into()));
+        }
+        let s = self.session(sid)?;
+        let base = match scope {
+            "global" => crate::prompt::global().ok_or_else(|| invalid("HOME is not set".into()))?,
+            "project" => Path::new(&s.directory).join(".plasma"),
+            _ => return Err(invalid("Workflow scope must be project or global".into())),
+        };
+        let h = self.read().aggregate(run_id)?;
+        let start = wf::Start::from_history(&h, PARALLEL).map_err(invalid)?;
+        if start.session_id != sid {
+            return Err(invalid("The workflow belongs to another session".into()));
+        }
+        if cascade_origin(&h).is_some() {
+            return Err(invalid(
+                "Cascade plans cannot be saved as unrestricted workflows".into(),
+            ));
+        }
+        let mut script = start.def.script;
+        script.meta.name = name.into();
+        let meta =
+            serde_json::to_string_pretty(&script.meta).map_err(|e| invalid(e.to_string()))?;
+        let source = format!("export const meta = {meta};\n{}", script.body);
+        wf::parse(&source).map_err(invalid)?;
+        let name = name.to_owned();
+        tokio::task::spawn_blocking(move || {
+            let dir = base.join("workflows");
+            for path in [&base, &dir] {
+                match std::fs::symlink_metadata(path) {
+                    Ok(m) if !m.is_dir() => {
+                        return Err(invalid(format!("Not a real directory: {}", path.display())));
+                    }
+                    Ok(_) => (),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        std::fs::create_dir(path).map_err(|e| invalid(e.to_string()))?;
+                    }
+                    Err(e) => return Err(invalid(e.to_string())),
+                }
+            }
+            let mut file =
+                tempfile::NamedTempFile::new_in(&dir).map_err(|e| invalid(e.to_string()))?;
+            file.write_all(source.as_bytes())
+                .map_err(|e| invalid(e.to_string()))?;
+            file.persist_noclobber(dir.join(format!("{name}.js")))
+                .map_err(|e| invalid(e.to_string()))?;
+            Ok(())
+        })
+        .await
+        .map_err(|e| invalid(e.to_string()))?
     }
 
     pub async fn workflows(&self, sid: &str) -> Result<Vec<Detail>> {
@@ -218,6 +355,7 @@ impl Kernel {
         let flow = Flow {
             k: self.clone(),
             sid: start.session_id.clone(),
+            cascade_turn: cascade_origin(&history).map(str::to_owned),
         };
         let attempt = u32::try_from(
             history
@@ -232,6 +370,9 @@ impl Kernel {
             let title = start.def.script.meta.name.clone();
             let end = wf::run(&flow, start, &history, ctl).await;
             flow.k.live_workflows().remove(&run_id);
+            if flow.cascade_turn.is_some() {
+                return;
+            }
             let (status, body) = match end {
                 wf::End::Completed(Value::String(s)) => ("completed", s),
                 wf::End::Completed(v) => ("completed", v.to_string()),

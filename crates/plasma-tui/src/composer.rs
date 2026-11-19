@@ -140,6 +140,7 @@ fn trigger(state: &AppState) -> Option<(PopupKind, usize, usize, String)> {
 /// so labels, usage and mode strings are built only for the matches.
 enum Slash<'a> {
     Server(&'a plasma_protocol::CommandInfo),
+    Workflow(&'a plasma_protocol::WorkflowDefinition),
     Builtin(&'static plasma_tui_core::CommandSpec, &'static str),
 }
 
@@ -147,6 +148,7 @@ impl Slash<'_> {
     fn name(&self) -> &str {
         match self {
             Self::Server(command) => &command.name,
+            Self::Workflow(definition) => &definition.name,
             Self::Builtin(_, name) => name,
         }
     }
@@ -158,19 +160,34 @@ fn slash_items(state: &AppState, query: &str) -> Vec<PopupItem> {
         .commands
         .items
         .iter()
-        .filter(|command| commands::find(&command.name).is_none())
+        .filter(|command| command.name != "login" && commands::find(&command.name).is_none())
         .map(Slash::Server);
     let builtin = COMMANDS
         .iter()
         .filter(|spec| commands::available(state.unsupported, spec.name))
-        .flat_map(|spec| {
-            std::iter::once(Slash::Builtin(spec, spec.name)).chain(
-                spec.aliases
+        .map(|spec| Slash::Builtin(spec, spec.name));
+    let workflows = state
+        .active_session()
+        .into_iter()
+        .flat_map(|sid| state.workflow.definitions(sid))
+        .filter(|d| {
+            d.name != "login"
+                && !d.name.chars().any(char::is_whitespace)
+                && commands::find(&d.name).is_none()
+                && !plasma_tui_core::is_known_command(&state.catalog.commands.items, &d.name)
+                && !state
+                    .catalog
+                    .skills
+                    .items
                     .iter()
-                    .map(move |alias| Slash::Builtin(spec, alias)),
-            )
-        });
-    let matched = fuzzy::filter(server.chain(builtin).collect(), query, Slash::name);
+                    .any(|skill| skill.name == d.name)
+        })
+        .map(Slash::Workflow);
+    let matched = fuzzy::filter(
+        server.chain(builtin).chain(workflows).collect(),
+        query,
+        Slash::name,
+    );
     let modes = if matched.iter().any(|c| matches!(c, Slash::Builtin(..))) {
         state.modes()
     } else {
@@ -193,6 +210,19 @@ fn slash_items(state: &AppState, query: &str) -> Vec<PopupItem> {
                     (Some(args), None) => Some(args.clone()),
                     (None, d) => d.clone(),
                 },
+                known: true,
+                file: None,
+                mode: None,
+            },
+            Slash::Workflow(definition) => PopupItem {
+                value: definition.name.clone(),
+                label: format!("/{}", definition.name),
+                detail: Some(
+                    definition
+                        .description
+                        .clone()
+                        .unwrap_or_else(|| "workflow".into()),
+                ),
                 known: true,
                 file: None,
                 mode: None,

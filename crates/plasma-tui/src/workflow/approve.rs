@@ -24,6 +24,13 @@ pub fn dialog_lines(dialog: &ApprovalDialog, width: u16, theme: Theme) -> Vec<Li
             theme.style(TextRole::Faint),
         )),
     ];
+    if let Some(input) = &dialog.input {
+        lines.extend(wrap_text(
+            &format!("input: {}", sanitise(input)),
+            width,
+            theme.style(TextRole::Faint),
+        ));
+    }
     if dialog.phases.is_empty() {
         lines.push(Line::from(Span::styled(
             "no declared phases",

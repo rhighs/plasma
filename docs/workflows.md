@@ -61,14 +61,14 @@ The TUI has no key that retries a whole failed run.
 
 ### The save dialog
 
-`w` opens the save dialog for the run in view. Type a name: letters, digits, `.`, `_` and `-`, starting with a letter or a digit. `tab` switches the scope:
+`w` opens the save dialog for the run in view. Type a name of 1–80 ASCII letters, digits, underscores or hyphens, starting with a letter or digit. `tab` switches the scope:
 
 | Scope | Directory |
 |---|---|
 | project | `<project>/.plasma/workflows/` |
 | personal | `~/.plasma/workflows/` |
 
-The Rust server does not serve saving yet: `enter` shows the server's error.
+Press `enter` to save the run's script without overwriting an existing file. The TUI refreshes its definitions after saving; launch the saved workflow from the overlay or with `/<name>`.
 
 ### Launch approval
 
@@ -83,7 +83,15 @@ Launching a definition from the overlay asks for consent before the run starts. 
 
 An `always` answer is saved in the client's `state.toml` (mode 0600, under `$XDG_STATE_HOME/plasma/`) as project → workflow → script digest. The next launch of the same workflow in the same project starts without the dialog, while the digest still matches. If the script changes, the digest changes and the dialog opens again. Approvals saved by an earlier client, which used a 64-bit digest, never match and ask again. A built-in that has no script file gets a digest of its definition. `/approvals`, or `a` in the workflow surfaces, lists the saved approvals for the current project. `x` or `d` revokes one. See [settings](settings.md#statetoml).
 
-Only launches from the TUI ask for consent. A workflow that the agent starts through its workflow tool runs without this dialog.
+Only definition launches from the TUI use this dialog. Cascade asks separately through the session's question dialog.
+
+## Cascade
+
+Send a text prompt beginning with `cascade:`, for example `cascade: Review the caching code for stale-data risks and cite the relevant lines.` Cascade asks the session's model for a plan without offering any tools. It shows the full plan in the transcript, then asks you to approve it once or decline. Nothing runs unless you approve that plan; Cascade has no saved approval setting.
+
+One approval starts one native workflow linked to the conversation. It runs up to four independent review or planning steps in parallel. The agents can only `read`, `glob`, and `grep`, subject to normal file permissions. They cannot edit, run commands, use network tools, or delegate. The final report includes the run ID, the agents' findings and file citations as reported by those agents, and any step failures.
+
+Interrupt the turn to abandon a pending plan. After approval, use the normal workflow controls to pause, resume, or stop the run. Cascade plans cannot be saved as named workflows.
 
 ## Ultra
 

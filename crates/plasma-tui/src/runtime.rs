@@ -2649,8 +2649,7 @@ pub fn fullscreen_tail(
         .unwrap_or_default();
     let mut targets = vec![None; shown.len()];
     let rows = start.saturating_sub(head.len())..end.saturating_sub(head.len());
-    lines.extend(renderer.rows(&items, rows.clone()));
-    targets.extend(renderer.targets(&items, rows));
+    renderer.append_view(&items, rows, &mut lines, &mut targets);
     FullscreenTail { lines, targets }
 }
 

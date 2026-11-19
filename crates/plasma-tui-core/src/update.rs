@@ -15,9 +15,7 @@ use crate::settings::{Setting, step_theme};
 use crate::slash::{self, tell, warn};
 use crate::transcript::{MESSAGE_WINDOW, MessageKind, PAGE_SIZE, TranscriptMessage};
 use crate::transcript::{SkillLoadStatus, ToolInput, ToolStatus};
-use crate::workflow::{
-    ApprovalDecision, ApprovalDialog, WorkflowDialog, definition_digest, script_digest,
-};
+use crate::workflow::{ApprovalDecision, ApprovalDialog, WorkflowDialog, script_digest};
 use plasma_protocol::SessionInfo;
 use plasma_protocol::{
     Event, FinishReason, FormInfo, InboxUser, ModelRef, PermissionRequest, StructuredError,
@@ -368,13 +366,15 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         Msg::WorkflowScriptLoaded {
             session_id,
             workflow,
+            input,
             script,
-        } => launch(state, &session_id, &workflow, Some(script), None),
+        } => launch(state, &session_id, &workflow, input, Some(script), None),
         Msg::WorkflowScriptFailed {
             session_id,
             workflow,
+            input,
             message,
-        } => launch(state, &session_id, &workflow, None, Some(message)),
+        } => launch(state, &session_id, &workflow, input, None, Some(message)),
         Msg::WorkflowStarted(run) => {
             let active_session = state.active_session.clone();
             state.workflow.set_dialog(None);
@@ -773,7 +773,7 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     .map(|row| row.id);
                 match (setting, id.as_deref()) {
                     (Some(setting), _) => change_setting(state, setting, delta.signum()),
-                    (None, Some(id @ ("info:fast" | "info:ultracode" | "info:reasoning here"))) => {
+                    (None, Some(id @ ("info:fast" | "info:reasoning here"))) => {
                         session_setting(state, id)
                     }
                     (None, Some(id)) if id.starts_with("skill:") => session_setting(state, id),
@@ -1045,7 +1045,7 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             if attempt.mode == "code" {
                 message.push_str(&format!(
-                    "; or paste the code or redirect URL: /login {integration} <code>"
+                    "; or paste the code or redirect URL: /connect {integration} <code>"
                 ));
                 state.oauth = Some(crate::app::OAuthCode {
                     integration: integration.clone(),
@@ -1133,7 +1133,6 @@ fn session_setting(state: &mut AppState, id: &str) -> Vec<Effect> {
         "info:effort" => slash::run_named(state, "effort"),
         "info:agent" => slash::run_named(state, "agents"),
         "info:fast" => slash::run_named(state, "fast"),
-        "info:ultracode" => slash::run_named(state, "ultracode"),
         "info:reasoning here" => {
             if let Some(session_id) = state.active_session.clone() {
                 state.overlays.toggle_reasoning(&session_id);
@@ -1632,7 +1631,7 @@ fn overlay_accept(state: &mut AppState) -> Vec<Effect> {
             if interactive {
                 return slash::connect_interactive(state, &row.id);
             }
-            state.composer.set_draft(format!("/login {} ", row.id));
+            state.composer.set_draft(format!("/connect {} ", row.id));
             Vec::new()
         }
         Overlay::Themes => {
@@ -1656,7 +1655,7 @@ fn overlay_accept(state: &mut AppState) -> Vec<Effect> {
                 let Some(session_id) = state.active_session().map(str::to_string) else {
                     return Vec::new();
                 };
-                return launch_definition(state, &session_id, &row.id);
+                return launch_definition(state, &session_id, &row.id, None);
             }
             open_workflow(state, row.id)
         }
@@ -1671,16 +1670,19 @@ fn overlay_accept(state: &mut AppState) -> Vec<Effect> {
 /// bytes the digest covers. The start carries that digest and the server
 /// refuses it when the file changed, so an edited file cannot slip through an
 /// older approval or the open dialog.
-fn launch_definition(state: &mut AppState, session_id: &str, workflow: &str) -> Vec<Effect> {
-    let Some(definition) = state.workflow.definition(session_id, workflow) else {
+pub(crate) fn launch_definition(
+    state: &mut AppState,
+    session_id: &str,
+    workflow: &str,
+    input: Option<String>,
+) -> Vec<Effect> {
+    if state.workflow.definition(session_id, workflow).is_none() {
         return Vec::new();
-    };
-    if definition.path.is_none() {
-        return launch(state, session_id, workflow, None, None);
     }
     vec![Effect::ReadWorkflowScript {
         session_id: session_id.to_string(),
         workflow: workflow.to_string(),
+        input,
     }]
 }
 
@@ -1791,7 +1793,6 @@ fn workflow_save_submit(state: &mut AppState) -> Vec<Effect> {
         run_id: dialog.run_id,
         name,
         scope: dialog.scope,
-        overwrite: dialog.overwrite,
     }]
 }
 
@@ -1806,7 +1807,7 @@ fn workflow_approval(state: &mut AppState, decision: ApprovalDecision) -> Vec<Ef
     }
     // Consent covers bytes the operator saw; a script the server could not
     // read has none to approve.
-    if dialog.script_error.is_some() {
+    if dialog.script.is_none() {
         state.workflow.set_dialog(None);
         note(
             state,
@@ -1824,10 +1825,10 @@ fn workflow_approval(state: &mut AppState, decision: ApprovalDecision) -> Vec<Ef
     }
     state.workflow.set_dialog(None);
     effects.push(Effect::StartWorkflow {
-        digest: dialog.script.as_ref().map(|_| dialog.digest.clone()),
+        digest: Some(dialog.digest),
         session_id: dialog.session_id,
         workflow: dialog.workflow,
-        input: None,
+        input: dialog.input,
     });
     effects
 }
@@ -1837,9 +1838,13 @@ fn launch(
     state: &mut AppState,
     session_id: &str,
     workflow: &str,
+    input: Option<String>,
     script: Option<String>,
     script_error: Option<String>,
 ) -> Vec<Effect> {
+    if state.active_session() != Some(session_id) {
+        return Vec::new();
+    }
     let Some(definition) = state.workflow.definition(session_id, workflow).cloned() else {
         state.workflow.set_dialog(None);
         note(
@@ -1849,21 +1854,22 @@ fn launch(
         return Vec::new();
     };
     let project = state.location.directory().unwrap_or_default().to_string();
-    let digest = match &script {
-        Some(script) => script_digest(script),
-        None => definition_digest(&definition),
-    };
-    if state
-        .workflow
-        .approvals()
-        .allows(&project, workflow, &digest)
+    let digest = script.as_deref().map(script_digest).unwrap_or_default();
+    if script.is_some()
+        && state
+            .workflow
+            .approvals()
+            .allows(&project, workflow, &digest)
     {
         return vec![Effect::StartWorkflow {
             session_id: session_id.to_string(),
             workflow: workflow.to_string(),
-            input: None,
-            digest: script.as_ref().map(|_| digest),
+            input,
+            digest: Some(digest),
         }];
+    }
+    if state.overlays.top() != Some(Overlay::Workflows) {
+        state.overlays.push(Overlay::Workflows);
     }
     state
         .workflow
@@ -1871,6 +1877,7 @@ fn launch(
             session_id: session_id.to_string(),
             workflow: workflow.to_string(),
             project,
+            input,
             phases: definition.phases.clone(),
             script,
             script_error,
@@ -2303,11 +2310,11 @@ fn direct_prompt(state: &AppState, session_id: &str, id: &str) -> bool {
         .any(|entry| entry.direct && entry.session_id == session_id && entry.prompt_id == id)
 }
 
-/// A prompt of just `clear`, `exit` or `quit` stays a prompt, but the
+/// A prompt of just `exit` stays a prompt, but the
 /// operator most likely meant the command; say how to run it.
 fn command_word_hint(state: &mut AppState, text: &str) {
     let word = text.trim();
-    if !matches!(word, "clear" | "exit" | "quit") {
+    if word != "exit" {
         return;
     }
     tell(
@@ -2661,7 +2668,7 @@ fn reject_prompt(state: &mut AppState, client_id: &str, reason: &str) -> Vec<Eff
     }
     if state.catalog.models.loaded && !state.catalog.models.items.iter().any(|m| m.enabled) {
         state.notice = Some(Notice::error(
-            "no provider is connected: /connect chatgpt, or /login <cell> <key>, then retry"
+            "no provider is connected: /connect chatgpt, or /connect <cell> <key>, then retry"
                 .to_string(),
         ));
         return Vec::new();

@@ -574,6 +574,27 @@ impl Renderer {
         out
     }
 
+    pub fn append_view(
+        &self,
+        items: &[Item<'_>],
+        range: Range<usize>,
+        lines: &mut Vec<Line<'static>>,
+        targets: &mut Vec<Option<Fold>>,
+    ) {
+        self.visit(items, range, |row| {
+            lines.push(
+                row.map_or_else(Line::default, |(cached, index)| cached.lines[index].clone()),
+            );
+            targets.push(row.and_then(|(cached, index)| {
+                cached
+                    .targets
+                    .iter()
+                    .find(|(rows, _)| rows.contains(&index))
+                    .map(|(_, fold)| fold.clone())
+            }));
+        });
+    }
+
     /// Walk the joined rows in `range`: an item's row as its rendering and
     /// the row's index in it, or `None` for the blank row between items.
     fn visit(

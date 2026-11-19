@@ -1018,7 +1018,7 @@ impl<'a> Model<'a> {
             parts.extend(key("workflow.filter", "f", &verb));
         }
         parts.push("esc back".to_string());
-        if run.is_some_and(|run| run.path.is_some()) {
+        if run.is_some_and(|run| run.source != plasma_protocol::WorkflowSource::Dynamic) {
             parts.extend(key("workflow.save", "s", "save"));
         }
         Line::from(Span::styled(

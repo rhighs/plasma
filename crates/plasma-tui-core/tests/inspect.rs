@@ -35,7 +35,7 @@ fn loaded(state: &mut AppState) -> R {
 }
 
 #[test]
-fn inspect_fetches_context_and_servers_while_context_command_is_unchanged() -> R {
+fn inspect_fetches_context_and_servers() -> R {
     let mut state = common::ready();
     let effects = common::submitted(&mut state, "/inspect");
     assert!(
@@ -46,10 +46,6 @@ fn inspect_fetches_context_and_servers_while_context_command_is_unchanged() -> R
     loaded(&mut state)?;
     assert!(matches!(&state.inspect_context, Some((id, Ok(_))) if id == "ses_1"));
     update(&mut state, Msg::PopOverlay);
-    let effects = common::submitted(&mut state, "/context");
-    assert!(
-        matches!(effects.as_slice(), [Effect::FetchContext { session_id }] if session_id == "ses_1")
-    );
     let effects = common::submitted(&mut state, "/inspect");
     assert!(matches!(
         effects.as_slice(),

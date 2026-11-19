@@ -384,10 +384,16 @@ async fn the_workflow_script_is_read_through_the_server_and_its_digest_starts_th
         Effect::ReadWorkflowScript {
             session_id: "ses_1".to_string(),
             workflow: "review".to_string(),
+            input: Some("review the parser".into()),
         },
     )
     .await;
-    let Msg::WorkflowScriptLoaded { script: read, .. } = loaded else {
+    let Msg::WorkflowScriptLoaded {
+        script: read,
+        input,
+        ..
+    } = loaded
+    else {
         return Err(format!("expected the script, got {loaded:?}").into());
     };
     assert_eq!(read, script);
@@ -397,7 +403,7 @@ async fn the_workflow_script_is_read_through_the_server_and_its_digest_starts_th
         Effect::StartWorkflow {
             session_id: "ses_1".to_string(),
             workflow: "review".to_string(),
-            input: None,
+            input,
             digest: Some(plasma_tui_core::script_digest(&read)),
         },
     )
@@ -413,6 +419,8 @@ async fn the_workflow_script_is_read_through_the_server_and_its_digest_starts_th
     );
     assert_eq!(requests[1].body["digest"], Value::String(digest));
     assert_eq!(requests[1].body["workflow"], "review");
+    assert_eq!(requests[1].body["input"], "review the parser");
+    assert!(requests[1].body.get("args").is_none());
     assert!(requests[1].body.get("script").is_none());
     Ok(())
 }

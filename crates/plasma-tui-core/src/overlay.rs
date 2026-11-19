@@ -779,14 +779,6 @@ pub fn help_rows(state: &AppState) -> Vec<Row> {
                 format!("/{} {}", spec.name, spec.args)
             };
             let mut detail = spec.description.to_string();
-            if !spec.aliases.is_empty() {
-                let aliases: Vec<String> = spec
-                    .aliases
-                    .iter()
-                    .map(|alias| format!("/{alias}"))
-                    .collect();
-                detail.push_str(&format!(" (also {})", aliases.join(", ")));
-            }
             if let (Some(keybind), Some(chord)) = (spec.keybind, spec.chord)
                 && let Some(label) = chord_label(state, keybind, chord)
             {
@@ -1394,7 +1386,6 @@ pub fn settings_rows(state: &AppState) -> Vec<Row> {
         ("model", "models"),
         ("effort", "effort"),
         ("fast", "fast"),
-        ("ultracode", "ultracode"),
         ("goal", "goal"),
         ("agent", "agents"),
     ]

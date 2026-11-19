@@ -88,7 +88,6 @@ impl AppState {
         };
         let mut rows = vec![
             ("fast", ModeState::flag(footer.fast)),
-            ("ultracode", ModeState::flag(self.session_flag("ultracode"))),
             ("goal", goal),
             ("theme", ModeState::value(self.settings.theme_name())),
             ("mode", ModeState::value(screen_label(self.screen))),

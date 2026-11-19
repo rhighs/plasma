@@ -6,6 +6,7 @@ pub mod agent;
 mod bgshell;
 pub mod bindings;
 pub mod cache;
+mod cascade;
 mod compact;
 mod context;
 mod goal;
@@ -666,19 +667,22 @@ impl Kernel {
         let sid = session_id()?;
         let slug = (s.parent_id.is_some() || s.agent.is_some())
             .then(|| agent::slug(s.agent.as_deref().unwrap_or(&s.title), &sid));
-        self.append(vec![ev(
-            &sid,
-            kind::SESSION_CREATED,
-            json!({
-                "parent_id": s.parent_id,
-                "title": s.title,
-                "directory": s.directory,
-                "model": s.model,
-                "agent": s.agent,
-                "slug": slug,
-            }),
-        )])
-        .await?;
+        let mut data = json!({
+            "parent_id": s.parent_id,
+            "title": s.title,
+            "directory": s.directory,
+            "model": s.model,
+            "agent": s.agent,
+            "slug": slug,
+        });
+        if cascade::CHILD_OF
+            .try_with(|parent| s.parent_id.as_ref() == Some(parent))
+            .unwrap_or(false)
+        {
+            data[cascade::MARK] = json!(true);
+        }
+        self.append(vec![ev(&sid, kind::SESSION_CREATED, data)])
+            .await?;
         self.emit(
             &sid,
             Lifecycle::SessionStarted(SessionStartedParams {
@@ -862,8 +866,16 @@ impl Kernel {
         {
             return Err(Error::QueueFull(sid.to_owned()));
         }
+        let is_cascade = job.synthetic.is_none()
+            && job.command.is_none()
+            && !self.cascade_child(sid)?
+            && cascade::request(text).is_some();
+        if is_cascade {
+            job.steer = false;
+        }
         let intent = if job.steer { "steer" } else { "queue" };
-        if job.synthetic.is_none() && job.command.is_none() && s.parent_id.is_none() {
+        if !is_cascade && job.synthetic.is_none() && job.command.is_none() && s.parent_id.is_none()
+        {
             job.agent = agent::mentioned(&agent::defs(Path::new(&s.directory)), text)
                 .map(|d| d.name.clone());
             job.steer &= job.agent.is_none();
@@ -1459,6 +1471,9 @@ fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
     let read = store.reader()?;
     let mut queued = Vec::new();
     for s in read.sessions()?.val {
+        if s.parent_id.is_some() && s.status != "running" {
+            continue;
+        }
         let evs = read.aggregate(&s.id)?;
         if s.status == "running" {
             let turn_id = evs

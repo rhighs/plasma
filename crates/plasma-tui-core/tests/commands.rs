@@ -66,13 +66,12 @@ fn agent(id: &str, mode: &str, hidden: bool) -> Result<AgentInfo, Box<dyn std::e
 }
 
 #[test]
-fn every_name_and_alias_is_unique() {
+fn every_name_is_unique() {
     let mut seen = BTreeSet::new();
     for spec in COMMANDS {
-        for name in std::iter::once(spec.name).chain(spec.aliases.iter().copied()) {
-            assert!(seen.insert(name), "/{name} is listed twice");
-            assert_eq!(plasma_tui_core::commands::find(name), Some(spec));
-        }
+        let name = spec.name;
+        assert!(seen.insert(name), "/{name} is listed twice");
+        assert_eq!(plasma_tui_core::commands::find(name), Some(spec));
     }
 }
 
@@ -82,7 +81,7 @@ fn latest_follows_retained_output_without_sending_a_prompt() {
     state.scroll.measure(100, 8);
     state.scroll.scroll(-20);
     assert!(!state.scroll.following());
-    assert!(submitted(&mut state, "/latest").is_empty());
+    assert!(update(&mut state, Msg::FollowTranscript).is_empty());
     assert!(state.scroll.following());
     assert!(state.composer.draft().is_empty());
     assert!(state.overlays.is_empty());
@@ -91,22 +90,13 @@ fn latest_follows_retained_output_without_sending_a_prompt() {
 #[test]
 fn a_word_without_a_slash_stays_a_prompt() {
     let mut state = ready();
-    let effects = submitted(&mut state, "clear");
+    let effects = submitted(&mut state, "new");
     assert!(
-        matches!(effects.as_slice(), [Effect::AdmitPrompt { text, .. }] if text == "clear"),
+        matches!(effects.as_slice(), [Effect::AdmitPrompt { text, .. }] if text == "new"),
         "{effects:?}"
     );
-    assert_eq!(
-        last_notice(&state),
-        "clear was sent as a prompt; /clear runs the command"
-    );
     submitted(&mut state, "clear the cache please");
-    assert_eq!(
-        notices(&state).len(),
-        1,
-        "a sentence gets no hint: {:?}",
-        notices(&state)
-    );
+    assert!(notices(&state).is_empty());
 }
 
 #[test]
@@ -171,7 +161,7 @@ fn help_opens_the_grouped_sheet_generated_from_the_manifest() {
         .and_then(|row| row.detail.clone())
         .unwrap_or_default();
     assert!(sessions.starts_with("ctrl+s · "), "{sessions}");
-    assert!(sessions.contains("(also /resume, /continue)"), "{sessions}");
+    assert!(!sessions.contains("(also "), "{sessions}");
     assert!(rows.iter().any(|row| {
         row.id == "key:session.interrupt"
             && row.title == "esc"
@@ -222,29 +212,26 @@ fn new_leaves_the_session_and_the_next_prompt_carries_its_agent_and_model() -> T
 }
 
 #[test]
-fn reset_matches_clear_and_carries_the_session() -> Test {
-    for command in ["/clear", "/reset"] {
-        let mut state = ready();
-        update(
-            &mut state,
-            Msg::SessionLoaded(Box::new(session_info("ses_1", None, "one", 1.0, 0.0)?)),
-        );
-        assert_eq!(submitted(&mut state, command), vec![Effect::ClearScreen]);
-        assert_eq!(state.active_session(), None);
-        assert_eq!(
-            submitted(&mut state, "next task"),
-            vec![Effect::CreateSession {
-                text: "next task".to_string(),
-                agent: Some("build".to_string()),
-                model: Some(ModelRef {
-                    id: "m".to_string(),
-                    provider_id: "p".to_string(),
-                    variant: None,
-                }),
-            }]
-        );
+fn retired_commands_are_absent_and_old_login_never_submits() {
+    for name in [
+        "clear",
+        "reset",
+        "resume",
+        "q",
+        "status",
+        "context",
+        "fullscreen",
+        "inline",
+        "latest",
+        "save-agent-global",
+        "login",
+    ] {
+        assert!(plasma_tui_core::commands::find(name).is_none(), "/{name}");
     }
-    Ok(())
+    let mut state = ready();
+    assert!(submitted(&mut state, "/login openai secret-key").is_empty());
+    assert!(state.composer.draft().is_empty());
+    assert_eq!(last_notice(&state), "Use /connect instead of /login");
 }
 
 #[test]
@@ -496,7 +483,7 @@ fn undo_takes_back_the_newest_delivered_prompt_and_restores_its_text() -> Test {
             common::assistant_message("msg_4", 4.0, "also done")?,
         ],
     );
-    let effects = submitted(&mut state, "/revert");
+    let effects = submitted(&mut state, "/undo");
     assert_eq!(
         effects,
         vec![Effect::Undo {
@@ -772,7 +759,7 @@ fn connect_runs_oauth_and_a_code_finishes_it() -> Test {
             .any(|text| text.contains("https://example.test/device"))
     );
     assert_eq!(
-        submitted(&mut state, "/login copilot ABCD-1234"),
+        submitted(&mut state, "/connect copilot ABCD-1234"),
         vec![Effect::CompleteOAuth {
             integration: "copilot".to_string(),
             attempt: "att_1".to_string(),

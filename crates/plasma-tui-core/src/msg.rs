@@ -150,6 +150,7 @@ pub enum Msg {
     WorkflowScriptLoaded {
         session_id: String,
         workflow: String,
+        input: Option<String>,
         script: String,
     },
     /// Reading a definition's script failed; the approval still shows the
@@ -157,6 +158,7 @@ pub enum Msg {
     WorkflowScriptFailed {
         session_id: String,
         workflow: String,
+        input: Option<String>,
         message: String,
     },
     /// The server accepted a launch.
@@ -516,6 +518,7 @@ pub enum Effect {
     ReadWorkflowScript {
         session_id: String,
         workflow: String,
+        input: Option<String>,
     },
     /// `digest` is the SHA-256 of the approved script; the server refuses the
     /// start when the file no longer has it. A built-in has none.
@@ -548,7 +551,6 @@ pub enum Effect {
         run_id: String,
         name: String,
         scope: SaveScope,
-        overwrite: bool,
     },
     PersistApprovals(Approvals),
     FetchWorkflow {
