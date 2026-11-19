@@ -183,10 +183,13 @@ fn a_no_model_rejection_opens_the_picker_and_resends_after_the_pick() -> Test {
 
     let resent = update(
         &mut state,
-        Msg::ModelSelectionSaved(Ok(plasma_protocol::ModelSelection {
-            revision: 1,
-            model: parse_model_slug("chatgpt/gpt-x"),
-        })),
+        Msg::ModelSelectionSaved {
+            session_id: Some("ses_1".into()),
+            result: Ok(plasma_protocol::ModelSelection {
+                revision: 1,
+                model: parse_model_slug("chatgpt/gpt-x"),
+            }),
+        },
     );
     assert!(matches!(
         resent.as_slice(),

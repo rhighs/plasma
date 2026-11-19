@@ -125,12 +125,14 @@ impl AppState {
                 })
         });
         let step_model = newest.and_then(|assistant| assistant.model.as_ref().map(model_slug));
-        let selected = match &self.model_selection {
-            Some(selection) => selection.model.as_ref().map(model_slug),
-            None => summary
+        let selected = match session_id {
+            Some(_) => summary
                 .and_then(|summary| summary.model.clone())
-                .or_else(|| step_model.clone())
-                .or_else(|| self.location.config.model.clone()),
+                .or_else(|| step_model.clone()),
+            None => match &self.model_selection {
+                Some(selection) => selection.model.as_ref().map(model_slug),
+                None => self.location.config.model.clone(),
+            },
         };
         let slug = selected.map(|slug| self.with_effort(slug));
         let context_model = step_model.as_deref().or(slug.as_deref());

@@ -239,6 +239,9 @@ impl Translator {
                     )]
                 })
                 .unwrap_or_default(),
+            kind::SESSION_UPDATED if d["model"].is_string() => {
+                vec![("session.model.updated", json!({ "sessionID": sid }))]
+            }
             kind::SESSION_UPDATED if d.get("metadata").is_some() => vec![(
                 "session.updated",
                 json!({ "sessionID": sid, "metadata": d["metadata"] }),

@@ -562,6 +562,18 @@ impl Reader {
         Ok(out)
     }
 
+    pub fn legacy_sessions_without_model(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT s.id FROM sessions s JOIN events e
+             ON e.aggregate_id = s.id AND e.aggregate_seq = 0
+             WHERE s.model IS NULL AND e.type = 'session.created'
+             AND json_extract(e.data, '$.model_scoped') IS NULL",
+        )?;
+        Ok(stmt
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn model_selection(&self) -> Result<Option<Event>> {
         let mut stmt = self.conn.prepare_cached(&format!(
             "{EVENT_SELECT} WHERE aggregate_id = 'settings:model' ORDER BY aggregate_seq DESC LIMIT 1"

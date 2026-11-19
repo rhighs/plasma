@@ -640,14 +640,27 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             apply_model_selection(state, selection);
             Vec::new()
         }
-        Msg::ModelSelectionSaved(Ok(selection)) => {
-            apply_model_selection(state, selection);
-            match state.model_retry.take() {
-                Some(rejection_id) => retry_prompt(state, &rejection_id),
-                None => Vec::new(),
+        Msg::ModelSelectionSaved {
+            session_id,
+            result: Ok(selection),
+        } => {
+            if let Some(session_id) = &session_id {
+                if let Some(model) = selection.model {
+                    state.sessions.set_model(session_id, model);
+                }
+            } else {
+                apply_model_selection(state, selection);
             }
+            if session_id.as_deref() == state.active_session()
+                && let Some(rejection_id) = state.model_retry.take()
+            {
+                return retry_prompt(state, &rejection_id);
+            }
+            Vec::new()
         }
-        Msg::ModelSelectionSaved(Err(error)) => {
+        Msg::ModelSelectionSaved {
+            result: Err(error), ..
+        } => {
             warn(state, &error);
             Vec::new()
         }
@@ -2061,8 +2074,8 @@ pub(crate) fn switch_model(
         provider_id: provider_id.to_string(),
         variant,
     };
-    let _ = state;
     vec![Effect::SelectModel(plasma_protocol::ModelSelectionUpdate {
+        session_id: state.active_session.clone(),
         model: Some(model),
         effort: None,
     })]
@@ -2762,6 +2775,14 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         "server.connected" => connected(state),
         "stream.reset" => resync(state),
         "model.selected" => vec![Effect::FetchModelSelection],
+        "session.model.updated" => match decode::<SessionRef>(event) {
+            Some(data) if state.active_session() == Some(&data.session_id) => {
+                vec![Effect::FetchSession {
+                    session_id: data.session_id,
+                }]
+            }
+            _ => Vec::new(),
+        },
         "session.step.started" => match decode::<StepStarted>(event) {
             Some(data) => step_started(state, event, &data),
             None => Vec::new(),

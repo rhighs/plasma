@@ -1989,30 +1989,41 @@ async fn a_request_carries_the_models_output_cap_and_the_configured_effort() -> 
 }
 
 #[tokio::test]
-async fn model_and_effort_choices_apply_to_existing_sessions_and_survive_restart() -> Test {
+async fn model_and_effort_stay_local_and_seed_new_sessions_after_restart() -> Test {
     let e = env()?;
-    let (url, bodies) = serve(vec![text("a"), text("b")]).await?;
+    let (url, bodies) = serve(vec![text("a"), text("b"), text("c"), text("d")]).await?;
     let config = || {
-        let mut config = cfg(&e.data, &url);
-        config.cells[0].models[1].efforts = Some(vec![Effort::LOW, Effort::HIGH]);
-        config
+        let mut c = cfg(&e.data, &url);
+        c.cells[0].models[0].efforts = Some(vec![Effort::LOW, Effort::HIGH]);
+        c.cells[0].models[1].efforts = Some(vec![Effort::LOW, Effort::HIGH]);
+        c
     };
     let (k, first, mut rx) = open(&e, config()).await?;
     let second = session(&k, &e).await?;
-    let (model_revision, _) = k.select_model(Some("fake/m2"), None).await?;
-    let (effort_revision, _) = k.select_model(None, Some("low")).await?;
-    assert!(effort_revision > model_revision);
+    k.select_model_for(Some(&first), Some("fake/m2"), None)
+        .await?;
+    k.select_model_for(Some(&first), None, Some("low")).await?;
     turn(&k, &mut rx, &first, "r1", "one").await?;
     k.shutdown().await;
 
     let k = Kernel::open(&e.data, config())?;
     let mut rx = k.subscribe();
+    let third = session(&k, &e).await?;
+    k.select_model_for(Some(&second), None, Some("high"))
+        .await?;
+    assert_eq!(k.model_selection()?.1.as_deref(), Some("fake/m2#high"));
     turn(&k, &mut rx, &second, "r2", "two").await?;
+    turn(&k, &mut rx, &third, "r3", "three").await?;
+    turn(&k, &mut rx, &first, "r4", "four").await?;
     let requests = bodies_of(&bodies)?;
-    assert_eq!(requests.len(), 2);
-    for request in requests {
-        assert_eq!(request["model"], "m2");
-        assert_eq!(request["reasoning_effort"], "low");
+    assert_eq!(requests.len(), 4);
+    for (request, (model, effort)) in
+        requests
+            .iter()
+            .zip([("m2", "low"), ("m1", "high"), ("m2", "low"), ("m2", "low")])
+    {
+        assert_eq!(request["model"], model);
+        assert_eq!(request["reasoning_effort"], effort);
     }
     k.shutdown().await;
     Ok(())

@@ -333,7 +333,10 @@ pub enum Msg {
     /// Switch the session switcher between every directory and this one.
     SessionsScope,
     ModelSelectionLoaded(plasma_protocol::ModelSelection),
-    ModelSelectionSaved(Result<plasma_protocol::ModelSelection, String>),
+    ModelSelectionSaved {
+        session_id: Option<String>,
+        result: Result<plasma_protocol::ModelSelection, String>,
+    },
     /// Scroll the request zone without changing the answer target.
     ScrollRequests {
         delta: isize,

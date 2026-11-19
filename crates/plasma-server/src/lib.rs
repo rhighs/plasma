@@ -350,7 +350,11 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
             let model = body.get("model").and_then(view::model_slug);
             let (revision, model) = app
                 .k
-                .select_model(model.as_deref(), update.effort.as_deref())
+                .select_model_for(
+                    update.session_id.as_deref(),
+                    model.as_deref(),
+                    update.effort.as_deref(),
+                )
                 .await?;
             Ok(json!({ "revision": revision, "model": model.as_deref().map(view::model_ref) }))
         }

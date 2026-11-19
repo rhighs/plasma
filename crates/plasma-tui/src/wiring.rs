@@ -740,12 +740,13 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             .model_selection()
             .await
             .map_or(Msg::ActionCompleted, Msg::ModelSelectionLoaded),
-        Effect::SelectModel(update) => Msg::ModelSelectionSaved(
-            client
+        Effect::SelectModel(update) => Msg::ModelSelectionSaved {
+            result: client
                 .select_model(&update)
                 .await
                 .map_err(|e| e.to_string()),
-        ),
+            session_id: update.session_id,
+        },
         Effect::ReplyPermission {
             session_id,
             request_id,

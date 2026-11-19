@@ -165,7 +165,7 @@ Deferred: 8 of 94 operations.
 | `form.replied` | SSE live or durable |
 | `permission.asked` | SSE live or durable |
 | `permission.replied` | SSE live or durable |
-| `model.selected` | Durable notification to reload the shared model selection |
+| `model.selected` | Durable notification to reload the remembered selection for new sessions |
 | `server.connected` | SSE live or durable |
 | `session.execution.failed` | SSE live or durable |
 | `session.execution.interrupted` | SSE live or durable |
@@ -187,6 +187,7 @@ Deferred: 8 of 94 operations.
 | `session.step.ended` | SSE live or durable |
 | `session.step.failed` | SSE live or durable |
 | `session.step.started` | SSE live or durable |
+| `session.model.updated` | Reload effective model and effort in the affected session |
 | `session.step.streamed` | SSE live or durable |
 | `session.text.delta` | SSE live or durable |
 | `session.text.ended` | SSE live or durable |
@@ -206,7 +207,7 @@ Deferred: 8 of 94 operations.
 | `workflow.run.updated` | SSE live or durable |
 | `workflow.step.updated` | SSE live or durable |
 
-Kept: 43 events. There are no deferred events: every event the TUI reducer
+Kept: 44 events. There are no deferred events: every event the TUI reducer
 handles belongs to the conversation loop or orchestration. The skill lifecycle
 events (`skill.loading`, `skill.loaded`, `skill.failed`, `skill.canceled`)
 update the [skill status line](tui-interfaces.md#skill-invocations).

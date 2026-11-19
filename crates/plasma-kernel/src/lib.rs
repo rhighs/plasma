@@ -425,6 +425,7 @@ impl Kernel {
         let drops = Arc::new(AtomicU64::new(0));
         let hooks = hooks(&cfg)?;
         let mut store = Store::open(dir)?;
+        pin_legacy_session_models(&mut store, cfg.model.as_deref())?;
         let mut queued = recover(&mut store)?;
         let resume = task::recover(&mut store)?;
         workflow::recover(&mut store)?;
@@ -667,9 +668,13 @@ impl Kernel {
     }
 
     pub async fn create(&self, s: NewSession) -> Result<String> {
-        if let Some(m) = &s.model {
-            self.resolve(m).await?;
-        }
+        let model = match &s.model {
+            Some(m) => {
+                self.resolve(m).await?;
+                Some(m.clone())
+            }
+            None => self.model_selection()?.1,
+        };
         let sid = session_id()?;
         let slug = (s.parent_id.is_some() || s.agent.is_some())
             .then(|| agent::slug(s.agent.as_deref().unwrap_or(&s.title), &sid));
@@ -677,7 +682,8 @@ impl Kernel {
             "parent_id": s.parent_id,
             "title": s.title,
             "directory": s.directory,
-            "model": s.model,
+            "model": model,
+            "model_scoped": true,
             "agent": s.agent,
             "slug": slug,
         });
@@ -1115,24 +1121,7 @@ impl Kernel {
 
     /// Applies from the next step on.
     pub async fn set_model(&self, sid: &str, model: &str) -> Result<()> {
-        self.session(sid)?;
-        self.select_model(Some(model), None).await?;
-        self.append(vec![ev(
-            sid,
-            kind::SESSION_UPDATED,
-            json!({ "model": model }),
-        )])
-        .await?;
-        self.emit(
-            sid,
-            Lifecycle::ModelChanged(ModelChangedParams {
-                session_id: Some(sid.to_owned()),
-                run_id: None,
-                agent_id: None,
-                model: model_ref(model),
-                previous_model: None,
-            }),
-        );
+        self.select_model_for(Some(sid), Some(model), None).await?;
         Ok(())
     }
 
@@ -1446,51 +1435,83 @@ impl Kernel {
         model: Option<&str>,
         effort: Option<&str>,
     ) -> Result<(i64, Option<String>)> {
+        self.select_model_for(None, model, effort).await
+    }
+
+    pub async fn select_model_for(
+        &self,
+        sid: Option<&str>,
+        model: Option<&str>,
+        effort: Option<&str>,
+    ) -> Result<(i64, Option<String>)> {
         let _guard = self.inner.model_selection.lock().await;
-        let (_, previous, prior_effort) = self.model_choice()?;
-        let (model, inline) = match model {
-            Some(value) => match value.split_once('#') {
-                Some((model, effort)) => (Some(model.to_owned()), Some(effort)),
-                None => (Some(value.to_owned()), None),
-            },
-            None => (previous, None),
-        };
-        let model =
-            model.ok_or_else(|| Error::NoModel("no model selected: run /models first".into()))?;
-        let explicit = effort.or(inline);
-        let selected = self.resolve(&model).await?;
-        let effort = if let Some(value) = explicit {
-            let parsed = value.parse::<Effort>().map_err(Error::NoModel)?;
-            if !selected.cell.levels(&selected.id).efforts.contains(&parsed) {
-                return Err(Error::NoModel(format!("{model} has no effort `{parsed}`")));
-            }
-            Some(parsed.to_string())
+        let (_, remembered_model, remembered_effort) = self.model_choice()?;
+        let session = sid.map(|sid| self.session(sid)).transpose()?;
+        let old_model = session.as_ref().and_then(|s| s.model.as_deref());
+        let (old_base, old_effort) = old_model.map_or((None, None), |old| {
+            old.split_once('#')
+                .map_or((Some(old), None), |(m, e)| (Some(m), Some(e)))
+        });
+        let (model, inline) = model.map_or((None, None), |value| {
+            value
+                .split_once('#')
+                .map_or((Some(value), None), |(m, e)| (Some(m), Some(e)))
+        });
+        let active = model
+            .or(old_base)
+            .or(remembered_model.as_deref())
+            .ok_or_else(|| Error::NoModel("no model selected: run /models first".into()))?;
+        let chosen = self.resolve(active).await?;
+        let explicit = effort
+            .or(inline)
+            .map(str::parse::<Effort>)
+            .transpose()
+            .map_err(Error::NoModel)?;
+        if let Some(effort) = &explicit
+            && !chosen.cell.levels(&chosen.id).efforts.contains(effort)
+        {
+            return Err(Error::NoModel(format!("{active} has no effort `{effort}`")));
+        }
+        let explicit = explicit.map(|effort| effort.to_string());
+        let active_effort = explicit.as_deref().or(if old_base.is_some() {
+            old_effort
         } else {
-            prior_effort
-        };
-        let effective = self.resolve_choice(&model, effort.as_deref())?;
-        let events = self
-            .append(vec![ev(
-                "settings:model",
-                plasma_store::kind::MODEL_SELECTED,
-                json!({ "model": model, "effort": effort }),
-            )])
-            .await?;
+            remembered_effort.as_deref()
+        });
+        let effective = self.resolve_choice(active, active_effort)?;
+        let mut events = vec![ev(
+            "settings:model",
+            plasma_store::kind::MODEL_SELECTED,
+            json!({
+                "model": model.or(remembered_model.as_deref()).unwrap_or(active),
+                "effort": explicit.as_deref().or(remembered_effort.as_deref()),
+            }),
+        )];
+        if let Some(sid) = sid {
+            events.push(ev(
+                sid,
+                kind::SESSION_UPDATED,
+                json!({ "model": effective }),
+            ));
+        }
+        let events = self.append(events).await?;
+        if let Some(sid) = sid {
+            self.emit(
+                sid,
+                Lifecycle::ModelChanged(ModelChangedParams {
+                    session_id: Some(sid.to_owned()),
+                    run_id: None,
+                    agent_id: None,
+                    model: model_ref(&effective),
+                    previous_model: old_model.map(model_ref),
+                }),
+            );
+        }
         Ok((events.first().map_or(0, |e| e.stream_seq), Some(effective)))
     }
 
     fn selected_for(&self, s: &Session) -> Result<Option<String>> {
-        if s.parent_id.is_some() && s.model.is_some() {
-            return Ok(s.model.clone());
-        }
-        let (revision, model, effort) = self.model_choice()?;
-        if revision == 0 && s.model.is_some() {
-            return Ok(s.model.clone());
-        }
-        model
-            .as_deref()
-            .map(|m| self.resolve_choice(m, effort.as_deref()))
-            .transpose()
+        Ok(s.model.clone())
     }
 
     async fn model_for(&self, s: &Session) -> Result<Resolved> {
@@ -1556,6 +1577,41 @@ struct Resolved {
     cell: Cell,
     key: Option<Key>,
     effort: Effort,
+}
+
+// Old sessions without a stored choice used the shared selection. Pin it
+// once at upgrade, without assigning it to model-less sessions created later.
+fn pin_legacy_session_models(store: &mut Store, config_model: Option<&str>) -> Result<()> {
+    const SKIP: &str = "settings:model:scoped";
+    let read = store.reader()?;
+    if !read.aggregate(SKIP)?.is_empty() {
+        return Ok(());
+    }
+    let sessions = read.legacy_sessions_without_model()?;
+    if sessions.is_empty() {
+        return Ok(());
+    }
+    let selection = read.model_selection()?;
+    let config_effort = config_model.and_then(|m| m.split_once('#')).map(|(_, e)| e);
+    let model = selection
+        .as_ref()
+        .and_then(|e| e.data["model"].as_str())
+        .or(config_model.map(|m| m.split_once('#').map_or(m, |(base, _)| base)));
+    let effort = selection
+        .as_ref()
+        .and_then(|e| e.data["effort"].as_str())
+        .or(config_effort);
+    let mut events = vec![ev(SKIP, "model.scope.migrated", json!({}))];
+    if let Some(model) = model {
+        let model = effort.map_or_else(|| model.to_owned(), |e| format!("{model}#{e}"));
+        events.extend(
+            sessions
+                .into_iter()
+                .map(|id| ev(&id, kind::SESSION_UPDATED, json!({"model": model}))),
+        );
+    }
+    store.append(events)?;
+    Ok(())
 }
 
 fn write_loop(

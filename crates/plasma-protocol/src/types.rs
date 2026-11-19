@@ -126,10 +126,13 @@ pub struct ModelSelection {
     pub model: Option<ModelRef>,
 }
 
-/// Omitted fields leave the last selection unchanged.
+/// Omitted model and effort fields are unchanged. With no session, only the
+/// choices for new sessions are updated.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ModelSelectionUpdate {
+    #[serde(rename = "sessionID", skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<ModelRef>,
     #[serde(skip_serializing_if = "Option::is_none")]

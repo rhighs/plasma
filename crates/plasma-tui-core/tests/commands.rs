@@ -244,6 +244,7 @@ fn models_opens_the_picker_or_switches_by_name() -> Test {
     assert_eq!(
         effects,
         vec![Effect::SelectModel(plasma_protocol::ModelSelectionUpdate {
+            session_id: Some("ses_1".into()),
             model: plasma_tui_core::parse_model_slug("openai/gpt"),
             effort: None,
         })]
@@ -267,6 +268,7 @@ fn a_model_picked_before_a_session_exists_starts_the_next_session() -> Test {
     assert_eq!(
         effects,
         vec![Effect::SelectModel(plasma_protocol::ModelSelectionUpdate {
+            session_id: None,
             model: plasma_tui_core::parse_model_slug("openai/gpt"),
             effort: None
         })]
@@ -657,16 +659,20 @@ fn effort_opens_a_picker_and_sets_the_session_models_effort() -> Test {
     assert_eq!(
         submitted(&mut state, "/effort high"),
         vec![Effect::SelectModel(plasma_protocol::ModelSelectionUpdate {
+            session_id: Some("ses_1".into()),
             model: None,
             effort: Some("high".into())
         })]
     );
     update(
         &mut state,
-        Msg::ModelSelectionSaved(Ok(plasma_protocol::ModelSelection {
-            revision: 2,
-            model: plasma_tui_core::parse_model_slug("anthropic/sonnet#high"),
-        })),
+        Msg::ModelSelectionSaved {
+            session_id: Some("ses_1".into()),
+            result: Ok(plasma_protocol::ModelSelection {
+                revision: 2,
+                model: plasma_tui_core::parse_model_slug("anthropic/sonnet#high"),
+            }),
+        },
     );
     update(
         &mut state,

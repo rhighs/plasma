@@ -686,13 +686,10 @@ pub(crate) fn connect_interactive(state: &mut AppState, integration: &str) -> Ve
 
 /// The model the next prompt uses: the session's, or the carried pick.
 pub(crate) fn current_model(state: &AppState) -> Option<plasma_protocol::ModelRef> {
-    if let Some(selection) = &state.model_selection {
-        return selection.model.clone();
+    match state.active_session() {
+        Some(session_id) => state.sessions.get(session_id)?.model_ref.clone(),
+        None => state.model_selection.as_ref()?.model.clone(),
     }
-    state
-        .active_session()
-        .and_then(|session_id| state.sessions.get(session_id))
-        .and_then(|summary| summary.model_ref.clone())
 }
 
 /// The effort levels a model offers, in catalogue order.
@@ -742,6 +739,7 @@ pub(crate) fn effort(state: &mut AppState, name: &str) -> Vec<Effect> {
         return Vec::new();
     }
     vec![Effect::SelectModel(plasma_protocol::ModelSelectionUpdate {
+        session_id: state.active_session.clone(),
         model: None,
         effort: Some(variant),
     })]

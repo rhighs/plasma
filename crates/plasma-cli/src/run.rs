@@ -543,6 +543,7 @@ async fn open(o: &Opts, quiet: bool) -> Result<(Run, mpsc::Receiver<Event>), Str
     if let Some(model) = model {
         client
             .select_model(&plasma_protocol::ModelSelectionUpdate {
+                session_id: Some(sid.clone()),
                 model: Some(model),
                 effort: None,
             })
