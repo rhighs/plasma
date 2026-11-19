@@ -34,7 +34,7 @@ By design. `plasma stop` ends it; `plasma stop --force` kills one that does not 
 Runs that were running when the process stopped open paused. Open the run from `ctrl+w` and press `p` to resume; finished `agent()` calls replay from the journal.
 
 **`plasma bfm status` says BFM is not running, but BFM tools work.**
-`plasma bfm` (also `plasma memory` or `plasma mem`) forwards to the separate `bfm` executable on `PATH`, with that program's configuration and exit status. Install the BFM CLI separately and ensure `bfm` is executable on `PATH`; Plasma does not fall back to the legacy `memory` executable. Its local daemon record can be absent when BFM runs under a service manager. Check the backend's service status separately; `plasma mcp test bfm` checks Plasma's configured MCP connection, not local daemon ownership or whether a memory was saved. `plasma bfm --help` lists the installed backend's commands. Plasma does not start, reconfigure or migrate the backend automatically.
+Plasma has no native `bfm` command; BFM runs as an external MCP server configured in `config.toml` (`[mcp.bfm]`). Use the BFM CLI directly and `plasma mcp test bfm` to check Plasma's MCP connection to it; Plasma does not start, reconfigure or migrate the backend automatically.
 
 **Where are the logs?**
 The TUI writes `~/.local/share/plasma/log/tui.log`; transcript bodies are left out unless `PLASMA_LOG_TRANSCRIPT=1`.

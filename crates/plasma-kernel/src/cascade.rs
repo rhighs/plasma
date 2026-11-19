@@ -129,9 +129,9 @@ impl Kernel {
     pub(crate) fn cascade_child(&self, sid: &str) -> Result<bool> {
         Ok(self
             .read()
-            .aggregate(sid)?
+            .aggregate_of(sid, &[kind::SESSION_CREATED])?
             .iter()
-            .any(|e| e.kind == kind::SESSION_CREATED && e.data[MARK] == true))
+            .any(|e| e.data[MARK] == true))
     }
 
     pub(crate) async fn cascade_turn(
@@ -300,6 +300,42 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+    use crate::Config;
+    use plasma_store::Store;
+
+    type Test = std::result::Result<(), Box<dyn std::error::Error>>;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn cascade_child_does_not_deserialize_unrelated_session_history() -> Test {
+        let dir = tempfile::tempdir()?;
+        let data = dir.path().join("data");
+        let mut store = Store::open(&data)?;
+        store.append(vec![
+            NewEvent {
+                id: "created".into(),
+                aggregate_id: "child".into(),
+                kind: kind::SESSION_CREATED.into(),
+                version: 1,
+                data: json!({ "title": "child", "directory": dir.path(), "cascade_read_only": true }),
+            },
+            NewEvent {
+                id: "unrelated".into(),
+                aggregate_id: "child".into(),
+                kind: "unrelated.event".into(),
+                version: 1,
+                data: json!({}),
+            },
+        ])?;
+        drop(store);
+        let conn = rusqlite::Connection::open(data.join("kernel.db"))?;
+        conn.execute("UPDATE events SET data = '{' WHERE id = 'unrelated'", [])?;
+        drop(conn);
+
+        let kernel = Kernel::open(&data, Config::new(Vec::new(), data.join("credentials")))?;
+        assert!(kernel.cascade_child("child")?);
+        kernel.shutdown().await;
+        Ok(())
+    }
 
     #[test]
     fn no_extra_fields_or_unbounded_steps() {

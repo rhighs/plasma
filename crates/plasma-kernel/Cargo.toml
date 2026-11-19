@@ -29,6 +29,7 @@ tokio-util = { version = "0.7", default-features = false }
 toml = { version = "1", default-features = false, features = ["display", "parse", "serde"] }
 
 [dev-dependencies]
+rusqlite = "0.41"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 
 [lints]
