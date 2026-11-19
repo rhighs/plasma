@@ -254,12 +254,8 @@ None. A deferred surface emits no events because its emitters are deleted with i
 | `settings` | client |
 | `theme` | client |
 | `mode` | client |
-| `fullscreen` | client |
-| `inline` | client |
-| `latest` | client |
 | `search` | client |
 | `new` | client |
-| `clear` (`reset`) | client |
 | `sessions` | client |
 | `rename` | client |
 | `cd` | client |
@@ -271,8 +267,8 @@ None. A deferred surface emits no events because its emitters are deleted with i
 | `effort` | client |
 | `fast` | client |
 | `agents` | client |
+| `save-agent` | client |
 | `connect` | client |
-| `status` | client |
 | `aclp` | client |
 | `mcp` | client |
 | `stem` | client |
@@ -284,7 +280,7 @@ None. A deferred surface emits no events because its emitters are deleted with i
 | `init` | server skill |
 | `skills` | client |
 
-Kept: 36 fixed commands.
+Kept: 32 fixed commands.
 
 `/<workflow-name> [input]` launches a discovered workflow for the active session
 through the same script approval as `/workflows`. Extra text becomes the string
@@ -296,14 +292,12 @@ input. Built-in slash commands, server commands and skills keep precedence.
 | --- | --- |
 | `fork` | session surgery is deferred |
 | `export` | session export is deferred |
-| `save-agent` | agent authoring is deferred |
-| `save-agent-global` | agent authoring is deferred |
 | `btw` | side-question chat is deferred |
 | `undo` | session revert is deferred |
 | `redo` | session revert is deferred |
 | `context` | context breakdown is deferred |
 
-Deferred: 8 commands.
+Deferred: 6 commands.
 
 ### Resuming sessions as subagents
 
