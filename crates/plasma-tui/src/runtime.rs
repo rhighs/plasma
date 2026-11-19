@@ -35,10 +35,10 @@ use ratatui::crossterm::event::{self, KeyEvent, MouseButton, MouseEventKind};
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::io::IsTerminal;
 use std::io::{self, Write};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
@@ -477,6 +477,8 @@ pub struct Runtime {
     /// Mutating effects run one at a time, in the order the reducer emitted
     /// them, so two prompts reach the server inbox in submission order.
     ordered_tx: UnboundedSender<(Effect, Option<LocationQuery>)>,
+    /// Coalesced reads in flight; true when another was asked for meanwhile.
+    inflight: Arc<Mutex<HashMap<String, bool>>>,
     effects: Vec<Effect>,
     stats_task: Option<tokio::task::JoinHandle<()>>,
     stats_directory: Option<String>,
@@ -644,6 +646,7 @@ impl Runtime {
             inputs,
             ordered_tx,
             effect_tx: inbox_tx,
+            inflight: Arc::default(),
             effects: Vec::new(),
             stats_task: None,
             stats_directory: None,
@@ -2009,12 +2012,28 @@ impl Runtime {
                 let _ = self.ordered_tx.send((effect, self.location.clone()));
                 continue;
             }
+            let key = wiring::coalesce_key(&effect);
+            if let Some(k) = &key {
+                let mut busy = self.inflight.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(again) = busy.get_mut(k) {
+                    *again = true;
+                    continue;
+                }
+                busy.insert(k.clone(), false);
+            }
             let client = Arc::clone(&self.client);
             let location = self.location.clone();
             let tx = self.effect_tx.clone();
+            let inflight = Arc::clone(&self.inflight);
             tokio::spawn(async move {
-                let msg = wiring::execute(&client, location.as_ref(), effect).await;
-                let _ = tx.send(msg);
+                loop {
+                    let msg = wiring::execute(&client, location.as_ref(), effect.clone()).await;
+                    let _ = tx.send(msg);
+                    let Some(k) = &key else { break };
+                    if !rerun(&inflight, k) {
+                        break;
+                    }
+                }
             });
         }
     }
@@ -2746,6 +2765,17 @@ pub fn holds_commits(state: &AppState, emitted: Option<&str>) -> bool {
 fn pending(state: &AppState) -> u32 {
     u32::try_from(state.requests.permissions().len() + state.requests.forms().len())
         .unwrap_or(u32::MAX)
+}
+
+/// Clears `k`'s rerun mark and reports whether it was set; drops `k` when not.
+fn rerun(inflight: &Mutex<HashMap<String, bool>>, k: &str) -> bool {
+    let mut busy = inflight.lock().unwrap_or_else(PoisonError::into_inner);
+    if busy.get(k) == Some(&true) {
+        busy.insert(k.to_owned(), false);
+        return true;
+    }
+    busy.remove(k);
+    false
 }
 
 /// The single worker for ordered effects.

@@ -1270,6 +1270,17 @@ const FIND_LIMIT: u32 = 1_000;
 /// and neither is a move to the background.
 /// A shell command is not ordered either: the server answers only when the
 /// command exits, and replies and prompts must not wait behind it.
+/// Reads that answer with the latest state, so a repeat while one is in
+/// flight only needs one more read after it.
+pub fn coalesce_key(effect: &Effect) -> Option<String> {
+    match effect {
+        Effect::FetchTasks { session_id } => Some(format!("tasks:{session_id}")),
+        Effect::FetchWorkflows { session_id } => Some(format!("workflows:{session_id}")),
+        Effect::FetchWorkflow { run_id } => Some(format!("workflow:{run_id}")),
+        _ => None,
+    }
+}
+
 pub fn is_ordered(effect: &Effect) -> bool {
     !matches!(
         effect,
