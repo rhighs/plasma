@@ -2210,9 +2210,6 @@ fn refetch_active(state: &mut AppState) -> Vec<Effect> {
     effects
 }
 
-/// The model a session the client creates starts with: the one carried from
-/// the last session, else the preferred one when the server has no default.
-
 fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
     if state.composer.mode() == Mode::Prompt
         && let Some(effects) = slash::dispatch(state)
