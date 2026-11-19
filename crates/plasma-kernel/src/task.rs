@@ -532,7 +532,7 @@ impl Kernel {
         t.completed = Some(now);
         t.updated = now;
         self.save(&t).await?;
-        let (usage, cost) = self.usage(&t.session_id).await?;
+        let (usage, cost) = self.usage(&t.session_id).await.unwrap_or_default();
         Ok(AgentResult {
             task_id: t.id,
             session_id: t.session_id,
@@ -723,7 +723,6 @@ pub(crate) fn reason(e: &Event) -> String {
         .to_owned()
 }
 
-/// Tasks a previous process left running end as cancelled; nothing resumes.
 /// Cancels the unfinished tasks a restart cannot carry on and returns the
 /// subagents to resume: a shell's process is gone, and a workflow runs its
 /// interrupted calls again when it resumes. Each resumed task answers its
@@ -767,7 +766,7 @@ fn answer_pending_call(store: &mut plasma_store::Store, t: &Task) -> Result<()> 
         for p in &m.parts {
             if p.kind == "tool"
                 && p.data["name"] == "agent"
-                && p.data["status"] == "running"
+                && matches!(p.data["status"].as_str(), Some("pending" | "running"))
                 && p.data["input"]["prompt"] == t.prompt.as_str()
             {
                 pending = Some((&m.id, p));
