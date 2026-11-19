@@ -1016,13 +1016,15 @@ impl WorkflowState {
         self.select_for_session(session_id)
     }
 
-    /// Insert a run from a read unless an event already brought a newer write.
+    /// A read needs a newer timestamp to revive a terminal run.
     fn insert_read(&mut self, run: &WorkflowRun) {
-        let newer = self
-            .runs
-            .get(&run.id)
-            .is_some_and(|known| known.time.updated > run.time.updated);
-        if !newer {
+        let keep_known = self.runs.get(&run.id).is_some_and(|known| {
+            known.time.updated > run.time.updated
+                || (known.time.updated == run.time.updated
+                    && workflow_finished(known.status)
+                    && !workflow_finished(run.status))
+        });
+        if !keep_known {
             self.runs.insert(run.id.clone(), run.clone());
         }
     }
@@ -1877,6 +1879,13 @@ fn is_active(status: WorkflowStatus) -> bool {
     matches!(
         status,
         WorkflowStatus::Running | WorkflowStatus::Waiting | WorkflowStatus::Paused
+    )
+}
+
+pub(crate) fn workflow_finished(status: WorkflowStatus) -> bool {
+    matches!(
+        status,
+        WorkflowStatus::Completed | WorkflowStatus::Failed | WorkflowStatus::Cancelled
     )
 }
 

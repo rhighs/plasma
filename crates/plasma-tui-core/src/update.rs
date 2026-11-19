@@ -15,7 +15,9 @@ use crate::settings::{Setting, step_theme};
 use crate::slash::{self, tell, warn};
 use crate::transcript::{MESSAGE_WINDOW, MessageKind, PAGE_SIZE, TranscriptMessage};
 use crate::transcript::{SkillLoadStatus, ToolInput, ToolStatus};
-use crate::workflow::{ApprovalDecision, ApprovalDialog, WorkflowDialog, script_digest};
+use crate::workflow::{
+    ApprovalDecision, ApprovalDialog, WorkflowDialog, script_digest, workflow_finished,
+};
 use plasma_protocol::SessionInfo;
 use plasma_protocol::{
     Event, FinishReason, FormInfo, InboxUser, ModelRef, PermissionRequest, StructuredError,
@@ -1818,13 +1820,6 @@ fn workflow_stop(state: &mut AppState, run_id: Option<String>) -> Vec<Effect> {
         return Vec::new();
     }
     vec![Effect::CancelWorkflow { run_id }]
-}
-
-fn workflow_finished(status: WorkflowStatus) -> bool {
-    matches!(
-        status,
-        WorkflowStatus::Completed | WorkflowStatus::Failed | WorkflowStatus::Cancelled
-    )
 }
 
 fn workflow_pause(state: &mut AppState) -> Vec<Effect> {

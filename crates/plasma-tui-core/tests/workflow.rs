@@ -3,7 +3,7 @@
 mod common;
 
 use common::{Test, fixture_events, ready, send};
-use plasma_protocol::{Event, TaskInfo, TaskStatus};
+use plasma_protocol::{Event, TaskInfo, TaskStatus, WorkflowDetail, WorkflowRun, WorkflowStatus};
 use plasma_tui_core::{AppState, Msg, RowState, update};
 use std::error::Error;
 
@@ -281,36 +281,61 @@ fn the_newest_write_decides_the_state() -> Test {
 }
 
 #[test]
-fn stale_run_reads_do_not_restore_a_completed_run() -> Test {
-    let events = fixture_events("workflow.jsonl")?;
-    let mut state = ready();
-    apply_type(&mut state, &events, "workflow.run.updated")?;
-    let mut run = serde_json::json!({
-        "id": "wfr_1", "sessionID": "ses_1", "workflow": "review",
-        "source": "project", "status": "completed",
-        "time": { "created": 1000.0, "updated": 6000.0, "completed": 6000.0 }
-    });
-    common::send_json(
-        &mut state,
-        "evt_run_done",
-        "workflow.run.updated",
-        6000.0,
-        serde_json::json!({ "run": run.clone() }),
-    )?;
-    assert!(state.workflow.live().is_none());
-    run["status"] = "running".into();
-    run["time"]["updated"] = 5000.0.into();
-    run["time"]["completed"] = serde_json::Value::Null;
-    let stale: plasma_protocol::WorkflowRun = serde_json::from_value(run)?;
-    update(
-        &mut state,
-        Msg::WorkflowsLoaded {
+fn stale_run_reads_preserve_terminal_state_but_allow_newer_retries() -> Test {
+    type LoadRun = fn(WorkflowRun) -> Msg;
+    let reads: [(&str, LoadRun); 3] = [
+        ("detail", |run| {
+            Msg::WorkflowLoaded(Box::new(WorkflowDetail { run, steps: vec![] }))
+        }),
+        ("session", |run| Msg::WorkflowsLoaded {
             session_id: "ses_1".into(),
-            runs: vec![stale.clone()],
-        },
-    );
-    assert!(state.workflow.live().is_none(), "session read");
-    update(&mut state, Msg::WorkflowRecentLoaded(vec![stale]));
-    assert!(state.workflow.live().is_none(), "recent read");
+            runs: vec![run],
+        }),
+        ("recent", |run| Msg::WorkflowRecentLoaded(vec![run])),
+    ];
+    for (read, load) in reads {
+        for (wire, status) in [
+            ("completed", WorkflowStatus::Completed),
+            ("failed", WorkflowStatus::Failed),
+            ("cancelled", WorkflowStatus::Cancelled),
+        ] {
+            let mut state = ready();
+            let run = serde_json::json!({
+                "id": "wfr_1", "sessionID": "ses_1", "workflow": "review",
+                "source": "project", "status": wire,
+                "time": { "created": 1000.0, "updated": 6000.0, "completed": 6000.0 }
+            });
+            common::send_json(
+                &mut state,
+                "evt_run_done",
+                "workflow.run.updated",
+                6000.0,
+                serde_json::json!({ "run": run.clone() }),
+            )?;
+            let mut snapshot: WorkflowRun = serde_json::from_value(run)?;
+            snapshot.status = WorkflowStatus::Running;
+            snapshot.time.completed = None;
+            for updated in [5000.0, 6000.0] {
+                snapshot.time.updated = updated;
+                update(&mut state, load(snapshot.clone()));
+                assert_eq!(
+                    state.workflow.run("wfr_1").map(|run| run.status),
+                    Some(status),
+                    "{read} read at {updated} after {wire}",
+                );
+                assert!(state.workflow.live().is_none());
+            }
+            if status != WorkflowStatus::Completed {
+                snapshot.time.updated = 6001.0;
+                update(&mut state, load(snapshot));
+                assert_eq!(
+                    state.workflow.run("wfr_1").map(|run| run.status),
+                    Some(WorkflowStatus::Running),
+                    "newer {read} read after retrying {wire} run",
+                );
+                assert!(state.workflow.live().is_some());
+            }
+        }
+    }
     Ok(())
 }
