@@ -1497,7 +1497,7 @@ fn overlay_accept(state: &mut AppState) -> Vec<Effect> {
         }
         Overlay::Palette | Overlay::Help if row.id == "latest" => {
             state.overlays.pop();
-            slash::run_named(state, &row.id)
+            update(state, Msg::FollowTranscript)
         }
         Overlay::Palette => {
             state.composer.set_draft(format!("/{} ", row.id));

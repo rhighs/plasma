@@ -452,7 +452,7 @@ impl Overlays {
 /// Derive the rows of one surface. `filter` usually comes from the surface.
 pub fn rows(state: &AppState, overlay: Overlay, filter: &str) -> Rows {
     let needle = filter.trim().to_ascii_lowercase();
-    let items = match overlay {
+    let mut items = match overlay {
         Overlay::Inspect => Vec::new(),
         Overlay::Search => Vec::new(),
         Overlay::Sessions => session_rows(state),
@@ -484,6 +484,9 @@ pub fn rows(state: &AppState, overlay: Overlay, filter: &str) -> Rows {
         )],
         Overlay::Effort => effort_rows(state),
     };
+    if matches!(overlay, Overlay::Palette | Overlay::Help) && !state.scroll.following() {
+        items.push(Row::new("latest", "latest").detail("jump to the newest transcript output"));
+    }
     // The palette ranks by the fuzzy scorer; lists keep their own order. A
     // filtered help sheet drops its section titles.
     let filtered: Vec<Row> = if overlay == Overlay::Palette {

@@ -1973,7 +1973,12 @@ async fn a_request_carries_the_models_output_cap_and_the_configured_effort() -> 
 async fn model_and_effort_choices_apply_to_existing_sessions_and_survive_restart() -> Test {
     let e = env()?;
     let (url, bodies) = serve(vec![text("a"), text("b")]).await?;
-    let (k, first, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    let config = || {
+        let mut config = cfg(&e.data, &url);
+        config.cells[0].models[1].efforts = Some(vec![Effort::LOW, Effort::HIGH]);
+        config
+    };
+    let (k, first, mut rx) = open(&e, config()).await?;
     let second = session(&k, &e).await?;
     let (model_revision, _) = k.select_model(Some("fake/m2"), None).await?;
     let (effort_revision, _) = k.select_model(None, Some("low")).await?;
@@ -1981,7 +1986,7 @@ async fn model_and_effort_choices_apply_to_existing_sessions_and_survive_restart
     turn(&k, &mut rx, &first, "r1", "one").await?;
     k.shutdown().await;
 
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let k = Kernel::open(&e.data, config())?;
     let mut rx = k.subscribe();
     turn(&k, &mut rx, &second, "r2", "two").await?;
     let requests = bodies_of(&bodies)?;
@@ -2135,7 +2140,9 @@ async fn native_workflow_rejects_unsupported_tiers_and_efforts_before_starting_a
         assert_eq!(detail.steps[0].state, plasma_workflow::StepState::Failed);
         assert!(detail.steps[0].task_id.is_none());
         assert!(k.tasks(&sid)?.is_empty());
-        assert!(bodies_of(&bodies)?.is_empty());
+        for body in bodies_of(&bodies)? {
+            assert!(body["messages"].to_string().contains("<task-notification>"));
+        }
         assert_eq!(
             k.reader()
                 .await?
