@@ -22,7 +22,7 @@ use std::sync::Arc;
 pub const HANDSHAKE_VERSION: u32 = 1;
 
 /// The version this binary reports and the CLI expects.
-pub const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const CLIENT_VERSION: &str = env!("PLASMA_VERSION");
 
 /// The tag that keeps this process's prompt ids apart from another client's:
 /// the outbox counter restarts at 1 in every process.

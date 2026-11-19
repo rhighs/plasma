@@ -29,22 +29,22 @@ mod incident;
 mod insights;
 mod keys;
 mod mcp;
-mod memory;
 mod otlp;
 mod paint;
 mod run;
 mod service;
 mod stem;
+mod update;
 
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+const VERSION: &str = env!("PLASMA_VERSION");
 const HELP: &str = "plasma {v}
   plasma [-c|--continue] [-s|--session <id>] [--inline] [--yolo]
   plasma run|ask [--model <cell>/<model>] <prompt>
   plasma serve|stop|init|trust|doctor|sessions|trace|insights
+  plasma update
   plasma incident <session-id|last> --output <new-file>
   plasma config|login|logout|mcp|aclp|stem|service <subcommand>
   plasma skill approve <name>
-  plasma bfm|memory|mem [arguments]
 docs: docs/cli.md";
 
 fn main() -> ExitCode {
@@ -59,7 +59,6 @@ fn main() -> ExitCode {
     };
     let res = rt.block_on(async {
         match args.first().map(String::as_str) {
-            Some("bfm" | "memory" | "mem") => memory::run(&args[1..]),
             Some("--version" | "-V") => {
                 println!("plasma {VERSION}");
                 Ok(0)
@@ -93,6 +92,7 @@ fn main() -> ExitCode {
             Some("mcp") => mcp::run(&args[1..]).await,
             Some("skill") => skill(&args[1..]),
             Some("service") => service::main(&args[1..]).await,
+            Some("update") => update::main(&args[1..]).await,
             Some("stem") => stem::run(&args[1..]).await,
             Some("sessions") => insights::sessions(&Paths::get()?.data, &args[1..]),
             Some("trace") => insights::trace(&Paths::get()?.data, &args[1..]),

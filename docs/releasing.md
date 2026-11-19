@@ -2,6 +2,8 @@
 
 Plasma follows [Semantic Versioning](https://semver.org/). Every crate shares the workspace version in `Cargo.toml`, and workspace crates pin each other with `=` so a published set always matches. Before 1.0, a minor bump (`0.2.0` → `0.3.0`) may break things and a patch bump only fixes. Pre-releases use `-rc.N`.
 
+Development builds carry the version automatically: a build of a tagged `vX.Y.Z` commit reports `X.Y.Z`, and any other commit reports `X.Y.Z-dev.<rev-list-count>+<short-sha>` (derived from the repository at build time by `plasma-version`, shared by the `plasma` and `plasma-tui` binaries). No manual bump is needed between releases, and `plasma update` installs the latest development commit this way.
+
 Commits follow `type(scope): summary` (see `AGENTS.md`); `git cliff` turns them into `CHANGELOG.md` using `cliff.toml`.
 
 ## Cutting a release

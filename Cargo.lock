@@ -1923,6 +1923,7 @@ dependencies = [
  "plasma-provider",
  "plasma-server",
  "plasma-store",
+ "plasma-version",
  "plasma-workflow",
  "reqwest",
  "rustls",
@@ -1950,6 +1951,7 @@ dependencies = [
  "plasma-tools",
  "plasma-workflow",
  "reqwest",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2076,6 +2078,7 @@ dependencies = [
  "base64 0.22.1",
  "plasma-protocol",
  "plasma-tui-core",
+ "plasma-version",
  "pulldown-cmark",
  "ratatui",
  "rustix",
@@ -2099,6 +2102,13 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "toml",
+]
+
+[[package]]
+name = "plasma-version"
+version = "0.2.0"
+dependencies = [
+ "tempfile",
 ]
 
 [[package]]

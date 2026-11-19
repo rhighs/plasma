@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/plasma-agent", "crates/plasma-cli", "crates/plasma-kernel", "crates/plasma-mcp", "crates/plasma-protocol", "crates/plasma-provider", "crates/plasma-server", "crates/plasma-store", "crates/plasma-tools", "crates/plasma-tui-core", "crates/plasma-tui", "crates/plasma-workflow"]
+members = ["crates/plasma-agent", "crates/plasma-cli", "crates/plasma-kernel", "crates/plasma-mcp", "crates/plasma-protocol", "crates/plasma-provider", "crates/plasma-server", "crates/plasma-store", "crates/plasma-tools", "crates/plasma-tui-core", "crates/plasma-tui", "crates/plasma-version", "crates/plasma-workflow"]
 resolver = "3"
 
 [workspace.package]
