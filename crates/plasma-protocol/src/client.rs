@@ -2786,12 +2786,23 @@ impl Client {
         let response = request
             .send()
             .await
-            .map_err(|error| Error::Retryable(format!("{} request failed: {error}", spec.id)))?;
+            .map_err(|error| Error::Retryable(format!("{}: {}", spec.id, unreachable(&error))))?;
         let status = response.status().as_u16();
         if status == spec.success {
             return Ok(response);
         }
         Err(response_error(response).await)
+    }
+}
+
+/// Why a request got no response, without the URL and its credentials.
+fn unreachable(error: &reqwest::Error) -> &'static str {
+    if error.is_timeout() {
+        "the server did not answer in time"
+    } else if error.is_connect() {
+        "the server is not reachable"
+    } else {
+        "the connection to the server failed"
     }
 }
 
