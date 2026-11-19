@@ -351,6 +351,43 @@ fn resumed_sessions_show_queued_and_blocked_without_counting_as_running() {
 }
 
 #[test]
+fn the_default_agent_window_keeps_a_blocked_resume_visible() {
+    let mut state = fixture::ready();
+    let mut tasks: Vec<_> = (0..8)
+        .map(|n| {
+            let id = format!("ses_{n}_child");
+            fixture::task(&id, "ses_1", &id, &id, TaskStatus::Running, 100.0, 100.0)
+        })
+        .collect();
+    let mut blocked = fixture::task(
+        "resume",
+        "ses_1",
+        "ses_resume",
+        "attached work",
+        TaskStatus::Blocked,
+        200.0,
+        200.0,
+    );
+    blocked.kind = Some("resumed".into());
+    tasks.push(blocked);
+    update(
+        &mut state,
+        Msg::TasksLoaded {
+            session_id: "ses_1".into(),
+            tasks,
+        },
+    );
+    let panel = agents::panel(&state);
+    let window = agents::window(&panel, None, None);
+    assert!(
+        panel.agents[window]
+            .iter()
+            .any(|row| row.resumed && row.status == TaskStatus::Blocked)
+    );
+    assert_eq!(panel.running_subs(), 8);
+}
+
+#[test]
 fn matching_slugs_show_session_ids_in_the_panel_and_transcript() {
     let mut state = fixture::ready();
     let tasks = ["ses_one", "ses_two"].map(|id| {

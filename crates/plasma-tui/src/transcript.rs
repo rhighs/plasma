@@ -770,7 +770,24 @@ impl Renderer {
                     .iter()
                     .any(|block| self.committed.contains(&block.id))
                 {
-                    self.committed.insert(item.id().clone());
+                    if child.task.kind.as_deref() == Some("resumed") {
+                        let row = Rendered {
+                            id: item.id().clone(),
+                            lines: self
+                                .lines(item, now, width)
+                                .iter()
+                                .take(1)
+                                .cloned()
+                                .collect(),
+                        };
+                        if blocked || !child.complete() {
+                            plan.tail.push(row);
+                        } else {
+                            plan.commit.push(row);
+                        }
+                    } else {
+                        self.committed.insert(item.id().clone());
+                    }
                     continue;
                 }
             }
@@ -1379,7 +1396,7 @@ impl Renderer {
                 theme.style(TextRole::Dim),
             ));
         }
-        if task.status != TaskStatus::Completed {
+        if resumed || task.status != TaskStatus::Completed {
             header.push(Span::styled(separator, theme.style(TextRole::Faint)));
             header.push(Span::styled(label, theme.style(tone)));
         }

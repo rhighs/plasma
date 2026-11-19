@@ -183,8 +183,9 @@ impl Kernel {
         };
         t.status = status.into();
         t.error = error;
-        t.updated = now();
-        t.completed = Some(t.updated);
+        let time = now();
+        t.updated = time.max(t.updated.saturating_add(1));
+        t.completed = Some(time);
         if let Err(e) = self.save(&t).await {
             log::warn!("could not settle resumed task {}: {e}", t.id);
         }
@@ -206,6 +207,7 @@ impl Kernel {
             if let Admission::Queued(_) = admission {
                 t.status = "blocked".into();
                 t.error = Some("waiting for the session's current work".into());
+                t.updated = now().max(t.updated.saturating_add(1));
                 self.save(t).await?;
             }
         }
@@ -222,10 +224,7 @@ impl Kernel {
             }
             if let Some(turn) = &turn {
                 let events = self.read().aggregate_of(&child, &[kind::TURN_FINISHED])?;
-                if let Some(e) = events
-                    .iter()
-                    .find(|e| e.data["turn_id"] == *turn)
-                {
+                if let Some(e) = events.iter().find(|e| e.data["turn_id"] == *turn) {
                     return Ok(match reason(e).as_str() {
                         "stop" => ("completed", None),
                         "interrupted" => (
@@ -248,8 +247,9 @@ impl Kernel {
                 }
                 if t.started.is_none() {
                     t.status = "running".into();
-                    t.started = Some(now());
-                    t.updated = now();
+                    let time = now();
+                    t.started = Some(time);
+                    t.updated = time.max(t.updated.saturating_add(1));
                     t.error = None;
                     self.save(t).await?;
                 }
@@ -269,7 +269,9 @@ impl Kernel {
     }
 
     fn active_resume_turn(&self, child: &str) -> Result<Option<String>> {
-        let evs = self.read().aggregate_of(child, &[kind::TURN_STARTED, kind::TURN_FINISHED])?;
+        let evs = self
+            .read()
+            .aggregate_of(child, &[kind::TURN_STARTED, kind::TURN_FINISHED])?;
         Ok(evs
             .last()
             .filter(|e| e.kind == kind::TURN_STARTED)

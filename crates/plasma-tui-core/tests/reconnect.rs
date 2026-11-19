@@ -31,6 +31,75 @@ fn replay_workflow(state: &mut AppState) -> Test {
 }
 
 #[test]
+fn reconnect_refreshes_a_resumed_child_while_parent_remains_selected() -> Test {
+    use plasma_protocol::{TaskInfo, TaskStatus};
+    use serde_json::json;
+
+    let mut state = ready();
+    let pending = json!({
+        "id": "tsk_resume", "title": "attached work", "kind": "resumed",
+        "parentID": "ses_1", "sessionID": "ses_2", "status": "pending",
+        "dependencies": [], "background": true,
+        "time": { "created": 1_050.0, "updated": 1_050.0 }
+    });
+    send(
+        &mut state,
+        event(
+            "evt_resume",
+            "task.updated",
+            1_050.0,
+            json!({ "task": pending }),
+        )?,
+    );
+    assert_eq!(
+        state.workflow.task("tsk_resume").map(|task| task.status),
+        Some(TaskStatus::Pending)
+    );
+    update(
+        &mut state,
+        Msg::Connection {
+            status: ConnectionStatus::Reconnecting,
+            attempt: 1,
+            error: None,
+        },
+    );
+    let effects = update(
+        &mut state,
+        Msg::Connection {
+            status: ConnectionStatus::Connected,
+            attempt: 0,
+            error: None,
+        },
+    );
+    assert!(effects.contains(&Effect::FetchTasks {
+        session_id: "ses_1".into()
+    }));
+    let stale: TaskInfo = serde_json::from_value(pending)?;
+    let mut blocked = stale.clone();
+    blocked.status = TaskStatus::Blocked;
+    blocked.time.updated = 1_051.0;
+    blocked.error = Some("waiting for the session's current work".into());
+    for task in [blocked.clone(), stale] {
+        update(
+            &mut state,
+            Msg::TasksLoaded {
+                session_id: "ses_1".into(),
+                tasks: vec![task],
+            },
+        );
+        let visible = state
+            .workflow
+            .task("tsk_resume")
+            .ok_or("missing resumed task")?;
+        assert_eq!(visible.status, TaskStatus::Blocked);
+        assert_eq!(visible.time.updated, blocked.time.updated);
+        assert_eq!(visible.error, blocked.error);
+    }
+    assert_eq!(state.active_session(), Some("ses_1"));
+    Ok(())
+}
+
+#[test]
 fn reconnect_freezes_timers_clears_live_and_refetches() -> Test {
     let mut state = ready();
     replay_workflow(&mut state)?;

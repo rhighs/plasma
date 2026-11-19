@@ -4018,6 +4018,89 @@ async fn the_request_prefix_is_byte_identical_with_model_loading_off_and_with_no
 }
 
 #[tokio::test]
+async fn a_resume_batch_dispatches_without_a_child_subscriber() -> Test {
+    let e = env()?;
+    let [first, second, busy] = {
+        let k = Kernel::open(&e.data, cfg(&e.data, "http://127.0.0.1:1/v1"))?;
+        let children = [
+            session(&k, &e).await?,
+            session(&k, &e).await?,
+            session(&k, &e).await?,
+        ];
+        k.shutdown().await;
+        children
+    };
+    let (url, bodies) = serve(vec![
+        hang(&["working"]),
+        tool(
+            "resume",
+            "session_resume",
+            json!({
+                "session_ids": [first, second, busy], "prompt": "Continue the attached work"
+            }),
+        ),
+        text("one"),
+        text("two"),
+        text("three"),
+    ])
+    .await?;
+    let mut config = cfg(&e.data, &url);
+    config.rules = Rules::new(vec![Rule::new("session_resume", "*", Action::Allow)?]);
+    let k = Kernel::open(&e.data, config)?;
+    let parent = session(&k, &e).await?;
+    k.prompt(&busy, "running", "Keep doing the original work")
+        .await?;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while bodies.lock().map_or(0, |b| b.len()) != 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
+    k.prompt(&parent, "parent", "Resume all three sessions")
+        .await?;
+    let tasks = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let tasks = k.tasks(&parent)?;
+            if [first.as_str(), second.as_str()].into_iter().all(|sid| {
+                tasks
+                    .iter()
+                    .any(|t| t.session_id == sid && t.status == "completed")
+            }) && tasks
+                .iter()
+                .any(|t| t.session_id == busy && t.status == "running")
+            {
+                break Ok::<_, Error>(tasks);
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await??;
+    assert_eq!(tasks.len(), 3);
+    assert!(
+        tasks
+            .iter()
+            .all(|t| t.kind == "resumed" && t.updated > t.created)
+    );
+    let requests = bodies_of(&bodies)?;
+    let continuations = requests
+        .iter()
+        .filter(|request| {
+            request["messages"].as_array().is_some_and(|messages| {
+                messages
+                    .iter()
+                    .any(|m| m["role"] == "user" && m["content"] == "Continue the attached work")
+            })
+        })
+        .count();
+    assert_eq!(continuations, 2);
+    assert_eq!(of(&events(&k, &busy).await?, kind::PROMPT_QUEUED).len(), 1);
+    assert!(k.interrupt(&busy));
+    task_status(&k, &parent, "cancelled").await?;
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn resume_follows_an_existing_turn_without_starting_another() -> Test {
     let e = env()?;
     let child = {

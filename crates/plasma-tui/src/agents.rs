@@ -263,8 +263,8 @@ fn step_usage(state: &AppState, session_id: &str) -> Option<(u64, u64)> {
         })
 }
 
-/// The rows of the tree on screen: the newest running agents when nothing
-/// is focused, scrolled just enough to keep a focused row in view.
+/// The rows of the tree on screen: the newest active rows when nothing is
+/// focused, scrolled just enough to keep a focused row in view.
 pub fn window(panel: &AgentPanel, focus: Option<usize>, scroll: Option<usize>) -> Range<usize> {
     let count = panel.agents.len();
     let room = usize::from(AGENT_ROWS) - 2;
@@ -275,7 +275,14 @@ pub fn window(panel: &AgentPanel, focus: Option<usize>, scroll: Option<usize>) -
     let anchor = panel
         .agents
         .iter()
-        .rposition(|agent| live(agent.status))
+        .rposition(|agent| {
+            live(agent.status)
+                || (agent.resumed
+                    && matches!(
+                        agent.status,
+                        TaskStatus::Pending | TaskStatus::Ready | TaskStatus::Blocked
+                    ))
+        })
         .map_or(count, |index| index + 1);
     let end = anchor.max(room.min(count));
     let start = end.saturating_sub(room);

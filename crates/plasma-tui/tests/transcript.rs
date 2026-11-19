@@ -861,6 +861,91 @@ fn a_late_sub_completion_does_not_append_below_committed_conversation() -> Test 
 }
 
 #[test]
+fn a_late_resume_failure_is_reported_once_without_switching_sessions() -> Test {
+    let mut state = fixture::ready();
+    fixture::load(
+        &mut state,
+        vec![
+            fixture::assistant(
+                "msg_a",
+                100.0,
+                300.0,
+                vec![
+                    fixture::tool_completed(
+                        "spawn",
+                        "session_resume",
+                        json!({}),
+                        "started",
+                        10.0,
+                        40.0,
+                    ),
+                    fixture::text("The parent answer is already complete."),
+                ],
+            ),
+            fixture::user("msg_next", "Next question", 350.0),
+        ],
+    );
+    let make = |status, updated| {
+        let mut task = fixture::task(
+            "task_late",
+            "ses_1",
+            "ses_child",
+            "attached work",
+            status,
+            50.0,
+            updated,
+        );
+        task.kind = Some("resumed".into());
+        task.call_id = Some("spawn".into());
+        if status == TaskStatus::Failed {
+            task.error = Some("provider stopped".into());
+        }
+        task
+    };
+    update(
+        &mut state,
+        Msg::TasksLoaded {
+            session_id: "ses_1".into(),
+            tasks: vec![make(TaskStatus::Running, 50.0)],
+        },
+    );
+    let mut renderer = Renderer::new(theme());
+    let subs = transcript::subagents(&state.workflow, state.active_session());
+    let first = renderer.plan(&state.blocks(), &subs, false, 400.0, 80);
+    assert!(
+        all_text(&transcript::commit_lines(&first))
+            .contains("The parent answer is already complete.")
+    );
+    assert!(all_text(&transcript::tail_lines(&first)).contains("attached work"));
+    renderer.mark_committed(&first.commit_ids());
+    update(
+        &mut state,
+        Msg::TasksLoaded {
+            session_id: "ses_1".into(),
+            tasks: vec![make(TaskStatus::Failed, 500.0)],
+        },
+    );
+    let subs = transcript::subagents(&state.workflow, state.active_session());
+    let blocks = state.blocks();
+    let late = renderer.plan(&blocks, &subs, false, 600.0, 80);
+    let output = all_text(&transcript::commit_lines(&late));
+    assert!(
+        output.contains("attached work") && output.contains("resumed"),
+        "{output}"
+    );
+    assert!(
+        output.contains("failed") && output.contains("provider stopped"),
+        "{output}"
+    );
+    assert!(late.tail.is_empty());
+    renderer.mark_committed(&late.commit_ids());
+    let next = renderer.plan(&blocks, &subs, false, 700.0, 80);
+    assert!(next.commit.is_empty() && next.tail.is_empty());
+    assert_eq!(state.active_session(), Some("ses_1"));
+    Ok(())
+}
+
+#[test]
 fn resumed_old_subagents_without_retained_spawns_never_dump_at_the_bottom() -> Test {
     let mut state = fixture::ready();
     fixture::load(
