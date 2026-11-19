@@ -407,17 +407,11 @@ impl Kernel {
 pub(crate) fn recover(store: &mut plasma_store::Store) -> Result<()> {
     let read = store.reader()?;
     let mut evs = Vec::new();
-    for s in read.sessions()?.val {
-        for e in read
-            .aggregate(&s.id)?
-            .iter()
-            .filter(|e| e.kind == kind::WORKFLOW_LINKED)
-        {
-            let Some(run_id) = e.data.get("run_id").and_then(Value::as_str) else {
-                continue;
-            };
-            evs.extend(wf::recover(&read.aggregate(run_id)?));
-        }
+    for e in read.events_with(kind::WORKFLOW_LINKED)? {
+        let Some(run_id) = e.data.get("run_id").and_then(Value::as_str) else {
+            continue;
+        };
+        evs.extend(wf::recover(&read.aggregate(run_id)?));
     }
     if !evs.is_empty() {
         store.append(evs)?;

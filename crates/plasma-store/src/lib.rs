@@ -566,6 +566,13 @@ impl Reader {
         collect(stmt.query(params![id, serde_json::to_string(kinds)?])?)
     }
 
+    pub fn events_with(&self, kind: &str) -> Result<Vec<Event>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached(&format!("{EVENT_SELECT} WHERE type = ?1 ORDER BY stream_seq"))?;
+        collect(stmt.query([kind])?)
+    }
+
     /// The aggregates that have at least one event of `kind`.
     pub fn aggregates_with(&self, kind: &str) -> Result<Vec<String>> {
         let mut stmt = self

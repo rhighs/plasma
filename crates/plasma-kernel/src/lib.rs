@@ -1571,11 +1571,29 @@ fn write_loop(
 fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
     let read = store.reader()?;
     let mut queued = Vec::new();
+    let mut pending: HashMap<String, Vec<Event>> = HashMap::new();
+    for kind in [
+        kind::PROMPT_QUEUED,
+        kind::MESSAGE_CREATED,
+        kind::PROMPT_CANCELLED,
+        kind::QUEUE_CLEARED,
+    ] {
+        for e in read.events_with(kind)? {
+            pending.entry(e.aggregate_id.clone()).or_default().push(e);
+        }
+    }
+    for evs in pending.values_mut() {
+        evs.sort_by_key(|e| e.stream_seq);
+    }
     for s in read.sessions()?.val {
         if s.parent_id.is_some() && s.status != "running" {
             continue;
         }
-        let evs = read.aggregate(&s.id)?;
+        let evs = if s.status == "running" {
+            read.aggregate(&s.id)?
+        } else {
+            Vec::new()
+        };
         if s.status == "running" {
             let turn_id = evs
                 .iter()
@@ -1640,6 +1658,7 @@ fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
         if s.parent_id.is_some() {
             continue;
         }
+        let evs = pending.remove(&s.id).unwrap_or_default();
         let rid = |e: &Event| {
             e.data
                 .get("request_id")

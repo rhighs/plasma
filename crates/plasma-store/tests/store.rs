@@ -229,6 +229,25 @@ fn a_read_only_reader_needs_no_lock() -> R {
 }
 
 #[test]
+fn events_with_reads_only_the_requested_kind_in_stream_order() -> R {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    store.append(vec![
+        created("e1", "s1"),
+        ev("e2", "s1", "workflow.linked", json!({ "run_id": "r1" })),
+        created("e3", "s2"),
+        ev("e4", "s2", "workflow.linked", json!({ "run_id": "r2" })),
+    ])?;
+
+    let events = store.reader()?.events_with("workflow.linked")?;
+    assert_eq!(
+        events.iter().map(|event| event.id.as_str()).collect::<Vec<_>>(),
+        ["e2", "e4"]
+    );
+    Ok(())
+}
+
+#[test]
 fn owner_finds_the_aggregate_inside_an_event_id() -> R {
     let dir = tempfile::tempdir()?;
     let mut store = Store::open(dir.path())?;
