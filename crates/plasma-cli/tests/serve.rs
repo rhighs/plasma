@@ -607,6 +607,7 @@ fn assert_live_incident(env: &Env, reg: &Reg, id: &str, tui: &mut Proc) -> R {
 #[test]
 fn simultaneous_launches_start_one_server() -> R {
     let env = Env::new()?;
+    let bin = Path::new(env!("CARGO_BIN_EXE_plasma"));
     let w = env.root.join("w");
     let names = ["a", "b", "c", "d"];
     for n in names {
@@ -614,7 +615,13 @@ fn simultaneous_launches_start_one_server() -> R {
     }
     let mut procs = names
         .iter()
-        .map(|n| env.plasma(&w, n, &[]))
+        .map(|n| {
+            Ok(Proc(
+                env.cmd(bin, &w, n, &[])?
+                    .env("PLASMA_LOG", "info")
+                    .spawn()?,
+            ))
+        })
         .collect::<R<Vec<_>>>()?;
     for p in &mut procs {
         let (code, err) = wait(p)?;
@@ -627,7 +634,13 @@ fn simultaneous_launches_start_one_server() -> R {
     assert!(urls.windows(2).all(|u| u[0] == u[1]), "{urls:?}");
     let r = env.reg()?;
     assert!(answers(&r));
-    assert_eq!(env.log().matches("{\"url\":").count(), 1, "{}", env.log());
+    let log = env.log();
+    let starts = log
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|record| record["data"]["event"] == "server.start")
+        .count();
+    assert_eq!(starts, 1, "{log}");
     Ok(())
 }
 
