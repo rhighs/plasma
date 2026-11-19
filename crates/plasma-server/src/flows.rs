@@ -74,7 +74,7 @@ pub async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) 
                 .await?)
         }
         "workflow.save" => {
-            let d = detail(&app.k, first)?;
+            let d = detail(&app.k, first).await?;
             let name = match body.get("name") {
                 None | Some(Value::Null) => &d.run.workflow,
                 Some(Value::String(name)) => name,
@@ -111,18 +111,18 @@ pub async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) 
                 .ok_or_else(|| ApiErr(500, format!("saved workflow {name} is not discoverable")))
         }
         "workflow.get" => {
-            let d = detail(&app.k, first)?;
+            let d = detail(&app.k, first).await?;
             Ok(json!({ "run": d.run, "steps": d.steps }))
         }
         "workflow.pause" => {
             if !app.k.pause_workflow(first) {
-                detail(&app.k, first)?;
+                detail(&app.k, first).await?;
                 return Err(ApiErr(409, format!("workflow run {first} is not running")));
             }
-            run(&detail(&app.k, first)?)
+            run(&detail(&app.k, first).await?)
         }
         "workflow.resume" | "workflow.retry" => {
-            let d = detail(&app.k, first)?;
+            let d = detail(&app.k, first).await?;
             let ok = if op == "workflow.resume" {
                 d.run.status == Status::Paused
             } else {
@@ -138,15 +138,15 @@ pub async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) 
                     ),
                 ));
             }
-            run(&detail(&app.k, first)?)
+            run(&detail(&app.k, first).await?)
         }
         "workflow.cancel" => {
-            let d = detail(&app.k, first)?;
+            let d = detail(&app.k, first).await?;
             if matches!(d.run.status, Status::Completed | Status::Cancelled) {
                 return Err(ApiErr(409, format!("workflow run {first} already ended")));
             }
             app.k.cancel_workflow(first).await?;
-            run(&detail(&app.k, first)?)
+            run(&detail(&app.k, first).await?)
         }
         other => Err(missing(&format!("{other} is not available in this build"))),
     }
@@ -197,8 +197,9 @@ fn find(defs: &[Def], name: &str) -> Result<Def, ApiErr> {
         .ok_or_else(|| missing(&format!("unknown workflow {name}")))
 }
 
-fn detail(k: &Kernel, run_id: &str) -> Result<Detail, ApiErr> {
-    k.workflow(run_id)?
+async fn detail(k: &Kernel, run_id: &str) -> Result<Detail, ApiErr> {
+    k.workflow(run_id)
+        .await?
         .ok_or_else(|| missing(&format!("unknown workflow run {run_id}")))
 }
 

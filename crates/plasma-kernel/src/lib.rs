@@ -277,6 +277,7 @@ impl fmt::Debug for Kernel {
 }
 
 const DISCOVERY: &str = "discovery";
+const IDLE_READERS: usize = 8;
 
 struct Inner {
     cfg: Config,
@@ -285,7 +286,7 @@ struct Inner {
     dir: PathBuf,
     http: reqwest::Client,
     tx: mpsc::Sender<Cmd>,
-    read: Mutex<Reader>,
+    readers: Mutex<Vec<Reader>>,
     model_selection: tokio::sync::Mutex<()>,
     bus: broadcast::Sender<Signal>,
     head: Arc<AtomicI64>,
@@ -425,7 +426,7 @@ impl Kernel {
         let hooks = hooks(&cfg)?;
         let mut store = Store::open(dir)?;
         let mut queued = recover(&mut store)?;
-        task::recover(&mut store)?;
+        let resume = task::recover(&mut store)?;
         workflow::recover(&mut store)?;
         queued.extend(notify::recover(&mut store)?);
         let read = store.reader()?;
@@ -465,7 +466,7 @@ impl Kernel {
                 cfg,
                 dir: dir.to_owned(),
                 tx,
-                read: Mutex::new(read),
+                readers: Mutex::new(vec![read]),
                 model_selection: tokio::sync::Mutex::new(()),
                 bus,
                 head,
@@ -486,6 +487,9 @@ impl Kernel {
         };
         for (sid, job) in queued {
             k.admit(&sid, job)?;
+        }
+        for t in resume {
+            k.resume_task(t);
         }
         if k.inner.cfg.discover
             && let Ok(rt) = tokio::runtime::Handle::try_current()
@@ -856,7 +860,7 @@ impl Kernel {
     ) -> Result<Admission> {
         let s = self.session(sid)?;
         let event_id = format!("prompt:{sid}:{request_id}");
-        if self.read().has(&event_id)? {
+        if self.read(|r| Ok(r.has(&event_id)?))? {
             return Ok(Admission::Duplicate);
         }
         self.model_for(&s).await?;
@@ -1209,8 +1213,8 @@ impl Kernel {
         &self,
         f: impl FnOnce(&Reader) -> Result<T> + Send + 'static,
     ) -> Result<T> {
-        let dir = self.inner.dir.clone();
-        tokio::task::spawn_blocking(move || f(&Reader::open(&dir)?))
+        let k = self.clone();
+        tokio::task::spawn_blocking(move || k.read(f))
             .await
             .map_err(|_| Error::Stopped)?
     }
@@ -1331,11 +1335,29 @@ impl Kernel {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn read(&self) -> MutexGuard<'_, Reader> {
-        self.inner
-            .read
+    /// Runs `f` on an idle pooled reader, opening one when none is idle, so
+    /// reads never queue behind one another.
+    fn read<T>(&self, f: impl FnOnce(&Reader) -> Result<T>) -> Result<T> {
+        let idle = self
+            .inner
+            .readers
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+            .pop();
+        let r = match idle {
+            Some(r) => r,
+            None => Reader::open(&self.inner.dir)?,
+        };
+        let out = f(&r);
+        let mut idle = self
+            .inner
+            .readers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if idle.len() < IDLE_READERS {
+            idle.push(r);
+        }
+        out
     }
 
     /// Configured rules plus the allow grants kept for the session and its
@@ -1343,7 +1365,7 @@ impl Kernel {
     fn rules(&self, sid: &str, dir: &str) -> Result<Rules> {
         let mut rules = self.inner.cfg.rules.clone();
         permission::project(Path::new(dir), &mut rules).map_err(Error::Config)?;
-        for (tool, pattern) in self.read().grants(&[sid, &project_scope(dir)])? {
+        for (tool, pattern) in self.read(|r| Ok(r.grants(&[sid, &project_scope(dir)])?))? {
             rules.push(
                 Rule::exact(&tool, &pattern, Action::Allow)
                     .map_err(|e| Error::Config(e.to_string()))?,
@@ -1356,9 +1378,7 @@ impl Kernel {
     }
 
     fn session(&self, sid: &str) -> Result<Session> {
-        self.read()
-            .session(sid)?
-            .val
+        self.read(|r| Ok(r.session(sid)?.val))?
             .ok_or_else(|| Error::UnknownSession(sid.to_owned()))
     }
 
@@ -1371,7 +1391,7 @@ impl Kernel {
     }
 
     fn model_choice(&self) -> Result<(i64, Option<String>, Option<String>)> {
-        let event = self.read().model_selection()?;
+        let event = self.read(|r| Ok(r.model_selection()?))?;
         let model = event
             .as_ref()
             .and_then(|e| e.data["model"].as_str())

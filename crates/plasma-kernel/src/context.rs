@@ -289,7 +289,7 @@ mod tests {
             ],
         )
         .await?;
-        let before = k.read().head()?;
+        let before = k.read(|r| Ok(r.head()?))?;
         let b = k.context(&sid).await?;
         assert_eq!(
             category(&b, "conversation")?.tokens,
@@ -303,8 +303,8 @@ mod tests {
             files.tokens,
             tokens("<file path=\"src/main.rs\">\nfn main() {}\n</file>")
         );
-        assert_eq!(k.read().head()?, before);
-        assert_eq!(k.read().messages(&sid)?.val.len(), 3);
+        assert_eq!(k.read(|r| Ok(r.head()?))?, before);
+        assert_eq!(k.read(|r| Ok(r.messages(&sid)?.val))?.len(), 3);
         k.shutdown().await;
         Ok(())
     }

@@ -1383,7 +1383,7 @@ async fn task_status(
 ) -> Result<plasma_kernel::Task, Box<dyn std::error::Error>> {
     let wait = async {
         loop {
-            if let Some(t) = k.tasks(parent)?.into_iter().find(|t| t.status == want) {
+            if let Some(t) = k.tasks(parent).await?.into_iter().find(|t| t.status == want) {
                 return Ok::<_, Error>(t);
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1468,7 +1468,7 @@ async fn a_foreground_agent_returns_the_child_answer() -> Test {
     let tool = tool_data(&k, &sid).await?;
     assert_eq!(tool["status"], "completed", "{tool}");
     assert_eq!(tool["output"], "child answer");
-    let tasks = k.tasks(&sid)?;
+    let tasks = k.tasks(&sid).await?;
     assert_eq!(tasks.len(), 1);
     let t = &tasks[0];
     assert_eq!(
@@ -1512,7 +1512,7 @@ async fn a_background_agent_notifies_the_parent() -> Test {
     );
     until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
 
-    let t = &k.tasks(&sid)?[0];
+    let t = &k.tasks(&sid).await?[0];
     assert_eq!((t.status.as_str(), t.background), ("completed", true));
     let msgs = k.reader().await?.messages(&sid)?.val;
     let user: Vec<String> = texts(&msgs)
@@ -1569,7 +1569,7 @@ async fn a_mentioned_agent_runs_the_prompt_with_its_definition() -> Test {
     let system = b[0]["messages"][0]["content"].as_str().unwrap_or_default();
     assert!(system.ends_with("Only read files."), "{system}");
     assert!(!e.work.join("x.txt").exists());
-    let t = &k.tasks(&sid)?[0];
+    let t = &k.tasks(&sid).await?[0];
     assert_eq!(
         (t.agent.as_str(), t.prompt.as_str(), t.status.as_str()),
         ("explore", "@explore, find the thing", "completed")
@@ -1628,7 +1628,7 @@ async fn a_child_permission_is_answered_in_the_child() -> Test {
     until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
 
     assert_eq!(std::fs::read_to_string(e.work.join("c.txt"))?, "x");
-    let t = &k.tasks(&sid)?[0];
+    let t = &k.tasks(&sid).await?[0];
     assert_eq!(
         (t.status.as_str(), t.result.as_deref()),
         ("completed", Some("child wrote"))
@@ -1648,7 +1648,7 @@ async fn interrupting_the_parent_cancels_its_foreground_child() -> Test {
     assert!(k.interrupt(&sid));
     until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
 
-    let t = &k.tasks(&sid)?[0];
+    let t = &k.tasks(&sid).await?[0];
     assert_eq!(t.status, "cancelled");
     assert!(!k.cancel_task(&t.id));
     let r = k.reader().await?;
@@ -1664,36 +1664,53 @@ async fn interrupting_the_parent_cancels_its_foreground_child() -> Test {
     Ok(())
 }
 
-#[tokio::test]
-async fn a_restart_marks_a_running_task_interrupted_and_restart_reruns_it() -> Test {
+async fn restart_resumes_subagent(background: bool) -> Test {
     let e = env()?;
-    let (url, _) = serve(vec![agent_call(true), hang(&[]), hang(&[])]).await?;
+    let (url, _) = serve(vec![agent_call(background), hang(&[]), hang(&[])]).await?;
     let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
     k.prompt(&sid, "r1", "delegate").await?;
-    let child = task_status(&k, &sid, "running").await?.session_id;
-    until_in(&mut rx, &child, kind::STEP_STARTED).await?;
+    let t = task_status(&k, &sid, "running").await?;
+    until_in(&mut rx, &t.session_id, kind::STEP_STARTED).await?;
     k.shutdown().await;
     drop(k);
 
-    let (url, _) = serve(vec![text("resumed"), text("second try"), text("noted")]).await?;
+    let (url, _) = serve((0..6).map(|_| text("carried on")).collect()).await?;
     let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-    let mut rx = k.subscribe();
-    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
-    let t = k.tasks(&sid)?.remove(0);
-    assert_eq!(t.status, "cancelled");
-    assert!(t.error.as_deref().is_some_and(|m| m.contains("restarted")));
-
-    let mut rx = k.subscribe();
-    let again = k.restart_task(&t.id).await?;
-    assert_eq!((again.attempt, again.status.as_str()), (2, "running"));
-    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
-    let t = k.task(&t.id).await?.ok_or("no task")?;
+    let done = task_status(&k, &sid, "completed").await?;
     assert_eq!(
-        (t.status.as_str(), t.result.as_deref()),
-        ("completed", Some("second try"))
+        (done.id.as_str(), done.attempt, done.background, done.result.as_deref()),
+        (t.id.as_str(), 1, true, Some("carried on"))
+    );
+    let turns = k.reader().await?.aggregate(&t.session_id)?;
+    let ends: Vec<_> = of(&turns, kind::TURN_FINISHED)
+        .iter()
+        .map(|e| (e.data["reason"].clone(), e.data["by"].clone()))
+        .collect();
+    assert_eq!(
+        ends,
+        [
+            (json!("interrupted"), json!("restart")),
+            (json!("stop"), Value::Null)
+        ]
+    );
+    let msgs = k.reader().await?.messages(&t.session_id)?.val;
+    assert_eq!(
+        msgs.iter().filter(|m| m.role == "user").count(),
+        1,
+        "the subagent continues instead of being prompted again"
     );
     k.shutdown().await;
     Ok(())
+}
+
+#[tokio::test]
+async fn a_restart_resumes_a_running_background_subagent() -> Test {
+    restart_resumes_subagent(true).await
+}
+
+#[tokio::test]
+async fn a_restart_resumes_a_running_foreground_subagent() -> Test {
+    restart_resumes_subagent(false).await
 }
 
 #[tokio::test]
@@ -2036,7 +2053,7 @@ async fn native_workflow_children_use_the_selected_model_and_effort() -> Test {
     };
     let run = k.start_workflow(&sid, def, None).await?;
     until_in(&mut rx, &run.run.id, plasma_workflow::kind::COMPLETED).await?;
-    let detail = k.workflow(&run.run.id)?.ok_or("missing run")?;
+    let detail = k.workflow(&run.run.id).await?.ok_or("missing run")?;
     assert_eq!(detail.run.status, plasma_workflow::Status::Completed);
     assert_eq!(detail.run.result, Some(json!(vec!["done"; 7])));
     let expected = [
@@ -2049,7 +2066,7 @@ async fn native_workflow_children_use_the_selected_model_and_effort() -> Test {
         ("m2", "high", "fake/m2"),
     ];
     let requests = bodies_of(&bodies)?;
-    let tasks = k.tasks(&sid)?;
+    let tasks = k.tasks(&sid).await?;
     assert_eq!(requests.len(), expected.len());
     assert_eq!(tasks.len(), expected.len());
     assert_eq!(detail.steps.len(), expected.len());
@@ -2145,7 +2162,7 @@ async fn native_workflow_rejects_unsupported_tiers_and_efforts_before_starting_a
         };
         let run = k.start_workflow(&sid, def, None).await?;
         until_in(&mut rx, &run.run.id, plasma_workflow::kind::FAILED).await?;
-        let detail = k.workflow(&run.run.id)?.ok_or("missing run")?;
+        let detail = k.workflow(&run.run.id).await?.ok_or("missing run")?;
         assert_eq!(detail.run.status, plasma_workflow::Status::Failed);
         assert!(
             detail
@@ -2158,7 +2175,7 @@ async fn native_workflow_rejects_unsupported_tiers_and_efforts_before_starting_a
         assert_eq!(detail.steps.len(), 1);
         assert_eq!(detail.steps[0].state, plasma_workflow::StepState::Failed);
         assert!(detail.steps[0].task_id.is_none());
-        assert!(k.tasks(&sid)?.is_empty());
+        assert!(k.tasks(&sid).await?.is_empty());
         for body in bodies_of(&bodies)? {
             assert!(body["messages"].to_string().contains("<task-notification>"));
         }
@@ -3248,7 +3265,7 @@ async fn a_background_shell_returns_at_once_logs_and_notifies_with_the_exit_code
     assert_eq!(out[0].0, "completed");
     assert!(out[0].1.starts_with("started task task_"), "{}", out[0].1);
     assert!(out[0].1.ends_with("; you will be notified when it exits"));
-    let t = k.tasks(&sid)?.into_iter().next().ok_or("no task")?;
+    let t = k.tasks(&sid).await?.into_iter().next().ok_or("no task")?;
     assert_eq!(
         (t.kind.as_str(), t.status.as_str(), t.background),
         ("shell", "failed", true)
@@ -3328,7 +3345,7 @@ async fn cancelling_a_background_shell_kills_its_process_group() -> Test {
     };
     let pid = tokio::time::timeout(Duration::from_secs(10), read_pid).await?;
     assert!(alive(&pid));
-    let t = k.tasks(&sid)?.into_iter().next().ok_or("no task")?;
+    let t = k.tasks(&sid).await?.into_iter().next().ok_or("no task")?;
     assert_eq!(t.status, "running");
     assert!(k.cancel_task(&t.id));
     task_status(&k, &sid, "cancelled").await?;
@@ -3433,7 +3450,7 @@ async fn a_user_shell_returns_fast_output_and_detaches_slow_output() -> Test {
     let (k, sid, mut rx) = open(&e, shell_cfg(&e, &url, Action::Allow)?).await?;
     k.shell(&sid, "printf immediate").await?;
     until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
-    assert!(k.tasks(&sid)?.is_empty());
+    assert!(k.tasks(&sid).await?.is_empty());
     assert_eq!(
         tool_results(&k, &sid).await?[0].1,
         "immediate\nExit code: 0"
@@ -4060,7 +4077,7 @@ async fn a_resume_batch_dispatches_without_a_child_subscriber() -> Test {
         .await?;
     let tasks = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
-            let tasks = k.tasks(&parent)?;
+            let tasks = k.tasks(&parent).await?;
             if [first.as_str(), second.as_str()].into_iter().all(|sid| {
                 tasks
                     .iter()
@@ -4142,7 +4159,7 @@ async fn resume_follows_an_existing_turn_without_starting_another() -> Test {
     );
     assert_eq!(task.session_id, child);
     assert_eq!(task.call_id.as_deref(), Some("resume"));
-    assert_eq!(k.tasks(&parent)?.len(), 1);
+    assert_eq!(k.tasks(&parent).await?.len(), 1);
     let before = events(&k, &child).await?;
     assert_eq!(of(&before, kind::PROMPT_QUEUED).len(), 1);
     assert!(k.interrupt(&child));

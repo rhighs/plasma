@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
-use crate::task::{Task, reason};
+use crate::task::{self, Task, reason};
 use crate::{Admission, Error, Kernel, Result, Signal, id, kind, now};
 
 pub(crate) const NAME: &str = "session_resume";
@@ -77,19 +77,20 @@ impl Kernel {
         // Include original ancestry as well as attached edges in the cycle check.
         let mut ancestors = vec![parent.to_owned()];
         let mut visited = HashSet::new();
-        let read = self.reader().await.map_err(fail)?;
-        let mut edges = Vec::new();
-        for p in read
-            .aggregates_with(kind::TASK_UPDATED)
-            .map_err(|e| fail(e.into()))?
-        {
-            edges.extend(
-                self.tasks(&p)
-                    .map_err(fail)?
-                    .into_iter()
-                    .filter(|t| t.kind == "resumed" && !t.done()),
-            );
-        }
+        let edges: Vec<_> = self
+            .query(|r| {
+                let mut edges = Vec::new();
+                for p in r.aggregates_with(kind::TASK_UPDATED)? {
+                    edges.extend(
+                        task::fold(&r.aggregate_of(&p, &[kind::TASK_UPDATED])?)
+                            .into_iter()
+                            .filter(|t| t.kind == "resumed" && !t.done()),
+                    );
+                }
+                Ok(edges)
+            })
+            .await
+            .map_err(fail)?;
         while let Some(sid) = ancestors.pop() {
             if !visited.insert(sid.clone()) {
                 continue;
@@ -153,6 +154,7 @@ impl Kernel {
                 error: None,
                 log: None,
                 call_id: Some(call.into()),
+                workflow: false,
                 created: time,
                 updated: time,
                 started: None,
@@ -212,9 +214,13 @@ impl Kernel {
             }
         }
         loop {
-            if turn.is_none()
-                && let Some(receipt) = self.read().input(&child, &rid)?.val
-            {
+            let receipt = if turn.is_none() {
+                let (c, id) = (child.clone(), rid.clone());
+                self.query(move |r| Ok(r.input(&c, &id)?.val)).await?
+            } else {
+                None
+            };
+            if let Some(receipt) = receipt {
                 turn = receipt["turnID"].as_str().map(str::to_owned);
                 if turn.is_none()
                     && matches!(receipt["state"].as_str(), Some("rejected" | "cancelled"))
@@ -223,7 +229,10 @@ impl Kernel {
                 }
             }
             if let Some(turn) = &turn {
-                let events = self.read().aggregate_of(&child, &[kind::TURN_FINISHED])?;
+                let c = child.clone();
+                let events = self
+                    .query(move |r| Ok(r.aggregate_of(&c, &[kind::TURN_FINISHED])?))
+                    .await?;
                 if let Some(e) = events.iter().find(|e| e.data["turn_id"] == *turn) {
                     return Ok(match reason(e).as_str() {
                         "stop" => ("completed", None),
@@ -269,9 +278,8 @@ impl Kernel {
     }
 
     fn active_resume_turn(&self, child: &str) -> Result<Option<String>> {
-        let evs = self
-            .read()
-            .aggregate_of(child, &[kind::TURN_STARTED, kind::TURN_FINISHED])?;
+        let evs =
+            self.read(|r| Ok(r.aggregate_of(child, &[kind::TURN_STARTED, kind::TURN_FINISHED])?))?;
         Ok(evs
             .last()
             .filter(|e| e.kind == kind::TURN_STARTED)

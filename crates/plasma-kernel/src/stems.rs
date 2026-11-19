@@ -206,7 +206,7 @@ impl Kernel {
     }
 
     pub fn stem_runs(&self, name: &str, limit: usize) -> Result<Vec<Run>> {
-        let all = self.read().sessions()?.val;
+        let all = self.read(|r| Ok(r.sessions()?.val))?;
         let mut runs: Vec<Run> = all
             .iter()
             .filter(|s| {
@@ -218,7 +218,7 @@ impl Kernel {
             })
             .filter_map(|s| run_of(s, self.running(&s.id)))
             .collect();
-        for e in self.read().aggregate(&format!("stem:{name}"))? {
+        for e in self.read(|r| Ok(r.aggregate(&format!("stem:{name}"))?))? {
             if e.kind == SKIPPED {
                 runs.push(Run {
                     session_id: String::new(),

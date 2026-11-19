@@ -54,7 +54,7 @@ fn task_json(id: &str) -> Value {
 #[tokio::test(flavor = "current_thread")]
 async fn task_queries_do_not_deserialize_unrelated_session_history() -> Test {
     let (_tmp, kernel) = kernel_with_corrupted_unrelated(vec![task_snapshot("t1")]).await?;
-    let tasks = kernel.tasks("parent")?;
+    let tasks = kernel.tasks("parent").await?;
     assert_eq!(tasks.len(), 1);
     assert_eq!(tasks[0].id, "t1");
     Ok(())

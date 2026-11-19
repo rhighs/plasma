@@ -425,10 +425,21 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
         }
         "task.list" => {
             app.session(sid()).await?;
-            let mut data = Vec::new();
-            for t in app.k.tasks(sid())? {
-                data.push(app.task(t).await?);
-            }
+            let tasks = app.k.tasks(sid()).await?;
+            let data = app
+                .blocking(move |r| {
+                    tasks
+                        .iter()
+                        .map(|t| {
+                            if t.session_id.is_empty() {
+                                return Ok(view::task(t, None));
+                            }
+                            let u = view::totals(&r.aggregate_of(&t.session_id, &view::USAGE_KINDS)?);
+                            Ok(view::task(t, Some(&u)))
+                        })
+                        .collect::<Result<Vec<_>, ApiErr>>()
+                })
+                .await?;
             Ok(json!({ "data": data }))
         }
         "task.get" => app.task(app.find_task(sid()).await?).await,

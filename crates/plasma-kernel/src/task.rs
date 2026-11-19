@@ -15,7 +15,7 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::notify::Note;
-use crate::{Error, Kernel, NewSession, Result, Signal, agent, ev, id, kind, now};
+use crate::{Error, Job, Kernel, NewSession, Result, Signal, agent, ev, id, kind, now};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Task {
@@ -42,6 +42,9 @@ pub struct Task {
     pub log: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub call_id: Option<String>,
+    /// Run by a workflow, which runs its interrupted calls again itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub workflow: bool,
     pub created: i64,
     pub updated: i64,
     pub started: Option<i64>,
@@ -121,11 +124,8 @@ impl Kernel {
         cancel: &CancellationToken,
     ) -> Result<AgentResult> {
         let (t, token) = self
-            .start_task(parent, spec, effort, false, Some(cancel))
+            .start_task(parent, spec, effort, false, Some(cancel), true)
             .await?;
-        if let Some(l) = self.live_tasks().get_mut(&t.id) {
-            l.workflow = true;
-        }
         self.finish_task(t, token).await
     }
 
@@ -152,8 +152,10 @@ impl Kernel {
         true
     }
 
-    pub fn tasks(&self, parent: &str) -> Result<Vec<Task>> {
-        Ok(fold(&self.read().aggregate_of(parent, &[kind::TASK_UPDATED])?))
+    pub async fn tasks(&self, parent: &str) -> Result<Vec<Task>> {
+        let parent = parent.to_owned();
+        self.query(move |r| Ok(fold(&r.aggregate_of(&parent, &[kind::TASK_UPDATED])?)))
+            .await
     }
 
     pub async fn task(&self, task_id: &str) -> Result<Option<Task>> {
@@ -246,7 +248,7 @@ impl Kernel {
         };
         if bg {
             let (t, token) = self
-                .start_task(parent, spec, None, true, None)
+                .start_task(parent, spec, None, true, None, false)
                 .await
                 .map_err(fail)?;
             let text = format!(
@@ -258,7 +260,7 @@ impl Kernel {
         }
         let detach = self.can_detach(parent);
         let (t, token) = self
-            .start_task(parent, spec, None, false, (!detach).then_some(cancel))
+            .start_task(parent, spec, None, false, (!detach).then_some(cancel), false)
             .await
             .map_err(fail)?;
         let r = if detach {
@@ -354,6 +356,7 @@ impl Kernel {
         effort: Option<&str>,
         background: bool,
         scope: Option<&CancellationToken>,
+        workflow: bool,
     ) -> Result<(Task, CancellationToken)> {
         let p = self.session(parent)?;
         let defs = agent::defs(Path::new(&p.directory));
@@ -427,6 +430,7 @@ impl Kernel {
             error: None,
             log: None,
             call_id: None,
+            workflow,
             created: now,
             updated: now,
             started: Some(now),
@@ -445,8 +449,48 @@ impl Kernel {
             Ok(_) => self.wait_turn(&t.session_id, &mut rx, &token).await,
             Err(e) => Err(e),
         };
+        self.settle(t, res).await
+    }
+
+    /// Carries on, in the background, a task a restart interrupted: its child
+    /// continues the interrupted turn and the parent is notified at the end.
+    pub(crate) fn resume_task(&self, mut t: Task) {
+        t.status = "running".into();
+        t.background = true;
+        t.error = None;
+        t.updated = now();
+        let token = CancellationToken::new();
+        self.track(&t, &token);
+        let k = self.clone();
+        let child = t.clone();
+        self.finish_background(t, async move { k.continue_task(child, token).await });
+    }
+
+    async fn continue_task(&self, mut t: Task, token: CancellationToken) -> Result<AgentResult> {
+        let c = t.session_id.clone();
+        let last = self
+            .query(move |r| {
+                Ok(r.aggregate_of(&c, &[kind::TURN_STARTED, kind::TURN_FINISHED])?.pop())
+            })
+            .await?;
+        let Some(last) = last else {
+            t.attempt += 1;
+            self.save(&t).await?;
+            return self.finish_task(t, token).await;
+        };
+        self.save(&t).await?;
+        if last.kind == kind::TURN_FINISHED && last.data["by"] != "restart" {
+            return self.settle(t, Ok(reason(&last))).await;
+        }
+        let mut rx = self.subscribe();
+        self.admit(&t.session_id, Job::default())?;
+        let res = self.wait_turn(&t.session_id, &mut rx, &token).await;
+        self.settle(t, res).await
+    }
+
+    async fn settle(&self, t: Task, res: Result<String>) -> Result<AgentResult> {
         let mut t = self.live_tasks().get(&t.id).map_or(t, |l| l.task.clone());
-        let text = self.final_text(&t.session_id)?;
+        let text = self.final_text(&t.session_id).await?;
         let (status, error) = match res {
             Ok(r) if r == "interrupted" => ("cancelled", None),
             Ok(r) if r == "failed" || r == "denied" => {
@@ -462,7 +506,7 @@ impl Kernel {
         t.completed = Some(now);
         t.updated = now;
         self.save(&t).await?;
-        let (usage, cost) = self.usage(&t.session_id)?;
+        let (usage, cost) = self.usage(&t.session_id).await?;
         Ok(AgentResult {
             task_id: t.id,
             session_id: t.session_id,
@@ -502,7 +546,10 @@ impl Kernel {
                 }
                 Err(broadcast::error::RecvError::Lagged(_)) => {
                     if self.runs().get(child).is_none_or(|r| r.task.is_none()) {
-                        let evs = self.read().aggregate_of(child, &[kind::TURN_FINISHED])?;
+                        let c = child.to_owned();
+                        let evs = self
+                            .query(move |r| Ok(r.aggregate_of(&c, &[kind::TURN_FINISHED])?))
+                            .await?;
                         if let Some(e) = evs.last() {
                             return Ok(reason(e));
                         }
@@ -582,7 +629,7 @@ impl Kernel {
             Live {
                 task: t.clone(),
                 cancel: token.clone(),
-                workflow: false,
+                workflow: t.workflow,
                 bg: None,
             },
         );
@@ -602,11 +649,10 @@ impl Kernel {
         Ok(())
     }
 
-    fn final_text(&self, sid: &str) -> Result<String> {
-        Ok(self
-            .read()
-            .messages(sid)?
-            .val
+    async fn final_text(&self, sid: &str) -> Result<String> {
+        let sid = sid.to_owned();
+        let msgs = self.query(move |r| Ok(r.messages(&sid)?.val)).await?;
+        Ok(msgs
             .iter()
             .rev()
             .filter(|m| m.role == "assistant")
@@ -621,8 +667,7 @@ impl Kernel {
 
     fn last_error(&self, sid: &str) -> Result<String> {
         Ok(self
-            .read()
-            .aggregate_of(sid, &[kind::STEP_FAILED])?
+            .read(|r| Ok(r.aggregate_of(sid, &[kind::STEP_FAILED])?))?
             .iter()
             .rev()
             .find_map(|e| {
@@ -631,10 +676,14 @@ impl Kernel {
             .unwrap_or_else(|| "the agent failed".into()))
     }
 
-    fn usage(&self, sid: &str) -> Result<(Usage, f64)> {
+    async fn usage(&self, sid: &str) -> Result<(Usage, f64)> {
+        let sid = sid.to_owned();
+        let evs = self
+            .query(move |r| Ok(r.aggregate_of(&sid, &[kind::STEP_FINISHED])?))
+            .await?;
         let mut u = Usage::default();
         let mut cost = 0.0;
-        for e in self.read().aggregate_of(sid, &[kind::STEP_FINISHED])? {
+        for e in evs {
             let n = |k: &str| {
                 e.data
                     .pointer(&format!("/usage/{k}"))
@@ -661,13 +710,21 @@ pub(crate) fn reason(e: &Event) -> String {
 }
 
 /// Tasks a previous process left running end as cancelled; nothing resumes.
-pub(crate) fn recover(store: &mut plasma_store::Store) -> Result<()> {
+/// Cancels the unfinished tasks a restart cannot carry on and returns the
+/// subagents to resume: a shell's process is gone, and a workflow runs its
+/// interrupted calls again when it resumes.
+pub(crate) fn recover(store: &mut plasma_store::Store) -> Result<Vec<Task>> {
     let read = store.reader()?;
     let now = now();
     let mut evs = Vec::new();
+    let mut resume = Vec::new();
     let mut all = read.events_with(kind::TASK_UPDATED)?;
     all.sort_by_key(|e| (e.aggregate_seq, e.stream_seq));
     for mut t in fold(&all).into_iter().filter(|t| !t.done()) {
+        if t.kind != "shell" && !t.workflow && !t.session_id.is_empty() {
+            resume.push(t);
+            continue;
+        }
         t.status = "cancelled".into();
         t.error = Some("The server restarted while the task ran".into());
         t.completed = Some(now);
@@ -677,5 +734,5 @@ pub(crate) fn recover(store: &mut plasma_store::Store) -> Result<()> {
     if !evs.is_empty() {
         store.append(evs)?;
     }
-    Ok(())
+    Ok(resume)
 }

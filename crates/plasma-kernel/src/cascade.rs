@@ -128,8 +128,7 @@ return null;
 impl Kernel {
     pub(crate) fn cascade_child(&self, sid: &str) -> Result<bool> {
         Ok(self
-            .read()
-            .aggregate_of(sid, &[kind::SESSION_CREATED])?
+            .read(|r| Ok(r.aggregate_of(sid, &[kind::SESSION_CREATED])?))?
             .iter()
             .any(|e| e.data[MARK] == true))
     }

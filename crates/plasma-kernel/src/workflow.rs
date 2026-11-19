@@ -102,7 +102,12 @@ impl wf::Runner for Flow {
                 })
             {
                 let run = &end.aggregate_id;
-                let history = self.k.read().aggregate(run).map_err(|e| e.to_string())?;
+                let id = run.clone();
+                let history = self
+                    .k
+                    .query(move |r| Ok(r.aggregate(&id)?))
+                    .await
+                    .map_err(|e| e.to_string())?;
                 let report = cascade::report(run, &history, end);
                 evs.extend(cascade::message(&self.sid, Some(turn), Some(run), &report));
             }
@@ -238,7 +243,8 @@ impl Kernel {
             "project" => Path::new(&s.directory).join(".plasma"),
             _ => return Err(invalid("Workflow scope must be project or global".into())),
         };
-        let h = self.read().aggregate(run_id)?;
+        let id = run_id.to_owned();
+        let h = self.query(move |r| Ok(r.aggregate(&id)?)).await?;
         let start = wf::Start::from_history(&h, PARALLEL).map_err(invalid)?;
         if start.session_id != sid {
             return Err(invalid("The workflow belongs to another session".into()));
@@ -298,8 +304,9 @@ impl Kernel {
         .await
     }
 
-    pub fn workflow(&self, run_id: &str) -> Result<Option<Detail>> {
-        Ok(wf::fold(&self.read().aggregate(run_id)?))
+    pub async fn workflow(&self, run_id: &str) -> Result<Option<Detail>> {
+        let id = run_id.to_owned();
+        self.query(move |r| Ok(wf::fold(&r.aggregate(&id)?))).await
     }
 
     /// Stops the run at its next `agent()` boundary; false when it is not live.
@@ -331,9 +338,7 @@ impl Kernel {
             Entry::Vacant(v) => v.insert(wf::Control::default()).clone(),
         };
         let start = self
-            .read()
-            .aggregate(run_id)
-            .map_err(Into::into)
+            .read(|r| Ok(r.aggregate(run_id)?))
             .and_then(|h| {
                 wf::Start::from_history(&h, PARALLEL)
                     .map(|s| (s, h))
