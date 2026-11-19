@@ -295,9 +295,8 @@ input. Built-in slash commands, server commands and skills keep precedence.
 | `btw` | side-question chat is deferred |
 | `undo` | session revert is deferred |
 | `redo` | session revert is deferred |
-| `context` | context breakdown is deferred |
 
-Deferred: 6 commands.
+Deferred: 5 commands.
 
 ### Resuming sessions as subagents
 
