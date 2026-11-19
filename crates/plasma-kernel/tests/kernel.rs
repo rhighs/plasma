@@ -3471,6 +3471,82 @@ async fn a_slow_foreground_agent_detaches_without_restarting() -> Test {
 }
 
 #[tokio::test]
+async fn a_flush_the_parent_s_model_rejects_keeps_the_notification() -> Test {
+    let e = env()?;
+    let (release, gate) = tokio::sync::oneshot::channel();
+    let (url, bodies) = serve_gated(
+        vec![
+            agent_call(true),
+            text("go on"),
+            text("child answer"),
+            text("noted"),
+        ],
+        Some((2, gate)),
+    )
+    .await?;
+    let mut c = cfg(&e.data, &url);
+    c.cells[0].auth = Auth::Key {
+        env: "PLASMA_KERNEL_TEST_MISSING_KEY".into(),
+        header: None,
+    };
+    let cred = e.data.join("cred");
+    std::fs::create_dir_all(&cred)?;
+    std::fs::write(cred.join("fake"), "k")?;
+    let (k, sid, mut rx) = open(&e, c).await?;
+    turn(&k, &mut rx, &sid, "r1", "delegate").await?;
+    let t = task_status(&k, &sid, "running").await?;
+    assert!(t.background);
+    let wait = async {
+        loop {
+            if bodies.lock().map_err(|_| "poisoned")?.len() >= 3 {
+                break Ok::<_, Box<dyn std::error::Error>>(());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), wait).await??;
+    std::fs::remove_file(cred.join("fake"))?;
+    release.send(()).map_err(|()| "child disconnected")?;
+    task_status(&k, &sid, "completed").await?;
+
+    // The flush cannot queue the note while the key is gone; it is kept and
+    // retried instead of dropped.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let synthetic = |evs: &[Event]| {
+        evs.iter()
+            .any(|e| e.kind == kind::PROMPT_QUEUED && e.data["synthetic"] == true)
+    };
+    assert!(!synthetic(&events(&k, &sid).await?));
+    std::fs::write(cred.join("fake"), "k")?;
+    let wait = async {
+        loop {
+            if synthetic(&events(&k, &sid).await?) {
+                break Ok::<_, Box<dyn std::error::Error>>(());
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(35), wait).await??;
+    until_idle(&k, &sid).await?;
+    let user = user_texts(&k, &sid).await?;
+    assert!(
+        user.iter()
+            .any(|s| s.contains(&t.id) && s.contains("child answer")),
+        "{user:?}"
+    );
+    assert_eq!(
+        events(&k, &sid)
+            .await?
+            .iter()
+            .filter(|e| e.kind == kind::PROMPT_QUEUED && e.data["synthetic"] == true)
+            .count(),
+        1
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_slow_model_shell_detaches_and_can_still_be_cancelled() -> Test {
     let e = env()?;
     let (url, _) = serve(vec![

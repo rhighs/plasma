@@ -154,7 +154,8 @@ fn notified(evs: &[Event]) -> HashSet<(String, u32)> {
 
 impl Kernel {
     /// Queues a notification for `sid`; notes that arrive within a short
-    /// window leave as one message.
+    /// window leave as one message. A flush the session cannot queue yet,
+    /// such as one whose model does not resolve, is retried until it lands.
     pub(crate) fn notify(&self, sid: &str, n: Note) {
         let first = {
             let mut m = self.notes();
@@ -165,9 +166,20 @@ impl Kernel {
         if first {
             let (k, sid) = (self.clone(), sid.to_owned());
             tokio::spawn(async move {
-                tokio::time::sleep(WINDOW).await;
-                if let Err(e) = k.flush_notes(&sid).await {
-                    k.error(&sid, &e.to_string());
+                let mut wait = WINDOW;
+                let mut said = false;
+                loop {
+                    tokio::time::sleep(wait).await;
+                    match k.flush_notes(&sid).await {
+                        Ok(()) => break,
+                        Err(e) => {
+                            if !said {
+                                said = true;
+                                k.error(&sid, &e.to_string());
+                            }
+                            wait = (wait * 2).min(MINUTE);
+                        }
+                    }
                 }
             });
         }
@@ -183,7 +195,6 @@ impl Kernel {
             let now = Instant::now();
             e.sent.retain(|t| now.duration_since(*t) < MINUTE);
             let room = STORM.saturating_sub(e.sent.len()).min(batch.len());
-            e.sent.extend(std::iter::repeat_n(now, room));
             (batch, room)
         };
         if self.session(sid).is_err() {
@@ -194,19 +205,36 @@ impl Kernel {
             return Ok(());
         };
         let running = self.runs().get(sid).is_some_and(|r| r.task.is_some());
-        if !running && batch.iter().all(|n| n.status == "cancelled") {
-            self.append(note_events(sid, &text, &desc, &meta)).await?;
-            return Ok(());
-        }
-        let job = Job {
-            steer: true,
-            synthetic: Some(Synthetic {
-                description: Some(desc),
-                metadata: Some(meta),
-            }),
-            ..Job::default()
+        let out = if !running && batch.iter().all(|n| n.status == "cancelled") {
+            self.append(note_events(sid, &text, &desc, &meta))
+                .await
+                .map(|_| ())
+        } else {
+            let job = Job {
+                steer: true,
+                synthetic: Some(Synthetic {
+                    description: Some(desc),
+                    metadata: Some(meta),
+                }),
+                ..Job::default()
+            };
+            self.enqueue(sid, &id("inbox"), &text, job, false)
+                .await
+                .map(|_| ())
         };
-        self.enqueue(sid, &id("inbox"), &text, job, false).await?;
+        if let Err(e) = out {
+            let mut m = self.notes();
+            if let Some(slot) = m.get_mut(sid) {
+                slot.pending.splice(0..0, batch);
+            }
+            return Err(e);
+        }
+        let now = Instant::now();
+        let mut m = self.notes();
+        if let Some(e) = m.get_mut(sid) {
+            e.sent.retain(|t| now.duration_since(*t) < MINUTE);
+            e.sent.extend(std::iter::repeat_n(now, room));
+        }
         Ok(())
     }
 
