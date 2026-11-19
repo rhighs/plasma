@@ -1754,6 +1754,16 @@ fn message_blocks(message: &TranscriptMessage, reasoning_visible: bool) -> Vec<B
         }),
         MessageKind::Synthetic {
             text,
+            source: Some(source),
+            ..
+        } if source == "turn-failed" => blocks.push(Block {
+            id: BlockId::new(message.id.clone(), 0),
+            kind: BlockKind::Failed { text: text.clone() },
+            complete: !message.local,
+            version: message.revision,
+        }),
+        MessageKind::Synthetic {
+            text,
             description,
             source: Some(source),
             ..

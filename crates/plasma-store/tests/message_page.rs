@@ -195,3 +195,102 @@ fn page_selects_before_hydrating_and_keeps_a_snapshot_head() -> Test {
     );
     Ok(())
 }
+
+#[test]
+fn a_turn_failure_without_a_message_rides_the_page_that_reaches_it() -> Test {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    store.append(vec![
+        event(
+            "session",
+            kind::SESSION_CREATED,
+            json!({"title":"t", "directory":"/tmp"}),
+        ),
+        event(
+            "u0",
+            kind::MESSAGE_CREATED,
+            json!({"id":"m0","role":"user","request_id":"r0"}),
+        ),
+        event(
+            "f0",
+            "step.failed",
+            json!({"turn_id":"t0","step":1,"message_id":null,"error":"old failure"}),
+        ),
+        event(
+            "a1",
+            kind::MESSAGE_CREATED,
+            json!({"id":"m1","role":"assistant"}),
+        ),
+        event(
+            "f1",
+            "step.failed",
+            json!({"turn_id":"t1","step":1,"message_id":null,"error":"provider login failed","retryable":true}),
+        ),
+        event(
+            "f2",
+            "step.failed",
+            json!({"turn_id":"t2","step":1,"message_id":null,"error":"Step interrupted","aborted":true,"by":"restart"}),
+        ),
+    ])?;
+    let db = rusqlite::Connection::open(dir.path().join("kernel.db"))?;
+    db.execute(
+        "UPDATE messages SET created = CASE id WHEN 'm0' THEN 10 ELSE 20 END",
+        [],
+    )?;
+    db.execute("UPDATE events SET created = 15 WHERE id = 'f0'", [])?;
+    db.execute("UPDATE events SET created = 30 WHERE id IN ('f1','f2')", [])?;
+    let reader = store.reader()?;
+
+    let page = reader.message_page("s", false, None, 1)?.val.unwrap();
+    assert_eq!(
+        page.messages
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect::<Vec<_>>(),
+        ["m1"]
+    );
+    let failed: Vec<_> = page
+        .events
+        .iter()
+        .filter(|e| e.kind == "step.failed")
+        .map(|e| e.data["error"].clone())
+        .collect();
+    assert_eq!(
+        failed,
+        [json!("provider login failed")],
+        "the newest failure rides the newest page; the interrupt a restart recorded stays quiet"
+    );
+
+    let page = reader.message_page("s", false, None, 20)?.val.unwrap();
+    let older = page
+        .events
+        .iter()
+        .filter(|e| e.kind == "step.failed" && e.id == "f0")
+        .count();
+    assert_eq!(older, 1, "an older failure rides the page covering it");
+    Ok(())
+}
+
+#[test]
+fn a_subagent_turn_failure_shows_on_an_empty_page() -> Test {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    store.append(vec![
+        event(
+            "s",
+            kind::SESSION_CREATED,
+            json!({"title":"child","directory":"/tmp"}),
+        ),
+        event(
+            "f",
+            "step.failed",
+            json!({"turn_id":"t","step":1,"message_id":null,"error":"provider login failed"}),
+        ),
+    ])?;
+    let reader = store.reader()?;
+    let page = reader.message_page("s", false, None, 20)?.val.unwrap();
+    assert!(page.messages.is_empty());
+    assert_eq!(page.events.len(), 1);
+    assert_eq!(page.events[0].data["error"], "provider login failed");
+    Ok(())
+}

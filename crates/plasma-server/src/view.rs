@@ -168,8 +168,28 @@ pub fn messages(msgs: &[Message], evs: &[Event]) -> Vec<Value> {
         evs.iter()
             .filter_map(|e| Some((e.created, hook_message(e)?))),
     );
+    all.extend(
+        evs.iter()
+            .filter(|e| e.kind == kind::STEP_FAILED)
+            .filter(|e| e.data.get("message_id").and_then(Value::as_str).is_none())
+            .map(|e| (e.created, turn_failure(e))),
+    );
     all.sort_by(|a, b| b.0.cmp(&a.0));
     all.into_iter().map(|(_, v)| v).collect()
+}
+
+/// A turn that failed before its first message, as a durable row the client
+/// renders in the failed tone; the transcript would otherwise end without
+/// saying why no answer arrived.
+fn turn_failure(e: &Event) -> Value {
+    json!({
+        "type": "synthetic",
+        "id": format!("msg_err_{}", e.id),
+        "time": { "created": e.created },
+        "text": e.data.get("error").and_then(Value::as_str).unwrap_or("the turn failed"),
+        "description": "turn failed",
+        "metadata": { "source": "turn-failed" },
+    })
 }
 
 /// A decision a configured ACLP endpoint made, as a synthetic message. Native
@@ -570,5 +590,41 @@ mod tests {
         ]));
         assert_eq!(v["type"], "user");
         assert_eq!(v["text"], "hello");
+    }
+
+    fn fail(id: &str, data: Value) -> Event {
+        Event {
+            stream_seq: 1,
+            id: id.into(),
+            aggregate_id: "s".into(),
+            aggregate_seq: 1,
+            kind: kind::STEP_FAILED.into(),
+            version: 1,
+            data,
+            created: 7,
+        }
+    }
+
+    #[test]
+    fn a_turn_failure_without_a_message_is_a_durable_error_row() {
+        let rows = messages(
+            &[],
+            &[fail(
+                "e1",
+                json!({"turn_id":"t","step":1,"message_id":null,"error":"provider login failed","retryable":true}),
+            )],
+        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["type"], "synthetic");
+        assert_eq!(rows[0]["id"], "msg_err_e1");
+        assert_eq!(rows[0]["text"], "provider login failed");
+        assert_eq!(rows[0]["description"], "turn failed");
+        assert_eq!(rows[0]["metadata"]["source"], "turn-failed");
+
+        let with_message = fail(
+            "e2",
+            json!({"turn_id":"t","step":1,"message_id":"m","error":"x"}),
+        );
+        assert!(messages(&[], &[with_message]).is_empty());
     }
 }
