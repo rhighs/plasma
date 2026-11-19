@@ -346,7 +346,7 @@ operation!(
     SchemaCheck::None,
     &[],
     QUERY_NONE,
-    &["command"]
+    &[]
 );
 operation!(
     SESSION_MODEL,
@@ -1762,16 +1762,30 @@ impl Client {
 
     /// `POST /api/session/:sessionID/shell`.
     ///
-    /// The server holds the request open until the command exits, so this call
-    /// has no deadline; `shell.started` and `shell.ended` events report progress.
+    /// The server holds the request until the command exits or detaches.
     pub async fn shell(&self, session_id: &str, command: &str) -> Result<()> {
+        self.user_shell(session_id, command, false).await
+    }
+
+    pub async fn user_shell(
+        &self,
+        session_id: &str,
+        command: &str,
+        background: bool,
+    ) -> Result<()> {
         let path = render_path(SESSION_SHELL.path, &[session_id]);
         let response = self
             .send_within(
                 &SESSION_SHELL,
                 &path,
                 None,
-                Some(&ShellRequest { command }),
+                Some(&if background {
+                    ShellRequest::Background {
+                        background_command: command,
+                    }
+                } else {
+                    ShellRequest::Foreground { command }
+                }),
                 None,
             )
             .await?;
@@ -2947,8 +2961,10 @@ pub struct CommandRequest {
 }
 
 #[derive(Serialize)]
-struct ShellRequest<'a> {
-    command: &'a str,
+#[serde(untagged, rename_all_fields = "camelCase")]
+enum ShellRequest<'a> {
+    Foreground { command: &'a str },
+    Background { background_command: &'a str },
 }
 
 /// The body of `session.update`. A field left `None` is not sent.

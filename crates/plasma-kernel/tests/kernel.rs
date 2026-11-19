@@ -3780,6 +3780,53 @@ async fn a_user_shell_returns_fast_output_and_detaches_slow_output() -> Test {
     Ok(())
 }
 
+#[tokio::test]
+async fn an_explicit_background_shell_always_leaves_a_task_and_log() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![text("noted")]).await?;
+    let (k, sid, mut rx) = open(&e, shell_cfg(&e, &url, Action::Allow)?).await?;
+    k.user_shell(&sid, "printf background", true).await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    let task = task_status(&k, &sid, "completed").await?;
+    assert!(task.background);
+    assert_eq!(
+        std::fs::read_to_string(task.log.ok_or("no task log")?)?,
+        "background"
+    );
+
+    k.user_shell(&sid, "while :; do sleep 1; done", true)
+        .await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    let running = task_status(&k, &sid, "running").await?;
+    assert_ne!(running.id, task.id);
+    assert!(!k.interrupt(&sid));
+    assert!(k.cancel_task(&running.id));
+    assert_eq!(task_status(&k, &sid, "cancelled").await?.id, running.id);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn explicit_background_shell_reports_log_setup_failure() -> Test {
+    let e = env()?;
+    let (k, sid, _) = open(&e, Config::new(Vec::new(), e.data.join("credentials"))).await?;
+    std::fs::write(e.data.join("tasks"), "not a directory")?;
+
+    let Err(err) = k.user_shell(&sid, "touch launched", true).await else {
+        return Err("a background shell started without its log".into());
+    };
+    assert!(matches!(&err, Error::ShellStart(_)));
+    assert!(err.to_string().contains("cannot create"));
+    assert!(!e.work.join("launched").exists());
+    assert!(k.tasks(&sid).await?.is_empty());
+    let tools = tool_results(&k, &sid).await?;
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0].0, "error");
+    assert!(tools[0].1.contains("cannot create"));
+    k.shutdown().await;
+    Ok(())
+}
+
 fn cached_reply(text: &str, write: u64, read: u64) -> Script {
     anthropic(
         &[

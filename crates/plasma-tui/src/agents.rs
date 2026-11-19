@@ -559,21 +559,31 @@ pub fn working(
     width: u16,
     theme: Theme,
 ) -> Option<Line<'static>> {
-    let session_id = state.active_session()?;
-    if !state.sessions.is_running(session_id) {
-        return None;
-    }
-    let messages = state.transcript.messages(session_id);
-    let since = messages
-        .iter()
-        .rev()
-        .find(|message| matches!(message.kind, MessageKind::User { .. }))
-        .or_else(|| messages.last())
-        .map_or(now, |message| message.created);
-    let (text, role) = match turn_phase(state, session_id) {
-        Phase::Working => ("working", TextRole::Running),
-        Phase::Writing => ("writing", TextRole::Primary),
-        Phase::Thinking => ("thinking", TextRole::Thinking),
+    let (text, role, since, hint) = if let Some(since) = state.starting_turn() {
+        ("starting turn", TextRole::Thinking, since, String::new())
+    } else {
+        let session_id = state.active_session()?;
+        if !state.sessions.is_running(session_id) {
+            return None;
+        }
+        let messages = state.transcript.messages(session_id);
+        let since = messages
+            .iter()
+            .rev()
+            .find(|message| matches!(message.kind, MessageKind::User { .. }))
+            .or_else(|| messages.last())
+            .map_or(now, |message| message.created);
+        let (text, role) = match turn_phase(state, session_id) {
+            Phase::Working => ("working", TextRole::Running),
+            Phase::Writing => ("writing", TextRole::Primary),
+            Phase::Thinking => ("thinking", TextRole::Thinking),
+        };
+        (
+            text,
+            role,
+            since,
+            format!(" {} {interrupt} to interrupt", theme.separator()),
+        )
     };
     let separator = format!(" {} ", theme.separator());
     Some(clip_line(
@@ -587,10 +597,7 @@ pub fn working(
                 theme.style(role),
             ),
             Span::styled(
-                format!(
-                    "{separator}{}{separator}{interrupt} to interrupt",
-                    duration(now - since)
-                ),
+                format!("{separator}{}{hint}", duration(now - since)),
                 theme.style(TextRole::Faint),
             ),
         ]),

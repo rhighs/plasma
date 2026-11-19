@@ -2638,7 +2638,8 @@ pub fn tick_redraws(state: &AppState) -> bool {
             || waiting
             || agents
             || session_tree_running
-            || submitting)
+            || submitting
+            || state.starting_turn().is_some())
 }
 
 /// The rows a fullscreen view shows, and what a click on each toggles.

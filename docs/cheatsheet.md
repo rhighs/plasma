@@ -68,7 +68,7 @@ These keys are fixed. They apply when no popup, request, workflow surface or ove
 | `ctrl+a` | With text in the draft, select all of it; `backspace` or `delete` then erases it and typing replaces it. On an empty draft it opens the tasks overlay. |
 | `ctrl+l` | Write the transcript again at the current width. |
 | `esc` | Interrupt a running turn by default. When idle, leave shell mode if the draft is empty, otherwise return to the parent session. Popups and overlays close first. |
-| `!` (empty draft) | Toggle shell mode. A submitted draft then runs as a shell command. |
+| `!` (empty draft) | Toggle shell mode. Submit a command normally, or start it directly as a background task with `& command` in shell mode. |
 | `?` (empty draft), `f1` | Help sheet. |
 | `↑` `↓` `←` `→` `home` `end` | Move the cursor. `↑` on the first line and `↓` on the last line step through submitted prompts instead. |
 | `shift+` arrows, `shift+home`, `shift+end` | Extend the selection. |

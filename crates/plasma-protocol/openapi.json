@@ -5220,9 +5220,16 @@
                   },
                   "command": {
                     "type": "string"
+                  },
+                  "backgroundCommand": {
+                    "type": "string",
+                    "description": "Start directly as a background task. Older servers reject this request rather than running it in the foreground."
                   }
                 },
-                "required": ["command"],
+                "oneOf": [
+                  { "required": ["command"] },
+                  { "required": ["backgroundCommand"] }
+                ],
                 "additionalProperties": false
               }
             }

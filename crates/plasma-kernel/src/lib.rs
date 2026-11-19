@@ -127,6 +127,8 @@ pub enum Error {
     Agent(String),
     /// No skill or command by this name.
     UnknownCommand(String),
+    /// An explicit background shell did not detach.
+    ShellStart(plasma_tools::Error),
     Stopped,
 }
 
@@ -141,6 +143,7 @@ impl fmt::Display for Error {
             Self::Busy(id) => write!(f, "session {id} is running a turn"),
             Self::Config(msg) | Self::Invalid(msg) | Self::Agent(msg) => f.write_str(msg),
             Self::UnknownCommand(n) => write!(f, "no command or skill named {n}"),
+            Self::ShellStart(e) => write!(f, "background shell: {e}"),
             Self::Stopped => f.write_str("kernel is shut down"),
         }
     }
@@ -350,7 +353,7 @@ struct Job {
     text: Option<String>,
     files: Vec<Attachment>,
     /// A command the user ran with `!`; it runs instead of a model turn.
-    shell: Option<String>,
+    shell: Option<(String, bool)>,
     /// Joins the running turn at its next step boundary instead of waiting
     /// for the turn to end.
     steer: bool,
@@ -364,7 +367,7 @@ struct Job {
     /// `/name args`: the skill expands into a message of its own when the
     /// turn starts.
     command: Option<Invocation>,
-    done: Option<oneshot::Sender<()>>,
+    done: Option<oneshot::Sender<Result<()>>>,
 }
 
 struct Invocation {
@@ -934,7 +937,21 @@ impl Kernel {
     /// Runs a user command in the session's directory as a turn of its own,
     /// queued like a prompt, and returns when it exits or is interrupted.
     pub async fn shell(&self, sid: &str, command: &str) -> Result<()> {
+        self.user_shell(sid, command, false).await
+    }
+
+    pub async fn user_shell(&self, sid: &str, command: &str, background: bool) -> Result<()> {
         self.session(sid)?;
+        if self.cascade_child(sid)? {
+            return Err(Error::Invalid(
+                "Cascade agents cannot run shell commands".into(),
+            ));
+        }
+        if background && !self.can_detach(sid) {
+            return Err(Error::Invalid(
+                "This session cannot detach a shell command".into(),
+            ));
+        }
         if self
             .runs()
             .get(sid)
@@ -946,12 +963,12 @@ impl Kernel {
         self.admit(
             sid,
             Job {
-                shell: Some(command.to_owned()),
+                shell: Some((command.to_owned(), background)),
                 done: Some(tx),
                 ..Job::default()
             },
         )?;
-        rx.await.map_err(|_| Error::Stopped)
+        rx.await.map_err(|_| Error::Stopped)?
     }
 
     /// Queues a summary of the session's history, which then replaces that

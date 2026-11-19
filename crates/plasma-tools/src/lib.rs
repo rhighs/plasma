@@ -261,6 +261,22 @@ pub async fn shell_start_bg(
     shell::start_bg(parse(args)?, ctx, log, cancel).await
 }
 
+/// Opens the background log without spawning the command. The caller decides
+/// when to launch, after recording the task and checking for interruption.
+pub async fn shell_prepare_bg(
+    args: Value,
+    ctx: &Ctx,
+    log: &Path,
+    cancel: CancellationToken,
+) -> Result<impl FnOnce() -> Result<Bg, Error> + Send + use<>, Error> {
+    let launch = shell::prepare_logged(parse(args)?, ctx, log, cancel, false).await?;
+    Ok(move || {
+        let run = launch()?;
+        let bg: Bg = Box::pin(async move { run.await.1 });
+        Ok(bg)
+    })
+}
+
 /// Starts a foreground shell with a log, so its completion can be moved to a task.
 pub async fn shell_start_logged(
     args: Value,

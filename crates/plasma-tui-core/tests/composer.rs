@@ -140,6 +140,7 @@ fn shell_mode_submits_a_shell_command_instead_of_a_prompt() -> Test {
         vec![Effect::RunShell {
             session_id: "ses_1".to_string(),
             command: "cargo test".to_string(),
+            background: false,
         }]
     );
     assert_eq!(state.composer.draft(), "");
@@ -416,5 +417,69 @@ fn rejected_attachments_restore_for_manual_submit_and_another_session() -> Test 
                 .is_empty()
         );
     }
+    Ok(())
+}
+
+#[test]
+fn direct_submission_shows_local_activity_until_rejected() -> Test {
+    let mut state = ready();
+    state.composer.set_draft("hello");
+    let effects = update(&mut state, Msg::SubmitPrompt);
+    let [Effect::AdmitPrompt { client_id, .. }] = effects.as_slice() else {
+        return Err(format!("expected prompt admission, got {effects:?}").into());
+    };
+    assert!(state.starting_turn().is_some());
+    assert!(!state.sessions.is_running("ses_1"));
+    update(
+        &mut state,
+        Msg::PromptRejected {
+            client_id: client_id.clone(),
+            reason: "refused".into(),
+        },
+    );
+    assert!(state.starting_turn().is_none());
+    Ok(())
+}
+
+#[test]
+fn shell_mode_accepts_an_explicit_background_prefix() {
+    let mut state = ready();
+    state.composer.editor_mut().set_mode(Mode::Shell);
+    state.composer.set_draft("& printf '%s' 'hello & goodbye'");
+    assert_eq!(
+        update(&mut state, Msg::SubmitPrompt),
+        vec![Effect::RunShell {
+            session_id: "ses_1".into(),
+            command: "printf '%s' 'hello & goodbye'".into(),
+            background: true,
+        }]
+    );
+}
+
+#[test]
+fn first_prompt_keeps_its_start_time_while_the_session_is_created() -> Test {
+    let mut state = AppState::default();
+    update(
+        &mut state,
+        Msg::Connection {
+            status: plasma_tui_core::ConnectionStatus::Connected,
+            attempt: 0,
+            error: None,
+        },
+    );
+    update(&mut state, Msg::Tick { now: 1000.0 });
+    state.composer.set_draft("hello");
+    update(&mut state, Msg::SubmitPrompt);
+    assert_eq!(state.starting_turn(), Some(1000.0));
+    update(&mut state, Msg::Tick { now: 1200.0 });
+    assert_eq!(state.starting_turn(), Some(1000.0));
+    update(
+        &mut state,
+        Msg::SessionCreated {
+            info: Box::new(common::session_info("ses_new", None, "", 1200.0, 0.0)?),
+            text: "hello".into(),
+        },
+    );
+    assert_eq!(state.starting_turn(), Some(1000.0));
     Ok(())
 }

@@ -1261,6 +1261,9 @@ impl Transcript {
     pub fn remove(&mut self, session_id: &str, message_id: &str) -> Option<TranscriptMessage> {
         let session = self.sessions.get_mut(session_id)?;
         session.hidden.remove(message_id);
+        session.admitted.remove(message_id);
+        session.undelivered.remove(message_id);
+        session.delivered.remove(message_id);
         let index = session
             .messages
             .iter()

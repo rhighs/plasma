@@ -595,6 +595,7 @@ pub enum Effect {
     RunShell {
         session_id: String,
         command: String,
+        background: bool,
     },
     Interrupt {
         session_id: String,

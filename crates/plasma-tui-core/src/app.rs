@@ -1121,6 +1121,7 @@ pub struct AppState {
     /// while it is set is ignored, so one Enter creates one session.
     pub creating: Option<String>,
     pub creating_intent: Option<plasma_protocol::InputIntent>,
+    pub creating_since: Option<f64>,
     /// A transient client-level notice shown on the status line, for
     /// outcomes that have no session to append to.
     pub notice: Option<Notice>,
@@ -1337,6 +1338,35 @@ impl AppState {
     pub(crate) fn clear_suggestion(&mut self) {
         self.suggestion_turn = None;
         self.suggestion = None;
+    }
+
+    /// Local feedback before the server reports an executing turn. It does not
+    /// make the session interruptible or change how prompts are delivered.
+    pub fn starting_turn(&self) -> Option<f64> {
+        if !self.connection.is_connected() {
+            return None;
+        }
+        let Some(session_id) = self.active_session() else {
+            return self.creating_since;
+        };
+        if self.sessions.is_running(session_id) {
+            return None;
+        }
+        self.composer
+            .pending()
+            .find(|entry| {
+                entry.direct
+                    && entry.session_id == session_id
+                    && self
+                        .input_receipts
+                        .get(&entry.prompt_id)
+                        .is_none_or(|receipt| {
+                            receipt.state == plasma_protocol::InputState::Admitted
+                                && receipt.admission
+                                    == Some(plasma_protocol::InputAdmission::Started)
+                        })
+            })
+            .map(|entry| entry.created)
     }
 
     pub fn pending_prompts(&self) -> Vec<crate::prompt::PendingPrompt> {

@@ -107,6 +107,16 @@ pub(crate) async fn start_logged(
     cancel: CancellationToken,
     foreground: bool,
 ) -> Result<LoggedShell, Error> {
+    prepare_logged(args, ctx, log, cancel, foreground).await?()
+}
+
+pub(crate) async fn prepare_logged(
+    args: ShellArgs,
+    ctx: &Ctx,
+    log: &Path,
+    cancel: CancellationToken,
+    foreground: bool,
+) -> Result<impl FnOnce() -> Result<LoggedShell, Error> + Send + use<>, Error> {
     let (dir, outside) = workdir(&args, ctx)?;
     check(ctx, "shell", &args.command, outside).await?;
     if let Some(parent) = log.parent() {
@@ -117,22 +127,19 @@ pub(crate) async fn start_logged(
     let file = tokio::fs::File::create(log)
         .await
         .map_err(|err| Error::Failed(format!("cannot create {}: {err}", log.display())))?;
-    let process = launch(&args.command, &dir)?;
     let timeout = if foreground {
         Some(foreground_timeout(&args))
     } else {
         args.timeout.map(Duration::from_millis)
     };
-    let deadline = timeout.map(|d| Instant::now() + d);
     let out = if foreground { ctx.out.clone() } else { None };
-    Ok(Box::pin(collect(
-        process,
-        cancel,
-        deadline,
-        timeout,
-        out,
-        Some(file),
-    )))
+    Ok(move || {
+        let process = launch(&args.command, &dir)?;
+        let deadline = timeout.map(|d| Instant::now() + d);
+        let run: LoggedShell =
+            Box::pin(collect(process, cancel, deadline, timeout, out, Some(file)));
+        Ok(run)
+    })
 }
 
 fn foreground_timeout(args: &ShellArgs) -> Duration {

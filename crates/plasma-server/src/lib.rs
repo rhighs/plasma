@@ -300,7 +300,7 @@ impl From<plasma_kernel::Error> for ApiErr {
             E::NoModel(_) | E::Invalid(_) | E::Agent(_) => 400,
             E::QueueFull(_) | E::Busy(_) => 409,
             E::Stopped => 503,
-            E::Store(_) | E::Provider(_) | E::Config(_) => 500,
+            E::Store(_) | E::Provider(_) | E::Config(_) | E::ShellStart(_) => 500,
         };
         Self(status, e.to_string())
     }
@@ -767,12 +767,16 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
             reply_or_missing(app.k.reply(rid, Reply::Answer(answer)), rid)
         }
         "session.shell" => {
-            let cmd = body
-                .get("command")
-                .and_then(Value::as_str)
+            let (value, background) = match (body.get("command"), body.get("backgroundCommand")) {
+                (Some(value), None) => (value, false),
+                (None, Some(value)) => (value, true),
+                _ => return Err(bad("send exactly one of command or backgroundCommand")),
+            };
+            let cmd = value
+                .as_str()
                 .filter(|c| !c.trim().is_empty())
-                .ok_or_else(|| bad("command is required"))?;
-            app.k.shell(sid(), cmd).await?;
+                .ok_or_else(|| bad("command must be a nonempty string"))?;
+            app.k.user_shell(sid(), cmd, background).await?;
             Ok(Value::Null)
         }
         "session.diff" => {

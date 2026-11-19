@@ -141,6 +141,8 @@ string `input`.
 
 MCP imports support Codex, opencode and Endurance.
 
+`session.shell` takes exactly one of `command` or `backgroundCommand`. Both use the session queue. `backgroundCommand` starts directly as a shell task with its own log and cancellation; older servers reject it rather than falling back to foreground execution.
+
 ## Deferred HTTP operations
 
 | Operation | Method | Path |

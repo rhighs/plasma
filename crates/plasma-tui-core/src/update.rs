@@ -109,6 +109,7 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         Msg::SessionCreateFailed { text, message } => {
             state.creating = None;
             state.creating_intent = None;
+            state.creating_since = None;
             if state.composer.draft().trim().is_empty() {
                 state.composer.editor_mut().set_text(text);
             }
@@ -2280,6 +2281,7 @@ fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
         state.composer.clear_draft();
         state.creating = Some(draft.clone());
         state.creating_intent = Some(state.composer.delivery());
+        state.creating_since = Some(state.connection.now());
         state.notice = None;
         return vec![Effect::CreateSession {
             text: draft,
@@ -2291,20 +2293,25 @@ fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
         let Some(command) = state.composer.take_for_command() else {
             return Vec::new();
         };
-        let command = command.trim().to_string();
+        let command = command.trim();
+        let (command, background) = command
+            .strip_prefix('&')
+            .filter(|rest| rest.starts_with(char::is_whitespace))
+            .map_or((command, false), |rest| (rest.trim_start(), true));
         if command.is_empty() {
             return Vec::new();
         }
         return vec![Effect::RunShell {
             session_id,
-            command,
+            command: command.to_owned(),
+            background,
         }];
     }
     let Some(submitted) = state.composer.submit(&session_id) else {
         return Vec::new();
     };
     command_word_hint(state, &submitted.text);
-    stamp_prompt(state, &submitted.client_id);
+    stamp_prompt(state, &submitted.client_id, state.connection.now());
     vec![Effect::AdmitPrompt {
         client_id: submitted.client_id,
         prompt_id: submitted.prompt_id,
@@ -2317,9 +2324,8 @@ fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
 
 /// Time a new prompt. With nothing running it skips the pending stack and
 /// shows in the transcript at once.
-fn stamp_prompt(state: &mut AppState, client_id: &str) {
+fn stamp_prompt(state: &mut AppState, client_id: &str, now: f64) {
     state.clear_suggestion();
-    let now = state.connection.now();
     let Some(entry) = state.composer.pending_mut(client_id) else {
         return;
     };
@@ -2369,6 +2375,10 @@ fn command_word_hint(state: &mut AppState, text: &str) {
 fn session_created(state: &mut AppState, info: &SessionInfo, text: String) -> Vec<Effect> {
     state.sessions.insert(info);
     state.creating = None;
+    let submitted_at = state
+        .creating_since
+        .take()
+        .unwrap_or_else(|| state.connection.now());
     let intent = state
         .creating_intent
         .take()
@@ -2402,7 +2412,7 @@ fn session_created(state: &mut AppState, info: &SessionInfo, text: String) -> Ve
     if let Some(entry) = state.composer.pending_mut(&submitted.client_id) {
         entry.intent = intent;
     }
-    stamp_prompt(state, &submitted.client_id);
+    stamp_prompt(state, &submitted.client_id, submitted_at);
     effects.push(Effect::AdmitPrompt {
         client_id: submitted.client_id,
         prompt_id: submitted.prompt_id,
@@ -2734,7 +2744,7 @@ fn retry_prompt(state: &mut AppState, rejection_id: &str) -> Vec<Effect> {
     let files = files.clone();
     state.transcript.remove(&session_id, rejection_id);
     let submitted = state.composer.retry(&session_id, text, files);
-    stamp_prompt(state, &submitted.client_id);
+    stamp_prompt(state, &submitted.client_id, state.connection.now());
     vec![Effect::AdmitPrompt {
         client_id: submitted.client_id,
         prompt_id: submitted.prompt_id,

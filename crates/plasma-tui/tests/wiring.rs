@@ -311,6 +311,7 @@ fn mutations_are_ordered_and_reads_interrupts_and_local_effects_are_not() {
         Effect::RunShell {
             session_id: ses(),
             command: "cargo test".to_string(),
+            background: false,
         },
         Effect::SetScreen { mode: None },
         Effect::Quit,

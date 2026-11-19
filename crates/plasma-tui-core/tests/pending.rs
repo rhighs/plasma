@@ -816,3 +816,29 @@ fn pending_history_refresh_keeps_the_streamed_answer() -> Test {
     ));
     Ok(())
 }
+
+#[test]
+fn a_direct_prompt_confirmed_queued_does_not_show_starting_after_idle() -> Test {
+    let mut state = ready();
+    let effects = submitted(&mut state, "queued before busy arrived");
+    let [Effect::AdmitPrompt { prompt_id, .. }] = effects.as_slice() else {
+        return Err("missing admission".into());
+    };
+    assert!(state.starting_turn().is_some());
+    let mut queued = receipt(prompt_id, InputState::Admitted, 1);
+    queued.admission = Some(plasma_protocol::InputAdmission::Queued);
+    update(&mut state, Msg::InputReceiptLoaded(queued));
+    for status in ["busy", "idle"] {
+        send_json(
+            &mut state,
+            status,
+            "session.status",
+            1200.0,
+            serde_json::json!({ "sessionID": "ses_1", "status": { "type": status } }),
+        )?;
+    }
+    assert!(!state.sessions.is_running("ses_1"));
+    assert_eq!(state.composer.outbox_len(), 1);
+    assert!(state.starting_turn().is_none());
+    Ok(())
+}

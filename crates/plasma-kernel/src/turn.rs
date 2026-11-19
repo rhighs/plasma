@@ -70,6 +70,11 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
         let started = Instant::now();
         log::debug!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "turn.start", "turn_id": turn_id}));
         let done = job.done.take();
+        let background = job
+            .shell
+            .as_ref()
+            .is_some_and(|(_, background)| *background);
+        let mut ack = Ok(());
         let cont = job
             .synthetic
             .as_ref()
@@ -77,6 +82,10 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
             == Some("continue");
         let mut out = match k.turn(&sid, &turn_id, job, &cancel).await {
             Ok(o) => o,
+            Err(e) if background => {
+                ack = Err(e);
+                Outcome::default()
+            }
             Err(e) => {
                 k.error(&sid, &FailureCause::from(&e).message);
                 Outcome {
@@ -96,7 +105,7 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
             k.start_suggestion(&sid, turn_id);
         }
         if let Some(d) = done {
-            let _ = d.send(());
+            let _ = d.send(ack);
         }
     }
 }
@@ -182,14 +191,14 @@ impl Kernel {
     ) -> Result<Outcome> {
         self.stop_warm(sid);
         let read_only = self.cascade_child(sid)?;
-        if let Some(cmd) = &job.shell {
+        if let Some((cmd, background)) = &job.shell {
             if read_only {
                 return Err(Error::Invalid(
                     "Cascade agents cannot run shell commands".into(),
                 ));
             }
             return self
-                .run_shell(sid, cmd, cancel)
+                .run_shell(sid, cmd, *background, cancel)
                 .await
                 .map(|()| Outcome::default());
         }
@@ -982,7 +991,7 @@ impl Kernel {
                                 self.agent_tool(sid, &input, cancel).await
                             } else {
                                 let rules = self.rules(sid, &s.directory)?;
-                                self.run_tool(&mid, &root, owner, input.clone(), rules, cancel)
+                                self.run_tool(&mid, &root, owner, rules, cancel, false)
                                     .await
                             }
                         }
@@ -1126,9 +1135,9 @@ impl Kernel {
         mid: &str,
         root: &Path,
         owner: Owner,
-        input: Value,
         rules: Rules,
         cancel: &CancellationToken,
+        operator_background: bool,
     ) -> ToolRes {
         let started = Instant::now();
         log::debug!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "tool.start", "turn_id": owner.turn_id}));
@@ -1137,6 +1146,7 @@ impl Kernel {
         let sid = owner.sid.clone();
         let part_id = format!("tool:{}", owner.call.id.as_deref().unwrap_or_default());
         let name = owner.call.name.clone();
+        let input = owner.call.arguments.clone();
         let read = match name.as_str() {
             "edit" | "write" => match self.stamps(&sid).await {
                 Ok(s) => Some(s.into_keys().collect()),
@@ -1170,7 +1180,14 @@ impl Kernel {
                 json!({ "message_id": mid, "part_id": part_id, "stream": stream, "delta": ch.data }),
             );
         };
-        let run = self.dispatch(&sid, &name, &part_id, input.clone(), &ctx);
+        let run = self.dispatch(
+            &sid,
+            &name,
+            &part_id,
+            input.clone(),
+            &ctx,
+            operator_background,
+        );
         tokio::pin!(run);
         let res = loop {
             tokio::select! {
@@ -1195,6 +1212,7 @@ impl Kernel {
         part_id: &str,
         input: Value,
         ctx: &Ctx,
+        operator_background: bool,
     ) -> ToolRes {
         if !crate::cascade::allowed(name)
             && self
@@ -1211,6 +1229,9 @@ impl Kernel {
                 .await;
         }
         if matches!(name, "shell" | "bash") {
+            if operator_background {
+                return self.operator_shell_bg(sid, input, ctx).await;
+            }
             if plasma_tools::shell_is_background(&input) {
                 return self.shell_bg(sid, input, ctx).await;
             }
@@ -1461,7 +1482,13 @@ impl Kernel {
     /// A `!command`: one assistant step holding a shell tool part, so the
     /// output streams like a tool call and the model sees it next turn. The
     /// user typed it, so it runs without asking.
-    async fn run_shell(&self, sid: &str, command: &str, cancel: &CancellationToken) -> Result<()> {
+    async fn run_shell(
+        &self,
+        sid: &str,
+        command: &str,
+        background: bool,
+        cancel: &CancellationToken,
+    ) -> Result<()> {
         let s = self.session(sid)?;
         let turn_id = id("turn");
         let mid = id("msg");
@@ -1470,7 +1497,10 @@ impl Kernel {
             name: "shell".into(),
             args: String::new(),
         };
-        let input = json!({ "command": command });
+        let mut input = json!({ "command": command });
+        if background {
+            input["run_in_background"] = json!(true);
+        }
         let model = s
             .model
             .clone()
@@ -1513,12 +1543,16 @@ impl Kernel {
                 &mid,
                 Path::new(&s.directory),
                 owner,
-                input.clone(),
                 rules,
                 cancel,
+                background,
             )
             .await;
-        let interrupted = cancel.is_cancelled();
+        let interrupted = if background {
+            matches!(&res, Err(plasma_tools::Error::Cancelled))
+        } else {
+            cancel.is_cancelled()
+        };
         let mut done = match &res {
             Ok(o) => tool_part(sid, &mid, &call, &input, "completed", Some(&o.text)),
             Err(_) if interrupted => {
@@ -1556,6 +1590,9 @@ impl Kernel {
             ev(sid, kind::SESSION_UPDATED, json!({ "status": "idle" })),
         ])
         .await?;
+        if background {
+            res.map_err(Error::ShellStart)?;
+        }
         Ok(())
     }
 

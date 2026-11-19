@@ -8,6 +8,8 @@ use crate::notify::note_of;
 use crate::task::{FOREGROUND_GRACE, Task};
 use crate::{Kernel, id, now};
 
+type ToolResult = Result<Output, ToolError>;
+
 const SLEEP_MSG: &str = "not run: a background task is running and you will be notified when it ends. Do not sleep; end your turn or use run_in_background.";
 
 fn title(cmd: &str) -> String {
@@ -36,6 +38,75 @@ impl Kernel {
         let log = std::path::Path::new(task.log.as_deref().unwrap_or_default());
         let bg = plasma_tools::shell_start_bg(input, ctx, log, token.clone()).await?;
         self.finish_shell(task, token, bg).await
+    }
+
+    pub(crate) async fn operator_shell_bg(&self, sid: &str, input: Value, ctx: &Ctx) -> ToolResult {
+        if ctx.cancel.is_cancelled() {
+            return Err(ToolError::Cancelled);
+        }
+        if !self.can_detach(sid) {
+            return Err(ToolError::Denied(
+                "This session cannot detach a shell command".into(),
+            ));
+        }
+        let token = CancellationToken::new();
+        let mut task = self.shell_task(sid, &input);
+        let path = std::path::PathBuf::from(task.log.as_deref().unwrap_or_default());
+        let launch = plasma_tools::shell_prepare_bg(input, ctx, &path, token.clone()).await?;
+        if ctx.cancel.is_cancelled() {
+            drop(launch);
+            let _ = tokio::fs::remove_file(&path).await;
+            return Err(ToolError::Cancelled);
+        }
+        self.track(&task, &token);
+        if let Err(e) = self.save(&task).await {
+            self.live_tasks().remove(&task.id);
+            drop(launch);
+            let _ = tokio::fs::remove_file(&path).await;
+            return Err(ToolError::Failed(e.to_string()));
+        }
+        let bg = self.detach_shell(sid, || {
+            if token.is_cancelled() {
+                return Err(ToolError::Cancelled);
+            }
+            launch()
+        });
+        match bg {
+            Ok(bg) => Ok(self.watch_shell(task, bg)),
+            Err(err) => {
+                let _ = tokio::fs::remove_file(&path).await;
+                task.log = None;
+                task.status = if matches!(err, ToolError::Cancelled) {
+                    "cancelled"
+                } else {
+                    "failed"
+                }
+                .into();
+                task.error = Some(err.to_string());
+                task.updated = now();
+                task.completed = Some(task.updated);
+                self.save(&task)
+                    .await
+                    .map_err(|e| ToolError::Failed(e.to_string()))?;
+                Err(err)
+            }
+        }
+    }
+
+    fn detach_shell<T>(
+        &self,
+        sid: &str,
+        launch: impl FnOnce() -> Result<T, ToolError>,
+    ) -> Result<T, ToolError> {
+        // Interrupt takes this same lock to remove the turn token.
+        let mut runs = self.runs();
+        let run = runs.get_mut(sid).ok_or(ToolError::Cancelled)?;
+        if run.cancel.as_ref().is_none_or(|c| c.is_cancelled()) {
+            return Err(ToolError::Cancelled);
+        }
+        let bg = launch()?;
+        run.cancel = None;
+        Ok(bg)
     }
 
     pub(crate) async fn shell_interactive(
@@ -109,9 +180,17 @@ impl Kernel {
         self.save(&t)
             .await
             .map_err(|e| ToolError::Failed(e.to_string()))?;
+        Ok(self.watch_shell(t, bg))
+    }
+
+    fn watch_shell(
+        &self,
+        t: Task,
+        bg: impl Future<Output = plasma_tools::BgEnd> + Send + 'static,
+    ) -> Output {
         let tid = t.id.clone();
         let k = self.clone();
-        let mut done = t.clone();
+        let mut done = t;
         let h = tokio::spawn(async move {
             let end = bg.await;
             let (status, why) = match (end.cancelled, end.timed_out, end.exit) {
@@ -136,9 +215,50 @@ impl Kernel {
             }
         });
         self.track_waiter(&tid, h);
-        Ok(Output {
+        Output {
             text: format!("started task {tid}; you will be notified when it exits"),
             ..Output::default()
-        })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Config, Run};
+
+    #[tokio::test]
+    async fn an_interrupt_at_the_detach_boundary_prevents_spawn()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let k = Kernel::open(
+            dir.path(),
+            Config::new(Vec::new(), dir.path().join("creds")),
+        )?;
+        let sid = "shell-test";
+        let token = CancellationToken::new();
+        k.runs().insert(
+            sid.into(),
+            Run {
+                cancel: Some(token.clone()),
+                ..Run::default()
+            },
+        );
+
+        // A failed launch must not consume the turn's ability to interrupt.
+        let failure = k.detach_shell::<()>(sid, || Err(ToolError::Failed("spawn failed".into())));
+        assert!(matches!(failure, Err(ToolError::Failed(_))));
+        assert!(k.interrupt(sid));
+        assert!(token.is_cancelled());
+        let mut spawned = false;
+        let res = k.detach_shell::<()>(sid, || {
+            spawned = true;
+            Ok(())
+        });
+        assert!(matches!(res, Err(ToolError::Cancelled)));
+        assert!(!spawned, "an interrupted shell must not spawn");
+
+        k.shutdown().await;
+        Ok(())
     }
 }
