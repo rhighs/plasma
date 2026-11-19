@@ -1,7 +1,7 @@
 use plasma_tui::layout::{self, StatusInput};
 use plasma_tui::theme::{ColorTier, GlyphTier, TextRole, Theme};
 use plasma_tui_core::goal::{GoalFooter, GoalState};
-use plasma_tui_core::{ConnectionStatus, Notice, SystemStats};
+use plasma_tui_core::{ConnectionStatus, SystemStats};
 use ratatui::text::Line;
 
 fn stats() -> SystemStats {
@@ -190,11 +190,7 @@ fn long_directory_is_shortened_instead_of_displacing_all_stats() {
 }
 
 #[test]
-fn stats_do_not_displace_model_errors_or_workflow_status() {
-    let notice = Notice {
-        text: "provider failed".into(),
-        error: true,
-    };
+fn stats_do_not_displace_connection_or_workflow_status() {
     let goal = GoalFooter {
         text: "finish the release".into(),
         state: GoalState::Active,
@@ -203,7 +199,6 @@ fn stats_do_not_displace_model_errors_or_workflow_status() {
     };
     for theme in themes() {
         let input = StatusInput {
-            notice: Some(&notice),
             connection: Some(ConnectionStatus::Disconnected),
             subagents: 2,
             waiting: 1,
@@ -213,22 +208,11 @@ fn stats_do_not_displace_model_errors_or_workflow_status() {
         for width in [80, 120, 200] {
             let line = layout::status_line(&input, width, theme);
             let shown = text(&line);
-            for label in [
-                "sonnet",
-                "provider failed",
-                "offline",
-                "2 subagents",
-                "1 waiting",
-            ] {
+            for label in ["sonnet", "offline", "2 subagents", "1 waiting"] {
                 assert!(shown.contains(label), "{width}: {shown}");
             }
             assert!(shown.ends_with("goal active"), "{width}: {shown}");
             assert!(layout::measured(&line) <= usize::from(width));
-            let error = line.spans.iter().find(|span| span.content == notice.text);
-            assert_eq!(
-                error.map(|span| span.style),
-                Some(theme.style(TextRole::FeedbackError))
-            );
         }
     }
 }

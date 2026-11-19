@@ -66,6 +66,10 @@ pub struct Screen {
     /// The running-agents panel below the composer.
     pub agents: Vec<Line<'static>>,
     pub rule: Option<Line<'static>>,
+    /// The pending retry, set into the right end of the top border.
+    pub retry: Option<Line<'static>>,
+    /// The client notice, set into the right end of the bottom border.
+    pub notice: Option<Line<'static>>,
     pub prompt: Vec<Line<'static>>,
     pub status: Line<'static>,
 }
@@ -232,15 +236,12 @@ pub fn render_screen(frame: &mut Frame<'_>, screen: &Screen, theme: Theme) {
         );
     }
     if view.rule.height > 0 {
-        frame.render_widget(
-            Paragraph::new(
-                screen
-                    .rule
-                    .clone()
-                    .unwrap_or_else(|| layout::rule_line(area.width, theme)),
-            ),
-            view.rule,
-        );
+        let rule = screen
+            .rule
+            .clone()
+            .unwrap_or_else(|| layout::rule_line(area.width, theme));
+        let [_, corner, _, _] = theme.corners();
+        render_border(frame, rule, screen.retry.as_ref(), corner, view.rule, theme);
     }
     if view.prompt.height > 0 {
         let rows: Vec<Line<'static>> = tail_rows(&screen.prompt, view.prompt.height)
@@ -250,9 +251,14 @@ pub fn render_screen(frame: &mut Frame<'_>, screen: &Screen, theme: Theme) {
         frame.render_widget(Paragraph::new(rows), view.prompt);
     }
     if view.bottom.height > 0 && view.bottom.y > view.rule.y {
-        frame.render_widget(
-            Paragraph::new(layout::composer_bottom(area.width, theme)),
+        let [_, _, _, corner] = theme.corners();
+        render_border(
+            frame,
+            layout::composer_bottom(area.width, theme),
+            screen.notice.as_ref(),
+            corner,
             view.bottom,
+            theme,
         );
     }
     frame.render_widget(Paragraph::new(screen.status.clone()), view.status);
@@ -266,6 +272,34 @@ pub fn render_screen(frame: &mut Frame<'_>, screen: &Screen, theme: Theme) {
         }
         frame.render_widget(Paragraph::new(screen.popup.clone()), rect);
     }
+}
+
+fn render_border(
+    frame: &mut Frame<'_>,
+    border: Line<'static>,
+    notice: Option<&Line<'static>>,
+    corner: &'static str,
+    area: Rect,
+    theme: Theme,
+) {
+    let Some(notice) = notice else {
+        frame.render_widget(Paragraph::new(border), area);
+        return;
+    };
+    let mut notice = notice.clone();
+    notice
+        .spans
+        .push(Span::styled(corner, theme.style(TextRole::ComposerBorder)));
+    let width = layout::measured(&notice) as u16;
+    let x = area.right().saturating_sub(width).max(area.x);
+    frame.render_widget(
+        Paragraph::new(border),
+        Rect::new(area.x, area.y, x - area.x, 1),
+    );
+    frame.render_widget(
+        Paragraph::new(notice),
+        Rect::new(x, area.y, area.right() - x, 1),
+    );
 }
 
 fn tail_rows(lines: &[Line<'static>], height: u16) -> Vec<Line<'static>> {
@@ -1579,7 +1613,8 @@ impl Runtime {
             self.send(message);
             return;
         }
-        if latest_hit(self.mouse_view, self.state.scroll.offset(), self.theme)
+        if self
+            .latest_hit()
             .is_some_and(|area| area.contains((column, row).into()))
         {
             self.send(Msg::FollowTranscript);
@@ -1925,9 +1960,11 @@ impl Runtime {
         #[cfg(unix)]
         self.incident.publish(&self.state);
         let had_stats = self.state.system_stats.is_some();
+        let had_notice = self.state.notice.is_some();
         let effects = self.reduce(Msg::Tick { now });
         self.effects.extend(effects);
-        self.dirty |= had_stats != self.state.system_stats.is_some();
+        self.dirty |= had_stats != self.state.system_stats.is_some()
+            || had_notice != self.state.notice.is_some();
         self.poll_system_stats();
         let redraws = tick_redraws(&self.state);
         if redraws {
@@ -2189,7 +2226,7 @@ impl Runtime {
             crate::select::selectable(&screen, &prompt, Rect::new(0, 0, width, size.height));
         let hover = if self.view.popup.is_none() && self.state.overlays.is_empty() {
             self.hover.and_then(|position| {
-                latest_hit(self.mouse_view, self.state.scroll.offset(), theme)
+                self.latest_hit()
                     .filter(|area| area.contains(position.into()))
                     .map(Hover::Latest)
                     .or_else(|| {
@@ -2227,7 +2264,7 @@ impl Runtime {
         if let Some(text) = copied.filter(|text| !text.trim().is_empty()) {
             let copied = terminal::copy_to_clipboard(&text)?;
             self.send(Msg::Notice {
-                text: terminal::clipboard_notice(copied, &text),
+                text: terminal::clipboard_notice(copied).to_string(),
                 error: false,
             });
         }
@@ -2474,10 +2511,32 @@ impl Runtime {
             pending: composer::pending_lines(&pending, width, pending_height, now, self.theme),
             agents,
             rule: Some(rule),
+            retry: self.retry_line(width),
+            notice: self.state.notice.as_ref().and_then(|notice| {
+                layout::border_notice(notice, width.saturating_sub(4), self.theme)
+            }),
             prompt,
             status: self.status_line(pending_requests, width),
         };
         (screen, kind)
+    }
+
+    fn latest_hit(&self) -> Option<Rect> {
+        let view = self.mouse_view?;
+        let hit = latest_hit(Some(view), self.state.scroll.offset(), self.theme)?;
+        let room = self
+            .retry_line(view.rule.width)
+            .map_or(view.rule.width, |line| {
+                view.rule
+                    .width
+                    .saturating_sub(layout::measured(&line) as u16 + 1)
+            });
+        (hit.right() <= view.rule.x + room).then_some(hit)
+    }
+
+    fn retry_line(&self, width: u16) -> Option<Line<'static>> {
+        let (_, notice) = self.state.retry_notice.as_ref()?;
+        layout::border_notice(notice, width.saturating_sub(4) / 2, self.theme)
     }
 
     /// The filter typed into the top list dialog; `None` for a dialog that
@@ -2540,7 +2599,6 @@ impl Runtime {
             waiting: pending_requests,
             subagents: agents::panel(&self.state).running_subs(),
             connection,
-            notice: self.state.notice.as_ref(),
             attention: self.attention,
             focused: self.focused,
             expanded: self.renderer.expand_all(),

@@ -1122,9 +1122,12 @@ pub struct AppState {
     pub creating: Option<String>,
     pub creating_intent: Option<plasma_protocol::InputIntent>,
     pub creating_since: Option<f64>,
-    /// A transient client-level notice shown on the status line, for
-    /// outcomes that have no session to append to.
+    /// Client feedback above the status line. Informational notices expire.
     pub notice: Option<Notice>,
+    pub notice_until: Option<f64>,
+    /// The active session's pending retry, shown above the prompt and keyed
+    /// by its assistant message when known.
+    pub retry_notice: Option<(Option<String>, Notice)>,
     /// The newest message-page request per session. A response tagged with an
     /// older generation is stale and dropped.
     pub message_fetches: BTreeMap<String, u64>,
@@ -1191,7 +1194,7 @@ pub struct Carry {
     pub agent: Option<String>,
 }
 
-/// A status-line notice and whether it reports a failure.
+/// A one-line notice and whether it reports a failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
     pub text: String,
@@ -1228,6 +1231,11 @@ pub struct QueuedItem {
 }
 
 impl AppState {
+    pub(crate) fn set_notice(&mut self, notice: Notice) {
+        self.notice_until = None;
+        self.notice = Some(notice);
+    }
+
     pub fn active_session(&self) -> Option<&str> {
         self.active_session.as_deref()
     }

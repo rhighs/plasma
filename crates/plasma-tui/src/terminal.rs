@@ -320,20 +320,12 @@ fn tmux_load_buffer(text: &str) -> bool {
     child.wait().is_ok_and(|status| status.success()) && written
 }
 
-/// The status-line notice for a copy: what was copied and, when the terminal
-/// cannot confirm it, where to look if the paste comes up empty.
-pub fn clipboard_notice(result: ClipboardWrite, text: &str) -> String {
-    let lines = text.lines().count().max(1);
-    let size = if lines == 1 {
-        format!("{} chars", text.chars().count())
-    } else {
-        format!("{lines} lines")
-    };
+/// The notice for a copy. An OSC 52 write has no reply, so it only claims
+/// the request was sent.
+pub fn clipboard_notice(result: ClipboardWrite) -> &'static str {
     match result {
-        ClipboardWrite::Confirmed => format!("copied · {size}"),
-        ClipboardWrite::Unconfirmed => format!(
-            "copied · {size} via OSC 52; if pasting fails, allow clipboard access in your terminal"
-        ),
+        ClipboardWrite::Confirmed => "copied",
+        ClipboardWrite::Unconfirmed => "copy sent",
     }
 }
 

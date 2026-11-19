@@ -543,8 +543,8 @@ fn session_status_marks_a_running_turn() -> Test {
     )?;
     assert!(state.sessions.is_running("ses_1"));
     assert_eq!(
-        state.notice.as_ref().map(|n| n.text.as_str()),
-        Some("retrying in 4s · attempt 1 of 8 · /retry now: limited")
+        state.retry_notice.as_ref().map(|(_, n)| n.text.as_str()),
+        Some("retrying in 4s · attempt 1 of 8: limited")
     );
     send_json(
         &mut state,
@@ -554,6 +554,175 @@ fn session_status_marks_a_running_turn() -> Test {
         serde_json::json!({ "sessionID": "ses_1", "status": { "type": "idle" } }),
     )?;
     assert!(!state.sessions.is_running("ses_1"));
+    Ok(())
+}
+
+fn retrying(state: &mut plasma_tui_core::AppState, session: &str, id: &str) -> Test {
+    send_json(
+        state,
+        id,
+        "session.status",
+        1100.0,
+        serde_json::json!({
+            "sessionID": session,
+            "status": { "type": "retry", "messageID": "msg_retry", "message": "rate limited" }
+        }),
+    )?;
+    Ok(())
+}
+
+#[test]
+fn an_informational_notice_expires_and_an_error_stays() -> Test {
+    for (error, kept) in [(false, false), (true, true)] {
+        let mut state = ready();
+        update(
+            &mut state,
+            Msg::Notice {
+                text: "copied".into(),
+                error,
+            },
+        );
+        update(&mut state, Msg::Tick { now: 1000.0 });
+        update(&mut state, Msg::Tick { now: 3999.0 });
+        assert!(state.notice.is_some());
+        update(&mut state, Msg::Tick { now: 4000.0 });
+        assert_eq!(state.notice.is_some(), kept, "error: {error}");
+    }
+
+    let mut state = ready();
+    for (now, text) in [(1000.0, "copied"), (3000.0, "copied again")] {
+        update(
+            &mut state,
+            Msg::Notice {
+                text: text.into(),
+                error: false,
+            },
+        );
+        update(&mut state, Msg::Tick { now });
+    }
+    update(&mut state, Msg::Tick { now: 4000.0 });
+    assert_eq!(
+        state.notice.as_ref().map(|n| n.text.as_str()),
+        Some("copied again")
+    );
+    update(&mut state, Msg::Tick { now: 6000.0 });
+    assert!(state.notice.is_none());
+    Ok(())
+}
+
+#[test]
+fn a_retry_clears_when_the_step_recovers_or_the_turn_ends() -> Test {
+    for (kind, data) in [
+        (
+            "session.status",
+            serde_json::json!({ "sessionID": "ses_1", "status": { "type": "busy" } }),
+        ),
+        (
+            "session.step.streamed",
+            serde_json::json!({ "sessionID": "ses_1", "assistantMessageID": "msg_retry" }),
+        ),
+        (
+            "session.step.ended",
+            serde_json::json!({
+                "sessionID": "ses_1", "assistantMessageID": "msg_retry",
+                "finish": "stop", "cost": 0.0,
+                "tokens": { "input": 1.0, "output": 1.0, "reasoning": 0.0, "cache": { "read": 0.0, "write": 0.0 } }
+            }),
+        ),
+        (
+            "session.execution.succeeded",
+            serde_json::json!({ "sessionID": "ses_1" }),
+        ),
+        (
+            "session.execution.failed",
+            serde_json::json!({ "sessionID": "ses_1", "error": "gave up" }),
+        ),
+        (
+            "session.execution.interrupted",
+            serde_json::json!({ "sessionID": "ses_1" }),
+        ),
+        ("session.idle", serde_json::json!({ "sessionID": "ses_1" })),
+    ] {
+        let mut state = ready();
+        retrying(&mut state, "ses_1", "evt_retry")?;
+        update(
+            &mut state,
+            Msg::Notice {
+                text: "copied".into(),
+                error: false,
+            },
+        );
+        assert_eq!(
+            state
+                .retry_notice
+                .as_ref()
+                .map(|(_, n)| (n.text.as_str(), n.error)),
+            Some(("retrying: rate limited", true))
+        );
+        send_json(&mut state, "evt_resolved", kind, 1300.0, data)?;
+        assert!(state.retry_notice.is_none(), "{kind}");
+        assert_eq!(
+            state.notice.as_ref().map(|n| n.text.as_str()),
+            Some("copied"),
+            "{kind}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn retry_feedback_respects_session_and_step_and_preserves_terminal_errors() -> Test {
+    let mut state = ready();
+    retrying(&mut state, "ses_1", "evt_retry")?;
+    for (id, session, message) in [
+        ("evt_other_session", "ses_2", "msg_retry"),
+        ("evt_other_step", "ses_1", "msg_other"),
+    ] {
+        send_json(
+            &mut state,
+            id,
+            "session.step.streamed",
+            1200.0,
+            serde_json::json!({
+                "sessionID": session, "assistantMessageID": message
+            }),
+        )?;
+        assert!(state.retry_notice.is_some());
+    }
+    update(
+        &mut state,
+        Msg::Notice {
+            text: "terminal write failed".into(),
+            error: true,
+        },
+    );
+    send_json(
+        &mut state,
+        "evt_terminal",
+        "session.execution.failed",
+        1300.0,
+        serde_json::json!({
+            "sessionID": "ses_1", "error": "provider rejected the request"
+        }),
+    )?;
+    update(&mut state, Msg::Tick { now: 6000.0 });
+    assert!(state.retry_notice.is_none());
+    assert_eq!(
+        state.notice.as_ref().map(|n| n.text.as_str()),
+        Some("terminal write failed")
+    );
+    assert!(format!("{:?}", state.blocks()).contains("provider rejected the request"));
+
+    retrying(&mut state, "ses_1", "evt_retry_again")?;
+    update(
+        &mut state,
+        Msg::SelectSession {
+            session_id: "ses_2".into(),
+        },
+    );
+    assert!(state.retry_notice.is_none());
+    retrying(&mut state, "ses_1", "evt_retry_in_background")?;
+    assert!(state.retry_notice.is_none());
     Ok(())
 }
 

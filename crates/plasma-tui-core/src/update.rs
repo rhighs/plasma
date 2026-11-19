@@ -72,6 +72,12 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         } => apply_connection(state, status, attempt, error),
         Msg::Tick { now } => {
             state.connection.tick(now);
+            if state.notice.as_ref().is_some_and(|notice| !notice.error)
+                && now >= *state.notice_until.get_or_insert(now + 3_000.0)
+            {
+                state.notice = None;
+                state.notice_until = None;
+            }
             if state
                 .system_stats
                 .as_ref()
@@ -113,7 +119,7 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             if state.composer.draft().trim().is_empty() {
                 state.composer.editor_mut().set_text(text);
             }
-            state.notice = Some(Notice::error(format!(
+            state.set_notice(Notice::error(format!(
                 "could not create a session: {message}"
             )));
             Vec::new()
@@ -1330,6 +1336,7 @@ fn stem_poll(state: &mut AppState, now: f64) -> Vec<Effect> {
 
 pub(crate) fn select_session(state: &mut AppState, session_id: &str) -> Vec<Effect> {
     if state.active_session.as_deref() != Some(session_id) {
+        state.retry_notice = None;
         state.older_fetches.clear();
         state.history_prepended = false;
         for held in std::mem::take(&mut state.history_holds) {
@@ -1523,7 +1530,7 @@ fn overlay_accept(state: &mut AppState) -> Vec<Effect> {
     match kind {
         Overlay::Inspect => Vec::new(),
         Overlay::Sessions if row.missing => {
-            state.notice = Some(Notice::error(
+            state.set_notice(Notice::error(
                 "that session's directory no longer exists; /cd to another directory first"
                     .to_string(),
             ));
@@ -2125,6 +2132,7 @@ fn connected(state: &mut AppState) -> Vec<Effect> {
 /// Events were lost (`stream.reset`, or a reconnect): refetch everything they
 /// could have changed.
 fn resync(state: &mut AppState) -> Vec<Effect> {
+    state.retry_notice = None;
     state.clear_suggestion();
     state.workflow.clear_live();
     let mut effects = refetch_active(state);
@@ -2260,7 +2268,7 @@ fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
         return effects;
     }
     if state.stem_run() {
-        state.notice = Some(Notice::info(
+        state.set_notice(Notice::info(
             "a stem run is read-only; esc goes back".to_string(),
         ));
         return Vec::new();
@@ -2719,14 +2727,14 @@ fn reject_prompt(state: &mut AppState, client_id: &str, reason: &str) -> Vec<Eff
         return Vec::new();
     }
     if state.catalog.models.loaded && !state.catalog.models.items.iter().any(|m| m.enabled) {
-        state.notice = Some(Notice::error(
+        state.set_notice(Notice::error(
             "no provider is connected: /connect chatgpt, or /connect <cell> <key>, then retry"
                 .to_string(),
         ));
         return Vec::new();
     }
     state.model_retry = Some(rejection);
-    state.notice = Some(Notice::info("pick a model to send this prompt".to_string()));
+    state.set_notice(Notice::info("pick a model to send this prompt".to_string()));
     push_overlay(state, Overlay::Models)
 }
 
@@ -2794,6 +2802,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         },
         "session.step.streamed" => match decode::<StepStreamed>(event) {
             Some(data) => {
+                clear_retry_notice(state, &data.session_id, Some(&data.assistant_message_id));
                 state.transcript.edit_assistant(
                     &data.session_id,
                     &data.assistant_message_id,
@@ -2807,6 +2816,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         },
         "session.step.ended" => match decode::<StepEnded>(event) {
             Some(data) => {
+                clear_retry_notice(state, &data.session_id, Some(&data.assistant_message_id));
                 state
                     .sessions
                     .add_usage(&data.session_id, data.cost, &data.tokens);
@@ -2834,6 +2844,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         },
         "session.step.failed" => match decode::<StepFailed>(event) {
             Some(data) => {
+                clear_retry_notice(state, &data.session_id, Some(&data.assistant_message_id));
                 state.transcript.edit_assistant(
                     &data.session_id,
                     &data.assistant_message_id,
@@ -3067,10 +3078,16 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
                             assistant.streamed = None;
                         });
                 }
-                if let Some(text) = data.status.retry_notice()
-                    && state.active_session() == Some(data.session_id.as_str())
-                {
-                    slash::tell(state, &text);
+                if state.active_session() == Some(data.session_id.as_str()) {
+                    if let Some(notice) = data.status.retry_notice() {
+                        state.retry_notice = Some((data.status.message_id.clone(), notice));
+                    } else {
+                        clear_retry_notice(
+                            state,
+                            &data.session_id,
+                            data.status.message_id.as_deref(),
+                        );
+                    }
                 }
                 live_status(
                     state,
@@ -3248,6 +3265,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         },
         "session.idle" => match decode::<SessionRef>(event) {
             Some(data) => {
+                clear_retry_notice(state, &data.session_id, None);
                 live_status(state, &data.session_id, SessionStatus::Idle);
                 Vec::new()
             }
@@ -3255,6 +3273,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         },
         "session.execution.started" => match decode::<SessionRef>(event) {
             Some(data) => {
+                clear_retry_notice(state, &data.session_id, None);
                 if state.active_session() == Some(&data.session_id) {
                     state.clear_suggestion();
                 }
@@ -3267,6 +3286,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         | "session.execution.failed"
         | "session.execution.interrupted" => match decode::<TurnEnded>(event) {
             Some(data) => {
+                clear_retry_notice(state, &data.session_id, None);
                 live_status(state, &data.session_id, SessionStatus::Idle);
                 state.transcript.clear_active_retry(&data.session_id);
                 if state.active_session() == Some(&data.session_id) {
@@ -3358,6 +3378,18 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             None => Vec::new(),
         },
         _ => Vec::new(),
+    }
+}
+
+fn clear_retry_notice(state: &mut AppState, session_id: &str, message_id: Option<&str>) {
+    if state.active_session() == Some(session_id)
+        && state.retry_notice.as_ref().is_some_and(|(retry_id, _)| {
+            message_id.is_none()
+                || retry_id.as_deref().is_none()
+                || retry_id.as_deref() == message_id
+        })
+    {
+        state.retry_notice = None;
     }
 }
 
@@ -3578,23 +3610,28 @@ impl SessionStatusBody {
         matches!(self.kind.as_str(), "busy" | "retry")
     }
 
-    /// `retrying in 4s · attempt 2 of 8 · /retry now: <error>`.
-    fn retry_notice(&self) -> Option<String> {
+    fn retry_notice(&self) -> Option<Notice> {
         if self.kind != "retry" {
             return None;
         }
-        let secs = self.wait.unwrap_or(0).div_ceil(1000);
-        let attempt = match (self.attempt, self.of) {
-            (Some(a), Some(n)) => format!(" · attempt {a} of {n}"),
-            (Some(a), None) => format!(" · attempt {a}"),
-            _ => String::new(),
-        };
+        let clock = self
+            .wait
+            .map_or_else(String::new, |ms| format!(" in {}s", ms.div_ceil(1000)));
         let why = self
             .message
             .as_deref()
-            .map(|m| format!(": {m}"))
-            .unwrap_or_default();
-        Some(format!("retrying in {secs}s{attempt} · /retry now{why}"))
+            .filter(|message| !message.is_empty());
+        let mut text = format!("retrying{clock}");
+        if let Some(attempt) = self.attempt {
+            text.push_str(&format!(" · attempt {attempt}"));
+            if let Some(total) = self.of {
+                text.push_str(&format!(" of {total}"));
+            }
+        }
+        Some(match why {
+            Some(why) => Notice::error(format!("{text}: {why}")),
+            None => Notice::info(text),
+        })
     }
 }
 

@@ -144,19 +144,14 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
     }
 }
 
-/// Append a notice beside the active transcript, or show it on the status
-/// line when no session is open.
+/// Show informational feedback above the status line.
 pub(crate) fn tell(state: &mut AppState, text: &str) {
-    notify(state, Notice::info(text));
+    state.set_notice(Notice::info(text));
 }
 
 /// [`tell`] for a failure or a rejected command.
 pub(crate) fn warn(state: &mut AppState, text: &str) {
-    notify(state, Notice::error(text));
-}
-
-fn notify(state: &mut AppState, notice: Notice) {
-    state.notice = Some(notice);
+    state.set_notice(Notice::error(text));
 }
 
 /// A skill or server command runs in the active session, or in a new one
@@ -203,7 +198,7 @@ fn screen(state: &mut AppState, arguments: &str) -> Vec<Effect> {
         "fullscreen" => Some(ScreenMode::Fullscreen),
         "inline" => Some(ScreenMode::Inline),
         other => {
-            state.notice = Some(Notice::error(format!(
+            state.set_notice(Notice::error(format!(
                 "/mode takes fullscreen or inline, not {other}"
             )));
             return Vec::new();
@@ -324,6 +319,7 @@ fn pending(state: &mut AppState) -> Vec<Effect> {
 }
 
 fn new_session(state: &mut AppState) -> Vec<Effect> {
+    state.retry_notice = None;
     if let Some(session_id) = state.active_session.take() {
         if let Some(summary) = state.sessions.get(&session_id) {
             state.carry = Carry {
@@ -335,7 +331,7 @@ fn new_session(state: &mut AppState) -> Vec<Effect> {
         state.workflow.close_view();
         state.overlays.close(Overlay::Agents);
     }
-    state.notice = Some(Notice::info("new session: the next prompt starts it"));
+    state.set_notice(Notice::info("new session: the next prompt starts it"));
     Vec::new()
 }
 
@@ -571,7 +567,7 @@ fn agents(state: &mut AppState, name: &str) -> Vec<Effect> {
 pub(crate) fn select_agent(state: &mut AppState, agent: &str) -> Vec<Effect> {
     let Some(session_id) = state.active_session.clone() else {
         state.carry.agent = Some(agent.to_string());
-        state.notice = Some(Notice::info(format!(
+        state.set_notice(Notice::info(format!(
             "the next session starts with {agent}"
         )));
         return Vec::new();
@@ -806,7 +802,7 @@ fn change_directory(state: &mut AppState, directory: &str) -> Vec<Effect> {
         }];
     }
     let directory = resolve_directory(state.location.directory(), directory);
-    state.notice = Some(Notice::info(format!("switching to {directory}")));
+    state.set_notice(Notice::info(format!("switching to {directory}")));
     vec![Effect::ChangeLocation { directory }]
 }
 

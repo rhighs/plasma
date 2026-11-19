@@ -168,7 +168,6 @@ fn status_input(model: &str) -> StatusInput<'_> {
         waiting: 1,
         subagents: 0,
         connection: None,
-        notice: None,
         attention: false,
         focused: true,
         expanded: false,
@@ -214,30 +213,18 @@ fn the_new_output_marker_shows_while_the_view_is_not_caught_up() {
 #[test]
 fn notices_and_connection_states_use_their_roles() {
     let theme = theme();
-    let style = |notice: &Notice| {
-        let input = StatusInput {
-            notice: Some(notice),
-            ..StatusInput::default()
-        };
+    for (notice, role) in [
+        (Notice::info("next session"), TextRole::Info),
+        (Notice::error("unreachable"), TextRole::FeedbackError),
+    ] {
+        let spans = layout::border_notice(&notice, 40, theme).map(|line| line.spans);
         assert!(
-            fitted_segments(&input, 40, theme)
+            spans
+                .unwrap_or_default()
                 .iter()
-                .any(|segment| segment.kind == layout::SegmentKind::Notice)
+                .any(|span| span.content == notice.text && span.style == theme.style(role))
         );
-        layout::status_line(&input, 120, theme)
-            .spans
-            .iter()
-            .find(|span| span.content.contains(notice.text.as_str()))
-            .map(|span| span.style.fg)
-    };
-    assert_eq!(
-        style(&Notice::info("next session")),
-        Some(theme.fg(TextRole::Info))
-    );
-    assert_eq!(
-        style(&Notice::error("unreachable")),
-        Some(theme.fg(TextRole::Failed))
-    );
+    }
 
     use plasma_tui_core::ConnectionStatus;
     let roles = |connection| {
@@ -279,8 +266,7 @@ fn notices_and_connection_states_use_their_roles() {
 }
 
 fn composer_screen(width: u16, draft: &str, notice: Option<&Notice>) -> Screen {
-    let mut input = status_input("deepseek-v3");
-    input.notice = notice;
+    let input = status_input("deepseek-v3");
     Screen {
         tail: (0..30)
             .map(|index| Line::from(format!("transcript row {index}")))
@@ -288,6 +274,7 @@ fn composer_screen(width: u16, draft: &str, notice: Option<&Notice>) -> Screen {
         rule: Some(layout::rule_line(width, theme())),
         prompt: layout::prompt_lines(draft, width - layout::COMPOSER_INSET, theme()),
         status: layout::status_line(&input, width, theme()),
+        notice: notice.and_then(|notice| layout::border_notice(notice, width - 4, theme())),
         ..Screen::default()
     }
 }
@@ -525,30 +512,49 @@ fn tiny_screens_render_with_clipped_prompt_agents_and_requests() -> Test {
 }
 
 #[test]
-fn the_composer_is_docked_at_the_bottom_with_the_notice_on_the_footer() -> Test {
-    let notice = Notice::info("restarting background server");
-    for width in [60u16, 120] {
-        let rows = draw(
-            &composer_screen(width, "draft text", Some(&notice)),
-            width,
-            24,
-        )?;
-        let last = rows.len() - 1;
-        assert!(rows[last].contains("deepseek-v3"), "{width}: {rows:#?}");
-        assert!(rows[last - 1].starts_with('╰'));
-        assert!(rows[last - 2].starts_with("│ › draft text") && rows[last - 2].ends_with('│'));
-        assert!(!rows[last - 2].contains("restarting"));
-        assert!(rows[last - 3].starts_with('╭'));
-        assert!(rows[last - 4].is_empty() && rows[last - 5].is_empty());
-        assert_eq!(rows[last - 6], "transcript row 29");
-        assert!(rows.iter().all(|row| measure(row) <= usize::from(width)));
-        assert_eq!(rows.iter().filter(|row| row.contains('›')).count(), 1);
-        assert_eq!(
-            rows.iter().filter(|row| row.contains("deepseek")).count(),
-            1
-        );
+fn notices_sit_in_the_composer_borders_without_taking_rows() -> Test {
+    let copied = Notice::info("copied");
+    let retrying = Notice::error("retrying in 4s · attempt 2 of 8: unavailable\n多行");
+    for viewport in [Viewport::Inline(8), Viewport::Fullscreen] {
+        for (width, retry_suffix) in [
+            (80, " retrying in 4s · attempt 2 of 8: unav→ ╮"),
+            (24, " retrying → ╮"),
+        ] {
+            let plain = draw_viewport(
+                &composer_screen(width, "draft", None),
+                width,
+                24,
+                viewport.clone(),
+                theme(),
+            )?;
+            let mut screen = composer_screen(width, "draft", Some(&copied));
+            screen.retry = layout::border_notice(&retrying, (width - 4) / 2, theme());
+            let rows = draw_viewport(&screen, width, 24, viewport.clone(), theme())?;
+            let last = rows.len() - 1;
+            assert_eq!(rows.len(), plain.len());
+            assert_eq!(rows[..last - 3], plain[..last - 3], "{rows:#?}");
+            assert_eq!(rows[last], plain[last]);
+            assert_eq!(rows[last - 2], plain[last - 2]);
+            assert!(rows[last - 2].contains("› draft"), "{rows:#?}");
+            let top = &rows[last - 3];
+            assert!(top.starts_with('╭') && top.ends_with(retry_suffix), "{top}");
+            let bottom = &rows[last - 1];
+            assert!(
+                bottom.starts_with('╰') && bottom.ends_with("─ copied ╯"),
+                "{bottom}"
+            );
+            for row in [top, bottom] {
+                assert_eq!(measure(row), usize::from(width));
+            }
+            assert_eq!(plain[last - 3], rule_text(width, '╭', '╮'));
+            assert_eq!(plain[last - 1], rule_text(width, '╰', '╯'));
+        }
     }
     Ok(())
+}
+
+fn rule_text(width: u16, left: char, right: char) -> String {
+    format!("{left}{}{right}", "─".repeat(usize::from(width) - 2))
 }
 
 #[test]

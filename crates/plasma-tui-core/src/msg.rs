@@ -449,8 +449,7 @@ pub enum Msg {
         integration: String,
         attempt: plasma_protocol::OAuthAttempt,
     },
-    /// A one-line outcome shown beside the transcript, or on the status line
-    /// without a session.
+    /// A one-line outcome shown above the status line.
     Notice {
         text: String,
         error: bool,

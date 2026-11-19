@@ -376,7 +376,6 @@ pub enum SegmentKind {
     Subagents,
     Keyword,
     Connection,
-    Notice,
     SystemCpu,
     SystemRam,
     SystemDisk,
@@ -388,12 +387,7 @@ impl SegmentKind {
     pub fn is_primary(self) -> bool {
         matches!(
             self,
-            Self::Model
-                | Self::Goal
-                | Self::Waiting
-                | Self::Subagents
-                | Self::Connection
-                | Self::Notice
+            Self::Model | Self::Goal | Self::Waiting | Self::Subagents | Self::Connection
         )
     }
 
@@ -408,12 +402,7 @@ impl SegmentKind {
             Self::Cost => 5,
             Self::Keyword => 7,
             Self::Reasoning => 6,
-            Self::Model
-            | Self::Goal
-            | Self::Waiting
-            | Self::Subagents
-            | Self::Connection
-            | Self::Notice => 6,
+            Self::Model | Self::Goal | Self::Waiting | Self::Subagents | Self::Connection => 6,
         }
     }
 }
@@ -433,9 +422,6 @@ pub struct StatusInput<'a> {
     pub subagents: usize,
     /// The event stream's state while it is not connected.
     pub connection: Option<plasma_tui_core::ConnectionStatus>,
-    /// A client-level outcome with no session to show it in, such as a
-    /// failed session create or the model the next session starts on.
-    pub notice: Option<&'a plasma_tui_core::Notice>,
     /// The footer's `new output` marker: output arrived while the view was
     /// scrolled away from the tail or the terminal was unfocused, and the
     /// view has not caught up yet.
@@ -613,17 +599,6 @@ fn status_segments_for_width(input: &StatusInput<'_>, narrow: bool) -> Vec<Segme
             SegmentKind::Keyword,
             "calls expanded",
             TextRole::Dim,
-        ));
-    }
-    if let Some(notice) = input.notice {
-        segments.push(Segment::plain(
-            SegmentKind::Notice,
-            sanitise(&notice.text),
-            if notice.error {
-                TextRole::FeedbackError
-            } else {
-                TextRole::Info
-            },
         ));
     }
     if let Some(stats) = input.system_stats {
@@ -904,6 +879,32 @@ pub fn prompt_lines(draft: &str, width: u16, theme: Theme) -> Vec<Line<'static>>
         *line = Line::from(spans);
     }
     lines
+}
+
+/// A notice for the right end of a composer border, at most `room` columns
+/// of text. A retry takes half the top border so the border's title survives.
+pub fn border_notice(
+    notice: &plasma_tui_core::Notice,
+    room: u16,
+    theme: Theme,
+) -> Option<Line<'static>> {
+    let text = crate::sanitise::one_line(&notice.text).replace('\t', " ");
+    if room == 0 || text.is_empty() {
+        return None;
+    }
+    let role = if notice.error {
+        TextRole::FeedbackError
+    } else {
+        TextRole::Info
+    };
+    let mut line = clip_line(
+        Line::from(Span::styled(text, theme.style(role))),
+        room,
+        theme,
+    );
+    line.spans.insert(0, Span::raw(" "));
+    line.spans.push(Span::raw(" "));
+    Some(line)
 }
 
 /// The composer box's top border. Exactly one per screen.
