@@ -443,14 +443,31 @@ async fn fast_sessions_send_the_priority_tier_to_gpt_models_only() -> Test {
         ..Model::default()
     });
     c.model = Some("fake/gpt-6-fake".into());
-    let (k, sid, mut rx) = open(&e, c).await?;
-    let r = k.reader().await?;
+    let (k, sid, _) = open(&e, c.clone()).await?;
     assert_eq!(
-        r.session(&sid)?.val.and_then(|s| s.metadata),
+        k.reader()
+            .await?
+            .session(&sid)?
+            .val
+            .and_then(|s| s.metadata),
         Some(json!({ "fast": true }))
     );
+    k.shutdown().await;
+    drop(k);
+    let k = Kernel::open(
+        &e.data,
+        Config {
+            fast: false,
+            ..c.clone()
+        },
+    )?;
+    let mut rx = k.subscribe();
     turn(&k, &mut rx, &sid, "r1", "hi").await?;
     k.set_metadata(&sid, json!({ "fast": false })).await?;
+    k.shutdown().await;
+    drop(k);
+    let k = Kernel::open(&e.data, c)?;
+    let mut rx = k.subscribe();
     turn(&k, &mut rx, &sid, "r2", "again").await?;
     k.set_metadata(&sid, json!({ "fast": true })).await?;
     k.set_model(&sid, "fake/m1").await?;

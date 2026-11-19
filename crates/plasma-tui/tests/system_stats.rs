@@ -191,10 +191,7 @@ fn long_directory_is_shortened_instead_of_displacing_all_stats() {
 
 #[test]
 fn stats_do_not_displace_model_errors_or_workflow_status() {
-    let notice = Notice {
-        text: "provider failed".into(),
-        error: true,
-    };
+    let notice = Notice::error("provider failed");
     let goal = GoalFooter {
         text: "finish the release".into(),
         state: GoalState::Active,

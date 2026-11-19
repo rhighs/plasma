@@ -1273,6 +1273,9 @@ fn stem_poll(state: &mut AppState, now: f64) -> Vec<Effect> {
 
 pub(crate) fn select_session(state: &mut AppState, session_id: &str) -> Vec<Effect> {
     if state.active_session.as_deref() != Some(session_id) {
+        if let Some(previous) = state.active_session.clone() {
+            clear_retry_notice(state, &previous);
+        }
         state.older_fetches.clear();
         state.history_prepended = false;
         for held in std::mem::take(&mut state.history_holds) {
@@ -2066,6 +2069,9 @@ fn connected(state: &mut AppState) -> Vec<Effect> {
 /// Events were lost (`stream.reset`, or a reconnect): refetch everything they
 /// could have changed.
 fn resync(state: &mut AppState) -> Vec<Effect> {
+    if let Some(session_id) = state.active_session.clone() {
+        clear_retry_notice(state, &session_id);
+    }
     state.workflow.clear_live();
     let mut effects = refetch_active(state);
     effects.extend(reconcile_inputs(state, true));
@@ -2144,10 +2150,22 @@ fn apply_active(state: &mut AppState, sessions: &[String], generation: u64) {
 /// A running state from a live event, recorded so an older snapshot cannot
 /// overwrite it.
 fn live_status(state: &mut AppState, session_id: &str, status: SessionStatus) {
+    clear_retry_notice(state, session_id);
     state.sessions.set_status(session_id, status);
     state
         .status_events
         .insert(session_id.to_string(), state.active_fetch);
+}
+
+fn clear_retry_notice(state: &mut AppState, session_id: &str) {
+    if state
+        .notice
+        .as_ref()
+        .and_then(|notice| notice.retry_session.as_deref())
+        == Some(session_id)
+    {
+        state.notice = None;
+    }
 }
 
 fn fetch_active(state: &mut AppState) -> Effect {
@@ -2724,6 +2742,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         },
         "session.step.ended" => match decode::<StepEnded>(state, event) {
             Some(data) => {
+                clear_retry_notice(state, &data.session_id);
                 state
                     .sessions
                     .add_usage(&data.session_id, data.cost, &data.tokens);
@@ -2751,6 +2770,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         },
         "session.step.failed" => match decode::<StepFailed>(state, event) {
             Some(data) => {
+                clear_retry_notice(state, &data.session_id);
                 state.transcript.edit_assistant(
                     &data.session_id,
                     &data.assistant_message_id,
@@ -2784,6 +2804,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         },
         "session.text.delta" => match decode::<TextDelta>(state, event) {
             Some(data) => {
+                clear_retry_notice(state, &data.session_id);
                 state.transcript.edit_assistant(
                     &data.session_id,
                     &data.assistant_message_id,
@@ -2827,6 +2848,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         },
         "session.reasoning.delta" => match decode::<ReasoningDelta>(state, event) {
             Some(data) => {
+                clear_retry_notice(state, &data.session_id);
                 state.transcript.edit_assistant(
                     &data.session_id,
                     &data.assistant_message_id,
@@ -2984,11 +3006,6 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
                             assistant.streamed = None;
                         });
                 }
-                if let Some(text) = data.status.retry_notice()
-                    && state.active_session() == Some(data.session_id.as_str())
-                {
-                    slash::tell(state, &text);
-                }
                 live_status(
                     state,
                     &data.session_id,
@@ -2998,6 +3015,15 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
                         SessionStatus::Idle
                     },
                 );
+                if state.active_session() == Some(data.session_id.as_str())
+                    && let Some(text) = data.status.retry_notice()
+                {
+                    state.notice = Some(Notice {
+                        text,
+                        error: false,
+                        retry_session: Some(data.session_id),
+                    });
+                }
                 Vec::new()
             }
             None => Vec::new(),
