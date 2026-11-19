@@ -1030,10 +1030,12 @@ async fn serve(args: &[String]) -> Result<u8, String> {
             "plasma: YOLO mode: permission prompts bypassed, including outside the project; deny rules and safety checks still apply"
         );
     }
-    println!(
-        "{}",
-        json!({ "url": r.url, "registration": r.registration })
-    );
+    if !detached {
+        println!(
+            "{}",
+            json!({ "url": r.url, "registration": r.registration })
+        );
+    }
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {}
         () = terminated(!detached) => {}
