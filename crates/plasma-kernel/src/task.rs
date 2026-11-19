@@ -64,6 +64,14 @@ impl Task {
     pub fn done(&self) -> bool {
         matches!(self.status.as_str(), "completed" | "failed" | "cancelled")
     }
+
+    /// What the parent's tool call reads while the task runs detached.
+    pub(crate) fn background_note(&self) -> String {
+        format!(
+            "Task {} (\"{}\") is still running in the background; you will be notified when it finishes.",
+            self.id, self.title
+        )
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -290,10 +298,7 @@ impl Kernel {
                     });
                     if let Some(t) = detached {
                         let saved = self.append(vec![snapshot(&t)]).await;
-                        let text = format!(
-                            "Task {} (\"{}\") is still running in the background; you will be notified when it finishes.",
-                            t.id, t.title
-                        );
+                        let text = t.background_note();
                         if saved.is_err() {
                             token.cancel();
                         }
@@ -306,7 +311,8 @@ impl Kernel {
             }
         } else {
             self.finish_task(t, token).await
-        }.map_err(fail)?;
+        }
+        .map_err(fail)?;
         match r.status.as_str() {
             "completed" => Ok(output(r.text)),
             "cancelled" => Err(plasma_tools::Error::Cancelled),
@@ -720,7 +726,9 @@ pub(crate) fn reason(e: &Event) -> String {
 /// Tasks a previous process left running end as cancelled; nothing resumes.
 /// Cancels the unfinished tasks a restart cannot carry on and returns the
 /// subagents to resume: a shell's process is gone, and a workflow runs its
-/// interrupted calls again when it resumes.
+/// interrupted calls again when it resumes. Each resumed task answers its
+/// parent's still-running `agent` call, so the retried parent turn does not
+/// dispatch a duplicate.
 pub(crate) fn recover(store: &mut plasma_store::Store) -> Result<Vec<Task>> {
     let read = store.reader()?;
     let now = now();
@@ -742,5 +750,48 @@ pub(crate) fn recover(store: &mut plasma_store::Store) -> Result<Vec<Task>> {
     if !evs.is_empty() {
         store.append(evs)?;
     }
+    for t in &resume {
+        answer_pending_call(store, t)?;
+    }
     Ok(resume)
+}
+
+/// Completes the parent's `agent` tool part a restart left running with the
+/// resumed task, so the retried parent turn reads an answer instead of an
+/// interruption and does not start the subagent again.
+fn answer_pending_call(store: &mut plasma_store::Store, t: &Task) -> Result<()> {
+    let read = store.reader()?;
+    let msgs = read.messages(&t.parent_id)?.val;
+    let mut pending: Option<(&String, &plasma_store::Part)> = None;
+    for m in &msgs {
+        for p in &m.parts {
+            if p.kind == "tool"
+                && p.data["name"] == "agent"
+                && p.data["status"] == "running"
+                && p.data["input"]["prompt"] == t.prompt.as_str()
+            {
+                pending = Some((&m.id, p));
+            }
+        }
+    }
+    let Some((mid, p)) = pending else {
+        return Ok(());
+    };
+    store.append(vec![ev(
+        &t.parent_id,
+        kind::MESSAGE_PART_UPDATED,
+        json!({
+            "message_id": mid,
+            "id": p.id,
+            "kind": "tool",
+            "data": {
+                "call_id": p.id.trim_start_matches("tool:"),
+                "name": "agent",
+                "input": p.data["input"],
+                "status": "completed",
+                "output": t.background_note(),
+            },
+        }),
+    )])?;
+    Ok(())
 }

@@ -1724,6 +1724,49 @@ async fn a_restart_resumes_a_running_foreground_subagent() -> Test {
 }
 
 #[tokio::test]
+async fn a_restart_answers_the_parent_s_foreground_agent_call_with_the_resumed_task() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![agent_call(false), hang(&[]), hang(&[])]).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    k.prompt(&sid, "r1", "delegate").await?;
+    let t = task_status(&k, &sid, "running").await?;
+    until_in(&mut rx, &t.session_id, kind::STEP_STARTED).await?;
+    k.shutdown().await;
+    drop(k);
+
+    let (url, bodies) = serve((0..6).map(|_| text("carried on")).collect()).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let done = task_status(&k, &sid, "completed").await?;
+    assert_eq!(done.id.as_str(), t.id.as_str());
+    assert_eq!(k.tasks(&sid).await?.len(), 1);
+    let call = k
+        .reader()
+        .await?
+        .messages(&sid)?
+        .val
+        .iter()
+        .flat_map(|m| &m.parts)
+        .find(|p| p.kind == "tool" && p.data["name"] == "agent")
+        .map(|p| p.data.clone())
+        .ok_or("the parent kept no agent tool call")?;
+    assert_eq!(call["status"], "completed");
+    assert!(
+        call["output"]
+            .as_str()
+            .is_some_and(|o| o.contains(t.id.as_str())),
+        "{call}"
+    );
+    let note = format!("Task {} (", t.id);
+    let seen = bodies.lock().map_err(|_| "poisoned")?.clone();
+    assert!(
+        seen.iter().any(|b| b.to_string().contains(&note)),
+        "the retried turn reads the resumed task"
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_step_that_fails_mid_stream_records_the_usage_seen_so_far() -> Test {
     let e = env()?;
     let (url, _) = serve(vec![anthropic(
