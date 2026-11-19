@@ -44,13 +44,32 @@ pub fn build() {
     println!("cargo:rustc-env=PLASMA_VERSION={}", info.version);
     println!("cargo:rerun-if-changed={}", src_dir(&manifest));
     if let Some(root) = info.root {
-        for file in [".git/HEAD", ".git/index", ".git/packed-refs", ".git/refs"] {
-            let path = root.join(file);
-            if path.exists() {
-                println!("cargo:rerun-if-changed={}", path.display());
+        for dir in git_dirs(&root) {
+            for file in ["HEAD", "index", "packed-refs", "refs"] {
+                let path = dir.join(file);
+                if path.exists() {
+                    println!("cargo:rerun-if-changed={}", path.display());
+                }
             }
         }
     }
+}
+
+/// The per-worktree git dir first, then the shared one (a linked worktree's
+/// `.git` is a file pointing elsewhere).
+fn git_dirs(root: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for arg in ["--absolute-git-dir", "--git-common-dir"] {
+        let Some(dir) = git(root, &["rev-parse", arg]) else {
+            continue;
+        };
+        let dir = PathBuf::from(dir.trim());
+        let dir = if dir.is_absolute() { dir } else { root.join(dir) };
+        if !out.contains(&dir) {
+            out.push(dir);
+        }
+    }
+    out
 }
 
 fn src_dir(manifest: &str) -> String {
