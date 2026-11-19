@@ -134,6 +134,34 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state
                 .input_checks
                 .insert(input_id.clone(), state.connection.now());
+            // The server never got a prompt whose admission failed in transit;
+            // send it again under the same id, which the server deduplicates.
+            let resend = matches!(error, plasma_protocol::Error::NotFound(_))
+                .then(|| {
+                    state
+                        .composer
+                        .pending()
+                        .find(|entry| {
+                            entry.prompt_id == input_id
+                                && entry.session_id == session_id
+                                && entry.submission == crate::prompt::PromptSubmission::Checking
+                        })
+                        .cloned()
+                })
+                .flatten();
+            if let Some(entry) = resend {
+                if let Some(pending) = state.composer.pending_mut(&entry.client_id) {
+                    pending.submission = crate::prompt::PromptSubmission::Sending;
+                }
+                return vec![Effect::AdmitPrompt {
+                    client_id: entry.client_id,
+                    prompt_id: entry.prompt_id,
+                    intent: entry.intent,
+                    session_id: entry.session_id,
+                    text: entry.text,
+                    files: entry.files,
+                }];
+            }
             let known = state.queued.contains_key(&input_id)
                 || state
                     .composer

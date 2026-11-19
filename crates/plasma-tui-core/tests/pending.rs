@@ -217,7 +217,7 @@ fn remote_receipt_before_content_is_reapplied_and_pending_details_hide_urls() ->
 }
 
 #[test]
-fn uncertain_delivery_polls_but_never_resubmits_and_rejection_can_retry() -> Test {
+fn uncertain_delivery_polls_and_resubmits_only_what_the_server_never_got() -> Test {
     let mut state = busy()?;
     let effects = submitted(&mut state, "uncertain");
     let [
@@ -248,6 +248,23 @@ fn uncertain_delivery_polls_but_never_resubmits_and_rejection_can_retry() -> Tes
             session_id: "ses_1".into(),
             input_id: prompt_id.clone(),
             error: plasma_protocol::Error::NotFound("not yet".into()),
+        },
+    );
+    assert!(
+        matches!(effects.as_slice(), [Effect::AdmitPrompt { prompt_id: again, client_id: same, .. }] if again == prompt_id && same == client_id)
+    );
+    update(
+        &mut state,
+        Msg::PromptChecking {
+            client_id: client_id.clone(),
+        },
+    );
+    let effects = update(
+        &mut state,
+        Msg::InputReceiptFailed {
+            session_id: "ses_1".into(),
+            input_id: prompt_id.clone(),
+            error: plasma_protocol::Error::Retryable("server down".into()),
         },
     );
     assert!(effects.is_empty());
