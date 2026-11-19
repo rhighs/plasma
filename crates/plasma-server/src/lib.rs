@@ -52,7 +52,6 @@ const UNSUPPORTED: &[&str] = &[
     "experimental.session.export",
     "integration.command.connect",
     "integration.command.status",
-    "workflow.save",
     "workflow.skip",
 ];
 

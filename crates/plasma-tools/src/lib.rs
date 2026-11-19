@@ -261,6 +261,16 @@ pub async fn shell_start_bg(
     shell::start_bg(parse(args)?, ctx, log, cancel).await
 }
 
+/// Starts a foreground shell with a log, so its completion can be moved to a task.
+pub async fn shell_start_logged(
+    args: Value,
+    ctx: &Ctx,
+    log: &Path,
+    cancel: CancellationToken,
+) -> Result<shell::LoggedShell, Error> {
+    shell::start_logged(parse(args)?, ctx, log, cancel, true).await
+}
+
 /// True when `command` only sleeps for 30 seconds or more, alone or ahead of
 /// `&&` or `;` and another command.
 pub fn is_long_sleep(command: &str) -> bool {

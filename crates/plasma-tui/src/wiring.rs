@@ -292,7 +292,7 @@ pub async fn initial_session(
     }
     let page = client
         .sessions(&SessionListQuery {
-            limit: Some(20),
+            limit: Some(1),
             order: Some(Order::Desc),
             ..SessionListQuery::default()
         })
@@ -510,15 +510,18 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
         Effect::ReadWorkflowScript {
             session_id,
             workflow,
+            input,
         } => match client.workflow_script(&session_id, &workflow).await {
             Ok(source) => Msg::WorkflowScriptLoaded {
                 session_id,
                 workflow,
+                input,
                 script: source.script,
             },
             Err(error) => Msg::WorkflowScriptFailed {
                 session_id,
                 workflow,
+                input,
                 message: error.to_string(),
             },
         },
@@ -533,6 +536,7 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 &WorkflowStartRequest {
                     workflow,
                     input,
+                    args: None,
                     script: None,
                     path: None,
                     digest,
@@ -582,14 +586,13 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             run_id,
             name,
             scope,
-            overwrite,
         } => client
             .save_workflow(
                 &run_id,
                 &WorkflowSaveRequest {
                     name,
                     scope: scope.wire(),
-                    overwrite,
+                    overwrite: false,
                 },
             )
             .await

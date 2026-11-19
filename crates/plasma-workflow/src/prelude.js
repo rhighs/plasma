@@ -32,15 +32,18 @@
   const collapse = (s) => s.replace(/\s+/g, " ").trim()
   const label = (v, prompt) => (typeof v === "string" && collapse(v)) || collapse(prompt).slice(0, 60)
   const schema = (s) => {
-    if (!s || typeof s !== "object" || Array.isArray(s))
+    const object = (v) => v !== null && typeof v === "object" && !Array.isArray(v)
+    if (!object(s))
       throw new Error("agent({schema}) received an invalid JSON Schema: the schema must be an object")
-    if (s.type !== "object" || !s.properties || typeof s.properties !== "object")
+    if (s.type !== "object" || !object(s.properties))
       throw new Error(
         "agent({schema}) received an unusable JSON Schema — the root must be {type: 'object', properties: {...}}. The subagent was not started — fix the schema and call agent() again.",
       )
-    const missing = Array.isArray(s.required)
-      ? s.required.filter((k) => typeof k !== "string" || !(k in s.properties))
-      : []
+    const required = Array.isArray(s.required) ? s.required : []
+    const missing = required.filter((k) => typeof k !== "string" || !Object.hasOwn(s.properties, k))
+    const forbidden = required.filter((k) => s.properties[k] === false)
+    if (forbidden.length)
+      throw new Error(`agent({schema}) forbids required properties: ${forbidden.join(", ")}. The subagent was not started.`)
     if (missing.length)
       throw new Error(
         `agent({schema}) received an unusable JSON Schema — required keys missing from properties: ${missing.join(", ")}. The subagent was not started — fix the schema and call agent() again.`,
@@ -123,12 +126,14 @@
   })
   define("parallel", async function parallel(thunks) {
     if (!Array.isArray(thunks)) throw new TypeError("parallel() expects an array of functions")
+    if (thunks.length > 4096) throw new RangeError("parallel() accepts at most 4096 items")
     if (thunks.some((t) => typeof t !== "function"))
       throw new TypeError("parallel() expects an array of functions, not promises. Wrap each call: () => agent(...)")
     return settled("parallel", await Promise.allSettled(thunks.map((t) => (async () => t())())))
   })
   define("pipeline", async function pipeline(items, ...stages) {
     if (!Array.isArray(items)) throw new TypeError("pipeline() expects an array as the first argument")
+    if (items.length > 4096) throw new RangeError("pipeline() accepts at most 4096 items")
     if (stages.some((s) => typeof s !== "function"))
       throw new TypeError("pipeline() stages must be functions: pipeline(items, item => ..., result => ...)")
     const run = async (item, index) => {

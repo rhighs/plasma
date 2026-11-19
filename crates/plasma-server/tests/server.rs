@@ -569,6 +569,7 @@ async fn a_workflow_runs_its_agents_as_subagents_and_streams_its_run() -> Test {
             &plasma_protocol::WorkflowStartRequest {
                 workflow: "pair".into(),
                 input: None,
+                args: None,
                 script: Some(script.into()),
                 path: None,
                 digest: None,
@@ -590,6 +591,108 @@ async fn a_workflow_runs_its_agents_as_subagents_and_streams_its_run() -> Test {
     assert_eq!(tasks.len(), 2);
     assert!(tasks.iter().all(|t| t.result.is_some()));
     assert_eq!(h.client.workflows(&sid).await?.len(), 1);
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_journaled_workflow_can_be_saved_rediscovered_and_started_with_args() -> Test {
+    use plasma_protocol::{WorkflowSaveRequest, WorkflowStartRequest, WorkflowStatus};
+
+    let h = Harness::start(Vec::new()).await?;
+    let mut events = h.events().await?;
+    let sid = h.session().await?;
+    let script = "export const meta = { name: 'original', description: 'Echo arguments', phases: [] }\nreturn { args }";
+    let dir = h.work.join(".plasma/workflows");
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join("original.js");
+    std::fs::write(&path, script)?;
+    let original = h
+        .client
+        .start_workflow(
+            &sid,
+            &WorkflowStartRequest {
+                workflow: "original".into(),
+                input: None,
+                args: None,
+                script: None,
+                path: None,
+                digest: None,
+            },
+        )
+        .await?;
+    std::fs::remove_file(path)?;
+    let request = WorkflowSaveRequest {
+        name: "echo-arguments".into(),
+        scope: "project",
+        overwrite: false,
+    };
+    let saved = h.client.save_workflow(&original.id, &request).await?;
+    assert_eq!(saved.name, request.name);
+    assert_eq!(saved.description.as_deref(), Some("Echo arguments"));
+    assert!(
+        h.client
+            .workflow_definitions(&sid)
+            .await?
+            .iter()
+            .any(|d| d.name == saved.name)
+    );
+    let source = h.client.workflow_script(&sid, &saved.name).await?;
+    assert!(source.script.contains("return { args }"));
+    assert!(matches!(
+        h.client.save_workflow(&original.id, &request).await,
+        Err(plasma_protocol::Error::Conflict(_))
+    ));
+    assert_eq!(
+        h.client.workflow_script(&sid, &saved.name).await?.digest,
+        source.digest
+    );
+
+    for (args, expected) in [
+        (
+            Some(json!({ "list": [1, true, null] })),
+            json!({ "list": [1, true, null] }),
+        ),
+        (Some(Value::Null), Value::Null),
+        (None, json!("fallback")),
+    ] {
+        let run = h
+            .client
+            .start_workflow(
+                &sid,
+                &WorkflowStartRequest {
+                    workflow: saved.name.clone(),
+                    input: Some("fallback".into()),
+                    args,
+                    script: None,
+                    path: None,
+                    digest: Some(source.digest.clone()),
+                },
+            )
+            .await?;
+        assert_eq!(run.workflow, saved.name);
+        tokio::time::timeout(WAIT, async {
+            loop {
+                let event = events.next().await?;
+                if event.event_type != "workflow.run.updated" || event.data["run"]["id"] != run.id {
+                    continue;
+                }
+                let observed: plasma_protocol::WorkflowRun =
+                    serde_json::from_value(event.data["run"].clone())?;
+                assert_ne!(
+                    observed.status,
+                    WorkflowStatus::Failed,
+                    "{:?}",
+                    observed.error
+                );
+                if observed.status == WorkflowStatus::Completed {
+                    assert_eq!(observed.result, Some(json!({ "args": expected })));
+                    return Ok::<_, Box<dyn std::error::Error>>(());
+                }
+            }
+        })
+        .await??;
+    }
     h.shutdown().await;
     Ok(())
 }
@@ -657,6 +760,7 @@ async fn workflow_retry_streams_running_attempt_before_completion() -> Test {
     let run = h.client.start_workflow(&sid, &plasma_protocol::WorkflowStartRequest {
         workflow: "retry".into(),
         input: None,
+        args: None,
         script: Some("export const meta = { name: 'retry', description: 'retry an agent', phases: [] }\nconst a = await agent('sibling'); const b = await agent('retry target', { model: 'retry/m' }); return { a, b }".into()),
         path: None,
         digest: None,

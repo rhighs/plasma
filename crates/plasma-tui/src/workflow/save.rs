@@ -10,16 +10,15 @@ use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
 /// The dialog's title on the composer edge.
-pub const TITLE: &str = "save dynamic workflow";
+pub const TITLE: &str = "save workflow";
 
 /// Build the save dialog; the last line is its key hint.
 pub fn lines(dialog: &SaveDialog, theme: Theme) -> Vec<Line<'static>> {
     let name = slug(&dialog.name);
-    let extension = dialog.extension;
     let destination = match dialog.scope {
-        SaveScope::Project => format!("project scope · .plasma/workflows/{name}{extension}"),
+        SaveScope::Project => format!("project scope · .plasma/workflows/{name}.js"),
         SaveScope::Personal => {
-            format!("user scope · ~/.config/plasma/workflows/{name}{extension}")
+            format!("user scope · ~/.plasma/workflows/{name}.js")
         }
     };
     let mut lines = vec![
@@ -39,21 +38,14 @@ pub fn lines(dialog: &SaveDialog, theme: Theme) -> Vec<Line<'static>> {
         ]),
     ];
     if let Some(error) = &dialog.error {
-        let role = if dialog.overwrite {
-            TextRole::FeedbackWarning
-        } else {
-            TextRole::FeedbackError
-        };
-        lines.push(Line::from(Span::styled(sanitise(error), theme.style(role))));
+        lines.push(Line::from(Span::styled(
+            sanitise(error),
+            theme.style(TextRole::FeedbackError),
+        )));
     }
     lines.push(Line::from(Span::styled(
         format!(
-            "enter {} {separator} tab toggle scope {separator} esc cancel",
-            if dialog.overwrite {
-                "overwrite"
-            } else {
-                "save"
-            },
+            "enter save {separator} tab toggle scope {separator} esc cancel",
             separator = theme.separator()
         ),
         theme.style(TextRole::Faint).add_modifier(Modifier::ITALIC),

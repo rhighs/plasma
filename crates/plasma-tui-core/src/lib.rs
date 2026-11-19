@@ -71,6 +71,6 @@ pub use workflow::{
     ApprovalEntry, Approvals, CallStatus, IDLE_MS, LARGE_RUN_AGENTS, LARGE_RUN_TOKENS,
     LargeRunThresholds, LiveLine, PhaseGroup, PhaseStatus, RowState, SaveDialog, SaveScope,
     SessionUsage, StatusFilter, WorkflowDialog, WorkflowLevel, WorkflowProjection, WorkflowState,
-    WorkflowView, compact, definition_digest, duration_text, elapsed_text, model_label, resume_in,
-    script_digest, slug, titles_match, token_count,
+    WorkflowView, compact, duration_text, elapsed_text, model_label, resume_in, script_digest,
+    slug, titles_match, token_count,
 };

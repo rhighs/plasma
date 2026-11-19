@@ -7,8 +7,8 @@ mod common;
 use common::{Test, ready, send_json};
 use plasma_protocol::{LocationInfo, SessionMessage, WorkflowDefinition};
 use plasma_tui_core::{
-    AgentStatus, AppState, ApprovalDecision, CallStatus, Effect, Msg, PhaseStatus, RowState,
-    SaveScope, StatusFilter, WorkflowDialog, WorkflowLevel, update,
+    AgentStatus, AppState, ApprovalDecision, CallStatus, Effect, Msg, Overlay, PhaseStatus,
+    RowState, SaveScope, StatusFilter, WorkflowDialog, WorkflowLevel, update,
 };
 use serde_json::json;
 
@@ -633,6 +633,7 @@ fn a_script_the_server_could_not_read_cannot_be_approved() -> Test {
         Msg::WorkflowScriptFailed {
             session_id: "ses_1".to_string(),
             workflow: "review".to_string(),
+            input: None,
             message: "workflow.definition.source failed".to_string(),
         },
     );
@@ -667,6 +668,7 @@ fn launch_consent_records_always_reasks_after_an_edit_and_can_be_revoked() -> Te
         Msg::WorkflowScriptLoaded {
             session_id: "ses_1".to_string(),
             workflow: "review".to_string(),
+            input: None,
             script: "export default () => 1".to_string(),
         },
     );
@@ -707,6 +709,7 @@ fn launch_consent_records_always_reasks_after_an_edit_and_can_be_revoked() -> Te
         Msg::WorkflowScriptLoaded {
             session_id: "ses_1".to_string(),
             workflow: "review".to_string(),
+            input: None,
             script: "export default () => 1".to_string(),
         },
     );
@@ -718,6 +721,7 @@ fn launch_consent_records_always_reasks_after_an_edit_and_can_be_revoked() -> Te
         Msg::WorkflowScriptLoaded {
             session_id: "ses_1".to_string(),
             workflow: "review".to_string(),
+            input: None,
             script: "export default () => 2".to_string(),
         },
     );
@@ -751,6 +755,7 @@ fn launch_consent_records_always_reasks_after_an_edit_and_can_be_revoked() -> Te
         Msg::WorkflowScriptLoaded {
             session_id: "ses_1".to_string(),
             workflow: "review".to_string(),
+            input: None,
             script: "export default () => 1".to_string(),
         },
     );
@@ -785,9 +790,84 @@ fn the_save_dialog_slugs_the_name_and_carries_the_scope() -> Test {
             run_id: "wfr_1".to_string(),
             name: "review-cards".to_string(),
             scope: SaveScope::Personal,
-            overwrite: false,
         }]
     );
+    Ok(())
+}
+
+#[test]
+fn a_saved_workflow_is_refetched_and_slash_launch_carries_input_through_approval() -> Test {
+    let mut state = parity_state()?;
+    let saved: WorkflowDefinition = serde_json::from_value(json!({
+        "name": "review-cards", "source": "project", "phases": [],
+        "path": "/work/proj/.plasma/workflows/review-cards.js"
+    }))?;
+    let effects = update(&mut state, Msg::WorkflowSaved(Box::new(saved.clone())));
+    assert_eq!(
+        effects,
+        vec![Effect::FetchWorkflowDefinitions {
+            session_id: "ses_1".into()
+        }]
+    );
+    update(
+        &mut state,
+        Msg::WorkflowDefinitionsLoaded {
+            session_id: "ses_1".into(),
+            definitions: vec![saved],
+        },
+    );
+    let effects = common::submitted(&mut state, "/review-cards check the parser");
+    let [
+        Effect::ReadWorkflowScript {
+            session_id,
+            workflow,
+            input,
+        },
+    ] = effects.as_slice()
+    else {
+        return Err(format!("expected the script to be read, got {effects:?}").into());
+    };
+    assert_eq!(workflow, "review-cards");
+    assert_eq!(input.as_deref(), Some("check the parser"));
+    assert_eq!(state.composer.outbox_len(), 0);
+    let script = "export const meta = { name: 'review-cards', description: '' }\nreturn args";
+    assert!(
+        update(
+            &mut state,
+            Msg::WorkflowScriptLoaded {
+                session_id: session_id.clone(),
+                workflow: workflow.clone(),
+                input: input.clone(),
+                script: script.into(),
+            }
+        )
+        .is_empty()
+    );
+    assert_eq!(state.overlays.top(), Some(Overlay::Workflows));
+    assert!(matches!(
+        state.workflow.dialog(),
+        Some(WorkflowDialog::Approval(_))
+    ));
+    let effects = update(
+        &mut state,
+        Msg::WorkflowApproval {
+            decision: ApprovalDecision::Once,
+        },
+    );
+    assert_eq!(
+        effects,
+        vec![Effect::StartWorkflow {
+            session_id: "ses_1".into(),
+            workflow: "review-cards".into(),
+            input: Some("check the parser".into()),
+            digest: Some(plasma_tui_core::script_digest(script)),
+        }]
+    );
+    let effects = common::submitted(&mut state, "/review-cards");
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::ReadWorkflowScript { input: None, .. }]
+    ));
     Ok(())
 }
 
@@ -837,54 +917,27 @@ fn agent_step(
 }
 
 #[test]
-fn a_save_collision_arms_an_overwrite_until_the_name_changes() -> Test {
-    let mut state = ready();
+fn a_save_collision_stays_visible_until_the_name_changes() -> Test {
+    let mut state = parity_state()?;
     state.unsupported = plasma_tui_core::Unsupported(&[]);
-    script_run(&mut state, "wfr_n", "completed", 1000.0, 1000.0)?;
-    update(
-        &mut state,
-        Msg::WorkflowOpen {
-            run_id: "wfr_n".to_string(),
-        },
-    );
+    open(&mut state);
     update(&mut state, Msg::WorkflowSaveOpen);
-    match state.workflow.dialog() {
-        Some(WorkflowDialog::Save(dialog)) => assert_eq!(dialog.extension, ".js"),
-        _ => return Err("expected the save dialog".into()),
-    }
+    let message = "workflow review already exists";
     update(
         &mut state,
         Msg::WorkflowActionFailed {
-            message: "Dynamic workflow \"wfr_n\" already exists at /work/.plasma/workflows/wfr_n.js. Use a different name or overwrite.".to_string(),
+            message: message.into(),
         },
     );
     match state.workflow.dialog() {
-        Some(WorkflowDialog::Save(dialog)) => {
-            assert!(dialog.overwrite);
-            assert_eq!(
-                dialog.error.as_deref(),
-                Some(
-                    "/work/.plasma/workflows/wfr_n.js already exists. press enter again to overwrite, or change the name."
-                )
-            );
-        }
+        Some(WorkflowDialog::Save(dialog)) => assert_eq!(dialog.error.as_deref(), Some(message)),
         _ => return Err("expected the save dialog".into()),
     }
-    assert!(matches!(
-        update(&mut state, Msg::WorkflowSaveSubmit).as_slice(),
-        [Effect::SaveWorkflow {
-            overwrite: true,
-            ..
-        }]
-    ));
-    update(&mut state, Msg::WorkflowSaveName { value: 'x' });
-    assert!(matches!(
-        update(&mut state, Msg::WorkflowSaveSubmit).as_slice(),
-        [Effect::SaveWorkflow {
-            overwrite: false,
-            ..
-        }]
-    ));
+    update(&mut state, Msg::WorkflowSaveName { value: 's' });
+    match state.workflow.dialog() {
+        Some(WorkflowDialog::Save(dialog)) => assert!(dialog.error.is_none()),
+        _ => return Err("expected the save dialog".into()),
+    }
     Ok(())
 }
 

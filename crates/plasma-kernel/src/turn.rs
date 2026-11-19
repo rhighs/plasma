@@ -166,7 +166,13 @@ struct Owner {
 impl Kernel {
     async fn turn(&self, sid: &str, job: Job, cancel: &CancellationToken) -> Result<Outcome> {
         self.stop_warm(sid);
+        let read_only = self.cascade_child(sid)?;
         if let Some(cmd) = &job.shell {
+            if read_only {
+                return Err(Error::Invalid(
+                    "Cascade agents cannot run shell commands".into(),
+                ));
+            }
             return self
                 .run_shell(sid, cmd, cancel)
                 .await
@@ -217,10 +223,26 @@ impl Kernel {
             }),
         );
         let mut out = Outcome::default();
-        let res = match (&job.command, &job.agent, &job.text) {
-            (Some(c), _, _) => self.invoke(sid, &turn_id, c, cancel, &mut out).await,
-            (None, Some(a), Some(t)) => self.mentioned_agent(sid, &turn_id, a, t, cancel).await,
-            _ => self.steps(sid, &turn_id, cancel, &mut out).await,
+        let cascade =
+            job.command.is_none() && job.agent.is_none() && job.synthetic.is_none() && !read_only;
+        let cascade = cascade
+            .then(|| job.text.as_deref().and_then(crate::cascade::request))
+            .flatten();
+        let res = if let Some(input) = cascade {
+            if job.files.is_empty() {
+                self.cascade_turn(sid, &turn_id, input, cancel).await
+            } else {
+                Err(Error::Invalid("Cascade accepts text requests only".into()))
+            }
+        } else {
+            match (&job.command, &job.agent, &job.text) {
+                (Some(_), _, _) | (_, Some(_), _) if read_only => Err(Error::Invalid(
+                    "Cascade agents cannot invoke commands or delegate".into(),
+                )),
+                (Some(c), _, _) => self.invoke(sid, &turn_id, c, cancel, &mut out).await,
+                (None, Some(a), Some(t)) => self.mentioned_agent(sid, &turn_id, a, t, cancel).await,
+                _ => self.steps(sid, &turn_id, cancel, &mut out).await,
+            }
         };
         let (reason, err) = match res {
             Ok(r) => (r, None),
@@ -277,7 +299,9 @@ impl Kernel {
         if let Some(e) = err {
             return Err(e);
         }
-        out.reason = reason;
+        if cascade.is_none() {
+            out.reason = reason;
+        }
         if let ("stop", Some(w)) = (reason, out.warm.take()) {
             self.start_warm(sid, w);
         }
@@ -538,11 +562,13 @@ impl Kernel {
             kind::MESSAGE_CREATED,
             json!({ "id": mid, "role": "user", "turn_id": turn_id }),
         )];
+        let paths = changed
+            .iter()
+            .map(|(p, _)| format!("\n- {}", p.strip_prefix(root).unwrap_or(p).display()))
+            .collect::<String>();
+        let notice = format!("Files changed on disk. Re-read before editing:{paths}");
         evs.extend(changed.iter().enumerate().map(|(i, (p, t))| {
-            let text = format!(
-                "{} changed on disk since you last read or wrote it; read it again before editing it.",
-                p.strip_prefix(root).unwrap_or(p).display()
-            );
+            let text = if i == 0 { notice.as_str() } else { "" };
             part(
                 sid,
                 &mid,
@@ -667,6 +693,9 @@ impl Kernel {
         if let Some(extra) = self.stem_system(s0) {
             system.push_str("\n\n");
             system.push_str(&extra);
+        }
+        if self.cascade_child(&s0.id)? {
+            tools.retain(|t| crate::cascade::allowed(&t.name));
         }
         Ok((system, tools))
     }
@@ -858,9 +887,14 @@ impl Kernel {
                 End::Done(f) => f,
             };
             let root = PathBuf::from(&s.directory);
+            let read_only = self.cascade_child(sid)?;
             let exec = async |c: &Call, input: &Value| -> Result<(Value, ToolRes)> {
                 let mut input = input.clone();
-                let res = if !tools.iter().any(|t| t.name == c.name) {
+                let res = if read_only && !crate::cascade::allowed(&c.name) {
+                    Err(plasma_tools::Error::Denied(
+                        "Cascade agents are read-only".into(),
+                    ))
+                } else if !tools.iter().any(|t| t.name == c.name) {
                     Err(plasma_tools::Error::Unknown(c.name.clone()))
                 } else if input.is_object() {
                     let d = self
@@ -1116,6 +1150,15 @@ impl Kernel {
         input: Value,
         ctx: &Ctx,
     ) -> ToolRes {
+        if !crate::cascade::allowed(name)
+            && self
+                .cascade_child(sid)
+                .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?
+        {
+            return Err(plasma_tools::Error::Denied(
+                "Cascade agents are read-only".into(),
+            ));
+        }
         if name == session_resume::NAME {
             return self
                 .session_resume_tool(sid, part_id.trim_start_matches("tool:"), &input, ctx)
@@ -1127,6 +1170,9 @@ impl Kernel {
             }
             if let Some(e) = self.shell_guard(sid, &input) {
                 return Err(e);
+            }
+            if self.can_detach(sid) {
+                return self.shell_interactive(sid, input, ctx).await;
             }
         }
         if name.starts_with("stem_") {
@@ -1192,6 +1238,38 @@ impl Kernel {
     /// until `reply` answers it or its call ends. Permission hooks may answer
     /// first, in which case the operator is never asked.
     async fn ask(self, o: Arc<Owner>, req: Request) -> Reply {
+        self.ask_until(o, req, None).await
+    }
+
+    pub(crate) async fn cascade_question(
+        &self,
+        sid: &str,
+        turn: &str,
+        title: &str,
+        approve: &str,
+        cancel: &CancellationToken,
+    ) -> Reply {
+        let req = json!({"questions": [{"question": title, "options": ["Decline", approve]}]});
+        let owner = Owner {
+            sid: sid.into(),
+            turn_id: turn.into(),
+            call: ProposedToolCall {
+                id: Some(turn.into()),
+                name: "question".into(),
+                arguments: req.clone(),
+            },
+        };
+        self.clone()
+            .ask_until(Arc::new(owner), Request::Question(req), Some(cancel))
+            .await
+    }
+
+    async fn ask_until(
+        self,
+        o: Arc<Owner>,
+        req: Request,
+        cancel: Option<&CancellationToken>,
+    ) -> Reply {
         let sid = o.sid.clone();
         let call_id = o.call.id.clone().unwrap_or_default();
         let rid = id("req");
@@ -1273,7 +1351,18 @@ impl Kernel {
             );
         }
         self.task_waiting(&sid, true).await;
-        let reply = rx.await.unwrap_or(Reply::Cancel);
+        let reply = if let Some(cancel) = cancel {
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => {
+                    self.asks().remove(&rid);
+                    Reply::Cancel
+                }
+                reply = rx => reply.unwrap_or(Reply::Cancel),
+            }
+        } else {
+            rx.await.unwrap_or(Reply::Cancel)
+        };
         self.task_waiting(&sid, false).await;
         let _ = self
             .append(vec![ev(

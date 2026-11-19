@@ -34,19 +34,7 @@ pub async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) 
             runs(all)
         }
         "workflow.definition.list" => {
-            let data: Vec<Value> = defs(app, first)
-                .await?
-                .iter()
-                .map(|d| {
-                    json!({
-                        "name": d.script.meta.name,
-                        "description": d.script.meta.description,
-                        "phases": d.script.meta.phases,
-                        "source": d.source,
-                        "path": d.path,
-                    })
-                })
-                .collect();
+            let data: Vec<Value> = defs(app, first).await?.iter().map(definition).collect();
             Ok(json!({ "data": data }))
         }
         "workflow.definition.source" => {
@@ -56,6 +44,7 @@ pub async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) 
         }
         "workflow.start" => {
             let input = body.get("input").and_then(Value::as_str).map(str::to_owned);
+            let args = body.get("args").cloned();
             let def = match body.get("script").and_then(Value::as_str) {
                 Some(src) => Def {
                     source: Source::Dynamic,
@@ -69,7 +58,6 @@ pub async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) 
                         .ok_or_else(|| bad("workflow is required"))?;
                     let d = find(&defs(app, first).await?, name)?;
                     if let Some(want) = body.get("digest").and_then(Value::as_str)
-                        && d.path.is_some()
                         && wf::digest(&d.script.source) != want
                     {
                         return Err(ApiErr(
@@ -80,7 +68,47 @@ pub async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) 
                     d
                 }
             };
-            run(&app.k.start_workflow(first, def, input).await?)
+            run(&app
+                .k
+                .start_workflow_with_args(first, def, input, args)
+                .await?)
+        }
+        "workflow.save" => {
+            let d = detail(&app.k, first)?;
+            let name = match body.get("name") {
+                None | Some(Value::Null) => &d.run.workflow,
+                Some(Value::String(name)) => name,
+                _ => return Err(bad("name must be a string")),
+            };
+            let (scope, source) = match body.get("scope") {
+                None | Some(Value::Null) => ("project", Source::Project),
+                Some(value) => match value.as_str() {
+                    Some("project") => ("project", Source::Project),
+                    Some("global") => ("global", Source::Global),
+                    _ => return Err(bad("scope must be project or global")),
+                },
+            };
+            if !matches!(
+                body.get("overwrite"),
+                None | Some(Value::Null | Value::Bool(false))
+            ) {
+                return Err(bad("workflow save does not support overwriting"));
+            }
+            let sid = &d.run.session_id;
+            if defs(app, sid).await?.iter().any(|d| {
+                d.script.meta.name == *name && (d.source == source || d.source == Source::Project)
+            }) {
+                return Err(ApiErr(409, format!("workflow {name} already exists")));
+            }
+            app.k.save_workflow(sid, first, name, scope).await?;
+            let saved = defs(app, sid)
+                .await?
+                .into_iter()
+                .find(|d| d.source == source && d.script.meta.name == *name);
+            saved
+                .as_ref()
+                .map(definition)
+                .ok_or_else(|| ApiErr(500, format!("saved workflow {name} is not discoverable")))
         }
         "workflow.get" => {
             let d = detail(&app.k, first)?;
@@ -147,6 +175,19 @@ async fn defs(app: &App, sid: &str) -> Result<Vec<Def>, ApiErr> {
     tokio::task::spawn_blocking(move || Kernel::workflow_defs(Path::new(&dir)).0)
         .await
         .map_err(|e| ApiErr(500, e.to_string()))
+}
+
+fn definition(d: &Def) -> Value {
+    let mut value = json!({
+        "name": d.script.meta.name,
+        "description": d.script.meta.description,
+        "phases": d.script.meta.phases,
+        "source": d.source,
+    });
+    if let Some(path) = &d.path {
+        value["path"] = json!(path);
+    }
+    value
 }
 
 fn find(defs: &[Def], name: &str) -> Result<Def, ApiErr> {

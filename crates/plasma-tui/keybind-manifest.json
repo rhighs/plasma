@@ -796,11 +796,6 @@
       "description": "Accept the suggested prompt"
     },
     {
-      "id": "prompt.ultracode.ignore",
-      "default": "alt+u",
-      "description": "Ignore the ultracode keyword for this prompt"
-    },
-    {
       "id": "prompt.queue",
       "default": "<leader>return",
       "description": "Queue prompt"

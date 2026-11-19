@@ -2,7 +2,9 @@
 //! a full `task.updated` snapshot on the parent's log, so replay and a
 //! reconnecting client never need earlier events to render a task.
 
+use std::future::Future;
 use std::path::Path;
+use std::time::Duration;
 
 use plasma_provider::Usage;
 use plasma_store::Event;
@@ -47,6 +49,8 @@ pub struct Task {
 /// The agent of a plain subagent, as of every top-level session.
 const DEFAULT: &str = "build";
 
+pub(crate) const FOREGROUND_GRACE: Duration = Duration::from_secs(2);
+
 fn agent_kind() -> String {
     "agent".into()
 }
@@ -81,6 +85,7 @@ pub struct AgentResult {
 pub(crate) struct Live {
     pub(crate) task: Task,
     cancel: CancellationToken,
+    workflow: bool,
     pub(crate) bg: Option<JoinHandle<()>>,
 }
 
@@ -105,8 +110,7 @@ pub(crate) fn snapshot(t: &Task) -> plasma_store::NewEvent {
 }
 
 impl Kernel {
-    /// Runs one subagent to completion: the same path as a foreground
-    /// `agent` tool call. Cancelling `cancel` stops the child.
+    /// Runs a workflow subagent to completion. Cancelling `cancel` stops the child.
     pub(crate) async fn run_agent_with_effort(
         &self,
         parent: &str,
@@ -117,7 +121,33 @@ impl Kernel {
         let (t, token) = self
             .start_task(parent, spec, effort, false, Some(cancel))
             .await?;
+        if let Some(l) = self.live_tasks().get_mut(&t.id) {
+            l.workflow = true;
+        }
         self.finish_task(t, token).await
+    }
+
+    pub(crate) fn can_detach(&self, sid: &str) -> bool {
+        let Ok(mut session) = self.session(sid) else {
+            return false;
+        };
+        if self.in_stem_run(&session) {
+            return false;
+        }
+        while let Some(parent) = session.parent_id.as_deref() {
+            if self
+                .live_tasks()
+                .values()
+                .any(|l| l.workflow && l.task.session_id == session.id)
+            {
+                return false;
+            }
+            let Ok(next) = self.session(parent) else {
+                return false;
+            };
+            session = next;
+        }
+        true
     }
 
     pub fn tasks(&self, parent: &str) -> Result<Vec<Task>> {
@@ -229,11 +259,48 @@ impl Kernel {
             self.background(t, token);
             return Ok(output(text));
         }
+        let detach = self.can_detach(parent);
         let (t, token) = self
-            .start_task(parent, spec, None, false, Some(cancel))
+            .start_task(parent, spec, None, false, (!detach).then_some(cancel))
             .await
             .map_err(fail)?;
-        let r = self.finish_task(t, token).await.map_err(fail)?;
+        let r = if detach {
+            let k = self.clone();
+            let child = t.clone();
+            let child_token = token.clone();
+            let mut run = Box::pin(async move { k.finish_task(child, child_token).await });
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => {
+                    token.cancel();
+                    run.await
+                }
+                r = &mut run => r,
+                () = tokio::time::sleep(FOREGROUND_GRACE) => {
+                    let detached = self.live_tasks().get_mut(&t.id).map(|l| {
+                        l.task.background = true;
+                        l.task.updated = now();
+                        l.task.clone()
+                    });
+                    if let Some(t) = detached {
+                        let saved = self.append(vec![snapshot(&t)]).await;
+                        let text = format!(
+                            "Task {} (\"{}\") is still running in the background; you will be notified when it finishes.",
+                            t.id, t.title
+                        );
+                        if saved.is_err() {
+                            token.cancel();
+                        }
+                        self.finish_background(t, run);
+                        saved.map_err(fail)?;
+                        return Ok(output(text));
+                    }
+                    run.await
+                }
+            }
+        } else {
+            self.finish_task(t, token).await
+        }.map_err(fail)?;
         match r.status.as_str() {
             "completed" => Ok(output(r.text)),
             "cancelled" => Err(plasma_tools::Error::Cancelled),
@@ -467,9 +534,19 @@ impl Kernel {
 
     fn background(&self, t: Task, token: CancellationToken) {
         let k = self.clone();
+        let child = t.clone();
+        self.finish_background(t, async move { k.finish_task(child, token).await });
+    }
+
+    fn finish_background(
+        &self,
+        t: Task,
+        run: impl Future<Output = Result<AgentResult>> + Send + 'static,
+    ) {
+        let k = self.clone();
         let id = t.id.clone();
         let h = tokio::spawn(async move {
-            let res = k.finish_task(t.clone(), token).await;
+            let res = run.await;
             let (status, body) = match res {
                 Ok(r) if r.status == "completed" => (r.status, r.text),
                 Ok(r) => (r.status, r.error.unwrap_or(r.text)),
@@ -486,9 +563,12 @@ impl Kernel {
                 },
             );
         });
-        match self.live_tasks().get_mut(&id) {
-            Some(l) => l.bg = Some(h),
-            None => drop(h),
+        self.track_waiter(&id, h);
+    }
+
+    pub(crate) fn track_waiter(&self, id: &str, h: JoinHandle<()>) {
+        if let Some(l) = self.live_tasks().get_mut(id) {
+            l.bg = Some(h);
         }
     }
 
@@ -504,6 +584,7 @@ impl Kernel {
             Live {
                 task: t.clone(),
                 cancel: token.clone(),
+                workflow: false,
                 bg: None,
             },
         );

@@ -102,12 +102,19 @@ fn anthropic(frames: &[Value], hang: bool) -> Script {
 
 /// Serves one script per connection, in order, and records each request body.
 async fn serve(scripts: Vec<Script>) -> std::io::Result<(String, Arc<Mutex<Vec<Value>>>)> {
+    serve_gated(scripts, None).await
+}
+
+async fn serve_gated(
+    scripts: Vec<Script>,
+    mut gate: Option<(usize, tokio::sync::oneshot::Receiver<()>)>,
+) -> std::io::Result<(String, Arc<Mutex<Vec<Value>>>)> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("http://{}/v1", listener.local_addr()?);
     let bodies = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&bodies);
     tokio::spawn(async move {
-        for s in scripts {
+        for (i, s) in scripts.into_iter().enumerate() {
             let Ok((mut sock, _)) = listener.accept().await else {
                 return;
             };
@@ -141,6 +148,22 @@ async fn serve(scripts: Vec<Script>) -> std::io::Result<(String, Arc<Mutex<Vec<V
             }
             if sock.write_all(s.head.as_bytes()).await.is_err() {
                 return;
+            }
+            if gate.as_ref().is_some_and(|(at, _)| *at == i) {
+                let Some((_, release)) = gate.take() else {
+                    return;
+                };
+                tokio::spawn(async move {
+                    if release.await.is_ok() {
+                        for c in s.chunks {
+                            if sock.write_all(c.as_bytes()).await.is_err() {
+                                return;
+                            }
+                        }
+                        let _ = sock.shutdown().await;
+                    }
+                });
+                continue;
             }
             for c in s.chunks {
                 if sock.write_all(c.as_bytes()).await.is_err() {
@@ -2822,9 +2845,12 @@ async fn an_external_change_to_a_read_file_gets_one_reminder() -> Test {
 
     let b = bodies_of(&bodies)?;
     assert_eq!(b.len(), 6);
-    let reminder =
-        "a.txt changed on disk since you last read or wrote it; read it again before editing it.";
-    let n = |body: &Value| body.to_string().matches(reminder).count();
+    let reminder = "Files changed on disk. Re-read before editing:\n- a.txt";
+    let n = |body: &Value| {
+        body.to_string()
+            .matches("Files changed on disk. Re-read before editing:")
+            .count()
+    };
     assert_eq!((n(&b[3]), n(&b[4]), n(&b[5])), (0, 1, 1));
     let msgs = k.reader().await?.messages(&sid)?.val;
     let parts: Vec<&Value> = msgs
@@ -3261,6 +3287,133 @@ async fn cancelling_a_background_shell_kills_its_process_group() -> Test {
         }
     };
     tokio::time::timeout(Duration::from_secs(5), wait).await?;
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_slow_foreground_agent_detaches_without_restarting() -> Test {
+    let e = env()?;
+    let (release, gate) = tokio::sync::oneshot::channel();
+    let (url, requests) = serve_gated(
+        vec![
+            agent_call(false),
+            text("child answer"),
+            text("parent done"),
+            text("noted"),
+        ],
+        Some((1, gate)),
+    )
+    .await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    turn(&k, &mut rx, &sid, "r1", "delegate").await?;
+    let t = task_status(&k, &sid, "running").await?;
+    assert!(t.background);
+    assert_eq!(t.attempt, 1);
+    assert!(
+        tool_data(&k, &sid).await?["output"]
+            .as_str()
+            .is_some_and(|s| s.contains(&t.id))
+    );
+    release.send(()).map_err(|()| "child disconnected")?;
+    let notes = wait_user(&k, &sid, |u| {
+        u.iter().any(|s| s.contains("<task-notification>"))
+    })
+    .await?;
+    assert!(
+        notes
+            .iter()
+            .any(|s| s.contains(&t.id) && s.contains("child answer"))
+    );
+    let done = task_status(&k, &sid, "completed").await?;
+    assert_eq!(
+        (done.id, done.session_id, done.attempt),
+        (t.id, t.session_id, 1)
+    );
+    assert!(done.background);
+    assert_eq!(done.result.as_deref(), Some("child answer"));
+    until_idle(&k, &sid).await?;
+    assert_eq!(seen(&requests), 4);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_slow_model_shell_detaches_and_can_still_be_cancelled() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![
+        tool(
+            "call_s",
+            "shell",
+            json!({"command": "echo started >> launches; sleep 300 & echo $! > pid.txt; wait"}),
+        ),
+        text("parent done"),
+        text("noted"),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, shell_cfg(&e, &url, Action::Allow)?).await?;
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
+    let t = task_status(&k, &sid, "running").await?;
+    assert!(t.background);
+    assert!(tool_results(&k, &sid).await?[0].1.contains(&t.id));
+    assert_eq!(
+        std::fs::read_to_string(e.work.join("launches"))?,
+        "started\n"
+    );
+    let pid = std::fs::read_to_string(e.work.join("pid.txt"))?;
+    let pid = pid.trim();
+    assert!(alive(pid));
+    assert!(k.cancel_task(&t.id));
+    task_status(&k, &sid, "cancelled").await?;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while alive(pid) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await?;
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_user_shell_returns_fast_output_and_detaches_slow_output() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![text("noted")]).await?;
+    let (k, sid, mut rx) = open(&e, shell_cfg(&e, &url, Action::Allow)?).await?;
+    k.shell(&sid, "printf immediate").await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    assert!(k.tasks(&sid)?.is_empty());
+    assert_eq!(
+        tool_results(&k, &sid).await?[0].1,
+        "immediate\nExit code: 0"
+    );
+
+    k.shell(
+        &sid,
+        "echo before; while test ! -f release; do sleep 0.1; done; echo after; exit 3",
+    )
+    .await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    let t = task_status(&k, &sid, "running").await?;
+    assert!(t.background);
+    assert!(tool_results(&k, &sid).await?[1].1.contains(&t.id));
+    std::fs::write(e.work.join("release"), "")?;
+    let done = task_status(&k, &sid, "failed").await?;
+    assert_eq!(done.id, t.id);
+    assert_eq!(done.error.as_deref(), Some("exit 3"));
+    assert_eq!(
+        std::fs::read_to_string(done.log.ok_or("no task log")?)?,
+        "before\nafter\n"
+    );
+    let notes = wait_user(&k, &sid, |u| {
+        u.iter().any(|s| s.contains("<task-notification>"))
+    })
+    .await?;
+    assert!(
+        notes
+            .iter()
+            .any(|s| s.contains(&t.id) && s.contains("after"))
+    );
     k.shutdown().await;
     Ok(())
 }
@@ -3849,6 +4002,93 @@ async fn resume_follows_an_existing_turn_without_starting_another() -> Test {
     assert!(k.interrupt(&child));
     task_status(&k, &parent, "cancelled").await?;
     assert_eq!(bodies.lock().map_err(|_| "poisoned")?.len(), 4);
+    k.shutdown().await;
+    Ok(())
+}
+
+const CASCADE_PLAN: &str = r#"{"steps":[{"label":"Read the module","prompt":"Review the caching module and cite file and line numbers."}]}"#;
+
+#[tokio::test]
+async fn cascade_runs_one_read_only_workflow_only_after_approval() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![
+        text(CASCADE_PLAN),
+        tool(
+            "forged",
+            "write",
+            json!({"path": "should-not-exist", "content": "no"}),
+        ),
+        text("The cache is rebuilt on demand (src/cache.rs:42)."),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    k.prompt(&sid, "cascade", "cascade: Review the cache")
+        .await?;
+    let ask = opened(&mut rx).await?;
+    let question = ask["questions"][0]["question"]
+        .as_str()
+        .ok_or("missing question")?;
+    assert_eq!(ask["type"], "question");
+    assert_eq!(bodies_of(&bodies)?.len(), 1);
+    let before = events(&k, &sid).await?;
+    assert!(of(&before, kind::WORKFLOW_LINKED).is_empty());
+    assert!(
+        of(&before, kind::MESSAGE_PART_UPDATED)
+            .iter()
+            .any(|p| p.data.to_string().contains("Read the module"))
+    );
+    let rid = request_id(&ask)?;
+    assert!(k.reply(&rid, Reply::Answer(json!({(question): "Approve once"}))));
+    assert!(!k.reply(&rid, Reply::Answer(json!({(question): "Approve once"}))));
+    until(&mut rx, plasma_workflow::kind::COMPLETED).await?;
+    let parent = events(&k, &sid).await?;
+    let links = of(&parent, kind::WORKFLOW_LINKED);
+    assert_eq!(links.len(), 1);
+    assert!(links[0].data["turn_id"].is_string());
+    let run = links[0].data["run_id"].as_str().ok_or("missing run")?;
+    let journal = events(&k, run).await?;
+    assert_eq!(of(&journal, plasma_workflow::kind::STEP_FINISHED).len(), 1);
+    assert!(
+        of(&parent, kind::MESSAGE_PART_UPDATED)
+            .iter()
+            .any(|p| p.data.to_string().contains("src/cache.rs:42"))
+    );
+    assert!(!e.work.join("should-not-exist").exists());
+    let requests = bodies_of(&bodies)?;
+    assert!(requests[0]["tools"].is_null() || requests[0]["tools"] == json!([]));
+    for request in &requests[1..] {
+        let tools = request["tools"].as_array().ok_or("missing reader tools")?;
+        assert!(!tools.is_empty());
+        assert!(tools.iter().all(|t| matches!(
+            t["function"]["name"].as_str(),
+            Some("read" | "glob" | "grep")
+        )));
+    }
+    assert!(
+        requests[2]["messages"]
+            .to_string()
+            .contains("Cascade agents are read-only")
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn cascade_decline_and_invalid_plan_never_launch() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![text(CASCADE_PLAN), text("await agent('raw code');")]).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    k.prompt(&sid, "decline", "cascade: Review the cache")
+        .await?;
+    let ask = opened(&mut rx).await?;
+    assert!(k.reply(&request_id(&ask)?, Reply::Cancel));
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    let invalid = turn(&k, &mut rx, &sid, "invalid", "cascade: Review again").await?;
+    assert_eq!(invalid.data["reason"], "failed");
+    let parent = events(&k, &sid).await?;
+    assert!(of(&parent, kind::WORKFLOW_LINKED).is_empty());
+    assert_eq!(of(&parent, kind::REQUEST_OPENED).len(), 1);
+    assert_eq!(bodies_of(&bodies)?.len(), 2);
     k.shutdown().await;
     Ok(())
 }

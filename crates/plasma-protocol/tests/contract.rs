@@ -460,6 +460,40 @@ fn workflow_start_accepts_the_approved_digest() -> Test {
 }
 
 #[test]
+fn workflow_start_args_are_optional_and_preserve_explicit_null() -> Test {
+    let document = document()?;
+    let method = method_entry(&document, &WORKFLOW_START).map_err(Box::<dyn Error>::from)?;
+    let schema = resolve(
+        &document,
+        &method["requestBody"]["content"]["application/json"]["schema"],
+    );
+    let properties = object_properties(schema).ok_or("workflow.start lost its properties")?;
+    assert!(properties.contains_key("args"));
+    assert!(
+        !schema["required"]
+            .as_array()
+            .ok_or("missing required list")?
+            .contains(&serde_json::json!("args"))
+    );
+
+    let mut request = plasma_protocol::WorkflowStartRequest {
+        workflow: "review".into(),
+        input: Some("fallback".into()),
+        args: None,
+        script: None,
+        path: None,
+        digest: None,
+    };
+    assert!(serde_json::to_value(&request)?.get("args").is_none());
+    request.args = Some(serde_json::Value::Null);
+    assert_eq!(
+        serde_json::to_value(&request)?.get("args"),
+        Some(&serde_json::Value::Null)
+    );
+    Ok(())
+}
+
+#[test]
 fn context_categories_allow_optional_item_details() -> Test {
     let document = document()?;
     let category = &document["components"]["schemas"]["SessionContextBreakdown.Info"]["properties"]

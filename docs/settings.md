@@ -241,7 +241,7 @@ Built-in limits cover current Anthropic models (128K output, adaptive thinking; 
 
 A gateway that serves both endpoints, such as varco, returns no reasoning for `gpt-*` models on `/chat/completions` but does return summaries on `/responses`. Add a second cell for them, for example `~/.config/plasma/cells/varco-gpt/cell.toml` with `wire = "openai-responses"`, `base_url = "https://varco.example/v1"`, `discovery = "litellm"` and the same `[auth]`, and pick `varco-gpt/gpt-6-astra`. Summaries still depend on the model: a short question may return none.
 
-A cell's key comes from its environment variable, else from `~/.local/share/plasma/credentials/<cell name>`. Keys are never logged. `plasma login chatgpt` or `/login chatgpt` writes `credentials/chatgpt.toml` (mode 0600) and refreshes it on demand. `/login <cell> <key>` writes `credentials/<cell>` (mode 0600); `/login custom <name> <base-url> [key]` also writes `cells/<name>/cell.toml`. Anthropic is API-key only. `plasma doctor` shows which cells have a credential.
+A cell's key comes from its environment variable, else from `~/.local/share/plasma/credentials/<cell name>`. Keys are never logged. `plasma login chatgpt` or `/connect chatgpt` writes `credentials/chatgpt.toml` (mode 0600) and refreshes it on demand. `/connect <cell> <key>` writes `credentials/<cell>` (mode 0600); `/connect custom <name> <base-url> [key]` also writes `cells/<name>/cell.toml`. Anthropic is API-key only. `plasma doctor` shows which cells have a credential.
 
 ## Skills
 
@@ -318,7 +318,7 @@ The Rust client keeps its own state in `state.toml` (`crates/plasma-tui/src/stat
     - `screen`: `fullscreen` or `inline`. It wins over `terminal.screen` in `[tui]`; a `--screen` flag wins over it.
     - `thinking`: whether reasoning shows in a newly opened session. It wins over `session.thinking`.
     - `theme`: `auto`, `truecolor`, `256`, `16` or `mono`, the colour tier. `auto` keeps the detection in [themes](themes.md#colour-tier).
-- **`/settings` view.** Below the three editable rows it lists the active session's state (model, effort, fast, ultracode, goal, agent, whether reasoning shows here, directory, branch) and the server's (connection, configured model), then the keys. Those rows are read-only; `/fast`, `/ultracode`, `/effort` and `/models` change them.
+- **`/settings` view.** Below the three editable rows it lists the active session's state (model, effort, fast, goal, agent, whether reasoning shows here, directory, branch) and the server's (connection, configured model), then the keys. Those rows are read-only; `/fast`, `/effort` and `/models` change them.
 - **Failure.** If the file is missing or unreadable, the client starts with no saved approvals and asks again.
 
 ## Logs

@@ -19,8 +19,8 @@
 use crate::transcript::{BlockKind, ToolStatus, Transcript};
 use plasma_protocol::{
     AttemptReason, TaskInfo, TaskIsolation, TaskStatus, TokenUsage, WorkflowDefinition,
-    WorkflowDetail, WorkflowPhase, WorkflowRun, WorkflowStatus, WorkflowStep, WorkflowStepKind,
-    WorkflowStepState,
+    WorkflowDetail, WorkflowPhase, WorkflowRun, WorkflowSource, WorkflowStatus, WorkflowStep,
+    WorkflowStepKind, WorkflowStepState,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -562,11 +562,7 @@ pub struct SaveDialog {
     pub run_id: String,
     pub name: String,
     pub scope: SaveScope,
-    /// The saved file's extension, which the server picks from the script.
-    pub extension: &'static str,
     pub error: Option<String>,
-    /// Armed by a name collision: the next Enter replaces the existing file.
-    pub overwrite: bool,
 }
 
 /// The answer to a launch consent prompt.
@@ -584,6 +580,7 @@ pub struct ApprovalDialog {
     pub session_id: String,
     pub workflow: String,
     pub project: String,
+    pub input: Option<String>,
     pub phases: Vec<WorkflowPhase>,
     pub script: Option<String>,
     /// Why the script could not be read, shown in place of the script.
@@ -682,21 +679,6 @@ pub fn script_digest(script: &str) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
-}
-
-/// A digest for a definition that has no script file yet (a built-in).
-pub fn definition_digest(definition: &WorkflowDefinition) -> String {
-    let phases: Vec<&str> = definition
-        .phases
-        .iter()
-        .map(|phase| phase.title.as_str())
-        .collect();
-    script_digest(&format!(
-        "{}\n{:?}\n{}",
-        definition.name,
-        definition.source,
-        phases.join("\n")
-    ))
 }
 
 /// What an agent card adds to its row: the child's tool calls and the tasks
@@ -1221,23 +1203,14 @@ impl WorkflowState {
         let Some(run) = self.runs.get(&view.run_id) else {
             return;
         };
-        let Some(path) = run.path.as_deref() else {
+        if run.source == WorkflowSource::Dynamic {
             return;
-        };
-        let extension = if path.ends_with(".design.json") {
-            ".design.json"
-        } else if path.ends_with(".js") {
-            ".js"
-        } else {
-            ".ts"
-        };
+        }
         self.dialog = Some(WorkflowDialog::Save(SaveDialog {
             run_id: run.id.clone(),
             name: run.workflow.clone(),
             scope: SaveScope::Project,
-            extension,
             error: None,
-            overwrite: false,
         }));
     }
 
@@ -1246,7 +1219,6 @@ impl WorkflowState {
         if let Some(WorkflowDialog::Save(dialog)) = &mut self.dialog {
             dialog.name.push(value);
             dialog.error = None;
-            dialog.overwrite = false;
         }
     }
 
@@ -1255,7 +1227,6 @@ impl WorkflowState {
         if let Some(WorkflowDialog::Save(dialog)) = &mut self.dialog {
             dialog.name.pop();
             dialog.error = None;
-            dialog.overwrite = false;
         }
     }
 
@@ -1264,27 +1235,14 @@ impl WorkflowState {
         if let Some(WorkflowDialog::Save(dialog)) = &mut self.dialog {
             dialog.scope = dialog.scope.toggle();
             dialog.error = None;
-            dialog.overwrite = false;
         }
     }
 
-    /// Show a failed save. A name collision arms an overwrite for the next
-    /// Enter.
+    /// Show a failed save without closing the dialog.
     pub fn save_error(&mut self, error: String) {
-        let Some(WorkflowDialog::Save(dialog)) = &mut self.dialog else {
-            return;
-        };
-        let Some((_, rest)) = error.split_once(" already exists at ") else {
+        if let Some(WorkflowDialog::Save(dialog)) = &mut self.dialog {
             dialog.error = Some(error);
-            return;
-        };
-        let path = rest
-            .split_once(". Use a different name")
-            .map_or(rest, |(path, _)| path);
-        dialog.error = Some(format!(
-            "{path} already exists. press enter again to overwrite, or change the name."
-        ));
-        dialog.overwrite = true;
+        }
     }
 
     /// Grant an "always" answer for the open dialog.

@@ -2781,6 +2781,9 @@ pub struct WorkflowStartRequest {
     pub workflow: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub input: Option<String>,
+    /// A JSON value takes precedence over `input`, even when explicitly null.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub args: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub script: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2798,7 +2801,7 @@ pub struct WorkflowSaveRequest {
     pub name: String,
     /// `project` or `global`; the personal scope is the global directory.
     pub scope: &'static str,
-    /// Replace an existing workflow of the same name.
+    /// Legacy option; the native server does not support overwriting.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub overwrite: bool,
 }

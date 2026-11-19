@@ -94,6 +94,19 @@ pub(crate) async fn start_bg(
     log: &Path,
     cancel: CancellationToken,
 ) -> Result<Bg, Error> {
+    let run = start_logged(args, ctx, log, cancel, false).await?;
+    Ok(Box::pin(async move { run.await.1 }))
+}
+
+pub type LoggedShell = Pin<Box<dyn Future<Output = (Result<Output, Error>, BgEnd)> + Send>>;
+
+pub(crate) async fn start_logged(
+    args: ShellArgs,
+    ctx: &Ctx,
+    log: &Path,
+    cancel: CancellationToken,
+    foreground: bool,
+) -> Result<LoggedShell, Error> {
     let (dir, outside) = workdir(&args, ctx)?;
     check(ctx, "shell", &args.command, outside).await?;
     if let Some(parent) = log.parent() {
@@ -101,91 +114,61 @@ pub(crate) async fn start_bg(
             .await
             .map_err(|err| Error::Failed(format!("cannot create {}: {err}", parent.display())))?;
     }
-    let mut file = tokio::fs::File::create(log)
+    let file = tokio::fs::File::create(log)
         .await
         .map_err(|err| Error::Failed(format!("cannot create {}: {err}", log.display())))?;
-    let (child, group, rx) = launch(&args.command, &dir)?;
-    let deadline = args
-        .timeout
-        .map(|ms| Instant::now() + Duration::from_millis(ms));
-    Ok(Box::pin(async move {
-        let (mut child, mut group, mut rx) = (child, group, rx);
-        let mut kept = String::new();
-        let mut written = 0;
-        let mut capped = false;
-        let mut status = None;
-        let mut closed = false;
-        let mut end = BgEnd {
-            exit: None,
-            cancelled: false,
-            timed_out: false,
-            tail: String::new(),
-        };
-        loop {
-            if closed && status.is_some() {
-                break;
-            }
-            tokio::select! {
-                chunk = rx.recv(), if !closed => match chunk {
-                    Some(chunk) => {
-                        keep(&mut kept, &chunk.data);
-                        let room = LOG_CAP.saturating_sub(written);
-                        if room == 0 {
-                            capped = true;
-                        } else {
-                            let mut n = chunk.data.len().min(room);
-                            while !chunk.data.is_char_boundary(n) {
-                                n -= 1;
-                            }
-                            let _ = file.write_all(&chunk.data.as_bytes()[..n]).await;
-                            written += n;
-                            capped |= n < chunk.data.len();
-                        }
-                    }
-                    None => closed = true,
-                },
-                exit = child.wait(), if status.is_none() => {
-                    status = Some(exit.ok().and_then(|s| s.code()));
-                    kill_group(group.0.take());
-                }
-                () = cancel.cancelled() => {
-                    end.cancelled = true;
-                    break;
-                }
-                () = async { match deadline {
-                    Some(d) => sleep_until(d).await,
-                    None => std::future::pending().await,
-                } } => {
-                    end.timed_out = true;
-                    break;
-                }
-            }
-        }
-        kill_group(group.0.take());
-        let _ = child.kill().await;
-        if capped {
-            let _ = file.write_all(b"\n(log truncated at 5 MB)\n").await;
-        }
-        let _ = file.flush().await;
-        end.exit = status.flatten();
-        let lines: Vec<&str> = kept.lines().collect();
-        end.tail = lines[lines.len().saturating_sub(TAIL_LINES)..].join("\n");
-        end
-    }))
+    let process = launch(&args.command, &dir)?;
+    let timeout = if foreground {
+        Some(foreground_timeout(&args))
+    } else {
+        args.timeout.map(Duration::from_millis)
+    };
+    let deadline = timeout.map(|d| Instant::now() + d);
+    let out = if foreground { ctx.out.clone() } else { None };
+    Ok(Box::pin(collect(
+        process,
+        cancel,
+        deadline,
+        timeout,
+        out,
+        Some(file),
+    )))
 }
 
-/// Runs `sh -c` in its own process group. Timeout, cancellation, dropping the
-/// call and a normal exit all kill the whole group, so a background child
-/// never outlives the call. Output beyond the kept tail is drained and dropped.
+fn foreground_timeout(args: &ShellArgs) -> Duration {
+    Duration::from_millis(args.timeout.unwrap_or(DEFAULT_TIMEOUT).min(MAX_TIMEOUT))
+}
+
+/// Runs `sh -c` in its own process group. Dropping the future kills the group.
 pub(crate) async fn run(args: ShellArgs, ctx: &Ctx) -> Result<Output, Error> {
     let (dir, outside) = workdir(&args, ctx)?;
     check(ctx, "shell", &args.command, outside).await?;
-    let timeout = Duration::from_millis(args.timeout.unwrap_or(DEFAULT_TIMEOUT).min(MAX_TIMEOUT));
-    let (mut child, mut group, mut rx) = launch(&args.command, &dir)?;
+    let timeout = foreground_timeout(&args);
+    let process = launch(&args.command, &dir)?;
+    collect(
+        process,
+        ctx.cancel.clone(),
+        Some(Instant::now() + timeout),
+        Some(timeout),
+        ctx.out.clone(),
+        None,
+    )
+    .await
+    .0
+}
 
-    let deadline = Instant::now() + timeout;
+async fn collect(
+    (mut child, mut group, mut rx): (tokio::process::Child, Group, mpsc::Receiver<Chunk>),
+    cancel: CancellationToken,
+    deadline: Option<Instant>,
+    timeout: Option<Duration>,
+    out: Option<mpsc::Sender<Chunk>>,
+    mut file: Option<tokio::fs::File>,
+) -> (Result<Output, Error>, BgEnd) {
     let mut kept = String::new();
     let mut total = 0;
+    let mut written = 0;
+    let mut capped = false;
     let mut status = None;
     let mut closed = false;
     let failure = loop {
@@ -197,20 +180,55 @@ pub(crate) async fn run(args: ShellArgs, ctx: &Ctx) -> Result<Output, Error> {
                 Some(chunk) => {
                     total += chunk.data.len();
                     keep(&mut kept, &chunk.data);
-                    if let Some(out) = &ctx.out {
+                    if let Some(file) = &mut file {
+                        let mut n = chunk.data.len().min(LOG_CAP.saturating_sub(written));
+                        while !chunk.data.is_char_boundary(n) {
+                            n -= 1;
+                        }
+                        if n > 0 {
+                            let _ = file.write_all(&chunk.data.as_bytes()[..n]).await;
+                        }
+                        written += n;
+                        capped |= n < chunk.data.len();
+                    }
+                    if let Some(out) = &out {
                         let _ = out.send(chunk).await;
                     }
                 }
                 None => closed = true,
             },
             exit = child.wait(), if status.is_none() => {
-                status = Some(exit.map_err(|err| Error::Failed(err.to_string()))?);
+                match exit {
+                    Ok(exit) => status = Some(exit),
+                    Err(err) => break Some(Error::Failed(err.to_string())),
+                }
                 kill_group(group.0.take());
             }
-            () = ctx.cancel.cancelled() => break Some(Error::Cancelled),
-            () = sleep_until(deadline) => break Some(Error::Timeout(timeout, String::new())),
+            () = cancel.cancelled() => break Some(Error::Cancelled),
+            () = async { match deadline {
+                Some(d) => sleep_until(d).await,
+                None => std::future::pending().await,
+            } } => break Some(Error::Timeout(timeout.unwrap_or_default(), String::new())),
         }
     };
+    if failure.is_some() {
+        kill_group(group.0.take());
+        let _ = child.kill().await;
+    }
+    let exit = status.and_then(|s| s.code());
+    let lines: Vec<&str> = kept.lines().collect();
+    let end = BgEnd {
+        exit,
+        cancelled: matches!(failure, Some(Error::Cancelled)),
+        timed_out: matches!(failure, Some(Error::Timeout(..))),
+        tail: lines[lines.len().saturating_sub(TAIL_LINES)..].join("\n"),
+    };
+    if let Some(mut file) = file {
+        if capped {
+            let _ = file.write_all(b"\n(log truncated at 5 MB)\n").await;
+        }
+        let _ = file.flush().await;
+    }
     let kept_len = kept.len();
     let truncated = total > kept_len;
     let mut text = if truncated {
@@ -219,14 +237,14 @@ pub(crate) async fn run(args: ShellArgs, ctx: &Ctx) -> Result<Output, Error> {
         kept
     };
     if let Some(err) = failure {
-        kill_group(group.0.take());
-        let _ = child.kill().await;
-        return Err(match err {
-            Error::Timeout(d, _) => Error::Timeout(d, text),
-            err => err,
-        });
+        return (
+            Err(match err {
+                Error::Timeout(d, _) => Error::Timeout(d, text),
+                err => err,
+            }),
+            end,
+        );
     }
-    let exit = status.and_then(|s| s.code());
     if !text.is_empty() && !text.ends_with('\n') {
         text.push('\n');
     }
@@ -235,19 +253,22 @@ pub(crate) async fn run(args: ShellArgs, ctx: &Ctx) -> Result<Output, Error> {
         (None, Some(st)) => text.push_str(&format!("Exit code: killed by {}", signal(&st))),
         (None, None) => text.push_str("Exit code: unknown"),
     }
-    Ok(Output {
-        text,
-        exit,
-        metadata: json!({
-            "exit": exit,
-            "signal": status.as_ref().and_then(signal_number),
-            "timed_out": false,
-            "truncated": truncated,
-            "omitted_bytes": total.saturating_sub(kept_len),
-            "output_bytes": total,
+    (
+        Ok(Output {
+            text,
+            exit,
+            metadata: json!({
+                "exit": exit,
+                "signal": status.as_ref().and_then(signal_number),
+                "timed_out": false,
+                "truncated": truncated,
+                "omitted_bytes": total.saturating_sub(kept_len),
+                "output_bytes": total,
+            }),
+            ..Output::default()
         }),
-        ..Output::default()
-    })
+        end,
+    )
 }
 
 pub(crate) fn long_sleep(command: &str) -> bool {

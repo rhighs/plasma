@@ -103,17 +103,52 @@ fn a_slash_popup_completes_known_commands_without_submitting() -> Test {
 }
 
 #[test]
-fn every_manifest_command_and_alias_completes() -> Test {
+fn slash_completion_lists_workflows_without_shadowing_commands() -> Test {
+    let mut state = ready();
+    update(
+        &mut state,
+        Msg::CommandsLoaded(vec![fixture::command("review-remote")]),
+    );
+    update(
+        &mut state,
+        Msg::WorkflowDefinitionsLoaded {
+            session_id: "ses_1".into(),
+            definitions: serde_json::from_value(serde_json::json!([
+                { "name": "review-cards", "source": "project", "description": "Review cards", "phases": [] },
+                { "name": "review-remote", "source": "global", "phases": [] }
+            ]))?,
+        },
+    );
+    state.composer.set_draft("/review-");
+    let popup = composer::popup(&state, 0).ok_or("workflow completion opens")?;
+    assert_eq!(
+        popup
+            .items
+            .iter()
+            .filter(|i| i.value == "review-remote")
+            .count(),
+        1
+    );
+    assert!(
+        popup
+            .items
+            .iter()
+            .any(|i| i.value == "review-cards" && i.detail.as_deref() == Some("Review cards"))
+    );
+    Ok(())
+}
+
+#[test]
+fn every_manifest_command_completes() -> Test {
     let state = ready();
     for spec in plasma_tui_core::COMMANDS {
-        for name in std::iter::once(spec.name).chain(spec.aliases.iter().copied()) {
-            let mut state = state.clone();
-            state.composer.set_draft(format!("/{name}"));
-            let popup = composer::popup(&state, 0).ok_or("a slash popup opens")?;
-            let item = popup.selected_item().ok_or("an item is selected")?;
-            assert_eq!(item.value, name, "an exact name ranks first");
-            assert!(item.known, "/{name} is known");
-        }
+        let name = spec.name;
+        let mut state = state.clone();
+        state.composer.set_draft(format!("/{name}"));
+        let popup = composer::popup(&state, 0).ok_or("a slash popup opens")?;
+        let item = popup.selected_item().ok_or("an item is selected")?;
+        assert_eq!(item.value, name, "an exact name ranks first");
+        assert!(item.known, "/{name} is known");
     }
     Ok(())
 }
@@ -181,12 +216,7 @@ fn the_popup_window_follows_the_selection_and_stays_short() -> Test {
         .collect();
     update(&mut state, Msg::CommandsLoaded(commands));
     state.composer.set_draft("/");
-    let last = state.catalog.commands.items.len()
-        + plasma_tui_core::COMMANDS
-            .iter()
-            .map(|spec| 1 + spec.aliases.len())
-            .sum::<usize>()
-        - 1;
+    let last = state.catalog.commands.items.len() + plasma_tui_core::COMMANDS.len() - 1;
     let mut popup = composer::popup(&state, last).ok_or("a slash popup opens")?;
     let lines = composer::popup_lines(&popup, 60, theme());
     assert_eq!(lines.len(), POPUP_ROWS);
@@ -466,9 +496,29 @@ fn slash_rows_show_the_state_of_the_modes_they_switch() -> Test {
         rows.iter().any(|row| row.contains("/fast on")),
         "reads without colour: {rows:?}"
     );
-    let (ultra, _) = mode_of("/ultracode")?;
-    assert_eq!(ultra.map(|mode| mode.on), Some(Some(false)));
     let (theme_mode, _) = mode_of("/theme")?;
     assert_eq!(theme_mode.map(|mode| mode.text), Some("auto".to_string()));
     Ok(())
+}
+
+#[test]
+fn removed_ultracode_command_stays_plain_text() {
+    let mut state = ready();
+    let mut info = fixture::session("ses_1", None, 1_000.0);
+    info.metadata = Some(serde_json::json!({ "ultracode": true }));
+    update(&mut state, Msg::SessionLoaded(Box::new(info)));
+
+    assert!(state.modes().iter().all(|(name, _)| *name != "ultracode"));
+    assert!(
+        plasma_tui_core::overlay::settings_rows(&state)
+            .iter()
+            .all(|row| row.id != "info:ultracode")
+    );
+    state.composer.set_draft("/ultracode");
+    assert!(composer::popup(&state, 0).is_none());
+    state.composer.set_draft("/ultracode off");
+    let effects = update(&mut state, Msg::SubmitPrompt);
+    assert!(
+        matches!(effects.as_slice(), [Effect::AdmitPrompt { text, .. }] if text == "/ultracode off")
+    );
 }

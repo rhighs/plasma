@@ -215,6 +215,35 @@ async fn sequential_parallel_and_pipeline_keep_input_order() -> Test {
     Ok(())
 }
 
+#[tokio::test]
+async fn invalid_fan_out_and_impossible_schemas_do_not_start_agents() -> Test {
+    let dir = tempfile::tempdir()?;
+    let fake = Fake::new(dir.path(), echo())?;
+    let src = format!(
+        "{META}let errors = [];\n\
+         for (const attempt of [\n\
+           () => parallel(Array(4097).fill(() => agent('parallel'))),\n\
+           () => pipeline(Array(4097).fill(0), () => agent('pipeline')),\n\
+           () => agent('schema', {{schema: {{type: 'object', properties: {{x: false}}, required: ['x']}}}})\n\
+         ]) {{ try {{ await attempt(); }} catch (e) {{ errors.push(e.message); }} }}\n\
+         return errors;"
+    );
+    let end = run(&fake, start(&src, Value::Null)?, &[], Control::default()).await;
+    let End::Completed(Value::Array(errors)) = end else {
+        return Err(format!("expected error list, got {end:?}").into());
+    };
+    assert_eq!(errors.len(), 3);
+    assert!(errors[0].as_str().is_some_and(|s| s.contains("4096")));
+    assert!(errors[1].as_str().is_some_and(|s| s.contains("4096")));
+    assert!(
+        errors[2]
+            .as_str()
+            .is_some_and(|s| s.contains("required properties: x"))
+    );
+    assert!(fake.per.lock().map_err(|e| e.to_string())?.is_empty());
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_restart_leaves_a_live_run_paused_with_its_reason() -> Test {
     let dir = tempfile::tempdir()?;

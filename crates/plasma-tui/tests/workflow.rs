@@ -427,15 +427,10 @@ fn the_list_and_the_save_dialog_name_runs_and_destinations() -> Test {
         run_id: "wfr_1".to_string(),
         name: "Review Cards".to_string(),
         scope: SaveScope::Personal,
-        extension: ".ts",
         error: Some("Refusing to save through a symlink".to_string()),
-        overwrite: false,
     };
     let text = snapshot(&save::lines(&dialog, theme()), 80)?;
-    assert!(
-        text.contains("~/.config/plasma/workflows/review-cards.ts"),
-        "{text}"
-    );
+    assert!(text.contains("~/.plasma/workflows/review-cards"), "{text}");
     assert!(
         text.contains("Refusing to save through a symlink"),
         "{text}"
@@ -601,6 +596,7 @@ fn a_ten_phase_launch_keeps_the_answers_pinned_and_reaches_the_whole_script() ->
                 session_id: "ses_1".to_string(),
                 workflow: "review".to_string(),
                 project: "/work/proj".to_string(),
+                input: None,
                 phases: (0..10)
                     .map(|index| {
                         serde_json::from_value(json!({ "title": format!("Phase {index}") }))

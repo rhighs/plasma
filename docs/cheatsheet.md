@@ -177,7 +177,7 @@ Saved approvals: `↑` `↓` or `k` `j` move, `x` or `d` revokes, `esc` goes bac
 
 ## Slash commands
 
-Only a draft that starts with a known `/name` runs a command; `clear` typed as a word is a prompt. `/` at the start of a word opens fuzzy completion over every name and alias below plus the server's own commands, and `/help` (or `f1`, `ctrl+g`, `?` on an empty draft) opens the same list grouped, with the live chord of each command. A command that switches a mode shows its current state in its completion row (`/fast on`, `/ultracode off`, `/effort high`, `/models provider/model`, `/theme auto`, `/goal` with its text), read from the same session state as the footer. An unknown `/name` submits as a prompt, so absolute paths work too. Server commands that are not listed here (MCP prompts, commands from `command(s)/` directories and plugin commands, as `GET /api/command` lists them) run on the server.
+Only a draft that starts with a known `/name` runs a command; `new` typed as a word is a prompt. `/` at the start of a word opens fuzzy completion over every name below plus the server's own commands, and `/help` (or `f1`, `ctrl+g`, `?` on an empty draft) opens the same list grouped, with the live chord of each command. A command that switches a mode shows its current state in its completion row (`/fast on`, `/effort high`, `/models provider/model`, `/theme auto`, `/goal` with its text), read from the same session state as the footer. An unknown `/name` submits as a prompt, so absolute paths work too. Server commands that are not listed here (MCP prompts, commands from `command(s)/` directories and plugin commands, as `GET /api/command` lists them) run on the server.
 
 The tables below are generated from the command manifest in `crates/plasma-tui-core/src/commands.rs`. Regenerate them with `PLASMA_UPDATE_CHEATSHEET=1 cargo test -p plasma-tui-core --test commands`; the same test fails when they drift.
 
@@ -185,97 +185,88 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 
 ### App
 
-| Command | Aliases | Key | Source | What it does |
-|---|---|---|---|---|
-| `/help` |  | `ctrl+g` | client | Show every command and key. |
-| `/exit` | `/quit`, `/q` |  | client | Quit the client. |
-| `/settings` |  |  | client | Client settings, saved to state.toml. |
-| `/theme [auto\|truecolor\|256\|16\|mono]` | `/themes` |  | client | Pick the colour tier. |
-| `/mode [fullscreen\|inline]` |  |  | client | Switch between the fullscreen and the inline screen. |
-| `/fullscreen` |  |  | client | Draw on the alternate screen with a scrollable transcript. |
-| `/inline` |  |  | client | Draw an inline viewport under the terminal's scrollback. |
+| Command | Key | Source | What it does |
+|---|---|---|---|
+| `/help` | `ctrl+g` | client | Show every command and key. |
+| `/exit` |  | client | Quit the client. |
+| `/settings` |  | client | Client settings, saved to state.toml. |
+| `/theme [auto\|truecolor\|256\|16\|mono]` |  | client | Pick the colour tier. |
+| `/mode [fullscreen\|inline]` |  | client | Switch between the fullscreen and the inline screen. |
 
 ### Session
 
-| Command | Aliases | Key | Source | What it does |
-|---|---|---|---|---|
-| `/search` |  |  | client | Search retained history in a read-only view. |
-| `/new` |  |  | client | Start a new session with the next prompt, keeping the model and agent. |
-| `/clear` | `/reset` |  | client | Like /new, and clear the screen. |
-| `/sessions` | `/resume`, `/continue` | `ctrl+s` | client | Switch to a session in any directory; tab limits the list to this one. |
-| `/rename [title]` |  |  | client | Rename the session; without a title the server writes one. |
-| `/fork` |  |  | client | Copy the session into a new one and switch to it. |
-| `/export [md\|json]` |  |  | client | Write the transcript to a file in the temporary directory. |
-| `/cd <directory>` |  |  | client | Move the session to another directory; before a session, switch the location. |
-| `/save-agent <id>` |  |  | client | Save the session's agent to the project under the given id. |
-| `/save-agent-global <id>` |  |  | client | Save the session's agent to the global configuration under the given id. |
-| `/tasks` | `/subagents` | `ctrl+a` | client | Open a child session: a task, subagent or teammate. |
+| Command | Key | Source | What it does |
+|---|---|---|---|
+| `/search` |  | client | Search retained history in a read-only view. |
+| `/new` |  | client | Start a new session with the next prompt, keeping the model and agent. |
+| `/sessions` | `ctrl+s` | client | Switch to a session in any directory; tab limits the list to this one. |
+| `/rename [title]` |  | client | Rename the session; without a title the server writes one. |
+| `/fork` |  | client | Copy the session into a new one and switch to it. |
+| `/export [md\|json]` |  | client | Write the transcript to a file in the temporary directory. |
+| `/cd <directory>` |  | client | Move the session to another directory; before a session, switch the location. |
+| `/save-agent <id> [--global]` |  | client | Save the session's agent to the project (or global configuration). |
+| `/tasks` | `ctrl+a` | client | Open a child session: a task, subagent or teammate. |
 
 ### Conversation
 
-| Command | Aliases | Key | Source | What it does |
-|---|---|---|---|---|
-| `/delivery [steer\|queue]` |  |  | client | Choose delivery for future prompts. |
-| `/pending` |  |  | client | Show pending prompt details. |
-| `/latest` |  |  | client | Jump to latest output (End). |
-| `/goal [text\|status\|clear\|pause\|resume]` |  |  | client | Show, set, clear, pause or resume the session goal. |
-| `/btw <question>` |  |  | client | Ask a side question; the answer is not added to the session. |
-| `/undo` | `/revert` |  | client | Take back the last prompt and put its text in the draft. |
-| `/redo` |  |  | client | Drop the staged undo and restore the history. |
-| `/context` |  |  | client | Show what the next request carries, by category. |
-| `/diff` |  |  | client | List the files the session changed. |
-| `/compact` |  |  | client | Summarise the history to free context. |
-| `/retry` |  |  | client | Retry a step that is waiting out its backoff now. |
-| `/review [commit\|branch\|pr]` |  |  | server | Review changes; defaults to uncommitted changes. |
-| `/init` |  |  | server | Guided AGENTS.md setup. |
+| Command | Key | Source | What it does |
+|---|---|---|---|
+| `/delivery [steer\|queue]` |  | client | Choose delivery for future prompts. |
+| `/pending` |  | client | Show pending prompt details. |
+| `/goal [text\|status\|clear\|pause\|resume]` |  | client | Show, set, clear, pause or resume the session goal. |
+| `/btw <question>` |  | client | Ask a side question; the answer is not added to the session. |
+| `/undo` |  | client | Take back the last prompt and put its text in the draft. |
+| `/redo` |  | client | Drop the staged undo and restore the history. |
+| `/diff` |  | client | List the files the session changed. |
+| `/compact` |  | client | Summarise the history to free context. |
+| `/retry` |  | client | Retry a step that is waiting out its backoff now. |
+| `/review [commit\|branch\|pr]` |  | server | Review changes; defaults to uncommitted changes. |
+| `/init` |  | server | Guided AGENTS.md setup. |
 
 ### Model and agent
 
-| Command | Aliases | Key | Source | What it does |
-|---|---|---|---|---|
-| `/models [provider/model]` | `/model` | `ctrl+t` | client | Switch the session's model. |
-| `/effort [level]` |  |  | client | Pick the reasoning effort for the session's model. |
-| `/fast [on\|off]` |  |  | client | Use the GPT priority tier for the session: faster, costs more; toggles without an argument. |
-| `/agents [name]` | `/agent` |  | client | Switch the session's primary agent. |
+| Command | Key | Source | What it does |
+|---|---|---|---|
+| `/models [provider/model]` | `ctrl+t` | client | Switch the session's model. |
+| `/effort [level]` |  | client | Pick the reasoning effort for the session's model. |
+| `/fast [on\|off]` |  | client | Use the GPT priority tier for the session: faster, costs more; toggles without an argument. |
+| `/agents [name]` |  | client | Switch the session's primary agent. |
 
 ### Tools and integrations
 
-| Command | Aliases | Key | Source | What it does |
-|---|---|---|---|---|
-| `/skills` |  |  | client | Browse skills; enter starts its /name in the draft. |
-| `/inspect` |  |  | client | Inspect session usage, context and integrations. |
-| `/mcp [add\|import\|remove\|login\|logout <name>]` | `/mcps` |  | client | MCP servers: enter connects or disconnects, a adds, e edits, d deletes, i imports, l logs in, x logs out. |
-| `/stem [new]` | `/stems` |  | client | Stems: scheduled agents; enter opens the latest run, n germinates, r runs, p pauses, m sets the model, d deletes. |
-| `/aclp [add\|remove <name>\|enable\|disable\|test <name>\|recent]` |  |  | client | ACLP servers: a adds, d deletes, t tests, e toggles, enter shows what one did this session. |
-| `/connect [provider [key\|code]]` | `/login` |  | client | Log in to a provider: ChatGPT, an API key or a custom OpenAI-compatible URL. |
-| `/status` |  |  | client | Show the server version and the MCP servers' state. |
+| Command | Key | Source | What it does |
+|---|---|---|---|
+| `/skills` |  | client | Browse skills; enter starts its /name in the draft. |
+| `/inspect` |  | client | Inspect session usage, context and integrations. |
+| `/mcp [add\|import\|remove\|login\|logout <name>]` |  | client | MCP servers: enter connects or disconnects, a adds, e edits, d deletes, i imports, l logs in, x logs out. |
+| `/stem [new]` |  | client | Stems: scheduled agents; enter opens the latest run, n germinates, r runs, p pauses, m sets the model, d deletes. |
+| `/aclp [add\|remove <name>\|enable\|disable\|test <name>\|recent]` |  | client | ACLP servers: a adds, d deletes, t tests, e toggles, enter shows what one did this session. |
+| `/connect [provider [key\|code]]` |  | client | Log in to a provider: ChatGPT, an API key or a custom OpenAI-compatible URL. |
 
 ### Workflows
 
-| Command | Aliases | Key | Source | What it does |
-|---|---|---|---|---|
-| `/workflows` |  | `ctrl+w` | client | Workflow runs across sessions and launchable definitions. |
-| `/approvals` |  |  | client | Saved workflow launch approvals. |
-| `/ultracode [on\|off]` |  |  | client | Plan every substantive task of the session as a dynamic workflow; toggles without an argument. |
+| Command | Key | Source | What it does |
+|---|---|---|---|
+| `/workflows` | `ctrl+w` | client | Workflow runs across sessions and launchable definitions. |
+| `/approvals` |  | client | Saved workflow launch approvals. |
 
 <!-- commands:end -->
 
 Notes:
 
-- `/new` and `/clear` leave the session; the next prompt creates a new one with the agent and model of the session you left. `/clear` (or `/reset`) also clears the screen and its scrollback. Server data is never deleted.
+- `/new` leaves the session; the next prompt creates one with the previous agent and model. Server data is never deleted.
 - `/settings` and `/theme` write the `settings` object under `preferences` in `state.toml` (`$XDG_STATE_HOME/plasma/state.toml`); `config.toml` stays read-only. A `--screen` flag still wins over the stored screen.
 - `/sessions` lists every session of every directory, newest first, with its directory (`~` for home, cut in the middle when long); `tab` limits the list to the current directory and back, and the filter matches directory text too. Picking a session from another directory moves the client to that directory (the footer, file mentions and tool calls follow the session); a session whose directory no longer exists is dimmed with `(missing)` and refuses with a notice.
 - `/cd <directory>` works at any time, mid-session too: the session moves, and the client's location follows it once the server reports the new directory. The model can run one command elsewhere with the `shell` tool's optional `cwd`; a `cwd` outside the project root asks even where `shell` is allowed.
-- A prompt rejected with "no model selected" opens the `/models` picker with the prompt kept, and sends it after the pick; with no connected provider it names `/connect chatgpt` and `/login <cell> <key>`. The pick is remembered in `state.toml` and new sessions start on it.
+- A prompt rejected with "no model selected" opens the `/models` picker with the prompt kept, and sends it after the pick; with no connected provider it names `/connect chatgpt` and `/connect <cell> <key>`. The pick is remembered in `state.toml` and new sessions start on it.
 - `/goal <text>` sets an active goal under the session metadata `goal`; `/goal pause` and `/goal resume` change its status; `/goal clear` removes it; `/goal` or `/goal status` opens details with the goal text, continuations used and, when paused, why. The far-right status badge reads `goal active` (also when paused) or `goal achieved`; clicking it in fullscreen opens the same details. Inline mode uses the keyboard command and never captures the mouse. A child session refuses `/goal`.
 - The kernel runs the goal, so any client gets the same loop. When a goal becomes active it admits a synthetic message that carries the goal text and its acceptance criteria and asks the model to end its reply with a line containing only `GOAL COMPLETE` once the goal is achieved and verified. When a turn ends normally with an active goal and no such line, the kernel admits one more synthetic continuation, shown as `Goal: continuing (n)`. A line `GOAL COMPLETE` sets the status to `completed`. The goal pauses, with the reason kept on the goal, after two continuations that called no tools, or when a turn is interrupted, fails or is denied; `/goal resume` starts it again. A prompt you queue runs before the next continuation.
 - `/undo` cancels the newest prompt while it is still queued; otherwise it interrupts a running turn, waits for idle and stages a revert at that prompt. The prompt text returns to the draft. `/redo` drops the staged revert; the next prompt commits it.
-- `/login` is `/connect`. `/connect <integration> <key>` never records the line in the prompt history. `/connect <integration>` or enter in the `/connect` list starts the integration's OAuth method, or else its login command, and waits for it. An OAuth start opens the URL in the browser; in `code` mode it also takes `/login <integration> <code>`. The `chatgpt` cell logs in this way: the browser returns to the loopback callback, or you paste the redirect URL. Every cell with an `[auth]` key (`anthropic`, `openai`, `opencode-go`, `openrouter`, …) takes `/login <cell> <key>`, stored in `credentials/<cell>`. `/login custom <name> <base-url> [key]` installs an OpenAI-compatible cell at `cells/<name>/cell.toml` without a restart. When a cell names no models, `/models` lists the chat models its provider's documented list API returns (Anthropic, OpenAI, Gemini, OpenRouter, Groq, DeepSeek, Mistral, xAI, OpenCode Go, Ollama, LM Studio, the ChatGPT backend, or `GET <base_url>/models` for any other server), with the context and output limits the provider reports.
-- `/context`, `/diff` and `/status` print their report as a notice. `/effort` opens a picker of the session model's own levels with its default marked; `/effort <level>` sets one and `/effort default` clears it. Before a session exists, `/effort` and a `/models` pick apply to the next session.
+- `/connect <integration> <key>` never records the line in the prompt history. `/connect <integration>` or enter in the `/connect` list starts the integration's OAuth method, or else its login command, and waits for it. An OAuth start opens the URL in the browser; in `code` mode it also takes `/connect <integration> <code>`. The `chatgpt` cell logs in this way: the browser returns to the loopback callback, or you paste the redirect URL. Every cell with an `[auth]` key (`anthropic`, `openai`, `opencode-go`, `openrouter`, …) takes `/connect <cell> <key>`, stored in `credentials/<cell>`. `/connect custom <name> <base-url> [key]` installs an OpenAI-compatible cell at `cells/<name>/cell.toml` without a restart. When a cell names no models, `/models` lists the chat models its provider's documented list API returns (Anthropic, OpenAI, Gemini, OpenRouter, Groq, DeepSeek, Mistral, xAI, OpenCode Go, Ollama, LM Studio, the ChatGPT backend, or `GET <base_url>/models` for any other server), with the context and output limits the provider reports.
+- `/inspect` shows context; `/diff` shows changed files. `/effort` opens a picker of the session model's own levels with its default marked; `/effort <level>` sets one and `/effort default` clears it. Before a session exists, `/effort` and a `/models` pick apply to the next session.
 - `/export` writes `plasma-<session>.md` or `.json` to the temporary directory and names the path in a notice.
 - `/cd <directory>` moves the open session (`POST /api/session/{id}/move`), which the server resolves against the session's directory and applies at the next step boundary. Before a session exists it switches the location the next session starts in; a relative directory is resolved against the current one. A leading `~` and `$NAME` or `${NAME}` expand from the client's environment, as in a shell (`/cd ~/repos/plasma`, `/cd $HOME/work`); an unset name is an error.
-- `/save-agent <id>` and `/save-agent-global <id>` save the session's agent (`POST /api/agent`) to the project or the global configuration.
-- `/ultracode` toggles the session metadata `ultracode`; `/ultracode on` and `/ultracode off` set it. See [Ultracode](workflows.md#ultracode).
+- `/save-agent <id>` and `/save-agent <id> --global` save the session's agent (`POST /api/agent`) to the project or the global configuration.
 
 ## Commands of the old TUI this client does not have
 
@@ -293,7 +284,7 @@ The TypeScript TUI removed in `5dca86a99f` had these commands. Each is left out 
 | `/search` | Searching the session needs a match index over the cached rows and a highlight pass in the fullscreen view; in inline mode the terminal's own search covers the scrollback. Client work, not server work. |
 | `/copy` | The client can write the clipboard with OSC 52, but nothing selects the message to copy: that needs a message cursor in the fullscreen view. In inline mode the terminal's own selection copies scrollback. |
 | `/restart` | The CLI supervises the server process; this client talks only to the endpoint in its handshake and follows a restarted server through the registration file. |
-| `/debug` | `/api/debug/location` is a diagnostic dump; `/status` reports the server and MCP state, and `plasma debug` prints the rest. |
+| `/debug` | `/api/debug/location` is a diagnostic dump; `/mcp` shows MCP state; `plasma doctor` and `plasma debug` show server diagnostics. |
 | `/terminal` | `/api/experimental/session/{id}/terminal` is an experimental persistent PTY that needs an embedded terminal pane; `!` runs one shell command in the session. |
 
 ## Ids this client does not bind
