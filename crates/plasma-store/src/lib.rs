@@ -35,6 +35,7 @@ pub mod kind {
 const DB: &str = "kernel.db";
 const LOCK: &str = "kernel.lock";
 const BUSY: Duration = Duration::from_secs(5);
+const LOCK_WAIT: Duration = Duration::from_secs(2);
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_init.sql"),
     include_str!("../migrations/0002_grants.sql"),
@@ -225,10 +226,18 @@ impl Store {
             .truncate(false)
             .write(true)
             .open(&lock_path)?;
-        match try_lock(&lock) {
-            Ok(()) => {}
-            Err(TryLockError::WouldBlock) => return Err(Error::Locked(lock_path)),
-            Err(TryLockError::Error(e)) => return Err(e.into()),
+        // A process forked elsewhere shares the lock until it execs, and a
+        // stopping server releases it as it exits; wait out both briefly.
+        let deadline = std::time::Instant::now() + LOCK_WAIT;
+        loop {
+            match try_lock(&lock) {
+                Ok(()) => break,
+                Err(TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Err(TryLockError::WouldBlock) => return Err(Error::Locked(lock_path)),
+                Err(TryLockError::Error(e)) => return Err(e.into()),
+            }
         }
         let path = dir.join(DB);
         let mut conn = Connection::open(&path)?;
@@ -574,6 +583,17 @@ impl Reader {
         // call on a large session.
         let mut stmt = self.conn.prepare_cached(AGGREGATE_OF_SQL)?;
         collect(stmt.query(params![id, serde_json::to_string(kinds)?])?)
+    }
+
+    /// `(session, request id)` for every message created for a request, read
+    /// from the compact message projection rather than the event log.
+    pub fn message_requests(&self) -> Result<Vec<(String, String)>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT session_id, json_extract(data, '$.request_id') FROM messages
+             WHERE json_type(data, '$.request_id') = 'text'",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn events_with(&self, kind: &str) -> Result<Vec<Event>> {
