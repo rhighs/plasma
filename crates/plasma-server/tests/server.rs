@@ -54,12 +54,16 @@ fn text(parts: &[&str]) -> Script {
 }
 
 fn tool(id: &str, name: &str, args: Value) -> Script {
-    let args = args.to_string();
+    tools(&[(id, name, args)])
+}
+
+fn tools(calls: &[(&str, &str, Value)]) -> Script {
+    let calls: Vec<_> = calls.iter().enumerate().map(|(i, (id, name, args))| {
+        json!({"index":i,"id":id,"type":"function","function":{"name":name,"arguments":args.to_string()}})
+    }).collect();
     Script {
         chunks: vec![
-            chunk(
-                json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":id,"type":"function","function":{"name":name,"arguments":args}}]}}]}),
-            ),
+            chunk(json!({"choices":[{"index":0,"delta":{"tool_calls":calls}}]})),
             chunk(json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]})),
             "data: [DONE]\n\n".into(),
         ],
@@ -80,6 +84,14 @@ type Bodies = Arc<Mutex<Vec<String>>>;
 
 /// Serves one script per request and records each request body.
 async fn provider(scripts: Vec<Script>, bodies: Bodies) -> std::io::Result<String> {
+    gated_provider(scripts, bodies, None).await
+}
+
+async fn gated_provider(
+    scripts: Vec<Script>,
+    bodies: Bodies,
+    release: Option<CancellationToken>,
+) -> std::io::Result<String> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("http://{}/v1", listener.local_addr()?);
     tokio::spawn(async move {
@@ -103,9 +115,20 @@ async fn provider(scripts: Vec<Script>, bodies: Bodies) -> std::io::Result<Strin
             }
             let _ = sock.flush().await;
             if s.hang {
+                let release = release.clone();
                 tokio::spawn(async move {
-                    let _sock = sock;
-                    tokio::time::sleep(Duration::from_secs(3600)).await;
+                    if let Some(release) = release {
+                        release.cancelled().await;
+                        for c in text(&[]).chunks {
+                            if sock.write_all(c.as_bytes()).await.is_err() {
+                                return;
+                            }
+                        }
+                        let _ = sock.shutdown().await;
+                    } else {
+                        let _sock = sock;
+                        tokio::time::sleep(Duration::from_secs(3600)).await;
+                    }
                 });
             } else {
                 let _ = sock.shutdown().await;
@@ -450,6 +473,175 @@ async fn a_queued_prompt_is_cancelled_and_interrupt_stops_the_turn() -> Test {
     assert!(!h.client.interrupt(&sid).await?.interrupted);
     h.shutdown().await;
     Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn parallel_tools_publish_before_the_first_call_finishes() -> Test {
+    parallel_tools(false).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn interrupting_parallel_tools_leaves_completed_calls_intact() -> Test {
+    parallel_tools(true).await
+}
+
+async fn parallel_tools(interrupt: bool) -> Test {
+    let release = CancellationToken::new();
+    let _release_on_exit = release.clone().drop_guard();
+    let bodies = Bodies::default();
+    let url = gated_provider(
+        vec![
+            tools(&[
+                (
+                    "slow",
+                    "agent",
+                    json!({"description":"held", "prompt":"Wait for the gate"}),
+                ),
+                (
+                    "fast",
+                    "agent",
+                    json!({"description":"fast", "prompt":"Finish immediately", "model":"fast/m"}),
+                ),
+            ]),
+            hang("held child started"),
+            text(&["parent done"]),
+        ],
+        Arc::clone(&bodies),
+        Some(release.clone()),
+    )
+    .await?;
+    let fast = provider(vec![text(&["fast child done"])], Bodies::default()).await?;
+    let cell = |name: &str, base_url| Cell {
+        name: name.into(),
+        wire: Wire::OpenaiChat,
+        base_url,
+        auth: Auth::None,
+        headers: Vec::new(),
+        models: vec![Model {
+            id: "m".into(),
+            ..Model::default()
+        }],
+        reasoning: Reasoning::default(),
+    };
+    let h = Harness::boot(
+        vec![cell("slow", url), cell("fast", fast)],
+        Some("slow/m"),
+        Default::default(),
+        bodies,
+        |cfg| cfg.rules.set_yolo(true),
+    )
+    .await?;
+    let mut ev = h.events().await?;
+    let sid = h.session().await?;
+    // Unattended runs keep foreground children attached, even past the grace period.
+    h.kernel
+        .set_metadata(&sid, json!({"stem":"replay"}))
+        .await?;
+    h.prompt(&sid, "p1", "run both agents").await?;
+    let mut terminals = Vec::new();
+    let mut child_terminals = Vec::new();
+    let mut slow_started = false;
+    let mut fast_finished = false;
+    let mut parent_done = false;
+    let mut acted = false;
+    tokio::time::timeout(WAIT, async {
+        while !parent_done {
+            let e = ev.next().await?;
+            if e.event_type == "task.updated" && e.data["task"]["parentID"] == sid {
+                let t = &e.data["task"];
+                if matches!(t["status"].as_str(), Some("completed" | "cancelled" | "failed")) {
+                    fast_finished |= t["title"] == "fast" && t["status"] == "completed";
+                    child_terminals.push((t["title"].clone(), t["status"].clone()));
+                }
+            }
+            slow_started |= e.event_type == "session.text.delta" && e.data["delta"] == "held child started";
+            if e.data["sessionID"] == sid {
+                match e.event_type.as_str() {
+                    "session.tool.success" | "session.tool.failed" => terminals.push((e.data["id"].clone(), e.event_type)),
+                    "session.execution.succeeded" if !interrupt => parent_done = true,
+                    "session.execution.interrupted" if interrupt => parent_done = true,
+                    _ => {}
+                }
+            }
+            if slow_started && fast_finished && !terminals.is_empty() && !acted {
+                assert_eq!(terminals, [(json!("fast"), "session.tool.success".into())]);
+                assert_eq!(tool_terminals(&h, &sid).await?, [(json!("fast"), json!("completed"))]);
+                acted = true;
+                if interrupt {
+                    assert!(h.client.interrupt(&sid).await?.interrupted);
+                } else {
+                    release.cancel();
+                }
+            }
+        }
+        Ok::<_, Box<dyn std::error::Error>>(())
+    }).await.map_err(|_| format!("no parent completion: slow started={slow_started}, fast task finished={fast_finished}, parent tool terminals={terminals:?}"))??;
+    assert_eq!(
+        terminals,
+        [
+            (json!("fast"), "session.tool.success".into()),
+            (
+                json!("slow"),
+                if interrupt {
+                    "session.tool.failed"
+                } else {
+                    "session.tool.success"
+                }
+                .into()
+            ),
+        ]
+    );
+    assert_eq!(
+        child_terminals,
+        [
+            (json!("fast"), json!("completed")),
+            (
+                json!("held"),
+                json!(if interrupt { "cancelled" } else { "completed" })
+            ),
+        ]
+    );
+    assert_eq!(
+        tool_terminals(&h, &sid).await?,
+        [
+            (json!("fast"), json!("completed")),
+            (
+                json!("slow"),
+                json!(if interrupt { "error" } else { "completed" })
+            )
+        ]
+    );
+    if !interrupt {
+        let body: Value = serde_json::from_str(&h.last_body())?;
+        let ids: Vec<_> = body["messages"]
+            .as_array()
+            .ok_or("missing provider messages")?
+            .iter()
+            .filter(|m| m["role"] == "tool")
+            .map(|m| m["tool_call_id"].clone())
+            .collect();
+        assert_eq!(ids, [json!("slow"), json!("fast")]);
+    }
+    h.shutdown().await;
+    Ok(())
+}
+
+async fn tool_terminals(
+    h: &Harness,
+    sid: &str,
+) -> Result<Vec<(Value, Value)>, Box<dyn std::error::Error>> {
+    Ok(h.kernel
+        .reader()
+        .await?
+        .aggregate(sid)?
+        .into_iter()
+        .filter(|e| e.kind == "message.part.updated")
+        .filter_map(|e| {
+            let p = &e.data["data"];
+            matches!(p["status"].as_str(), Some("completed" | "error"))
+                .then(|| (p["call_id"].clone(), p["status"].clone()))
+        })
+        .collect())
 }
 
 /// `(id, type)` of each frame until a reset arrives or the stream is quiet.

@@ -995,21 +995,25 @@ impl Kernel {
                 };
                 Ok((input, res))
             };
-            // Consecutive reads, web lookups, MCP calls and foreground agents
-            // run together, recorded in call order; shell commands and edits
-            // run alone, in order, since they can touch the same files.
+            // Publish each parallel result as it arrives. The pending parts
+            // above already set the order used for provider history. Shell
+            // commands and edits still run alone, in order.
             let together = |n: &str| {
                 matches!(n, "read" | "glob" | "grep" | "web_fetch" | "web_search")
                     || n == agent::NAME
                     || n.starts_with(plasma_mcp::PREFIX)
             };
             for batch in calls.chunk_by(|a, b| together(&a.0.name) && together(&b.0.name)) {
-                let futs: Vec<_> = batch.iter().map(|(c, input)| exec(c, input)).collect();
-                let mut outs = stream::iter(futs).buffered(PARALLEL);
-                for (c, _) in batch {
-                    let Some(out) = outs.next().await else {
-                        break;
-                    };
+                let futs: Vec<_> = batch
+                    .iter()
+                    .map(|(c, input)| {
+                        let c = *c;
+                        let out = exec(c, input);
+                        async move { (c, out.await) }
+                    })
+                    .collect();
+                let mut outs = stream::iter(futs).buffer_unordered(PARALLEL);
+                while let Some((c, out)) = outs.next().await {
                     let (input, res) = out?;
                     self.close_asks(sid, &c.id).await?;
                     if cancel.is_cancelled() {
