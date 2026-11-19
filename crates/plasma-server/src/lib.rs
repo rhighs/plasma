@@ -471,7 +471,7 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
                 let data: Vec<Value> = all
                     .iter()
                     .take(limit.unwrap_or(all.len()))
-                    .map(|s| Ok(view::session(s, &view::totals(&r.aggregate(&s.id)?))))
+                    .map(|s| Ok(view::session(s, &view::totals(&r.usage_events(&s.id)?))))
                     .collect::<Result<_, ApiErr>>()?;
                 Ok(json!({ "data": data, "cursor": {} }))
             })
@@ -790,7 +790,7 @@ impl App {
                 .session(&sid)?
                 .val
                 .ok_or_else(|| missing(&format!("unknown session {sid}")))?;
-            Ok(view::session(&s, &view::totals(&r.aggregate(&sid)?)))
+            Ok(view::session(&s, &view::totals(&r.usage_events(&sid)?)))
         })
         .await
     }
@@ -801,7 +801,7 @@ impl App {
         }
         let child = t.session_id.clone();
         let usage = self
-            .blocking(move |r| Ok(view::totals(&r.aggregate(&child)?)))
+            .blocking(move |r| Ok(view::totals(&r.usage_events(&child)?)))
             .await?;
         Ok(view::task(&t, Some(&usage)))
     }

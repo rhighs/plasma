@@ -558,6 +558,14 @@ impl Reader {
         collect(stmt.query([id])?)
     }
 
+    pub fn usage_events(&self, id: &str) -> Result<Vec<Event>> {
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "{EVENT_SELECT} WHERE aggregate_id = ?1
+             AND type IN ('step.finished', 'step.failed', 'turn.finished') ORDER BY aggregate_seq"
+        ))?;
+        collect(stmt.query([id])?)
+    }
+
     /// The aggregates that have at least one event of `kind`.
     pub fn aggregates_with(&self, kind: &str) -> Result<Vec<String>> {
         let mut stmt = self
