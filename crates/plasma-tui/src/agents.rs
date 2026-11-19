@@ -220,11 +220,7 @@ fn collect(
         out.push(AgentRow {
             name: task_name(task),
             resumed: task.kind.as_deref() == Some("resumed"),
-            title: task
-                .slug
-                .as_ref()
-                .filter(|slug| *slug != &task.title)
-                .map_or_else(String::new, |_| task.title.clone()),
+            title: task.title.clone(),
             status: task.status,
             started: started(task),
             completed: task.time.completed,
@@ -407,7 +403,7 @@ fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> L
     ];
     for label in [
         agent.resumed.then_some("resumed"),
-        (!agent.title.is_empty()).then_some(&agent.title),
+        (!agent.title.is_empty() && agent.title.trim() != agent.name).then_some(&agent.title),
     ]
     .into_iter()
     .flatten()
