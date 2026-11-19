@@ -150,7 +150,7 @@ pub fn install_panic_hook(logger: Logger) {
     std::panic::set_hook(Box::new(move |info| {
         previous(info);
         logger.event(&format!("panic: {info}"));
-        eprintln!("{}", crash_message(logger.path()));
+        let _ = writeln!(std::io::stderr(), "{}", crash_message(logger.path()));
         std::process::exit(PANIC_EXIT_CODE);
     }));
 }
