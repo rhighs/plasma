@@ -153,7 +153,7 @@ impl Kernel {
     }
 
     pub fn tasks(&self, parent: &str) -> Result<Vec<Task>> {
-        Ok(fold(&self.read().aggregate(parent)?))
+        Ok(fold(&self.read().aggregate_of(parent, &[kind::TASK_UPDATED])?))
     }
 
     pub async fn task(&self, task_id: &str) -> Result<Option<Task>> {
@@ -162,15 +162,10 @@ impl Kernel {
         }
         let task_id = task_id.to_owned();
         self.query(move |r| {
-            for p in r.aggregates_with(kind::TASK_UPDATED)? {
-                if let Some(t) = fold(&r.aggregate(&p)?)
-                    .into_iter()
-                    .find(|t| t.id == task_id)
-                {
-                    return Ok(Some(t));
-                }
-            }
-            Ok(None)
+            let mut evs = r.events_with(kind::TASK_UPDATED)?;
+            evs.sort_by_key(|e| (e.aggregate_seq, e.stream_seq));
+            let found = fold(&evs).into_iter().find(|t| t.id == task_id);
+            Ok(found)
         })
         .await
     }
@@ -507,8 +502,8 @@ impl Kernel {
                 }
                 Err(broadcast::error::RecvError::Lagged(_)) => {
                     if self.runs().get(child).is_none_or(|r| r.task.is_none()) {
-                        let evs = self.read().aggregate(child)?;
-                        if let Some(e) = evs.iter().rev().find(|e| e.kind == kind::TURN_FINISHED) {
+                        let evs = self.read().aggregate_of(child, &[kind::TURN_FINISHED])?;
+                        if let Some(e) = evs.last() {
                             return Ok(reason(e));
                         }
                     }
@@ -627,13 +622,11 @@ impl Kernel {
     fn last_error(&self, sid: &str) -> Result<String> {
         Ok(self
             .read()
-            .aggregate(sid)?
+            .aggregate_of(sid, &[kind::STEP_FAILED])?
             .iter()
             .rev()
             .find_map(|e| {
-                (e.kind == kind::STEP_FAILED)
-                    .then(|| e.data.get("error")?.as_str().map(str::to_owned))
-                    .flatten()
+                e.data.get("error")?.as_str().map(str::to_owned)
             })
             .unwrap_or_else(|| "the agent failed".into()))
     }
@@ -641,12 +634,7 @@ impl Kernel {
     fn usage(&self, sid: &str) -> Result<(Usage, f64)> {
         let mut u = Usage::default();
         let mut cost = 0.0;
-        for e in self
-            .read()
-            .aggregate(sid)?
-            .iter()
-            .filter(|e| e.kind == kind::STEP_FINISHED)
-        {
+        for e in self.read().aggregate_of(sid, &[kind::STEP_FINISHED])? {
             let n = |k: &str| {
                 e.data
                     .pointer(&format!("/usage/{k}"))
@@ -677,14 +665,14 @@ pub(crate) fn recover(store: &mut plasma_store::Store) -> Result<()> {
     let read = store.reader()?;
     let now = now();
     let mut evs = Vec::new();
-    for p in read.aggregates_with(kind::TASK_UPDATED)? {
-        for mut t in fold(&read.aggregate(&p)?).into_iter().filter(|t| !t.done()) {
-            t.status = "cancelled".into();
-            t.error = Some("The server restarted while the task ran".into());
-            t.completed = Some(now);
-            t.updated = now;
-            evs.push(snapshot(&t));
-        }
+    let mut all = read.events_with(kind::TASK_UPDATED)?;
+    all.sort_by_key(|e| (e.aggregate_seq, e.stream_seq));
+    for mut t in fold(&all).into_iter().filter(|t| !t.done()) {
+        t.status = "cancelled".into();
+        t.error = Some("The server restarted while the task ran".into());
+        t.completed = Some(now);
+        t.updated = now;
+        evs.push(snapshot(&t));
     }
     if !evs.is_empty() {
         store.append(evs)?;

@@ -221,10 +221,10 @@ impl Kernel {
                 }
             }
             if let Some(turn) = &turn {
-                let events = self.read().aggregate(&child)?;
+                let events = self.read().aggregate_of(&child, &[kind::TURN_FINISHED])?;
                 if let Some(e) = events
                     .iter()
-                    .find(|e| e.kind == kind::TURN_FINISHED && e.data["turn_id"] == *turn)
+                    .find(|e| e.data["turn_id"] == *turn)
                 {
                     return Ok(match reason(e).as_str() {
                         "stop" => ("completed", None),
@@ -269,12 +269,9 @@ impl Kernel {
     }
 
     fn active_resume_turn(&self, child: &str) -> Result<Option<String>> {
-        Ok(self
-            .read()
-            .aggregate(child)?
-            .iter()
-            .rev()
-            .find(|e| matches!(e.kind.as_str(), kind::TURN_STARTED | kind::TURN_FINISHED))
+        let evs = self.read().aggregate_of(child, &[kind::TURN_STARTED, kind::TURN_FINISHED])?;
+        Ok(evs
+            .last()
             .filter(|e| e.kind == kind::TURN_STARTED)
             .and_then(|e| e.data["turn_id"].as_str().map(str::to_owned)))
     }

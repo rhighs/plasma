@@ -286,9 +286,8 @@ impl Kernel {
         self.query(move |r| {
             let mut out = Vec::new();
             for e in r
-                .aggregate(&sid)?
+                .aggregate_of(&sid, &[kind::WORKFLOW_LINKED])?
                 .iter()
-                .filter(|e| e.kind == kind::WORKFLOW_LINKED)
             {
                 if let Some(d) = e.data.get("run_id").and_then(Value::as_str) {
                     out.extend(wf::fold(&r.aggregate(d)?));

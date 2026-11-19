@@ -573,6 +573,15 @@ impl Reader {
         collect(stmt.query([kind])?)
     }
 
+    /// Whether an event with this id exists.
+    pub fn has(&self, id: &str) -> Result<bool> {
+        match self.conn.query_row("SELECT 1 FROM events WHERE id = ?1", [id], |_| Ok(())) {
+            Ok(()) => Ok(true),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(false),
+            Err(e) => Err(Error::Sqlite(e)),
+        }
+    }
+
     /// The aggregates that have at least one event of `kind`.
     pub fn aggregates_with(&self, kind: &str) -> Result<Vec<String>> {
         let mut stmt = self

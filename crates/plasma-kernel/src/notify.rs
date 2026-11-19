@@ -230,7 +230,7 @@ pub(crate) fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
         .into_iter()
         .filter(|p| live.contains(p))
     {
-        let log = read.aggregate(&p)?;
+        let log = read.aggregate_of(&p, &[kind::PROMPT_QUEUED, kind::TASK_UPDATED])?;
         let seen = notified(&log);
         let notes: Vec<Note> = task::fold(&log)
             .iter()
