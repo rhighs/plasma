@@ -107,6 +107,21 @@ pub fn detach() {
     let _ = nix::unistd::setsid();
 }
 
+pub fn raise_nofile() {
+    use nix::sys::resource::{Resource, getrlimit, setrlimit};
+    let Ok((soft, hard)) = getrlimit(Resource::RLIMIT_NOFILE) else {
+        return;
+    };
+    let want = if cfg!(target_os = "macos") {
+        hard.min(10240)
+    } else {
+        hard
+    };
+    if soft < want {
+        let _ = setrlimit(Resource::RLIMIT_NOFILE, want, hard);
+    }
+}
+
 pub async fn ensure(l: &Loaded, yolo: bool) -> Result<(String, String), String> {
     let reg = l.paths.registration();
     let r = match live(&reg).await {
