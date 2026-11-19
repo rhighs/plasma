@@ -1592,12 +1592,11 @@ fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
     let read = store.reader()?;
     let mut queued = Vec::new();
     let mut pending: HashMap<String, Vec<Event>> = HashMap::new();
-    for kind in [
-        kind::PROMPT_QUEUED,
-        kind::MESSAGE_CREATED,
-        kind::PROMPT_CANCELLED,
-        kind::QUEUE_CLEARED,
-    ] {
+    let mut delivered: HashMap<String, HashSet<String>> = HashMap::new();
+    for (sid, rid) in read.message_requests()? {
+        delivered.entry(sid).or_default().insert(rid);
+    }
+    for kind in [kind::PROMPT_QUEUED, kind::PROMPT_CANCELLED, kind::QUEUE_CLEARED] {
         for e in read.events_with(kind)? {
             pending.entry(e.aggregate_id.clone()).or_default().push(e);
         }
@@ -1655,9 +1654,11 @@ fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
                     }),
                 ));
             }
+            let receipts: HashMap<String, Value> =
+                read.inputs_at(&s.id, i64::MAX)?.val.into_iter().collect();
             for queued in evs.iter().filter(|e| e.kind == kind::PROMPT_QUEUED) {
                 if let Some(rid) = queued.data["request_id"].as_str()
-                    && let Some(receipt) = read.input(&s.id, rid)?.val
+                    && let Some(receipt) = receipts.get(rid)
                     && receipt["state"] == "delivered"
                 {
                     out.push(ev(&s.id, plasma_store::input::UPDATED, json!({
@@ -1695,11 +1696,12 @@ fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
                 .and_then(Value::as_str)
                 .map(str::to_owned)
         };
-        let done: HashSet<String> = evs
-            .iter()
-            .filter(|e| e.kind == kind::MESSAGE_CREATED || e.kind == kind::PROMPT_CANCELLED)
-            .filter_map(rid)
-            .collect();
+        let mut done = delivered.remove(&s.id).unwrap_or_default();
+        done.extend(
+            evs.iter()
+                .filter(|e| e.kind == kind::PROMPT_CANCELLED)
+                .filter_map(rid),
+        );
         // Older stores cleared the queue on restart; prompts before that stay
         // cleared.
         let since = evs
