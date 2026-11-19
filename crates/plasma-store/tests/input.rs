@@ -20,10 +20,11 @@ fn input_receipts_do_not_deserialize_unrelated_session_history() -> R {
     store.append(vec![
         event("session", kind::SESSION_CREATED, json!({"title":"s","directory":"/tmp"})),
         event("queued", "prompt.queued", json!({"request_id":"r"})),
+        event("other-updated", input::UPDATED, json!({"request_id":"other"})),
         event("unrelated", "unrelated.event", json!({})),
     ])?;
     let conn = rusqlite::Connection::open(dir.path().join("kernel.db"))?;
-    conn.execute("UPDATE events SET data = '{' WHERE id = 'unrelated'", [])?;
+    conn.execute("UPDATE events SET data = '{' WHERE id IN ('unrelated', 'other-updated')", [])?;
     drop(conn);
     let reader = store.reader()?;
     let receipt = reader.input_at("s", "r", i64::MAX)?.val.ok_or("missing receipt")?;

@@ -16,10 +16,12 @@ impl Reader {
             let mut stmt = tx.prepare_cached(&format!(
                 "{} WHERE aggregate_id = ?1 AND stream_seq <= ?2
                  AND type IN ('prompt.queued', 'input.updated', 'prompt.cancelled', 'message.created')
+                 AND CASE WHEN json_valid(data)
+                     THEN json_extract(data, '$.request_id') END = ?3
                  ORDER BY aggregate_seq",
                 crate::EVENT_SELECT
             ))?;
-            let events = crate::collect(stmt.query(rusqlite::params![sid, seq])?)?;
+            let events = crate::collect(stmt.query(rusqlite::params![sid, seq, rid])?)?;
             Ok(receipt(events.iter(), sid, rid))
         })
     }
