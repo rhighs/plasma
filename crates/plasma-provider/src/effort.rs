@@ -292,7 +292,10 @@ pub(crate) fn litellm(mi: &Value) -> Option<Levels> {
         None => return None,
     }
     let default = mi["default_reasoning_effort"].as_str();
-    if let Some(list) = mi["reasoning_effort_levels"].as_array() {
+    if let Some(list) = mi["reasoning_effort_levels"]
+        .as_array()
+        .or_else(|| mi["supported_reasoning_efforts"].as_array())
+    {
         let list = labels(list);
         if !list.is_empty() {
             return Some(levels(list, default, false, None));
@@ -474,9 +477,9 @@ fn probes_gateway(cell: &Cell) -> bool {
 
 /// Whether `/model/info` said only that the model reasons, not at what levels.
 fn bare(mi: &Value) -> bool {
-    mi["reasoning_effort_levels"]
-        .as_array()
-        .is_none_or(Vec::is_empty)
+    ["reasoning_effort_levels", "supported_reasoning_efforts"]
+        .iter()
+        .all(|k| mi[*k].as_array().is_none_or(Vec::is_empty))
         && ["none", "minimal", "xhigh", "max"]
             .iter()
             .all(|l| mi[format!("supports_{l}_reasoning_effort")].is_null())
@@ -488,6 +491,7 @@ async fn gateway(http: &reqwest::Client, cell: &Cell, key: Option<&Key>) -> Tabl
     for url in [
         format!("{root}/model/info"),
         format!("{root}/v1/model/info"),
+        format!("{root}/model_group/info"),
     ] {
         let Ok(res) = authorize(http.get(url).timeout(Duration::from_secs(5)), cell, key)
             .send()
@@ -503,8 +507,11 @@ async fn gateway(http: &reqwest::Client, cell: &Cell, key: Option<&Key>) -> Tabl
         };
         let mut out = Table::new();
         for e in v["data"].as_array().into_iter().flatten() {
-            let (Some(name), mi) = (e["model_name"].as_str(), &e["model_info"]) else {
-                continue;
+            // `/model_group/info` names the group and keeps its fields flat.
+            let (name, mi) = match (e["model_name"].as_str(), e["model_group"].as_str()) {
+                (Some(name), _) => (name, &e["model_info"]),
+                (None, Some(name)) => (name, e),
+                (None, None) => continue,
             };
             let Some(mut l) = litellm(mi) else {
                 continue;
@@ -822,6 +829,30 @@ mod tests {
             }
         });
         Ok(url)
+    }
+
+    #[tokio::test]
+    async fn a_gateway_that_lists_model_groups_reports_their_levels()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let url = serve(vec![(
+            "/model_group/info",
+            json!({ "data": [
+                { "model_group": "gpt-x", "supports_reasoning": true,
+                    "supported_reasoning_efforts": ["low", "medium", "high", "xhigh", "max"] },
+                { "model_group": "plain", "supports_reasoning": false,
+                    "supported_reasoning_efforts": null },
+            ] }),
+        )])
+        .await?;
+        let c = cell("groups", &url, Wire::OpenaiChat);
+        learn(&crate::http_client()?, &c, None, &[]).await;
+        let gpt = c.levels("gpt-x");
+        assert_eq!(
+            (labels(&gpt), gpt.source),
+            (vec!["low", "medium", "high", "xhigh", "max"], Source::Api)
+        );
+        assert!(c.levels("plain").efforts.is_empty());
+        Ok(())
     }
 
     #[tokio::test]
