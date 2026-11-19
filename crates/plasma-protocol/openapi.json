@@ -33423,7 +33423,12 @@
           },
           "lastStepTokens": {
             "anyOf": [{ "$ref": "#/components/schemas/TokenUsage.Info" }, { "type": "null" }],
-            "description": "Usage for the latest step that reported tokens."
+            "description": "Provider usage for the latest finished assistant step, null when unreported."
+          },
+          "lastStepSeq": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "description": "Position of the latest finished assistant step in the child session's durable event log."
           }
         },
         "required": ["cost", "tokens"],

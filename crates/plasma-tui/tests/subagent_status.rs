@@ -133,9 +133,9 @@ fn status_count_is_visible_in_all_theme_tiers_and_hidden_at_zero() {
 }
 
 #[test]
-fn subagent_tokens_show_one_step_not_the_task_total() {
+fn subagent_tokens_follow_live_steps_and_count_each_output_once() {
     let mut state = fixture::ready();
-    let mut task = fixture::task(
+    let task = fixture::task(
         "task_a",
         "ses_1",
         "ses_a",
@@ -144,17 +144,68 @@ fn subagent_tokens_show_one_step_not_the_task_total() {
         1_000.0,
         1_000.0,
     );
+    let mut resumed = fixture::task(
+        "task_b",
+        "ses_1",
+        "ses_a",
+        "explore",
+        TaskStatus::Running,
+        1_500.0,
+        1_500.0,
+    );
+    resumed.kind = Some("resumed".into());
     let step = |input, read, output| TokenUsage {
         input,
         output,
-        cache: TokenCache { read, write: 0.0 },
-        ..TokenUsage::default()
+        reasoning: 3.0,
+        cache: TokenCache { read, write: 11.0 },
     };
-    task.usage = Some(TaskUsage {
-        cost: 0.0,
-        tokens: step(10_000_000.0, 0.0, 80_000.0),
-        last_step_tokens: Some(step(2_000.0, 10_000.0, 1_200.0)),
-    });
+    let read = |tasks: &[&plasma_protocol::TaskInfo], seq, output, last: Option<TokenUsage>| {
+        let tasks = tasks
+            .iter()
+            .map(|task| {
+                let mut task = (*task).clone();
+                task.usage = Some(TaskUsage {
+                    cost: 0.0,
+                    tokens: step(10_000_000.0, 0.0, output),
+                    last_step_tokens: last.clone(),
+                    last_step_seq: Some(seq),
+                });
+                task
+            })
+            .collect();
+        Msg::TasksLoaded {
+            session_id: "ses_1".into(),
+            tasks,
+        }
+    };
+    let shown = |state: &plasma_tui_core::AppState| {
+        let panel = agents::panel(state);
+        assert_eq!(panel.agents.len(), 2);
+        (panel.agents[1].input, panel.agents[1].output)
+    };
+    let live = |seq, tokens: Option<TokenUsage>, aborted| {
+        let mut event = fixture::event(
+            &format!("step_{seq}"),
+            if aborted {
+                "session.step.failed"
+            } else {
+                "session.step.ended"
+            },
+            2_000.0,
+            serde_json::json!({
+                "sessionID": "ses_a", "assistantMessageID": format!("msg_{seq}"),
+                "finish": "stop", "cost": 0.0, "tokens": tokens,
+                "error": { "type": "aborted", "message": "Step interrupted" },
+            }),
+        );
+        event.durable = Some(plasma_protocol::DurableEvent {
+            aggregate_id: "ses_a".into(),
+            seq,
+            version: 1,
+        });
+        Msg::Event(Box::new(event))
+    };
     update(
         &mut state,
         Msg::TasksLoaded {
@@ -162,53 +213,68 @@ fn subagent_tokens_show_one_step_not_the_task_total() {
             tasks: vec![task.clone()],
         },
     );
-    let shown = |state: &plasma_tui_core::AppState| {
-        let row = &agents::panel(state).agents[1];
-        (row.input, row.output)
-    };
-    assert_eq!(shown(&state), (12_000, 1_200));
+    assert_eq!(shown(&state), (None, None));
 
-    for (index, input) in [(1, 15_000), (2, 8_000)] {
-        let now = 2_000.0 + f64::from(index);
-        let message = format!("msg_{index}");
-        update(
-            &mut state,
-            Msg::Event(Box::new(fixture::event(
-                &format!("start_{index}"),
-                "session.step.started",
-                now,
-                serde_json::json!({
-                    "sessionID": "ses_a", "assistantMessageID": message,
-                    "agent": "explore", "model": { "id": "m", "providerID": "p" }, "started": now
-                }),
-            ))),
-        );
-        let effects = update(
-            &mut state,
-            Msg::Event(Box::new(fixture::event(
-                &format!("step_{index}"),
-                "session.step.ended",
-                now + 0.5,
-                serde_json::json!({
-                    "sessionID": "ses_a", "assistantMessageID": message,
-                    "finish": "stop", "cost": 0.0,
-                    "tokens": step(1_000.0, f64::from(input) - 1_000.0, 2_500.0),
-                }),
-            ))),
-        );
-        assert!(effects.iter().any(
-            |effect| matches!(effect, Effect::FetchTasks { session_id } if session_id == "ses_1")
-        ));
-        assert_eq!(shown(&state), (input as u64, 2_500));
-        update(
-            &mut state,
-            Msg::TasksLoaded {
-                session_id: "ses_1".into(),
-                tasks: vec![task.clone()],
-            },
-        );
-        assert_eq!(shown(&state), (input as u64, 2_500));
-    }
+    let first = step(2_000.0, 10_000.0, 1_200.0);
+    let second = step(1_000.0, 7_000.0, 241.0);
+    update(&mut state, live(3, Some(first.clone()), false));
+    assert_eq!(shown(&state), (Some(12_011), Some(1_200)));
+    update(&mut state, live(5, Some(second.clone()), false));
+    assert_eq!(shown(&state), (Some(8_011), Some(1_441)));
+
+    update(&mut state, live(3, Some(first.clone()), false));
+    update(&mut state, live(5, Some(second.clone()), false));
+    assert_eq!(shown(&state), (Some(8_011), Some(1_441)));
+
+    update(&mut state, read(&[&task], 5, 1_441.0, Some(second.clone())));
+    assert_eq!(shown(&state), (Some(8_011), Some(1_441)));
+    update(&mut state, live(7, Some(step(3.0, 0.0, 29.0)), false));
+    update(&mut state, read(&[&task], 3, 1_200.0, Some(first)));
+    update(&mut state, live(5, Some(second), false));
+    assert_eq!(shown(&state), (Some(14), Some(1_470)));
+
+    let effects = update(
+        &mut state,
+        Msg::Event(Box::new(fixture::event(
+            "reset",
+            "stream.reset",
+            2_100.0,
+            serde_json::json!({}),
+        ))),
+    );
+    assert!(effects.iter().any(
+        |effect| matches!(effect, Effect::FetchTasks { session_id } if session_id == "ses_1")
+    ));
+    let ninth = step(4_000.0, 0.0, 530.0);
+    update(
+        &mut state,
+        read(&[&task, &resumed], 9, 2_000.0, Some(ninth.clone())),
+    );
+    update(&mut state, live(9, Some(ninth), false));
+    fixture::load_child(
+        &mut state,
+        "ses_a",
+        vec![fixture::assistant("stale", 1.0, 2.0, vec![])],
+    );
+    assert_eq!(shown(&state), (Some(4_011), Some(2_000)));
+
+    update(&mut state, live(10, None, false));
+    assert_eq!(shown(&state), (None, Some(2_000)));
+    let render = |state: &plasma_tui_core::AppState| {
+        agents::panel_lines(
+            &agents::panel(state),
+            None,
+            None,
+            3_000.0,
+            80,
+            Theme::new(ColorTier::Mono, GlyphTier::Ascii, true),
+        )[1]
+        .to_string()
+    };
+    assert!(render(&state).contains("     - in"));
+    update(&mut state, live(11, Some(TokenUsage::default()), true));
+    assert_eq!(shown(&state), (Some(0), Some(2_000)));
+    assert!(render(&state).contains("     0 in"));
 }
 
 #[test]
@@ -235,6 +301,7 @@ fn subagent_time_stays_at_the_right_edge_beside_token_counts() {
             output: 1_200.0,
             ..TokenUsage::default()
         }),
+        last_step_seq: Some(2),
     });
     update(
         &mut state,
@@ -272,8 +339,8 @@ fn subagent_time_stays_at_the_right_edge_beside_token_counts() {
                         );
                         let mut changed = rows.clone();
                         changed.agents[1].title = "short".into();
-                        changed.agents[1].input = 9;
-                        changed.agents[1].output = 100_000;
+                        changed.agents[1].input = Some(9);
+                        changed.agents[1].output = Some(100_000);
                         let changed = agents::panel_lines(
                             &changed,
                             Some(1),

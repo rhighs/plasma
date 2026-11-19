@@ -492,6 +492,41 @@ async fn fast_sessions_send_the_priority_tier_to_gpt_models_only() -> Test {
 }
 
 #[tokio::test]
+async fn provider_usage_is_journaled_per_step_without_filling_in_missing_counts() -> Test {
+    let e = env()?;
+    std::fs::write(e.work.join("a.txt"), "hello file\n")?;
+    let mut first = tool("call_1", "read", json!({"path": "a.txt"}));
+    first.chunks[2] = chunk(json!({"choices":[],"usage":{
+        "prompt_tokens":121, "prompt_tokens_details":{"cached_tokens":99},
+        "completion_tokens":17, "completion_tokens_details":{"reasoning_tokens":7},
+    }}));
+    let mut second = tool("call_2", "read", json!({"path": "a.txt"}));
+    second.chunks.remove(2);
+    let mut third = text("done");
+    third.chunks[2] = chunk(json!({"choices":[],"usage":{
+        "prompt_tokens":0, "completion_tokens":0,
+    }}));
+    let (url, _) = serve(vec![first, second, third]).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
+    let evs = events(&k, &sid).await?;
+    let usage: Vec<&Value> = of(&evs, kind::STEP_FINISHED)
+        .into_iter()
+        .map(|step| &step.data["usage"])
+        .collect();
+    assert_eq!(
+        usage,
+        vec![
+            &json!({"input":22,"cache_read":99,"cache_write":0,"output":17,"reasoning":7}),
+            &Value::Null,
+            &json!({"input":0,"cache_read":0,"cache_write":0,"output":0,"reasoning":0}),
+        ]
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn tool_calls_loop_until_the_model_stops() -> Test {
     let e = env()?;
     std::fs::write(e.work.join("a.txt"), "hello file\n")?;

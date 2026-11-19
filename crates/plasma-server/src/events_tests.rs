@@ -45,3 +45,31 @@ fn failed_step_and_execution_keep_sanitized_cause_and_retryability() {
         }
     }
 }
+
+#[test]
+fn step_frames_carry_their_log_position_and_only_reported_usage() {
+    let mut translator = Translator::default();
+    for (seq, kind, usage, tokens) in [
+        (6, kind::STEP_FINISHED, json!(null), json!(null)),
+        (
+            7,
+            kind::STEP_FAILED,
+            json!({"input":0,"output":0}),
+            json!({"input":0.0,"output":0.0,"reasoning":0.0,"cache":{"read":0.0,"write":0.0}}),
+        ),
+    ] {
+        let frames = translator.durable(&Event {
+            stream_seq: seq,
+            id: format!("event-{seq}"),
+            aggregate_id: "child".into(),
+            aggregate_seq: seq,
+            kind: kind.into(),
+            version: 1,
+            created: 1,
+            data: json!({"message_id":"message","aborted":true,"usage":usage}),
+        });
+        assert_eq!(frames[0].json["durable"]["aggregateID"], "child");
+        assert_eq!(frames[0].json["durable"]["seq"], seq);
+        assert_eq!(frames[0].json["data"]["tokens"], tokens);
+    }
+}

@@ -1020,6 +1020,9 @@ pub struct TaskUsage {
     pub tokens: TokenUsage,
     #[serde(default)]
     pub last_step_tokens: Option<TokenUsage>,
+    /// Child session event position of the latest finished assistant step.
+    #[serde(default)]
+    pub last_step_seq: Option<u64>,
 }
 
 /// A task spawned by a session.

@@ -716,6 +716,16 @@ pub struct AgentTask {
     pub agent: Option<String>,
 }
 
+/// A child session's step usage: the task read's output total as of the
+/// step at `seq`, and the steps the event stream reported, keyed by their
+/// position in the child's event log so a replayed step counts once.
+#[derive(Debug, Clone, Default)]
+struct StepUsage {
+    seq: u64,
+    output: f64,
+    steps: BTreeMap<u64, Option<TokenUsage>>,
+}
+
 /// Workflow state for the active session plus every run the client has seen.
 #[derive(Debug, Clone, Default)]
 pub struct WorkflowState {
@@ -726,6 +736,7 @@ pub struct WorkflowState {
     task_events: BTreeSet<String>,
     task_missed: BTreeSet<String>,
     usage: BTreeMap<String, SessionUsage>,
+    step_usage: BTreeMap<String, StepUsage>,
     definitions: BTreeMap<String, Vec<WorkflowDefinition>>,
     live: Option<LiveLine>,
     view: Option<WorkflowView>,
@@ -879,14 +890,55 @@ impl WorkflowState {
         }
     }
 
+    /// The newest finished step's usage, `None` when it reported none, and
+    /// the output of every step. `None` before any step is known.
+    pub fn step_usage(&self, session_id: &str) -> Option<(Option<&TokenUsage>, f64)> {
+        let usage = self.step_usage.get(session_id)?;
+        let (_, last) = usage.steps.last_key_value()?;
+        let live: f64 = usage
+            .steps
+            .range(usage.seq.saturating_add(1)..)
+            .filter_map(|(_, tokens)| tokens.as_ref())
+            .map(|tokens| tokens.output)
+            .sum();
+        Some((last.as_ref(), usage.output + live))
+    }
+
+    pub(crate) fn record_step(&mut self, session_id: &str, seq: u64, tokens: Option<&TokenUsage>) {
+        let usage = self.step_usage.entry(session_id.to_owned()).or_default();
+        if seq > usage.seq {
+            usage.steps.insert(seq, tokens.cloned());
+        }
+    }
+
+    fn record_task_steps(&mut self, task: &TaskInfo) {
+        let (Some(id), Some(total)) = (&task.session_id, &task.usage) else {
+            return;
+        };
+        let Some(seq) = total.last_step_seq else {
+            return;
+        };
+        let usage = self.step_usage.entry(id.clone()).or_default();
+        if seq < usage.seq {
+            return;
+        }
+        usage.seq = seq;
+        usage.output = total.tokens.output;
+        usage.steps.retain(|step, _| *step > seq);
+        usage.steps.insert(seq, total.last_step_tokens.clone());
+    }
+
     /// Insert or replace one task. A settled task carries its child's usage.
     pub fn apply_task(&mut self, task: &TaskInfo) {
+        self.record_task_steps(task);
         let current = self.tasks.get(&task.id);
         if current.is_some_and(|current| task_freshness(task, current) == Ordering::Less) {
             return;
         }
         let mut next = task.clone();
-        if next.usage.is_none() {
+        if next.usage.is_none()
+            && current.is_some_and(|current| current.session_id == task.session_id)
+        {
             next.usage = current.and_then(|current| current.usage.clone());
         }
         self.tasks.insert(task.id.clone(), next);
@@ -901,6 +953,7 @@ impl WorkflowState {
     pub fn replace_tasks(&mut self, session_id: &str, tasks: Vec<TaskInfo>) {
         let mut previous = std::mem::take(&mut self.tasks);
         for mut task in tasks {
+            self.record_task_steps(&task);
             self.task_missed.remove(&task.id);
             let current = previous.remove(&task.id);
             if let (Some(previous), Some(next)) = (

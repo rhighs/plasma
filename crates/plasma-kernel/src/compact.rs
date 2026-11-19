@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::history::{self, BATCH, KEEP, KEPT_TOOLS, UNCHANGED};
+use crate::turn::usage_json;
 use crate::{Kernel, Resolved, Result, ev, id, kind};
 
 /// Tokens kept free below the window by default: a 20,000 output reserve and
@@ -222,7 +223,7 @@ impl Kernel {
         self.append(vec![ev(sid, kind::STEP_STARTED, step_ref.clone())])
             .await?;
         let mut text = String::new();
-        let mut usage = Usage::default();
+        let mut usage = None;
         let mut finish = None;
         let call = async {
             let mut s = plasma_provider::stream(
@@ -236,7 +237,7 @@ impl Kernel {
             while let Some(d) = s.next().await {
                 match d? {
                     Delta::Text(t) => text.push_str(&t),
-                    Delta::Usage(u) => usage = u,
+                    Delta::Usage(u) => usage = Some(u),
                     Delta::Finish(f) => finish = Some(f),
                     _ => {}
                 }
@@ -248,17 +249,11 @@ impl Kernel {
             r = call => r.map_err(|e| e.to_string()),
         };
         let mut data = step_ref;
-        data["usage"] = json!({
-            "input": usage.input,
-            "output": usage.output,
-            "cache_read": usage.cache_read,
-            "cache_write": usage.cache_write,
-            "reasoning": usage.reasoning,
-        });
+        data["usage"] = json!(usage.as_ref().map(usage_json));
         let summary = text.trim();
         let evs = match res {
             Ok(()) if finish == Some(Finish::Stop) && !summary.is_empty() => {
-                data["cost"] = json!(m.cell.price(&m.id).map(|p| usage.cost(&p)));
+                data["cost"] = json!(usage.and_then(|u| m.cell.price(&m.id).map(|p| u.cost(&p))));
                 data["finish"] = json!("stop");
                 vec![
                     ev(

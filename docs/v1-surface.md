@@ -127,9 +127,13 @@ context injected by request hooks is excluded. The Context tab shows an opening-
 snapshot: `r` refreshes it, up/down selects a category, and Page Up/Page Down scrolls
 its item details.
 
-Task usage retains cumulative cost and tokens; `lastStepTokens` reports only the
-most recent model step with usage. The live agents panel shows that step rather
-than summing the prompt again on every tool round trip.
+Task usage retains cumulative cost and tokens. `lastStepSeq` is the latest
+finished assistant step’s position in the child session’s event log, and
+`lastStepTokens` is that step’s provider-reported usage, or null if unreported.
+The Agents panel shows that step’s input (including cached input once), with
+`-` for unreported usage and `0` for a reported zero, and the output of every
+step so far. It follows each child step as it ends: the cumulative output of
+the last task read plus the steps the event stream reported after `lastStepSeq`.
 
 `workflow.save` saves a run's journaled script under a reusable name in the
 project's `.plasma/workflows/` or the server user's `~/.plasma/workflows/`. It

@@ -10,7 +10,7 @@ use crate::layout::{AGENT_ROWS, clip_line, compact, duration, measure};
 use crate::sanitise::sanitise;
 use crate::theme::{GlyphTier, TextRole, Theme};
 use crate::transcript::{elapsed_between, pending_tool_label};
-use plasma_protocol::{TaskInfo, TaskStatus};
+use plasma_protocol::{TaskInfo, TaskStatus, TokenUsage};
 use plasma_tui_core::footer::{count, input_tokens};
 use plasma_tui_core::{AppState, AssistantPart, MessageKind, ToolStatus};
 use ratatui::style::Modifier;
@@ -29,8 +29,10 @@ pub struct AgentRow {
     pub status: TaskStatus,
     pub started: Option<f64>,
     pub completed: Option<f64>,
-    pub input: u64,
-    pub output: u64,
+    /// The newest step's prompt, cached input included; `None` when unreported.
+    pub input: Option<u64>,
+    /// Output across every step so far.
+    pub output: Option<u64>,
     /// A running agent's newest visible activity, such as the tool it calls.
     pub activity: Option<String>,
     /// The child session the agent runs in.
@@ -166,7 +168,7 @@ pub fn panel(state: &AppState) -> AgentPanel {
     );
     if !agents.is_empty() {
         let summary = state.sessions.get(root);
-        let (input, output) = step_usage(state, root).unwrap_or_default();
+        let input = transcript_step_usage(state, root).map(input_tokens);
         agents.insert(
             0,
             AgentRow {
@@ -187,7 +189,9 @@ pub fn panel(state: &AppState) -> AgentPanel {
                     .map(|message| message.created),
                 completed: None,
                 input,
-                output,
+                output: summary
+                    .map(|session| count(session.tokens.output))
+                    .filter(|output| input.is_some() || *output > 0),
                 activity: state
                     .sessions
                     .is_running(root)
@@ -257,15 +261,7 @@ fn collect(
     let total = tasks.len();
     for (index, task) in tasks.into_iter().enumerate() {
         let last = index + 1 == total;
-        let (input, output) = task
-            .session_id
-            .as_deref()
-            .and_then(|id| step_usage(state, id))
-            .or_else(|| {
-                let tokens = task.usage.as_ref()?.last_step_tokens.as_ref()?;
-                Some((input_tokens(tokens), count(tokens.output)))
-            })
-            .unwrap_or_default();
+        let (input, output) = task_usage(state, task);
         out.push(AgentRow {
             name: task_name(task),
             resumed: task.kind.as_deref() == Some("resumed"),
@@ -307,19 +303,35 @@ fn collect(
     }
 }
 
-fn step_usage(state: &AppState, session_id: &str) -> Option<(u64, u64)> {
+fn task_usage(state: &AppState, task: &TaskInfo) -> (Option<u64>, Option<u64>) {
+    let Some(session_id) = task.session_id.as_deref() else {
+        return (None, None);
+    };
+    if let Some((step, output)) = state.workflow.step_usage(session_id) {
+        return (step.map(input_tokens), Some(count(output)));
+    }
+    let Some(usage) = &task.usage else {
+        return (None, None);
+    };
+    match &usage.last_step_tokens {
+        Some(step) => (Some(input_tokens(step)), Some(count(usage.tokens.output))),
+        None => (None, None),
+    }
+}
+
+fn transcript_step_usage<'a>(state: &'a AppState, session_id: &str) -> Option<&'a TokenUsage> {
     state
         .transcript
         .messages(session_id)
         .iter()
         .rev()
-        .find_map(|message| {
-            let MessageKind::Assistant(assistant) = &message.kind else {
-                return None;
-            };
-            let tokens = assistant.tokens.as_ref()?;
-            Some((input_tokens(tokens), count(tokens.output)))
+        .find_map(|message| match &message.kind {
+            MessageKind::Assistant(assistant) if assistant.completed.is_some() => {
+                Some(&assistant.tokens)
+            }
+            _ => None,
         })
+        .and_then(Option::as_ref)
 }
 
 /// The rows of the tree on screen: the newest active rows when nothing is
@@ -515,9 +527,9 @@ fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> L
         .unwrap_or_default();
     let stats = if width + MARGIN >= 40 {
         let format_count = |n| match n {
-            0 if agent.input == 0 && agent.output == 0 => "-".to_string(),
-            1_000_000_000.. => "1B+".to_string(),
-            n => compact(n),
+            Some(1_000_000_000..) => "1B+".to_string(),
+            Some(n) => compact(n),
+            None => "-".to_string(),
         };
         format!(
             "{:>6} in {:>6} out{separator}{elapsed:>7}",

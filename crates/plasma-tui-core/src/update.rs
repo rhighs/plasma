@@ -2763,6 +2763,21 @@ fn retry_prompt(state: &mut AppState, rejection_id: &str) -> Vec<Effect> {
     }]
 }
 
+fn record_step_usage(
+    state: &mut AppState,
+    event: &Event,
+    session_id: &str,
+    tokens: Option<&TokenUsage>,
+) {
+    if let Some(durable) = event
+        .durable
+        .as_ref()
+        .filter(|d| d.aggregate_id == session_id)
+    {
+        state.workflow.record_step(session_id, durable.seq, tokens);
+    }
+}
+
 fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
     match event.event_type.as_str() {
         "session.prompt.suggested" => {
@@ -2817,9 +2832,12 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         "session.step.ended" => match decode::<StepEnded>(event) {
             Some(data) => {
                 clear_retry_notice(state, &data.session_id, Some(&data.assistant_message_id));
-                state
-                    .sessions
-                    .add_usage(&data.session_id, data.cost, &data.tokens);
+                if let Some(tokens) = &data.tokens {
+                    state
+                        .sessions
+                        .add_usage(&data.session_id, data.cost, tokens);
+                }
+                record_step_usage(state, event, &data.session_id, data.tokens.as_ref());
                 state.transcript.edit_assistant(
                     &data.session_id,
                     &data.assistant_message_id,
@@ -2827,24 +2845,17 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
                         assistant.completed = Some(event.created);
                         assistant.finish = Some(data.finish);
                         assistant.cost = Some(data.cost);
-                        assistant.tokens = Some(data.tokens);
+                        assistant.tokens = data.tokens;
                     },
                 );
-                state
-                    .workflow
-                    .tasks()
-                    .find(|task| task.session_id.as_deref() == Some(&data.session_id))
-                    .map(|task| Effect::FetchTasks {
-                        session_id: task.parent_id.clone(),
-                    })
-                    .into_iter()
-                    .collect()
+                Vec::new()
             }
             None => Vec::new(),
         },
         "session.step.failed" => match decode::<StepFailed>(event) {
             Some(data) => {
                 clear_retry_notice(state, &data.session_id, Some(&data.assistant_message_id));
+                record_step_usage(state, event, &data.session_id, data.tokens.as_ref());
                 state.transcript.edit_assistant(
                     &data.session_id,
                     &data.assistant_message_id,
@@ -2853,10 +2864,8 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
                         assistant.finish = Some(data.finish.unwrap_or(FinishReason::Error));
                         assistant.error = Some(data.error);
                         assistant.retry = None;
-                        if let (Some(cost), Some(tokens)) = (data.cost, data.tokens) {
-                            assistant.cost = Some(cost);
-                            assistant.tokens = Some(tokens);
-                        }
+                        assistant.cost = data.cost;
+                        assistant.tokens = data.tokens;
                     },
                 );
                 Vec::new()
@@ -3729,7 +3738,7 @@ struct StepEnded {
     assistant_message_id: String,
     finish: FinishReason,
     cost: f64,
-    tokens: TokenUsage,
+    tokens: Option<TokenUsage>,
 }
 
 #[derive(Deserialize)]

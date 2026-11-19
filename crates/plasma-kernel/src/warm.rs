@@ -112,12 +112,12 @@ impl Kernel {
             () = cancel.cancelled() => Err("interrupted".to_owned()),
             r = call => r.map_err(|e| e.to_string()),
         };
-        let u = usage.unwrap_or_default();
         let mut data = step;
-        data["usage"] = usage_json(&u);
+        data["usage"] = json!(usage.as_ref().map(usage_json));
         let ev = match res {
             Ok(()) => {
-                data["cost"] = json!(w.m.cell.price(&w.m.id).map(|p| u.cost(&p)));
+                data["cost"] =
+                    json!(usage.and_then(|u| w.m.cell.price(&w.m.id).map(|p| u.cost(&p))));
                 data["finish"] = json!("stop");
                 ev(sid, kind::STEP_FINISHED, data)
             }
