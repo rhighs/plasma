@@ -436,8 +436,9 @@ pub struct StatusInput<'a> {
     /// A client-level outcome with no session to show it in, such as a
     /// failed session create or the model the next session starts on.
     pub notice: Option<&'a plasma_tui_core::Notice>,
-    /// Set only while the client knows the viewport is live. Scroll position is
-    /// never observed, so a pending request never claims the reader sees it.
+    /// The footer's `new output` marker: output arrived while the view was
+    /// scrolled away from the tail or the terminal was unfocused, and the
+    /// view has not caught up yet.
     pub attention: bool,
     pub focused: bool,
     /// Every tool call is shown expanded.
@@ -600,7 +601,7 @@ fn status_segments_for_width(input: &StatusInput<'_>, narrow: bool) -> Vec<Segme
     });
     if let Some((label, role)) = connection {
         segments.push(Segment::plain(SegmentKind::Connection, label, role));
-    } else if input.attention && input.focused {
+    } else if input.attention {
         segments.push(Segment::plain(
             SegmentKind::Connection,
             "new output",

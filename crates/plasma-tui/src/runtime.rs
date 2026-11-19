@@ -511,6 +511,9 @@ pub struct Runtime {
     /// Whether the blinking cursor is in its shown phase, and since when.
     caret: (bool, tokio::time::Instant),
     attention: bool,
+    /// The transcript rows and width of the last draw, so a row growth at the
+    /// same width says new output arrived.
+    tail_rows: (u16, usize),
     /// The session whose recent page was already written.
     emitted: Option<String>,
     /// Rewrite every retained block on the next draw (`ctrl+l`).
@@ -672,6 +675,7 @@ impl Runtime {
             focused: true,
             caret: (true, tokio::time::Instant::now()),
             attention: false,
+            tail_rows: (0, 0),
             emitted: None,
             reemit_all: false,
             history_view: false,
@@ -886,7 +890,6 @@ impl Runtime {
                     self.hover = None;
                 }
                 if focused {
-                    self.attention = false;
                     self.write_title(false);
                 }
                 self.dirty = true;
@@ -1787,10 +1790,8 @@ impl Runtime {
         if pending_after > pending_before {
             self.ring_bell();
             self.write_title(true);
-            self.attention = true;
         } else if pending_after == 0 && pending_before > 0 {
             self.write_title(false);
-            self.attention = false;
         }
         let active_after = self.state.active_session().map(str::to_string);
         if active_after != active_before {
@@ -2127,6 +2128,17 @@ impl Runtime {
         drawn
     }
 
+    /// Drives the footer's `new output` marker: it turns on when output
+    /// arrived while the view could not show it, and turns off once the view
+    /// is caught up again.
+    fn note_output(&mut self, grew: bool, caught_up: bool) {
+        if caught_up {
+            self.attention = false;
+        } else if grew {
+            self.attention = true;
+        }
+    }
+
     fn draw_fullscreen(&mut self) -> io::Result<()> {
         self.renderer
             .set_compact(self.state.settings.compact_tools());
@@ -2160,6 +2172,9 @@ impl Runtime {
             height,
             theme,
         );
+        let grew = self.tail_rows.0 == width && tail.rows > self.tail_rows.1;
+        self.note_output(grew, self.state.scroll.following() && self.focused);
+        self.tail_rows = (width, tail.rows);
         self.page_rows = height;
         self.click_top = view.tail.y + u16::from(screen.breadcrumb.is_some());
         self.click_rows = tail.targets;
@@ -2254,6 +2269,9 @@ impl Runtime {
                 self.page_rows,
                 self.theme,
             );
+            let grew = self.tail_rows.0 == width && tail.rows > self.tail_rows.1;
+            self.note_output(grew, self.state.scroll.following() && self.focused);
+            self.tail_rows = (width, tail.rows);
             let hint = Line::from("history · PgUp/PgDn to read · Esc to return")
                 .style(self.theme.style(TextRole::Dim));
             self.terminal.terminal_mut().draw(|frame| {
@@ -2297,6 +2315,7 @@ impl Runtime {
             rows.extend(page.rows);
             if !rows.is_empty() {
                 self.terminal.insert(&rows)?;
+                self.note_output(true, self.focused);
             }
             self.renderer.mark_committed(&page.ids);
             self.renderer.mark_committed(&page.omitted_ids);
@@ -2313,7 +2332,11 @@ impl Runtime {
         if !plan.commit.is_empty() {
             let rows = transcript::commit_lines(&plan);
             self.terminal.insert(&rows)?;
+            self.note_output(true, self.focused);
             self.renderer.mark_committed(&plan.commit_ids());
+        }
+        if self.focused {
+            self.note_output(false, true);
         }
 
         self.dialog_rows = dialog_body(layout::inline_height(size.height));
@@ -2636,6 +2659,8 @@ pub fn tick_redraws(state: &AppState) -> bool {
 pub struct FullscreenTail {
     pub lines: Vec<Line<'static>>,
     pub targets: Vec<Option<Fold>>,
+    /// The rendered row count, so a caller can tell output growth from a redraw.
+    pub rows: usize,
 }
 
 /// The fullscreen transcript rows a view of `height` rows shows: the omission
@@ -2670,7 +2695,11 @@ pub fn fullscreen_tail(
     let mut targets = vec![None; shown.len()];
     let rows = start.saturating_sub(head.len())..end.saturating_sub(head.len());
     renderer.append_view(&items, rows, &mut lines, &mut targets);
-    FullscreenTail { lines, targets }
+    FullscreenTail {
+        lines,
+        targets,
+        rows: total,
+    }
 }
 
 /// Expand or collapse `fold` in the fullscreen view and keep the rows above

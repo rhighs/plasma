@@ -197,6 +197,21 @@ fn the_status_line_fits_every_width_and_drops_secondaries_below_sixty() {
 }
 
 #[test]
+fn the_new_output_marker_shows_while_the_view_is_not_caught_up() {
+    let theme = theme();
+    let marker = |attention: bool, focused: bool| {
+        let mut input = status_input("sonnet");
+        input.attention = attention;
+        input.focused = focused;
+        text(&layout::status_line(&input, 160, theme))
+    };
+    assert!(marker(true, true).contains("new output"));
+    assert!(marker(true, false).contains("new output"));
+    assert!(!marker(false, true).contains("new output"));
+    assert!(!marker(false, false).contains("new output"));
+}
+
+#[test]
 fn notices_and_connection_states_use_their_roles() {
     let theme = theme();
     let style = |notice: &Notice| {
