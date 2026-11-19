@@ -506,15 +506,25 @@ impl Kernel {
 
     async fn settle(&self, t: Task, res: Result<String>) -> Result<AgentResult> {
         let mut t = self.live_tasks().get(&t.id).map_or(t, |l| l.task.clone());
-        let text = self.final_text(&t.session_id).await?;
+        let text = self.final_text(&t.session_id).await;
         let (status, error) = match res {
             Ok(r) if r == "interrupted" => ("cancelled", None),
             Ok(r) if r == "failed" || r == "denied" => {
-                ("failed", Some(self.last_error(&t.session_id)?))
+                let error = self
+                    .last_error(&t.session_id)
+                    .unwrap_or_else(|e| format!("Could not read the agent's failure: {e}"));
+                ("failed", Some(error))
             }
-            Ok(_) => ("completed", None),
+            Ok(_) => match &text {
+                Ok(_) => ("completed", None),
+                Err(e) => (
+                    "failed",
+                    Some(format!("Could not read the agent's answer: {e}")),
+                ),
+            },
             Err(e) => ("failed", Some(e.to_string())),
         };
+        let text = text.unwrap_or_default();
         let now = now();
         t.status = status.into();
         t.error.clone_from(&error);

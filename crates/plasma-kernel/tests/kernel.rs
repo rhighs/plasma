@@ -1637,6 +1637,74 @@ async fn a_background_agent_notifies_the_parent() -> Test {
 }
 
 #[tokio::test]
+async fn a_background_agent_settles_once_despite_cleanup_and_summary_errors() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![agent_call(true), hang(&["active"]), hang(&["active"])]).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    k.prompt(&sid, "r1", "delegate").await?;
+    let t = task_status(&k, &sid, "running").await?;
+    assert!(t.background);
+    let mut active = Vec::new();
+    for _ in 0..2 {
+        if let Signal::Live { session_id, .. } = until(&mut rx, kind::PART_DELTA).await? {
+            active.push(session_id);
+        }
+    }
+    assert!(active.contains(&sid) && active.contains(&t.session_id));
+    assert!(k.interrupt(&sid));
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    assert_eq!(k.tasks(&sid).await?[0].status, "running");
+    assert!(of(&events(&k, &t.session_id).await?, kind::TURN_FINISHED).is_empty());
+    assert!(matches!(until(&mut rx, "run.finished").await?,
+        Signal::Live { session_id, .. } if session_id == sid));
+
+    // Fail the two reads in this fixture without preventing terminal writes.
+    let db = rusqlite::Connection::open(e.data.join("kernel.db"))?;
+    let receipt = db.execute(
+        "UPDATE events SET data = '{' WHERE aggregate_id = ?1 AND type = 'prompt.queued'",
+        [&t.session_id],
+    )?;
+    assert_eq!(receipt, 1);
+    let message = db.execute(
+        "UPDATE messages SET data = '{' WHERE session_id = ?1 AND role = 'assistant'",
+        [&t.session_id],
+    )?;
+    assert_eq!(message, 1);
+    let r = k.reader().await?;
+    assert!(r.inputs_at(&t.session_id, i64::MAX).is_err());
+    assert!(r.messages(&t.session_id).is_err());
+    assert!(k.interrupt(&t.session_id));
+    assert!(matches!(until(&mut rx, "error.occurred").await?,
+        Signal::Live { session_id, data, .. } if session_id == t.session_id
+            && data.to_string().contains("Could not settle turn inputs")));
+    let end = until_in(&mut rx, &t.session_id, kind::TURN_FINISHED).await?;
+    assert_eq!(end.data["reason"], "interrupted");
+    assert!(matches!(until(&mut rx, "run.finished").await?,
+        Signal::Live { session_id, .. } if session_id == t.session_id));
+    let settled = task_status(&k, &sid, "cancelled").await?;
+    assert_eq!(settled.id, t.id);
+    assert!(settled.result.is_none());
+    let r = k.reader().await?;
+    assert_eq!(
+        r.session(&t.session_id)?.val.ok_or("no child")?.status,
+        "idle"
+    );
+    assert_eq!(
+        r.aggregate_of(&t.session_id, &[kind::TURN_FINISHED])?.len(),
+        1
+    );
+    let updates = r.aggregate_of(&sid, &[kind::TASK_UPDATED])?;
+    let terminal: Vec<_> = updates
+        .iter()
+        .filter(|e| e.data["task"]["id"] == t.id && e.data["task"]["completed"].is_number())
+        .collect();
+    assert_eq!(terminal.len(), 1);
+    assert!(end.stream_seq < terminal[0].stream_seq);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_mentioned_agent_runs_the_prompt_with_its_definition() -> Test {
     let e = env()?;
     let dir = e.work.join(".plasma/agents");
