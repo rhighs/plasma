@@ -291,10 +291,7 @@ impl Kernel {
         let sid = sid.to_owned();
         self.query(move |r| {
             let mut out = Vec::new();
-            for e in r
-                .aggregate_of(&sid, &[kind::WORKFLOW_LINKED])?
-                .iter()
-            {
+            for e in r.aggregate_of(&sid, &[kind::WORKFLOW_LINKED])?.iter() {
                 if let Some(d) = e.data.get("run_id").and_then(Value::as_str) {
                     out.extend(wf::fold(&r.aggregate(d)?));
                 }
@@ -337,13 +334,11 @@ impl Kernel {
             Entry::Occupied(_) => return Ok(false),
             Entry::Vacant(v) => v.insert(wf::Control::default()).clone(),
         };
-        let start = self
-            .read(|r| Ok(r.aggregate(run_id)?))
-            .and_then(|h| {
-                wf::Start::from_history(&h, PARALLEL)
-                    .map(|s| (s, h))
-                    .map_err(crate::Error::Config)
-            });
+        let start = self.read(|r| Ok(r.aggregate(run_id)?)).and_then(|h| {
+            wf::Start::from_history(&h, PARALLEL)
+                .map(|s| (s, h))
+                .map_err(crate::Error::Config)
+        });
         let (start, history) = match start {
             Ok(v) => v,
             Err(e) => {

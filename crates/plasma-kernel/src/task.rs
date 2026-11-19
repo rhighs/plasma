@@ -260,7 +260,14 @@ impl Kernel {
         }
         let detach = self.can_detach(parent);
         let (t, token) = self
-            .start_task(parent, spec, None, false, (!detach).then_some(cancel), false)
+            .start_task(
+                parent,
+                spec,
+                None,
+                false,
+                (!detach).then_some(cancel),
+                false,
+            )
             .await
             .map_err(fail)?;
         let r = if detach {
@@ -470,7 +477,10 @@ impl Kernel {
         let c = t.session_id.clone();
         let last = self
             .query(move |r| {
-                Ok(r.aggregate_of(&c, &[kind::TURN_STARTED, kind::TURN_FINISHED])?.pop())
+                Ok(
+                    r.aggregate_of(&c, &[kind::TURN_STARTED, kind::TURN_FINISHED])?
+                        .pop(),
+                )
             })
             .await?;
         let Some(last) = last else {
@@ -670,9 +680,7 @@ impl Kernel {
             .read(|r| Ok(r.aggregate_of(sid, &[kind::STEP_FAILED])?))?
             .iter()
             .rev()
-            .find_map(|e| {
-                e.data.get("error")?.as_str().map(str::to_owned)
-            })
+            .find_map(|e| e.data.get("error")?.as_str().map(str::to_owned))
             .unwrap_or_else(|| "the agent failed".into()))
     }
 

@@ -438,7 +438,8 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
                             if t.session_id.is_empty() {
                                 return Ok(view::task(t, None));
                             }
-                            let u = view::totals(&r.aggregate_of(&t.session_id, &view::USAGE_KINDS)?);
+                            let u =
+                                view::totals(&r.aggregate_of(&t.session_id, &view::USAGE_KINDS)?);
                             Ok(view::task(t, Some(&u)))
                         })
                         .collect::<Result<Vec<_>, ApiErr>>()

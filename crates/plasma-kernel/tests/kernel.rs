@@ -1383,7 +1383,12 @@ async fn task_status(
 ) -> Result<plasma_kernel::Task, Box<dyn std::error::Error>> {
     let wait = async {
         loop {
-            if let Some(t) = k.tasks(parent).await?.into_iter().find(|t| t.status == want) {
+            if let Some(t) = k
+                .tasks(parent)
+                .await?
+                .into_iter()
+                .find(|t| t.status == want)
+            {
                 return Ok::<_, Error>(t);
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1678,7 +1683,12 @@ async fn restart_resumes_subagent(background: bool) -> Test {
     let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
     let done = task_status(&k, &sid, "completed").await?;
     assert_eq!(
-        (done.id.as_str(), done.attempt, done.background, done.result.as_deref()),
+        (
+            done.id.as_str(),
+            done.attempt,
+            done.background,
+            done.result.as_deref()
+        ),
         (t.id.as_str(), 1, true, Some("carried on"))
     );
     let turns = k.reader().await?.aggregate(&t.session_id)?;

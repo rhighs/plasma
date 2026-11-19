@@ -1652,7 +1652,11 @@ fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
     for (sid, rid) in read.message_requests()? {
         delivered.entry(sid).or_default().insert(rid);
     }
-    for kind in [kind::PROMPT_QUEUED, kind::PROMPT_CANCELLED, kind::QUEUE_CLEARED] {
+    for kind in [
+        kind::PROMPT_QUEUED,
+        kind::PROMPT_CANCELLED,
+        kind::QUEUE_CLEARED,
+    ] {
         for e in read.events_with(kind)? {
             pending.entry(e.aggregate_id.clone()).or_default().push(e);
         }

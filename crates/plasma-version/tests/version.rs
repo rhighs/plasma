@@ -6,7 +6,11 @@ use std::process::Command;
 use plasma_version::derive;
 
 fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git").args(args).current_dir(dir).output().unwrap();
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
     assert!(
         out.status.success(),
         "git {args:?} failed: {}",
@@ -19,7 +23,16 @@ fn repo() -> tempfile::TempDir {
     git(dir.path(), &["init", "-q"]);
     git(
         dir.path(),
-        &["-c", "user.email=t@t", "-c", "user.name=t", "commit", "--allow-empty", "-qm", "chore: init"],
+        &[
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "user.name=t",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "chore: init",
+        ],
     );
     dir
 }

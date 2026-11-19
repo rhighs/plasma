@@ -609,15 +609,18 @@ impl Reader {
     }
 
     pub fn events_with(&self, kind: &str) -> Result<Vec<Event>> {
-        let mut stmt = self
-            .conn
-            .prepare_cached(&format!("{EVENT_SELECT} WHERE type = ?1 ORDER BY stream_seq"))?;
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "{EVENT_SELECT} WHERE type = ?1 ORDER BY stream_seq"
+        ))?;
         collect(stmt.query([kind])?)
     }
 
     /// Whether an event with this id exists.
     pub fn has(&self, id: &str) -> Result<bool> {
-        match self.conn.query_row("SELECT 1 FROM events WHERE id = ?1", [id], |_| Ok(())) {
+        match self
+            .conn
+            .query_row("SELECT 1 FROM events WHERE id = ?1", [id], |_| Ok(()))
+        {
             Ok(()) => Ok(true),
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(false),
             Err(e) => Err(Error::Sqlite(e)),

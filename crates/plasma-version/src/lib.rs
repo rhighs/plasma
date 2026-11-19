@@ -22,10 +22,16 @@ pub struct Info {
 /// around `dir` (a build script's working directory is the package root).
 pub fn derive(dir: &Path, pkg_version: &str) -> Info {
     let Some(root) = repository(dir) else {
-        return Info { version: pkg_version.to_owned(), root: None };
+        return Info {
+            version: pkg_version.to_owned(),
+            root: None,
+        };
     };
     let version = dev_version(pkg_version, &root).unwrap_or_else(|| pkg_version.to_owned());
-    Info { version, root: Some(root) }
+    Info {
+        version,
+        root: Some(root),
+    }
 }
 
 /// The build-script entry point: derives the version for this package and
@@ -64,7 +70,11 @@ fn git_dirs(root: &Path) -> Vec<PathBuf> {
             continue;
         };
         let dir = PathBuf::from(dir.trim());
-        let dir = if dir.is_absolute() { dir } else { root.join(dir) };
+        let dir = if dir.is_absolute() {
+            dir
+        } else {
+            root.join(dir)
+        };
         if !out.contains(&dir) {
             out.push(dir);
         }
@@ -73,7 +83,10 @@ fn git_dirs(root: &Path) -> Vec<PathBuf> {
 }
 
 fn src_dir(manifest: &str) -> String {
-    std::path::Path::new(manifest).join("src").display().to_string()
+    std::path::Path::new(manifest)
+        .join("src")
+        .display()
+        .to_string()
 }
 
 fn repository(dir: &Path) -> Option<PathBuf> {
@@ -96,9 +109,15 @@ fn dev_version(pkg_version: &str, root: &Path) -> Option<String> {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let out = Command::new("git").args(args).current_dir(dir).output().ok()?;
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .ok()?;
     if !out.status.success() {
         return None;
     }
-    String::from_utf8(out.stdout).ok().map(|text| text.trim().to_owned())
+    String::from_utf8(out.stdout)
+        .ok()
+        .map(|text| text.trim().to_owned())
 }

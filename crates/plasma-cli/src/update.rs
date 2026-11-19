@@ -21,7 +21,10 @@ pub async fn main(args: &[String]) -> Result<u8, String> {
     let data = plasma_store::default_dir().ok_or("set HOME or XDG_DATA_HOME")?;
     let dir = data.join("repo");
     let head = sync(&dir, REPO)?;
-    println!("plasma: dev checkout at {} ({head}); building and installing", dir.display());
+    println!(
+        "plasma: dev checkout at {} ({head}); building and installing",
+        dir.display()
+    );
     build_and_install(&dir)?;
     restart().await?;
     Ok(0)
@@ -37,7 +40,10 @@ fn sync(dir: &Path, origin: &str) -> Result<String, String> {
         if let Some(parent) = dir.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         }
-        git(dir.parent().unwrap_or(dir), &["clone", origin, &dir.to_string_lossy()])?;
+        git(
+            dir.parent().unwrap_or(dir),
+            &["clone", origin, &dir.to_string_lossy()],
+        )?;
     }
     git(dir, &["rev-parse", "--short=10", "HEAD"])
 }
@@ -98,8 +104,16 @@ mod tests {
     use super::*;
 
     fn git(dir: &Path, args: &[&str]) -> String {
-        let out = Command::new("git").args(args).current_dir(dir).output().unwrap();
-        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         String::from_utf8(out.stdout).unwrap().trim().to_owned()
     }
 
@@ -111,7 +125,15 @@ mod tests {
         git(dir.path(), &["add", "f"]);
         git(
             dir.path(),
-            &["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "chore: one"],
+            &[
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "user.name=t",
+                "commit",
+                "-qm",
+                "chore: one",
+            ],
         );
         let head = git(dir.path(), &["rev-parse", "--short=10", "HEAD"]);
         (dir, head)
@@ -135,7 +157,18 @@ mod tests {
         sync(&repo, src.path().to_str().unwrap()).unwrap();
         std::fs::write(src.path().join("f"), "two").unwrap();
         git(src.path(), &["add", "f"]);
-        git(src.path(), &["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "chore: two"]);
+        git(
+            src.path(),
+            &[
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "user.name=t",
+                "commit",
+                "-qm",
+                "chore: two",
+            ],
+        );
         let head = git(src.path(), &["rev-parse", "--short=10", "HEAD"]);
         assert_eq!(sync(&repo, src.path().to_str().unwrap()).unwrap(), head);
         assert_eq!(std::fs::read_to_string(repo.join("f")).unwrap(), "two");
@@ -144,7 +177,10 @@ mod tests {
     #[test]
     fn sync_reports_a_bad_origin() {
         let dst = tempfile::tempdir().unwrap();
-        let err = sync(&dst.path().join("repo"), dst.path().join("nope").to_str().unwrap());
+        let err = sync(
+            &dst.path().join("repo"),
+            dst.path().join("nope").to_str().unwrap(),
+        );
         assert!(err.is_err());
     }
 }

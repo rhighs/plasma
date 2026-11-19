@@ -241,7 +241,10 @@ fn events_with_reads_only_the_requested_kind_in_stream_order() -> R {
 
     let events = store.reader()?.events_with("workflow.linked")?;
     assert_eq!(
-        events.iter().map(|event| event.id.as_str()).collect::<Vec<_>>(),
+        events
+            .iter()
+            .map(|event| event.id.as_str())
+            .collect::<Vec<_>>(),
         ["e2", "e4"]
     );
     Ok(())
