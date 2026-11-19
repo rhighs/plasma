@@ -47,6 +47,15 @@ const EVENT_SELECT: &str =
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// The statement behind `Reader::aggregate_of`, exported for
+/// `tests/read_plan.rs`, which keeps it probing the `(type, aggregate_id)`
+/// index instead of the aggregate's own rows.
+pub const AGGREGATE_OF_SQL: &str = "SELECT stream_seq, id, aggregate_id, aggregate_seq, type, version, data, created \
+     FROM events INDEXED BY events_type \
+     WHERE aggregate_id = ?1 \
+       AND type IN (SELECT value FROM json_each(?2)) \
+     ORDER BY aggregate_seq";
+
 #[derive(Debug)]
 pub enum Error {
     Locked(PathBuf),
@@ -559,10 +568,11 @@ impl Reader {
     }
 
     pub fn aggregate_of(&self, id: &str, kinds: &[&str]) -> Result<Vec<Event>> {
-        let mut stmt = self.conn.prepare_cached(&format!(
-            "{EVENT_SELECT} WHERE aggregate_id = ?1
-             AND type IN (SELECT value FROM json_each(?2)) ORDER BY aggregate_seq"
-        ))?;
+        // See AGGREGATE_OF_SQL: without the forced index the planner prefers the
+        // (aggregate_id, aggregate_seq) unique index and fetches every row of
+        // the aggregate to apply the kind filter in C — a full history walk per
+        // call on a large session.
+        let mut stmt = self.conn.prepare_cached(AGGREGATE_OF_SQL)?;
         collect(stmt.query(params![id, serde_json::to_string(kinds)?])?)
     }
 
