@@ -471,7 +471,12 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
                 let data: Vec<Value> = all
                     .iter()
                     .take(limit.unwrap_or(all.len()))
-                    .map(|s| Ok(view::session(s, &view::totals(&r.usage_events(&s.id)?))))
+                    .map(|s| {
+                        Ok(view::session(
+                            s,
+                            &view::totals(&r.aggregate_of(&s.id, &view::USAGE_KINDS)?),
+                        ))
+                    })
                     .collect::<Result<_, ApiErr>>()?;
                 Ok(json!({ "data": data, "cursor": {} }))
             })
@@ -790,7 +795,10 @@ impl App {
                 .session(&sid)?
                 .val
                 .ok_or_else(|| missing(&format!("unknown session {sid}")))?;
-            Ok(view::session(&s, &view::totals(&r.usage_events(&sid)?)))
+            Ok(view::session(
+                &s,
+                &view::totals(&r.aggregate_of(&sid, &view::USAGE_KINDS)?),
+            ))
         })
         .await
     }
@@ -801,7 +809,7 @@ impl App {
         }
         let child = t.session_id.clone();
         let usage = self
-            .blocking(move |r| Ok(view::totals(&r.usage_events(&child)?)))
+            .blocking(move |r| Ok(view::totals(&r.aggregate_of(&child, &view::USAGE_KINDS)?)))
             .await?;
         Ok(view::task(&t, Some(&usage)))
     }
@@ -831,10 +839,14 @@ impl App {
     async fn request(&self, sid: &str, rid: &str) -> Result<Option<Value>, ApiErr> {
         let (sid, rid) = (sid.to_owned(), rid.to_owned());
         self.blocking(move |r| {
-            Ok(view::open_requests(&r.aggregate(&sid)?)
-                .into_iter()
-                .find(|e| e.data.get("request_id").and_then(Value::as_str) == Some(rid.as_str()))
-                .map(|e| e.data.clone()))
+            Ok(
+                view::open_requests(&r.aggregate_of(&sid, &view::REQUEST_KINDS)?)
+                    .into_iter()
+                    .find(|e| {
+                        e.data.get("request_id").and_then(Value::as_str) == Some(rid.as_str())
+                    })
+                    .map(|e| e.data.clone()),
+            )
         })
         .await
     }
@@ -860,7 +872,7 @@ impl App {
 }
 
 fn requests(r: &Reader, sid: &str, kind: &str) -> Result<Vec<Value>, ApiErr> {
-    let evs = r.aggregate(sid)?;
+    let evs = r.aggregate_of(sid, &view::REQUEST_KINDS)?;
     Ok(view::open_requests(&evs)
         .into_iter()
         .filter(|e| e.data.get("type").and_then(Value::as_str) == Some(kind))

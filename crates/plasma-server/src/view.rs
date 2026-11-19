@@ -391,6 +391,14 @@ pub fn error(kind: &str, msg: Option<&Value>) -> Value {
     })
 }
 
+pub const USAGE_KINDS: [&str; 3] = [kind::STEP_FINISHED, kind::STEP_FAILED, kind::TURN_FINISHED];
+
+pub const REQUEST_KINDS: [&str; 3] = [
+    kind::REQUEST_OPENED,
+    kind::REQUEST_RESOLVED,
+    kind::TURN_FINISHED,
+];
+
 /// Requests opened and not yet resolved, oldest first.
 pub fn open_requests(evs: &[Event]) -> Vec<&Event> {
     let mut open: Vec<&Event> = Vec::new();

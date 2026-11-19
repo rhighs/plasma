@@ -558,12 +558,12 @@ impl Reader {
         collect(stmt.query([id])?)
     }
 
-    pub fn usage_events(&self, id: &str) -> Result<Vec<Event>> {
+    pub fn aggregate_of(&self, id: &str, kinds: &[&str]) -> Result<Vec<Event>> {
         let mut stmt = self.conn.prepare_cached(&format!(
             "{EVENT_SELECT} WHERE aggregate_id = ?1
-             AND type IN ('step.finished', 'step.failed', 'turn.finished') ORDER BY aggregate_seq"
+             AND type IN (SELECT value FROM json_each(?2)) ORDER BY aggregate_seq"
         ))?;
-        collect(stmt.query([id])?)
+        collect(stmt.query(params![id, serde_json::to_string(kinds)?])?)
     }
 
     /// The aggregates that have at least one event of `kind`.
