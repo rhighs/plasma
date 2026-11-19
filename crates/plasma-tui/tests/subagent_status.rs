@@ -418,3 +418,54 @@ fn matching_slugs_show_session_ids_in_the_panel_and_transcript() {
         assert_eq!(blocks[index].task.slug.as_deref(), Some("reviewer"));
     }
 }
+
+#[test]
+fn an_idle_child_row_shows_its_task_outcome() {
+    use plasma_tui_core::overlay::agent_rows;
+    use plasma_tui_core::workflow::RowState;
+    let mut state = fixture::ready();
+    update(
+        &mut state,
+        Msg::TasksLoaded {
+            session_id: "ses_1".into(),
+            tasks: vec![
+                fixture::task(
+                    "done",
+                    "ses_1",
+                    "ses_c",
+                    "done",
+                    TaskStatus::Completed,
+                    100.0,
+                    200.0,
+                ),
+                fixture::task(
+                    "failed",
+                    "ses_1",
+                    "ses_d",
+                    "failed",
+                    TaskStatus::Failed,
+                    100.0,
+                    200.0,
+                ),
+            ],
+        },
+    );
+    for id in ["ses_c", "ses_d"] {
+        update(
+            &mut state,
+            Msg::SessionLoaded(Box::new(fixture::session(id, Some("ses_1"), 100.0))),
+        );
+    }
+    let mut states: Vec<(String, RowState)> = agent_rows(&state)
+        .into_iter()
+        .map(|row| (row.id, row.state))
+        .collect();
+    states.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        states,
+        [
+            ("ses_c".to_string(), RowState::Completed),
+            ("ses_d".to_string(), RowState::Failed)
+        ]
+    );
+}

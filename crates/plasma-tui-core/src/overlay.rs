@@ -648,7 +648,12 @@ pub fn agent_rows(state: &AppState) -> Vec<Row> {
             .detail(summary.agent.clone().unwrap_or_else(|| "agent".to_string()))
             .state(match summary.status {
                 crate::session::SessionStatus::Running => RowState::Running,
-                crate::session::SessionStatus::Idle => RowState::Idle,
+                crate::session::SessionStatus::Idle => state
+                    .workflow
+                    .tasks()
+                    .filter(|task| task.session_id.as_deref() == Some(summary.id.as_str()))
+                    .max_by(|a, b| a.time.updated.total_cmp(&b.time.updated))
+                    .map_or(RowState::Idle, |task| task_state(task.status)),
             })
             .usage(summary.cost, summary.updated)
         })
