@@ -48,6 +48,7 @@ fn is_event(value: &str) -> bool {
         "config"
             | "form"
             | "location"
+            | "model"
             | "permission"
             | "server"
             | "session"

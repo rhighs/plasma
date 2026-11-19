@@ -105,6 +105,7 @@ fn reconnect_freezes_timers_clears_live_and_refetches() -> Test {
                 run_id: "wfr_1".to_string()
             },
             Effect::FetchActive { generation: 2 },
+            Effect::FetchModelSelection,
         ]
     );
     // Resume: the clock advances again.

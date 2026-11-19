@@ -117,7 +117,6 @@ fn pending_layout_is_safe_for_zero_and_offset_rectangles() {
             let area = Rect::new(4, 7, width, height);
             let view = layout::viewport_with_pending(area, 100, 100, true, 100, 100);
             let rects = [
-                view.agents,
                 view.tail,
                 view.request,
                 view.live,
@@ -125,6 +124,7 @@ fn pending_layout_is_safe_for_zero_and_offset_rectangles() {
                 view.rule,
                 view.prompt,
                 view.bottom,
+                view.agents,
                 view.status,
             ];
             for rect in rects {

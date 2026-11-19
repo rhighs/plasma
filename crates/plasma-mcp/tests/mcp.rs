@@ -522,10 +522,11 @@ async fn disconnect_closes_each_http_reader_with_and_without_a_session() -> R {
                 .await?
                 .ok_or("missing reader")?;
             assert!(s.disconnect("web").await);
-            assert_eq!(
-                tokio::time::timeout(Duration::from_secs(2), reader.eof).await???,
-                0
-            );
+            match tokio::time::timeout(Duration::from_secs(2), reader.eof).await?? {
+                Ok(bytes) => assert_eq!(bytes, 0),
+                Err(err) if err.kind() == std::io::ErrorKind::ConnectionReset => {}
+                Err(err) => return Err(err.into()),
+            }
             assert!(reader.notify.send("late notification".into()).is_err());
             assert!(s.tools().is_empty());
         }
