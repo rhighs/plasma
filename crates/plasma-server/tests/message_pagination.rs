@@ -147,3 +147,159 @@ async fn http_pages_match_the_full_transcript_without_providers() -> Test {
     server.await??;
     Ok(())
 }
+
+#[tokio::test]
+async fn restart_terminalizes_unfinished_tools_before_ending_the_turn() -> Test {
+    let dir = tempfile::tempdir()?;
+    let data = dir.path().join("data");
+    let mut store = Store::open(&data)?;
+    let event = |id: &str, kind: &str, data: Value| NewEvent {
+        id: id.into(),
+        aggregate_id: "s".into(),
+        kind: kind.into(),
+        version: 1,
+        data,
+    };
+    let mut events = vec![
+        event(
+            "parent",
+            kind::SESSION_CREATED,
+            json!({"title": "parent", "directory": dir.path()}),
+        ),
+        event(
+            "session",
+            kind::SESSION_CREATED,
+            json!({"title": "child", "parent_id": "parent", "directory": dir.path()}),
+        ),
+        event(
+            "turn",
+            plasma_kernel::kind::TURN_STARTED,
+            json!({"turn_id": "t"}),
+        ),
+        event(
+            "running",
+            kind::SESSION_UPDATED,
+            json!({"status": "running", "claim": {"turn_id": "t"}}),
+        ),
+        event(
+            "step",
+            plasma_kernel::kind::STEP_STARTED,
+            json!({"turn_id": "t", "step": 1, "message_id": "m"}),
+        ),
+        event(
+            "message",
+            kind::MESSAGE_CREATED,
+            json!({"id": "m", "role": "assistant", "turn_id": "t", "step": 1}),
+        ),
+    ];
+    events[0].aggregate_id = "parent".into();
+    let tool_data = |id: &str, status: &str, output: Option<&str>| {
+        let mut data =
+            json!({"call_id": id, "name": "read", "input": {"path": id}, "status": status});
+        if let Some(output) = output {
+            data["output"] = json!(output);
+        }
+        data
+    };
+    for (id, status, output) in [
+        ("done", "completed", Some("saved result")),
+        ("failed", "error", Some("original error")),
+        ("waiting", "pending", None),
+        ("active", "running", None),
+    ] {
+        events.push(event(
+            id,
+            kind::MESSAGE_PART_UPDATED,
+            json!({
+                "message_id": "m", "id": id, "kind": "tool", "data": tool_data(id, status, output),
+            }),
+        ));
+    }
+    store.append(events)?;
+    let reader = store.reader()?;
+    let before = reader.aggregate("s")?.len();
+    drop(store);
+
+    let cfg = || Config::new(Vec::new(), dir.path().join("creds"));
+    let kernel = Kernel::open(&data, cfg())?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}/api/session/s/message", listener.local_addr()?);
+    let stop = CancellationToken::new();
+    let (clients, _) = tokio::sync::watch::channel(0);
+    let server = tokio::spawn(plasma_server::serve(
+        kernel.clone(),
+        listener,
+        plasma_server::Opts {
+            dir: dir.path().to_string_lossy().into_owned(),
+            password: "pw".into(),
+            version: "test".into(),
+            model: None,
+            config: None,
+            cells: dir.path().join("cells"),
+            oauth: plasma_provider::OAuth::default(),
+            clients,
+        },
+        stop.clone(),
+    ));
+    let response = reqwest::Client::new()
+        .get(url)
+        .basic_auth("plasma", Some("pw"))
+        .send()
+        .await?
+        .error_for_status()?;
+    let page: Value = serde_json::from_slice(&response.bytes().await?)?;
+    stop.cancel();
+    server.await??;
+    kernel.shutdown().await;
+    drop(kernel);
+
+    let tools = page["data"][0]["content"].as_array().unwrap();
+    assert_eq!(tools.len(), 4);
+    for (tool, (id, status, output)) in tools.iter().zip([
+        ("done", "completed", "saved result"),
+        ("failed", "error", "original error"),
+        ("waiting", "error", "interrupted by restart"),
+        ("active", "error", "interrupted by restart"),
+    ]) {
+        assert_eq!(tool["type"], "tool");
+        assert_eq!(tool["id"], id);
+        assert_eq!(tool["name"], "read");
+        assert_eq!(tool["state"]["input"], json!({"path": id}));
+        assert_eq!(tool["state"]["status"], status);
+        let text = if status == "completed" {
+            &tool["state"]["content"][0]["text"]
+        } else {
+            &tool["state"]["error"]["message"]
+        };
+        assert_eq!(text, output);
+    }
+
+    let recovered = reader.aggregate("s")?;
+    let appended = &recovered[before..];
+    assert_eq!(
+        appended.iter().map(|e| e.kind.as_str()).collect::<Vec<_>>(),
+        [
+            kind::MESSAGE_PART_UPDATED,
+            kind::MESSAGE_PART_UPDATED,
+            plasma_kernel::kind::STEP_FAILED,
+            plasma_kernel::kind::TURN_FINISHED,
+            kind::SESSION_UPDATED,
+        ]
+    );
+    for (e, id) in appended.iter().zip(["waiting", "active"]) {
+        assert_eq!(
+            e.data,
+            json!({"message_id": "m", "id": id, "kind": "tool",
+            "data": tool_data(id, "error", Some("interrupted by restart"))})
+        );
+    }
+    assert_eq!(appended[2].data["by"], "restart");
+    assert_eq!(appended[3].data["reason"], "interrupted");
+    assert_eq!(appended[4].data["status"], "idle");
+
+    let kernel = Kernel::open(&data, cfg())?;
+    let reopened = reader.aggregate("s")?;
+    assert_eq!(reopened.len(), recovered.len());
+    kernel.shutdown().await;
+    Ok(())
+}

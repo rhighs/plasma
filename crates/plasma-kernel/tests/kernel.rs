@@ -735,6 +735,92 @@ async fn a_restart_marks_the_turn_interrupted_and_resumes_it() -> Test {
 }
 
 #[tokio::test]
+async fn a_restart_ends_unfinished_tool_parts_as_interrupted() -> Test {
+    let e = env()?;
+    let cfg = Config::new(Vec::new(), e.data.join("credentials"));
+    let k = Kernel::open(&e.data, cfg.clone())?;
+    let parent = session(&k, &e).await?;
+    let sid = k
+        .create(NewSession {
+            parent_id: Some(parent),
+            directory: e.work.display().to_string(),
+            ..NewSession::default()
+        })
+        .await?;
+    k.shutdown().await;
+    drop(k);
+
+    let event = |id: &str, kind: &str, data| plasma_store::NewEvent {
+        id: id.into(),
+        aggregate_id: sid.clone(),
+        kind: kind.into(),
+        version: 1,
+        data,
+    };
+    let mut seed = vec![
+        event(
+            "claim",
+            kind::SESSION_UPDATED,
+            json!({"status": "running", "claim": {"turn_id": "turn"}}),
+        ),
+        event("turn", kind::TURN_STARTED, json!({"turn_id": "turn"})),
+        event(
+            "step",
+            kind::STEP_STARTED,
+            json!({"turn_id": "turn", "step": 1, "message_id": "msg"}),
+        ),
+        event(
+            "message",
+            kind::MESSAGE_CREATED,
+            json!({"id": "msg", "role": "assistant"}),
+        ),
+    ];
+    let parts: Vec<_> = ["completed", "error", "pending", "running"]
+        .into_iter()
+        .map(|status| {
+            let mut data = json!({"call_id": status, "name": "fixture", "input": {"arg": status}, "status": status});
+            if matches!(status, "completed" | "error") {
+                data["output"] = json!("original result");
+            }
+            seed.push(event(status, kind::MESSAGE_PART_UPDATED, json!({"message_id": "msg", "id": status, "kind": "tool", "data": data})));
+            data
+        })
+        .collect();
+    let mut store = plasma_store::Store::open(&e.data)?;
+    let seeded = store.append(seed)?.len();
+    drop(store);
+
+    let k = Kernel::open(&e.data, cfg.clone())?;
+    let mut expected = parts;
+    for data in &mut expected[2..] {
+        data["status"] = json!("error");
+        data["output"] = json!("interrupted by restart");
+    }
+    assert_eq!(tool_parts(&k, &sid).await?, expected);
+    let evs = events(&k, &sid).await?;
+    let recovered: Vec<_> = evs[1 + seeded..].iter().map(|e| e.kind.as_str()).collect();
+    assert_eq!(
+        recovered,
+        [
+            kind::MESSAGE_PART_UPDATED,
+            kind::MESSAGE_PART_UPDATED,
+            kind::STEP_FAILED,
+            kind::TURN_FINISHED,
+            kind::SESSION_UPDATED
+        ]
+    );
+    assert_eq!(evs.last().ok_or("no idle event")?.data["status"], "idle");
+    k.shutdown().await;
+    drop(k);
+
+    let k = Kernel::open(&e.data, cfg)?;
+    assert_eq!(events(&k, &sid).await?, evs);
+    assert_eq!(tool_parts(&k, &sid).await?, expected);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_model_switch_applies_at_the_next_step() -> Test {
     let e = env()?;
     let (url, bodies) = serve(vec![

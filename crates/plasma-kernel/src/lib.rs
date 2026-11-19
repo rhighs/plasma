@@ -426,8 +426,10 @@ impl Kernel {
         let hooks = hooks(&cfg)?;
         let mut store = Store::open(dir)?;
         pin_legacy_session_models(&mut store, cfg.model.as_deref())?;
-        let mut queued = recover(&mut store)?;
+        // Resumed subagents answer their parent's agent call before recover
+        // settles the tool calls no task will finish.
         let resume = task::recover(&mut store)?;
+        let mut queued = recover(&mut store)?;
         workflow::recover(&mut store)?;
         queued.extend(notify::recover(&mut store)?);
         let read = store.reader()?;
@@ -1694,6 +1696,17 @@ fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
                 })
                 .unwrap_or(Value::Null);
             let mut out = Vec::new();
+            for m in read.messages(&s.id)?.val {
+                for p in m.parts.into_iter().filter(|p| {
+                    p.kind == "tool"
+                        && matches!(p.data["status"].as_str(), Some("pending" | "running"))
+                }) {
+                    let mut data = p.data;
+                    data["status"] = json!("error");
+                    data["output"] = json!("interrupted by restart");
+                    out.push(turn::part(&s.id, &m.id, &p.id, "tool", data));
+                }
+            }
             if let Some(open) = evs
                 .iter()
                 .rev()
