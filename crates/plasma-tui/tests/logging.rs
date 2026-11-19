@@ -18,6 +18,50 @@ fn directory(label: &str) -> Result<PathBuf, std::io::Error> {
     Ok(path)
 }
 
+#[test]
+fn successful_turn_does_not_touch_diagnostic_log() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = directory("turn")?;
+    let path = dir.join("tui.log");
+    let logger = Logger::new(path.clone(), false, MAX_LOG_BYTES);
+    logger.event("connection Connected");
+    let before = std::fs::read_to_string(&path)?;
+    let mtime = std::fs::metadata(&path)?.modified()?;
+    let log = |kind, status| -> Result<(), serde_json::Error> {
+        logger.session_event(&serde_json::from_value(serde_json::json!({
+            "id": "event", "type": kind, "data": {
+                "sessionID": "fixture", "status": {"type": status}, "error": "not logged"
+            }
+        }))?);
+        Ok(())
+    };
+    log("session.execution.started", "")?;
+    log("session.status", "busy")?;
+    log("session.execution.succeeded", "")?;
+    log("session.status", "idle")?;
+    assert_eq!(std::fs::read_to_string(&path)?, before);
+    assert_eq!(std::fs::metadata(&path)?.modified()?, mtime);
+
+    log("session.status", "retry")?;
+    log("session.execution.failed", "")?;
+    log("session.execution.interrupted", "")?;
+    let after = std::fs::read_to_string(&path)?;
+    let events: Vec<_> = after[before.len()..]
+        .lines()
+        .filter_map(|line| line.split_once(' ').map(|(_, event)| event))
+        .collect();
+    assert_eq!(
+        events,
+        [
+            "event session.status fixture",
+            "event session.execution.failed fixture",
+            "event session.execution.interrupted fixture",
+        ]
+    );
+    std::fs::remove_file(path)?;
+    std::fs::remove_dir(dir)?;
+    Ok(())
+}
+
 // Windows has no mode bits to assert; the profile ACL is the boundary there.
 #[cfg(unix)]
 fn mode(path: &std::path::Path) -> u32 {

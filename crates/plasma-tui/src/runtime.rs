@@ -1846,21 +1846,8 @@ impl Runtime {
         if let Msg::Connection { status, .. } = &msg {
             self.log.event(&format!("connection {status:?}"));
         }
-        // These lines carry the event type and session id only, never a
-        // transcript body.
-        if let Msg::Event(event) = &msg
-            && (event.event_type.starts_with("session.execution")
-                || event.event_type == "session.status")
-        {
-            self.log.event(&format!(
-                "event {} {}",
-                event.event_type,
-                event
-                    .data
-                    .get("sessionID")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("-")
-            ));
+        if let Msg::Event(event) = &msg {
+            self.log.session_event(event);
         }
         if matches!(
             &msg,

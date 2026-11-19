@@ -64,6 +64,26 @@ impl Logger {
         let _ = self.append(&line);
     }
 
+    /// Log execution problems, not the routine lifecycle of every prompt.
+    /// Reading this log during a session shouldn't make every successful
+    /// turn change it again.
+    pub fn session_event(&self, event: &plasma_protocol::Event) {
+        let kind = event.event_type.as_str();
+        match kind {
+            "session.execution.started" | "session.execution.succeeded" => return,
+            "session.status"
+                if matches!(event.data["status"]["type"].as_str(), Some("busy" | "idle")) =>
+            {
+                return;
+            }
+            "session.status" => {}
+            _ if kind.starts_with("session.execution") => {}
+            _ => return,
+        }
+        let sid = event.data["sessionID"].as_str().unwrap_or("-");
+        self.event(&format!("event {kind} {sid}"));
+    }
+
     /// Append a transcript body. Off by default, and still redacted.
     pub fn transcript(&self, body: &str) {
         if !self.transcript {
