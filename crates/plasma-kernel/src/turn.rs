@@ -24,7 +24,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     AgentSpec, Error, Invocation, Job, Kernel, Lifecycle, Pending, Resolved, Result, agent,
-    compact, ev, history, id, kind, model_ref, prompt, session_errors, session_resume, skills,
+    compact, ev, id, kind, model_ref, prompt, session_errors, session_resume, skills,
 };
 
 /// Retries come from [`plasma_agent::retry_wait`]. Nothing of a failed
@@ -553,8 +553,7 @@ impl Kernel {
 
     async fn stamps(&self, sid: &str) -> Result<BTreeMap<PathBuf, u64>> {
         let sid = sid.to_owned();
-        self.query(move |r| Ok(history::stamps(&r.messages(&sid)?.val)))
-            .await
+        self.query(move |r| Ok(r.stamps(&sid)?)).await
     }
 
     /// A file this session read or wrote that has changed on disk since gets

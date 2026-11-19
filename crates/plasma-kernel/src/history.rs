@@ -1,6 +1,3 @@
-use std::collections::BTreeMap;
-use std::path::PathBuf;
-
 use plasma_provider::{Message, Part, Role};
 use serde_json::{Value, json};
 
@@ -176,19 +173,6 @@ pub(crate) fn read_before(msgs: &[plasma_store::Message], path: &str, text: &str
         }
     }
     None
-}
-
-/// The `mtime` each file had when this session's newest read, write, edit or
-/// change reminder of it saw it, by resolved path, over the whole session.
-pub(crate) fn stamps(msgs: &[plasma_store::Message]) -> BTreeMap<PathBuf, u64> {
-    msgs.iter()
-        .filter(|m| m.data.get("denied").and_then(Value::as_bool) != Some(true))
-        .flat_map(|m| &m.parts)
-        .filter_map(|p| {
-            let f = p.data.get("file")?;
-            Some((PathBuf::from(f["path"].as_str()?), f["mtime"].as_u64()?))
-        })
-        .collect()
 }
 
 fn clearable(p: &plasma_store::Part) -> bool {

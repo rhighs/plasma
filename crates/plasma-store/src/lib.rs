@@ -4,13 +4,16 @@
 //! lock file. Readers open their own read-only connections, so snapshot and
 //! SSE reads never wait on the writer under WAL.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, ErrorCode, OpenFlags, Row, Transaction, TransactionBehavior, params};
+use rusqlite::{
+    Connection, ErrorCode, OpenFlags, OptionalExtension, Row, Transaction, TransactionBehavior,
+    params,
+};
 use serde_json::Value;
 
 mod incident;
@@ -42,6 +45,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0003_session_metadata.sql"),
     include_str!("../migrations/0004_event_type.sql"),
     include_str!("../migrations/0005_agent_slug.sql"),
+    include_str!("../migrations/0006_files.sql"),
 ];
 const EVENT_SELECT: &str =
     "SELECT stream_seq, id, aggregate_id, aggregate_seq, type, version, data, created FROM events";
@@ -304,7 +308,7 @@ impl Store {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute_batch(
             "DELETE FROM sessions; DELETE FROM messages; DELETE FROM message_parts;
-             DELETE FROM grants; UPDATE aggregates SET deleted = 0;",
+             DELETE FROM grants; DELETE FROM files; UPDATE aggregates SET deleted = 0;",
         )?;
         {
             let mut stmt = tx.prepare(&format!("{EVENT_SELECT} ORDER BY stream_seq"))?;
@@ -564,6 +568,57 @@ impl Reader {
         })
     }
 
+    /// The `mtime` each file had when this session's newest read, write, edit
+    /// or change reminder of it saw it, from the `files` projection.
+    pub fn stamps(&self, session: &str) -> Result<BTreeMap<PathBuf, u64>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT path, mtime FROM files WHERE session_id = ?1")?;
+        let rows = stmt.query_map([session], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+        })?;
+        let mut out = BTreeMap::new();
+        for row in rows {
+            let (path, mtime) = row?;
+            if let Ok(mtime) = u64::try_from(mtime) {
+                out.insert(PathBuf::from(path), mtime);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The newest assistant message's first text part, read from the
+    /// projection instead of the whole transcript.
+    pub fn final_text(&self, session: &str) -> Result<Option<String>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT json_extract(p.data, '$.text') FROM message_parts p
+             JOIN messages m ON m.id = p.message_id
+             WHERE m.session_id = ?1 AND m.role = 'assistant' AND p.kind = 'text'
+                 AND json_type(p.data, '$.text') = 'text'
+             ORDER BY m.ord DESC, p.ord LIMIT 1",
+        )?;
+        let text = stmt
+            .query_row([session], |r| r.get::<_, Option<String>>(0))
+            .optional()?;
+        Ok(text.flatten())
+    }
+
+    /// The read plan of `final_text`, so a test can hold the line against a
+    /// full scan.
+    #[cfg(test)]
+    pub(crate) fn final_text_plan(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "EXPLAIN QUERY PLAN {}",
+            "SELECT json_extract(p.data, '$.text') FROM message_parts p
+             JOIN messages m ON m.id = p.message_id
+             WHERE m.session_id = ?1 AND m.role = 'assistant' AND p.kind = 'text'
+                 AND json_type(p.data, '$.text') = 'text'
+             ORDER BY m.ord DESC, p.ord LIMIT 1"
+        ))?;
+        let rows = stmt.query_map(["s"], |r| r.get::<_, String>(3))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
     /// `(tool, pattern)` allow grants kept for any of `scopes`.
     pub fn grants(&self, scopes: &[&str]) -> Result<Vec<(String, String)>> {
         let mut stmt = self.conn.prepare_cached(
@@ -783,4 +838,24 @@ fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // `final_text` runs per step on sessions with thousands of parts; a
+    // regression to a full scan would bring the busy-server slowdowns back.
+    #[test]
+    fn the_final_text_read_plan_walks_an_index_instead_of_scanning() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::open(dir.path())?;
+        for detail in store.reader()?.final_text_plan()? {
+            assert!(
+                !detail.starts_with("SCAN messages") && !detail.starts_with("SCAN p"),
+                "{detail}"
+            );
+        }
+        Ok(())
+    }
 }

@@ -98,6 +98,8 @@ pub(crate) fn apply(tx: &Transaction<'_>, ev: &Event) -> Result<()> {
                 .execute([sid])?;
             tx.prepare_cached("DELETE FROM grants WHERE scope = ?1")?
                 .execute([sid])?;
+            tx.prepare_cached("DELETE FROM files WHERE session_id = ?1")?
+                .execute([sid])?;
             tx.prepare_cached("UPDATE aggregates SET deleted = 1 WHERE id = ?1")?
                 .execute([sid])?;
         }
@@ -123,6 +125,19 @@ pub(crate) fn apply(tx: &Transaction<'_>, ev: &Event) -> Result<()> {
                  ON CONFLICT (message_id, id) DO UPDATE SET kind = excluded.kind, data = excluded.data",
             )?
             .execute(params![d.message_id, d.id, ev.stream_seq, d.kind, serde_json::to_string(&d.data)?])?;
+            // A read, write, edit or change reminder records what a file's
+            // mtime was when this session saw it; the newest part wins.
+            if let (Some(path), Some(mtime)) = (
+                d.data["file"]["path"].as_str(),
+                d.data["file"]["mtime"].as_u64(),
+            ) {
+                let mtime = i64::try_from(mtime).unwrap_or(i64::MAX);
+                tx.prepare_cached(
+                    "INSERT INTO files (session_id, path, mtime) VALUES (?1, ?2, ?3)
+                     ON CONFLICT (session_id, path) DO UPDATE SET mtime = excluded.mtime",
+                )?
+                .execute(params![sid, path, mtime])?;
+            }
         }
         kind::SESSION_COMPACTED => {
             let d = Compacted::deserialize(&ev.data)?;

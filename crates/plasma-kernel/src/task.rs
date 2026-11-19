@@ -667,18 +667,8 @@ impl Kernel {
 
     async fn final_text(&self, sid: &str) -> Result<String> {
         let sid = sid.to_owned();
-        let msgs = self.query(move |r| Ok(r.messages(&sid)?.val)).await?;
-        Ok(msgs
-            .iter()
-            .rev()
-            .filter(|m| m.role == "assistant")
-            .find_map(|m| {
-                m.parts
-                    .iter()
-                    .find(|p| p.kind == "text")
-                    .and_then(|p| p.data.get("text")?.as_str().map(str::to_owned))
-            })
-            .unwrap_or_default())
+        self.query(move |r| Ok(r.final_text(&sid)?.unwrap_or_default()))
+            .await
     }
 
     fn last_error(&self, sid: &str) -> Result<String> {
