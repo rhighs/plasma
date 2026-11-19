@@ -14,6 +14,24 @@ fn event(id: &str, kind: &str, data: Value) -> NewEvent {
 }
 
 #[test]
+fn input_receipts_do_not_deserialize_unrelated_session_history() -> R {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    store.append(vec![
+        event("session", kind::SESSION_CREATED, json!({"title":"s","directory":"/tmp"})),
+        event("queued", "prompt.queued", json!({"request_id":"r"})),
+        event("unrelated", "unrelated.event", json!({})),
+    ])?;
+    let conn = rusqlite::Connection::open(dir.path().join("kernel.db"))?;
+    conn.execute("UPDATE events SET data = '{' WHERE id = 'unrelated'", [])?;
+    drop(conn);
+    let reader = store.reader()?;
+    let receipt = reader.input_at("s", "r", i64::MAX)?.val.ok_or("missing receipt")?;
+    assert_eq!(receipt["state"], "admitted");
+    Ok(())
+}
+
+#[test]
 fn receipts_replay_at_their_cursor_and_survive_rebuild_and_reopen() -> R {
     let dir = tempfile::tempdir()?;
     let mut store = Store::open(dir.path())?;

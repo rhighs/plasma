@@ -14,7 +14,9 @@ impl Reader {
     pub fn input_at(&self, sid: &str, rid: &str, seq: i64) -> Result<Snapshot<Option<Value>>> {
         self.snapshot(|tx| {
             let mut stmt = tx.prepare_cached(&format!(
-                "{} WHERE aggregate_id = ?1 AND stream_seq <= ?2 ORDER BY aggregate_seq",
+                "{} WHERE aggregate_id = ?1 AND stream_seq <= ?2
+                 AND type IN ('prompt.queued', 'input.updated', 'prompt.cancelled', 'message.created')
+                 ORDER BY aggregate_seq",
                 crate::EVENT_SELECT
             ))?;
             let events = crate::collect(stmt.query(rusqlite::params![sid, seq])?)?;
