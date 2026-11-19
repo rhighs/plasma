@@ -207,6 +207,104 @@ fn a_long_final_answer_stays_live_until_the_next_prompt_without_losing_rows() ->
 }
 
 #[test]
+fn an_inflight_history_page_cannot_reopen_a_finished_reply() -> Test {
+    let tool = fixture::tool_completed("call_1", "read", json!({}), "output", 1_200.0, 1_500.0);
+    let finished = fixture::assistant(
+        "msg_a",
+        1_100.0,
+        2_500.0,
+        vec![tool.clone(), fixture::text("The final answer.")],
+    );
+    let mut stale = finished.clone();
+    let plasma_protocol::SessionMessage::Assistant(message) = &mut stale else {
+        return Err("expected an assistant fixture".into());
+    };
+    message.content = vec![tool, fixture::text("The final")];
+    message.time.completed = None;
+    message.finish = None;
+    message.cost = None;
+    message.tokens = None;
+
+    let mut delayed = fixture::ready();
+    let mut live = fixture::ready();
+    for client in [&mut delayed, &mut live] {
+        fixture::load(client, vec![stale.clone()]);
+        let effects = update(
+            client,
+            Msg::Event(Box::new(fixture::event(
+                "evt_reset",
+                "stream.reset",
+                2_000.0,
+                json!(null),
+            ))),
+        );
+        assert!(effects.iter().any(|effect| matches!(
+            effect,
+            plasma_tui_core::Effect::FetchMessages { session_id, cursor: None, .. }
+                if session_id == "ses_1"
+        )));
+        update(
+            client,
+            Msg::Event(Box::new(fixture::event(
+                "evt_text",
+                "session.text.ended",
+                2_400.0,
+                json!({"sessionID":"ses_1", "assistantMessageID":"msg_a", "ordinal":0, "text":"The final answer."}),
+            ))),
+        );
+        update(
+            client,
+            Msg::Event(Box::new(fixture::event(
+                "evt_step",
+                "session.step.ended",
+                2_500.0,
+                json!({"sessionID":"ses_1", "assistantMessageID":"msg_a", "finish":"stop", "cost":0.02, "tokens":fixture::tokens()}),
+            ))),
+        );
+    }
+    fixture::load(&mut delayed, vec![stale]);
+    let mut fresh = fixture::ready();
+    fixture::load(&mut fresh, vec![finished]);
+
+    for (label, client) in [("live", &live), ("fresh", &fresh), ("delayed", &delayed)] {
+        let message = client
+            .transcript
+            .message("ses_1", "msg_a")
+            .ok_or("missing reply")?;
+        let plasma_tui_core::transcript::MessageKind::Assistant(assistant) = &message.kind else {
+            return Err("expected an assistant reply".into());
+        };
+        assert_eq!(assistant.completed, Some(2_500.0), "{label}");
+        assert_eq!(
+            assistant.finish,
+            Some(plasma_protocol::FinishReason::Stop),
+            "{label}"
+        );
+        assert_eq!(assistant.cost, Some(0.02), "{label}");
+        assert_eq!(
+            assistant.tokens.as_ref().map(|tokens| tokens.output),
+            Some(fixture::tokens().output),
+            "{label}"
+        );
+        let blocks = client.blocks();
+        assert!(blocks.iter().any(|block| {
+            block.complete && matches!(&block.kind, BlockKind::Text { text, .. } if text == "The final answer.")
+        }), "the final text must stay complete after a stale page");
+        for width in [40, 80] {
+            let plan = Renderer::new(theme()).plan(&blocks, &[], false, 5_000.0, width);
+            assert_eq!(plan.commit.len(), 1, "the finished tool run can commit");
+            assert_eq!(
+                all_text(&transcript::tail_lines(&plan))
+                    .matches("The final answer.")
+                    .count(),
+                1
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn a_streaming_answer_keeps_its_tool_run_live_until_it_finishes() -> Test {
     let mut state = fixture::ready();
     let mut answer = fixture::assistant(

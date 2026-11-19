@@ -1141,6 +1141,17 @@ impl Transcript {
                         }
                     }
                     incoming.streamed = live.streamed.or(incoming.streamed);
+                    if incoming.completed.is_none()
+                        && incoming.finish.is_none()
+                        && (live.completed.is_some() || live.finish.is_some())
+                    {
+                        incoming.completed = live.completed;
+                        incoming.finish = live.finish;
+                        incoming.cost = live.cost;
+                        incoming.tokens = live.tokens.clone();
+                        incoming.error = live.error.clone();
+                        incoming.retry = live.retry.clone();
+                    }
                 }
             }
             let admitted = &mut session.admitted;
