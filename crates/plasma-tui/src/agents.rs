@@ -107,17 +107,40 @@ pub fn panel(state: &AppState) -> AgentPanel {
     let Some(active) = state.active_session() else {
         return AgentPanel::default();
     };
+    let mut attached = HashMap::<&str, &TaskInfo>::new();
+    for task in state.workflow.tasks() {
+        if task.kind.as_deref() == Some("resumed")
+            && visible(task)
+            && let Some(id) = task.session_id.as_deref()
+        {
+            let preferred = attached.entry(id).or_insert(task);
+            if task
+                .time
+                .updated
+                .total_cmp(&preferred.time.updated)
+                .then_with(|| task.id.cmp(&preferred.id))
+                .is_gt()
+            {
+                *preferred = task;
+            }
+        }
+    }
     let mut root = active;
     let mut lineage = HashSet::new();
     while lineage.insert(root.to_string()) {
-        let parent = state
-            .sessions
+        let parent = attached
             .get(root)
-            .and_then(|session| session.parent_id.as_deref())
+            .map(|task| task.parent_id.as_str())
+            .or_else(|| {
+                state
+                    .sessions
+                    .get(root)
+                    .and_then(|session| session.parent_id.as_deref())
+            })
             .or_else(|| {
                 state.workflow.tasks().find_map(|task| {
                     (task.session_id.as_deref() == Some(root)
-                        && (task.kind.as_deref() != Some("resumed") || visible(task)))
+                        && task.kind.as_deref() != Some("resumed"))
                     .then_some(task.parent_id.as_str())
                 })
             });
@@ -128,7 +151,15 @@ pub fn panel(state: &AppState) -> AgentPanel {
     }
     let mut agents = Vec::new();
     let mut seen = HashSet::from([root.to_string()]);
-    collect(state, root, None, &lineage, &mut seen, &mut agents);
+    collect(
+        state,
+        root,
+        None,
+        &lineage,
+        &attached,
+        &mut seen,
+        &mut agents,
+    );
     if !agents.is_empty() {
         let summary = state.sessions.get(root);
         let (input, output) = step_usage(state, root).unwrap_or_default();
@@ -187,6 +218,7 @@ fn collect(
     parent: &str,
     indent: Option<&str>,
     lineage: &HashSet<String>,
+    attached: &HashMap<&str, &TaskInfo>,
     seen: &mut HashSet<String>,
     out: &mut Vec<AgentRow>,
 ) {
@@ -208,6 +240,15 @@ fn collect(
         started(left)
             .total_cmp(&started(right))
             .then_with(|| left.id.cmp(&right.id))
+    });
+    let mut cyclic = HashSet::new();
+    tasks.retain(|task| {
+        task.session_id.as_deref().is_none_or(|id| {
+            attached
+                .get(id)
+                .is_none_or(|preferred| preferred.id == task.id)
+                && (seen.insert(id.to_owned()) || (lineage.contains(id) && cyclic.insert(id)))
+        })
     });
     let total = tasks.len();
     for (index, task) in tasks.into_iter().enumerate() {
@@ -241,13 +282,23 @@ fn collect(
                 format!("{indent}{}", if last { "└─ " } else { "├─ " })
             }),
         });
-        if let Some(session_id) = &task.session_id
-            && seen.insert(session_id.clone())
+        if let Some(session_id) = task
+            .session_id
+            .as_ref()
+            .filter(|id| !cyclic.contains(id.as_str()))
         {
             let nested = indent.map_or_else(String::new, |indent| {
                 format!("{indent}{}", if last { "   " } else { "│  " })
             });
-            collect(state, session_id, Some(&nested), lineage, seen, out);
+            collect(
+                state,
+                session_id,
+                Some(&nested),
+                lineage,
+                attached,
+                seen,
+                out,
+            );
         }
     }
 }

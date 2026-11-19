@@ -388,6 +388,77 @@ fn the_default_agent_window_keeps_a_blocked_resume_visible() {
 }
 
 #[test]
+fn a_resumed_child_has_one_row_under_its_attachment() {
+    let mut state = fixture::ready();
+    let task =
+        |id, parent, child| fixture::task(id, parent, child, id, TaskStatus::Running, 100.0, 100.0);
+    let mut resume = task("resume", "ses_1", "attached");
+    resume.kind = Some("resumed".into());
+    for (parent, tasks) in [
+        ("ses_1", vec![task("native", "ses_1", "native"), resume]),
+        (
+            "native",
+            vec![
+                task("original", "native", "attached"),
+                task("sibling", "native", "sibling"),
+            ],
+        ),
+        ("attached", vec![task("child", "attached", "nested")]),
+    ] {
+        update(
+            &mut state,
+            Msg::TasksLoaded {
+                session_id: parent.into(),
+                tasks,
+            },
+        );
+    }
+    update(
+        &mut state,
+        Msg::SessionLoaded(Box::new(fixture::session(
+            "attached",
+            Some("native"),
+            100.0,
+        ))),
+    );
+    update(
+        &mut state,
+        Msg::SelectSession {
+            session_id: "attached".into(),
+        },
+    );
+    let panel = agents::panel(&state);
+    let rows: Vec<_> = panel
+        .agents
+        .iter()
+        .map(|row| (row.session_id.as_deref(), row.branch.as_str()))
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            (Some("ses_1"), ""),
+            (Some("native"), ""),
+            (Some("sibling"), "└─ "),
+            (Some("attached"), ""),
+            (Some("nested"), "└─ ")
+        ]
+    );
+    assert!(panel.agents[3].resumed && panel.agents[3].current);
+    for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
+        let theme = Theme::new(ColorTier::Mono, glyphs, true);
+        let lines = agents::panel_lines(&panel, None, None, 200.0, 100, theme);
+        let arrow = format!("{} ", theme.arrow());
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| line.spans.first().is_some_and(|span| span.content == arrow))
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
 fn matching_slugs_show_session_ids_in_the_panel_and_transcript() {
     let mut state = fixture::ready();
     let tasks = ["ses_one", "ses_two"].map(|id| {
