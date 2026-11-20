@@ -418,6 +418,89 @@ async fn a_prompt_streams_and_finishes_through_the_protocol_client() -> Test {
     Ok(())
 }
 
+#[tokio::test]
+async fn prompt_preflight_rejects_unknown_session_and_model_cell() -> Test {
+    use plasma_protocol::Error;
+
+    const SID: &str = "ses_unavailable_default";
+    const MISSING: &str = "ses_missing";
+    const DEFAULT_MODEL: &str = "missing-fixture-cell/m";
+    const UNKNOWN_SESSION_REQUEST: &str = "unknown-session-prompt";
+    const UNKNOWN_CELL_REQUEST: &str = "unknown-cell-prompt";
+
+    let h = Harness::boot_with_store(
+        vec![],
+        Some(DEFAULT_MODEL),
+        Default::default(),
+        Bodies::default(),
+        |_| {},
+        |data, work| {
+            // Public creation validates the default. Seed an unused legacy
+            // session so startup pins the configured default without resolving it.
+            let mut store = plasma_store::Store::open(data)?;
+            store.append(vec![plasma_store::NewEvent {
+                id: "unavailable-default-session-created".into(),
+                aggregate_id: SID.into(),
+                kind: plasma_store::kind::SESSION_CREATED.into(),
+                version: 1,
+                data: json!({"title": "Unavailable default", "directory": work}),
+            }])?;
+            Ok(())
+        },
+    )
+    .await?;
+
+    let reader = h.kernel.reader().await?;
+    let session = reader.session(SID)?.val.ok_or("missing fixture session")?;
+    assert_eq!(session.model.as_deref(), Some(DEFAULT_MODEL));
+    let before = reader.aggregate(SID)?;
+
+    let prompt = |id: &str| PromptRequest {
+        text: "hello".into(),
+        files: vec![],
+        id: Some(id.into()),
+        delivery: None,
+    };
+    let unknown_session = h
+        .client
+        .prompt(MISSING, &prompt(UNKNOWN_SESSION_REQUEST))
+        .await;
+    assert!(
+        matches!(&unknown_session, Err(Error::NotFound(message))
+            if message == &format!("unknown session {MISSING}")),
+        "unexpected prompt response: {unknown_session:?}"
+    );
+    let unknown_cell = h.client.prompt(SID, &prompt(UNKNOWN_CELL_REQUEST)).await;
+    assert!(
+        matches!(&unknown_cell, Err(Error::Rejected { status: 400, message })
+            if message == "unknown provider `missing-fixture-cell`: install its cell or pick another model"),
+        "unexpected prompt response: {unknown_cell:?}"
+    );
+
+    assert!(matches!(
+        h.client.input(MISSING, UNKNOWN_SESSION_REQUEST).await,
+        Err(Error::NotFound(message)) if message == format!("unknown session {MISSING}")
+    ));
+    assert_eq!(h.client.input(SID, UNKNOWN_CELL_REQUEST).await?, None);
+
+    // The receipt route's 404 alone cannot rule out orphan durable events.
+    let reader = h.kernel.reader().await?;
+    assert!(reader.aggregate(MISSING)?.is_empty());
+    let after = reader.aggregate(SID)?;
+    assert!(
+        !after
+            .iter()
+            .any(|event| event.kind == "step.provider.started"),
+        "rejected prompt dispatched to a provider"
+    );
+    assert_eq!(
+        after, before,
+        "prompt preflight must not append session events"
+    );
+    h.shutdown().await;
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_project_grant_answered_over_http_covers_new_sessions() -> Test {
     let h = Harness::start(vec![
