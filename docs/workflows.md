@@ -43,7 +43,7 @@ The progress view is a stack of three levels: the phase table, the agents of one
 | `enter` | Drill down: phase, then agent detail. On the agent detail, return to its phase. |
 | `esc` | Back one level, then out of the view. |
 | `p` (`workflow.pause`) | Pause the run. On a paused or waiting run, resume it. |
-| `s` (`workflow.stop`) | Stop the run. |
+| `s` (`workflow.stop`) | Stop the run. Below the phase list, skip the selected running agent instead (`workflow.skip`): its `agent()` call returns null, the script and other agents go on, and resuming never reruns it. |
 | `r` (`workflow.restart`) | Restart the selected agent as a new attempt. The server rejects late results from the old attempt and asks its permissions again. |
 | `w` (`workflow.save`) | Open the save dialog. |
 | `f` (`workflow.filter`) | Cycle the filter: `all`, `running` (running or ready), `waiting` (waiting or blocked), `failed` (failed, timed out or interrupted), `done`. The selected row stays selected when the filter keeps it. A phase stays visible while any of its agents match. |

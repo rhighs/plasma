@@ -107,6 +107,8 @@ pub fn detach() {
     let _ = nix::unistd::setsid();
 }
 
+/// Lifts the soft open-file limit toward the hard one: launchd hands a
+/// detached server 256, which concurrent agent shells and model calls exhaust.
 pub fn raise_nofile() {
     use nix::sys::resource::{Resource, getrlimit, setrlimit};
     let Ok((soft, hard)) = getrlimit(Resource::RLIMIT_NOFILE) else {

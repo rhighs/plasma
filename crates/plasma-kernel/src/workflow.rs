@@ -11,10 +11,11 @@ use futures_util::future::BoxFuture;
 use plasma_store::{Event, NewEvent};
 use plasma_workflow::{self as wf, AgentCall, AgentOut, Detail};
 use serde_json::{Value, json};
+use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
-use crate::{AgentSpec, Kernel, Result, ev, id, kind};
-use crate::{cascade, notify::Note};
+use crate::notify::Note;
+use crate::{AgentSpec, Error, Kernel, Result, cascade, ev, id, kind};
 
 mod endurance;
 
@@ -56,13 +57,34 @@ impl wf::Runner for Flow {
                 prompt,
                 model: call.model,
             };
-            let agent =
-                self.k
-                    .run_agent_with_effort(&self.sid, spec, call.effort.as_deref(), &cancel);
+            let run = async {
+                let (t, token) = self
+                    .k
+                    .start_task(
+                        &self.sid,
+                        spec,
+                        call.effort.as_deref(),
+                        false,
+                        Some(&cancel),
+                        true,
+                    )
+                    .await?;
+                let task = ev(
+                    &call.run_id,
+                    wf::kind::STEP_TASK,
+                    json!({ "key": call.key, "task_id": t.id, "session_id": t.session_id }),
+                );
+                if let Err(e) = self.k.append(vec![task]).await {
+                    token.cancel();
+                    let _ = self.k.finish_task(t, token).await;
+                    return Err(e);
+                }
+                self.k.finish_task(t, token).await
+            };
             let r = if self.cascade_turn.is_some() {
-                cascade::CHILD_OF.scope(self.sid.clone(), agent).await
+                cascade::CHILD_OF.scope(self.sid.clone(), run).await
             } else {
-                agent.await
+                run.await
             }
             .map_err(|e| e.to_string())?;
             if r.status != "completed" {
@@ -312,6 +334,60 @@ impl Kernel {
             .get(run_id)
             .map(|c| c.pause.cancel())
             .is_some()
+    }
+
+    /// Skips one running agent of a live run: the agent stops and its
+    /// `agent()` call resolves to null, while its siblings keep running.
+    pub async fn skip_workflow_step(&self, run_id: &str, step_id: &str) -> Result<()> {
+        let ctl = self.live_workflows().get(run_id).cloned();
+        let ctl = ctl.ok_or_else(|| Error::Invalid(format!("workflow {run_id} is not running")))?;
+        ctl.step(step_id, wf::StepAction::Skip)
+            .await
+            .map_err(Error::Invalid)
+    }
+
+    /// Restarts the live workflow agent running `task_id` as a new attempt in
+    /// a new child task and returns that task's id; None when no live
+    /// workflow runs that task.
+    pub(crate) async fn restart_workflow_task(&self, task_id: &str) -> Result<Option<String>> {
+        let live: Vec<(String, wf::Control)> = self
+            .live_workflows()
+            .iter()
+            .map(|(id, c)| (id.clone(), c.clone()))
+            .collect();
+        for (run_id, ctl) in live {
+            let Some(step) = self.workflow(&run_id).await?.and_then(|d| {
+                d.steps
+                    .into_iter()
+                    .find(|s| s.task_id.as_deref() == Some(task_id))
+            }) else {
+                continue;
+            };
+            let mut rx = self.subscribe();
+            ctl.step(&step.id, wf::StepAction::Restart)
+                .await
+                .map_err(Error::Invalid)?;
+            loop {
+                let now = self
+                    .workflow(&run_id)
+                    .await?
+                    .and_then(|d| d.steps.into_iter().find(|s| s.id == step.id));
+                match now {
+                    Some(s) if s.state != wf::StepState::Running => {
+                        return Err(Error::Agent(format!(
+                            "agent {} stopped before restarting",
+                            step.id
+                        )));
+                    }
+                    Some(s) if s.task_id.is_some() => return Ok(s.task_id),
+                    _ => {}
+                }
+                if let Err(broadcast::error::RecvError::Closed) = rx.recv().await {
+                    return Err(Error::Agent("the kernel stopped".into()));
+                }
+            }
+        }
+        Ok(None)
     }
 
     /// Cancels a live run and its agents, or ends a stopped one.

@@ -1,11 +1,11 @@
 use globset::{GlobBuilder, GlobMatcher};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{Ctx, Error, Reply, Request};
 
 /// Ordered by precedence: when several rules match, the highest wins, so a
 /// deny always beats an ask and an ask beats an allow.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Action {
     Allow,
@@ -88,10 +88,35 @@ impl Rules {
             .max()
     }
 
+    /// The action a call with `subject` would take: `Allow` runs, `Deny`
+    /// refuses, `Ask` prompts the operator. Mirrors `check` for a subject
+    /// that is inside the root and not a chained shell command.
+    pub fn effective(&self, tool: &str, subject: &str) -> Action {
+        let evaluated = self.evaluate(tool, subject);
+        if self.1 {
+            if evaluated == Some(Action::Deny) {
+                Action::Deny
+            } else {
+                Action::Allow
+            }
+        } else {
+            evaluated.unwrap_or_else(|| default_action(tool))
+        }
+    }
+
     fn closed_allow(&self, tool: &str, subject: &str) -> bool {
         self.0
             .iter()
             .any(|r| r.action == Action::Allow && !r.open && r.matches(tool, subject))
+    }
+}
+
+/// The action a tool gets when no rule matches it.
+pub fn default_action(tool: &str) -> Action {
+    if matches!(tool, "read" | "glob" | "grep" | "web_search") {
+        Action::Allow
+    } else {
+        Action::Ask
     }
 }
 
@@ -105,11 +130,7 @@ pub(crate) async fn check(
     subject: &str,
     outside: bool,
 ) -> Result<(), Error> {
-    let default = if matches!(tool, "read" | "glob" | "grep" | "web_search") {
-        Action::Allow
-    } else {
-        Action::Ask
-    };
+    let default = default_action(tool);
     let evaluated = ctx.rules.evaluate(tool, subject);
     if ctx.rules.1 && evaluated != Some(Action::Deny) {
         return Ok(());

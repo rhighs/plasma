@@ -107,7 +107,7 @@ Only the fullscreen screen reports the mouse. Inline mode leaves the wheel, sele
 | Key | Action |
 |---|---|
 | `tab` | Accept the selected item. |
-| `enter` | In the slash popup, submit the draft as typed; in the mention popup, accept the selected item. |
+| `enter` | Complete and run the highlighted leading slash command. In the mention popup, accept the selected item without sending. |
 | `esc` | Dismiss without interrupting. |
 | `ctrl+c` | Clear the draft and dismiss. |
 | `↑` / `↓` | Previous / next item. |
@@ -141,7 +141,7 @@ Sessions, models, agents, tasks, commands, skills, MCP servers, integrations, th
 | `↑` / `↓`, `pgup` / `pgdn` | Move the selection. |
 | typing, `backspace` | Filter the rows. |
 
-The `/inspect` overlay uses `left` / `right` or `tab` / `shift+tab` to cycle tabs, `up` / `down` to scroll servers, and `esc` to close.
+The `/inspect` overlay uses `left` / `right` or `tab` / `shift+tab` to cycle tabs, `up` / `down` to scroll the active tab's rows, and `esc` to close.
 
 ## Workflow surfaces
 
@@ -197,7 +197,7 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 |---|---|---|---|
 | `/search` |  | client | Search retained history in a read-only view. |
 | `/new` |  | client | Start a new session with the next prompt, keeping the agent. |
-| `/sessions` | `ctrl+s` | client | Switch to a session in any directory; tab limits the list to this one. |
+| `/sessions` | `ctrl+s` | client | Open a session; r opens and retries it; tab limits the list to this directory. |
 | `/rename [title]` |  | client | Rename the session; without a title the server writes one. |
 | `/fork` |  | client | Copy the session into a new one and switch to it. |
 | `/export [md\|json]` |  | client | Write the transcript to a file in the temporary directory. |

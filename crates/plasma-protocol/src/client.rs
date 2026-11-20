@@ -15,8 +15,8 @@ use crate::types::{
     MermaidRequest, MessagePage, ModelInfo, ModelRef, ModelSelection, ModelSelectionUpdate,
     OAuthAttempt, PermissionReply, PermissionRequest, ReferenceInfo, RetryResponse, ServerInfo,
     SessionExport, SessionInfo, SessionPage, SkillInfo, SkillSettings, SkillSettingsPatch,
-    StemInfo, StemPatch, StemRun, StemStarted, TaskInfo, VcsFileStatus, VcsInfo, VcsResponse,
-    WorkflowDefinition, WorkflowDetail, WorkflowRun, WorkflowScript, WorkflowStep,
+    StemInfo, StemPatch, StemRun, StemStarted, TaskInfo, ToolsInfo, VcsFileStatus, VcsInfo,
+    VcsResponse, WorkflowDefinition, WorkflowDetail, WorkflowRun, WorkflowScript, WorkflowStep,
 };
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -1286,6 +1286,18 @@ operation!(
     &[]
 );
 operation!(
+    SESSION_TOOLS,
+    "session.tools",
+    Get,
+    "/api/session/{sessionID}/tools",
+    Envelope,
+    200,
+    SchemaCheck::EnvelopeRef("SessionTools.Info"),
+    &["tools"],
+    QUERY_NONE,
+    &[]
+);
+operation!(
     SESSION_DIFF,
     "session.diff",
     Get,
@@ -1407,6 +1419,7 @@ pub const OPERATIONS: &[&OperationSpec] = &[
     &INTEGRATION_COMMAND,
     &INTEGRATION_COMMAND_STATUS,
     &SESSION_CONTEXT,
+    &SESSION_TOOLS,
     &SESSION_DIFF,
     &EVENT_SUBSCRIBE,
 ];
@@ -1423,7 +1436,6 @@ pub const UNSUPPORTED: &[&str] = &[
     "experimental.session.export",
     "integration.command.connect",
     "integration.command.status",
-    "workflow.skip",
 ];
 
 /// Whether the server answers an operation.
@@ -2658,6 +2670,14 @@ impl Client {
     pub async fn context_breakdown(&self, session_id: &str) -> Result<ContextBreakdown> {
         let path = render_path(SESSION_CONTEXT.path, &[session_id]);
         self.get::<DataEnvelope<ContextBreakdown>>(&SESSION_CONTEXT, &path, None)
+            .await
+            .map(|envelope| envelope.data)
+    }
+
+    /// `GET /api/session/:sessionID/tools`.
+    pub async fn session_tools(&self, session_id: &str) -> Result<ToolsInfo> {
+        let path = render_path(SESSION_TOOLS.path, &[session_id]);
+        self.get::<DataEnvelope<ToolsInfo>>(&SESSION_TOOLS, &path, None)
             .await
             .map(|envelope| envelope.data)
     }

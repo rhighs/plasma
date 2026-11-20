@@ -24,7 +24,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     AgentSpec, Error, Invocation, Job, Kernel, Lifecycle, Pending, Resolved, Result, agent,
-    compact, ev, id, kind, model_ref, prompt, session_errors, session_resume, skills,
+    compact, ev, id, kind, model_ref, prompt, session_errors, session_inspect, session_resume,
+    skills,
 };
 
 /// Retries come from [`plasma_agent::retry_wait`]. Nothing of a failed
@@ -290,9 +291,10 @@ impl Kernel {
                 "Stopped at the output limit after {CONTINUATIONS} continuations."
             ));
         }
-        // Tasks waiting on this turn still need its terminal event if cleanup fails.
+        // The end is recorded even if inputs cannot settle, or the session
+        // and any task waiting on it stay running.
         if let Err(e) = self.finish_inputs(sid, turn_id).await {
-            self.error(sid, &format!("Could not settle turn inputs: {e}"));
+            self.error(sid, &e.to_string());
         }
         self.append(vec![
             ev(sid, kind::TURN_FINISHED, done),
@@ -690,6 +692,9 @@ impl Kernel {
             && allowed.is_none_or(|a| a.iter().any(|n| n == session_resume::NAME))
         {
             tools.push(session_resume::spec());
+        }
+        if allowed.is_none_or(|a| a.iter().any(|n| n == session_inspect::NAME)) {
+            tools.push(session_inspect::spec());
         }
         tools.extend(self.stem_tools(s0));
         if self.skill_settings().model
@@ -1283,6 +1288,20 @@ impl Kernel {
                 .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?;
             return Ok(Output {
                 text: session_errors::collect(events).to_string(),
+                ..Output::default()
+            });
+        }
+        if name == session_inspect::NAME {
+            if !input.as_object().is_some_and(|o| o.is_empty()) {
+                return Err(plasma_tools::Error::Args("expected an empty object".into()));
+            }
+            plasma_tools::permit(ctx, session_inspect::NAME, "*").await?;
+            let snapshot = self
+                .inspect_snapshot(sid)
+                .await
+                .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?;
+            return Ok(Output {
+                text: snapshot.to_string(),
                 ..Output::default()
             });
         }

@@ -22,7 +22,7 @@ pub use endurance::{EnduranceCall, endurance_command};
 pub use project::{
     Detail, Projection, Run, RunTime, Source, Status, Step, StepKind, StepState, StepTime, fold,
 };
-pub use run::{Control, End, Start, recover, run, started};
+pub use run::{Control, End, Start, StepAction, recover, run, started};
 pub use schema::{reply, validate};
 
 /// Reason a restart leaves on a run that was in flight.
@@ -41,6 +41,8 @@ pub mod kind {
     pub const STEP_FINISHED: &str = "workflow.step.finished";
     pub const STEP_FAILED: &str = "workflow.step.failed";
     pub const STEP_CANCELLED: &str = "workflow.step.cancelled";
+    /// The child task and session an `agent()` attempt runs in, recorded when it starts.
+    pub const STEP_TASK: &str = "workflow.step.task";
     pub const EFFECT_STARTED: &str = "workflow.effect.started";
     pub const EFFECT_FINISHED: &str = "workflow.effect.finished";
     pub const EFFECT_FAILED: &str = "workflow.effect.failed";

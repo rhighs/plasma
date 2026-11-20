@@ -190,7 +190,7 @@ async fn the_event_stream_must_start_with_server_connected() -> Test {
 }
 
 #[tokio::test]
-async fn subscribe_skips_heartbeats_and_undecodable_frames() -> Test {
+async fn subscribe_skips_heartbeats_and_resets_on_undecodable_frames() -> Test {
     let frames = format!(
         ": heartbeat\n\n{}data: {{not an event}}\n\n{}",
         connected("evt_1"),
@@ -201,6 +201,11 @@ async fn subscribe_skips_heartbeats_and_undecodable_frames() -> Test {
     let mut events = EventClient::new(source)?;
     events.subscribe().await?;
     assert_eq!(events.next().await?.event_type, "server.connected");
+    let reset = events.next().await?;
+    assert_eq!(
+        reset.event_type, "stream.reset",
+        "a dropped frame is a loss"
+    );
     let second = events.next().await?;
     assert_eq!(second.id, "evt_2");
     assert_eq!(second.data["text"], "hello");
@@ -212,6 +217,23 @@ async fn subscribe_skips_heartbeats_and_undecodable_frames() -> Test {
     let request = server.finish().await?.remove(0).to_ascii_lowercase();
     assert!(request.contains("accept: text/event-stream"));
     assert!(request.contains("authorization: basic "));
+    Ok(())
+}
+
+#[tokio::test]
+async fn adjacent_bad_frames_share_one_reset_and_leading_ones_none() -> Test {
+    let frames = format!(
+        "data: junk\n\n{}data: junk\n\ndata: junk\n\n{}",
+        connected("evt_1"),
+        delta("evt_2", "hello")
+    );
+    let server = Server::start(vec![sse_response(&frames)]).await?;
+    let mut events = EventClient::new(EventSource::Endpoint(Endpoint::parse(&server.url)?))?;
+    events.subscribe().await?;
+    assert_eq!(events.next().await?.event_type, "server.connected");
+    assert_eq!(events.next().await?.event_type, "stream.reset");
+    assert_eq!(events.next().await?.id, "evt_2");
+    assert_eq!(events.malformed_frames(), 3);
     Ok(())
 }
 

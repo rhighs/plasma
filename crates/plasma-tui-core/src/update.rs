@@ -63,7 +63,11 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             if !state.connection.record_event(&event.id) {
                 return Vec::new();
             }
-            reduce_event(state, &event)
+            let mut effects = reduce_event(state, &event);
+            if state.connection.take_resync() {
+                effects.extend(resync(state));
+            }
+            effects
         }
         Msg::Connection {
             status,
@@ -90,6 +94,9 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             let mut effects = stem_poll(state, now);
             effects.extend(reconcile_inputs(state, false));
+            if state.connection.take_resync() {
+                effects.extend(resync(state));
+            }
             effects
         }
         Msg::Shutdown => {
@@ -750,7 +757,11 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             let mut effects = vec![Effect::FetchMcp];
             if let Some(session_id) = state.active_session.clone() {
                 state.inspect_context = None;
-                effects.push(Effect::FetchInspectContext { session_id });
+                state.inspect_tools = None;
+                effects.push(Effect::FetchInspectContext {
+                    session_id: session_id.clone(),
+                });
+                effects.push(Effect::FetchInspectTools { session_id });
             }
             effects
         }
@@ -811,7 +822,13 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                                         .filter(|category| category.tokens > 0)
                                         .count()
                                 }),
-                            2 => state.catalog.mcp.items.len(),
+                            2 => state
+                                .inspect_tools
+                                .as_ref()
+                                .filter(|(id, _)| Some(id.as_str()) == state.active_session())
+                                .and_then(|(_, result)| result.as_ref().ok())
+                                .map_or(0, |tools| tools.tools.len()),
+                            3 => state.catalog.mcp.items.len(),
                             _ => 0,
                         }
                     } else {
@@ -828,7 +845,7 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             skip_titles(state, delta, rows);
             Vec::new()
         }
-        Msg::OverlayAccept => overlay_accept(state),
+        Msg::OverlayAccept => overlay_accept(state, false),
         Msg::OverlaySideways { delta } => match state.overlays.top() {
             Some(Overlay::Inspect) => {
                 if let Some(surface) = state.overlays.top_surface_mut() {
@@ -1101,6 +1118,7 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             Vec::new()
         }
         Msg::OverlayKey { key } => match state.overlays.top() {
+            Some(Overlay::Sessions) if key == 'r' => overlay_accept(state, true),
             Some(overlay) => crate::manage::key(state, overlay, key),
             None => Vec::new(),
         },
@@ -1174,6 +1192,12 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         Msg::InspectContextLoaded { session_id, result } => {
             if state.active_session() == Some(session_id.as_str()) {
                 state.inspect_context = Some((session_id, result));
+            }
+            Vec::new()
+        }
+        Msg::InspectToolsLoaded { session_id, result } => {
+            if state.active_session() == Some(session_id.as_str()) {
+                state.inspect_tools = Some((session_id, result));
             }
             Vec::new()
         }
@@ -1481,8 +1505,12 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
         }
         Overlay::Inspect => {
             state.inspect_context = None;
+            state.inspect_tools = None;
             if let Some(session_id) = state.active_session.clone() {
-                effects.push(Effect::FetchInspectContext { session_id });
+                effects.push(Effect::FetchInspectContext {
+                    session_id: session_id.clone(),
+                });
+                effects.push(Effect::FetchInspectTools { session_id });
             }
             state.catalog.mcp.begin();
             effects.push(Effect::FetchMcp);
@@ -1542,7 +1570,7 @@ fn settle(state: &mut AppState, overlay: Overlay) {
     }
 }
 
-fn overlay_accept(state: &mut AppState) -> Vec<Effect> {
+fn overlay_accept(state: &mut AppState, resume: bool) -> Vec<Effect> {
     let Some(surface) = state.overlays.top_surface() else {
         return Vec::new();
     };
@@ -1561,7 +1589,13 @@ fn overlay_accept(state: &mut AppState) -> Vec<Effect> {
             ));
             Vec::new()
         }
-        Overlay::Sessions | Overlay::Agents => select_session(state, &row.id),
+        Overlay::Sessions | Overlay::Agents => {
+            let mut effects = select_session(state, &row.id);
+            if resume && state.connection.is_connected() {
+                effects.push(Effect::RetryNow { session_id: row.id });
+            }
+            effects
+        }
         Overlay::Models => {
             let Some(model) = state
                 .catalog
@@ -1803,7 +1837,7 @@ fn open_workflow(state: &mut AppState, run_id: String) -> Vec<Effect> {
 
 fn workflow_drill(state: &mut AppState) -> Vec<Effect> {
     if state.workflow.view().is_none() {
-        return overlay_accept(state);
+        return overlay_accept(state, false);
     }
     // A card's tool calls live in the child transcript; read its newest page
     // when the card opens.
@@ -2812,7 +2846,7 @@ fn record_step_usage(
 fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
     match event.event_type.as_str() {
         "session.prompt.suggested" => {
-            if let Some(data) = decode::<SuggestedPrompt>(event)
+            if let Some(data) = decode::<SuggestedPrompt>(state, event)
                 && event.durable.is_none()
                 && state.active_session() == Some(&data.session_id)
                 && state
@@ -2832,9 +2866,12 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             Vec::new()
         }
         "server.connected" => connected(state),
-        "stream.reset" => resync(state),
+        "stream.reset" => {
+            state.connection.lose_event();
+            Vec::new()
+        }
         "model.selected" => vec![Effect::FetchModelSelection],
-        "session.model.updated" => match decode::<SessionRef>(event) {
+        "session.model.updated" => match decode::<SessionRef>(state, event) {
             Some(data) if state.active_session() == Some(&data.session_id) => {
                 vec![Effect::FetchSession {
                     session_id: data.session_id,
@@ -2842,11 +2879,11 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             _ => Vec::new(),
         },
-        "session.step.started" => match decode::<StepStarted>(event) {
+        "session.step.started" => match decode::<StepStarted>(state, event) {
             Some(data) => step_started(state, event, &data),
             None => Vec::new(),
         },
-        "session.step.streamed" => match decode::<StepStreamed>(event) {
+        "session.step.streamed" => match decode::<StepStreamed>(state, event) {
             Some(data) => {
                 clear_retry_notice(state, &data.session_id, Some(&data.assistant_message_id));
                 state.transcript.edit_assistant(
@@ -2860,7 +2897,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             None => Vec::new(),
         },
-        "session.step.ended" => match decode::<StepEnded>(event) {
+        "session.step.ended" => match decode::<StepEnded>(state, event) {
             Some(data) => {
                 clear_retry_notice(state, &data.session_id, Some(&data.assistant_message_id));
                 if let Some(tokens) = &data.tokens {
@@ -2883,7 +2920,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             None => Vec::new(),
         },
-        "session.step.failed" => match decode::<StepFailed>(event) {
+        "session.step.failed" => match decode::<StepFailed>(state, event) {
             Some(data) => {
                 clear_retry_notice(state, &data.session_id, Some(&data.assistant_message_id));
                 record_step_usage(state, event, &data.session_id, data.tokens.as_ref());
@@ -2903,7 +2940,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             None => Vec::new(),
         },
-        "session.text.started" => match decode::<TextStarted>(event) {
+        "session.text.started" => match decode::<TextStarted>(state, event) {
             Some(data) => {
                 state.transcript.edit_assistant(
                     &data.session_id,
@@ -2916,7 +2953,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             None => Vec::new(),
         },
-        "session.text.delta" => match decode::<TextDelta>(event) {
+        "session.text.delta" => match decode::<TextDelta>(state, event) {
             Some(data) => {
                 state.transcript.edit_assistant(
                     &data.session_id,
@@ -2931,7 +2968,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             None => Vec::new(),
         },
-        "session.text.ended" => match decode::<TextEnded>(event) {
+        "session.text.ended" => match decode::<TextEnded>(state, event) {
             Some(data) => {
                 state.transcript.edit_assistant(
                     &data.session_id,
@@ -2946,7 +2983,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             None => Vec::new(),
         },
-        "session.reasoning.started" => match decode::<ReasoningStarted>(event) {
+        "session.reasoning.started" => match decode::<ReasoningStarted>(state, event) {
             Some(data) => {
                 state.transcript.edit_assistant(
                     &data.session_id,
@@ -2959,7 +2996,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             None => Vec::new(),
         },
-        "session.reasoning.delta" => match decode::<ReasoningDelta>(event) {
+        "session.reasoning.delta" => match decode::<ReasoningDelta>(state, event) {
             Some(data) => {
                 state.transcript.edit_assistant(
                     &data.session_id,
@@ -2974,7 +3011,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             None => Vec::new(),
         },
-        "session.reasoning.ended" => match decode::<ReasoningEnded>(event) {
+        "session.reasoning.ended" => match decode::<ReasoningEnded>(state, event) {
             Some(data) => {
                 state.transcript.edit_assistant(
                     &data.session_id,
@@ -2992,7 +3029,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             None => Vec::new(),
         },
-        "session.tool.input.started" => match decode::<ToolStarted>(event) {
+        "session.tool.input.started" => match decode::<ToolStarted>(state, event) {
             Some(data) => {
                 state.transcript.edit_assistant(
                     &data.session_id,
@@ -3005,7 +3042,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             None => Vec::new(),
         },
-        "session.tool.input.ended" => match decode::<ToolText>(event) {
+        "session.tool.input.ended" => match decode::<ToolText>(state, event) {
             Some(data) => {
                 state.transcript.edit_assistant(
                     &data.session_id,
@@ -3022,7 +3059,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             None => Vec::new(),
         },
-        "session.tool.called" => match decode::<ToolCalled>(event) {
+        "session.tool.called" => match decode::<ToolCalled>(state, event) {
             Some(data) => {
                 state.transcript.edit_assistant(
                     &data.session_id,
@@ -3041,7 +3078,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             None => Vec::new(),
         },
-        "session.tool.progress" => match decode::<ToolProgress>(event) {
+        "session.tool.progress" => match decode::<ToolProgress>(state, event) {
             Some(data) => {
                 state.transcript.edit_assistant(
                     &data.session_id,
@@ -3058,7 +3095,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             None => Vec::new(),
         },
-        "session.tool.success" => match decode::<ToolResult>(event) {
+        "session.tool.success" => match decode::<ToolResult>(state, event) {
             Some(data) => {
                 state.transcript.edit_assistant(
                     &data.session_id,
@@ -3081,7 +3118,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             None => Vec::new(),
         },
-        "session.tool.failed" => match decode::<ToolResult>(event) {
+        "session.tool.failed" => match decode::<ToolResult>(state, event) {
             Some(data) => {
                 state.transcript.edit_assistant(
                     &data.session_id,
@@ -3108,7 +3145,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             None => Vec::new(),
         },
-        "session.status" => match decode::<SessionStatusRef>(event) {
+        "session.status" => match decode::<SessionStatusRef>(state, event) {
             Some(data) => {
                 if let Some(mid) = data.status.message_id.as_deref() {
                     state
@@ -3142,11 +3179,11 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             None => Vec::new(),
         },
-        "session.input.updated" => match decode::<plasma_protocol::InputReceipt>(event) {
+        "session.input.updated" => match decode::<plasma_protocol::InputReceipt>(state, event) {
             Some(receipt) => apply_receipt(state, receipt),
             None => Vec::new(),
         },
-        "session.inbox.enqueued" => match decode::<InboxEnqueued>(event) {
+        "session.inbox.enqueued" => match decode::<InboxEnqueued>(state, event) {
             Some(data) => {
                 if state.active_session() == Some(&data.session_id) {
                     state.clear_suggestion();
@@ -3207,7 +3244,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             None => Vec::new(),
         },
-        "session.inbox.cancelled" => match decode::<InboxRef>(event) {
+        "session.inbox.cancelled" => match decode::<InboxRef>(state, event) {
             Some(data) => {
                 if state
                     .queued
@@ -3228,7 +3265,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             None => Vec::new(),
         },
-        "session.inbox.delivered" => match decode::<InboxRef>(event) {
+        "session.inbox.delivered" => match decode::<InboxRef>(state, event) {
             Some(data) => inbox_delivered(state, event.created, &data),
             None => Vec::new(),
         },
@@ -3256,7 +3293,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             Vec::new()
         }
         "session.hook.decided" => {
-            if let Some(data) = decode::<HookDecided>(event)
+            if let Some(data) = decode::<HookDecided>(state, event)
                 && in_transcript_scope(state, &data.session_id)
                 && let Ok(message) =
                     serde_json::from_value::<plasma_protocol::SessionMessage>(data.message)
@@ -3268,7 +3305,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             Vec::new()
         }
         "session.hook.skipped" => {
-            if let Some(data) = decode::<HookSkipped>(event)
+            if let Some(data) = decode::<HookSkipped>(state, event)
                 && in_transcript_scope(state, &data.session_id)
             {
                 state.transcript.hook_failed(
@@ -3282,7 +3319,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             Vec::new()
         }
         "session.mcp.failed" => {
-            if let Some(data) = decode::<McpFailed>(event)
+            if let Some(data) = decode::<McpFailed>(state, event)
                 && in_transcript_scope(state, &data.session_id)
             {
                 state.transcript.mcp_failed(
@@ -3294,7 +3331,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             Vec::new()
         }
-        "session.updated" => match decode::<SessionMetadata>(event) {
+        "session.updated" => match decode::<SessionMetadata>(state, event) {
             Some(data) => {
                 state
                     .sessions
@@ -3303,7 +3340,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             None => Vec::new(),
         },
-        "session.idle" => match decode::<SessionRef>(event) {
+        "session.idle" => match decode::<SessionRef>(state, event) {
             Some(data) => {
                 clear_retry_notice(state, &data.session_id, None);
                 live_status(state, &data.session_id, SessionStatus::Idle);
@@ -3311,7 +3348,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             None => Vec::new(),
         },
-        "session.execution.started" => match decode::<SessionRef>(event) {
+        "session.execution.started" => match decode::<SessionRef>(state, event) {
             Some(data) => {
                 clear_retry_notice(state, &data.session_id, None);
                 if state.active_session() == Some(&data.session_id) {
@@ -3324,7 +3361,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         },
         "session.execution.succeeded"
         | "session.execution.failed"
-        | "session.execution.interrupted" => match decode::<TurnEnded>(event) {
+        | "session.execution.interrupted" => match decode::<TurnEnded>(state, event) {
             Some(data) => {
                 clear_retry_notice(state, &data.session_id, None);
                 live_status(state, &data.session_id, SessionStatus::Idle);
@@ -3348,7 +3385,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             None => Vec::new(),
         },
-        "permission.asked" => match decode::<PermissionRequest>(event) {
+        "permission.asked" => match decode::<PermissionRequest>(state, event) {
             Some(request) => {
                 let effects = learn_parent(state, &request.session_id);
                 state.requests.queue_permission(request);
@@ -3356,14 +3393,14 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             None => Vec::new(),
         },
-        "permission.replied" => match decode::<PermissionReplied>(event) {
+        "permission.replied" => match decode::<PermissionReplied>(state, event) {
             Some(data) => {
                 state.requests.resolve_permission(&data.request_id);
                 Vec::new()
             }
             None => Vec::new(),
         },
-        "form.created" => match decode::<FormCreated>(event) {
+        "form.created" => match decode::<FormCreated>(state, event) {
             Some(data) => {
                 let effects = learn_parent(state, &data.form.session_id);
                 state.requests.queue_form(data.form);
@@ -3371,14 +3408,14 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             None => Vec::new(),
         },
-        "form.replied" | "form.cancelled" => match decode::<FormRef>(event) {
+        "form.replied" | "form.cancelled" => match decode::<FormRef>(state, event) {
             Some(data) => {
                 state.requests.resolve_form(&data.id);
                 Vec::new()
             }
             None => Vec::new(),
         },
-        "task.updated" => match decode::<TaskUpdated>(event) {
+        "task.updated" => match decode::<TaskUpdated>(state, event) {
             Some(data) => {
                 state.workflow.apply_task(&data.task);
                 if data.task.kind.as_deref() == Some("resumed")
@@ -3400,7 +3437,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             None => Vec::new(),
         },
-        "workflow.run.updated" => match decode::<RunUpdated>(event) {
+        "workflow.run.updated" => match decode::<RunUpdated>(state, event) {
             Some(data) => {
                 let active_session = state.active_session.clone();
                 state
@@ -3410,7 +3447,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
             }
             None => Vec::new(),
         },
-        "workflow.step.updated" => match decode::<StepUpdated>(event) {
+        "workflow.step.updated" => match decode::<StepUpdated>(state, event) {
             Some(data) => {
                 state.workflow.apply_step(&data.step);
                 Vec::new()
@@ -3541,8 +3578,14 @@ fn inbox_delivered(state: &mut AppState, created: f64, data: &InboxRef) -> Vec<E
     Vec::new()
 }
 
-fn decode<T: DeserializeOwned>(event: &Event) -> Option<T> {
-    event.decode_data::<T>().ok()
+/// A known event whose payload does not decode is dropped, not applied, and
+/// counts as a lost event so retained history gets resynced.
+fn decode<T: DeserializeOwned>(state: &mut AppState, event: &Event) -> Option<T> {
+    let data = event.decode_data::<T>().ok();
+    if data.is_none() {
+        state.connection.lose_event();
+    }
+    data
 }
 
 #[derive(Deserialize)]

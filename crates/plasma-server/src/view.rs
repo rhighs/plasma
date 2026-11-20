@@ -182,6 +182,7 @@ pub fn messages(msgs: &[Message], evs: &[Event]) -> Vec<Value> {
         .collect();
     all.extend(
         evs.iter()
+            .rev()
             .filter_map(|e| Some((e.created, hook_message(e)?))),
     );
     all.extend(

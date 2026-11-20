@@ -220,7 +220,7 @@ auth = { env = "TOGETHER_API_KEY" }
 [[models]]
 id = "meta-llama/Llama-3.3-70B-Instruct-Turbo"
 price = { input = 0.88, output = 0.88 } # USD per million tokens
-max_output = 16384                      # optional: sent as max_tokens
+max_output = 16384                      # optional: max_tokens, or max_output_tokens on the responses wire
 context = 131072                        # optional: context window
 efforts = ["none", "low", "high", "xhigh"]  # optional: the levels this model takes, any labels
 default = "high"                        # optional: level used when none is chosen; must be in efforts

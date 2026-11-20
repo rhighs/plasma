@@ -45,9 +45,15 @@ fn successful_turn_does_not_touch_diagnostic_log() -> Result<(), Box<dyn std::er
     log("session.execution.failed", "")?;
     log("session.execution.interrupted", "")?;
     let after = std::fs::read_to_string(&path)?;
+    // Every line opens with its timestamp and the logging client's tag.
     let events: Vec<_> = after[before.len()..]
         .lines()
-        .filter_map(|line| line.split_once(' ').map(|(_, event)| event))
+        .filter_map(|line| {
+            let mut parts = line.splitn(3, ' ');
+            parts.next()?;
+            parts.next()?;
+            Some(parts.next()?.to_owned())
+        })
         .collect();
     assert_eq!(
         events,
@@ -212,4 +218,58 @@ fn a_crash_message_names_the_log_file() {
     assert!(message.contains(&path.display().to_string()));
     assert!(!message.contains('\u{1b}'));
     assert_eq!(logging::crash_message(None), "plasma-tui crashed.");
+}
+
+#[test]
+fn connection_failures_keep_their_cause_and_client_without_secrets()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = directory("connection")?;
+    let path = directory.join("tui.log");
+    let first = Logger::new(path.clone(), false, MAX_LOG_BYTES);
+    let second = Logger::new(path.clone(), false, MAX_LOG_BYTES);
+    assert_ne!(first.client(), second.client(), "each client is distinct");
+    let auth = plasma_protocol::Error::Unauthorized(
+        "Authorization: Basic c3ludGhldGljOnNlY3JldA== rejected".into(),
+    );
+    first.event(&logging::connection_line(
+        "subscribe",
+        "Reconnecting",
+        2,
+        Some(&auth.to_string()),
+    ));
+    second.event(&logging::connection_line(
+        "read",
+        "Reconnecting",
+        1,
+        Some(&plasma_protocol::Error::Retryable("event stream silent for 45s".into()).to_string()),
+    ));
+    second.event(&logging::connection_line(
+        "read",
+        "Reconnecting",
+        3,
+        Some(&format!(
+            "retryable: event stream closed {}",
+            "x".repeat(4096)
+        )),
+    ));
+    first.event(&logging::connection_line("subscribe", "Connected", 0, None));
+    let text = std::fs::read_to_string(&path)?;
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 4);
+    assert!(lines[0].contains(first.client()));
+    assert!(lines[0].contains("connection Reconnecting attempt=2 phase=subscribe"));
+    assert!(lines[0].contains("unauthorized: Authorization: [redacted]"));
+    assert!(!text.contains("c3ludGhldGljOnNlY3JldA"));
+    assert!(lines[1].contains(second.client()));
+    assert!(lines[1].contains("phase=read"));
+    assert!(lines[1].contains("event stream silent for 45s"));
+    assert!(lines[2].contains("event stream closed"));
+    assert!(
+        lines[2].len() < 512,
+        "a cause is bounded: {}",
+        lines[2].len()
+    );
+    assert!(lines[3].ends_with("connection Connected attempt=0 phase=subscribe"));
+    let _ = std::fs::remove_dir_all(directory);
+    Ok(())
 }

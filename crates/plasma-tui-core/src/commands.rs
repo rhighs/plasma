@@ -169,7 +169,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             "sessions",
             Group::Session,
             "",
-            "switch to a session in any directory; tab limits the list to this one",
+            "open a session; r opens and retries it; tab limits the list to this directory",
         ),
         "session.list",
         "ctrl+s",

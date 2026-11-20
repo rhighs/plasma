@@ -5912,6 +5912,90 @@
         "summary": "Get context breakdown"
       }
     },
+    "/api/session/{sessionID}/tools": {
+      "get": {
+        "tags": ["session"],
+        "operationId": "session.tools",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:pl_|sc_|ses)"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/SessionTools.Info"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError",
+            "content": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                  },
+                  {
+                    "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                  }
+                ]
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "List the tools visible to the model for this session, with each tool's source (builtin, session, stems or mcp) and effective permission (allow, ask or deny).",
+        "summary": "Get session tools"
+      }
+    },
     "/api/session/{sessionID}/diff": {
       "get": {
         "tags": ["session"],
@@ -32662,6 +32746,38 @@
           }
         },
         "required": ["limit", "total", "estimated", "categories"],
+        "additionalProperties": false
+      },
+      "SessionTools.Info": {
+        "type": "object",
+        "properties": {
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "The name the model calls the tool by."
+                },
+                "source": {
+                  "type": "string",
+                  "enum": ["builtin", "session", "stems", "mcp"],
+                  "description": "Where the tool comes from."
+                },
+                "permission": {
+                  "type": "string",
+                  "enum": ["allow", "ask", "deny"],
+                  "description": "What a call takes when no rule overrides it; a rule can still change it per call."
+                }
+              },
+              "required": ["name", "source", "permission"],
+              "additionalProperties": false
+            },
+            "description": "Tools the model can call, in the order prefix() assembles them: builtins first, then session tools, stems and MCP tools by prefix."
+          }
+        },
+        "required": ["tools"],
         "additionalProperties": false
       },
       "SessionGenerateResponse": {

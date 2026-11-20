@@ -469,6 +469,10 @@ fn goal_sets_shows_pauses_resumes_and_clears() -> Test {
 
     let effects = submitted(&mut state, "/goal ship the release");
     assert_eq!(
+        state.notice.as_ref().map(|notice| notice.text.as_str()),
+        Some("goal set")
+    );
+    assert_eq!(
         effects,
         vec![Effect::UpdateSession {
             session_id: "ses_1".to_string(),

@@ -332,33 +332,14 @@ fn tab_completes_the_slash_selection_and_enter_submits_the_draft() -> Test {
 }
 
 #[test]
-fn enter_does_not_replace_an_unknown_slash_name_with_a_fuzzy_match() -> Test {
-    use plasma_tui::keys::{Action, KeyContext, KeyMap, KeyState};
-    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-
+fn unmatched_slash_input_has_no_completion_and_submits_as_text() {
     let mut state = ready();
-    state.composer.set_draft("/hel");
-    let popup = composer::popup(&state, 0).ok_or("missing slash popup")?;
-    assert_eq!(
-        popup
-            .selected_item()
-            .ok_or("missing help completion")?
-            .value,
-        "help"
-    );
-    let action = KeyState::default().dispatch(
-        KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
-        &KeyMap::default(),
-        &KeyContext {
-            popup: true,
-            slash_popup: true,
-            ..KeyContext::default()
-        },
-    );
-    assert_eq!(action, Some(Action::Submit));
+    state.composer.set_draft("/tmp/plasma-example");
+    assert!(composer::popup(&state, 0).is_none());
     let effects = update(&mut state, Msg::SubmitPrompt);
-    assert!(matches!(effects.as_slice(), [Effect::AdmitPrompt { text, .. }] if text == "/hel"));
-    Ok(())
+    assert!(
+        matches!(effects.as_slice(), [Effect::AdmitPrompt { text, .. }] if text == "/tmp/plasma-example")
+    );
 }
 
 #[test]

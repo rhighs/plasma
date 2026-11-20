@@ -179,7 +179,8 @@ fn inspect_renders_all_tabs_without_a_session() -> R {
     for (tab, expected) in [
         (0, "no active session"),
         (1, "no active session"),
-        (2, "no MCP servers configured"),
+        (2, "no active session"),
+        (3, "no MCP servers configured"),
         (0, "no active session"),
     ] {
         assert_eq!(
@@ -187,7 +188,10 @@ fn inspect_renders_all_tabs_without_a_session() -> R {
             tab
         );
         let shown = body(&state, theme())?;
-        assert!(shown.contains("overview  context  servers"), "{shown}");
+        assert!(
+            shown.contains("overview  context  tools  servers"),
+            "{shown}"
+        );
         assert!(shown.contains(expected), "{shown}");
         update(&mut state, Msg::OverlaySideways { delta: 1 });
     }

@@ -96,8 +96,8 @@ pub fn viewport_with_pending(
         .min(remaining - agents_height);
     let live_gap = live_gap.max(live_height.min(remaining - agents_height - request_height));
     let status_y = area.bottom() - status_height;
-    let agents_y = status_y - agents_height;
-    let bottom_y = agents_y - bottom_height;
+    let tail_y = area.y + agents_height;
+    let bottom_y = status_y - bottom_height;
     let prompt_y = bottom_y - prompt_height;
     let rule_y = prompt_y - rule_height;
     let pending_y = rule_y - pending_height;
@@ -105,19 +105,19 @@ pub fn viewport_with_pending(
     let request_y = live_y - live_gap - request_height;
     // The live line's own gap already counts when nothing sits between it
     // and the transcript.
-    let tail_height = request_y - area.y;
+    let tail_height = request_y - tail_y;
     let gap = TAIL_GAP
         .saturating_sub(if request_height == 0 { live_gap } else { 0 })
         .min(tail_height.saturating_sub(1));
     Viewport {
-        tail: Rect::new(area.x, area.y, area.width, tail_height - gap),
+        tail: Rect::new(area.x, tail_y, area.width, tail_height - gap),
         request: Rect::new(area.x, request_y, area.width, request_height),
         live: Rect::new(area.x, live_y, area.width, live_height),
         pending: Rect::new(area.x, pending_y, area.width, pending_height),
         rule: Rect::new(area.x, rule_y, area.width, rule_height),
         prompt: Rect::new(area.x, prompt_y, area.width, prompt_height),
         bottom: Rect::new(area.x, bottom_y, area.width, bottom_height),
-        agents: Rect::new(area.x, agents_y, area.width, agents_height),
+        agents: Rect::new(area.x, area.y, area.width, agents_height),
         status: Rect::new(area.x, status_y, area.width, status_height),
     }
 }

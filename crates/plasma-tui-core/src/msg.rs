@@ -467,6 +467,10 @@ pub enum Msg {
         session_id: String,
         result: Result<plasma_protocol::ContextBreakdown, String>,
     },
+    InspectToolsLoaded {
+        session_id: String,
+        result: Result<plasma_protocol::ToolsInfo, String>,
+    },
     SystemStatsLoaded {
         directory: String,
         stats: crate::footer::SystemStats,
@@ -771,6 +775,10 @@ pub enum Effect {
         session_id: String,
     },
     FetchInspectContext {
+        session_id: String,
+    },
+    /// Read the model-visible tools, for the Tools tab of `/inspect`.
+    FetchInspectTools {
         session_id: String,
     },
     /// Read the files the session changed, for `/diff`.

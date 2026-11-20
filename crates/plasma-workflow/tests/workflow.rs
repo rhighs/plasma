@@ -6,8 +6,8 @@ use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use plasma_store::{Event, NewEvent, Store};
 use plasma_workflow::{
-    AgentCall, AgentOut, Control, Def, End, RESTARTED, Runner, Source, Start, Status, StepKind,
-    StepState, Usage, builtins, discover, fold, parse, recover, run,
+    AgentCall, AgentOut, Control, Def, End, RESTARTED, Runner, Source, Start, Status, StepAction,
+    StepKind, StepState, Usage, builtins, discover, fold, parse, recover, run,
 };
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -326,6 +326,95 @@ async fn cancel_stops_in_flight_calls() -> Test {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn skip_and_restart_act_on_one_running_agent_only() -> Test {
+    let dir = tempfile::tempdir()?;
+    let mut fake = Fake::new(dir.path(), echo())?;
+    fake.delay = |c| {
+        if c.prompt == "done" {
+            Duration::ZERO
+        } else {
+            Duration::from_secs(3600)
+        }
+    };
+    let fake = Arc::new(fake);
+    let ctl = Control::default();
+    let src = format!(
+        "{META}return await parallel([() => agent('skip'), () => agent('again'), () => agent('sibling')])"
+    );
+    let s = start(&src, Value::Null)?;
+    let f = Arc::clone(&fake);
+    let c = ctl.clone();
+    let task = tokio::spawn(async move { run(&*f, s, &[], c).await });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let keys: Vec<String> = fold(&fake.history("run_1")?)
+        .ok_or("no run")?
+        .steps
+        .into_iter()
+        .filter(|s| s.kind == StepKind::Task)
+        .map(|s| s.id)
+        .collect();
+    let [skip, again, sibling] = keys.as_slice() else {
+        return Err(format!("steps: {keys:?}").into());
+    };
+    ctl.step(skip, StepAction::Skip).await?;
+    ctl.step(again, StepAction::Restart).await?;
+    assert!(ctl.step("agent:missing", StepAction::Skip).await.is_err());
+    let d = fold(&fake.history("run_1")?).ok_or("no run")?;
+    let step = |k: &str| d.steps.iter().find(|s| s.id == k).cloned().ok_or("no step");
+    assert_eq!(step(skip)?.state, StepState::Cancelled);
+    assert!(step(skip)?.skipped);
+    assert_eq!(step(skip)?.result, Some(Value::Null));
+    assert_eq!(step(again)?.state, StepState::Running);
+    assert_eq!(step(again)?.attempt, 2.0);
+    assert_eq!(step(sibling)?.state, StepState::Running);
+    assert_eq!(step(sibling)?.attempt, 1.0);
+    assert_eq!(
+        (
+            fake.calls_for("skip"),
+            fake.calls_for("again"),
+            fake.calls_for("sibling")
+        ),
+        (1, 2, 1)
+    );
+    ctl.cancel.cancel();
+    assert_eq!(task.await?, End::Cancelled);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_skipped_agent_resolves_to_null_and_replays_without_a_call() -> Test {
+    let dir = tempfile::tempdir()?;
+    let mut fake = Fake::new(dir.path(), echo())?;
+    fake.delay = |c| {
+        if c.prompt == "slow" {
+            Duration::from_secs(3600)
+        } else {
+            Duration::ZERO
+        }
+    };
+    let fake = Arc::new(fake);
+    let ctl = Control::default();
+    let src = format!("{META}const a = await agent('slow')\nreturn [a, await agent('b')]");
+    let s = start(&src, Value::Null)?;
+    let (f, c, s2) = (Arc::clone(&fake), ctl.clone(), s.clone());
+    let task = tokio::spawn(async move { run(&*f, s2, &[], c).await });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let key = fold(&fake.history("run_1")?)
+        .ok_or("no run")?
+        .steps
+        .into_iter()
+        .find(|s| s.kind == StepKind::Task)
+        .ok_or("no step")?
+        .id;
+    ctl.step(&key, StepAction::Skip).await?;
+    assert_eq!(task.await?, End::Completed(json!([null, "re:b"])));
+    let end = run(&*fake, s, &fake.history("run_1")?, Control::default()).await;
+    assert_eq!(end, End::Completed(json!([null, "re:b"])));
+    assert_eq!(fake.calls_for("slow"), 1);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn ultra_runs_a_small_task_end_to_end() -> Test {
     let dir = tempfile::tempdir()?;
     let fake = Fake::new(
@@ -436,10 +525,8 @@ async fn pause_and_resume_replay_without_repeating_calls_phases_or_logs() -> Tes
         "{META}phase('A')\nlog('start')\nconst a = await agent('a')\nlog('got ' + a)\nconst b = await agent('b')\nlog('end')\nreturn [a, b, args.x]"
     );
     let s = start(&src, json!({ "x": 7 }))?;
-    let ctl = Control {
-        pause,
-        cancel: CancellationToken::new(),
-    };
+    let mut ctl = Control::default();
+    ctl.pause = pause;
     let end = run(&fake, s.clone(), &[], ctl).await;
     assert!(matches!(end, End::Paused(_)), "{end:?}");
     let end = run(&fake, s, &fake.history("run_1")?, Control::default()).await;

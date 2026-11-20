@@ -148,6 +148,21 @@ pub async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) 
             app.k.cancel_workflow(first).await?;
             run(&detail(&app.k, first).await?)
         }
+        "workflow.skip" => {
+            let step = p.get(1).map_or("", String::as_str);
+            detail(&app.k, first).await?;
+            app.k
+                .skip_workflow_step(first, step)
+                .await
+                .map_err(|e| ApiErr(409, e.to_string()))?;
+            detail(&app.k, first)
+                .await?
+                .steps
+                .into_iter()
+                .find(|s| s.id == step)
+                .map(|s| json!(s))
+                .ok_or_else(|| missing(&format!("no step {step} in workflow run {first}")))
+        }
         other => Err(missing(&format!("{other} is not available in this build"))),
     }
 }

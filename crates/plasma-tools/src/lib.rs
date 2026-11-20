@@ -26,7 +26,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 pub use fs::{Change, restore};
-pub use permission::{Action, Rule, Rules};
+pub use permission::{Action, Rule, Rules, default_action};
 pub use web::Web;
 pub use websearch::{Provider, Search};
 
