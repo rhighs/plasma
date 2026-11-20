@@ -541,6 +541,187 @@ async fn idle_undelivered_prompts_survive_repeated_restart() {
     }
 }
 
+const PRE_PROMOTION_TEXT: &str = "original queued successor marker";
+
+#[derive(Debug, Default)]
+struct HoldSuccessor(tokio::sync::Notify);
+
+impl Hook for HoldSuccessor {
+    fn actor(&self) -> &str {
+        "hold-successor"
+    }
+
+    fn revision(&self) -> &str {
+        "1"
+    }
+
+    fn delivery(&self, method: &str) -> Option<Delivery> {
+        (method == "input.submitted").then_some(Delivery::Request)
+    }
+
+    fn deadline(&self) -> Option<Duration> {
+        Some(Duration::from_secs(60))
+    }
+
+    fn call<'a>(&'a self, ev: &'a Lifecycle) -> BoxFuture<'a, Result<Outcome, String>> {
+        Box::pin(async move {
+            if let Lifecycle::InputSubmitted(p) = ev
+                && p.content.iter().any(|block| {
+                    matches!(block, aclp::events::ContentBlock::Text { text }
+                        if text == PRE_PROMOTION_TEXT)
+                })
+            {
+                self.0.notify_one();
+                // Only aborting the old turn task should end this wait.
+                std::future::pending::<()>().await;
+            }
+            Ok(Outcome::Noop)
+        })
+    }
+}
+
+#[tokio::test]
+async fn restart_recovers_successor_before_durable_promotion() {
+    const RID: &str = "queued-successor";
+
+    let replay = Replay::new().await;
+    let dir = TempDir::new().unwrap();
+    let db = dir.path().join("store");
+    let hook = Arc::new(HoldSuccessor::default());
+    let mut cfg = replay.config(&dir);
+    cfg.hooks.push(hook.clone());
+    let k = Kernel::open(&db, cfg).unwrap();
+    let sid = session(&k, &dir).await;
+    k.prompt(&sid, "predecessor", "first").await.unwrap();
+    replay.received(1).await;
+    let first = k.input(&sid, "predecessor").await.unwrap().unwrap();
+    assert_consumed(&k, &sid, &first, "nextTurn").await;
+
+    assert!(matches!(
+        k.prompt_files(&sid, RID, PRE_PROMOTION_TEXT, vec![], false)
+            .await
+            .unwrap(),
+        Admission::Queued(_)
+    ));
+    let admitted = k.input(&sid, RID).await.unwrap().unwrap();
+    assert_eq!(admitted["state"], "admitted");
+    assert_eq!(admitted["requestID"], RID);
+    assert_eq!(admitted["sessionID"], sid);
+    assert_eq!(admitted["intent"], "queue");
+    assert_eq!(admitted["admission"], "queued");
+    for field in ["actualDelivery", "turnID", "messageID", "firstStepID"] {
+        assert!(admitted.get(field).is_none(), "unexpected {field}");
+    }
+
+    // The driver has already popped the successor. Gate only its durable
+    // promotion, before the user-message append and turn.started.
+    replay.gate.add_permits(1);
+    assert!(
+        tokio::time::timeout(Duration::from_secs(5), hook.0.notified())
+            .await
+            .is_ok(),
+        "successor did not reach the promotion gate"
+    );
+
+    let reader = k.reader().await.unwrap();
+    let events = reader.aggregate(&sid).unwrap();
+    let finished = events
+        .iter()
+        .position(|e| e.kind == kind::TURN_FINISHED && e.data["turn_id"] == first["turnID"])
+        .unwrap();
+    assert_eq!(events[finished].data["reason"], "stop");
+    assert!(
+        events[finished + 1..]
+            .iter()
+            .any(|e| e.kind == kind::SESSION_UPDATED && e.data["status"] == "idle")
+    );
+    assert_eq!(reader.session(&sid).unwrap().val.unwrap().status, "idle");
+    let queued: Vec<_> = events
+        .iter()
+        .filter(|e| e.kind == kind::PROMPT_QUEUED && e.data["request_id"] == RID)
+        .collect();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].data["text"], PRE_PROMOTION_TEXT);
+    assert!(!events.iter().any(|e| {
+        matches!(e.kind.as_str(), kind::TURN_STARTED | kind::MESSAGE_CREATED)
+            && e.data["request_id"] == RID
+    }));
+    assert_eq!(k.input(&sid, RID).await.unwrap().as_ref(), Some(&admitted));
+    assert_eq!(replay.requests.lock().unwrap().len(), 1);
+    drop(reader);
+
+    // Shut down without releasing the guard or waiting for its deadline.
+    assert!(
+        tokio::time::timeout(Duration::from_secs(5), k.shutdown())
+            .await
+            .is_ok(),
+        "kernel shutdown stalled at the promotion gate"
+    );
+    assert_eq!(k.input(&sid, RID).await.unwrap().as_ref(), Some(&admitted));
+    assert_eq!(replay.requests.lock().unwrap().len(), 1);
+    drop(k);
+
+    let recovered = Kernel::open(&db, replay.config(&dir)).unwrap();
+    replay.received(2).await;
+    replay.gate.add_permits(1);
+    idle(&recovered, &sid).await;
+
+    let receipt = recovered.input(&sid, RID).await.unwrap().unwrap();
+    for field in ["requestID", "sessionID", "revision", "intent", "admission"] {
+        assert_eq!(receipt[field], admitted[field], "changed {field}");
+    }
+    assert_ne!(receipt["turnID"], first["turnID"]);
+    assert_consumed(&recovered, &sid, &receipt, "nextTurn").await;
+    let events = recovered.reader().await.unwrap().aggregate(&sid).unwrap();
+    for kind in [
+        kind::PROMPT_QUEUED,
+        kind::TURN_STARTED,
+        kind::MESSAGE_CREATED,
+    ] {
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| e.kind == kind && e.data["request_id"] == RID)
+                .count(),
+            1,
+            "{kind}"
+        );
+    }
+    let dispatches: Vec<_> = events
+        .iter()
+        .filter(|e| e.kind == "step.provider.started")
+        .map(|e| &e.data["message_id"])
+        .collect();
+    assert_eq!(
+        dispatches,
+        vec![&first["firstStepID"], &receipt["firstStepID"]]
+    );
+    {
+        let requests = replay.requests.lock().unwrap();
+        let marker_count = |request: &Value| {
+            request["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|message| message["role"] == "user")
+                .filter_map(|message| message["content"].as_str())
+                .map(|text| text.matches(PRE_PROMOTION_TEXT).count())
+                .sum::<usize>()
+        };
+        assert_eq!(requests.len(), 2);
+        assert_eq!(marker_count(&requests[0]), 0);
+        assert_eq!(marker_count(&requests[1]), 1);
+    }
+    recovered.shutdown().await;
+    drop(recovered);
+
+    let reopened = Kernel::open(&db, replay.config(&dir)).unwrap();
+    assert!(!reopened.running(&sid));
+    assert_eq!(reopened.input(&sid, RID).await.unwrap(), Some(receipt));
+    assert_eq!(replay.requests.lock().unwrap().len(), 2);
+    reopened.shutdown().await;
+}
+
 #[tokio::test]
 async fn receipts_follow_actual_steering_and_next_turn_delivery() {
     let replay = Replay::new().await;
