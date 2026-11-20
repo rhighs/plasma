@@ -117,7 +117,7 @@ pub fn viewport_with_pending(
         rule: Rect::new(area.x, rule_y, area.width, rule_height),
         prompt: Rect::new(area.x, prompt_y, area.width, prompt_height),
         bottom: Rect::new(area.x, bottom_y, area.width, bottom_height),
-        agents: Rect::new(area.x, agents_y, area.width, agents_height),
+        agents: Rect::new(area.x, area.y, area.width, agents_height),
         status: Rect::new(area.x, status_y, area.width, status_height),
     }
 }

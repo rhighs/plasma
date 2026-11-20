@@ -188,7 +188,10 @@ fn inspect_renders_all_tabs_without_a_session() -> R {
             tab
         );
         let shown = body(&state, theme())?;
-        assert!(shown.contains("overview  context  tools  servers"), "{shown}");
+        assert!(
+            shown.contains("overview  context  tools  servers"),
+            "{shown}"
+        );
         assert!(shown.contains(expected), "{shown}");
         update(&mut state, Msg::OverlaySideways { delta: 1 });
     }

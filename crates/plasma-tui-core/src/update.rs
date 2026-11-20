@@ -758,7 +758,9 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             if let Some(session_id) = state.active_session.clone() {
                 state.inspect_context = None;
                 state.inspect_tools = None;
-                effects.push(Effect::FetchInspectContext { session_id: session_id.clone() });
+                effects.push(Effect::FetchInspectContext {
+                    session_id: session_id.clone(),
+                });
                 effects.push(Effect::FetchInspectTools { session_id });
             }
             effects
@@ -1382,9 +1384,8 @@ fn stem_poll(state: &mut AppState, now: f64) -> Vec<Effect> {
 
 pub(crate) fn select_session(state: &mut AppState, session_id: &str) -> Vec<Effect> {
     if state.active_session.as_deref() != Some(session_id) {
-        if let Some(previous) = state.active_session.clone() {
-            clear_retry_notice(state, &previous);
-        }
+        state.retry_notice = None;
+        state.retry_feedback = None;
         state.older_fetches.clear();
         state.history_prepended = false;
         for held in std::mem::take(&mut state.history_holds) {
@@ -1506,7 +1507,9 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
             state.inspect_context = None;
             state.inspect_tools = None;
             if let Some(session_id) = state.active_session.clone() {
-                effects.push(Effect::FetchInspectContext { session_id: session_id.clone() });
+                effects.push(Effect::FetchInspectContext {
+                    session_id: session_id.clone(),
+                });
                 effects.push(Effect::FetchInspectTools { session_id });
             }
             state.catalog.mcp.begin();
@@ -2188,9 +2191,7 @@ fn connected(state: &mut AppState) -> Vec<Effect> {
 /// Events were lost (`stream.reset`, or a reconnect): refetch everything they
 /// could have changed.
 fn resync(state: &mut AppState) -> Vec<Effect> {
-    if let Some(session_id) = state.active_session.clone() {
-        clear_retry_notice(state, &session_id);
-    }
+    state.retry_notice = None;
     state.clear_suggestion();
     state.workflow.clear_live();
     state.retry_feedback = None;
@@ -2273,22 +2274,13 @@ fn apply_active(state: &mut AppState, sessions: &[String], generation: u64) {
 /// A running state from a live event, recorded so an older snapshot cannot
 /// overwrite it.
 fn live_status(state: &mut AppState, session_id: &str, status: SessionStatus) {
-    clear_retry_notice(state, session_id);
+    if status == SessionStatus::Idle {
+        state.clear_retry(session_id);
+    }
     state.sessions.set_status(session_id, status);
     state
         .status_events
         .insert(session_id.to_string(), state.active_fetch);
-}
-
-fn clear_retry_notice(state: &mut AppState, session_id: &str) {
-    if state
-        .notice
-        .as_ref()
-        .and_then(|notice| notice.retry_session.as_deref())
-        == Some(session_id)
-    {
-        state.notice = None;
-    }
 }
 
 fn fetch_active(state: &mut AppState) -> Effect {
@@ -2963,7 +2955,6 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         },
         "session.text.delta" => match decode::<TextDelta>(state, event) {
             Some(data) => {
-                clear_retry_notice(state, &data.session_id);
                 state.transcript.edit_assistant(
                     &data.session_id,
                     &data.assistant_message_id,
@@ -3007,7 +2998,6 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         },
         "session.reasoning.delta" => match decode::<ReasoningDelta>(state, event) {
             Some(data) => {
-                clear_retry_notice(state, &data.session_id);
                 state.transcript.edit_assistant(
                     &data.session_id,
                     &data.assistant_message_id,
@@ -3167,11 +3157,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
                 }
                 if state.active_session() == Some(data.session_id.as_str()) {
                     if let Some(notice) = data.status.retry_notice() {
-                        state.notice = Some(Notice {
-                            text: notice,
-                            error: false,
-                            retry_session: Some(data.session_id.clone()),
-                        });
+                        state.retry_notice = Some((data.status.message_id.clone(), notice));
                     } else {
                         clear_retry_notice(
                             state,
@@ -3189,15 +3175,6 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
                         SessionStatus::Idle
                     },
                 );
-                if state.active_session() == Some(data.session_id.as_str())
-                    && let Some(text) = data.status.retry_notice()
-                {
-                    state.notice = Some(Notice {
-                        text,
-                        error: false,
-                        retry_session: Some(data.session_id),
-                    });
-                }
                 Vec::new()
             }
             None => Vec::new(),

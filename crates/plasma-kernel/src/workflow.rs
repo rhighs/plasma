@@ -15,7 +15,7 @@ use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
 use crate::notify::Note;
-use crate::{AgentSpec, Error, Kernel, Result, ev, id, kind};
+use crate::{AgentSpec, Error, Kernel, Result, cascade, ev, id, kind};
 
 mod endurance;
 
@@ -57,33 +57,36 @@ impl wf::Runner for Flow {
                 prompt,
                 model: call.model,
             };
-            let (t, token) = self
-                .k
-                .start_task(
-                    &self.sid,
-                    spec,
-                    call.effort.as_deref(),
-                    false,
-                    Some(&cancel),
-                    true,
-                )
-                .await
-                .map_err(|e| e.to_string())?;
-            let task = ev(
-                &call.run_id,
-                wf::kind::STEP_TASK,
-                json!({ "key": call.key, "task_id": t.id, "session_id": t.session_id }),
-            );
-            if let Err(e) = self.k.append(vec![task]).await {
-                token.cancel();
-                let _ = self.k.finish_task(t, token).await;
-                return Err(e.to_string());
+            let run = async {
+                let (t, token) = self
+                    .k
+                    .start_task(
+                        &self.sid,
+                        spec,
+                        call.effort.as_deref(),
+                        false,
+                        Some(&cancel),
+                        true,
+                    )
+                    .await?;
+                let task = ev(
+                    &call.run_id,
+                    wf::kind::STEP_TASK,
+                    json!({ "key": call.key, "task_id": t.id, "session_id": t.session_id }),
+                );
+                if let Err(e) = self.k.append(vec![task]).await {
+                    token.cancel();
+                    let _ = self.k.finish_task(t, token).await;
+                    return Err(e);
+                }
+                self.k.finish_task(t, token).await
+            };
+            let r = if self.cascade_turn.is_some() {
+                cascade::CHILD_OF.scope(self.sid.clone(), run).await
+            } else {
+                run.await
             }
-            let r = self
-                .k
-                .finish_task(t, token)
-                .await
-                .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())?;
             if r.status != "completed" {
                 return Err(r.error.unwrap_or(r.status));
             }
@@ -353,7 +356,7 @@ impl Kernel {
             .map(|(id, c)| (id.clone(), c.clone()))
             .collect();
         for (run_id, ctl) in live {
-            let Some(step) = self.workflow(&run_id)?.and_then(|d| {
+            let Some(step) = self.workflow(&run_id).await?.and_then(|d| {
                 d.steps
                     .into_iter()
                     .find(|s| s.task_id.as_deref() == Some(task_id))
@@ -366,7 +369,8 @@ impl Kernel {
                 .map_err(Error::Invalid)?;
             loop {
                 let now = self
-                    .workflow(&run_id)?
+                    .workflow(&run_id)
+                    .await?
                     .and_then(|d| d.steps.into_iter().find(|s| s.id == step.id));
                 match now {
                     Some(s) if s.state != wf::StepState::Running => {

@@ -123,20 +123,6 @@ pub(crate) fn snapshot(t: &Task) -> plasma_store::NewEvent {
 }
 
 impl Kernel {
-    /// Runs a workflow subagent to completion. Cancelling `cancel` stops the child.
-    pub(crate) async fn run_agent_with_effort(
-        &self,
-        parent: &str,
-        spec: AgentSpec,
-        effort: Option<&str>,
-        cancel: &CancellationToken,
-    ) -> Result<AgentResult> {
-        let (t, token) = self
-            .start_task(parent, spec, effort, false, Some(cancel), true)
-            .await?;
-        self.finish_task(t, token).await
-    }
-
     pub(crate) fn can_detach(&self, sid: &str) -> bool {
         let Ok(mut session) = self.session(sid) else {
             return false;

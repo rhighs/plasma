@@ -9,14 +9,14 @@ use crate::error::{Error, Result};
 use crate::location::{LocationQuery, encode_component};
 use crate::types::{
     AclpDraft, AclpInfo, AclpProbe, AgentInfo, AttemptStatus, CommandAttempt, CommandInfo,
-    ConfigEntry, ContextBreakdown, DataEnvelope, FileDiff, FileEntry, FormAnswer, FormInfo, ToolsInfo,
+    ConfigEntry, ContextBreakdown, DataEnvelope, FileDiff, FileEntry, FormAnswer, FormInfo,
     GenerateAnswer, InboxUser, IntegrationInfo, InterruptResponse, LocationInfo, LocationList,
     McpCandidate, McpConfig, McpDraft, McpImported, McpLogin, McpSaved, McpServer, MermaidDiagram,
     MermaidRequest, MessagePage, ModelInfo, ModelRef, ModelSelection, ModelSelectionUpdate,
     OAuthAttempt, PermissionReply, PermissionRequest, ReferenceInfo, RetryResponse, ServerInfo,
     SessionExport, SessionInfo, SessionPage, SkillInfo, SkillSettings, SkillSettingsPatch,
-    StemInfo, StemPatch, StemRun, StemStarted, TaskInfo, VcsFileStatus, VcsInfo, VcsResponse,
-    WorkflowDefinition, WorkflowDetail, WorkflowRun, WorkflowScript, WorkflowStep,
+    StemInfo, StemPatch, StemRun, StemStarted, TaskInfo, ToolsInfo, VcsFileStatus, VcsInfo,
+    VcsResponse, WorkflowDefinition, WorkflowDetail, WorkflowRun, WorkflowScript, WorkflowStep,
 };
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -1436,8 +1436,6 @@ pub const UNSUPPORTED: &[&str] = &[
     "experimental.session.export",
     "integration.command.connect",
     "integration.command.status",
-    "workflow.skip",
-    "workflow.save",
 ];
 
 /// Whether the server answers an operation.

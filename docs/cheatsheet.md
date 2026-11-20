@@ -193,19 +193,17 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 
 ### Session
 
-| Command | Aliases | Key | Source | What it does |
-|---|---|---|---|---|
-| `/search` |  |  | client | Search retained history in a read-only view. |
-| `/new` |  |  | client | Start a new session with the next prompt, keeping the model and agent. |
-| `/clear` | `/reset` |  | client | Like /new, and clear the screen. |
-| `/sessions` | `/resume`, `/continue` | `ctrl+s` | client | Open a session; r opens and retries it; tab limits the list to this directory. |
-| `/rename [title]` |  |  | client | Rename the session; without a title the server writes one. |
-| `/fork` |  |  | client | Copy the session into a new one and switch to it. |
-| `/export [md\|json]` |  |  | client | Write the transcript to a file in the temporary directory. |
-| `/cd <directory>` |  |  | client | Move the session to another directory; before a session, switch the location. |
-| `/save-agent <id>` |  |  | client | Save the session's agent to the project under the given id. |
-| `/save-agent-global <id>` |  |  | client | Save the session's agent to the global configuration under the given id. |
-| `/tasks` | `/subagents` | `ctrl+a` | client | Open a child session: a task, subagent or teammate. |
+| Command | Key | Source | What it does |
+|---|---|---|---|
+| `/search` |  | client | Search retained history in a read-only view. |
+| `/new` |  | client | Start a new session with the next prompt, keeping the agent. |
+| `/sessions` | `ctrl+s` | client | Open a session; r opens and retries it; tab limits the list to this directory. |
+| `/rename [title]` |  | client | Rename the session; without a title the server writes one. |
+| `/fork` |  | client | Copy the session into a new one and switch to it. |
+| `/export [md\|json]` |  | client | Write the transcript to a file in the temporary directory. |
+| `/cd <directory>` |  | client | Move the session to another directory; before a session, switch the location. |
+| `/save-agent <id> [--global]` |  | client | Save the session's agent to the project (or global configuration). |
+| `/tasks` | `ctrl+a` | client | Open a child session: a task, subagent or teammate. |
 
 ### Conversation
 

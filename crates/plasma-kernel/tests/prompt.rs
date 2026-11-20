@@ -34,7 +34,7 @@ fn the_first_request_prefix_stays_within_the_budget() {
 #[test]
 fn implementation_requests_have_a_stopping_point_for_search() {
     let prompt = build(&empty(PathBuf::from("/work/project")));
-    assert!(prompt.contains("search until you can name the next edit, then make it"));
+    assert!(prompt.contains("Search until you can name the next edit, then make it"));
 }
 
 #[test]

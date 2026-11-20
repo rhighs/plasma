@@ -544,7 +544,7 @@ fn session_status_marks_a_running_turn() -> Test {
     assert!(state.sessions.is_running("ses_1"));
     assert_eq!(
         state.retry_notice.as_ref().map(|(_, n)| n.text.as_str()),
-        Some("retrying in 4s · attempt 8 of 8 · /retry now: limited")
+        Some("retrying in 4s · attempt 8 of 8: limited")
     );
     assert!(state.notice.is_none());
     send_json(

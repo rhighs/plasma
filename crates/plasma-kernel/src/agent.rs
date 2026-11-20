@@ -161,7 +161,7 @@ pub fn mentioned<'a>(defs: &'a [Def], text: &str) -> Option<&'a Def> {
 
 /// The model-visible `agent` tool.
 pub fn spec() -> (String, Value) {
-    let desc = "Run a subagent and return its final answer. Delegate broad searches and self-contained tasks whose intermediate output you do not need. The subagent sees none of this conversation: give it a complete prompt. Independent agent calls in one response run in parallel. With run_in_background it returns at once and you are notified when it finishes.";
+    let desc = "Run a subagent and return its final answer. Delegate broad searches and self-contained tasks you do not need to watch. The subagent sees none of this conversation: give it a complete prompt. Calls in one response run in parallel. With run_in_background it returns at once and notifies you when it finishes.";
     let s = json!({ "type": "string" });
     let schema = json!({
         "type": "object",

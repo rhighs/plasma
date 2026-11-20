@@ -788,7 +788,7 @@ async fn a_workflow_runs_its_agents_as_subagents_and_streams_its_run() -> Test {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn workflow_skip_resolves_a_running_agent_to_null_over_http() -> Test {
+async fn saving_a_workflow_copies_its_source_and_passes_args() -> Test {
     use plasma_protocol::{WorkflowSaveRequest, WorkflowStartRequest, WorkflowStatus};
 
     let h = Harness::start(Vec::new()).await?;
@@ -900,6 +900,7 @@ async fn workflow_skip_resolves_a_running_agent_to_null_over_http() -> Test {
     let run = h.client.start_workflow(&sid, &plasma_protocol::WorkflowStartRequest {
         workflow: "skip".into(),
         input: None,
+        args: None,
         script: Some("export const meta = { name: 'skip', description: 'skip one agent', phases: [] }\nconst a = await agent('skip me')\nconst b = await agent('after')\nreturn { a, b }".into()),
         path: None,
         digest: None,
@@ -957,6 +958,7 @@ async fn workflow_restart_replaces_one_running_agent_over_http() -> Test {
     let run = h.client.start_workflow(&sid, &plasma_protocol::WorkflowStartRequest {
         workflow: "pair".into(),
         input: None,
+        args: None,
         script: Some("export const meta = { name: 'pair', description: 'two agents', phases: [] }\nconst [a, b] = await parallel([() => agent('skip me'), () => agent('restart me')])\nreturn { a, b }".into()),
         path: None,
         digest: None,
@@ -2002,12 +2004,16 @@ async fn session_tools_match_the_model_visible_tools() -> Test {
     let body: Value = serde_json::from_str(&h.last_body())?;
     let model_tools: Vec<String> = body["tools"]
         .as_array()
-        .unwrap()
+        .ok_or("no tools in the model request")?
         .iter()
         .filter_map(|t| t["function"]["name"].as_str().map(str::to_owned))
         .collect();
     assert_eq!(
-        tools.tools.iter().map(|t| t.name.clone()).collect::<Vec<_>>(),
+        tools
+            .tools
+            .iter()
+            .map(|t| t.name.clone())
+            .collect::<Vec<_>>(),
         model_tools
     );
     assert_eq!(

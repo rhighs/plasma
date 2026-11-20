@@ -24,8 +24,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     AgentSpec, Error, Invocation, Job, Kernel, Lifecycle, Pending, Resolved, Result, agent,
-    compact, ev, history, id, kind, model_ref, prompt, session_errors, session_inspect,
-    session_resume, skills,
+    compact, ev, id, kind, model_ref, prompt, session_errors, session_inspect, session_resume,
+    skills,
 };
 
 /// Retries come from [`plasma_agent::retry_wait`]. Nothing of a failed

@@ -1232,7 +1232,6 @@ pub struct Carry {
 pub struct Notice {
     pub text: String,
     pub error: bool,
-    pub(crate) retry_session: Option<String>,
 }
 
 impl Notice {
@@ -1240,7 +1239,6 @@ impl Notice {
         Self {
             text: text.into(),
             error: false,
-            retry_session: None,
         }
     }
 
@@ -1248,7 +1246,6 @@ impl Notice {
         Self {
             text: text.into(),
             error: true,
-            retry_session: None,
         }
     }
 }

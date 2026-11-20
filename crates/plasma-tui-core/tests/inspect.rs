@@ -49,7 +49,11 @@ fn inspect_fetches_context_and_servers() -> R {
     let effects = common::submitted(&mut state, "/inspect");
     assert!(matches!(
         effects.as_slice(),
-        [Effect::FetchInspectContext { .. }, Effect::FetchInspectTools { .. }, Effect::FetchMcp]
+        [
+            Effect::FetchInspectContext { .. },
+            Effect::FetchInspectTools { .. },
+            Effect::FetchMcp
+        ]
     ));
     assert!(state.inspect_context.is_none());
     Ok(())

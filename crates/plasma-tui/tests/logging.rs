@@ -45,9 +45,15 @@ fn successful_turn_does_not_touch_diagnostic_log() -> Result<(), Box<dyn std::er
     log("session.execution.failed", "")?;
     log("session.execution.interrupted", "")?;
     let after = std::fs::read_to_string(&path)?;
+    // Every line opens with its timestamp and the logging client's tag.
     let events: Vec<_> = after[before.len()..]
         .lines()
-        .filter_map(|line| line.split_once(' ').map(|(_, event)| event))
+        .filter_map(|line| {
+            let mut parts = line.splitn(3, ' ');
+            parts.next()?;
+            parts.next()?;
+            Some(parts.next()?.to_owned())
+        })
         .collect();
     assert_eq!(
         events,

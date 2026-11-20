@@ -1249,15 +1249,17 @@ fn concurrent_shells_start_under_a_low_inherited_descriptor_limit() -> R {
     for s in shells {
         assert!(s.join().map_err(|_| "shell request panicked")?? < 300);
     }
+    // An operator shell runs as a background task now; its completion shows
+    // on the session's task list.
     for id in ids {
-        let path = format!("/api/session/{id}/message");
+        let path = format!("/api/session/{id}/task");
         let mut body = String::new();
         until(|| {
             body =
                 http(&r.url, &r.password, "GET", &path, "").map_or_else(|_| String::new(), |r| r.1);
-            body.contains("Exit code") || body.contains("cannot start")
+            body.contains("\"status\":\"completed\"")
         })?;
-        assert!(body.contains("Exit code: 0"), "{body}");
+        assert!(body.contains("exit 0"), "{body}");
     }
     Ok(())
 }

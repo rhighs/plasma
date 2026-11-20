@@ -6,14 +6,9 @@ pub(crate) const NAME: &str = "session_inspect";
 pub(crate) fn spec() -> Tool {
     Tool {
         name: NAME.to_owned(),
-        description: "Inspect the current session: model, context usage, tools visible to the model \
-            with their source and permission, and MCP server state."
+        description: "Inspect this session: model, context use, visible tools, MCP state."
             .to_owned(),
-        schema: json!({
-            "type": "object",
-            "properties": {},
-            "additionalProperties": false,
-        }),
+        schema: json!({ "type": "object" }),
     }
 }
 
