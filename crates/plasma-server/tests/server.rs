@@ -2690,6 +2690,24 @@ async fn a_full_session_queue_does_not_block_another_sessions_shell() -> Test {
         until(&mut ev, "session.text.delta").await?;
         tokio::time::timeout(WAIT, h.prompt(&first, "waiting", "Queue this prompt")).await??;
 
+        let request_id = "queue-overflow";
+        let prompt = PromptRequest {
+            text: "Reject this prompt".into(),
+            files: Vec::new(),
+            id: Some(request_id.into()),
+            delivery: None,
+        };
+        let response = tokio::time::timeout(WAIT, h.client.prompt(&first, &prompt)).await?;
+        assert!(
+            matches!(&response, Err(plasma_protocol::Error::Conflict(message))
+                if message == &format!("prompt queue is full for session {first}")),
+            "unexpected prompt response: {response:?}"
+        );
+        assert_eq!(
+            tokio::time::timeout(WAIT, h.client.input(&first, request_id)).await??,
+            None
+        );
+
         let (code, body) = tokio::time::timeout(
             WAIT,
             status(
