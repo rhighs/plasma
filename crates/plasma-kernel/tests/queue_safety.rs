@@ -736,6 +736,113 @@ async fn restart_settles_delivered_input_without_inventing_a_consumed_step() {
     recovered.shutdown().await;
 }
 
+#[tokio::test]
+async fn restart_preserves_rejected_queued_input_without_replaying_it() {
+    const REJECTED: &str = "rejected-before-restart";
+    const REJECTED_TEXT: &str = "rejected recovery marker";
+    const BARRIER: &str = "recovery-barrier";
+    const BARRIER_TEXT: &str = "valid recovery marker";
+
+    let replay = Replay::new().await;
+    let dir = TempDir::new().unwrap();
+    let db = dir.path().join("store");
+    let k = Kernel::open(&db, replay.config(&dir)).unwrap();
+    let sid = session(&k, &dir).await;
+    k.shutdown().await;
+    drop(k);
+
+    let mut store = plasma_store::Store::open(&db).unwrap();
+    let new = |event_id: &str, event_kind: &str, data: Value| plasma_store::NewEvent {
+        id: event_id.into(),
+        aggregate_id: sid.clone(),
+        kind: event_kind.into(),
+        version: 1,
+        data,
+    };
+    let reason = json!({"type":"policy","message":"Input was rejected by policy."});
+    // Seed the denied audit message as well as the receipt: recovery uses
+    // the message's request ID, not input.updated, to exclude this request.
+    store
+        .append(vec![
+            new(
+                &format!("prompt:{sid}:{REJECTED}"),
+                kind::PROMPT_QUEUED,
+                json!({"request_id":REJECTED,"text":REJECTED_TEXT,"steer":false}),
+            ),
+            new(
+                "denied-message",
+                kind::MESSAGE_CREATED,
+                json!({"id":"denied-message","role":"user","request_id":REJECTED,"denied":true}),
+            ),
+            new(
+                "denied-receipt",
+                plasma_store::input::UPDATED,
+                json!({
+                    "request_id":REJECTED,"state":"rejected","reason":reason,
+                    "messageID":"denied-message","turnID":"denied-turn"
+                }),
+            ),
+            new(
+                "denied-text",
+                kind::MESSAGE_PART_UPDATED,
+                json!({
+                    "message_id":"denied-message","id":"text","kind":"text",
+                    "data":{"text":REJECTED_TEXT}
+                }),
+            ),
+            new(
+                &format!("prompt:{sid}:{BARRIER}"),
+                kind::PROMPT_QUEUED,
+                json!({"request_id":BARRIER,"text":BARRIER_TEXT,"steer":false}),
+            ),
+        ])
+        .unwrap();
+    drop(store);
+
+    let read = plasma_store::Reader::open(&db).unwrap();
+    let original = read.input(&sid, REJECTED).unwrap().val.unwrap();
+    assert_eq!(original["state"], "rejected");
+    assert_eq!(original["reason"], reason);
+    assert_eq!(original["messageID"], "denied-message");
+    assert_eq!(original["turnID"], "denied-turn");
+    assert!(original.get("actualDelivery").is_none());
+    assert!(original.get("firstStepID").is_none());
+    assert_eq!(
+        read.input(&sid, BARRIER).unwrap().val.unwrap()["state"],
+        "admitted"
+    );
+    let before = read.aggregate(&sid).unwrap().len();
+    drop(read);
+
+    // No denial hook is installed on reopen: an accidental replay must not
+    // be able to pass by getting rejected again.
+    let recovered = Kernel::open(&db, replay.config(&dir)).unwrap();
+    replay.received(1).await;
+    let sent = replay.requests.lock().unwrap()[0].to_string();
+    assert!(sent.contains(BARRIER_TEXT));
+    assert!(!sent.contains(REJECTED_TEXT));
+    replay.gate.add_permits(1);
+    // The valid prompt was seeded second in the same session FIFO.
+    idle(&recovered, &sid).await;
+    let barrier = recovered.input(&sid, BARRIER).await.unwrap().unwrap();
+    assert_consumed(&recovered, &sid, &barrier, "nextTurn").await;
+    assert_eq!(replay.requests.lock().unwrap().len(), 1);
+
+    assert_eq!(
+        recovered.input(&sid, REJECTED).await.unwrap(),
+        Some(original)
+    );
+    let events = recovered.reader().await.unwrap().aggregate(&sid).unwrap();
+    assert!(
+        events
+            .iter()
+            .skip(before)
+            .all(|e| e.data["request_id"] != REJECTED),
+        "recovery appended events for the rejected request"
+    );
+    recovered.shutdown().await;
+}
+
 #[derive(Debug)]
 struct DenyModel;
 
