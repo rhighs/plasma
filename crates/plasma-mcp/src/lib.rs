@@ -14,6 +14,8 @@
 //! tool error.
 
 mod config;
+#[cfg(test)]
+mod disconnect_tests;
 mod http;
 mod oauth;
 mod rpc;

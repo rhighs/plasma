@@ -319,6 +319,15 @@ impl Link {
         *self.reader.lock().unwrap_or_else(PoisonError::into_inner) = Some(task);
     }
 
+    #[cfg(test)]
+    pub(crate) fn reader_abort_handle(&self) -> Option<tokio::task::AbortHandle> {
+        self.reader
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(JoinHandle::abort_handle)
+    }
+
     pub(crate) async fn closed(&self) -> String {
         loop {
             let n = self.gone.notified();
