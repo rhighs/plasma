@@ -2192,6 +2192,179 @@ async fn restart_resumes_detached_task_without_replaying_its_child_queue() -> Te
     Ok(())
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn directly_cancelling_a_detached_subagent_leaves_its_sibling_running() -> Test {
+    const TARGET: &str = "hold the target child";
+    const SIBLING: &str = "hold the sibling child";
+    let e = env()?;
+    let background = |prompt| {
+        json!({
+            "description": prompt,
+            "prompt": prompt,
+            "model": "held/m1",
+            "run_in_background": true,
+        })
+    };
+    let (url, _) = serve(vec![
+        calls(&[
+            ("call_target", "agent", background(TARGET)),
+            ("call_sibling", "agent", background(SIBLING)),
+        ]),
+        text("parent done"),
+        text("noted"),
+        text("noted"),
+    ])
+    .await?;
+    // Separate the child streams from the parent's responses. Both scripts
+    // hold the stream indefinitely, regardless of which child connects first.
+    let (held_url, requests) =
+        serve(vec![hang(&["child active"]), hang(&["child active"])]).await?;
+    let mut config = cfg(&e.data, &url);
+    let mut held = config.cells[0].clone();
+    held.name = "held".into();
+    held.base_url = held_url;
+    config.cells.push(held);
+    let (k, parent, mut rx) = open(&e, config.clone()).await?;
+    let mut streams = k.subscribe();
+    let end = turn(&k, &mut rx, &parent, "delegate", "delegate to two agents").await?;
+    assert_eq!(end.data["reason"], "stop");
+    let mut streaming = std::collections::BTreeSet::new();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while streaming.len() < 2 {
+            if let Signal::Live { session_id, .. } = until(&mut streams, kind::PART_DELTA).await?
+                && session_id != parent
+            {
+                streaming.insert(session_id);
+            }
+        }
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })
+    .await??;
+    {
+        let requests = requests.lock().map_err(|_| "poisoned")?;
+        assert_eq!(requests.len(), 2);
+        assert!(requests.iter().all(|body| {
+            let user = last_user(body);
+            user.contains(TARGET) ^ user.contains(SIBLING)
+        }));
+        for prompt in [TARGET, SIBLING] {
+            assert_eq!(
+                requests
+                    .iter()
+                    .filter(|b| last_user(b).contains(prompt))
+                    .count(),
+                1,
+                "missing or duplicate provider request for {prompt}"
+            );
+        }
+    }
+
+    let initial = k.tasks(&parent).await?;
+    assert_eq!(initial.len(), 2);
+    let target = initial
+        .iter()
+        .find(|t| t.prompt == TARGET)
+        .ok_or("missing target")?;
+    let sibling = initial
+        .iter()
+        .find(|t| t.prompt == SIBLING)
+        .ok_or("missing sibling")?;
+    assert_ne!(target.id, sibling.id);
+    assert_ne!(target.session_id, sibling.session_id);
+    assert_eq!(
+        streaming,
+        [target.session_id.clone(), sibling.session_id.clone()].into()
+    );
+    for task in [target, sibling] {
+        assert_eq!(task.parent_id, parent);
+        assert_eq!(task.kind, "agent");
+        assert!(task.background);
+        assert_eq!(task.status, "running");
+        assert!(k.running(&task.session_id));
+    }
+
+    async fn cancel_and_settle(
+        k: &Kernel,
+        parent: &str,
+        rx: &mut broadcast::Receiver<Signal>,
+        task: &plasma_kernel::Task,
+    ) -> Result<plasma_kernel::Task, Box<dyn std::error::Error>> {
+        assert!(k.cancel_task(&task.id));
+        let end = until_in(rx, &task.session_id, kind::TURN_FINISHED).await?;
+        assert_eq!(end.data["reason"], "interrupted");
+        let terminal = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let event = until_in(rx, parent, kind::TASK_UPDATED).await?;
+                if event.data["task"]["id"] == task.id
+                    && event.data["task"]["completed"].is_number()
+                {
+                    return Ok::<_, Box<dyn std::error::Error>>(event);
+                }
+            }
+        })
+        .await??;
+        assert_eq!(terminal.data["task"]["status"], "cancelled");
+        let settled = k
+            .tasks(parent)
+            .await?
+            .into_iter()
+            .find(|t| t.id == task.id)
+            .ok_or("lost task")?;
+        assert_eq!(settled.status, "cancelled");
+        assert_eq!(settled.session_id, task.session_id);
+        assert_eq!(settled.parent_id, parent);
+        assert_eq!(settled.attempt, task.attempt);
+        assert!(settled.background && settled.completed.is_some());
+        Ok(settled)
+    }
+
+    let cancelled_target = cancel_and_settle(&k, &parent, &mut rx, target).await?;
+    let after = k.tasks(&parent).await?;
+    assert_eq!(after.len(), 2);
+    assert_eq!(
+        after.iter().find(|t| t.id == sibling.id),
+        Some(sibling),
+        "direct cancellation changed the sibling's durable task"
+    );
+    assert!(k.running(&sibling.session_id));
+    assert!(of(&events(&k, &sibling.session_id).await?, kind::TURN_FINISHED).is_empty());
+
+    // Cancel the sibling separately for the restart check, after proving isolation.
+    let cancelled_sibling = cancel_and_settle(&k, &parent, &mut rx, sibling).await?;
+    k.shutdown().await;
+    drop(k);
+
+    let k = Kernel::open(&e.data, config)?;
+    let settled = [&cancelled_target, &cancelled_sibling];
+    // Recovery registers resumed tasks before open returns. Check both IDs
+    // before yielding to any recovery work on the current-thread runtime.
+    for task in settled {
+        assert!(!k.cancel_task(&task.id), "restart registered {}", task.id);
+        assert!(!k.running(&task.session_id));
+    }
+    for task in settled {
+        assert_eq!(k.task(&task.id).await?.as_ref(), Some(task));
+        assert!(!k.running(&task.session_id));
+        let reader = k.reader().await?;
+        let child = reader.session(&task.session_id)?.val.ok_or("lost child")?;
+        assert_eq!(child.status, "idle");
+        assert_eq!(child.parent_id.as_deref(), Some(parent.as_str()));
+        let events =
+            reader.aggregate_of(&task.session_id, &[kind::TURN_STARTED, kind::TURN_FINISHED])?;
+        assert_eq!(events.len(), 2, "restart changed the child's turn history");
+        assert_eq!(events[0].kind, kind::TURN_STARTED);
+        assert_eq!(events[1].kind, kind::TURN_FINISHED);
+        assert_eq!(events[1].data["reason"], "interrupted");
+    }
+    let after_restart = k.tasks(&parent).await?;
+    assert_eq!(after_restart.len(), 2);
+    for task in settled {
+        assert_eq!(after_restart.iter().find(|t| t.id == task.id), Some(task));
+    }
+    k.shutdown().await;
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_restart_resumes_a_running_foreground_subagent() -> Test {
     restart_resumes_subagent(false).await
