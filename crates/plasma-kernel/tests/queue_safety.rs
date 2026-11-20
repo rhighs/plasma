@@ -575,6 +575,105 @@ async fn receipts_follow_actual_steering_and_next_turn_delivery() {
 }
 
 #[tokio::test]
+async fn unconsumed_live_steer_dispatches_once_in_the_next_turn() {
+    const RID: &str = "rollover-steer";
+    const TEXT: &str = "rollover marker";
+
+    let replay = Replay::new().await;
+    let dir = TempDir::new().unwrap();
+    let k = Kernel::open(&dir.path().join("store"), replay.config(&dir)).unwrap();
+    let sid = session(&k, &dir).await;
+    k.prompt(&sid, "start", "first").await.unwrap();
+    replay.received(1).await;
+    let first = k.input(&sid, "start").await.unwrap().unwrap();
+
+    assert!(matches!(
+        k.prompt_files(&sid, RID, TEXT, vec![], true).await.unwrap(),
+        Admission::Queued(_)
+    ));
+    let admitted = k.input(&sid, RID).await.unwrap().unwrap();
+    assert_eq!(admitted["requestID"], RID);
+    assert_eq!(admitted["intent"], "steer");
+    assert_eq!(admitted["admission"], "steering");
+    assert_eq!(admitted["state"], "admitted");
+    for field in ["actualDelivery", "turnID", "firstStepID"] {
+        assert!(admitted.get(field).is_none(), "unexpected {field}");
+    }
+
+    // Leave the response gated so the interrupt takes the exit before steer drain.
+    assert!(k.interrupt(&sid));
+    replay.received(2).await;
+    // No response has been released: consumption records local dispatch only.
+    let receipt = k.input(&sid, RID).await.unwrap().unwrap();
+    assert_eq!(receipt["requestID"], RID);
+    assert_eq!(receipt["sessionID"], sid);
+    assert_eq!(receipt["intent"], "steer");
+    assert_eq!(receipt["admission"], "steering");
+    assert_ne!(receipt["turnID"], first["turnID"]);
+    assert_consumed(&k, &sid, &receipt, "nextTurn").await;
+
+    replay.gate.add_permits(2);
+    idle(&k, &sid).await;
+    assert_eq!(k.input(&sid, RID).await.unwrap(), Some(receipt.clone()));
+
+    let events = k.reader().await.unwrap().aggregate(&sid).unwrap();
+    let turns: Vec<_> = events
+        .iter()
+        .filter(|e| matches!(e.kind.as_str(), kind::TURN_STARTED | kind::TURN_FINISHED))
+        .collect();
+    assert_eq!(turns.len(), 4);
+    assert_eq!(turns[0].kind, kind::TURN_STARTED);
+    assert_eq!(turns[0].data["turn_id"], first["turnID"]);
+    assert_eq!(turns[1].kind, kind::TURN_FINISHED);
+    assert_eq!(turns[1].data["turn_id"], first["turnID"]);
+    assert_eq!(turns[1].data["reason"], "interrupted");
+    assert_eq!(turns[2].kind, kind::TURN_STARTED);
+    assert_eq!(turns[2].data["turn_id"], receipt["turnID"]);
+    assert_eq!(turns[2].data["request_id"], RID);
+    assert_eq!(turns[3].kind, kind::TURN_FINISHED);
+    assert_eq!(turns[3].data["turn_id"], receipt["turnID"]);
+    assert_eq!(turns[3].data["reason"], "stop");
+
+    let dispatches: Vec<_> = events
+        .iter()
+        .filter(|e| e.kind == "step.provider.started")
+        .map(|e| &e.data["message_id"])
+        .collect();
+    assert_eq!(
+        dispatches,
+        vec![&first["firstStepID"], &receipt["firstStepID"]]
+    );
+    let consumed: Vec<_> = events
+        .iter()
+        .filter(|e| {
+            e.kind == plasma_store::input::UPDATED
+                && e.data["request_id"] == RID
+                && e.data["state"] == "consumed"
+        })
+        .collect();
+    assert_eq!(consumed.len(), 1);
+    assert_eq!(consumed[0].data["firstStepID"], receipt["firstStepID"]);
+
+    {
+        let requests = replay.requests.lock().unwrap();
+        let marker_count = |request: &Value| {
+            request["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|message| message["role"] == "user")
+                .filter_map(|message| message["content"].as_str())
+                .map(|content| content.matches(TEXT).count())
+                .sum::<usize>()
+        };
+        assert_eq!(requests.len(), 2);
+        assert_eq!(marker_count(&requests[0]), 0);
+        assert_eq!(marker_count(&requests[1]), 1);
+    }
+    k.shutdown().await;
+}
+
+#[tokio::test]
 async fn cancelled_and_unknown_receipts_do_not_claim_delivery() {
     let replay = Replay::new().await;
     let dir = TempDir::new().unwrap();
