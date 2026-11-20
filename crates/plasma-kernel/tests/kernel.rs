@@ -2045,6 +2045,153 @@ async fn a_restart_resumes_a_running_background_subagent() -> Test {
     restart_resumes_subagent(true).await
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn restart_resumes_detached_task_without_replaying_its_child_queue() -> Test {
+    const CHILD_RID: &str = "child-queued-at-restart";
+    const CHILD_TEXT: &str = "detached child queue marker";
+    const ROOT_RID: &str = "root-queued-at-restart";
+    const ROOT_TEXT: &str = "independent root recovery marker";
+
+    let e = env()?;
+    let (url, _) = serve(vec![agent_call(true), hang(&[]), hang(&[])]).await?;
+    let (k, parent, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    let root = session(&k, &e).await?;
+    k.prompt(&parent, "delegate", "delegate").await?;
+    let task = task_status(&k, &parent, "running").await?;
+    assert!(task.background);
+    let child = &task.session_id;
+    until_in(&mut rx, child, kind::STEP_STARTED).await?;
+
+    // Keep the child's current turn open so the real admission path writes an
+    // accepted, undelivered input without letting the child drain its queue.
+    assert!(matches!(
+        k.prompt_files(child, CHILD_RID, CHILD_TEXT, vec![], false)
+            .await?,
+        Admission::Queued(_)
+    ));
+    let child_receipt = k.input(child, CHILD_RID).await?.ok_or("no child receipt")?;
+    assert_eq!(child_receipt["state"], "admitted");
+    assert_eq!(child_receipt["admission"], "queued");
+    assert!(child_receipt.get("messageID").is_none());
+    k.shutdown().await;
+    drop(k);
+
+    let mut store = plasma_store::Store::open(&e.data)?;
+    store.append(vec![
+        plasma_store::NewEvent {
+            id: format!("prompt:{root}:{ROOT_RID}"),
+            aggregate_id: root.clone(),
+            kind: kind::PROMPT_QUEUED.into(),
+            version: 1,
+            data: json!({
+                "request_id": ROOT_RID, "text": ROOT_TEXT, "files": [],
+                "steer": false, "agent": null, "intent": "queue",
+            }),
+        },
+        plasma_store::NewEvent {
+            id: format!("admission:{root}:{ROOT_RID}"),
+            aggregate_id: root.clone(),
+            kind: plasma_store::input::UPDATED.into(),
+            version: 1,
+            data: json!({"request_id": ROOT_RID, "admission": "started"}),
+        },
+    ])?;
+    let read = store.reader()?;
+    let child_session = read.session(child)?.val.ok_or("no child session")?;
+    assert_eq!(child_session.parent_id.as_deref(), Some(parent.as_str()));
+    assert_eq!(child_session.status, "running");
+    assert_eq!(
+        read.input(child, CHILD_RID)?.val.as_ref(),
+        Some(&child_receipt)
+    );
+    let root_session = read.session(&root)?.val.ok_or("no root session")?;
+    assert!(root_session.parent_id.is_none());
+    assert_eq!(root_session.status, "idle");
+    let root_before = read.input(&root, ROOT_RID)?.val.ok_or("no root receipt")?;
+    assert_eq!(root_before["state"], "admitted");
+    assert_eq!(root_before["admission"], "started");
+    let child_before = read.aggregate(child)?.len();
+    drop(read);
+    drop(store);
+
+    let (url, bodies) = serve((0..6).map(|_| text("carried on")).collect()).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    // No await after open: queue recovery admits synchronously, while the
+    // authorized continuation has only been spawned on this runtime.
+    assert!(k.running(&root), "startup did not admit the root control");
+    assert!(!k.running(child), "queue recovery created a child runner");
+
+    let done = task_status(&k, &parent, "completed").await?;
+    assert_eq!(done.id, task.id);
+    assert_eq!(done.session_id, *child);
+    assert_eq!(done.attempt, task.attempt);
+    assert!(done.background);
+    assert_eq!(done.result.as_deref(), Some("carried on"));
+    assert_eq!(k.tasks(&parent).await?.len(), 1);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while k.running(&root) || k.running(child) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
+
+    let root_receipt = k.input(&root, ROOT_RID).await?.ok_or("lost root receipt")?;
+    assert_eq!(root_receipt["state"], "consumed");
+    assert_eq!(root_receipt["requestID"], ROOT_RID);
+    assert_eq!(root_receipt["sessionID"], root.as_str());
+    assert_eq!(root_receipt["actualDelivery"], "nextTurn");
+    let read = k.reader().await?;
+    let root_events = read.aggregate(&root)?;
+    assert_eq!(
+        root_events
+            .iter()
+            .filter(|e| e.kind == kind::MESSAGE_CREATED && e.data["request_id"] == ROOT_RID)
+            .count(),
+        1
+    );
+    let child_events = read.aggregate(child)?;
+    let child_turn_ends: Vec<_> = child_events
+        .iter()
+        .skip(child_before)
+        .filter(|e| e.kind == kind::TURN_FINISHED)
+        .map(|e| (e.data["reason"].clone(), e.data["by"].clone()))
+        .collect();
+    assert_eq!(
+        child_turn_ends,
+        [
+            (json!("interrupted"), json!("restart")),
+            (json!("stop"), Value::Null),
+        ],
+        "the authorized task must finish its interrupted child turn"
+    );
+    assert!(
+        child_events
+            .iter()
+            .skip(child_before)
+            .all(|e| e.data["request_id"] != CHILD_RID),
+        "restart appended events for the child queue input"
+    );
+    assert_eq!(k.input(child, CHILD_RID).await?, Some(child_receipt));
+    let messages = read.messages(child)?.val;
+    assert_eq!(
+        messages.iter().filter(|m| m.role == "user").count(),
+        1,
+        "authorized restart continues the original turn without re-prompting"
+    );
+
+    {
+        let bodies = bodies.lock().map_err(|_| "poisoned")?;
+        let root_calls = bodies
+            .iter()
+            .filter(|b| b.to_string().contains(ROOT_TEXT))
+            .count();
+        assert_eq!(root_calls, 1);
+        assert!(bodies.iter().all(|b| !b.to_string().contains(CHILD_TEXT)));
+    }
+    k.shutdown().await;
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_restart_resumes_a_running_foreground_subagent() -> Test {
     restart_resumes_subagent(false).await
