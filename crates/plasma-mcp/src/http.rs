@@ -31,6 +31,8 @@ pub(crate) struct Link {
     next: AtomicU64,
     changed: mpsc::UnboundedSender<()>,
     reader: Mutex<Option<JoinHandle<()>>>,
+    #[cfg(test)]
+    reader_body_pending: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     dead: Arc<AtomicBool>,
     gone: Arc<Notify>,
 }
@@ -53,6 +55,8 @@ impl Link {
             next: AtomicU64::new(1),
             changed,
             reader: Mutex::new(None),
+            #[cfg(test)]
+            reader_body_pending: Mutex::new(None),
             dead: Arc::new(AtomicBool::new(false)),
             gone: Arc::new(Notify::new()),
         }
@@ -306,7 +310,28 @@ impl Link {
             }
             let mut sse = Sse::default();
             let mut body = res.bytes_stream();
-            while let Some(Ok(chunk)) = body.next().await {
+            loop {
+                #[cfg(not(test))]
+                let chunk = body.next().await;
+                #[cfg(test)]
+                let chunk = std::future::poll_fn(|cx| {
+                    let poll = body.poll_next_unpin(cx);
+                    if poll.is_pending()
+                        && let Some(link) = link.upgrade()
+                    {
+                        let signal = link
+                            .reader_body_pending
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .take();
+                        if let Some(signal) = signal {
+                            let _ = signal.send(());
+                        }
+                    }
+                    poll
+                })
+                .await;
+                let Some(Ok(chunk)) = chunk else { break };
                 for data in sse.push(&chunk) {
                     if let Ok(msg) = serde_json::from_str::<Value>(&data)
                         && let Some(link) = link.upgrade()
@@ -317,6 +342,16 @@ impl Link {
             }
         });
         *self.reader.lock().unwrap_or_else(PoisonError::into_inner) = Some(task);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn watch_reader_body_pending(&self) -> tokio::sync::oneshot::Receiver<()> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        *self
+            .reader_body_pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(tx);
+        rx
     }
 
     #[cfg(test)]

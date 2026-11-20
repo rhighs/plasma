@@ -1971,6 +1971,7 @@ dependencies = [
  "nix 0.31.3",
  "plasma-provider",
  "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.10.9",

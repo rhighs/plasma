@@ -49,7 +49,7 @@ async fn record(
                 assert!(body.is_empty());
                 assert_eq!(accept.as_deref(), Some("text/event-stream"));
                 assert_eq!(request_session.as_deref(), session);
-                // Hand the open socket to the test without sending any response bytes.
+                // The test controls whether the open socket sends response headers.
                 stalled.send(socket)?;
                 continue;
             }
@@ -94,7 +94,18 @@ async fn record(
 
 #[tokio::test(flavor = "current_thread")]
 async fn disconnect_joins_http_reader_stalled_before_headers() -> Result {
+    disconnect_with_stalled_http_reader(false).await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn disconnect_joins_http_reader_stalled_in_body() -> Result {
+    disconnect_with_stalled_http_reader(true).await
+}
+
+async fn disconnect_with_stalled_http_reader(send_headers: bool) -> Result {
     let deadline = Duration::from_secs(5);
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let client = reqwest::Client::builder().no_proxy().http1_only().build()?;
     for session in [None, Some("sess-1")] {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let url = format!("http://{}/mcp", listener.local_addr()?);
@@ -102,7 +113,6 @@ async fn disconnect_joins_http_reader_stalled_before_headers() -> Result {
         let (deletes, mut deleted) = mpsc::unbounded_channel();
         let mut recorder = JoinSet::new();
         recorder.spawn(record(listener, session, stalled, deletes));
-        let client = plasma_provider::http_client()?;
         let servers = Servers::start(
             vec![ServerCfg {
                 name: "web".into(),
@@ -121,18 +131,37 @@ async fn disconnect_joins_http_reader_stalled_before_headers() -> Result {
             if attempt != 0 {
                 assert!(servers.connect("web"));
             }
-            let peer = timeout(deadline, gets.recv()).await?.ok_or("missing GET")?;
+            let mut peer = timeout(deadline, gets.recv()).await?.ok_or("missing GET")?;
             servers.settled(deadline).await;
             assert_eq!(servers.status()[0].state, "ready");
-            let reader = {
+            let (reader, body_pending) = {
                 let entry = servers.entry("web").ok_or("missing entry")?;
                 let link = entry.link.lock().unwrap_or_else(PoisonError::into_inner);
                 let Some(Wire::Http(http)) = link.as_ref().map(|link| &link.wire) else {
                     return Err("missing HTTP link".into());
                 };
-                http.reader_abort_handle()
-                    .ok_or("missing GET reader task")?
+                let reader = http
+                    .reader_abort_handle()
+                    .ok_or("missing GET reader task")?;
+                (
+                    reader,
+                    send_headers.then(|| http.watch_reader_body_pending()),
+                )
             };
+
+            if let Some(body_pending) = body_pending {
+                // Advertise a body without sending its byte.
+                timeout(
+                    deadline,
+                    peer.write_all(
+                        b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: 1\r\n\r\n",
+                    ),
+                )
+                .await??;
+                timeout(deadline, body_pending)
+                    .await
+                    .map_err(|_| "GET body poll never returned Pending")??;
+            }
 
             assert!(
                 !reader.is_finished(),
