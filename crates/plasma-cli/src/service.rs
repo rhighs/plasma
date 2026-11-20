@@ -179,12 +179,106 @@ fn mac_target() -> String {
     format!("system/{LABEL}")
 }
 
-fn mac_loaded() -> bool {
-    run("launchctl", &["print", &mac_target()])
+fn mac_loaded() -> Result<bool, String> {
+    launchctl_print(&mac_target())
+}
+
+fn launchctl_print(target: &str) -> Result<bool, String> {
+    launchctl_print_result(
+        target,
+        Command::new("/bin/launchctl")
+            .args(["print", target])
+            .output(),
+    )
+}
+
+fn launchctl_print_result(
+    target: &str,
+    out: std::io::Result<std::process::Output>,
+) -> Result<bool, String> {
+    const NO_SUCH_DOMAIN: i32 = 112;
+    const NO_SUCH_SERVICE: i32 = 113;
+
+    let out = out.map_err(|err| format!("launchctl print {target}: {err}"))?;
+    match out.status.code() {
+        Some(0) => Ok(true),
+        Some(NO_SUCH_SERVICE) => Ok(false),
+        Some(NO_SUCH_DOMAIN) if target.starts_with("gui/") => Ok(false),
+        _ => {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let status = out.status;
+            let detail = stderr.trim();
+            if detail.is_empty() {
+                Err(format!("launchctl print {target} failed ({status})"))
+            } else {
+                Err(format!(
+                    "launchctl print {target} failed ({status}): {detail}"
+                ))
+            }
+        }
+    }
+}
+
+fn mac_uid() -> Result<u32, String> {
+    let out = Command::new("/usr/bin/id")
+        .arg("-u")
+        .output()
+        .map_err(|err| format!("id -u: {err}"))?;
+    if !out.status.success() {
+        return Err(format!("id -u failed: {}", out.status));
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .parse()
+        .map_err(|err| format!("id -u returned an invalid UID: {err}"))
+}
+
+fn check_legacy_agent(
+    home: &Path,
+    system_library: &Path,
+    uid: u32,
+    mut loaded: impl FnMut(&str) -> Result<bool, String>,
+) -> Result<(), String> {
+    let mut errors = Vec::new();
+    let mut steps = Vec::new();
+    for domain in ["user", "gui"] {
+        let target = format!("{domain}/{uid}/{LABEL}");
+        match loaded(&target) {
+            Ok(true) => steps.push(format!(
+                "unload `{target}` with `launchctl bootout {target}`"
+            )),
+            Ok(false) => {}
+            Err(err) => errors.push(format!("could not check `{target}`: {err}")),
+        }
+    }
+    for dir in [
+        home.join("Library/LaunchAgents"),
+        system_library.join("LaunchAgents"),
+    ] {
+        let plist = dir.join(format!("{LABEL}.plist"));
+        match std::fs::symlink_metadata(&plist) {
+            Ok(_) => steps.push(format!("move `{}` out of LaunchAgents", plist.display())),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => errors.push(format!("could not check {}: {err}", plist.display())),
+        }
+    }
+    if !steps.is_empty() {
+        errors.push(format!(
+            "a legacy Plasma LaunchAgent is present; when ready to stop the old managed server, {}",
+            steps.join("; ")
+        ));
+    }
+    if errors.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "launchd migration preflight blocked installation: {}. Resolve the reported issues, then run `plasma service install` again",
+        errors.join(". ")
+    ))
 }
 
 fn unload() -> Result<(), String> {
-    if mac_loaded() {
+    if mac_loaded()? {
         sudo(&["launchctl", "bootout", &mac_target()])?;
     }
     Ok(())
@@ -199,7 +293,7 @@ pub fn active_for_store() -> Option<PathBuf> {
         (text.contains(&format!(
             "<key>XDG_DATA_HOME</key><string>{}</string>",
             xml(data)
-        )) && mac_loaded())
+        )) && mac_loaded().ok()?)
         .then_some(c.log)
     } else if cfg!(target_os = "linux") {
         let text = std::fs::read_to_string(c.unit_path()).ok()?;
@@ -240,13 +334,16 @@ async fn install(dir: Option<PathBuf>) -> Result<u8, String> {
     if !cfg!(unix) || !(cfg!(target_os = "macos") || cfg!(target_os = "linux")) {
         return Err("plasma service supports macOS (launchd) and Linux (systemd --user)".into());
     }
+    if cfg!(target_os = "macos") {
+        check_legacy_agent(&c.home, Path::new("/Library"), mac_uid()?, launchctl_print)?;
+    }
     if let Some(d) = c.log.parent() {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }
     if cfg!(target_os = "macos") {
         let p = c.plist_path();
         let text = c.plist_text();
-        if mac_loaded() {
+        if mac_loaded()? {
             if std::fs::read_to_string(&p).is_ok_and(|old| old == text) {
                 println!("{} is already installed", p.display());
                 return Ok(0);
@@ -313,7 +410,7 @@ async fn status() -> Result<u8, String> {
     let c = Ctx::get()?;
     let (file, loaded) = if cfg!(target_os = "macos") {
         let f = c.plist_path();
-        let on = mac_loaded();
+        let on = mac_loaded()?;
         (f, on)
     } else {
         (
@@ -342,6 +439,131 @@ async fn status() -> Result<u8, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_launch_agent_preflight_detects_both_plists_and_loaded_domains_independently() {
+        let targets = [
+            "user/501/to.superaligned.plasma",
+            "gui/501/to.superaligned.plasma",
+        ];
+        for mask in 0..4 {
+            for loaded in [&[][..], &targets[..1], &targets[1..], &targets[..]] {
+                let tmp = tempfile::tempdir().unwrap();
+                let home = tmp.path().join("home");
+                let library = tmp.path().join("Library");
+                let plists = [
+                    home.join("Library/LaunchAgents/to.superaligned.plasma.plist"),
+                    library.join("LaunchAgents/to.superaligned.plasma.plist"),
+                ];
+                for (i, p) in plists.iter().enumerate() {
+                    if mask & (1 << i) != 0 {
+                        write(p, "legacy plist").unwrap();
+                    }
+                }
+
+                let mut printed = Vec::new();
+                let result = check_legacy_agent(&home, &library, 501, |target| {
+                    printed.push(target.to_owned());
+                    Ok(loaded.contains(&target))
+                });
+
+                assert_eq!(printed, targets);
+                for (i, p) in plists.iter().enumerate() {
+                    assert_eq!(p.exists(), mask & (1 << i) != 0);
+                    if p.exists() {
+                        assert_eq!(std::fs::read_to_string(p).unwrap(), "legacy plist");
+                    }
+                }
+                if mask == 0 && loaded.is_empty() {
+                    assert!(result.is_ok());
+                    continue;
+                }
+
+                let msg = result.unwrap_err();
+                for (i, p) in plists.iter().enumerate() {
+                    assert_eq!(
+                        msg.contains(&format!("move `{}`", p.display())),
+                        mask & (1 << i) != 0
+                    );
+                }
+                for target in targets {
+                    assert_eq!(
+                        msg.contains(&format!("launchctl bootout {target}")),
+                        loaded.contains(&target)
+                    );
+                }
+                assert!(msg.contains("plasma service install"));
+            }
+        }
+    }
+
+    #[test]
+    fn legacy_launch_agent_preflight_reports_failed_probe_without_hiding_known_conflicts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let library = tmp.path().join("Library");
+        let msg = check_legacy_agent(&home, &library, 501, |target| {
+            if target.starts_with("user/") {
+                Err("permission denied".into())
+            } else {
+                Ok(true)
+            }
+        })
+        .unwrap_err();
+        assert!(msg.contains("user/501/to.superaligned.plasma"));
+        assert!(msg.contains("permission denied"));
+        assert!(msg.contains("launchctl bootout gui/501/to.superaligned.plasma"));
+    }
+
+    #[test]
+    fn legacy_launch_agent_preflight_blocks_when_a_plist_path_cannot_be_checked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let library = tmp.path().join("Library");
+        write(&library.join("LaunchAgents"), "not a directory").unwrap();
+
+        let err = check_legacy_agent(&home, &library, 501, |_| Ok(false)).unwrap_err();
+        let plist = library.join("LaunchAgents/to.superaligned.plasma.plist");
+        assert!(err.contains(&format!("could not check {}", plist.display())));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn launchctl_print_distinguishes_absence_from_probe_failure() {
+        use std::os::unix::process::ExitStatusExt;
+        use std::process::{ExitStatus, Output};
+
+        let user = "user/501/to.superaligned.plasma";
+        let gui = "gui/501/to.superaligned.plasma";
+        let system = "system/to.superaligned.plasma";
+        let output = |status| {
+            Ok(Output {
+                status: ExitStatus::from_raw(status),
+                stdout: vec![],
+                stderr: b"launchctl diagnostic\n".to_vec(),
+            })
+        };
+        assert!(launchctl_print_result(user, output(0)).unwrap());
+        for (target, code) in [(user, 113), (system, 113), (gui, 112)] {
+            assert!(!launchctl_print_result(target, output(code << 8)).unwrap());
+        }
+        for (target, status) in [
+            (user, 1 << 8),
+            (user, 125 << 8),
+            (gui, 125 << 8),
+            (system, 112 << 8),
+            (gui, 15),
+        ] {
+            let msg = launchctl_print_result(target, output(status)).unwrap_err();
+            assert!(msg.contains("launchctl diagnostic"));
+        }
+        let err = std::io::Error::new(std::io::ErrorKind::NotFound, "launchctl missing");
+        assert!(
+            launchctl_print_result(user, Err(err))
+                .unwrap_err()
+                .contains("launchctl missing")
+        );
+    }
 
     #[test]
     fn the_plist_keeps_the_server_alive_with_the_users_path_and_escapes_xml() {

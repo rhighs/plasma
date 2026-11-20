@@ -76,6 +76,14 @@ On Unix the TUI also publishes a private `tui-incident.json` in the Plasma data 
 
 The TUI sample also reports whether its transcript is loaded or truncated, how many messages it retained, the fullscreen scroll offset, and its pending request count. It does not capture transcript text or request details. The store distinguishes a recorded provider attempt in flight from an open step, and a running tool from a queued tool. These are recorded states, not process liveness checks. Verified process identities and global client and server SSE delivery cursors are still unavailable. Neither the store watermark nor the observed aggregate sequence is a global SSE cursor.
 
+## Migrating the macOS LaunchAgent
+
+`plasma service install` checks for `to.superaligned.plasma.plist` in both `~/Library/LaunchAgents` and `/Library/LaunchAgents`. It also checks for the legacy job in your `user/<uid>` and `gui/<uid>` launchd domains. A legacy plist, a loaded legacy job, or an unexpected check failure blocks installation, even if the system LaunchDaemon is already loaded. The check leaves the old job and any plists in place.
+
+When you can stop the old managed server, run the `launchctl bootout` command printed for each loaded target. Move each reported plist outside the LaunchAgents directories so it cannot load at the next login. Moving a plist out of `/Library/LaunchAgents` may require administrator privileges and affects future logins for all users. Resolve any reported check errors, then rerun `plasma service install`.
+
+`plasma service install --dir <path>` writes the service files for inspection without querying launchd. `plasma service uninstall --dir <path>` removes only those files.
+
 ## Restoring sessions with tmux
 
 The [tmux-assistant-resurrect fork](https://github.com/rhighs/tmux-assistant-resurrect) saves each Plasma pane's active session and restores it with `plasma --session <id>`. Configure it alongside tmux-resurrect and tmux-continuum. Rebuild and relaunch Plasma after installing support; clients already running do not publish this state.
