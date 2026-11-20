@@ -4,9 +4,10 @@
 
 use std::future::Future;
 use std::path::Path;
+use std::sync::PoisonError;
 use std::time::Duration;
 
-use plasma_provider::Usage;
+use plasma_provider::{Effort, Usage};
 use plasma_store::Event;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -226,7 +227,36 @@ impl Kernel {
             description: str_of("description").unwrap_or_default(),
             prompt: str_of("prompt")
                 .ok_or_else(|| plasma_tools::Error::Args("prompt is required".into()))?,
-            model: str_of("model"),
+            model: match input.get("model") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(requested)) => {
+                    let base = if let Some((base, effort)) = requested.split_once('#') {
+                        effort
+                            .parse::<Effort>()
+                            .map_err(plasma_tools::Error::Args)?;
+                        base
+                    } else {
+                        requested.as_str()
+                    };
+                    let Some((cell, _)) = base
+                        .split_once('/')
+                        .filter(|(cell, model)| !cell.is_empty() && !model.is_empty())
+                    else {
+                        return Err(plasma_tools::Error::Args(format!(
+                            "unsupported model or tier `{requested}`: use `<cell>/<model>` or omit model to inherit the parent"
+                        )));
+                    };
+                    // Only model-issued overrides may fall back for an unknown cell.
+                    self.inner
+                        .cells
+                        .read()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .iter()
+                        .any(|configured| configured.name == cell)
+                        .then(|| requested.clone())
+                }
+                Some(_) => return Err(plasma_tools::Error::Args("model must be a string".into())),
+            },
         };
         let bg = input.get("run_in_background").and_then(Value::as_bool) == Some(true);
         self.delegate(parent, spec, bg, cancel).await
