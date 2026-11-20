@@ -736,6 +736,26 @@ fn retry_feedback_respects_session_and_step_and_preserves_terminal_errors() -> T
     Ok(())
 }
 
+#[test]
+fn manual_retry_feedback_expires_without_a_transcript_notice() {
+    let mut state = ready();
+    update(&mut state, Msg::Tick { now: 1000.0 });
+    update(
+        &mut state,
+        Msg::RetryFinished {
+            session_id: "ses_1".into(),
+            result: Ok(false),
+        },
+    );
+    assert_eq!(
+        state.retry_notice().map(|notice| notice.text.as_str()),
+        Some("no step is waiting to retry")
+    );
+    assert!(state.notice.is_none());
+    update(&mut state, Msg::Tick { now: 5000.0 });
+    assert!(state.retry_notice().is_none());
+}
+
 fn fresh() -> plasma_tui_core::AppState {
     let mut state = plasma_tui_core::AppState::default();
     update(
