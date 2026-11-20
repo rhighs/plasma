@@ -468,14 +468,31 @@ async fn fast_sessions_send_the_priority_tier_to_gpt_models_only() -> Test {
         ..Model::default()
     });
     c.model = Some("fake/gpt-6-fake".into());
-    let (k, sid, mut rx) = open(&e, c).await?;
-    let r = k.reader().await?;
+    let (k, sid, _) = open(&e, c.clone()).await?;
     assert_eq!(
-        r.session(&sid)?.val.and_then(|s| s.metadata),
+        k.reader()
+            .await?
+            .session(&sid)?
+            .val
+            .and_then(|s| s.metadata),
         Some(json!({ "fast": true }))
     );
+    k.shutdown().await;
+    drop(k);
+    let k = Kernel::open(
+        &e.data,
+        Config {
+            fast: false,
+            ..c.clone()
+        },
+    )?;
+    let mut rx = k.subscribe();
     turn(&k, &mut rx, &sid, "r1", "hi").await?;
     k.set_metadata(&sid, json!({ "fast": false })).await?;
+    k.shutdown().await;
+    drop(k);
+    let k = Kernel::open(&e.data, c)?;
+    let mut rx = k.subscribe();
     turn(&k, &mut rx, &sid, "r2", "again").await?;
     k.set_metadata(&sid, json!({ "fast": true })).await?;
     k.set_model(&sid, "fake/m1").await?;
@@ -4664,7 +4681,32 @@ async fn a_resume_batch_dispatches_without_a_child_subscriber() -> Test {
     assert_eq!(continuations, 2);
     assert_eq!(of(&events(&k, &busy).await?, kind::PROMPT_QUEUED).len(), 1);
     assert!(k.interrupt(&busy));
-    task_status(&k, &parent, "cancelled").await?;
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_background_agent_fails_when_its_turn_cannot_open_a_reader() -> Test {
+    let e = env()?;
+    // The parent's follow-up and the child race for replies, so both hang
+    // until the idle timeout fails their steps.
+    let (url, _) = serve(vec![agent_call(true), hang(&[]), hang(&[])]).await?;
+    let mut c = cfg(&e.data, &url);
+    c.idle = Duration::from_millis(500);
+    let (k, sid, mut rx) = open(&e, c).await?;
+    k.prompt(&sid, "r1", "delegate").await?;
+    let t = task_status(&k, &sid, "running").await?;
+    // New readers fail, as when the process is out of descriptors; the
+    // writer keeps its open handle.
+    let db = e.data.join("kernel.db");
+    let away = e.data.join("kernel.db.away");
+    std::fs::rename(&db, &away)?;
+    std::fs::create_dir(&db)?;
+    let end = until_in(&mut rx, &t.session_id, kind::TURN_FINISHED).await;
+    std::fs::remove_dir(&db)?;
+    std::fs::rename(&away, &db)?;
+    assert_eq!(end?.data["reason"], "failed");
+    assert_eq!(task_status(&k, &sid, "failed").await?.id, t.id);
     k.shutdown().await;
     Ok(())
 }

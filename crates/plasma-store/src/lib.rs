@@ -467,7 +467,7 @@ impl Reader {
                             THEN json_extract(data, '$.request_id') ELSE id END AS public_id
                     FROM messages WHERE session_id = ?1
                     UNION ALL
-                    SELECT id, 'hook', created, 1, aggregate_seq, 'msg_aclp_' || id
+                    SELECT id, 'hook', created, 1, -aggregate_seq, 'msg_aclp_' || id
                     FROM events INDEXED BY events_type WHERE aggregate_id = ?1 AND type = 'hook.decision'
                         AND json_extract(data, '$.source') = 'aclp'
                         AND json_extract(data, '$.outcome.type') IN ('allow', 'deny', 'rewrite', 'context')

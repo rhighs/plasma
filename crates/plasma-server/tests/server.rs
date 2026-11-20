@@ -788,7 +788,7 @@ async fn a_workflow_runs_its_agents_as_subagents_and_streams_its_run() -> Test {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_journaled_workflow_can_be_saved_rediscovered_and_started_with_args() -> Test {
+async fn workflow_skip_resolves_a_running_agent_to_null_over_http() -> Test {
     use plasma_protocol::{WorkflowSaveRequest, WorkflowStartRequest, WorkflowStatus};
 
     let h = Harness::start(Vec::new()).await?;

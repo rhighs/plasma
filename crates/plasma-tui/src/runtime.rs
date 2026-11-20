@@ -1093,7 +1093,9 @@ impl Runtime {
                 self.dirty = true;
             }
             Action::Submit => {
-                self.view.popup = None;
+                if let Some(popup) = self.view.popup.take() {
+                    composer::complete_for_submit(&mut self.state, &popup);
+                }
                 self.view.popup_dismissed = false;
                 self.send(Msg::SubmitPrompt);
             }
@@ -1450,7 +1452,11 @@ impl Runtime {
             return;
         }
         if context.overlay {
-            self.filter_push(value);
+            if value == 'r' && self.state.overlays.top() == Some(Overlay::Sessions) {
+                self.send(Msg::OverlayKey { key: value });
+            } else {
+                self.filter_push(value);
+            }
             return;
         }
         self.state.composer.editor_mut().insert_char(value);
@@ -1947,9 +1953,6 @@ impl Runtime {
             return;
         }
         let location_loaded = matches!(&msg, Msg::LocationLoaded(_));
-        if let Msg::Connection { status, .. } = &msg {
-            self.log.event(&format!("connection {status:?}"));
-        }
         // These lines carry the event type and session id only, never a
         // transcript body.
         if let Msg::Event(event) = &msg

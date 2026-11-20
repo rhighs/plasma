@@ -89,6 +89,25 @@ fn tab_limits_the_list_to_this_directory_and_back() -> Test {
 }
 
 #[test]
+fn r_opens_and_retries_the_selected_session() -> Test {
+    let mut state = loaded()?;
+    state
+        .overlays
+        .surface_mut(Overlay::Sessions)
+        .ok_or("open")?
+        .move_selection(1, 3);
+    let effects = update(&mut state, Msg::OverlayKey { key: 'r' });
+    assert_eq!(state.active_session(), Some("ses_b"));
+    assert_eq!(state.overlays.top(), None);
+    assert!(
+        effects.iter().any(
+            |effect| matches!(effect, Effect::RetryNow { session_id } if session_id == "ses_b")
+        )
+    );
+    Ok(())
+}
+
+#[test]
 fn a_session_whose_directory_is_gone_is_refused_with_one_notice() -> Test {
     let mut state = loaded()?;
     state

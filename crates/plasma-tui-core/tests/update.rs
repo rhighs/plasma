@@ -538,13 +538,13 @@ fn session_status_marks_a_running_turn() -> Test {
         1001.0,
         serde_json::json!({
             "sessionID": "ses_1",
-            "status": { "type": "retry", "attempt": 1, "of": 8, "message": "limited", "next": 2000, "wait": 3500 }
+            "status": { "type": "retry", "attempt": 8, "of": 8, "message": "limited", "next": 2000, "wait": 3500 }
         }),
     )?;
     assert!(state.sessions.is_running("ses_1"));
     assert_eq!(
         state.retry_notice.as_ref().map(|(_, n)| n.text.as_str()),
-        Some("retrying in 4s · attempt 1 of 8: limited")
+        Some("retrying in 4s · attempt 8 of 8 · /retry now: limited")
     );
     assert!(state.notice.is_none());
     send_json(
@@ -564,6 +564,7 @@ fn session_status_marks_a_running_turn() -> Test {
         serde_json::json!({ "sessionID": "ses_1", "status": { "type": "idle" } }),
     )?;
     assert!(!state.sessions.is_running("ses_1"));
+    assert!(state.notice.is_none());
     Ok(())
 }
 
