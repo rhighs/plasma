@@ -122,6 +122,12 @@ pub const COMMANDS: &[CommandSpec] = &[
         "",
         "show pending prompt details",
     ),
+    client(
+        "recover-draft",
+        Group::Conversation,
+        "",
+        "recover a rejected draft without sending it",
+    ),
     bound(
         client("help", Group::App, "", "show every command and key"),
         "help.show",

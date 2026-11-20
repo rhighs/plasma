@@ -211,6 +211,7 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 |---|---|---|---|
 | `/delivery [steer\|queue]` |  | client | Choose delivery for future prompts. |
 | `/pending` |  | client | Show pending prompt details. |
+| `/recover-draft` |  | client | Recover a rejected draft without sending it. |
 | `/goal [text\|status\|clear\|pause\|resume]` |  | client | Show, set, clear, pause or resume the session goal. |
 | `/btw <question>` |  | client | Ask a side question; the answer is not added to the session. |
 | `/undo` |  | client | Take back the last prompt and put its text in the draft. |

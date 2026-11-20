@@ -335,3 +335,33 @@ The client log is `$XDG_DATA_HOME/plasma/log/tui.log`, else `$HOME/.local/share/
 - At 2 MiB the file rotates once, to `tui.log.1`.
 - Transcript bodies are not logged unless `PLASMA_LOG_TRANSCRIPT=1` (or `true`). Those lines are redacted too.
 - After a panic, the client restores the terminal, then prints `plasma-tui crashed. Diagnostics: <path>`.
+
+### Composer drafts
+
+On Unix, reopening a session restores its unsent composer draft locally. It
+never submits it. Drafts for sessions live in `plasma/drafts/` under
+`$XDG_STATE_HOME` (or `~/.local/state`), in an owner-only directory (`0700`)
+with owner-only files (`0600`). A fresh prompt without a session isn't stored,
+and inline `/connect` and `/login` credentials aren't saved.
+
+Saving is best-effort and never holds back a prompt. A failure shows one notice
+per run and sending continues.
+
+- A changed draft is written at most once a second, and when the client exits
+  or switches session. A killed client can lose the last second of typing.
+  Moving the cursor alone writes nothing.
+- The store keeps up to 64 session files and removes the least recently
+  written ones to make room.
+- A session file holds at most 1 MiB and eight unresolved submissions. Past
+  either limit the oldest submissions are dropped, then the draft.
+- A file that is unreadable, malformed or from another version counts as absent
+  and is replaced by the next save.
+- Only one client holds the store at a time. Other clients start normally and
+  keep their drafts in memory.
+
+The client checks uncertain submissions by request ID. One the server never
+received is sent again under the same ID; after a restart it becomes
+recoverable instead. Use `/recover-draft` from an empty composer to put a
+rejected or never-received submission back in the editor. A submission whose
+status can't be read stays saved without being restored. Retrying a rejected
+prompt removes its saved copy.

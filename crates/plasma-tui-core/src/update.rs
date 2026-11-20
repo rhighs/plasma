@@ -104,6 +104,18 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             Vec::new()
         }
+        Msg::RestoreDraft {
+            session_id,
+            revision,
+            snapshot,
+        } => {
+            if state.active_session() == Some(session_id.as_str())
+                && state.composer.revision() == revision
+            {
+                state.composer.recover(snapshot);
+            }
+            Vec::new()
+        }
         Msg::SubmitPrompt => {
             state.clear_suggestion();
             state.scroll.follow();

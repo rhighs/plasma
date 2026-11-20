@@ -93,6 +93,7 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
     match spec.name {
         "delivery" => delivery(state, arguments),
         "pending" => pending(state),
+        "recover-draft" => vec![Effect::RecoverDraft],
         "help" => push_overlay(state, Overlay::Help),
         "exit" => vec![Effect::Quit],
         "settings" => push_overlay(state, Overlay::Settings),

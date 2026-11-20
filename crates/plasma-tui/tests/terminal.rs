@@ -371,3 +371,158 @@ fn marked_cells_are_written_inside_an_osc_8_hyperlink() -> Test {
     assert!(!link::marked(&out), "no mark reaches the terminal: {out:?}");
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn killed_client_restores_a_checkpoint_without_sending_or_clearing_scrollback() -> Test {
+    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+    use rustix::termios::{Winsize, tcsetwinsize};
+    use std::fs::{self, File, OpenOptions};
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Child;
+    use std::time::{Duration, Instant};
+
+    struct Client(Child, File);
+    impl Drop for Client {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    fn until(phase: &str, mut condition: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while !condition() {
+            assert!(Instant::now() < deadline, "timed out waiting for {phase}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    fn drain(master: &mut File, output: &mut Vec<u8>) {
+        let mut buf = [0; 8192];
+        while let Ok(count @ 1..) = master.read(&mut buf) {
+            let offset = output.len().saturating_sub(3);
+            output.extend_from_slice(&buf[..count]);
+            if output[offset..].windows(4).any(|bytes| bytes == b"\x1b[6n")
+                && master.write_all(b"\x1b[30;1R").is_err()
+            {
+                break;
+            }
+        }
+    }
+    let state = std::env::temp_dir().join(format!("plasma-tui-draft-{}", std::process::id()));
+    fs::create_dir(&state)?;
+    // Give the real HTTP client an isolated endpoint and record its requests.
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let endpoint = listener.local_addr()?;
+    let (requests, received) = std::sync::mpsc::channel::<String>();
+    let server = std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { break };
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+            let mut line = String::new();
+            if std::io::BufRead::read_line(&mut std::io::BufReader::new(&stream), &mut line)
+                .is_err()
+                || requests.send(line).is_err()
+            {
+                break;
+            }
+            let _ = stream.write_all(
+                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+        }
+    });
+    let launch = || -> Result<Client, Box<dyn std::error::Error>> {
+        let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY)?;
+        grantpt(&master)?;
+        unlockpt(&master)?;
+        let name = ptsname(&master, Vec::new())?;
+        let slave = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(name.to_str()?)?;
+        tcsetwinsize(
+            &slave,
+            Winsize {
+                ws_row: 30,
+                ws_col: 100,
+                ws_xpixel: 0,
+                ws_ypixel: 0,
+            },
+        )?;
+        rustix::fs::fcntl_setfl(&master, rustix::fs::OFlags::NONBLOCK)?;
+        let child = Command::new(binary())
+            .env("TERM", "xterm-256color")
+            .env("HOME", &state)
+            .env("XDG_STATE_HOME", &state)
+            .env("XDG_CONFIG_HOME", &state)
+            .env("XDG_DATA_HOME", &state)
+            .env_remove("TMUX_PANE")
+            .env_remove("PLASMA_CLI_CONFIG_CONTENT")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::from(slave.try_clone()?))
+            .stderr(Stdio::from(slave))
+            .spawn()?;
+        let mut client = Client(child, File::from(master));
+        writeln!(
+            client.0.stdin.take().ok_or("missing handshake pipe")?,
+            r#"{{"version":{HANDSHAKE_VERSION},"endpoint":{{"url":"http://{endpoint}"}},"args":{{"sessionID":"ses_draft","screen":"inline"}}}}"#
+        )?;
+        Ok(client)
+    };
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let _cleanup = Cleanup(state.clone());
+    let mut first = launch()?;
+    let dir = state.join("plasma/drafts");
+    let record = dir.join("ses_draft.json");
+    let mut output = Vec::new();
+    until("first draw", || {
+        drain(&mut first.1, &mut output);
+        assert!(
+            matches!(first.0.try_wait(), Ok(None)),
+            "{}",
+            String::from_utf8_lossy(&output)
+        );
+        dir.join("owner.lock").exists() && output.windows(8).any(|bytes| bytes == b"\x1b[?2004h")
+    });
+    let text = "unsent-draft-pty-marker";
+    first
+        .1
+        .write_all(format!("{text} \x1b[200~{}\x1b[201~", "folded\n".repeat(20)).as_bytes())?;
+    until("checkpoint", || {
+        drain(&mut first.1, &mut output);
+        fs::read_to_string(&record)
+            .is_ok_and(|data| data.contains(text) && data.contains("folded\\nfolded"))
+    });
+    assert_eq!(fs::metadata(&dir)?.permissions().mode() & 0o777, 0o700);
+    assert_eq!(fs::metadata(&record)?.permissions().mode() & 0o777, 0o600);
+    first.0.kill()?;
+    first.0.wait()?;
+    let mut second = launch()?;
+    let mut restored = Vec::new();
+    until("restored draw", || {
+        drain(&mut second.1, &mut restored);
+        assert!(
+            matches!(second.0.try_wait(), Ok(None)),
+            "{}",
+            String::from_utf8_lossy(&restored)
+        );
+        String::from_utf8_lossy(&restored).contains(text)
+    });
+    assert!(!String::from_utf8_lossy(&restored).contains(terminal::CLEAR_SCROLLBACK));
+    drop(second);
+    let seen: Vec<_> = received.try_iter().collect();
+    assert!(
+        !seen.iter().any(|line| line.starts_with("POST ")),
+        "{seen:?}"
+    );
+    drop(received);
+    let _ = std::net::TcpStream::connect(endpoint);
+    let _ = server.join();
+    Ok(())
+}

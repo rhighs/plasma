@@ -702,7 +702,9 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                     item: Box::new(item),
                 },
                 Err(
-                    plasma_protocol::Error::Retryable(_) | plasma_protocol::Error::Malformed(_),
+                    plasma_protocol::Error::Retryable(_)
+                    | plasma_protocol::Error::Malformed(_)
+                    | plasma_protocol::Error::Conflict(_),
                 ) => Msg::PromptChecking { client_id },
                 Err(error) => Msg::PromptRejected {
                     client_id,
@@ -778,7 +780,8 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
         Effect::SetScreen { .. }
         | Effect::Quit
         | Effect::ClearScreen
-        | Effect::PersistSettings(_) => Msg::ActionCompleted,
+        | Effect::PersistSettings(_)
+        | Effect::RecoverDraft => Msg::ActionCompleted,
         Effect::SwitchAgent { session_id, agent } => {
             client.switch_agent(&session_id, &agent).await.map_or_else(
                 |error| failed(error.to_string()),
@@ -1318,6 +1321,7 @@ pub fn is_ordered(effect: &Effect) -> bool {
             | Effect::Quit
             | Effect::ClearScreen
             | Effect::PersistSettings(_)
+            | Effect::RecoverDraft
             | Effect::Generate { .. }
             | Effect::ExportSession { .. }
             | Effect::FetchSkills

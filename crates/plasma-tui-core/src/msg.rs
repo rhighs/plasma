@@ -43,6 +43,11 @@ pub enum Msg {
     /// The operator is quitting; freeze timers without reporting a lost stream.
     Shutdown,
 
+    RestoreDraft {
+        session_id: String,
+        revision: u64,
+        snapshot: crate::composer::Snapshot,
+    },
     /// Submit the current draft.
     SubmitPrompt,
     AcceptPromptSuggestion,
@@ -630,6 +635,7 @@ pub enum Effect {
     /// Store the settings in `state.toml` and apply the theme. The runtime
     /// performs it.
     PersistSettings(Settings),
+    RecoverDraft,
     SwitchAgent {
         session_id: String,
         agent: String,

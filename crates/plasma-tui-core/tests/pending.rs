@@ -293,6 +293,53 @@ fn uncertain_delivery_polls_and_resubmits_only_what_the_server_never_got() -> Te
 }
 
 #[test]
+fn a_saved_submission_the_server_never_got_is_resent() -> Test {
+    let mut state = busy()?;
+    let effects = submitted(&mut state, "save for recovery");
+    let [
+        Effect::AdmitPrompt {
+            client_id,
+            prompt_id,
+            ..
+        },
+    ] = effects.as_slice()
+    else {
+        return Err("missing admission".into());
+    };
+    state.composer.set_draft_saved(client_id, true);
+    // The admit call failed with a retryable error.
+    update(
+        &mut state,
+        Msg::PromptChecking {
+            client_id: client_id.clone(),
+        },
+    );
+    let resent = update(
+        &mut state,
+        Msg::InputReceiptFailed {
+            session_id: "ses_1".into(),
+            input_id: prompt_id.clone(),
+            error: plasma_protocol::Error::NotFound("unknown".into()),
+        },
+    );
+    assert!(matches!(
+        resent.as_slice(),
+        [Effect::AdmitPrompt { client_id: client, prompt_id: prompt, text, .. }]
+            if client == client_id && prompt == prompt_id && text == "save for recovery"
+    ));
+    let entry = state
+        .composer
+        .pending()
+        .find(|entry| &entry.prompt_id == prompt_id)
+        .ok_or("the prompt left the outbox")?;
+    assert_eq!(
+        entry.submission,
+        plasma_tui_core::prompt::PromptSubmission::Sending
+    );
+    Ok(())
+}
+
+#[test]
 fn actual_delivery_wins_and_history_does_not_promote_pending() -> Test {
     let mut state = busy()?;
     let effects = submitted(&mut state, "still pending");

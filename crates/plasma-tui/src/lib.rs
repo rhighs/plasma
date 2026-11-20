@@ -10,6 +10,7 @@ pub mod composer;
 pub mod config;
 pub mod diagram;
 pub mod diff;
+mod drafts;
 pub mod export;
 pub mod highlight;
 #[cfg(unix)]

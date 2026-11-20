@@ -568,6 +568,7 @@ pub struct Runtime {
     log: Logger,
     #[cfg(unix)]
     incident: crate::incident::Sampler,
+    drafts: Option<crate::drafts::Drafts>,
     /// When the handshake arrived (the server is ready); cleared by the first
     /// frame, which logs the cold-start time.
     handshake_at: Option<std::time::Instant>,
@@ -670,6 +671,19 @@ impl Runtime {
                 .overlays
                 .set_reasoning_visible(&session_id, reasoning_default);
         }
+        let mut drafts = crate::state::path().and_then(|path| {
+            match crate::drafts::Drafts::open(path.with_file_name("drafts")) {
+                Ok(drafts) => drafts,
+                Err(msg) => {
+                    state.notice = Some(plasma_tui_core::Notice::error(msg));
+                    None
+                }
+            }
+        });
+        let effects = drafts
+            .as_mut()
+            .map(|drafts| drafts.enter(&mut state))
+            .unwrap_or_default();
         let mut renderer = Renderer::new(theme);
         renderer.set_clickable(mode == ScreenMode::Fullscreen);
         let runtime = Self {
@@ -684,7 +698,7 @@ impl Runtime {
             ordered_tx,
             effect_tx: inbox_tx,
             inflight: Arc::default(),
-            effects: Vec::new(),
+            effects,
             stats_task: None,
             stats_directory: None,
             stats_polled: None,
@@ -722,6 +736,7 @@ impl Runtime {
             log,
             #[cfg(unix)]
             incident: crate::incident::Sampler::new(),
+            drafts,
             handshake_at: Some(handshake_at),
             launch: handshake.args.clone(),
             reload_file: std::env::var_os(wiring::RELOAD_STATE_ENV).map(std::path::PathBuf::from),
@@ -781,6 +796,11 @@ impl Runtime {
             } else if self.dirty && !frame {
                 next_tick = next_tick.min(now + TICK);
             }
+            if let Some(drafts) = &mut self.drafts
+                && drafts.checkpoint(&mut self.state, now.into_std())
+            {
+                self.dirty = true;
+            }
             self.spawn_effects();
             if self.dirty && frame {
                 self.draw()
@@ -808,6 +828,9 @@ impl Runtime {
             if self.quit {
                 break;
             }
+        }
+        if let Some(drafts) = &mut self.drafts {
+            drafts.flush(&mut self.state);
         }
         update(&mut self.state, Msg::Shutdown);
         if let Some(task) = self.stats_task.take() {
@@ -1810,7 +1833,38 @@ impl Runtime {
             }
             _ => BTreeSet::new(),
         };
-        let effects = update(&mut self.state, msg);
+        let before = (self.drafts.is_some() && matches!(&msg, Msg::SubmitPrompt))
+            .then(|| self.state.composer.snapshot());
+        let receipt = match &msg {
+            Msg::Event(event) if event.event_type == "session.input.updated" => {
+                event.decode_data().ok().map(Msg::InputReceiptLoaded)
+            }
+            _ => None,
+        };
+        if let Some(drafts) = &mut self.drafts {
+            drafts.acknowledge(&mut self.state, receipt.as_ref().unwrap_or(&msg));
+        }
+        let mut effects = update(&mut self.state, msg);
+        if let Some(drafts) = &mut self.drafts {
+            for effect in &effects {
+                drafts.stage(&mut self.state, effect, before.as_ref());
+            }
+        }
+        if effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::RecoverDraft))
+        {
+            effects.retain(|effect| !matches!(effect, Effect::RecoverDraft));
+            let recovered = self
+                .drafts
+                .as_mut()
+                .ok_or("Saved drafts are unavailable")
+                .and_then(|drafts| drafts.recover(&mut self.state));
+            match recovered {
+                Ok(next) => effects.extend(next),
+                Err(msg) => self.state.notice = Some(plasma_tui_core::Notice::error(msg)),
+            }
+        }
         if !older_ids.is_empty() {
             let ids = self
                 .state
@@ -1832,6 +1886,10 @@ impl Runtime {
         if active_after != active_before {
             #[cfg(unix)]
             self.incident.reset_cursor();
+            if let Some(drafts) = &mut self.drafts {
+                drafts.flush(&mut self.state);
+                effects.extend(drafts.enter(&mut self.state));
+            }
             terminal::record_tmux_session(active_after.as_deref());
             self.history_view = false;
             self.state.history_prepended = false;
