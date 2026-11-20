@@ -14,7 +14,7 @@ plasma-tui ──HTTP + SSE──▶ plasma-server ──▶ plasma-kernel ─�
 |---|---|
 | `plasma-store` | SQLite schema and migrations, the append-only event log (global `stream_seq`, per-session `seq`), projections, snapshot watermarks, the data-dir lock. |
 | `plasma-provider` | Provider cells: OpenAI Chat, OpenAI Responses and Anthropic wires, built-in presets, installable `cell.toml`, API keys and the ChatGPT subscription login. |
-| `plasma-mcp` | The native MCP client: `[mcp.<name>]` servers over stdio and streamable HTTP (MCP 2026-07-28, falling back to the `initialize` revisions 2025-11-25 to 2025-03-26), their tools as `mcp__<server>__<tool>`, `call` and per-server status. The kernel sees only `Servers`, so it can become a cell. |
+| `plasma-mcp` | The native MCP client: `[mcp.<name>]` servers over stdio and streamable HTTP (MCP 2026-07-28, falling back to the `initialize` revisions 2025-11-25 to 2025-03-26), their tools as `mcp__<server>__<tool>`, `call` and per-server status. MCP stays native and is not a cell. |
 | `plasma-tools` | read, write, edit, glob, grep, shell (optionally in a `cwd`), question, `web_fetch` and `web_search` (keyless Exa unless `[web.search]` picks another provider or `none`) tools; permission rules (deny > ask > allow); read-only VCS status and diff. |
 | `plasma-agent` | The bare agent loop: stream a step, collect it, retry, run tools, repeat. No sessions, storage or prompts; usable as a library on its own. |
 | `plasma-kernel` | Sessions, admission, the step loop, restart recovery, hooks on ACLP events, the system prompt, subagents and tasks, the workflow runner. |

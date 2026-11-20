@@ -1,12 +1,12 @@
 # Extensions
 
-Cells are Plasma's only extension point, and a cell loads no code into the process. ACLP and MCP are protocols the kernel speaks natively, and both stay built in: ACLP lets outside servers observe and steer a session, and MCP gives the model outside tools.
+Cells are Plasma's extension unit. ACLP and MCP remain native protocols: ACLP lets outside servers observe and steer a session, and MCP gives the model outside tools.
 
 ## Cells
 
 A cell is the plugin unit. Today every cell is a provider: a built-in preset compiled into the binary, or an installed `~/.config/plasma/cells/<name>/cell.toml` that names a wire (`openai-chat`, `openai-responses` or `anthropic`), a base URL, an auth source and optional models, prices and headers. An installed cell replaces a built-in of the same name; a malformed `cell.toml` is an error that names the file. See [settings](settings.md#cells) and [architecture](architecture.md#provider-cells-rust).
 
-Planned, not built: tool and hook cells as executables that speak JSON-RPC over stdio, so a cell can be written in any language without linking into `plasma`.
+Planned, not implemented: tool and hook cells as WebAssembly components hosted in-process by Wasmtime. TypeScript is the first planned authoring language. Components access host capabilities only through permission-checked imports. Provider cells and the native MCP and ACLP integrations remain unchanged.
 
 ## ACLP servers
 
