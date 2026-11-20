@@ -114,6 +114,11 @@ Kept: 86 of 94 operations.
 
 `plasma skill approve <folder>` approves a project skill locally, without an HTTP operation.
 
+`session.message.list` accepts `limit`, `order`, and `cursor`. Omit `cursor` on
+the first request. To continue, pass the opaque `cursor.next` value unchanged as
+the `cursor` query parameter and keep the same `order` as on the first request.
+Stop when `cursor.next` is `null`.
+
 Context breakdown is a read-only estimate of the next request's shared system/tool
 prefix and projected history, including compaction and cleared or deduplicated
 outputs. It always returns `estimated: true`, with `limit.context` set to the model

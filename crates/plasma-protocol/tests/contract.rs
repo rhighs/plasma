@@ -6,7 +6,7 @@
 //! request-body field or a required response field.
 
 use plasma_protocol::client::{
-    OPERATIONS, OperationSpec, ResponseKind, SchemaCheck, WORKFLOW_START,
+    OPERATIONS, OperationSpec, ResponseKind, SESSION_MESSAGES, SchemaCheck, WORKFLOW_START,
 };
 use plasma_protocol::location::{PARAMETER, PROPERTIES};
 use serde_json::{Map, Value};
@@ -441,6 +441,43 @@ fn the_only_location_query_is_the_deep_object() -> Test {
         .and_then(object_properties)
         .ok_or("location has no properties")?;
     check_property_set(properties).map_err(Box::<dyn Error>::from)?;
+    Ok(())
+}
+
+#[test]
+fn session_message_list_has_a_next_only_cursor() -> Test {
+    let document = document()?;
+    let method = method_entry(&document, &SESSION_MESSAGES).map_err(Box::<dyn Error>::from)?;
+    let query: Vec<_> = parameters(method)
+        .into_iter()
+        .filter(|parameter| parameter["in"] == "query")
+        .collect();
+    let query_names: BTreeSet<_> = query
+        .iter()
+        .filter_map(|parameter| parameter["name"].as_str())
+        .collect();
+    assert_eq!(query.len(), 3);
+    assert_eq!(query_names, BTreeSet::from(["limit", "order", "cursor"]));
+    assert!(query.iter().all(|parameter| parameter["required"] == false));
+
+    let raw_schema = method
+        .pointer("/responses/200/content/application~1json/schema")
+        .ok_or("session.message.list has no JSON success schema")?;
+    let schema = resolve(&document, raw_schema);
+    require_fields(schema, &["data", "cursor"], SESSION_MESSAGES.id)
+        .map_err(Box::<dyn Error>::from)?;
+    let cursor = property(schema, "cursor", SESSION_MESSAGES.id).map_err(Box::<dyn Error>::from)?;
+    assert_eq!(cursor["type"], "object");
+    assert_eq!(cursor["required"], serde_json::json!(["next"]));
+    assert_eq!(cursor["additionalProperties"], false);
+    let properties = object_properties(cursor).ok_or("cursor has no properties")?;
+    let names: BTreeSet<_> = properties.keys().map(String::as_str).collect();
+    assert_eq!(names, BTreeSet::from(["next"]));
+    let next = property(cursor, "next", SESSION_MESSAGES.id).map_err(Box::<dyn Error>::from)?;
+    assert_eq!(
+        next["anyOf"],
+        serde_json::json!([{"type": "string"}, {"type": "null"}])
+    );
     Ok(())
 }
 

@@ -9021,7 +9021,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Message order for the first page. Use desc for newest first or asc for oldest first."
+              "description": "Message order: desc for newest first or asc for oldest first. Keep the same order on continuation requests."
             },
             "required": false
           },
@@ -9032,40 +9032,12 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "description": "Opaque pagination cursor returned as cursor.previous or cursor.next in the previous response. Do not combine with order."
+                  "description": "Pass the preceding response\u0027s opaque cursor.next value unchanged and keep the same order. Do not continue when cursor.next is null."
                 },
                 {
                   "type": "null"
                 }
               ]
-            },
-            "required": false
-          },
-          {
-            "name": "type",
-            "in": "query",
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "enum": [
-                    "agent-switched",
-                    "model-switched",
-                    "location-switched",
-                    "user",
-                    "synthetic",
-                    "system",
-                    "skill",
-                    "shell",
-                    "assistant",
-                    "compaction"
-                  ]
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Filter by message type before pagination. When omitted, all message types are returned. Pass the same type when following cursors."
             },
             "required": false
           }
@@ -9130,7 +9102,7 @@
             }
           }
         },
-        "description": "Retrieve projected messages for a session, optionally filtered by type. Items keep the requested order across pages; use cursor.next or cursor.previous to move through the ordered timeline, passing the same type filter on each page.",
+        "description": "Retrieve projected messages for a session. To continue, pass the opaque cursor.next value unchanged as cursor and retain the same order. A null cursor.next marks the final page.",
         "summary": "Get session messages"
       }
     },
@@ -32918,17 +32890,8 @@
           "cursor": {
             "type": "object",
             "properties": {
-              "previous": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
               "next": {
+                "description": "Opaque continuation token, or null when there are no more pages.",
                 "anyOf": [
                   {
                     "type": "string"
@@ -32939,6 +32902,7 @@
                 ]
               }
             },
+            "required": ["next"],
             "additionalProperties": false
           }
         },

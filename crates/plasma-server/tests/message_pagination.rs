@@ -61,6 +61,39 @@ async fn http_pages_match_the_full_transcript_without_providers() -> Test {
             json!({"source":"other","outcome":{"type":outcome}}),
         ));
     }
+    // Seed a separate session so the ordinary transcript remains a control.
+    let collision_events = [
+        (
+            "collision-session",
+            kind::SESSION_CREATED,
+            json!({"title": "collision", "directory": dir.path()}),
+        ),
+        (
+            "collision-oldest",
+            kind::MESSAGE_CREATED,
+            json!({"id": "older", "role": "user", "request_id": "older-request"}),
+        ),
+        (
+            "collision-user",
+            kind::MESSAGE_CREATED,
+            json!({"id": "user-row", "role": "user", "request_id": "shared"}),
+        ),
+        (
+            "collision-assistant",
+            kind::MESSAGE_CREATED,
+            json!({"id": "shared", "role": "assistant"}),
+        ),
+        (
+            "collision-newest",
+            kind::MESSAGE_CREATED,
+            json!({"id": "newer", "role": "assistant"}),
+        ),
+    ];
+    events.extend(collision_events.map(|(id, kind, data)| {
+        let mut event = event(id.into(), kind, data);
+        event.aggregate_id = "collision".into();
+        event
+    }));
     store.append(events)?;
     let reader = store.reader()?;
     let expected = view::messages(&reader.messages("s")?.val, &reader.aggregate("s")?);
@@ -80,6 +113,10 @@ async fn http_pages_match_the_full_transcript_without_providers() -> Test {
     let kernel = Kernel::open(&data, Config::new(Vec::new(), dir.path().join("creds")))?;
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("http://{}/api/session/s/message", listener.local_addr()?);
+    let collision_url = reqwest::Url::parse(&format!(
+        "http://{}/api/session/collision/message",
+        listener.local_addr()?
+    ))?;
     let stop = CancellationToken::new();
     let (clients, _) = tokio::sync::watch::channel(0);
     let server = tokio::spawn(plasma_server::serve(
@@ -147,6 +184,46 @@ async fn http_pages_match_the_full_transcript_without_providers() -> Test {
             .send()
             .await?;
         assert_eq!(response.status(), 400);
+    }
+
+    for order in ["asc", "desc"] {
+        let mut expected = [
+            ("user", "older-request"),
+            ("user", "shared"),
+            ("assistant", "shared"),
+            ("assistant", "newer"),
+        ];
+        if order == "desc" {
+            expected.reverse();
+        }
+        let mut cursor: Option<String> = None;
+        for (i, (kind, id)) in expected.into_iter().enumerate() {
+            let mut page_url = collision_url.clone();
+            page_url
+                .query_pairs_mut()
+                .append_pair("order", order)
+                .append_pair("limit", "1");
+            if let Some(cursor) = cursor.as_deref() {
+                page_url.query_pairs_mut().append_pair("cursor", cursor);
+            }
+            let response = client
+                .get(page_url)
+                .basic_auth("plasma", Some("pw"))
+                .send()
+                .await?;
+            assert_eq!(response.status(), 200, "{order} page {i}");
+            let page: Value = serde_json::from_slice(&response.bytes().await?)?;
+            let data = page["data"].as_array().unwrap();
+            assert_eq!(data.len(), 1, "{order} page {i}");
+            assert_eq!(data[0]["type"], kind, "{order} page {i}");
+            assert_eq!(data[0]["id"], id, "{order} page {i}");
+            let next = page["cursor"].get("next").unwrap();
+            if i + 1 == expected.len() {
+                assert!(next.is_null(), "{order} must end on page {i}");
+            } else {
+                cursor = Some(next.as_str().unwrap().to_owned());
+            }
+        }
     }
     stop.cancel();
     server.await??;
