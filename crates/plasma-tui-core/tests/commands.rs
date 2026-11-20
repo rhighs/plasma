@@ -364,6 +364,34 @@ fn models_opens_the_picker_or_switches_by_name() -> Test {
 }
 
 #[test]
+fn models_refreshes_a_loaded_catalog_and_accepts_an_unlisted_slug() -> Test {
+    let mut state = ready();
+    update(
+        &mut state,
+        Msg::ModelsLoaded(vec![model("gpt-6.1-sol", "varco")?]),
+    );
+    assert_eq!(submitted(&mut state, "/models"), vec![Effect::FetchModels]);
+    update(&mut state, Msg::PopOverlay);
+    assert_eq!(
+        submitted(&mut state, "/models varco/gpt-6.2-sol"),
+        vec![Effect::SelectModel(plasma_protocol::ModelSelectionUpdate {
+            session_id: Some("ses_1".into()),
+            model: plasma_tui_core::parse_model_slug("varco/gpt-6.2-sol"),
+            effort: None,
+        })]
+    );
+    assert_eq!(
+        submitted(&mut state, "/models varco/gpt-6.2-sol#low"),
+        vec![Effect::SelectModel(plasma_protocol::ModelSelectionUpdate {
+            session_id: Some("ses_1".into()),
+            model: plasma_tui_core::parse_model_slug("varco/gpt-6.2-sol#low"),
+            effort: None,
+        })]
+    );
+    Ok(())
+}
+
+#[test]
 fn a_model_picked_before_a_session_exists_starts_the_next_session() -> Test {
     let mut state = AppState::default();
     update(&mut state, Msg::Tick { now: 1_000.0 });

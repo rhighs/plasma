@@ -82,8 +82,6 @@ struct App {
     url: String,
     auth: String,
     login: Mutex<Option<login::Attempt>>,
-    /// Model ids each provider listed, by cell name.
-    listed: tokio::sync::Mutex<HashMap<String, Vec<Listed>>>,
 }
 
 const IDLE_READERS: usize = 4;
@@ -127,7 +125,6 @@ pub async fn serve(
         readers: Mutex::new(Vec::new()),
         url,
         login: Mutex::new(None),
-        listed: tokio::sync::Mutex::new(HashMap::new()),
     });
     let (k, d) = (app.k.clone(), app.opts.dir.clone());
     tokio::task::spawn_blocking(move || k.skills(Path::new(&d)));
@@ -370,7 +367,6 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
         }])),
         "location.get" => Ok(view::location(&dir())),
         "location.reload" => {
-            app.listed.lock().await.clear();
             for c in app.k.cells() {
                 plasma_provider::forget(&app.k.discovery_dir(), &c);
             }
@@ -1229,18 +1225,12 @@ async fn attachments(files: Option<&Value>) -> Result<Vec<Attachment>, ApiErr> {
     Ok(out)
 }
 
-/// Each cell's configured models, else the ones its provider lists once it
+/// Each cell's configured models, else the ones its provider currently lists once it
 /// has a credential, and the default model first. A listed model's limits
 /// fill what the cell and the built-in table leave unknown.
 async fn models(app: &App) -> Vec<Value> {
     let cells = app.k.cells();
-    let want: Vec<&Cell> = {
-        let listed = app.listed.lock().await;
-        cells
-            .iter()
-            .filter(|c| c.models.is_empty() && !listed.contains_key(&c.name))
-            .collect()
-    };
+    let want: Vec<&Cell> = cells.iter().filter(|c| c.models.is_empty()).collect();
     let http = plasma_provider::http_client().ok();
     let dir = app.k.discovery_dir();
     let found = futures_util::future::join_all(want.into_iter().map(|c| async {
@@ -1256,13 +1246,12 @@ async fn models(app: &App) -> Vec<Value> {
         Some((c.name.clone(), models))
     }))
     .await;
-    let mut listed = app.listed.lock().await;
-    listed.extend(found.into_iter().flatten());
+    let mut listed: HashMap<_, _> = found.into_iter().flatten().collect();
     let mut rows: Vec<(String, Listed)> = cells
         .iter()
         .flat_map(|c| {
             let models = if c.models.is_empty() {
-                listed.get(&c.name).cloned().unwrap_or_default()
+                listed.remove(&c.name).unwrap_or_default()
             } else {
                 c.models
                     .iter()
@@ -1275,7 +1264,6 @@ async fn models(app: &App) -> Vec<Value> {
             models.into_iter().map(|m| (c.name.clone(), m))
         })
         .collect();
-    drop(listed);
     if let Some((provider, id)) = app
         .opts
         .model
