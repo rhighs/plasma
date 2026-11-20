@@ -856,6 +856,61 @@ async fn a_restart_ends_unfinished_tool_parts_as_interrupted() -> Test {
 }
 
 #[tokio::test]
+async fn a_branch_side_restart_recovers_completed_parts_and_interrupts_running_ones() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![calls(&[
+        ("c1", "shell", json!({"command": "echo done"})),
+        ("c2", "shell", json!({"command": "sleep 30"})),
+    ])])
+    .await?;
+    let k = Kernel::open(&e.data, shell_cfg(&e, &url, Action::Allow)?)?;
+    let sid = session(&k, &e).await?;
+    k.prompt(&sid, "r1", "go").await?;
+    let wait = async {
+        while tool_results(&k, &sid).await?.first().map(|r| r.0.as_str()) != Some("completed") {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        Ok::<_, Error>(())
+    };
+    tokio::time::timeout(Duration::from_secs(10), wait).await??;
+    k.shutdown().await;
+    drop(k);
+
+    let (url, _) = serve(vec![]).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let parts = tool_parts(&k, &sid).await?;
+    assert_eq!(parts.len(), 2);
+    assert_eq!(parts[0]["status"], "completed");
+    assert!(
+        parts[0]["output"]
+            .as_str()
+            .ok_or("no output")?
+            .contains("done")
+    );
+    assert_eq!(
+        (&parts[1]["call_id"], &parts[1]["name"], &parts[1]["input"]),
+        (
+            &json!("c2"),
+            &json!("shell"),
+            &json!({"command": "sleep 30"})
+        )
+    );
+    assert_eq!(
+        (&parts[1]["status"], &parts[1]["output"]),
+        (&json!("error"), &json!("interrupted by restart"))
+    );
+    let before = events(&k, &sid).await?.len();
+    k.shutdown().await;
+    drop(k);
+
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    assert_eq!(events(&k, &sid).await?.len(), before);
+    assert_eq!(tool_parts(&k, &sid).await?, parts);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_model_switch_applies_at_the_next_step() -> Test {
     let e = env()?;
     let (url, bodies) = serve(vec![
@@ -4743,6 +4798,32 @@ async fn cascade_decline_and_invalid_plan_never_launch() -> Test {
     assert!(of(&parent, kind::WORKFLOW_LINKED).is_empty());
     assert_eq!(of(&parent, kind::REQUEST_OPENED).len(), 1);
     assert_eq!(bodies_of(&bodies)?.len(), 2);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_background_agent_fails_when_its_turn_cannot_open_a_reader() -> Test {
+    let e = env()?;
+    // The parent's follow-up and the child race for replies, so both hang
+    // until the idle timeout fails their steps.
+    let (url, _) = serve(vec![agent_call(true), hang(&[]), hang(&[])]).await?;
+    let mut c = cfg(&e.data, &url);
+    c.idle = Duration::from_millis(500);
+    let (k, sid, mut rx) = open(&e, c).await?;
+    k.prompt(&sid, "r1", "delegate").await?;
+    let t = task_status(&k, &sid, "running").await?;
+    // New readers fail, as when the process is out of descriptors; the
+    // writer keeps its open handle.
+    let db = e.data.join("kernel.db");
+    let away = e.data.join("kernel.db.away");
+    std::fs::rename(&db, &away)?;
+    std::fs::create_dir(&db)?;
+    let end = until_in(&mut rx, &t.session_id, kind::TURN_FINISHED).await;
+    std::fs::remove_dir(&db)?;
+    std::fs::rename(&away, &db)?;
+    assert_eq!(end?.data["reason"], "failed");
+    assert_eq!(task_status(&k, &sid, "failed").await?.id, t.id);
     k.shutdown().await;
     Ok(())
 }
