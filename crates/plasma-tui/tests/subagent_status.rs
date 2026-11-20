@@ -277,6 +277,456 @@ fn subagent_tokens_follow_live_steps_and_count_each_output_once() {
     assert!(render(&state).contains("     0 in"));
 }
 
+fn usage_task() -> plasma_protocol::TaskInfo {
+    fixture::task(
+        "task_a",
+        "ses_1",
+        "ses_a",
+        "explore",
+        TaskStatus::Running,
+        1_000.0,
+        2_000.0,
+    )
+}
+
+fn load_usage_task(state: &mut plasma_tui_core::AppState, task: plasma_protocol::TaskInfo) {
+    update(
+        state,
+        Msg::TasksLoaded {
+            session_id: "ses_1".into(),
+            tasks: vec![task],
+        },
+    );
+}
+
+fn usage_step(state: &mut plasma_tui_core::AppState, seq: u64, tokens: Option<TokenUsage>) {
+    let mut event = fixture::event(
+        &format!("step_{seq}"),
+        "session.step.ended",
+        2_000.0,
+        serde_json::json!({
+            "sessionID": "ses_a", "assistantMessageID": format!("msg_{seq}"),
+            "finish": "stop", "cost": 0.0, "tokens": tokens,
+        }),
+    );
+    event.durable = Some(plasma_protocol::DurableEvent {
+        aggregate_id: "ses_a".into(),
+        seq,
+        version: 1,
+    });
+    update(state, Msg::Event(Box::new(event)));
+}
+
+fn shown_usage(state: &plasma_tui_core::AppState) -> (Option<u64>, Option<u64>) {
+    let panel = agents::panel(state);
+    let row = &panel.agents[1];
+    (row.input, row.output)
+}
+
+#[test]
+fn subagent_usage_distinguishes_missing_and_zero_across_live_steps_and_refresh() {
+    let mut state = fixture::ready();
+    let mut task = usage_task();
+    load_usage_task(&mut state, task.clone());
+    let check = |state: &plasma_tui_core::AppState, expected, text: &str| {
+        assert_eq!(shown_usage(state), expected);
+        let line = agents::panel_lines(
+            &agents::panel(state),
+            None,
+            None,
+            3_000.0,
+            80,
+            Theme::new(ColorTier::Mono, GlyphTier::Ascii, true),
+        )[1]
+        .to_string();
+        assert!(line.contains(text), "{line}");
+    };
+
+    usage_step(&mut state, 2, None);
+    check(&state, (None, None), "- in      - out");
+    usage_step(&mut state, 4, Some(TokenUsage::default()));
+    check(&state, (Some(0), Some(0)), "0 in      0 out");
+    usage_step(&mut state, 6, None);
+    check(&state, (None, Some(0)), "- in      0 out");
+
+    task.usage = Some(TaskUsage {
+        cost: 0.0,
+        tokens: TokenUsage::default(),
+        last_step_tokens: None,
+        last_step_seq: Some(6),
+    });
+    load_usage_task(&mut state, task.clone());
+    load_usage_task(&mut state, task);
+    check(&state, (None, Some(0)), "- in      0 out");
+}
+
+#[test]
+fn subagent_usage_recovers_zero_from_legacy_snapshots() -> Result<(), serde_json::Error> {
+    let zero = TokenUsage::default();
+    let mut input = zero.clone();
+    input.input = 12.0;
+    let mut reasoning = zero.clone();
+    reasoning.reasoning = 12.0;
+    let mut read = zero.clone();
+    read.cache.read = 12.0;
+    let mut write = zero.clone();
+    write.cache.write = 12.0;
+
+    for checkpoint in [None, Some(6)] {
+        for (total, last, expected) in [
+            (&input, None, (None, Some(0))),
+            (&reasoning, None, (None, Some(0))),
+            (&read, None, (None, Some(0))),
+            (&write, None, (None, Some(0))),
+            (&zero, None, (None, None)),
+            (&zero, Some(&zero), (Some(0), Some(0))),
+        ] {
+            let mut wire = serde_json::json!({
+                "cost": 0.0, "tokens": total, "lastStepTokens": last,
+            });
+            if let Some(seq) = checkpoint {
+                wire["lastStepSeq"] = serde_json::json!(seq);
+            }
+            let mut task = usage_task();
+            task.usage = Some(serde_json::from_value(wire)?);
+            let mut state = fixture::ready();
+            load_usage_task(&mut state, task);
+            assert_eq!(shown_usage(&state), expected);
+
+            usage_step(&mut state, 6, None);
+            let expected_input = checkpoint.and(expected.0);
+            assert_eq!(shown_usage(&state), (expected_input, expected.1));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn subagent_usage_fills_only_missing_tokens_on_a_tied_snapshot() -> Result<(), serde_json::Error> {
+    for list in [true, false] {
+        let mut state = fixture::ready();
+        let mut event_id = 0;
+        let mut merge = |state: &mut plasma_tui_core::AppState,
+                         seq,
+                         total: &TokenUsage,
+                         last: Option<TokenUsage>|
+         -> Result<(), serde_json::Error> {
+            let usage = serde_json::json!({
+                "cost": 0.0, "tokens": total,
+                "lastStepSeq": seq, "lastStepTokens": last,
+            });
+            if list {
+                let mut task = usage_task();
+                task.usage = Some(serde_json::from_value(usage)?);
+                load_usage_task(state, task);
+            } else {
+                event_id += 1;
+                let event = fixture::event(
+                    &format!("usage_task_{event_id}"),
+                    "task.updated",
+                    2_000.0,
+                    serde_json::json!({
+                        "task": {
+                            "id": "task_a", "parentID": "ses_1", "sessionID": "ses_a",
+                            "title": "explore", "status": "running",
+                            "dependencies": [], "background": true,
+                            "time": {"created": 1_000.0, "updated": 2_000.0, "started": 1_000.0},
+                            "usage": usage,
+                        },
+                    }),
+                );
+                update(state, Msg::Event(Box::new(event)));
+            }
+            Ok(())
+        };
+
+        let zero = TokenUsage::default();
+        let total = TokenUsage {
+            input: 12.0,
+            ..zero.clone()
+        };
+        merge(&mut state, 6, &zero, None)?;
+        assert_eq!(shown_usage(&state), (None, None));
+        merge(&mut state, 8, &total, None)?;
+        assert_eq!(shown_usage(&state), (None, Some(0)));
+
+        // Neither a lower checkpoint with explicit zero nor a lower unknown
+        // snapshot can supply or erase usage at the accepted checkpoint.
+        merge(&mut state, 6, &zero, Some(zero.clone()))?;
+        merge(&mut state, 6, &zero, None)?;
+        assert_eq!(shown_usage(&state), (None, Some(0)));
+
+        merge(&mut state, 8, &total, Some(zero.clone()))?;
+        assert_eq!(shown_usage(&state), (Some(0), Some(0)));
+        merge(&mut state, 8, &total, None)?;
+        assert_eq!(shown_usage(&state), (Some(0), Some(0)));
+        merge(&mut state, 8, &total, Some(total.clone()))?;
+        assert_eq!(shown_usage(&state), (Some(0), Some(0)));
+        merge(&mut state, 6, &zero, None)?;
+        assert_eq!(shown_usage(&state), (Some(0), Some(0)));
+
+        // An entirely ambiguous checkpoint can acquire zero evidence, too.
+        merge(&mut state, 10, &zero, None)?;
+        assert_eq!(shown_usage(&state), (None, Some(0)));
+        merge(&mut state, 10, &zero, Some(zero.clone()))?;
+        assert_eq!(shown_usage(&state), (Some(0), Some(0)));
+        merge(&mut state, 10, &zero, None)?;
+        assert_eq!(shown_usage(&state), (Some(0), Some(0)));
+    }
+    Ok(())
+}
+
+#[test]
+fn subagent_usage_keeps_the_accepted_snapshot_at_an_equal_checkpoint() -> Result<(), &'static str> {
+    let snapshot = |seq, output, last_input: Option<f64>| {
+        let mut task = usage_task();
+        task.usage = Some(TaskUsage {
+            cost: 0.0,
+            tokens: TokenUsage {
+                input: 12.0,
+                output,
+                ..TokenUsage::default()
+            },
+            last_step_tokens: last_input.map(|input| TokenUsage {
+                input,
+                ..TokenUsage::default()
+            }),
+            last_step_seq: Some(seq),
+        });
+        task
+    };
+    let older = snapshot(8, 8.0, Some(1.0_f64));
+    let newer = snapshot(8, 10.0, Some(2.0));
+    for list in [true, false] {
+        let merge = |state: &mut plasma_tui_core::AppState, task: &plasma_protocol::TaskInfo| {
+            if list {
+                load_usage_task(state, task.clone());
+            } else {
+                state.workflow.apply_task(task);
+            }
+        };
+        let without_step = snapshot(8, 10.0, None);
+        for pair in [[&older, &without_step], [&without_step, &older]] {
+            let mut state = fixture::ready();
+            for task in pair {
+                merge(&mut state, task);
+            }
+            assert_eq!(shown_usage(&state), (Some(1), Some(10)));
+        }
+
+        for pair in [[&older, &newer], [&newer, &older]] {
+            let mut state = fixture::ready();
+            for task in pair {
+                merge(&mut state, task);
+            }
+            assert_eq!(shown_usage(&state), (Some(2), Some(10)));
+
+            // A tied read cannot replace the accepted latest-step tokens.
+            merge(&mut state, &snapshot(8, 10.0, Some(9.0)));
+            assert_eq!(shown_usage(&state), (Some(2), Some(10)));
+
+            for (output, last_input) in [(11.0, Some(9.0)), (0.0, Some(0.0)), (0.0, None)] {
+                let mut lower = snapshot(6, output, last_input);
+                if output == 0.0 {
+                    lower.usage.as_mut().ok_or("missing snapshot usage")?.tokens =
+                        TokenUsage::default();
+                }
+                merge(&mut state, &lower);
+                assert_eq!(shown_usage(&state), (Some(2), Some(10)));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn stale_task_list_advances_child_usage_without_reverting_task_state() {
+    for checkpoint in [8, 9] {
+        let mut state = fixture::ready();
+        let mut task = usage_task();
+        task.usage = Some(TaskUsage {
+            cost: 0.0,
+            tokens: TokenUsage {
+                input: 12.0,
+                output: 8.0,
+                ..TokenUsage::default()
+            },
+            last_step_tokens: None,
+            last_step_seq: Some(8),
+        });
+        load_usage_task(&mut state, task.clone());
+
+        let event = fixture::event(
+            "task_waiting",
+            "task.updated",
+            3_000.0,
+            serde_json::json!({
+                "task": {
+                    "id": "task_a", "parentID": "ses_1", "sessionID": "ses_a",
+                    "title": "explore", "status": "waiting",
+                    "dependencies": [], "background": true,
+                    "time": {"created": 1_000.0, "updated": 3_000.0, "started": 1_000.0},
+                },
+            }),
+        );
+        update(&mut state, Msg::Event(Box::new(event)));
+        assert_eq!(agents::panel(&state).agents[1].status, TaskStatus::Waiting);
+        assert_eq!(shown_usage(&state), (None, Some(8)));
+
+        // The delayed list read running metadata, then read the newer journal.
+        task.usage = Some(TaskUsage {
+            cost: 0.0,
+            tokens: TokenUsage {
+                input: 15.0,
+                output: 11.0,
+                ..TokenUsage::default()
+            },
+            last_step_tokens: Some(TokenUsage {
+                input: 3.0,
+                ..TokenUsage::default()
+            }),
+            last_step_seq: Some(checkpoint),
+        });
+        load_usage_task(&mut state, task);
+        let row = &agents::panel(&state).agents[1];
+        assert_eq!(row.status, TaskStatus::Waiting);
+        assert_eq!((row.input, row.output), (Some(3), Some(11)));
+    }
+}
+
+#[test]
+fn task_list_cannot_apply_usage_from_a_replaced_child() {
+    for updated in [2_000.0, 3_000.0] {
+        let mut state = fixture::ready();
+        let mut old = usage_task();
+        let mut replacement = old.clone();
+        replacement.session_id = Some("ses_replacement".into());
+        replacement.time.updated = 3_000.0;
+        state.workflow.apply_task(&replacement);
+
+        old.time.updated = updated;
+        old.usage = Some(TaskUsage {
+            cost: 1.0,
+            tokens: TokenUsage {
+                output: 99.0,
+                ..TokenUsage::default()
+            },
+            last_step_tokens: None,
+            last_step_seq: Some(99),
+        });
+        // The event's child wins over both a stale list and a metadata tie.
+        load_usage_task(&mut state, old);
+        let row = &agents::panel(&state).agents[1];
+        assert_eq!(row.session_id.as_deref(), Some("ses_replacement"));
+        assert_eq!((row.input, row.output), (None, None));
+        assert!(state.workflow.step_usage("ses_a").is_none());
+    }
+}
+
+#[test]
+fn legacy_refresh_preserves_cache_and_reasoning_only_usage_in_both_orders() {
+    let mut cache_read = TokenUsage::default();
+    cache_read.cache.read = 12.0;
+    let mut cache_write = TokenUsage::default();
+    cache_write.cache.write = 12.0;
+    let reasoning = TokenUsage {
+        reasoning: 12.0,
+        ..TokenUsage::default()
+    };
+    for tokens in [cache_read, cache_write, reasoning] {
+        let mut unknown = usage_task();
+        unknown.usage = Some(TaskUsage {
+            cost: 0.0,
+            tokens: TokenUsage::default(),
+            last_step_tokens: None,
+            last_step_seq: None,
+        });
+        let mut reported = unknown.clone();
+        reported.usage = Some(TaskUsage {
+            cost: 0.0,
+            tokens,
+            last_step_tokens: None,
+            last_step_seq: None,
+        });
+        for (first, second, first_output) in
+            [(&unknown, &reported, None), (&reported, &unknown, Some(0))]
+        {
+            let mut state = fixture::ready();
+            load_usage_task(&mut state, first.clone());
+            assert_eq!(shown_usage(&state), (None, first_output));
+            load_usage_task(&mut state, second.clone());
+            assert_eq!(shown_usage(&state), (None, Some(0)));
+        }
+    }
+}
+
+#[test]
+fn stale_legacy_refresh_keeps_known_input_when_totals_tie() {
+    let mut reported = usage_task();
+    let tokens = TokenUsage {
+        input: 12.0,
+        output: 8.0,
+        ..TokenUsage::default()
+    };
+    reported.usage = Some(TaskUsage {
+        cost: 0.0,
+        tokens: tokens.clone(),
+        last_step_tokens: Some(TokenUsage {
+            input: 3.0,
+            ..TokenUsage::default()
+        }),
+        last_step_seq: None,
+    });
+    let mut unknown = reported.clone();
+    unknown.time.updated -= 1.0;
+    unknown.usage = Some(TaskUsage {
+        cost: 0.0,
+        tokens,
+        last_step_tokens: None,
+        last_step_seq: None,
+    });
+    for (first, second) in [(&unknown, &reported), (&reported, &unknown)] {
+        let mut state = fixture::ready();
+        load_usage_task(&mut state, first.clone());
+        load_usage_task(&mut state, second.clone());
+        assert_eq!(shown_usage(&state), (Some(3), Some(8)));
+    }
+}
+
+#[test]
+fn legacy_output_survives_partial_reads_without_double_counting() {
+    let snapshot = |checkpoint, output| {
+        let mut task = usage_task();
+        task.usage = Some(TaskUsage {
+            cost: 0.0,
+            tokens: TokenUsage {
+                output,
+                ..TokenUsage::default()
+            },
+            last_step_tokens: None,
+            last_step_seq: checkpoint,
+        });
+        task
+    };
+    let mut state = fixture::ready();
+    load_usage_task(&mut state, snapshot(None, 100.0));
+    load_usage_task(&mut state, snapshot(Some(4), 60.0));
+    assert_eq!(shown_usage(&state).1, Some(100));
+    for (seq, output) in [(5, 0.0), (6, 20.0)] {
+        usage_step(
+            &mut state,
+            seq,
+            Some(TokenUsage {
+                output,
+                ..TokenUsage::default()
+            }),
+        );
+        assert_eq!(shown_usage(&state).1, Some(100));
+    }
+    load_usage_task(&mut state, snapshot(Some(6), 120.0));
+    assert_eq!(shown_usage(&state).1, Some(120));
+}
+
 #[test]
 fn subagent_time_stays_at_the_right_edge_beside_token_counts() {
     let mut state = fixture::ready();

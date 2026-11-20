@@ -310,16 +310,25 @@ fn task_usage(state: &AppState, task: &TaskInfo) -> (Option<u64>, Option<u64>) {
     let Some(session_id) = task.session_id.as_deref() else {
         return (None, None);
     };
+    let snapshot = task.usage.as_ref();
+    let reported = snapshot.filter(|usage| plasma_tui_core::workflow::task_usage_reported(usage));
     if let Some((step, output)) = state.workflow.step_usage(session_id) {
-        return (step.map(input_tokens), Some(count(output)));
+        // Without a checkpoint the totals may overlap. Keep the larger
+        // observed subtotal instead of adding them.
+        let output = output
+            .into_iter()
+            .chain(
+                reported
+                    .filter(|usage| usage.last_step_seq.is_none())
+                    .map(|usage| usage.tokens.output),
+            )
+            .reduce(f64::max);
+        return (step.map(input_tokens), output.map(count));
     }
-    let Some(usage) = &task.usage else {
-        return (None, None);
-    };
-    match &usage.last_step_tokens {
-        Some(step) => (Some(input_tokens(step)), Some(count(usage.tokens.output))),
-        None => (None, None),
-    }
+    let input = snapshot
+        .and_then(|usage| usage.last_step_tokens.as_ref())
+        .map(input_tokens);
+    (input, reported.map(|usage| count(usage.tokens.output)))
 }
 
 fn transcript_step_usage<'a>(state: &'a AppState, session_id: &str) -> Option<&'a TokenUsage> {

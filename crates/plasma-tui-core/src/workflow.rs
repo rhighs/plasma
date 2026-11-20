@@ -716,14 +716,33 @@ pub struct AgentTask {
     pub agent: Option<String>,
 }
 
-/// A child session's step usage: the task read's output total as of the
-/// step at `seq`, and the steps the event stream reported, keyed by their
-/// position in the child's event log so a replayed step counts once.
+/// An accepted task checkpoint and the child's steps, keyed by event
+/// position so a replayed step counts once.
 #[derive(Debug, Clone, Default)]
 struct StepUsage {
-    seq: u64,
-    output: f64,
+    seq: Option<u64>,
+    totals: Option<TokenUsage>,
     steps: BTreeMap<u64, Option<TokenUsage>>,
+}
+
+fn token_counters(tokens: &TokenUsage) -> [f64; 5] {
+    [
+        tokens.input,
+        tokens.output,
+        tokens.reasoning,
+        tokens.cache.read,
+        tokens.cache.write,
+    ]
+}
+
+/// Whether a task snapshot shows evidence of reported tokens on the existing
+/// wire. With no local evidence, all-zero historical totals and a missing
+/// latest-step token object cannot distinguish unreported usage from zero.
+pub fn task_usage_reported(usage: &plasma_protocol::TaskUsage) -> bool {
+    usage.last_step_tokens.is_some()
+        || token_counters(&usage.tokens)
+            .into_iter()
+            .any(|count| count != 0.0)
 }
 
 /// Workflow state for the active session plus every run the client has seen.
@@ -753,6 +772,46 @@ fn task_freshness(left: &TaskInfo, right: &TaskInfo) -> Ordering {
         (Some(left), Some(right)) if left != right => left.cmp(&right),
         _ => left.time.updated.total_cmp(&right.time.updated),
     }
+}
+
+// These snapshots belong to the same child. Task timestamps do not order
+// the journal reads that produced the usage.
+fn merge_task_usage(
+    previous: Option<plasma_protocol::TaskUsage>,
+    incoming: Option<plasma_protocol::TaskUsage>,
+) -> Option<plasma_protocol::TaskUsage> {
+    let (mut previous, incoming) = match (previous, incoming) {
+        (Some(previous), Some(incoming)) => (previous, incoming),
+        (previous, incoming) => return incoming.or(previous),
+    };
+    match incoming.last_step_seq.cmp(&previous.last_step_seq) {
+        Ordering::Less => return Some(previous),
+        Ordering::Greater if previous.last_step_seq.is_some() => return Some(incoming),
+        Ordering::Greater => {
+            // A delayed checkpoint can cover less work than a legacy total.
+            let old = token_counters(&previous.tokens);
+            let new = token_counters(&incoming.tokens);
+            return Some(if old.into_iter().zip(new).any(|(old, new)| new < old) {
+                previous
+            } else {
+                incoming
+            });
+        }
+        Ordering::Equal => {}
+    }
+
+    let old = token_counters(&previous.tokens);
+    let new = token_counters(&incoming.tokens);
+    if old.into_iter().zip(new).any(|(old, new)| new < old)
+        || (task_usage_reported(&previous) && !task_usage_reported(&incoming))
+        || old == new
+    {
+        if previous.last_step_seq.is_some() || old == new {
+            previous.last_step_tokens = previous.last_step_tokens.or(incoming.last_step_tokens);
+        }
+        return Some(previous);
+    }
+    Some(incoming)
 }
 
 pub(crate) fn is_resumed_attachment(task: &TaskInfo) -> bool {
@@ -965,24 +1024,42 @@ impl WorkflowState {
         }
     }
 
-    /// The newest finished step's usage, `None` when it reported none, and
-    /// the output of every step. `None` before any step is known.
-    pub fn step_usage(&self, session_id: &str) -> Option<(Option<&TokenUsage>, f64)> {
+    /// Latest finished step's usage and cumulative output, each absent when
+    /// unreported. The outer option is absent before any step is known.
+    pub fn step_usage(&self, session_id: &str) -> Option<(Option<&TokenUsage>, Option<f64>)> {
+        use std::ops::Bound::{Excluded, Unbounded};
+
         let usage = self.step_usage.get(session_id)?;
         let (_, last) = usage.steps.last_key_value()?;
-        let live: f64 = usage
+        let start = usage.seq.map_or(Unbounded, Excluded);
+        let mut output = usage.totals.as_ref().map(|total| total.output);
+        for tokens in usage
             .steps
-            .range(usage.seq.saturating_add(1)..)
+            .range((start, Unbounded))
             .filter_map(|(_, tokens)| tokens.as_ref())
-            .map(|tokens| tokens.output)
-            .sum();
-        Some((last.as_ref(), usage.output + live))
+        {
+            *output.get_or_insert(0.0) += tokens.output;
+        }
+        Some((last.as_ref(), output))
     }
 
     pub(crate) fn record_step(&mut self, session_id: &str, seq: u64, tokens: Option<&TokenUsage>) {
         let usage = self.step_usage.entry(session_id.to_owned()).or_default();
-        if seq > usage.seq {
-            usage.steps.insert(seq, tokens.cloned());
+        if usage.seq.is_none_or(|checkpoint| seq > checkpoint) {
+            let step = usage.steps.entry(seq).or_default();
+            if step.is_none() {
+                *step = tokens.cloned();
+            }
+        } else if let Some(tokens) = tokens {
+            // A covered replay proves presence but does not add a delta.
+            usage.totals.get_or_insert_with(TokenUsage::default);
+            if usage.seq == Some(seq) {
+                usage
+                    .steps
+                    .entry(seq)
+                    .or_default()
+                    .get_or_insert_with(|| tokens.clone());
+            }
         }
     }
 
@@ -994,31 +1071,66 @@ impl WorkflowState {
             return;
         };
         let usage = self.step_usage.entry(id.clone()).or_default();
-        if seq < usage.seq {
+        if usage.seq.is_some_and(|checkpoint| seq < checkpoint) {
             return;
         }
-        usage.seq = seq;
-        usage.output = total.tokens.output;
+        if usage.seq == Some(seq)
+            && let Some(accepted) = &usage.totals
+        {
+            let old = token_counters(accepted);
+            let new = token_counters(&total.tokens);
+            // Same-step evidence can fill missing input even when the
+            // cumulative counters from that read are stale.
+            if old == new || old.into_iter().zip(new).any(|(old, new)| new < old) {
+                if let Some(tokens) = &total.last_step_tokens {
+                    usage
+                        .steps
+                        .entry(seq)
+                        .or_default()
+                        .get_or_insert_with(|| tokens.clone());
+                }
+                return;
+            }
+        }
+        let reported = task_usage_reported(total)
+            || usage.totals.is_some()
+            || usage
+                .steps
+                .range(..=seq)
+                .any(|(_, tokens)| tokens.is_some());
+        let last = total
+            .last_step_tokens
+            .as_ref()
+            .or_else(|| usage.steps.get(&seq).and_then(Option::as_ref))
+            .cloned();
+        usage.seq = Some(seq);
+        usage.totals = reported.then(|| total.tokens.clone());
         usage.steps.retain(|step, _| *step > seq);
-        usage.steps.insert(seq, total.last_step_tokens.clone());
+        usage.steps.insert(seq, last);
     }
 
     /// Insert or replace one task. A settled task carries its child's usage.
     pub fn apply_task(&mut self, task: &TaskInfo) {
-        self.record_task_steps(task);
-        let current = self.tasks.get(&task.id);
-        if current.is_some_and(|current| task_freshness(task, current) == Ordering::Less) {
-            return;
-        }
         let mut next = task.clone();
-        if next.usage.is_none()
-            && current.is_some_and(|current| current.session_id == task.session_id)
-        {
-            next.usage = current.and_then(|current| current.usage.clone());
+        let mut stale = false;
+        if let Some(current) = self.tasks.get_mut(&task.id) {
+            stale = task_freshness(task, current) == Ordering::Less;
+            if current.session_id == task.session_id {
+                next.usage = merge_task_usage(current.usage.take(), next.usage.take());
+            } else if stale {
+                return;
+            }
+            if stale {
+                current.usage = next.usage.take();
+                std::mem::swap(current, &mut next);
+            }
         }
+        self.record_task_steps(&next);
         self.tasks.insert(task.id.clone(), next);
-        self.task_missed.remove(&task.id);
-        self.task_events.insert(task.id.clone());
+        if !stale {
+            self.task_missed.remove(&task.id);
+            self.task_events.insert(task.id.clone());
+        }
         if self.current.is_some() {
             self.rebuild_live();
         }
@@ -1028,36 +1140,28 @@ impl WorkflowState {
     pub fn replace_tasks(&mut self, session_id: &str, tasks: Vec<TaskInfo>) {
         let mut previous = std::mem::take(&mut self.tasks);
         for mut task in tasks {
-            self.record_task_steps(&task);
             self.task_missed.remove(&task.id);
-            let current = previous.remove(&task.id);
-            if let (Some(previous), Some(next)) = (
-                current
-                    .as_ref()
-                    .filter(|current| current.session_id == task.session_id)
-                    .and_then(|task| task.usage.as_ref()),
-                task.usage.as_mut(),
-            ) && (previous.tokens.input > next.tokens.input
-                || previous.tokens.output > next.tokens.output)
-            {
-                *next = previous.clone();
-            }
-            let keep_current = current.as_ref().is_some_and(|current| {
-                let order = task_freshness(current, &task);
-                order == Ordering::Greater
-                    || (order == Ordering::Equal && self.task_events.contains(&task.id))
-            });
-            if keep_current {
-                if let Some(mut current) = current {
-                    if task_freshness(&current, &task) == Ordering::Equal && task.usage.is_some() {
+            if let Some(mut current) = previous.remove(&task.id) {
+                let order = task_freshness(&current, &task);
+                let keep_current = order == Ordering::Greater
+                    || (order == Ordering::Equal && self.task_events.contains(&task.id));
+                let same_child = current.session_id == task.session_id;
+                if same_child {
+                    task.usage = merge_task_usage(current.usage.take(), task.usage.take());
+                }
+                if keep_current {
+                    if same_child {
                         current.usage = task.usage;
                     }
-                    self.tasks.insert(current.id.clone(), current);
+                    task = current;
+                } else {
+                    self.task_events.remove(&task.id);
                 }
             } else {
                 self.task_events.remove(&task.id);
-                self.tasks.insert(task.id.clone(), task);
             }
+            self.record_task_steps(&task);
+            self.tasks.insert(task.id.clone(), task);
         }
         for (id, task) in previous {
             if task.parent_id != session_id {

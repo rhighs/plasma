@@ -4,6 +4,7 @@ All notable changes to Plasma. Generated from conventional commits with `git cli
 
 ## [Unreleased]
 
+- **tui:** Distinguish unreported child usage from zero and keep newer usage and task status when delayed snapshots arrive.
 - **tui:** Retry rejected prompts with the current delivery mode, preserving edited drafts and clearing an untouched restored draft even after cursor or selection changes.
 - **tui:** Preserve independently retyped drafts when an earlier submission with identical text is admitted late.
 - **kernel:** Cancel background shell commands when deleting their local session, even if they detach during deletion.
