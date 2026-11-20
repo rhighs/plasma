@@ -1758,6 +1758,8 @@ async fn a_background_agent_settles_once_despite_cleanup_and_summary_errors() ->
     let e = env()?;
     let (url, _) = serve(vec![agent_call(true), hang(&["active"]), hang(&["active"])]).await?;
     let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    // Keep the full signal sequence separate from the waits below.
+    let mut live = k.subscribe();
     k.prompt(&sid, "r1", "delegate").await?;
     let t = task_status(&k, &sid, "running").await?;
     assert!(t.background);
@@ -1817,6 +1819,28 @@ async fn a_background_agent_settles_once_despite_cleanup_and_summary_errors() ->
     assert_eq!(terminal.len(), 1);
     assert!(end.stream_seq < terminal[0].stream_seq);
     k.shutdown().await;
+
+    use broadcast::error::TryRecvError;
+    let mut run_finished = 0;
+    let mut error_occurred = 0;
+    loop {
+        match live.try_recv() {
+            Ok(Signal::Live {
+                session_id, kind, ..
+            }) if session_id == t.session_id => match kind {
+                "run.finished" => run_finished += 1,
+                "error.occurred" => error_occurred += 1,
+                _ => {}
+            },
+            Ok(_) => {}
+            Err(TryRecvError::Empty | TryRecvError::Closed) => break,
+            Err(TryRecvError::Lagged(n)) => {
+                return Err(format!("settlement signal receiver lost {n} signals").into());
+            }
+        }
+    }
+    assert_eq!(run_finished, 1, "child live run.finished count");
+    assert_eq!(error_occurred, 1, "child live error.occurred count");
     Ok(())
 }
 
