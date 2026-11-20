@@ -180,10 +180,15 @@ impl Run {
             .map_err(|_| Error::Timeout(self.idle))?;
         let Some(chunk) = chunk else {
             self.done = true;
-            if let Some(f) = self.sse.finish()
-                && self.wire.frame(&f, &mut self.out)?
-            {
-                return Ok(());
+            if let Some(f) = self.sse.finish() {
+                match self.wire.frame(&f, &mut self.out) {
+                    Ok(true) => return Ok(()),
+                    Ok(false) => {}
+                    // A response cut inside its last frame reaches this point
+                    // as bad JSON. Report the cut, which is retryable.
+                    Err(Error::Decode(_)) => return Err(Error::Truncated),
+                    Err(e) => return Err(e),
+                }
             }
             return self.wire.eof(&mut self.out);
         };
