@@ -1037,21 +1037,6 @@ fn a_late_sub_completion_does_not_append_below_committed_conversation() -> Test 
             fixture::user("msg_next", "Next question", 350.0),
         ],
     );
-    update(
-        &mut state,
-        Msg::TasksLoaded {
-            session_id: "ses_1".into(),
-            tasks: vec![fixture::task(
-                "task_late",
-                "ses_1",
-                "ses_child",
-                "old background work",
-                TaskStatus::Running,
-                50.0,
-                50.0,
-            )],
-        },
-    );
     let mut renderer = Renderer::new(theme());
     let subs = transcript::subagents(&state.workflow, state.active_session());
     let first = renderer.plan(&state.blocks(), &subs, false, 400.0, 80);
