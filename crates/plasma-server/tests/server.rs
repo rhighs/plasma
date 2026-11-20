@@ -1700,6 +1700,29 @@ async fn mermaid_renders_through_the_protocol_and_falls_back() -> Test {
 }
 
 #[tokio::test]
+async fn shell_rejects_missing_ambiguous_and_invalid_commands() -> Test {
+    let h = Harness::start(vec![]).await?;
+    let sid = h.session().await?;
+    let client = reqwest::Client::new();
+    for body in [
+        json!({}),
+        json!({"command": "printf foreground", "backgroundCommand": "printf background"}),
+        json!({"command": null}),
+        json!({"backgroundCommand": 1}),
+        json!({"backgroundCommand": "  "}),
+    ] {
+        let response = client
+            .post(format!("{}api/session/{sid}/shell", h.url))
+            .basic_auth("plasma", Some("pw"))
+            .json(&body)
+            .send()
+            .await?;
+        assert_eq!(response.status(), 400, "{body}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 #[allow(clippy::unwrap_used)]
 async fn context_breakdown_matches_retained_request() -> Test {
     let h = Harness::start_with(

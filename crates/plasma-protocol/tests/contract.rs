@@ -494,6 +494,24 @@ fn workflow_start_args_are_optional_and_preserve_explicit_null() -> Test {
 }
 
 #[test]
+fn shell_requires_exactly_one_command_mode() -> Test {
+    let document = document()?;
+    let schema = &document["paths"]["/api/session/{sessionID}/shell"]["post"]["requestBody"]["content"]
+        ["application/json"]["schema"];
+    assert_eq!(schema["properties"]["command"]["type"], "string");
+    assert_eq!(schema["properties"]["backgroundCommand"]["type"], "string");
+    assert_eq!(
+        schema["oneOf"],
+        serde_json::json!([
+            {"required": ["command"]},
+            {"required": ["backgroundCommand"]}
+        ])
+    );
+    assert_eq!(schema["additionalProperties"], false);
+    Ok(())
+}
+
+#[test]
 fn context_categories_allow_optional_item_details() -> Test {
     let document = document()?;
     let category = &document["components"]["schemas"]["SessionContextBreakdown.Info"]["properties"]
