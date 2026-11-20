@@ -2684,6 +2684,101 @@ async fn input_receipts_match_http_durable_events_and_lost_ack_replay() -> Test 
     Ok(())
 }
 
+#[derive(Debug)]
+struct DenyModel;
+
+impl plasma_kernel::Hook for DenyModel {
+    fn actor(&self) -> &str {
+        "deny-model"
+    }
+
+    fn revision(&self) -> &str {
+        "1"
+    }
+
+    fn delivery(&self, method: &str) -> Option<plasma_kernel::Delivery> {
+        (method == "model.requested").then_some(plasma_kernel::Delivery::Request)
+    }
+
+    fn call<'a>(
+        &'a self,
+        _: &'a plasma_kernel::Lifecycle,
+    ) -> futures_util::future::BoxFuture<'a, Result<plasma_kernel::Outcome, String>> {
+        Box::pin(async { Ok(plasma_kernel::Outcome::Deny("test model denial".into())) })
+    }
+}
+
+#[tokio::test]
+async fn model_policy_denial_rejects_input_without_provider_dispatch() -> Test {
+    let h = Harness::start_with(vec![], |cfg| {
+        cfg.hooks.push(Arc::new(DenyModel));
+    })
+    .await?;
+    let sid = h.session().await?;
+    let request_id = "denied-model";
+    let mut events = h.events().await?;
+    h.prompt(&sid, request_id, "input").await?;
+    let seen = until(&mut events, "session.execution.failed").await?;
+    let failure = seen.last().ok_or("missing execution failure")?;
+    let message = "model request denied: test model denial";
+    assert_eq!(failure.data["error"], message);
+    assert_eq!(failure.data["recoverable"], false);
+    assert_eq!(
+        serde_json::from_value::<plasma_protocol::FailureCause>(failure.data["cause"].clone())?,
+        plasma_protocol::FailureCause {
+            kind: plasma_protocol::FailureKind::Execution,
+            message: message.into(),
+            retryable: false,
+            status: None,
+        }
+    );
+
+    let receipt = h
+        .client
+        .input(&sid, request_id)
+        .await?
+        .ok_or("missing rejected receipt")?;
+    assert_eq!(receipt.session_id, sid);
+    assert_eq!(receipt.request_id, request_id);
+    assert_eq!(receipt.state, plasma_protocol::InputState::Rejected);
+    assert_eq!(
+        receipt.reason,
+        Some(plasma_protocol::InputReason {
+            kind: "turnEnded".into(),
+            message: "Turn ended before provider dispatch.".into(),
+        })
+    );
+    assert!(receipt.message_id.is_some());
+    let turn = receipt.turn_id.as_deref().ok_or("missing rejected turn")?;
+    assert_eq!(failure.data["sessionID"], sid.as_str());
+    assert_eq!(failure.data["turnID"], turn);
+    assert!(receipt.first_step_id.is_none());
+
+    let frame = seen
+        .iter()
+        .rfind(|e| {
+            e.event_type == "session.input.updated"
+                && e.data["sessionID"].as_str() == Some(sid.as_str())
+                && e.data["requestID"].as_str() == Some(request_id)
+        })
+        .ok_or("missing receipt event")?;
+    assert_eq!(
+        serde_json::from_value::<plasma_protocol::InputReceipt>(frame.data.clone())?,
+        receipt
+    );
+    // This fresh session has only the denied turn. Check the dispatch boundary,
+    // not just the absence of a complete request at the loopback provider.
+    let stored = h.kernel.reader().await?.aggregate(&sid)?;
+    assert!(
+        stored
+            .iter()
+            .any(|e| { e.kind == plasma_kernel::kind::STEP_STARTED && e.data["turn_id"] == turn })
+    );
+    assert!(!stored.iter().any(|e| e.kind == "step.provider.started"));
+    h.shutdown().await;
+    Ok(())
+}
+
 #[tokio::test]
 async fn context_breakdown_does_not_authenticate() -> Test {
     let h = Harness::start_with(Vec::new(), |cfg| {
