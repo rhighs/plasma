@@ -802,6 +802,9 @@ fn answer_pending_call(store: &mut plasma_store::Store, t: &Task) -> Result<()> 
     let Some((mid, p)) = pending else {
         return Ok(());
     };
+    let call_id = p.data["call_id"]
+        .as_str()
+        .unwrap_or_else(|| p.id.strip_prefix("tool:").unwrap_or(&p.id));
     store.append(vec![ev(
         &t.parent_id,
         kind::MESSAGE_PART_UPDATED,
@@ -810,7 +813,7 @@ fn answer_pending_call(store: &mut plasma_store::Store, t: &Task) -> Result<()> 
             "id": p.id,
             "kind": "tool",
             "data": {
-                "call_id": p.id.trim_start_matches("tool:"),
+                "call_id": call_id,
                 "name": "agent",
                 "input": p.data["input"],
                 "status": "completed",

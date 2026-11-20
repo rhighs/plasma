@@ -2397,7 +2397,13 @@ async fn a_restart_resumes_a_running_foreground_subagent() -> Test {
 #[tokio::test]
 async fn a_restart_answers_the_parent_s_foreground_agent_call_with_the_resumed_task() -> Test {
     let e = env()?;
-    let (url, _) = serve(vec![agent_call(false), hang(&[]), hang(&[])]).await?;
+    let call_id = "tool:call_a";
+    let call = tool(
+        call_id,
+        "agent",
+        json!({"description": "look around", "prompt": "find the thing", "run_in_background": false}),
+    );
+    let (url, _) = serve(vec![call, hang(&[]), hang(&[])]).await?;
     let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
     k.prompt(&sid, "r1", "delegate").await?;
     let t = task_status(&k, &sid, "running").await?;
@@ -2421,6 +2427,7 @@ async fn a_restart_answers_the_parent_s_foreground_agent_call_with_the_resumed_t
         .map(|p| p.data.clone())
         .ok_or("the parent kept no agent tool call")?;
     assert_eq!(call["status"], "completed");
+    assert_eq!(call["call_id"], call_id);
     assert!(
         call["output"]
             .as_str()
@@ -2430,8 +2437,25 @@ async fn a_restart_answers_the_parent_s_foreground_agent_call_with_the_resumed_t
     let note = format!("Task {} (", t.id);
     let seen = bodies.lock().map_err(|_| "poisoned")?.clone();
     assert!(
-        seen.iter().any(|b| b.to_string().contains(&note)),
-        "the retried turn reads the resumed task"
+        seen.iter().any(|body| {
+            body["messages"].as_array().is_some_and(|messages| {
+                let original_call = messages.iter().any(|message| {
+                    message["role"] == "assistant"
+                        && message["tool_calls"]
+                            .as_array()
+                            .is_some_and(|calls| calls.iter().any(|call| call["id"] == call_id))
+                });
+                original_call
+                    && messages.iter().any(|message| {
+                        message["role"] == "tool"
+                            && message["tool_call_id"] == call_id
+                            && message["content"]
+                                .as_str()
+                                .is_some_and(|output| output.contains(&note))
+                    })
+            })
+        }),
+        "the retried turn reads the resumed task under its original tool call ID"
     );
     k.shutdown().await;
     Ok(())

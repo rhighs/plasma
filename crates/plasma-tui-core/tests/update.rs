@@ -1735,24 +1735,32 @@ fn rejected_attachment_manual_submit_updates_offsets_after_editing() -> Test {
 
 #[test]
 fn stale_history_keeps_tool_identity_and_live_result() -> Test {
-    use plasma_tui_core::{AssistantPart, MessageKind, ToolInput, ToolStatus};
+    use plasma_protocol::ToolContent;
+    use plasma_tui_core::{AppState, AssistantPart, MessageKind, ToolInput, ToolStatus};
     use serde_json::json;
 
-    let mut state = ready();
-    start_assistant(&mut state)?;
-    let effects = update(
-        &mut state,
-        Msg::SelectSession {
-            session_id: "ses_1".into(),
-        },
-    );
-    let generation = effects
-        .iter()
+    let fetch = |state: &mut AppState| {
+        update(
+            state,
+            Msg::SelectSession {
+                session_id: "ses_1".into(),
+            },
+        )
+        .into_iter()
         .find_map(|effect| match effect {
-            Effect::FetchMessages { generation, .. } => Some(*generation),
+            Effect::FetchMessages {
+                session_id,
+                generation,
+                cursor: None,
+                ..
+            } if session_id == "ses_1" => Some(generation),
             _ => None,
         })
-        .ok_or("missing message fetch")?;
+        .ok_or("missing message fetch")
+    };
+    let mut state = ready();
+    start_assistant(&mut state)?;
+    let generation = fetch(&mut state)?;
     send_json(
         &mut state,
         "tool-start",
@@ -1777,6 +1785,7 @@ fn stale_history_keeps_tool_identity_and_live_result() -> Test {
         1002.0,
         json!({"sessionID":"ses_1", "assistantMessageID":"msg_a", "id":"call_live", "input":{"command":"pwd"}, "executed":true}),
     )?;
+    let stale_generation = fetch(&mut state)?;
     send_json(
         &mut state,
         "tool-complete",
@@ -1784,51 +1793,87 @@ fn stale_history_keeps_tool_identity_and_live_result() -> Test {
         1003.0,
         json!({"sessionID":"ses_1", "assistantMessageID":"msg_a", "id":"call_live", "content":[{"type":"text", "text":"done"}], "metadata":{"exit":0}, "executed":true}),
     )?;
-    let stale = json!({
-        "id":"msg_a", "sessionID":"ses_1", "type":"assistant",
-        "time":{"created":1000.0}, "agent":"build",
-        "model":{"id":"m", "providerID":"p"}, "finish":"stop",
-        "content":[{
-            "type":"tool", "id":"call_live", "name":"shell", "executed":false,
-            "time":{"created":1001.0}, "state":{"status":"streaming", "input":""}
-        }]
-    });
-    update(
-        &mut state,
-        Msg::MessagesLoaded {
-            session_id: "ses_1".into(),
-            generation,
-            messages: vec![serde_json::from_value(stale)?],
-            cursor: None,
-        },
-    );
-    let message = state
-        .transcript
-        .messages("ses_1")
-        .iter()
-        .find(|m| m.id == "msg_a")
-        .ok_or("missing assistant")?;
-    let MessageKind::Assistant(assistant) = &message.kind else {
-        return Err("not assistant".into());
+    let answer = "Here is the answer.";
+    let persisted_result = "persisted output";
+    let page = |include_tool| -> Result<SessionMessage, Box<dyn std::error::Error>> {
+        let mut content = vec![];
+        if include_tool {
+            content.push(json!({
+                "type":"tool", "id":"call_live", "name":"shell", "executed":true,
+                "time":{"created":1001.0, "started":1002.0, "completed":1003.0},
+                "state":{
+                    "status":"completed", "input":{"command":"pwd"}, "metadata":{"exit":0},
+                    "content":[{"type":"text", "text":persisted_result}]
+                }
+            }));
+        }
+        content.push(json!({"type":"text", "text":answer}));
+        Ok(serde_json::from_value(json!({
+            "id":"msg_a", "sessionID":"ses_1", "type":"assistant",
+            "time":{"created":1000.0}, "agent":"build",
+            "model":{"id":"m", "providerID":"p"}, "finish":"stop", "content":content
+        }))?)
     };
-    let tools = assistant
-        .content
-        .iter()
-        .filter_map(|part| match part {
-            AssistantPart::Tool(tool) => Some(tool),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(tools.len(), 1);
-    let tool = tools[0];
-    assert_eq!(tool.id, "call_live");
-    assert_eq!(tool.name, "shell");
-    assert_eq!(tool.status, ToolStatus::Completed);
-    assert!(matches!(&tool.input, ToolInput::Ready(input) if input == &json!({"command":"pwd"})));
-    assert_eq!(tool.metadata, Some(json!({"exit":0})));
-    assert!(tool.executed);
-    assert_eq!(tool.started, Some(1002.0));
-    assert_eq!(tool.completed, Some(1003.0));
-    assert_eq!(tool.content.len(), 1);
+
+    fn parts(state: &AppState) -> Result<&[AssistantPart], Box<dyn std::error::Error>> {
+        let message = state
+            .transcript
+            .messages("ses_1")
+            .iter()
+            .find(|m| m.id == "msg_a")
+            .ok_or("missing assistant")?;
+        let MessageKind::Assistant(assistant) = &message.kind else {
+            return Err("not assistant".into());
+        };
+        Ok(&assistant.content)
+    }
+
+    let assert_tool = |state: &AppState, expected_result: &str| -> Test {
+        let [AssistantPart::Tool(tool), AssistantPart::Text(text)] = parts(state)? else {
+            return Err("expected exactly one tool followed by the answer".into());
+        };
+        assert_eq!(text.text, answer);
+        assert_eq!(tool.id, "call_live");
+        assert_eq!(tool.name, "shell");
+        assert_eq!(tool.status, ToolStatus::Completed);
+        assert!(
+            matches!(&tool.input, ToolInput::Ready(input) if input == &json!({"command":"pwd"}))
+        );
+        assert_eq!(tool.metadata, Some(json!({"exit":0})));
+        assert!(tool.executed);
+        assert_eq!(tool.completed, Some(1003.0));
+        let [ToolContent::Text { text }] = tool.content.as_slice() else {
+            return Err("expected exactly one text result".into());
+        };
+        assert_eq!(text, expected_result);
+        Ok(())
+    };
+    let load_page = |state: &mut AppState, generation, include_tool| -> Test {
+        update(
+            state,
+            Msg::MessagesLoaded {
+                session_id: "ses_1".into(),
+                generation,
+                messages: vec![page(include_tool)?],
+                cursor: None,
+            },
+        );
+        Ok(())
+    };
+
+    // The stale page is accepted (its answer appears), but its tool result is not.
+    load_page(&mut state, stale_generation, true)?;
+    assert_tool(&state, "done")?;
+
+    let fresh_generation = fetch(&mut state)?;
+    load_page(&mut state, fresh_generation, true)?;
+    assert_tool(&state, persisted_result)?;
+
+    let removal_generation = fetch(&mut state)?;
+    load_page(&mut state, removal_generation, false)?;
+    let [AssistantPart::Text(text)] = parts(&state)? else {
+        return Err("expected only the answer after the tool was omitted".into());
+    };
+    assert_eq!(text.text, answer);
     Ok(())
 }

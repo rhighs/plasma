@@ -1139,7 +1139,10 @@ impl Transcript {
                             if keep_live {
                                 incoming.content[at] = part.clone();
                             }
-                        } else {
+                        } else if !matches!(part, AssistantPart::Tool(_))
+                            || existing.revision > position
+                            || (incoming.completed.is_none() && incoming.finish.is_none())
+                        {
                             incoming
                                 .content
                                 .insert(index.min(incoming.content.len()), part.clone());

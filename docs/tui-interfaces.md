@@ -40,6 +40,12 @@ Two operations write history again:
 - **Session switch.** The client clears the viewport and sends `CSI 3 J` to clear the terminal's scrollback. Then it writes the recent page of the new session: the last 50 messages plus the last turn, with one omission line when older history exists. A terminal that ignores `CSI 3 J` keeps the old rows above.
 - **`ctrl+l` re-emit.** The client writes every retained block again at the current width, with no omission line. Use it after a resize: committed rows keep the width they were written at.
 
+On history refresh, the client matches tool calls by their original call ID.
+A response cannot overwrite a terminal result observed after its fetch began
+with another terminal result. A completed assistant returned by a fresh read
+can replace or omit an older tool call in the retained transcript. This does
+not rewrite rows already emitted to inline scrollback.
+
 ## Transcript cards
 
 Assistant messages can use a fenced `ui` block with one JSON object per line. Plasma supports two components from the desktop catalog: `key-value` and `table`. Use normal Markdown when it reads better.
