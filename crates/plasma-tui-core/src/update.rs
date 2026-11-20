@@ -3350,9 +3350,12 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
                     &data.session_id,
                     &data.assistant_message_id,
                     |assistant| {
-                        if let Some(reasoning) =
+                        let reasoning = if data.text.is_empty() {
+                            assistant.reasoning_mut(Some(data.ordinal))
+                        } else {
                             assistant.ensure_reasoning(data.ordinal, event.created)
-                        {
+                        };
+                        if let Some(reasoning) = reasoning {
                             reasoning.text = data.text;
                             reasoning.completed = Some(event.created);
                         }

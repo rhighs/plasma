@@ -31753,6 +31753,11 @@
           "text": {
             "type": "string"
           },
+          "ordinal": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Stable SSE reasoning ordinal when it differs from this part's zero-based position among visible reasoning parts."
+          },
           "state": {
             "$ref": "#/components/schemas/Session.Message.ProviderState_1"
           },

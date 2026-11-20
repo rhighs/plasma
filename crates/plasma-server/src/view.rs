@@ -332,15 +332,58 @@ fn compaction(m: &Message, step: Option<&Event>) -> Value {
     })
 }
 
+pub(crate) fn hydrate_reasoning_ordinals(
+    reader: &plasma_store::Reader,
+    messages: &mut [Message],
+    at: i64,
+) -> plasma_store::Result<()> {
+    let needs_rank = |part: &Part| {
+        part.kind == "reasoning"
+            && visible_reasoning(&part.data).is_some()
+            && part.data.get("ordinal").and_then(Value::as_u64).is_none()
+    };
+    for message in messages {
+        if matches!(message.role.as_str(), "user" | "compaction")
+            || !message.parts.iter().any(needs_rank)
+        {
+            continue;
+        }
+        let ranks = reader.reasoning_ordinals(&message.session_id, &message.id, at)?;
+        for part in message.parts.iter_mut().filter(|part| needs_rank(part)) {
+            if let Some(rank) = ranks.get(&part.id) {
+                part.data["ordinal"] = json!(rank);
+            }
+        }
+    }
+    Ok(())
+}
+
 fn assistant(m: &Message, step: Option<&Event>) -> Value {
     let model = m.data.get("model").and_then(Value::as_str).unwrap_or("");
+    let mut reasoning_index = 0u64;
+    let content: Vec<_> = m
+        .parts
+        .iter()
+        .filter_map(|p| {
+            let mut rendered = part(p, m.created)?;
+            if p.kind == "reasoning" {
+                if let Some(ordinal) = p.data.get("ordinal").and_then(Value::as_u64)
+                    && ordinal != reasoning_index
+                {
+                    rendered["ordinal"] = json!(ordinal);
+                }
+                reasoning_index += 1;
+            }
+            Some(rendered)
+        })
+        .collect();
     let mut v = json!({
         "type": "assistant",
         "id": m.id,
         "time": { "created": m.created, "completed": step.map(|e| e.created) },
         "agent": AGENT,
         "model": model_ref(model),
-        "content": m.parts.iter().filter_map(|p| part(p, m.created)).collect::<Vec<_>>(),
+        "content": content,
     });
     let Some(e) = step else {
         return v;
@@ -363,11 +406,19 @@ fn assistant(m: &Message, step: Option<&Event>) -> Value {
     v
 }
 
+// Keep this visibility predicate in sync with Reader::reasoning_ordinal.
+pub(crate) fn visible_reasoning(data: &Value) -> Option<&str> {
+    if data.get("redacted").is_some() {
+        return None;
+    }
+    data.get("text")?.as_str().filter(|text| !text.is_empty())
+}
+
 fn part(p: &Part, created: i64) -> Option<Value> {
     let d = &p.data;
     match p.kind.as_str() {
         "text" => Some(json!({ "type": "text", "text": d.get("text")? })),
-        "reasoning" => Some(json!({ "type": "reasoning", "text": d.get("text")? })),
+        "reasoning" => Some(json!({ "type": "reasoning", "text": visible_reasoning(d)? })),
         "tool" => Some(json!({
             "type": "tool",
             "id": d.get("call_id")?,

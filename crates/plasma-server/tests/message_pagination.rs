@@ -88,6 +88,21 @@ async fn http_pages_match_the_full_transcript_without_providers() -> Test {
             kind::MESSAGE_CREATED,
             json!({"id": "newer", "role": "assistant"}),
         ),
+        (
+            "reasoning-first",
+            kind::MESSAGE_PART_UPDATED,
+            json!({"message_id":"newer","id":"a","kind":"reasoning","data":{"text":"first"}}),
+        ),
+        (
+            "reasoning-second",
+            kind::MESSAGE_PART_UPDATED,
+            json!({"message_id":"newer","id":"b","kind":"reasoning","data":{"text":"second","signature":"private"}}),
+        ),
+        (
+            "reasoning-hidden",
+            kind::MESSAGE_PART_UPDATED,
+            json!({"message_id":"newer","id":"a","kind":"reasoning","data":{"redacted":"opaque"}}),
+        ),
     ];
     events.extend(collision_events.map(|(id, kind, data)| {
         let mut event = event(id.into(), kind, data);
@@ -217,6 +232,12 @@ async fn http_pages_match_the_full_transcript_without_providers() -> Test {
             assert_eq!(data.len(), 1, "{order} page {i}");
             assert_eq!(data[0]["type"], kind, "{order} page {i}");
             assert_eq!(data[0]["id"], id, "{order} page {i}");
+            if id == "newer" {
+                assert_eq!(
+                    data[0]["content"],
+                    json!([{"type":"reasoning","text":"second","ordinal":1}])
+                );
+            }
             let next = page["cursor"].get("next").unwrap();
             if i + 1 == expected.len() {
                 assert!(next.is_null(), "{order} must end on page {i}");

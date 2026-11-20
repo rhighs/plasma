@@ -550,9 +550,13 @@ impl TranscriptMessage {
                     }));
                     text_ordinal = text_ordinal.saturating_add(1);
                 }
-                plasma_protocol::AssistantPart::Reasoning { text, time } => {
+                plasma_protocol::AssistantPart::Reasoning {
+                    text,
+                    time,
+                    ordinal,
+                } => {
                     content.push(AssistantPart::Reasoning(ReasoningPart {
-                        ordinal: reasoning_ordinal,
+                        ordinal: ordinal.unwrap_or(reasoning_ordinal),
                         text: text.clone(),
                         created: time
                             .as_ref()

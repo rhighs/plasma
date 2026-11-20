@@ -899,6 +899,7 @@ impl Kernel {
             let calls: Vec<(&Call, Value)> = acc.calls.iter().map(|c| (c, c.input())).collect();
             out.text.clone_from(&acc.text);
             out.calls += calls.len();
+            let mut ordinal = 0u64;
             let mut parts: Vec<NewEvent> = acc
                 .thoughts
                 .iter()
@@ -906,12 +907,24 @@ impl Kernel {
                 .filter_map(|(i, t)| {
                     let data = match t {
                         Part::Reasoning { text, signature } => {
-                            json!({ "text": text, "signature": signature.as_deref().unwrap_or_default() })
+                            let mut data = json!({
+                                "text": text,
+                                "signature": signature.as_deref().unwrap_or_default(),
+                            });
+                            if !text.is_empty() {
+                                data["ordinal"] = json!(ordinal);
+                                ordinal += 1;
+                            }
+                            data
                         }
                         Part::Redacted(d) => json!({ "text": "", "redacted": d }),
                         _ => return None,
                     };
-                    let id = if i == 0 { "reasoning".to_owned() } else { format!("reasoning-{i}") };
+                    let id = if i == 0 {
+                        "reasoning".to_owned()
+                    } else {
+                        format!("reasoning-{i}")
+                    };
                     Some(part(sid, &mid, &id, "reasoning", data))
                 })
                 .collect();
@@ -1771,17 +1784,27 @@ impl Kernel {
             Ok(s) => s,
             Err(e) => return (Acc::default(), End::Failed(e)),
         };
-        plasma_agent::collect(s, cancel, |d| {
-            let (part, t) = match d {
-                Delta::Text(t) => ("text", t),
-                Delta::Reasoning(t) => ("reasoning", t),
+        let mut visible = 0u64;
+        plasma_agent::collect_with_step(s, cancel, |acc, d| {
+            let data = match d {
+                Delta::Text(t) => json!({ "message_id": mid, "part_id": "text", "delta": t }),
+                Delta::Reasoning(t) if !t.is_empty() => {
+                    // Step::push appends only to the last unsigned reasoning part.
+                    // An empty unsigned part has not yet used a visible ordinal.
+                    if !matches!(
+                        acc.thoughts.last(),
+                        Some(Part::Reasoning { text, signature: None }) if !text.is_empty()
+                    ) {
+                        visible += 1;
+                    }
+                    json!({
+                        "message_id": mid, "part_id": "reasoning", "delta": t,
+                        "ordinal": visible - 1,
+                    })
+                }
                 _ => return,
             };
-            self.live(
-                sid,
-                kind::PART_DELTA,
-                json!({ "message_id": mid, "part_id": part, "delta": t }),
-            );
+            self.live(sid, kind::PART_DELTA, data);
         })
         .await
     }

@@ -250,6 +250,86 @@ fn history_refresh_preserves_streaming_text_and_reasoning() -> Test {
 }
 
 #[test]
+fn reasoning_end_updates_history_with_a_sparse_ordinal() -> Test {
+    use plasma_tui_core::{AppState, AssistantPart, MessageKind};
+    use serde_json::json;
+
+    let mut state = ready();
+    let snapshot = serde_json::from_value(json!({
+        "id": "msg_a", "time": { "created": 1000.0 }, "type": "assistant",
+        "agent": "build", "model": { "id": "m", "providerID": "p" },
+        // Reasoning A (ordinal 0) was hidden and is absent from history.
+        "content": [{ "type": "reasoning", "ordinal": 1, "text": "B" }]
+    }))?;
+    load_messages(&mut state, "ses_1", vec![snapshot]);
+
+    let assert_reasoning = |state: &AppState, expected: &str, completed: Option<f64>| -> Test {
+        let message = state
+            .transcript
+            .messages("ses_1")
+            .iter()
+            .find(|message| message.id == "msg_a")
+            .ok_or("missing assistant")?;
+        let MessageKind::Assistant(assistant) = &message.kind else {
+            return Err("expected assistant".into());
+        };
+        let [AssistantPart::Reasoning(reasoning)] = assistant.content.as_slice() else {
+            return Err("expected exactly one reasoning part".into());
+        };
+        assert_eq!(reasoning.ordinal, 1);
+        assert_eq!(reasoning.text, expected);
+        assert_eq!(reasoning.completed, completed);
+
+        let blocks = state.blocks();
+        assert_eq!(blocks.len(), 1);
+        assert!(matches!(
+            &blocks[0].kind,
+            BlockKind::Reasoning { text, streaming }
+                if text == expected && *streaming == completed.is_none()
+        ));
+        Ok(())
+    };
+    assert_reasoning(&state, "B", None)?;
+    let block_id = state.blocks()[0].id.clone();
+
+    send_json(
+        &mut state,
+        "evt_reasoning_ended",
+        "session.reasoning.ended",
+        1002.0,
+        json!({
+            "sessionID": "ses_1", "assistantMessageID": "msg_a", "ordinal": 1,
+            "text": "B complete"
+        }),
+    )?;
+
+    assert_reasoning(&state, "B complete", Some(1002.0))?;
+    assert_eq!(state.blocks()[0].id, block_id);
+
+    for (id, ordinal) in [("evt_clear_absent", 0), ("evt_clear_present", 1)] {
+        send_json(
+            &mut state,
+            id,
+            "session.reasoning.ended",
+            1003.0,
+            json!({
+                "sessionID": "ses_1", "assistantMessageID": "msg_a",
+                "ordinal": ordinal, "text": ""
+            }),
+        )?;
+        if ordinal == 0 {
+            assert_reasoning(&state, "B complete", Some(1002.0))?;
+        } else {
+            assert!(!state.blocks().iter().any(|block| matches!(
+                &block.kind,
+                BlockKind::Reasoning { text, .. } if text == "B complete"
+            )));
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn history_refresh_merges_persisted_tools_with_live_text() -> Test {
     let mut state = ready();
     start_assistant(&mut state)?;

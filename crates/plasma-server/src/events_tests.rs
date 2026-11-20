@@ -1,4 +1,5 @@
 use super::Translator;
+use crate::view;
 use plasma_kernel::kind;
 use plasma_store::Event;
 use serde_json::json;
@@ -72,4 +73,207 @@ fn step_frames_carry_their_log_position_and_only_reported_usage() {
         assert_eq!(frames[0].json["durable"]["seq"], seq);
         assert_eq!(frames[0].json["data"]["tokens"], tokens);
     }
+}
+
+#[test]
+fn legacy_reasoning_replay_skips_redacted_part() -> plasma_store::Result<()> {
+    use plasma_store::{NewEvent, Store, Tail};
+    use std::io::{Error, ErrorKind};
+
+    let invalid = |message| Error::new(ErrorKind::InvalidData, message);
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    let event = |id: &str, kind: &str, data| NewEvent {
+        id: id.into(),
+        aggregate_id: "s".into(),
+        kind: kind.into(),
+        version: 1,
+        data,
+    };
+    let part = |event_id: &str, part_id: &str, data| {
+        event(
+            event_id,
+            kind::MESSAGE_PART_UPDATED,
+            json!({"message_id": "m", "id": part_id, "kind": "reasoning", "data": data}),
+        )
+    };
+    let stored = store.append(vec![
+        event(
+            "create-session",
+            kind::SESSION_CREATED,
+            json!({"directory": dir.path(), "title": "Legacy reasoning"}),
+        ),
+        // Legacy writers could persist a visible part before creating its message.
+        part(
+            "reasoning",
+            "reasoning",
+            json!({"text": "first", "signature": "private-first-sig"}),
+        ),
+        event(
+            "create-message",
+            kind::MESSAGE_CREATED,
+            json!({"id": "m", "role": "assistant"}),
+        ),
+        part(
+            "reasoning-1",
+            "reasoning-1",
+            json!({"text": "", "redacted": "private-redacted-blob"}),
+        ),
+        part(
+            "reasoning-2",
+            "reasoning-2",
+            json!({"text": "second", "signature": "private-second-sig"}),
+        ),
+        part(
+            "reasoning-update",
+            "reasoning",
+            json!({"text": "first updated", "signature": "private-update-sig"}),
+        ),
+    ])?;
+
+    let reader = store.reader()?;
+    let Tail::Events(parts) = reader.events_after(stored[0].stream_seq, 6)? else {
+        return Err(invalid("expected legacy reasoning events in the backlog").into());
+    };
+    let [first, created, redacted, second, updated] = parts.as_slice() else {
+        return Err(invalid("expected message creation and four legacy reasoning events").into());
+    };
+    assert_eq!(created.kind, kind::MESSAGE_CREATED);
+    assert!(first.stream_seq < created.stream_seq);
+    for event in [first, updated, redacted, second] {
+        assert!(event.data.pointer("/data/ordinal").is_none());
+    }
+
+    assert!(
+        Translator::default()
+            .with_input(&reader, redacted)?
+            .is_empty()
+    );
+    // At the second part's cursor, the only visible predecessor was written
+    // before message creation. The later amendment cannot repair the rank.
+    let Tail::Events(resumed) = reader.events_after(redacted.stream_seq, 1)? else {
+        return Err(invalid("expected a backlog after the redacted part").into());
+    };
+    assert_eq!(resumed.as_slice(), std::slice::from_ref(second));
+
+    let assert_end = |event: &Event, ordinal: i64, text: &str| -> plasma_store::Result<()> {
+        let frames = Translator::default().with_input(&reader, event)?;
+        assert_eq!(frames.len(), 1);
+        let frame = &frames[0];
+        assert_eq!(frame.seq, Some(event.stream_seq));
+        assert_eq!(frame.json["type"], "session.reasoning.ended");
+        assert_eq!(frame.json["data"]["ordinal"], ordinal);
+        assert_eq!(frame.json["data"]["text"], text);
+        let raw = frame.json.to_string();
+        for private in [
+            "\"signature\"",
+            "\"redacted\"",
+            "private-first-sig",
+            "private-update-sig",
+            "private-second-sig",
+            "private-second-update-sig",
+            "private-redacted-blob",
+            "private-later-redacted-blob",
+        ] {
+            assert!(!raw.contains(private), "private reasoning data in {raw}");
+        }
+        Ok(())
+    };
+    for (event, ordinal, text) in [
+        (&resumed[0], 1, "second"),
+        (updated, 0, "first updated"),
+        (first, 0, "first"),
+    ] {
+        assert_end(event, ordinal, text)?;
+    }
+
+    let replay_second = || -> plasma_store::Result<()> {
+        let Tail::Events(page) = reader.events_after(redacted.stream_seq, 1)? else {
+            return Err(invalid("expected a backlog at the original resume cursor").into());
+        };
+        assert_eq!(page.as_slice(), std::slice::from_ref(second));
+        assert_end(&page[0], 1, "second")
+    };
+
+    let hidden = store.append(vec![part(
+        "reasoning-hidden-update",
+        "reasoning",
+        json!({"text": "", "redacted": "private-later-redacted-blob"}),
+    )])?;
+    assert!(hidden[0].stream_seq > second.stream_seq);
+    let projection = reader.messages("s")?;
+    let current_first = projection
+        .val
+        .iter()
+        .find(|msg| msg.id == "m")
+        .and_then(|msg| msg.parts.iter().find(|part| part.id == "reasoning"))
+        .ok_or_else(|| invalid("expected the first part in the current message projection"))?;
+    assert_eq!(current_first.data, hidden[0].data["data"]);
+    let mut history = projection.val;
+    view::hydrate_reasoning_ordinals(&reader, &mut history, projection.at)?;
+    let wire = view::messages(&history, &[]);
+    assert_eq!(
+        wire[0]["content"],
+        json!([
+            {"type": "reasoning", "text": "second", "ordinal": 1}
+        ])
+    );
+    assert_end(&hidden[0], 0, "")?;
+    replay_second()?;
+
+    let second_update = store.append(vec![part(
+        "reasoning-second-update",
+        "reasoning-2",
+        json!({"text": "second updated", "signature": "private-second-update-sig"}),
+    )])?;
+    let replay_second_update = || -> plasma_store::Result<()> {
+        let Tail::Events(page) = reader.events_after(hidden[0].stream_seq, 1)? else {
+            return Err(invalid("expected a backlog after hiding the first reasoning part").into());
+        };
+        assert_eq!(page, second_update);
+        assert!(page[0].data.pointer("/data/ordinal").is_none());
+        assert_end(&page[0], 1, "second updated")
+    };
+    replay_second_update()?;
+
+    let third = store.append(vec![part(
+        "reasoning-third",
+        "reasoning-3",
+        json!({"text": "third"}),
+    )])?;
+    assert_end(&third[0], 2, "third")?;
+
+    let controls = store.append(vec![
+        part(
+            "numbered-hidden",
+            "numbered-hidden",
+            json!({"text": "", "ordinal": 0, "redacted": "private-numbered"}),
+        ),
+        part(
+            "reasoning-1-revealed",
+            "reasoning-1",
+            json!({"text": "revealed"}),
+        ),
+    ])?;
+    assert_end(&controls[1], 3, "revealed")?;
+    for hidden in [&controls[0], redacted] {
+        assert!(
+            Translator::default()
+                .with_input(&reader, hidden)?
+                .is_empty()
+        );
+    }
+
+    store.append(vec![event(
+        "delete-session",
+        kind::SESSION_DELETED,
+        json!({}),
+    )])?;
+    assert!(reader.session("s")?.val.is_none());
+    assert!(reader.messages("s")?.val.is_empty());
+    replay_second()?;
+    replay_second_update()?;
+    assert_end(&third[0], 2, "third")?;
+    assert_end(&hidden[0], 0, "")?;
+    Ok(())
 }

@@ -1,6 +1,5 @@
 //! Kernel signals rendered as the protocol events the TUI reducer handles.
-//! Durable events translate without state; live deltas need to know whether
-//! their part already started, which is per connection.
+//! Durable reasoning uses stored order; live deltas track starts per connection.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -20,7 +19,7 @@ const OUTPUT_CAP: usize = 64 * 1024;
 #[derive(Default)]
 pub struct Translator {
     users: HashSet<String>,
-    started: HashSet<(String, &'static str)>,
+    started: HashSet<(String, &'static str, u64)>,
     output: HashMap<String, String>,
 }
 
@@ -41,7 +40,19 @@ impl Translator {
         reader: &plasma_store::Reader,
         e: &Event,
     ) -> plasma_store::Result<Vec<Out>> {
-        let mut out = self.durable(e);
+        let mut ordinal = e.data.pointer("/data/ordinal").and_then(Value::as_u64);
+        if e.kind == kind::MESSAGE_PART_UPDATED
+            && e.data["kind"] == "reasoning"
+            && ordinal.is_none()
+            && (view::visible_reasoning(&e.data["data"]).is_some()
+                || legacy_reasoning_clear(&e.data["data"]))
+            && let Some(mid) = e.data["message_id"].as_str()
+            && let Some(id) = e.data["id"].as_str()
+            && !self.users.contains(mid)
+        {
+            ordinal = reader.reasoning_ordinal(&e.aggregate_id, mid, id, e.stream_seq)?;
+        }
+        let mut out = self.durable_with_ordinal(e, ordinal);
         if matches!(
             e.kind.as_str(),
             kind::PROMPT_QUEUED | kind::PROMPT_CANCELLED | plasma_store::input::UPDATED
@@ -78,9 +89,16 @@ impl Translator {
     }
 
     pub fn durable(&mut self, e: &Event) -> Vec<Out> {
+        self.durable_with_ordinal(e, e.data.pointer("/data/ordinal").and_then(Value::as_u64))
+    }
+
+    fn durable_with_ordinal(&mut self, e: &Event, ordinal: Option<u64>) -> Vec<Out> {
         let sid = e.aggregate_id.as_str();
         let d = &e.data;
         let mid = d.get("message_id").and_then(Value::as_str).unwrap_or("");
+        if matches!(e.kind.as_str(), kind::STEP_FINISHED | kind::STEP_FAILED) {
+            self.started.retain(|(m, _, _)| m != mid);
+        }
         // A compaction's summary call shows as its compaction message.
         let compaction = d.get("compaction") == Some(&json!(true));
         let warming = d.get("warming") == Some(&json!(true));
@@ -132,7 +150,7 @@ impl Translator {
             ],
             kind::STEP_RETRYING => {
                 let mid = d.get("model_call_id").and_then(Value::as_str).unwrap_or("");
-                self.started.retain(|(m, _)| m != mid);
+                self.started.retain(|(m, _, _)| m != mid);
                 vec![(
                     "session.status",
                     json!({ "sessionID": sid, "status": {
@@ -160,7 +178,7 @@ impl Translator {
                     "started": e.created,
                 }),
             )],
-            kind::MESSAGE_PART_UPDATED => self.part(sid, d),
+            kind::MESSAGE_PART_UPDATED => self.part(sid, d, ordinal),
             kind::STEP_FINISHED => vec![(
                 "session.step.ended",
                 json!({
@@ -270,7 +288,7 @@ impl Translator {
             .collect()
     }
 
-    fn part(&mut self, sid: &str, d: &Value) -> Vec<(&'static str, Value)> {
+    fn part(&mut self, sid: &str, d: &Value, ordinal: Option<u64>) -> Vec<(&'static str, Value)> {
         let mid = d.get("message_id").and_then(Value::as_str).unwrap_or("");
         if self.users.contains(mid) {
             return Vec::new();
@@ -288,10 +306,21 @@ impl Translator {
                 "session.text.ended",
                 base(json!({ "ordinal": 0, "text": p.get("text") })),
             )],
-            Some("reasoning") => vec![(
-                "session.reasoning.ended",
-                base(json!({ "ordinal": 0, "text": p.get("text") })),
-            )],
+            Some("reasoning") => {
+                let Some(ordinal) = ordinal else {
+                    return Vec::new();
+                };
+                // Keep the legacy empty-text clear for a previously visible slot.
+                let Some(text) =
+                    view::visible_reasoning(p).or_else(|| legacy_reasoning_clear(p).then_some(""))
+                else {
+                    return Vec::new();
+                };
+                vec![(
+                    "session.reasoning.ended",
+                    base(json!({ "ordinal": ordinal, "text": text })),
+                )]
+            }
             Some("tool") => {
                 let id = p.get("call_id").cloned().unwrap_or(Value::Null);
                 let input = p.get("input").cloned().unwrap_or_else(|| json!({}));
@@ -386,22 +415,29 @@ impl Translator {
         let mut out: Vec<(&str, Value)> = Vec::new();
         match pid {
             "text" | "reasoning" => {
-                let (started, delta_kind) = if pid == "text" {
-                    ("session.text.started", "session.text.delta")
+                let (part, started, delta_kind, ordinal) = if pid == "text" {
+                    ("text", "session.text.started", "session.text.delta", 0)
                 } else {
-                    ("session.reasoning.started", "session.reasoning.delta")
+                    let Some(ordinal) = d["ordinal"].as_u64().filter(|_| !delta.is_empty()) else {
+                        return Vec::new();
+                    };
+                    (
+                        "reasoning",
+                        "session.reasoning.started",
+                        "session.reasoning.delta",
+                        ordinal,
+                    )
                 };
-                if self.started.insert((mid.to_owned(), "any")) {
+                if self.started.insert((mid.to_owned(), "any", 0)) {
                     out.push(("session.step.streamed", base.clone()));
                 }
-                let key = (
-                    mid.to_owned(),
-                    if pid == "text" { "text" } else { "reasoning" },
-                );
-                if self.started.insert(key) {
-                    out.push((started, with(json!({ "ordinal": 0 }))));
+                if self.started.insert((mid.to_owned(), part, ordinal)) {
+                    out.push((started, with(json!({ "ordinal": ordinal }))));
                 }
-                out.push((delta_kind, with(json!({ "ordinal": 0, "delta": delta }))));
+                out.push((
+                    delta_kind,
+                    with(json!({ "ordinal": ordinal, "delta": delta })),
+                ));
             }
             _ => {
                 let Some(call) = pid.strip_prefix("tool:") else {
@@ -429,6 +465,10 @@ impl Translator {
             })
             .collect()
     }
+}
+
+fn legacy_reasoning_clear(part: &Value) -> bool {
+    part.get("ordinal").is_none() && part.get("text").and_then(Value::as_str) == Some("")
 }
 
 /// An id no other live frame of this process carries.

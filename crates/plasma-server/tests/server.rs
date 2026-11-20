@@ -444,6 +444,220 @@ async fn a_prompt_streams_and_finishes_through_the_protocol_client() -> Test {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn signed_reasoning_stream_matches_retained_history() -> Test {
+    use futures_util::FutureExt;
+    use std::panic::{AssertUnwindSafe, resume_unwind};
+
+    const SIG_A: &str = "sig-a";
+    const SIG_B: &str = "sig-b";
+    const REDACTED: &str = "opaque";
+    let assert_public = |surface: &str, wire: &[u8]| {
+        for private in [
+            SIG_A,
+            SIG_B,
+            REDACTED,
+            "\"signature\"",
+            "\"redacted_thinking\"",
+        ] {
+            let marker = private.as_bytes();
+            assert!(
+                !wire.windows(marker.len()).any(|bytes| bytes == marker),
+                "{surface} exposed {private:?}"
+            );
+        }
+    };
+
+    // Same signed/redacted/signed sequence as the kernel provider replay test.
+    let think = |index: u32, text: &str, signature: &str| {
+        [
+            json!({"type":"content_block_start","index":index,"content_block":{"type":"thinking","thinking":""}}),
+            json!({"type":"content_block_delta","index":index,"delta":{"type":"thinking_delta","thinking":text}}),
+            json!({"type":"content_block_delta","index":index,"delta":{"type":"signature_delta","signature":signature}}),
+            json!({"type":"content_block_stop","index":index}),
+        ]
+    };
+    let mut frames = vec![
+        json!({"type":"message_start","message":{"usage":{"input_tokens":9,"output_tokens":1}}}),
+    ];
+    frames.extend(think(0, "first", SIG_A));
+    frames.extend([
+        json!({"type":"content_block_start","index":1,"content_block":{"type":"redacted_thinking","data":REDACTED}}),
+        json!({"type":"content_block_stop","index":1}),
+    ]);
+    frames.extend(think(2, "second", SIG_B));
+    frames.extend([
+        json!({"type":"content_block_start","index":3,"content_block":{"type":"text","text":""}}),
+        json!({"type":"content_block_delta","index":3,"delta":{"type":"text_delta","text":"done"}}),
+        json!({"type":"content_block_stop","index":3}),
+        json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":5}}),
+        json!({"type":"message_stop"}),
+    ]);
+    let script = Script {
+        head: None,
+        chunks: frames.into_iter().map(chunk).collect(),
+        hang: false,
+    };
+    let bodies = Bodies::default();
+    let cell = Cell {
+        name: "fake".into(),
+        wire: Wire::Anthropic,
+        base_url: provider(vec![script], Arc::clone(&bodies)).await?,
+        auth: Auth::None,
+        headers: Vec::new(),
+        models: vec![Model {
+            id: "m".into(),
+            ..Model::default()
+        }],
+        reasoning: Reasoning::default(),
+    };
+    let h = Harness::boot(
+        vec![cell],
+        Some("fake/m"),
+        Default::default(),
+        bodies,
+        |_| {},
+    )
+    .await?;
+
+    let result = AssertUnwindSafe(assert_reasoning_stream_matches_retained_history(
+        &h,
+        assert_public,
+    ))
+    .catch_unwind()
+    .await;
+    h.shutdown().await;
+    match result {
+        Ok(result) => result,
+        Err(panic) => resume_unwind(panic),
+    }
+}
+
+async fn assert_reasoning_stream_matches_retained_history(
+    h: &Harness,
+    assert_public: impl Fn(&str, &[u8]),
+) -> Test {
+    let sid = h.session().await?;
+    let http = reqwest::Client::builder().no_proxy().build()?;
+
+    // Inspect wire JSON before protocol decoding can discard unknown fields.
+    let response = http
+        .get(format!("{}api/event", h.url))
+        .basic_auth("plasma", Some("pw"))
+        .send()
+        .await?
+        .error_for_status()?;
+    let mut stream = response.bytes_stream();
+    let mut decoder = plasma_protocol::sse::SseDecoder::new();
+    let live = tokio::time::timeout(WAIT, async {
+        let mut seen = Vec::new();
+        let mut terminal = None;
+        while let Some(bytes) = stream.next().await {
+            let mut idle = false;
+            for frame in decoder.push(&bytes?) {
+                let plasma_protocol::sse::Frame::Data(data) = frame else {
+                    continue;
+                };
+                assert_public("SSE", data.as_bytes());
+                let event: Event = serde_json::from_str(&data)?;
+                if event.event_type == "server.connected" {
+                    h.prompt(&sid, "reasoning-parity", "go").await?;
+                } else if event.data["sessionID"] == sid {
+                    match event.event_type.as_str() {
+                        "session.execution.succeeded"
+                        | "session.execution.failed"
+                        | "session.execution.interrupted" => {
+                            assert!(
+                                terminal.replace(event.event_type).is_none(),
+                                "multiple terminal events for {sid}"
+                            );
+                        }
+                        "session.idle" => idle = true,
+                        kind if kind.starts_with("session.reasoning.") => seen.push(event),
+                        _ => {}
+                    }
+                }
+            }
+            if idle {
+                assert_eq!(terminal.as_deref(), Some("session.execution.succeeded"));
+                return Ok::<_, Box<dyn std::error::Error>>(seen);
+            }
+        }
+        Err("SSE closed before the reasoning session went idle".into())
+    })
+    .await??;
+    drop(stream);
+
+    let response = http
+        .get(format!("{}api/session/{sid}/message", h.url))
+        .basic_auth("plasma", Some("pw"))
+        .send()
+        .await?;
+    let code = response.status().as_u16();
+    let body = response.bytes().await?;
+    assert_public("HTTP history", &body);
+    assert_eq!(code, 200);
+    let page: Value = serde_json::from_slice(&body)?;
+    let assistant = &page["data"][0];
+    assert_eq!(assistant["type"], "assistant");
+    let mid = assistant["id"].as_str().ok_or("missing assistant ID")?;
+    assert!(live.iter().all(|e| e.data["assistantMessageID"] == mid));
+
+    // Ends come from persistence, so compare each family in observed order
+    // without assuming an end is emitted before the next live start.
+    let mut streaming = Vec::new();
+    let mut ended = Vec::new();
+    for event in &live {
+        let ordinal = event.data["ordinal"]
+            .as_u64()
+            .ok_or("missing reasoning ordinal")?;
+        match event.event_type.as_str() {
+            "session.reasoning.started" => streaming.push(("start", ordinal, None)),
+            "session.reasoning.delta" => {
+                streaming.push(("delta", ordinal, event.data["delta"].as_str()));
+            }
+            "session.reasoning.ended" => {
+                let text = event.data["text"]
+                    .as_str()
+                    .ok_or("missing reasoning end text")?;
+                ended.push((ordinal, text));
+            }
+            other => return Err(format!("unexpected reasoning event: {other}").into()),
+        }
+    }
+    assert_eq!(
+        streaming,
+        [
+            ("start", 0, None),
+            ("delta", 0, Some("first")),
+            ("start", 1, None),
+            ("delta", 1, Some("second")),
+        ]
+    );
+    assert_eq!(ended, [(0, "first"), (1, "second")]);
+
+    let history = assistant["content"]
+        .as_array()
+        .ok_or("missing assistant content")?
+        .iter()
+        .filter(|part| part["type"] == "reasoning")
+        .enumerate()
+        .map(|(ordinal, part)| {
+            // Dense history uses the visible position as its implicit ordinal.
+            assert!(
+                part.get("ordinal").is_none(),
+                "unexpected dense history ordinal: {part}"
+            );
+            part["text"]
+                .as_str()
+                .map(|text| (ordinal as u64, text))
+                .ok_or("missing retained reasoning text")
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(history, ended);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn provider_http_failures_preserve_public_cause_and_finalize_once() -> Test {
     use plasma_kernel::kind;
     use plasma_protocol::{FailureCause, FailureKind};

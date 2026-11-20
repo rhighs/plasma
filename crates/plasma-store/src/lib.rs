@@ -421,6 +421,70 @@ impl Reader {
         })
     }
 
+    // A previously visible part reserves its ordinal even after a hidden
+    // update. Bound the immutable session prefix by the caller's snapshot.
+    const REASONING_FIRST_VISIBLE: &str = "WITH parts AS MATERIALIZED (
+                SELECT json_extract(data, '$.id') AS id, min(stream_seq) AS first_visible
+                FROM events INDEXED BY events_type
+                WHERE type = 'message.part.updated' AND aggregate_id = ?1
+                  AND stream_seq <= ?3
+                  AND CASE WHEN json_valid(data) THEN
+                      json_type(data, '$.message_id') = 'text'
+                      AND json_extract(data, '$.message_id') = ?2
+                      AND json_type(data, '$.id') = 'text'
+                      AND json_extract(data, '$.kind') = 'reasoning'
+                      AND json_type(data, '$.data.redacted') IS NULL
+                      AND json_type(data, '$.data.text') = 'text'
+                      AND (data -> '$.data.text') != '\"\"'
+                  END
+                GROUP BY json_extract(data, '$.id')
+            )";
+
+    /// Stable rank, or no rank if the part has never been visible at this cursor.
+    pub fn reasoning_ordinal(
+        &self,
+        sid: &str,
+        mid: &str,
+        id: &str,
+        at: i64,
+    ) -> Result<Option<u64>> {
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "{} SELECT (SELECT count(*) FROM parts WHERE first_visible < target.first_visible)
+                FROM parts AS target WHERE target.id = ?4",
+            Self::REASONING_FIRST_VISIBLE
+        ))?;
+        let count: Option<i64> = stmt
+            .query_row(params![sid, mid, at, id], |row| row.get(0))
+            .optional()?;
+        count
+            .map(|count| {
+                u64::try_from(count).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(0, count))
+            })
+            .transpose()
+            .map_err(Into::into)
+    }
+
+    /// Legacy history needs all ranks for a message, including reserved slots.
+    pub fn reasoning_ordinals(
+        &self,
+        sid: &str,
+        mid: &str,
+        at: i64,
+    ) -> Result<HashMap<String, u64>> {
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "{} SELECT id FROM parts ORDER BY first_visible",
+            Self::REASONING_FIRST_VISIBLE
+        ))?;
+        let mut rows = stmt.query(params![sid, mid, at])?;
+        let mut ranks = HashMap::new();
+        let mut rank = 0;
+        while let Some(row) = rows.next()? {
+            ranks.insert(row.get(0)?, rank);
+            rank += 1;
+        }
+        Ok(ranks)
+    }
+
     /// A bounded text-only sample. The second list contains only prompts actually
     /// promoted in other sessions, not queued inputs or injected text.
     pub fn suggestion_context(&self, sid: &str) -> Result<SuggestionContext> {

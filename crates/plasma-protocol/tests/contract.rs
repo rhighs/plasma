@@ -577,3 +577,28 @@ fn context_categories_allow_optional_item_details() -> Test {
     assert_eq!(detailed.items[0].tokens, detailed.tokens);
     Ok(())
 }
+
+#[test]
+fn reasoning_history_ordinal_is_an_optional_nonnegative_integer() -> Test {
+    use plasma_protocol::types::AssistantPart;
+
+    let document = document()?;
+    let schema = &document["components"]["schemas"]["Session.Message.Assistant.Reasoning"];
+    assert_eq!(schema["properties"]["ordinal"]["type"], "integer");
+    assert_eq!(schema["properties"]["ordinal"]["minimum"], 0);
+    let required = schema["required"]
+        .as_array()
+        .ok_or("missing reasoning history requirements")?;
+    assert!(!required.contains(&serde_json::json!("ordinal")));
+    for (wire, expected) in [
+        (
+            r#"{"type":"reasoning","text":"visible","ordinal":7}"#,
+            Some(7),
+        ),
+        (r#"{"type":"reasoning","text":"visible"}"#, None),
+    ] {
+        let part: AssistantPart = serde_json::from_str(wire)?;
+        assert!(matches!(part, AssistantPart::Reasoning { ordinal, .. } if ordinal == expected));
+    }
+    Ok(())
+}

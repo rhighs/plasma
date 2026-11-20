@@ -591,15 +591,14 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
                 r.session(&sid)?
                     .val
                     .ok_or_else(|| missing(&format!("unknown session {sid}")))?;
-                let page = r
-                    .message_page(&sid, asc, cursor.as_deref(), limit)?
-                    .val
-                    .ok_or_else(|| {
-                        bad(&format!(
-                            "unknown cursor {}",
-                            cursor.as_deref().unwrap_or_default()
-                        ))
-                    })?;
+                let snapshot = r.message_page(&sid, asc, cursor.as_deref(), limit)?;
+                let mut page = snapshot.val.ok_or_else(|| {
+                    bad(&format!(
+                        "unknown cursor {}",
+                        cursor.as_deref().unwrap_or_default()
+                    ))
+                })?;
+                view::hydrate_reasoning_ordinals(r, &mut page.messages, snapshot.at)?;
                 let mut data = view::messages(&page.messages, &page.events);
                 if asc {
                     data.reverse();

@@ -319,6 +319,8 @@ pub enum AssistantPart {
     Reasoning {
         text: String,
         #[serde(default)]
+        ordinal: Option<u64>,
+        #[serde(default)]
         time: Option<ReasoningTime>,
     },
     Tool {

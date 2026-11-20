@@ -219,6 +219,24 @@ Deferred: 8 of 94 operations.
 | `workflow.run.updated` | SSE live or durable |
 | `workflow.step.updated` | SSE live or durable |
 
+For `session.reasoning.started`, `session.reasoning.delta`, and
+`session.reasoning.ended`, `data.ordinal` is the zero-based position of the
+visible, nonempty reasoning block within an assistant attempt. For blocks
+finalized once, ordinals are dense and all events for a block share its
+ordinal. Blocks that have never contained visible text emit no reasoning
+events and consume no ordinal. When a retry starts a new attempt, ordinals
+restart at zero.
+
+Legacy part updates reserve the ordinal of their first visible text. An
+explicit empty-text update to a previously visible part emits
+`session.reasoning.ended` with empty text at that same ordinal. This clears
+the text for a client that receives the update; omission from history alone
+does not signal removal. Reserved slots can leave gaps in SSE ordinals.
+History lists only visible reasoning text in stored order. A reasoning part
+carries `ordinal` when its SSE ordinal differs from its zero-based position
+among visible reasoning parts. Provider signatures and redacted payloads
+are not public.
+
 Kept: 44 events. There are no deferred events: every event the TUI reducer
 handles belongs to the conversation loop or orchestration. The skill lifecycle
 events (`skill.loading`, `skill.loaded`, `skill.failed`, `skill.canceled`)

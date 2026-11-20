@@ -136,9 +136,21 @@ pub enum End {
 /// first. Usage may follow the finish reason, so it reads to the end; a
 /// stream that closes without a finish reason was cut off.
 pub async fn collect<S>(
-    mut stream: S,
+    stream: S,
     cancel: &CancellationToken,
     mut on_delta: impl FnMut(&Delta),
+) -> (Step, End)
+where
+    S: Stream<Item = Result<Delta, Error>> + Unpin,
+{
+    collect_with_step(stream, cancel, |_, delta| on_delta(delta)).await
+}
+
+/// Like [`collect`], but also gives the callback the step before the delta is folded in.
+pub async fn collect_with_step<S>(
+    mut stream: S,
+    cancel: &CancellationToken,
+    mut on_delta: impl FnMut(&Step, &Delta),
 ) -> (Step, End)
 where
     S: Stream<Item = Result<Delta, Error>> + Unpin,
@@ -160,7 +172,7 @@ where
             }
             Some(Err(e)) => return (step, End::Failed(e)),
             Some(Ok(d)) => {
-                on_delta(&d);
+                on_delta(&step, &d);
                 if let Some(f) = step.push(d) {
                     finish = Some(f);
                 }
