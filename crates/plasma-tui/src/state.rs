@@ -15,10 +15,11 @@ use std::path::{Path, PathBuf};
 /// Preferences the client owns.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Preferences {
-    /// The model last chosen in the picker.
+    /// Unused since the shared model selection moved to the server; kept so
+    /// older `state.toml` files parse.
     #[serde(default)]
     pub model: Option<String>,
-    /// Recently used model slugs, newest first.
+    /// Unused with `model`.
     #[serde(default)]
     pub recent_models: Vec<String>,
     /// What `/settings` and `/theme` changed.
@@ -120,6 +121,8 @@ pub fn save_settings_to(path: &Path, settings: &Settings) -> Result<(), String> 
 }
 
 /// Remember the model last picked and keep a short history, newest first.
+/// Nothing calls this in production any more; it stays for the saved state
+/// a test writes.
 pub fn save_model(slug: &str) -> Result<(), String> {
     let path = path().ok_or_else(|| "no state directory".to_string())?;
     save_model_to(&path, slug)

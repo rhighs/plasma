@@ -146,6 +146,10 @@ impl Translator {
                 } }),
                 )]
             }
+            "step.provider.started" => vec![(
+                "session.status",
+                json!({ "sessionID": sid, "status": { "type": "busy" } }),
+            )],
             kind::STEP_STARTED => vec![(
                 "session.step.started",
                 json!({

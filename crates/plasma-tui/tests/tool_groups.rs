@@ -153,7 +153,18 @@ fn a_click_on_the_summary_row_opens_and_closes_the_run() -> Result<(), String> {
             .collect())
     };
     let open = click(&mut renderer)?;
-    assert!(open.iter().any(|l| l.contains("pwd")), "{open:#?}");
+    let group = open
+        .iter()
+        .find(|l| l.contains(summary))
+        .ok_or("missing summary")?;
+    let command = open
+        .iter()
+        .find(|l| l.contains("pwd"))
+        .ok_or("missing command")?;
+    assert_eq!(
+        command.len() - command.trim_start().len(),
+        group.len() - group.trim_start().len() + 2
+    );
     let closed = click(&mut renderer)?;
     assert!(!closed.iter().any(|l| l.contains("pwd")), "{closed:#?}");
     assert!(closed.iter().any(|l| l.contains(summary)), "{closed:#?}");

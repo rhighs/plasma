@@ -546,11 +546,21 @@ fn session_status_marks_a_running_turn() -> Test {
         state.retry_notice.as_ref().map(|(_, n)| n.text.as_str()),
         Some("retrying in 4s · attempt 1 of 8: limited")
     );
+    assert!(state.notice.is_none());
+    send_json(
+        &mut state,
+        "evt_resumed",
+        "session.status",
+        1002.0,
+        serde_json::json!({ "sessionID": "ses_1", "status": { "type": "busy" } }),
+    )?;
+    assert!(state.retry_notice().is_none());
+    assert!(state.sessions.is_running("ses_1"));
     send_json(
         &mut state,
         "evt_idle",
         "session.status",
-        1002.0,
+        1003.0,
         serde_json::json!({ "sessionID": "ses_1", "status": { "type": "idle" } }),
     )?;
     assert!(!state.sessions.is_running("ses_1"));
@@ -724,6 +734,26 @@ fn retry_feedback_respects_session_and_step_and_preserves_terminal_errors() -> T
     retrying(&mut state, "ses_1", "evt_retry_in_background")?;
     assert!(state.retry_notice.is_none());
     Ok(())
+}
+
+#[test]
+fn manual_retry_feedback_expires_without_a_transcript_notice() {
+    let mut state = ready();
+    update(&mut state, Msg::Tick { now: 1000.0 });
+    update(
+        &mut state,
+        Msg::RetryFinished {
+            session_id: "ses_1".into(),
+            result: Ok(false),
+        },
+    );
+    assert_eq!(
+        state.retry_notice().map(|notice| notice.text.as_str()),
+        Some("no step is waiting to retry")
+    );
+    assert!(state.notice.is_none());
+    update(&mut state, Msg::Tick { now: 5000.0 });
+    assert!(state.retry_notice().is_none());
 }
 
 fn fresh() -> plasma_tui_core::AppState {

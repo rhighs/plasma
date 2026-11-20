@@ -2043,7 +2043,9 @@ impl Runtime {
         self.incident.publish(&self.state);
         let had_stats = self.state.system_stats.is_some();
         let had_notice = self.state.notice.is_some();
+        let retry = self.state.retry_notice().cloned();
         let effects = self.reduce(Msg::Tick { now });
+        self.dirty |= retry.as_ref() != self.state.retry_notice();
         self.effects.extend(effects);
         self.dirty |= had_stats != self.state.system_stats.is_some()
             || had_notice != self.state.notice.is_some();
@@ -2617,7 +2619,7 @@ impl Runtime {
     }
 
     fn retry_line(&self, width: u16) -> Option<Line<'static>> {
-        let (_, notice) = self.state.retry_notice.as_ref()?;
+        let notice = self.state.retry_notice()?;
         layout::border_notice(notice, width.saturating_sub(4) / 2, self.theme)
     }
 

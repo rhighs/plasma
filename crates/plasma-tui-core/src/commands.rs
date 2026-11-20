@@ -162,7 +162,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         "new",
         Group::Session,
         "",
-        "start a new session with the next prompt, keeping the model and agent",
+        "start a new session with the next prompt, keeping the agent",
     ),
     bound(
         client(
