@@ -6,7 +6,7 @@
 //! renderer can reserve one fixed height for all four.
 
 use crate::app::{AppState, ConnectionStatus};
-use crate::commands::{self, COMMANDS, Group};
+use crate::commands::{self, Group};
 use crate::settings::{Setting, THEMES, screen_label};
 use crate::workflow::{RowState, duration_text, resume_in, token_count};
 use plasma_protocol::{AgentMode, StemInfo, TaskStatus, WorkflowStatus};
@@ -786,15 +786,16 @@ fn source_label(source: plasma_protocol::WorkflowSource) -> &'static str {
     }
 }
 
-/// Every slash command: the server commands the client manifest does not
-/// name, then the manifest.
+/// The server commands the client manifest does not name, then the
+/// discoverable built-ins. The server's `login` is left out: `/connect` is
+/// the client's surface for it and typing `/login` only says so.
 pub fn command_rows(state: &AppState) -> Vec<Row> {
     let mut rows: Vec<Row> = state
         .catalog
         .commands
         .items
         .iter()
-        .filter(|command| commands::find(&command.name).is_none())
+        .filter(|command| command.name != "login" && commands::find(&command.name).is_none())
         .map(|command| {
             let mut row = Row::new(command.name.clone(), format!("/{}", command.name));
             if let Some(description) = &command.description {
@@ -804,8 +805,7 @@ pub fn command_rows(state: &AppState) -> Vec<Row> {
         })
         .collect();
     rows.extend(
-        COMMANDS
-            .iter()
+        commands::discoverable()
             .filter(|spec| commands::available(state.unsupported, spec.name))
             .map(|spec| Row::new(spec.name, format!("/{}", spec.name)).detail(spec.description)),
     );
@@ -829,8 +829,7 @@ pub fn help_rows(state: &AppState) -> Vec<Row> {
     let mut rows = Vec::new();
     for group in Group::ALL {
         rows.push(header(group.label()));
-        for spec in COMMANDS
-            .iter()
+        for spec in commands::discoverable()
             .filter(|spec| spec.group == group && commands::available(state.unsupported, spec.name))
         {
             let usage = if spec.args.is_empty() {
@@ -1482,7 +1481,7 @@ pub fn settings_rows(state: &AppState) -> Vec<Row> {
         }));
     }
     rows.push(header("keys, rebound in [tui.keybinds]"));
-    rows.extend(COMMANDS.iter().filter_map(|spec| {
+    rows.extend(commands::COMMANDS.iter().filter_map(|spec| {
         let (keybind, chord) = (spec.keybind?, spec.chord?);
         let label = chord_label(state, keybind, chord).unwrap_or_else(|| "unbound".to_string());
         Some(

@@ -61,6 +61,10 @@ pub struct CommandSpec {
     pub args: &'static str,
     pub description: &'static str,
     pub scope: Scope,
+    /// Out of discovery: completion, the palette, help and the cheatsheet. It
+    /// still reserves its name and runs when typed. `/theme` and `/mode` are
+    /// here because the old TUI named them so; `/settings` is their surface.
+    pub hidden: bool,
 }
 
 const fn client(
@@ -77,6 +81,15 @@ const fn client(
         args,
         description,
         scope: Scope::Client,
+        hidden: false,
+    }
+}
+
+/// The named command, kept working but out of every discovery surface.
+const fn hidden(spec: CommandSpec) -> CommandSpec {
+    CommandSpec {
+        hidden: true,
+        ..spec
     }
 }
 
@@ -127,18 +140,18 @@ pub const COMMANDS: &[CommandSpec] = &[
         "",
         "client settings, saved to state.toml",
     ),
-    client(
+    hidden(client(
         "theme",
         Group::App,
         "[auto|truecolor|256|16|mono]",
         "pick the colour tier",
-    ),
-    client(
+    )),
+    hidden(client(
         "mode",
         Group::App,
         "[fullscreen|inline]",
         "switch between the fullscreen and the inline screen",
-    ),
+    )),
     client(
         "new",
         Group::Session,
@@ -336,6 +349,20 @@ pub fn find(name: &str) -> Option<&'static CommandSpec> {
     COMMANDS.iter().find(|spec| spec.name == name)
 }
 
+/// Commands listed in completion, the palette, help and the cheatsheet.
+pub fn discoverable() -> impl Iterator<Item = &'static CommandSpec> {
+    COMMANDS.iter().filter(|spec| !spec.hidden)
+}
+
+/// Commands completion offers: the discoverable ones, plus a hidden
+/// compatibility command once its exact name is typed, so typing `/theme`
+/// reads as known without ever suggesting it.
+pub fn completed(typed: &str) -> impl Iterator<Item = &'static CommandSpec> {
+    COMMANDS
+        .iter()
+        .filter(move |spec| !spec.hidden || spec.name == typed)
+}
+
 /// Whether the server answers what a command needs. A command whose every
 /// operation is unsupported is hidden and refused with one notice. `/undo` is
 /// not listed: it still cancels a queued prompt.
@@ -415,7 +442,7 @@ pub fn cheatsheet() -> String {
         out.push_str(&format!("### {}\n\n", capitalise(group.label())));
         out.push_str("| Command | Key | Source | What it does |\n");
         out.push_str("|---|---|---|---|\n");
-        for spec in COMMANDS.iter().filter(|spec| spec.group == group) {
+        for spec in discoverable().filter(|spec| spec.group == group) {
             let usage = if spec.args.is_empty() {
                 format!("`/{}`", spec.name)
             } else {

@@ -177,9 +177,9 @@ Saved approvals: `↑` `↓` or `k` `j` move, `x` or `d` revokes, `esc` goes bac
 
 ## Slash commands
 
-Only a draft that starts with a known `/name` runs a command; `new` typed as a word is a prompt. `/` at the start of a word opens fuzzy completion over every name below plus the server's own commands, and `/help` (or `f1`, `ctrl+g`, `?` on an empty draft) opens the same list grouped, with the live chord of each command. A command that switches a mode shows its current state in its completion row (`/fast on`, `/effort high`, `/models provider/model`, `/theme auto`, `/goal` with its text), read from the same session state as the footer. An unknown `/name` submits as a prompt, so absolute paths work too. Server commands that are not listed here (MCP prompts, commands from `command(s)/` directories and plugin commands, as `GET /api/command` lists them) run on the server.
+Only a draft that starts with a known `/name` runs a command; `new` typed as a word is a prompt. `/` at the start of a word opens fuzzy completion over every name below plus the server's own commands, and `/help` (or `f1`, `ctrl+g`, `?` on an empty draft) opens the same list grouped, with the live chord of each command. Each action is listed once: `/theme` and `/mode` still run when typed, but only `/settings`, which holds both, is listed, and the server's `login` is left out because `/connect` replaces it. A command that switches a mode shows its current state in its completion row (`/fast on`, `/effort high`, `/models provider/model`, `/goal` with its text), read from the same session state as the footer. An unknown `/name` submits as a prompt, so absolute paths work too. Server commands that are not listed here (MCP prompts, commands from `command(s)/` directories and plugin commands, as `GET /api/command` lists them) run on the server.
 
-The tables below are generated from the command manifest in `crates/plasma-tui-core/src/commands.rs`. Regenerate them with `PLASMA_UPDATE_CHEATSHEET=1 cargo test -p plasma-tui-core --test commands`; the same test fails when they drift.
+The tables below are generated from the command manifest in `crates/plasma-tui-core/src/commands.rs`, one row for every command discovery offers. Regenerate them with `PLASMA_UPDATE_CHEATSHEET=1 cargo test -p plasma-tui-core --test commands`; the same test fails when they drift.
 
 <!-- commands:start (generated from crates/plasma-tui-core/src/commands.rs) -->
 
@@ -190,8 +190,6 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 | `/help` | `ctrl+g` | client | Show every command and key. |
 | `/exit` |  | client | Quit the client. |
 | `/settings` |  | client | Client settings, saved to state.toml. |
-| `/theme [auto\|truecolor\|256\|16\|mono]` |  | client | Pick the colour tier. |
-| `/mode [fullscreen\|inline]` |  | client | Switch between the fullscreen and the inline screen. |
 
 ### Session
 

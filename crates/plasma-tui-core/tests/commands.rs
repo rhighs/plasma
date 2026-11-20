@@ -76,6 +76,115 @@ fn every_name_is_unique() {
 }
 
 #[test]
+fn compatibility_commands_run_but_stay_out_of_discovery() {
+    let hidden: Vec<&str> = COMMANDS
+        .iter()
+        .filter(|spec| spec.hidden)
+        .map(|spec| spec.name)
+        .collect();
+    assert_eq!(hidden, ["theme", "mode"]);
+
+    let mut state = ready();
+    // `/theme` with no argument opens the tiers, and with one writes the setting.
+    assert!(submitted(&mut state, "/theme").is_empty());
+    assert_eq!(state.overlays.top(), Some(Overlay::Themes));
+    update(&mut state, Msg::PopOverlay);
+    let mut expected = state.settings.clone();
+    expected.theme = Some("256".to_string());
+    assert_eq!(
+        submitted(&mut state, "/theme 256"),
+        [Effect::PersistSettings(expected)]
+    );
+    // `/mode` is the same switch `/settings` row 0 makes.
+    assert_eq!(
+        submitted(&mut state, "/mode inline"),
+        [Effect::SetScreen {
+            mode: Some(plasma_tui_core::ScreenMode::Inline),
+        }]
+    );
+    assert_eq!(
+        submitted(&mut state, "/mode fullscreen"),
+        [Effect::SetScreen {
+            mode: Some(plasma_tui_core::ScreenMode::Fullscreen),
+        }]
+    );
+    // A bad argument warns instead of switching.
+    assert!(submitted(&mut state, "/mode sideways").is_empty());
+    assert!(
+        notices(&state)
+            .last()
+            .is_some_and(|text| text.contains("/mode takes fullscreen or inline"))
+    );
+
+    let rows = help_rows(&state);
+    let palette = plasma_tui_core::overlay::command_rows(&state);
+    for spec in COMMANDS.iter().filter(|spec| spec.hidden) {
+        assert!(
+            !rows
+                .iter()
+                .any(|row| row.kind == RowKind::Command && row.id == spec.name),
+            "/{} is off the help sheet",
+            spec.name
+        );
+        assert!(
+            !palette.iter().any(|row| row.id == spec.name),
+            "/{} is off the palette",
+            spec.name
+        );
+        // Typing the exact name is still enough to complete it.
+        assert!(
+            plasma_tui_core::commands::completed(spec.name).any(|known| known.name == spec.name),
+            "/{} is still known",
+            spec.name
+        );
+    }
+    // Typed compatibility and the dynamic surfaces keep their own commands.
+    for name in ["theme", "mode", "settings", "workflows", "approvals"] {
+        assert!(
+            plasma_tui_core::commands::find(name).is_some(),
+            "/{name} still resolves"
+        );
+    }
+    for name in ["workflows", "approvals"] {
+        assert!(
+            palette.iter().any(|row| row.id == name),
+            "/{name} is still on the palette"
+        );
+    }
+}
+
+#[test]
+fn help_and_the_palette_list_each_command_once() -> Test {
+    let mut state = full();
+    let server: Vec<plasma_protocol::CommandInfo> =
+        ["deploy", "login", "review", "theme", "connect"]
+            .into_iter()
+            .map(|name| serde_json::from_value(json!({ "name": name, "description": "server" })))
+            .collect::<Result<_, _>>()?;
+    update(&mut state, Msg::CommandsLoaded(server));
+
+    let help: Vec<String> = help_rows(&state)
+        .into_iter()
+        .filter(|row| row.kind == RowKind::Command)
+        .map(|row| row.id)
+        .collect();
+    let palette: Vec<String> = plasma_tui_core::overlay::command_rows(&state)
+        .into_iter()
+        .map(|row| row.id)
+        .collect();
+    let mut expected: Vec<&str> = plasma_tui_core::commands::discoverable()
+        .map(|spec| spec.name)
+        .collect();
+    expected.push("deploy");
+    expected.sort_unstable();
+    for (surface, mut ids) in [("help", help), ("the palette", palette)] {
+        ids.sort_unstable();
+        assert_eq!(ids, expected, "{surface} lists each command once");
+    }
+    Ok(())
+}
+
+#[test]
 fn latest_follows_retained_output_without_sending_a_prompt() {
     let mut state = ready();
     state.scroll.measure(100, 8);
@@ -147,7 +256,7 @@ fn help_opens_the_grouped_sheet_generated_from_the_manifest() {
             "keys"
         ]
     );
-    for spec in COMMANDS {
+    for spec in plasma_tui_core::commands::discoverable() {
         assert!(
             rows.iter()
                 .any(|row| row.kind == RowKind::Command && row.id == spec.name),

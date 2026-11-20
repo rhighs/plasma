@@ -1,6 +1,6 @@
 # Theme and terminal tiers
 
-The Rust TUI v1 ships one palette, **Console**, defined in `crates/plasma-tui/src/theme.rs`. `/theme` (alias `/themes`) picks its colour tier, not another palette, and stores the choice in `state.toml`; `auto` keeps the detection below. The client does not load custom theme files. On a light background the state and feedback roles take darker values (see [Light background](#light-background)). The 31 built-in themes of the earlier TypeScript client were removed with it.
+The Rust TUI v1 ships one palette, **Console**, defined in `crates/plasma-tui/src/theme.rs`. The **Theme** row in `/settings` (typed `/theme` still works) picks its colour tier, not another palette, and stores the choice in `state.toml`; `auto` keeps the detection below. The client does not load custom theme files. On a light background the state and feedback roles take darker values (see [Light background](#light-background)). The 31 built-in themes of the earlier TypeScript client were removed with it.
 
 Two independent tiers adapt Console to the terminal: a **colour tier** and a **glyph tier**. A tier changes only how a semantic role is painted. It never changes the layout: every tier keeps the same columns.
 

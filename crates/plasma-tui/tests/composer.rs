@@ -139,6 +139,44 @@ fn slash_completion_lists_workflows_without_shadowing_commands() -> Test {
 }
 
 #[test]
+fn slash_completion_lists_each_command_once() -> Test {
+    let mut state = ready();
+    update(
+        &mut state,
+        Msg::CommandsLoaded(
+            ["deploy", "login", "review", "theme", "connect"]
+                .into_iter()
+                .map(fixture::command)
+                .collect(),
+        ),
+    );
+    state.composer.set_draft("/");
+    let popup = composer::popup(&state, 0).ok_or("a slash popup opens")?;
+    let mut listed: Vec<&str> = popup.items.iter().map(|i| i.value.as_str()).collect();
+    listed.sort_unstable();
+    let mut expected: Vec<&str> = plasma_tui_core::commands::discoverable()
+        .map(|spec| spec.name)
+        .collect();
+    expected.push("deploy");
+    expected.sort_unstable();
+    assert_eq!(listed, expected);
+
+    for (draft, name) in [("/them", "theme"), ("/mod", "mode"), ("/logi", "login")] {
+        state.composer.set_draft(draft);
+        let offered = composer::popup(&state, 0)
+            .is_some_and(|popup| popup.items.iter().any(|i| i.value == name));
+        assert!(!offered, "{draft} does not suggest /{name}");
+    }
+    for name in ["theme", "mode"] {
+        state.composer.set_draft(format!("/{name}"));
+        let popup = composer::popup(&state, 0).ok_or("a typed shortcut is known")?;
+        let rows = popup.items.iter().filter(|i| i.value == name).count();
+        assert_eq!(rows, 1, "/{name} typed in full shows once");
+    }
+    Ok(())
+}
+
+#[test]
 fn every_manifest_command_completes() -> Test {
     let state = ready();
     for spec in plasma_tui_core::COMMANDS {
@@ -216,7 +254,8 @@ fn the_popup_window_follows_the_selection_and_stays_short() -> Test {
         .collect();
     update(&mut state, Msg::CommandsLoaded(commands));
     state.composer.set_draft("/");
-    let last = state.catalog.commands.items.len() + plasma_tui_core::COMMANDS.len() - 1;
+    let last =
+        state.catalog.commands.items.len() + plasma_tui_core::commands::discoverable().count() - 1;
     let mut popup = composer::popup(&state, last).ok_or("a slash popup opens")?;
     let lines = composer::popup_lines(&popup, 60, theme());
     assert_eq!(lines.len(), POPUP_ROWS);

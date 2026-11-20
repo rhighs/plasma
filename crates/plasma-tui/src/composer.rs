@@ -8,7 +8,7 @@
 use crate::layout::{clip_line, wrap_spans};
 use crate::select::CopyRow;
 use crate::theme::{TextRole, Theme};
-use plasma_tui_core::{AppState, COMMANDS, Mode, ModeState, commands, fuzzy};
+use plasma_tui_core::{AppState, Mode, ModeState, commands, fuzzy};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use std::collections::BTreeSet;
@@ -141,7 +141,7 @@ fn trigger(state: &AppState) -> Option<(PopupKind, usize, usize, String)> {
 enum Slash<'a> {
     Server(&'a plasma_protocol::CommandInfo),
     Workflow(&'a plasma_protocol::WorkflowDefinition),
-    Builtin(&'static plasma_tui_core::CommandSpec, &'static str),
+    Builtin(&'static plasma_tui_core::CommandSpec),
 }
 
 impl Slash<'_> {
@@ -149,7 +149,7 @@ impl Slash<'_> {
         match self {
             Self::Server(command) => &command.name,
             Self::Workflow(definition) => &definition.name,
-            Self::Builtin(_, name) => name,
+            Self::Builtin(spec) => spec.name,
         }
     }
 }
@@ -162,10 +162,9 @@ fn slash_items(state: &AppState, query: &str) -> Vec<PopupItem> {
         .iter()
         .filter(|command| command.name != "login" && commands::find(&command.name).is_none())
         .map(Slash::Server);
-    let builtin = COMMANDS
-        .iter()
+    let builtin = commands::completed(query)
         .filter(|spec| commands::available(state.unsupported, spec.name))
-        .map(|spec| Slash::Builtin(spec, spec.name));
+        .map(Slash::Builtin);
     let workflows = state
         .active_session()
         .into_iter()
@@ -227,12 +226,10 @@ fn slash_items(state: &AppState, query: &str) -> Vec<PopupItem> {
                 file: None,
                 mode: None,
             },
-            Slash::Builtin(spec, name) => PopupItem {
-                value: name.to_string(),
-                label: format!("/{name}"),
-                detail: Some(if name != spec.name {
-                    format!("alias of /{}", spec.name)
-                } else if spec.args.is_empty() {
+            Slash::Builtin(spec) => PopupItem {
+                value: spec.name.to_string(),
+                label: format!("/{}", spec.name),
+                detail: Some(if spec.args.is_empty() {
                     spec.description.to_string()
                 } else {
                     format!("{} · {}", spec.args, spec.description)

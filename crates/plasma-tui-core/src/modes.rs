@@ -1,5 +1,4 @@
 use crate::app::AppState;
-use crate::config::ScreenMode;
 use crate::goal::GoalState;
 use crate::settings::screen_label;
 
@@ -79,11 +78,6 @@ impl AppState {
             ("goal", goal),
             ("theme", ModeState::value(self.settings.theme_name())),
             ("mode", ModeState::value(screen_label(self.screen))),
-            (
-                "fullscreen",
-                ModeState::flag(self.screen == ScreenMode::Fullscreen),
-            ),
-            ("inline", ModeState::flag(self.screen == ScreenMode::Inline)),
         ];
         if let Some(model) = model {
             rows.push(("models", ModeState::value(model)));
