@@ -1877,3 +1877,141 @@ fn stale_history_keeps_tool_identity_and_live_result() -> Test {
     assert_eq!(text.text, answer);
     Ok(())
 }
+
+#[test]
+fn stale_history_merges_consumed_receipt_live_tool_and_assistant_text() -> Test {
+    use plasma_protocol::ToolContent;
+    use plasma_tui_core::{AppState, AssistantPart, MessageKind, ToolInput, ToolStatus};
+    use serde_json::json;
+
+    const SESSION: &str = "ses_1";
+    const PROMPT_ID: &str = "msg_combined_prompt";
+    const PROMPT: &str = "Keep this prompt once.";
+    const ANSWER: &str = "Answer recovered from history.";
+
+    fn parts(state: &AppState) -> Result<&[AssistantPart], Box<dyn std::error::Error>> {
+        let message = state
+            .transcript
+            .message(SESSION, "msg_a")
+            .ok_or("missing assistant message")?;
+        let MessageKind::Assistant(assistant) = &message.kind else {
+            return Err("expected an assistant message".into());
+        };
+        Ok(&assistant.content)
+    }
+
+    let mut state = ready();
+    start_assistant(&mut state)?;
+    send_json(
+        &mut state,
+        "evt_combined_prompt",
+        "session.inbox.enqueued",
+        1001.0,
+        json!({
+            "sessionID": SESSION, "inboxID": PROMPT_ID,
+            "item": { "type": "user", "payload": { "text": PROMPT }, "delivery": "steer" }
+        }),
+    )?;
+    assert!(state.transcript.message(SESSION, PROMPT_ID).is_none());
+
+    let generation = update(
+        &mut state,
+        Msg::SelectSession {
+            session_id: SESSION.into(),
+        },
+    )
+    .into_iter()
+    .find_map(|effect| match effect {
+        Effect::FetchMessages {
+            session_id,
+            generation,
+            cursor: None,
+            ..
+        } if session_id == SESSION => Some(generation),
+        _ => None,
+    })
+    .ok_or("expected a history fetch for the active session")?;
+    assert_eq!(state.active_session(), Some(SESSION));
+
+    consumed(&mut state, SESSION, PROMPT_ID)?;
+    assert!(state.transcript.message(SESSION, PROMPT_ID).is_some());
+    tool(&mut state, "combined", "shell", 1002.0)?;
+    let [AssistantPart::Tool(live)] = parts(&state)? else {
+        return Err("expected exactly one live tool before history arrives".into());
+    };
+    let [ToolContent::Text { text }] = live.content.as_slice() else {
+        return Err("expected one live text result".into());
+    };
+    assert_eq!(text, "ok");
+    let live = live.clone();
+
+    // The in-flight page can supply the answer, but not replace the live tool result.
+    let snapshot = serde_json::from_value(json!({
+        "id": "msg_a", "sessionID": SESSION, "type": "assistant",
+        "time": { "created": 1000.0 }, "agent": "build",
+        "model": { "id": "m", "providerID": "p" }, "finish": "stop",
+        "content": [
+            {
+                "type": "tool", "id": "call_combined", "name": "shell", "executed": true,
+                "time": { "created": 1002.0, "started": 1003.0, "completed": 1004.0 },
+                "state": {
+                    "status": "completed", "input": {},
+                    "content": [{ "type": "text", "text": "stale history output" }]
+                }
+            },
+            { "type": "text", "text": ANSWER }
+        ]
+    }))?;
+    update(
+        &mut state,
+        Msg::MessagesLoaded {
+            session_id: SESSION.into(),
+            generation,
+            messages: vec![user_message(PROMPT_ID, PROMPT, 1001.0)?, snapshot],
+            cursor: None,
+        },
+    );
+
+    assert_eq!(state.active_session(), Some(SESSION));
+    let mut copies = state
+        .transcript
+        .messages(SESSION)
+        .iter()
+        .filter(|message| message.id == PROMPT_ID);
+    let prompt = copies
+        .next()
+        .ok_or("missing consumed prompt after history")?;
+    assert!(matches!(&prompt.kind, MessageKind::User { text } if text == PROMPT));
+    assert!(
+        copies.next().is_none(),
+        "duplicated consumed prompt identity"
+    );
+    assert!(state.pending_prompts().is_empty());
+
+    let [AssistantPart::Tool(merged), AssistantPart::Text(answer)] = parts(&state)? else {
+        return Err("expected exactly one tool followed by the history answer".into());
+    };
+    assert_eq!(answer.text, ANSWER);
+    assert_eq!(merged.id, "call_combined");
+    assert_eq!(merged.id, live.id);
+    assert_eq!(merged.name, live.name);
+    assert_eq!(merged.status, ToolStatus::Completed);
+    assert_eq!(merged.status, live.status);
+    assert!(matches!(
+        (&merged.input, &live.input),
+        (ToolInput::Ready(after), ToolInput::Ready(before)) if after == before
+    ));
+    assert_eq!(merged.executed, live.executed);
+    assert_eq!(merged.metadata, live.metadata);
+    assert!(merged.error.is_none());
+    assert_eq!(merged.created, live.created);
+    assert_eq!(merged.started, live.started);
+    assert_eq!(merged.completed, live.completed);
+    let ([ToolContent::Text { text: after }], [ToolContent::Text { text: before }]) =
+        (merged.content.as_slice(), live.content.as_slice())
+    else {
+        return Err("expected exactly one unchanged text result".into());
+    };
+    assert_eq!(after, before);
+    Ok(())
+}
