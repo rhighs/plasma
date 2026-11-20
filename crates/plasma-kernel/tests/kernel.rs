@@ -3732,7 +3732,9 @@ async fn an_edit_of_an_unread_file_is_refused_until_it_is_read_even_after_a_rest
 }
 
 #[tokio::test]
-async fn an_external_change_to_a_read_file_gets_one_reminder() -> Test {
+async fn each_external_change_gets_one_reminder_before_editing() -> Test {
+    use std::io::Write;
+
     let e = env()?;
     let file = e.work.join("a.txt");
     std::fs::write(&file, "one\n")?;
@@ -3745,8 +3747,16 @@ async fn an_external_change_to_a_read_file_gets_one_reminder() -> Test {
         ),
         text("edited"),
         text("nothing changed"),
-        text("noticed"),
+        text("first append"),
         text("still once"),
+        text("second append"),
+        tool(
+            "c3",
+            "edit",
+            json!({"path": "a.txt", "old": "two", "new": "three"}),
+        ),
+        tool("c4", "read", json!({"path": "a.txt"})),
+        text("done"),
     ])
     .await?;
     let (k, sid, mut rx) = open(&e, allow_all(&e.data, &url)?).await?;
@@ -3754,25 +3764,38 @@ async fn an_external_change_to_a_read_file_gets_one_reminder() -> Test {
         k.prompt(&sid, r, p).await?;
         until(&mut rx, kind::TURN_FINISHED).await?;
     }
-    std::fs::write(&file, "changed by the user\n")?;
+    assert_eq!(std::fs::read_to_string(&file)?, "two\n");
+    let stamp = std::fs::metadata(&file)?.modified()?;
+    for (i, rid, line) in [(1, "r3", "first line"), (2, "r5", "second line")] {
+        let mut append = std::fs::File::options().append(true).open(&file)?;
+        writeln!(append, "{line}")?;
+        append.set_modified(stamp + Duration::from_secs(2 * i))?;
+        drop(append);
+        turn(&k, &mut rx, &sid, rid, "go on").await?;
+        if i == 1 {
+            turn(&k, &mut rx, &sid, "r4", "unchanged").await?;
+        }
+    }
+    let edited = "user edit\nfirst line\nsecond line\n";
+    std::fs::write(&file, edited)?;
     std::fs::File::options()
         .write(true)
         .open(&file)?
-        .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_000_000_000))?;
-    for (r, p) in [("r3", "go on"), ("r4", "and on")] {
-        k.prompt(&sid, r, p).await?;
-        until(&mut rx, kind::TURN_FINISHED).await?;
-    }
+        .set_modified(stamp + Duration::from_secs(1))?;
+    turn(&k, &mut rx, &sid, "r6", "attempt old edit then reread").await?;
 
     let b = bodies_of(&bodies)?;
-    assert_eq!(b.len(), 6);
     let reminder = "Files changed on disk. Re-read before editing:\n- a.txt";
-    let n = |body: &Value| {
-        body.to_string()
-            .matches("Files changed on disk. Re-read before editing:")
-            .count()
-    };
-    assert_eq!((n(&b[3]), n(&b[4]), n(&b[5])), (0, 1, 1));
+    // Requests include earlier notices as history; only a new change adds one.
+    let counts: Vec<_> = b
+        .iter()
+        .map(|body| {
+            body.to_string()
+                .matches("Files changed on disk. Re-read before editing:")
+                .count()
+        })
+        .collect();
+    assert_eq!(counts, [0, 0, 0, 0, 1, 1, 2, 3, 3, 3]);
     let msgs = k.reader().await?.messages(&sid)?.val;
     let parts: Vec<&Value> = msgs
         .iter()
@@ -3780,8 +3803,25 @@ async fn an_external_change_to_a_read_file_gets_one_reminder() -> Test {
         .filter(|p| p.data["text"] == reminder)
         .map(|p| &p.data)
         .collect();
-    assert_eq!(parts.len(), 1);
-    assert_eq!(parts[0]["synthetic"], true);
+    assert_eq!(parts.len(), 3);
+    assert!(parts.iter().all(|p| p["synthetic"] == true));
+    let tools = tool_parts(&k, &sid).await?;
+    assert_eq!(tools.len(), 4);
+    assert_eq!(tools[1]["status"], "completed", "{}", tools[1]);
+    assert_eq!(tools[2]["status"], "error", "{}", tools[2]);
+    assert!(
+        tools[2]["output"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("old text not found in a.txt")),
+        "{}",
+        tools[2]
+    );
+    assert_eq!(std::fs::read_to_string(&file)?, edited);
+    assert_eq!(tools[3]["status"], "completed", "{}", tools[3]);
+    assert_eq!(
+        tools[3]["output"],
+        "1\tuser edit\n2\tfirst line\n3\tsecond line\n"
+    );
     k.shutdown().await;
     Ok(())
 }
