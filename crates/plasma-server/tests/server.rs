@@ -209,6 +209,17 @@ impl Harness {
         bodies: Bodies,
         tune: impl FnOnce(&mut Config),
     ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::boot_with_store(cells, model, oauth, bodies, tune, |_, _| Ok(())).await
+    }
+
+    async fn boot_with_store(
+        cells: Vec<Cell>,
+        model: Option<&str>,
+        oauth: plasma_provider::OAuth,
+        bodies: Bodies,
+        tune: impl FnOnce(&mut Config),
+        seed: impl FnOnce(&std::path::Path, &std::path::Path) -> Test,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let tmp = tempfile::tempdir()?;
         let work = tmp.path().join("work");
         std::fs::create_dir_all(&work)?;
@@ -216,6 +227,7 @@ impl Harness {
         cfg.model = model.map(Into::into);
         cfg.skill_load = skill_dir;
         tune(&mut cfg);
+        seed(&tmp.path().join("data"), &work)?;
         let kernel = Kernel::open(&tmp.path().join("data"), cfg)?;
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let url = format!("http://{}/", listener.local_addr()?);
@@ -1965,6 +1977,316 @@ async fn shell_rejects_missing_ambiguous_and_invalid_commands() -> Test {
 }
 
 #[tokio::test]
+async fn foreground_shell_executes_in_the_session_directory_over_http() -> Test {
+    let h = Harness::start(vec![]).await?;
+    let result = async {
+        std::fs::write(h.work.join("shell-input"), "foreground-fixture\n")?;
+        let sid = h.session().await?;
+        let mut ev = h.events().await?;
+        tokio::time::timeout(WAIT, h.client.shell(&sid, "cat ./shell-input")).await??;
+        let e = tokio::time::timeout(WAIT, async {
+            loop {
+                let e = ev.next().await?;
+                if e.data["sessionID"] == sid
+                    && matches!(
+                        e.event_type.as_str(),
+                        "session.tool.success" | "session.tool.failed"
+                    )
+                {
+                    break Ok::<_, Box<dyn std::error::Error>>(e);
+                }
+            }
+        })
+        .await??;
+        Ok::<_, Box<dyn std::error::Error>>(e)
+    }
+    .await;
+    h.shutdown().await;
+
+    let e = result?;
+    assert_eq!(e.event_type, "session.tool.success", "{}", e.data);
+    let output = e.data["content"][0]["text"].as_str().unwrap_or_default();
+    assert!(output.contains("foreground-fixture"), "{output}");
+    assert!(output.contains("Exit code: 0"), "{output}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn background_shell_executes_and_completes_its_task_over_http() -> Test {
+    let h = Harness::start(vec![]).await?;
+    let result = async {
+        std::fs::write(h.work.join("shell-input"), "background-fixture\n")?;
+        let sid = h.session().await?;
+        let mut ev = h.events().await?;
+        tokio::time::timeout(WAIT, h.client.user_shell(&sid, "cat ./shell-input", true)).await??;
+        let task = tokio::time::timeout(WAIT, async {
+            loop {
+                let e = ev.next().await?;
+                let task = &e.data["task"];
+                if e.event_type == "task.updated"
+                    && task["parentID"] == sid
+                    && matches!(
+                        task["status"].as_str(),
+                        Some("completed" | "failed" | "cancelled")
+                    )
+                {
+                    break Ok::<_, Box<dyn std::error::Error>>(task.clone());
+                }
+            }
+        })
+        .await??;
+        Ok::<_, Box<dyn std::error::Error>>(task)
+    }
+    .await;
+    h.shutdown().await;
+
+    let task = result?;
+    assert_eq!(task["kind"], "shell");
+    assert_eq!(task["background"], true);
+    assert_eq!(task["status"], "completed", "{task}");
+    let output = task["result"].as_str().unwrap_or_default();
+    assert!(output.starts_with("exit 0\n"), "{output}");
+    assert!(output.contains("background-fixture"), "{output}");
+    Ok(())
+}
+
+async fn shell_task_event(
+    ev: &mut EventClient,
+    sid: &str,
+    matches_task: impl Fn(&Value) -> bool,
+) -> Result<plasma_protocol::TaskInfo, Box<dyn std::error::Error>> {
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let e = ev.next().await?;
+            let task = &e.data["task"];
+            if e.event_type == "task.updated"
+                && task["parentID"] == sid
+                && task["kind"] == "shell"
+                && matches_task(task)
+            {
+                return Ok(serde_json::from_value(task.clone())?);
+            }
+        }
+    })
+    .await?
+}
+
+#[tokio::test]
+async fn background_shell_failure_and_log_tail_are_retrievable_over_http() -> Test {
+    use plasma_protocol::TaskStatus;
+
+    let h = Harness::start(vec![]).await?;
+    let result = async {
+        let sid = h.session().await?;
+        let mut ev = h.events().await?;
+        tokio::time::timeout(
+            WAIT,
+            h.client.user_shell(
+                &sid,
+                "printf 'shell-stdout\\n'; printf 'shell-stderr\\n' >&2; exit 7",
+                true,
+            ),
+        )
+        .await??;
+        let terminal = shell_task_event(&mut ev, &sid, |task| {
+            matches!(
+                task["status"].as_str(),
+                Some("failed" | "completed" | "cancelled")
+            )
+        })
+        .await?;
+        let task = tokio::time::timeout(WAIT, h.client.task(&terminal.id)).await??;
+        assert_eq!(task.parent_id, sid);
+        assert_eq!(task.kind.as_deref(), Some("shell"));
+        assert!(task.background);
+        assert_eq!(task.status, TaskStatus::Failed);
+        assert_eq!(task.error.as_deref(), Some("exit 7"));
+        let output = task.result.as_deref().ok_or("missing shell result")?;
+        assert!(output.starts_with("exit 7\n"), "{output}");
+        assert!(output.contains("shell-stdout"), "{output}");
+        assert!(output.contains("shell-stderr"), "{output}");
+        // The task API returns a tail and a path, not the full log bytes.
+        assert!(
+            output.lines().any(|line| {
+                line.strip_prefix("full log: ")
+                    .is_some_and(|path| path.ends_with(&format!("{}.log", task.id)))
+            }),
+            "{output}"
+        );
+        Ok(())
+    }
+    .await;
+    h.shutdown().await;
+    result
+}
+
+#[tokio::test]
+async fn background_shell_cancellation_is_scoped_to_its_task_over_http() -> Test {
+    use plasma_protocol::TaskStatus;
+
+    let h = Harness::start(vec![]).await?;
+    let result = async {
+        let first = h.session().await?;
+        let second = h.session().await?;
+        let mut ev = h.events().await?;
+        for sid in [&first, &second] {
+            tokio::time::timeout(WAIT, h.client.user_shell(sid, "exec sleep 60", true)).await??;
+        }
+        let a = shell_task_event(&mut ev, &first, |task| task["status"] == "running").await?;
+        let b = shell_task_event(&mut ev, &second, |task| task["status"] == "running").await?;
+        assert_ne!(a.id, b.id);
+
+        tokio::time::timeout(WAIT, h.client.cancel_task(&a.id)).await??;
+        let cancelled = shell_task_event(&mut ev, &first, |task| {
+            task["id"] == a.id && task["status"] == "cancelled"
+        })
+        .await?;
+        assert_eq!(cancelled.error.as_deref(), Some("cancelled"));
+        for (sid, id, expected) in [
+            (&first, &a.id, TaskStatus::Cancelled),
+            (&second, &b.id, TaskStatus::Running),
+        ] {
+            let tasks = tokio::time::timeout(WAIT, h.client.tasks(sid)).await??;
+            assert_eq!(tasks.len(), 1, "{tasks:?}");
+            assert_eq!(&tasks[0].id, id);
+            assert_eq!(&tasks[0].parent_id, sid);
+            assert_eq!(tasks[0].status, expected);
+        }
+        tokio::time::timeout(WAIT, h.client.cancel_task(&b.id)).await??;
+        shell_task_event(&mut ev, &second, |task| {
+            task["id"] == b.id && task["status"] == "cancelled"
+        })
+        .await?;
+        Ok(())
+    }
+    .await;
+    h.shutdown().await;
+    result
+}
+
+#[tokio::test]
+async fn read_only_cascade_session_rejects_both_shell_modes_over_http() -> Test {
+    const SID: &str = "ses_read_only";
+    let h = Harness::boot_with_store(
+        vec![],
+        None,
+        Default::default(),
+        Bodies::default(),
+        |_| {},
+        |data, work| {
+            let mut store = plasma_store::Store::open(data)?;
+            store.append(vec![plasma_store::NewEvent {
+                id: "cascade-child-created".into(),
+                aggregate_id: SID.into(),
+                kind: plasma_store::kind::SESSION_CREATED.into(),
+                version: 1,
+                data: json!({
+                    "title": "Read-only Cascade child",
+                    "directory": work,
+                    "cascade_read_only": true,
+                }),
+            }])?;
+            Ok(())
+        },
+    )
+    .await?;
+    let result = async {
+        for field in ["command", "backgroundCommand"] {
+            let (code, body) = tokio::time::timeout(
+                WAIT,
+                status(
+                    &h,
+                    Method::POST,
+                    &format!("api/session/{SID}/shell"),
+                    Some(json!({(field): "printf denied > shell-denied"})),
+                ),
+            )
+            .await??;
+            assert_eq!(code, 400, "{field}: {body}");
+            assert_eq!(body["message"], "Cascade agents cannot run shell commands");
+        }
+        assert!(!h.work.join("shell-denied").exists());
+        assert!(
+            tokio::time::timeout(WAIT, h.client.tasks(SID))
+                .await??
+                .is_empty()
+        );
+        Ok(())
+    }
+    .await;
+    h.shutdown().await;
+    result
+}
+
+#[tokio::test]
+async fn a_full_session_queue_does_not_block_another_sessions_shell() -> Test {
+    let h = Harness::start_with(vec![hang("holding the turn")], |cfg| cfg.queue = 1).await?;
+    let result = async {
+        let first = h.session().await?;
+        let second = h.session().await?;
+        let mut ev = h.events().await?;
+        tokio::time::timeout(WAIT, h.prompt(&first, "active", "Hold this turn")).await??;
+        until(&mut ev, "session.text.delta").await?;
+        tokio::time::timeout(WAIT, h.prompt(&first, "waiting", "Queue this prompt")).await??;
+
+        let (code, body) = tokio::time::timeout(
+            WAIT,
+            status(
+                &h,
+                Method::POST,
+                &format!("api/session/{first}/shell"),
+                Some(json!({"backgroundCommand": "printf blocked > shell-blocked"})),
+            ),
+        )
+        .await??;
+        assert_eq!(code, 409, "{body}");
+        assert_eq!(
+            body["message"],
+            format!("prompt queue is full for session {first}"),
+        );
+
+        tokio::time::timeout(
+            WAIT,
+            h.client
+                .user_shell(&second, "printf other-session-output", true),
+        )
+        .await??;
+        let other = shell_task_event(&mut ev, &second, |task| {
+            matches!(
+                task["status"].as_str(),
+                Some("completed" | "failed" | "cancelled")
+            )
+        })
+        .await?;
+        assert_eq!(other.status, plasma_protocol::TaskStatus::Completed);
+        assert!(
+            other
+                .result
+                .as_deref()
+                .unwrap_or_default()
+                .contains("other-session-output")
+        );
+        assert!(
+            tokio::time::timeout(WAIT, h.client.tasks(&first))
+                .await??
+                .is_empty()
+        );
+        assert!(!h.work.join("shell-blocked").exists());
+
+        tokio::time::timeout(WAIT, h.client.cancel_inbox(&first, "waiting")).await??;
+        assert!(
+            tokio::time::timeout(WAIT, h.client.interrupt(&first))
+                .await??
+                .interrupted
+        );
+        Ok(())
+    }
+    .await;
+    h.shutdown().await;
+    result
+}
+
+#[tokio::test]
 #[allow(clippy::unwrap_used)]
 async fn context_breakdown_matches_retained_request() -> Test {
     let h = Harness::start_with(
@@ -2370,6 +2692,20 @@ async fn session_tree_keeps_ancestors_outside_the_result_limit()
             ..Default::default()
         })
         .await?;
+
+    // Session writes can share a millisecond. Ensure the child takes the
+    // only result slot without depending on the server's tie-breaker.
+    let root_updated = h.client.session(&root).await?.time.updated;
+    tokio::time::timeout(WAIT, async {
+        while h.client.session(&child).await?.time.updated <= root_updated {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            h.kernel.set_title(&child, "tree child").await?;
+        }
+        Ok::<(), Box<dyn std::error::Error>>(())
+    })
+    .await
+    .map_err(|_| "child session did not become newer than its root")??;
+
     let flat = h.client.sessions(&SessionListQuery::default()).await?;
     assert_eq!(flat.data.len(), 1);
     assert_eq!(flat.data[0].id, root);

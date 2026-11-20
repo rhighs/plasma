@@ -4,6 +4,9 @@ All notable changes to Plasma. Generated from conventional commits with `git cli
 
 ## [Unreleased]
 
+- **tui:** Preserve independently retyped drafts when an earlier submission with identical text is admitted late.
+- **kernel:** Cancel background shell commands when deleting their local session, even if they detach during deletion.
+- **tui:** Restore attached ancestry and descendant request queues on reconnect without reviving detached branches or duplicating pending queue reads. Retry stale permission and form reads only for sessions still in scope.
 - **skills:** Discover `SKILL.md` folders under `~/.plasma/skills` and `.plasma/skills` as slash commands. The frontmatter name defaults to the folder name. Global skills need no approval; project skills require local `plasma skill approve <folder>` and reapproval after bundle changes. Project skills can't override built-in or global commands.
 - **tui:** Show `Loading skill /name…` below the invocation, then update the line when loading succeeds, fails or is canceled. Keep the skill body collapsed by default.
 - **tui:** Keep the Tasks picker open with nothing selected when its selected session disappears. Enter no longer opens an unrelated child when the focused agent is gone or has no session.

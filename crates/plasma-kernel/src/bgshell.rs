@@ -10,6 +10,11 @@ use crate::{Kernel, id, now};
 
 type ToolResult = Result<Output, ToolError>;
 
+#[cfg(test)]
+tokio::task_local! {
+    pub(crate) static BEFORE_DELETE_RUN: Box<dyn Fn() + Send + Sync>;
+}
+
 const SLEEP_MSG: &str = "not run: a background task is running and you will be notified when it ends. Do not sleep; end your turn or use run_in_background.";
 
 fn title(cmd: &str) -> String {
@@ -225,7 +230,110 @@ impl Kernel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Config, Run};
+    use crate::{Config, NewSession, Run};
+
+    #[tokio::test]
+    async fn deleting_a_session_cancels_a_shell_registered_at_the_handoff()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let k = Kernel::open(
+            dir.path(),
+            Config::new(Vec::new(), dir.path().join("creds")),
+        )?;
+        let sid = k
+            .create(NewSession {
+                directory: dir.path().display().to_string(),
+                ..Default::default()
+            })
+            .await?;
+        let turn = CancellationToken::new();
+        k.runs().insert(
+            sid.clone(),
+            Run {
+                cancel: Some(turn.clone()),
+                ..Run::default()
+            },
+        );
+
+        let task = k.shell_task(&sid, &serde_json::json!({"command": "printf harmless"}));
+        let detached = CancellationToken::new();
+        let register = {
+            let k = k.clone();
+            let sid = sid.clone();
+            let detached = detached.clone();
+            Box::new(move || {
+                k.track(&task, &detached);
+                assert!(k.detach_shell(&sid, || Ok(())).is_ok());
+            })
+        };
+        // Complete registration and handoff at the point where deletion used to
+        // have already swept live tasks, without relying on thread scheduling.
+        BEFORE_DELETE_RUN.scope(register, k.delete(&sid)).await?;
+        assert!(!turn.is_cancelled(), "handoff consumes the turn token");
+        assert!(
+            detached.is_cancelled(),
+            "deletion must cancel the task token"
+        );
+
+        k.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn deletion_before_shell_registration_prevents_spawn()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let k = Kernel::open(
+            dir.path(),
+            Config::new(Vec::new(), dir.path().join("creds")),
+        )?;
+        let sid = k
+            .create(NewSession {
+                directory: dir.path().display().to_string(),
+                ..Default::default()
+            })
+            .await?;
+        let turn = CancellationToken::new();
+        let release = CancellationToken::new();
+        let wait_for_release = release.clone();
+        k.runs().insert(
+            sid.clone(),
+            Run {
+                cancel: Some(turn.clone()),
+                task: Some(tokio::spawn(async move {
+                    wait_for_release.cancelled().await;
+                })),
+                ..Run::default()
+            },
+        );
+
+        let task = k.shell_task(&sid, &serde_json::json!({"command": "printf harmless"}));
+        let detached = CancellationToken::new();
+        let deletion = k.delete(&sid);
+        tokio::pin!(deletion);
+        // Poll deletion through its task sweep, but hold the turn open so
+        // detach must reject the existing run with its turn token removed.
+        tokio::select! {
+            biased;
+            result = &mut deletion => panic!("deletion finished before the turn: {result:?}"),
+            () = turn.cancelled() => {}
+        }
+        k.track(&task, &detached);
+        assert!(!detached.is_cancelled(), "registration missed the sweep");
+        let mut spawned = false;
+        let result = k.detach_shell(&sid, || {
+            spawned = true;
+            Ok(())
+        });
+        assert!(matches!(result, Err(ToolError::Cancelled)));
+        assert!(!spawned, "a shell must not spawn after deletion starts");
+
+        k.live_tasks().remove(&task.id);
+        release.cancel();
+        deletion.await?;
+        k.shutdown().await;
+        Ok(())
+    }
 
     #[tokio::test]
     async fn an_interrupt_at_the_detach_boundary_prevents_spawn()

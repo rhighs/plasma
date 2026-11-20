@@ -721,7 +721,8 @@ impl Kernel {
     /// Stops the session's turn, drops its queue, then deletes it.
     pub async fn delete(&self, sid: &str) -> Result<()> {
         self.session(sid)?;
-        self.cancel_children(sid);
+        #[cfg(test)]
+        let _ = bgshell::BEFORE_DELETE_RUN.try_with(|f| f());
         let task = {
             let mut runs = self.runs();
             let run = runs.entry(sid.to_owned()).or_default();
@@ -736,6 +737,9 @@ impl Kernel {
             }
             run.task.take()
         };
+        // Shell startup registers its task before taking the runs lock to
+        // detach. Close that handoff before sweeping the registered tasks.
+        self.cancel_children(sid);
         if let Some(t) = task {
             let _ = t.await;
         }
