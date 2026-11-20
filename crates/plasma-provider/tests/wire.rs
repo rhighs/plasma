@@ -351,6 +351,18 @@ async fn error_frames_and_truncation_are_classified() -> Test {
     let (out, _) = replay(Wire::Anthropic, vec![cut], &request()).await?;
     assert!(matches!(out.last(), Some(Err(Error::Truncated))), "{out:?}");
 
+    // Cut inside the last frame's JSON, so the final `data:` line does not parse.
+    let mut cut = fixture("anthropic.sse")?.concat();
+    let end = String::from_utf8_lossy(&cut)
+        .find("event: message_delta")
+        .ok_or("fixture")?;
+    cut.truncate(end + 30);
+    let (out, _) = replay(Wire::Anthropic, vec![cut], &request()).await?;
+    assert!(
+        matches!(out.last(), Some(Err(e @ Error::Truncated)) if e.retryable()),
+        "{out:?}"
+    );
+
     for (kind, code, retry) in [
         ("rate_limit_error", "429", true),
         ("invalid_request_error", "400", false),
