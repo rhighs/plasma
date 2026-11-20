@@ -492,9 +492,115 @@ struct View {
     trail: Trail,
     /// The `@` query the last file lookup was sent for.
     file_query: Option<String>,
-    /// The agent row the arrows moved to.
-    agent_focus: Option<usize>,
+    /// The agent identity the arrows moved to, even if the row has disappeared.
+    agent_focus: Option<AgentFocus>,
     agent_scroll: Option<usize>,
+}
+
+#[derive(Debug, Clone)]
+enum AgentFocus {
+    Session(String),
+    Task(String),
+}
+
+impl View {
+    fn key_context(&self, state: &AppState, workflow: WorkflowInput) -> KeyContext {
+        let mut context = key_context(state, self.popup.is_some(), workflow);
+        context.slash_popup = context.popup
+            && self
+                .popup
+                .as_ref()
+                .is_some_and(|popup| popup.kind == composer::PopupKind::Slash);
+        context
+    }
+
+    fn focus_agent(&mut self, panel: &agents::AgentPanel, idx: Option<usize>) {
+        self.agent_focus = idx.and_then(|idx| {
+            let row = panel.agents.get(idx)?;
+            if let Some(id) = &row.session_id {
+                Some(AgentFocus::Session(id.clone()))
+            } else {
+                row.task_id.clone().map(AgentFocus::Task)
+            }
+        });
+        self.agent_scroll = None;
+    }
+
+    fn agent_index(&self, panel: &agents::AgentPanel) -> Option<usize> {
+        let focus = self.agent_focus.as_ref()?;
+        panel.agents.iter().position(|row| match focus {
+            AgentFocus::Session(id) => row.session_id.as_ref() == Some(id),
+            AgentFocus::Task(id) => row.task_id.as_ref() == Some(id),
+        })
+    }
+
+    fn focused_agent_session<'a>(&self, panel: &'a agents::AgentPanel) -> Option<&'a str> {
+        panel
+            .agents
+            .get(self.agent_index(panel)?)?
+            .session_id
+            .as_deref()
+    }
+
+    /// Outer `Some` owns the action, even when there is no session to open.
+    fn agent_open_target(&self, state: &AppState, action: &Action) -> Option<Option<String>> {
+        match action {
+            Action::OpenChild => Some(if self.agent_focus.is_some() {
+                self.focused_agent_session(&agents::panel(state))
+                    .map(str::to_owned)
+            } else {
+                transcript::newest_child(state)
+            }),
+            Action::OverlayAccept => {
+                let surface = state.overlays.top_surface()?;
+                if surface.kind() != Overlay::Agents {
+                    return None;
+                }
+                Some(
+                    surface_rows(state, surface)
+                        .items()
+                        .get(surface.selected())
+                        .map(|row| row.id.clone()),
+                )
+            }
+            _ => None,
+        }
+    }
+}
+
+fn update_preserving_agent_selection(state: &mut AppState, msg: Msg) -> Vec<Effect> {
+    let rows_may_change = match &msg {
+        Msg::Event(event) => {
+            event.event_type == "task.updated" || event.event_type.starts_with("session.")
+        }
+        Msg::SessionLoaded(_) | Msg::SessionsLoaded(_) | Msg::TasksLoaded { .. } => true,
+        _ => false,
+    };
+    if !rows_may_change {
+        return update(state, msg);
+    }
+    let selected = state.overlays.surface(Overlay::Agents).and_then(|surface| {
+        let rows = surface_rows(state, surface);
+        let row = rows.items().get(surface.selected())?;
+        Some((state.active_session()?.to_owned(), row.id.clone()))
+    });
+    let effects = update(state, msg);
+    if let Some((parent, id)) = selected
+        && state.active_session() == Some(parent.as_str())
+        && let Some(surface) = state.overlays.surface(Overlay::Agents)
+    {
+        let rows = surface_rows(state, surface);
+        if let Some(idx) = rows.items().iter().position(|row| row.id == id) {
+            let delta = idx as isize - surface.selected().min(rows.items().len() - 1) as isize;
+            if let Some(surface) = state.overlays.surface_mut(Overlay::Agents) {
+                surface.move_selection(delta, rows.items().len());
+            }
+        } else if let Some(surface) = state.overlays.surface_mut(Overlay::Agents) {
+            // Keep the picker owning Enter, but don't select the row now at that index.
+            surface.clear_selection();
+        }
+    }
+    effects
 }
 
 /// The running client.
@@ -934,10 +1040,12 @@ impl Runtime {
                 if self.last_width >= 20
                     && !self.history_view
                     && !context.popup
-                    && self.view.agent_focus.is_none()
                     && action == Some(Action::Insert('\t'))
                     && self.state.prompt_suggestion().is_some()
+                    && (self.view.agent_focus.is_none()
+                        || self.view.agent_index(&agents::panel(&self.state)).is_none())
                 {
+                    self.view.agent_focus = None;
                     self.send(Msg::AcceptPromptSuggestion);
                     return;
                 }
@@ -966,18 +1074,7 @@ impl Runtime {
     }
 
     fn context(&self) -> KeyContext {
-        let mut context = key_context(
-            &self.state,
-            self.view.popup.is_some(),
-            self.workflow_input(),
-        );
-        context.slash_popup = context.popup
-            && self
-                .view
-                .popup
-                .as_ref()
-                .is_some_and(|popup| popup.kind == composer::PopupKind::Slash);
-        context
+        self.view.key_context(&self.state, self.workflow_input())
     }
 
     fn workflow_input(&self) -> WorkflowInput {
@@ -1069,13 +1166,9 @@ impl Runtime {
                     return;
                 }
                 Action::Submit => {
-                    if let Some(session_id) = self
-                        .view
-                        .agent_focus
-                        .and_then(|index| agents::panel(&self.state).agents.get(index).cloned())
-                        .and_then(|agent| agent.session_id)
-                    {
-                        self.open_session(session_id);
+                    let panel = agents::panel(&self.state);
+                    if let Some(session_id) = self.view.focused_agent_session(&panel) {
+                        self.open_session(session_id.to_owned());
                     }
                     return;
                 }
@@ -1172,17 +1265,6 @@ impl Runtime {
             Action::ToggleShell => {
                 self.state.composer.editor_mut().toggle_shell();
                 self.dirty = true;
-            }
-            Action::OpenChild => {
-                let focused = self
-                    .view
-                    .agent_focus
-                    .take()
-                    .and_then(|index| agents::panel(&self.state).agents.into_iter().nth(index))
-                    .and_then(|agent| agent.session_id);
-                if let Some(child) = focused.or_else(|| transcript::newest_child(&self.state)) {
-                    self.open_session(child);
-                }
             }
             Action::OpenAgents => self.push(Overlay::Agents),
             Action::OpenSessions => self.push(Overlay::Sessions),
@@ -1328,20 +1410,13 @@ impl Runtime {
                 }
                 self.dirty = true;
             }
-            Action::OverlayAccept => {
-                // Opening a child from the agents list is a drill-down: escape
-                // must return to the parent, so the runtime owns the stack.
-                if let Some(surface) = self.state.overlays.top_surface()
-                    && surface.kind() == Overlay::Agents
-                {
-                    let row = surface_rows(&self.state, surface)
-                        .items()
-                        .get(surface.selected())
-                        .map(|row| row.id.clone());
-                    if let Some(session_id) = row {
+            Action::OpenChild | Action::OverlayAccept => {
+                // The runtime owns these drill-downs so Escape returns to the parent.
+                if let Some(target) = self.view.agent_open_target(&self.state, &action) {
+                    if let Some(session_id) = target {
                         self.open_session(session_id);
-                        return;
                     }
+                    return;
                 }
                 // Any list that opens a session — the stems list or the
                 // sessions list, where a stem's run also appears — is a
@@ -1538,25 +1613,17 @@ impl Runtime {
             self.send(Msg::OverlayMove { delta });
             return;
         }
-        // Down from an empty draft moves focus into the agents;
-        // up from the first of them returns to the draft.
+        // Down from an empty draft moves focus into the agents.
         let panel = agents::panel(&self.state);
-        let agents = panel.agents.len();
-        let focus = match self.view.agent_focus {
-            Some(_) if agents == 0 => None,
-            Some(0) if delta < 0 => None,
-            Some(focus) => Some(focus.saturating_add_signed(delta).min(agents - 1)),
-            None if delta > 0
-                && panel.agents.len() > 1
-                && self.state.composer.draft().is_empty() =>
-            {
-                Some(agents::window(&panel, None, self.view.agent_scroll).start)
-            }
-            None if delta < 0 => return self.edit(|editor| editor.move_up_or_history()),
-            None => return self.edit(|editor| editor.move_down_or_history()),
+        let focus = if delta > 0 && panel.agents.len() > 1 && self.state.composer.draft().is_empty()
+        {
+            Some(agents::window(&panel, None, self.view.agent_scroll).start)
+        } else if delta < 0 {
+            return self.edit(|editor| editor.move_up_or_history());
+        } else {
+            return self.edit(|editor| editor.move_down_or_history());
         };
-        self.view.agent_focus = focus;
-        self.view.agent_scroll = None;
+        self.view.focus_agent(&panel, focus);
         self.dirty = true;
     }
 
@@ -1571,7 +1638,11 @@ impl Runtime {
             Some(WheelTarget::Transcript) => self.scroll_transcript(delta),
             Some(WheelTarget::Agents) => {
                 let panel = agents::panel(&self.state);
-                let shown = agents::window(&panel, self.view.agent_focus, self.view.agent_scroll);
+                let shown = agents::window(
+                    &panel,
+                    self.view.agent_index(&panel),
+                    self.view.agent_scroll,
+                );
                 self.view.agent_scroll = Some(shown.start.saturating_add_signed(delta));
                 self.dirty = true;
             }
@@ -1797,13 +1868,16 @@ impl Runtime {
     }
 
     fn move_agent(&mut self, delta: isize) {
-        let count = agents::panel(&self.state).agents.len();
-        self.view.agent_focus = self
+        let panel = agents::panel(&self.state);
+        let focus = self
             .view
-            .agent_focus
-            .filter(|_| count > 0)
-            .map(|index| index.saturating_add_signed(delta).min(count - 1));
-        self.view.agent_scroll = None;
+            .agent_index(&panel)
+            .map(|idx| idx.saturating_add_signed(delta).min(panel.agents.len() - 1))
+            .or_else(|| {
+                (delta > 0 && panel.agents.len() > 1)
+                    .then(|| agents::window(&panel, None, self.view.agent_scroll).start)
+            });
+        self.view.focus_agent(&panel, focus);
         self.dirty = true;
     }
 
@@ -1814,10 +1888,12 @@ impl Runtime {
         self.switch_session(session_id.clone());
         self.view.popup = None;
         self.view.popup_dismissed = true;
-        self.view.agent_focus = agents::panel(&self.state)
+        let panel = agents::panel(&self.state);
+        let idx = panel
             .agents
             .iter()
             .position(|agent| agent.session_id.as_deref() == Some(session_id.as_str()));
+        self.view.focus_agent(&panel, idx);
     }
 
     fn switch_session(&mut self, session_id: String) {
@@ -1861,7 +1937,7 @@ impl Runtime {
         if let Some(drafts) = &mut self.drafts {
             drafts.acknowledge(&mut self.state, receipt.as_ref().unwrap_or(&msg));
         }
-        let mut effects = update(&mut self.state, msg);
+        let mut effects = update_preserving_agent_selection(&mut self.state, msg);
         if let Some(drafts) = &mut self.drafts {
             for effect in &effects {
                 drafts.stage(&mut self.state, effect, before.as_ref());
@@ -1901,6 +1977,8 @@ impl Runtime {
         }
         let active_after = self.state.active_session().map(str::to_string);
         if active_after != active_before {
+            self.view.agent_focus = None;
+            self.view.agent_scroll = None;
             #[cfg(unix)]
             self.incident.reset_cursor();
             if let Some(drafts) = &mut self.drafts {
@@ -2296,7 +2374,7 @@ impl Runtime {
         self.popup_area = popup_area(area, view.rule.y, screen.popup.len());
         self.agent_hits = agent_hits(
             &panel,
-            self.view.agent_focus,
+            self.view.agent_index(&panel),
             self.view.agent_scroll,
             view.agents,
             screen.agents.len(),
@@ -2489,9 +2567,11 @@ impl Runtime {
                     self.theme,
                 )
             });
+        let panel = agents::panel(&self.state);
+        let agent_index = self.view.agent_index(&panel);
         let agents = agents::panel_lines(
-            &agents::panel(&self.state),
-            self.view.agent_focus,
+            &panel,
+            agent_index,
             self.view.agent_scroll,
             now,
             width,
@@ -2537,13 +2617,13 @@ impl Runtime {
                     width,
                     rows,
                     self.theme,
-                    self.view.agent_focus.is_none(),
+                    agent_index.is_none(),
                     self.caret.0,
                 ),
                 if let Some(text) = self.state.prompt_suggestion().filter(|_| {
                     width >= 20
                         && !self.history_view
-                        && self.view.agent_focus.is_none()
+                        && agent_index.is_none()
                         && self.view.popup.is_none()
                 }) {
                     layout::clip_line(
@@ -3622,6 +3702,236 @@ mod mouse_tests {
     }
 
     #[test]
+    fn agent_focus_follows_the_same_session_when_a_sibling_finishes() {
+        let mut state = AppState::default();
+        update(
+            &mut state,
+            Msg::SelectSession {
+                session_id: "parent".into(),
+            },
+        );
+        for (idx, id) in ["left", "target", "right"].into_iter().enumerate() {
+            state
+                .workflow
+                .apply_task(&agent_task(id, TaskStatus::Running, idx as f64));
+        }
+        let mut view = View::default();
+        view.focus_agent(&agents::panel(&state), Some(2));
+
+        state
+            .workflow
+            .apply_task(&agent_task("left", TaskStatus::Completed, 4.0));
+        let panel = agents::panel(&state);
+        assert_eq!(view.agent_index(&panel), Some(1));
+        assert_eq!(view.focused_agent_session(&panel), Some("target"));
+
+        state
+            .workflow
+            .apply_task(&agent_task("target", TaskStatus::Completed, 5.0));
+        let panel = agents::panel(&state);
+        assert_eq!(view.agent_index(&panel), None);
+        assert_eq!(view.focused_agent_session(&panel), None);
+    }
+
+    #[test]
+    fn tasks_picker_keeps_the_selected_session_when_a_task_update_reorders_rows() {
+        let mut state = AppState::default();
+        update(
+            &mut state,
+            Msg::SelectSession {
+                session_id: "parent".into(),
+            },
+        );
+        state
+            .workflow
+            .apply_task(&agent_task("target", TaskStatus::Running, 1.0));
+        state
+            .workflow
+            .apply_task(&agent_task("other", TaskStatus::Running, 2.0));
+        state.overlays.push(Overlay::Agents);
+        state
+            .overlays
+            .top_surface_mut()
+            .unwrap()
+            .move_selection(1, 2);
+
+        update_preserving_agent_selection(
+            &mut state,
+            Msg::TasksLoaded {
+                session_id: "parent".into(),
+                tasks: vec![agent_task("target", TaskStatus::Completed, 3.0)],
+            },
+        );
+        let surface = state.overlays.top_surface().unwrap();
+        assert_eq!(surface.selected(), 0);
+        assert_eq!(surface_rows(&state, surface).items()[0].id, "target");
+    }
+
+    #[test]
+    fn tasks_picker_enter_never_opens_a_replacement() {
+        let mut state = AppState::default();
+        update(
+            &mut state,
+            Msg::SelectSession {
+                session_id: "parent".into(),
+            },
+        );
+        let other = agent_task("other", TaskStatus::Running, 1.0);
+        state.workflow.apply_task(&other);
+        state
+            .workflow
+            .apply_task(&agent_task("target", TaskStatus::Running, 2.0));
+        state.overlays.push(Overlay::Agents);
+        let surface = state.overlays.top_surface().unwrap();
+        assert_eq!(
+            surface_rows(&state, surface).items()[surface.selected()].id,
+            "target"
+        );
+
+        for _ in 0..2 {
+            update_preserving_agent_selection(
+                &mut state,
+                Msg::TasksLoaded {
+                    session_id: "parent".into(),
+                    tasks: vec![other.clone()],
+                },
+            );
+        }
+
+        assert_eq!(transcript::newest_child(&state).as_deref(), Some("other"));
+        let view = View::default();
+        let enter = enter_action(&state, &view);
+        assert_eq!(enter, Action::OverlayAccept);
+        assert_eq!(view.agent_open_target(&state, &enter), Some(None));
+
+        let theme = Theme::new(
+            crate::theme::ColorTier::Mono,
+            crate::theme::GlyphTier::Ascii,
+            false,
+        );
+        let picker = overlays::view(&state, 3.0, 80, theme).unwrap();
+        let row = &picker.lines[0];
+        assert!(row.spans.iter().any(|span| span.content.contains("other")));
+        assert_eq!(row.spans[0].content, overlays::marker(false, theme));
+        assert_eq!(
+            view.agent_open_target(&state, &enter_action(&state, &view)),
+            Some(None)
+        );
+
+        update(&mut state, Msg::OverlayMove { delta: 1 });
+        assert_eq!(
+            view.agent_open_target(&state, &enter_action(&state, &view)),
+            Some(Some("other".into()))
+        );
+    }
+
+    #[test]
+    fn agent_enter_falls_back_only_without_a_focused_identity() {
+        let mut state = AppState::default();
+        update(
+            &mut state,
+            Msg::SelectSession {
+                session_id: "parent".into(),
+            },
+        );
+        state
+            .workflow
+            .apply_task(&agent_task("other", TaskStatus::Running, 1.0));
+        state
+            .workflow
+            .apply_task(&agent_task("target", TaskStatus::Running, 2.0));
+        let mut task_only = agent_task("task-only", TaskStatus::Running, 3.0);
+        task_only.session_id = None;
+        state.workflow.apply_task(&task_only);
+        let mut view = View::default();
+        let enter = enter_action(&state, &view);
+        assert_eq!(enter, Action::OpenChild);
+        assert_eq!(
+            view.agent_open_target(&state, &enter),
+            Some(Some("target".into()))
+        );
+
+        let theme = Theme::new(
+            crate::theme::ColorTier::Mono,
+            crate::theme::GlyphTier::Ascii,
+            false,
+        );
+        let panel = agents::panel(&state);
+        view.focus_agent(&panel, Some(1));
+        assert_eq!(
+            view.agent_open_target(&state, &enter),
+            Some(Some("other".into()))
+        );
+
+        view.focus_agent(&panel, Some(3));
+        assert!(matches!(&view.agent_focus, Some(AgentFocus::Task(id)) if id == &task_only.id));
+        assert_eq!(view.agent_index(&panel), Some(3));
+        assert_eq!(view.agent_open_target(&state, &enter), Some(None));
+        let lines = agents::panel_lines(&panel, view.agent_index(&panel), None, 3.0, 80, theme);
+        assert!(
+            !lines
+                .iter()
+                .flat_map(|line| &line.spans)
+                .any(|span| span.content.contains("enter open"))
+        );
+
+        // Make the fallback a different child from the disappearing session.
+        let mut waiting = agent_task("other", TaskStatus::Running, 1.0);
+        waiting.status = TaskStatus::Waiting;
+        waiting.time.updated = 4.0;
+        state.workflow.apply_task(&waiting);
+
+        for (idx, task) in [
+            (3, task_only),
+            (2, agent_task("target", TaskStatus::Running, 2.0)),
+        ] {
+            view.focus_agent(&agents::panel(&state), Some(idx));
+            assert_eq!(view.agent_index(&agents::panel(&state)), Some(idx));
+            let mut completed = task;
+            completed.status = TaskStatus::Completed;
+            completed.time.updated = 4.0;
+            state.workflow.apply_task(&completed);
+
+            assert_eq!(transcript::newest_child(&state).as_deref(), Some("other"));
+            assert_eq!(
+                view.agent_open_target(&state, &enter_action(&state, &view)),
+                Some(None)
+            );
+
+            let panel = agents::panel(&state);
+            let index = view.agent_index(&panel);
+            assert_eq!(index, None);
+            assert!(!agents::panel_lines(&panel, index, None, 4.0, 80, theme).is_empty());
+            assert_eq!(
+                view.agent_open_target(&state, &enter_action(&state, &view)),
+                Some(None)
+            );
+        }
+    }
+
+    fn enter_action(state: &AppState, view: &View) -> Action {
+        use ratatui::crossterm::event::{KeyCode, KeyModifiers};
+        KeyState::default()
+            .dispatch(
+                KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+                &KeyMap::default(),
+                &view.key_context(state, WorkflowInput::None),
+            )
+            .unwrap()
+    }
+
+    fn agent_task(id: &str, status: TaskStatus, updated: f64) -> plasma_protocol::TaskInfo {
+        let mut task: plasma_protocol::TaskInfo = serde_json::from_value(serde_json::json!({
+            "id": format!("task_{id}"), "parentID": "parent", "sessionID": id,
+            "title": id, "status": "running", "dependencies": [], "background": false,
+            "time": { "created": updated, "updated": updated }
+        }))
+        .unwrap();
+        task.status = status;
+        task
+    }
+
+    #[test]
     fn agent_hit_rows_follow_window_and_clipping() {
         let panel = agents::AgentPanel {
             agents: (0..10)
@@ -3636,6 +3946,7 @@ mod mouse_tests {
                     output: None,
                     activity: None,
                     session_id: (i != 3).then(|| i.to_string()),
+                    task_id: None,
                     branch: String::new(),
                     current: false,
                 })

@@ -37,6 +37,7 @@ pub struct AgentRow {
     pub activity: Option<String>,
     /// The child session the agent runs in.
     pub session_id: Option<String>,
+    pub task_id: Option<String>,
     /// The tree drawn before a nested agent, such as `│  └─ `.
     pub branch: String,
     pub current: bool,
@@ -198,6 +199,7 @@ pub fn panel(state: &AppState) -> AgentPanel {
                     .then(|| activity(state, root))
                     .flatten(),
                 session_id: Some(root.to_string()),
+                task_id: None,
                 branch: String::new(),
                 current: root == active,
             },
@@ -277,6 +279,7 @@ fn collect(
                 .filter(|_| live(task.status))
                 .and_then(|session_id| activity(state, session_id)),
             session_id: task.session_id.clone(),
+            task_id: Some(task.id.clone()),
             current: task.session_id.as_deref() == state.active_session(),
             branch: indent.map_or_else(String::new, |indent| {
                 format!("{indent}{}", if last { "└─ " } else { "├─ " })
@@ -393,15 +396,15 @@ pub fn panel_lines(
     if width >= 40 {
         summary.push("in/out: latest step".to_string());
     }
-    summary.push(if focus.is_some() {
-        format!(
-            "{}{} move{separator}enter open{separator}esc back",
-            theme.up(),
-            theme.down()
-        )
+    if let Some(idx) = focus {
+        summary.push(format!("{}{} move", theme.up(), theme.down()));
+        if panel.agents[idx].session_id.is_some() {
+            summary.push("enter open".to_string());
+        }
+        summary.push("esc back".to_string());
     } else {
-        format!("{} select", theme.down())
-    });
+        summary.push(format!("{} select", theme.down()));
+    }
     if width >= 2 * MARGIN {
         lines.push(clip_line(
             Line::from(Span::styled(
