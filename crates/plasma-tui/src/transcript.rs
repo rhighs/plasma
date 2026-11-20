@@ -1316,10 +1316,7 @@ impl Renderer {
             }
             let start = lines.len();
             let expanded = self.expand_all || self.open_calls.contains(&call.id);
-            lines.extend(call_line(call, expanded, now, width, theme));
-            if !running(call) {
-                lines.extend(call_body(call, expanded, self.clickable, width, theme));
-            }
+            lines.extend(self.render_call(call, expanded, now, width, header));
             targets.push((start..lines.len(), Fold::Call(call.id.clone())));
         }
         let separator = theme.separator();
@@ -1370,10 +1367,35 @@ impl Renderer {
         let mut targets = vec![(0..lines.len(), Fold::Item(id.clone()))];
         for call in run.calls.iter().filter(|c| running(c)) {
             let start = lines.len();
-            lines.extend(call_line(call, false, now, width, theme));
+            lines.extend(self.render_call(call, false, now, width, true));
             targets.push((start..lines.len(), Fold::Call(call.id.clone())));
         }
         (lines, targets)
+    }
+
+    fn render_call(
+        &self,
+        call: &ToolCall,
+        expanded: bool,
+        now: f64,
+        width: u16,
+        nested: bool,
+    ) -> Vec<Line<'static>> {
+        let inset = if nested {
+            INDENT.min(width.saturating_sub(HANG + 1))
+        } else {
+            0
+        };
+        let width = width - inset;
+        let mut lines = call_line(call, expanded, now, width, self.theme);
+        if !running(call) {
+            lines.extend(call_body(call, expanded, self.clickable, width, self.theme));
+        }
+        if inset == 0 {
+            lines
+        } else {
+            indent(lines, inset)
+        }
     }
 
     /// A subagent's rows; a click anywhere on them shows or hides the whole

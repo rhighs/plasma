@@ -818,17 +818,14 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 .map_err(|error| error.to_string()),
             question,
         },
-        Effect::RetryNow { session_id } => client.retry(&session_id).await.map_or_else(
-            |error| failed(error.to_string()),
-            |response| Msg::Notice {
-                text: if response.retried {
-                    "retrying now".to_string()
-                } else {
-                    "no step is waiting to retry".to_string()
-                },
-                error: false,
-            },
-        ),
+        Effect::RetryNow { session_id } => Msg::RetryFinished {
+            result: client
+                .retry(&session_id)
+                .await
+                .map(|response| response.retried)
+                .map_err(|error| error.to_string()),
+            session_id,
+        },
         Effect::Undo {
             session_id,
             message_id,

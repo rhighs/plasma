@@ -1128,6 +1128,7 @@ pub struct AppState {
     /// The active session's pending retry, shown above the prompt and keyed
     /// by its assistant message when known.
     pub retry_notice: Option<(Option<String>, Notice)>,
+    pub retry_feedback: Option<(String, Notice, f64)>,
     /// The newest message-page request per session. A response tagged with an
     /// older generation is stale and dropped.
     pub message_fetches: BTreeMap<String, u64>,
@@ -1238,6 +1239,28 @@ impl AppState {
 
     pub fn active_session(&self) -> Option<&str> {
         self.active_session.as_deref()
+    }
+
+    pub fn retry_notice(&self) -> Option<&Notice> {
+        let active = self.active_session()?;
+        self.retry_feedback
+            .as_ref()
+            .filter(|(session, _, until)| session == active && self.connection.now() < *until)
+            .map(|(_, notice, _)| notice)
+            .or_else(|| self.retry_notice.as_ref().map(|(_, notice)| notice))
+    }
+
+    pub(crate) fn clear_retry(&mut self, session: &str) {
+        if self.active_session() == Some(session) {
+            self.retry_notice = None;
+        }
+        if self
+            .retry_feedback
+            .as_ref()
+            .is_some_and(|(id, _, _)| id == session)
+        {
+            self.retry_feedback = None;
+        }
     }
 
     /// The sessions whose requests the active view answers: the active session

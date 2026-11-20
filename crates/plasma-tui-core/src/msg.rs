@@ -459,6 +459,10 @@ pub enum Msg {
         text: String,
         error: bool,
     },
+    RetryFinished {
+        session_id: String,
+        result: Result<bool, String>,
+    },
     InspectContextLoaded {
         session_id: String,
         result: Result<plasma_protocol::ContextBreakdown, String>,

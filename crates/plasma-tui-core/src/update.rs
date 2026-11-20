@@ -1177,6 +1177,18 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             Vec::new()
         }
+        Msg::RetryFinished { session_id, result } => {
+            if state.active_session() == Some(session_id.as_str()) {
+                let notice = match result {
+                    Ok(true) => None, // The next provider attempt clears the backoff.
+                    Ok(false) => Some(Notice::info("no step is waiting to retry")),
+                    Err(error) => Some(Notice::error(format!("retry failed: {error}"))),
+                };
+                state.retry_feedback =
+                    notice.map(|notice| (session_id, notice, state.connection.now() + 4_000.0));
+            }
+            Vec::new()
+        }
         Msg::Notice { text, error } => {
             if error {
                 warn(state, &text);
@@ -1349,6 +1361,7 @@ fn stem_poll(state: &mut AppState, now: f64) -> Vec<Effect> {
 pub(crate) fn select_session(state: &mut AppState, session_id: &str) -> Vec<Effect> {
     if state.active_session.as_deref() != Some(session_id) {
         state.retry_notice = None;
+        state.retry_feedback = None;
         state.older_fetches.clear();
         state.history_prepended = false;
         for held in std::mem::take(&mut state.history_holds) {
@@ -2147,6 +2160,7 @@ fn resync(state: &mut AppState) -> Vec<Effect> {
     state.retry_notice = None;
     state.clear_suggestion();
     state.workflow.clear_live();
+    state.retry_feedback = None;
     let mut effects = refetch_active(state);
     effects.push(Effect::FetchModelSelection);
     effects.extend(reconcile_inputs(state, true));
@@ -2216,6 +2230,7 @@ fn apply_active(state: &mut AppState, sessions: &[String], generation: u64) {
         let status = if sessions.contains(session_id) {
             SessionStatus::Running
         } else {
+            state.clear_retry(session_id);
             SessionStatus::Idle
         };
         state.sessions.set_status(session_id, status);
@@ -2225,6 +2240,9 @@ fn apply_active(state: &mut AppState, sessions: &[String], generation: u64) {
 /// A running state from a live event, recorded so an older snapshot cannot
 /// overwrite it.
 fn live_status(state: &mut AppState, session_id: &str, status: SessionStatus) {
+    if status == SessionStatus::Idle {
+        state.clear_retry(session_id);
+    }
     state.sessions.set_status(session_id, status);
     state
         .status_events
@@ -2330,6 +2348,7 @@ fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
     let Some(submitted) = state.composer.submit(&session_id) else {
         return Vec::new();
     };
+    state.clear_retry(&session_id);
     command_word_hint(state, &submitted.text);
     stamp_prompt(state, &submitted.client_id, state.connection.now());
     vec![Effect::AdmitPrompt {
@@ -3411,6 +3430,7 @@ fn clear_retry_notice(state: &mut AppState, session_id: &str, message_id: Option
         })
     {
         state.retry_notice = None;
+        state.retry_feedback = None;
     }
 }
 

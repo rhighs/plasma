@@ -5,7 +5,7 @@
 //! so a CJK character or an emoji cluster never splits across lines, and a code
 //! line is clipped with an overflow marker instead of wrapped.
 
-use crate::sanitise::{is_clean, sanitise};
+use crate::sanitise::{is_clean, one_line, sanitise};
 use crate::theme::{TextRole, Theme};
 use plasma_tui_core::goal::{GoalFooter, GoalState};
 use ratatui::layout::Rect;
@@ -933,6 +933,48 @@ pub fn titled_rule(title: &str, width: u16, theme: Theme) -> Line<'static> {
             border,
         ),
     ])
+}
+
+pub fn retry_rule(
+    notice: &plasma_tui_core::Notice,
+    below: Option<usize>,
+    width: u16,
+    theme: Theme,
+) -> Line<'static> {
+    let label = below.and_then(|n| latest_label(n, width, theme));
+    let left_len = label.as_deref().map_or(1, |label| 2 + measure(label));
+    let room = usize::from(width).saturating_sub(left_len + 4);
+    if room == 0 {
+        return below.map_or_else(
+            || clip_line(rule_line(width, theme), width, theme),
+            |n| latest_rule(n, width, theme),
+        );
+    }
+    let role = if notice.error {
+        TextRole::FeedbackError
+    } else {
+        TextRole::Info
+    };
+    let text = clip_line(
+        Line::styled(one_line(&notice.text), theme.style(role)),
+        room as u16,
+        theme,
+    );
+    let [left, right, _, _] = theme.corners();
+    let border = theme.style(TextRole::ComposerBorder);
+    let mut spans = vec![Span::styled(left, border)];
+    if let Some(label) = label {
+        spans.push(Span::styled(theme.rule(1), border));
+        spans.push(Span::styled(label, theme.style(TextRole::ComposerText)));
+    }
+    let fill = room.saturating_sub(measured(&text)) + 1;
+    spans.push(Span::styled(
+        format!("{} ", theme.rule(fill as u16)),
+        border,
+    ));
+    spans.extend(text.spans);
+    spans.push(Span::styled(format!(" {right}"), border));
+    Line::from(spans)
 }
 
 /// The composer box's bottom border.

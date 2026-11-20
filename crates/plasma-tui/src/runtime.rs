@@ -2019,7 +2019,9 @@ impl Runtime {
         self.incident.publish(&self.state);
         let had_stats = self.state.system_stats.is_some();
         let had_notice = self.state.notice.is_some();
+        let retry = self.state.retry_notice().cloned();
         let effects = self.reduce(Msg::Tick { now });
+        self.dirty |= retry.as_ref() != self.state.retry_notice();
         self.effects.extend(effects);
         self.dirty |= had_stats != self.state.system_stats.is_some()
             || had_notice != self.state.notice.is_some();
@@ -2274,10 +2276,10 @@ impl Runtime {
         );
         screen.tail = tail.lines;
         if !self.state.scroll.following() {
-            screen.rule = Some(layout::latest_rule(
-                self.state.scroll.offset(),
-                width,
-                theme,
+            let below = self.state.scroll.offset();
+            screen.rule = Some(self.state.retry_notice().map_or_else(
+                || layout::latest_rule(below, width, theme),
+                |notice| layout::retry_rule(notice, Some(below), width, theme),
             ));
         }
         self.select_map =
@@ -2511,7 +2513,9 @@ impl Runtime {
                     self.view.agent_focus.is_none(),
                     self.caret.0,
                 ),
-                if let Some(text) = self.state.prompt_suggestion().filter(|_| {
+                if let Some(notice) = self.state.retry_notice() {
+                    layout::retry_rule(notice, None, width, self.theme)
+                } else if let Some(text) = self.state.prompt_suggestion().filter(|_| {
                     width >= 20
                         && !self.history_view
                         && self.view.agent_focus.is_none()
@@ -2593,7 +2597,7 @@ impl Runtime {
     }
 
     fn retry_line(&self, width: u16) -> Option<Line<'static>> {
-        let (_, notice) = self.state.retry_notice.as_ref()?;
+        let notice = self.state.retry_notice()?;
         layout::border_notice(notice, width.saturating_sub(4) / 2, self.theme)
     }
 

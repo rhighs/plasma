@@ -672,3 +672,19 @@ fn durations_and_counts_carry_instead_of_showing_sixty_or_a_thousand() {
     assert_eq!(layout::compact(999_950), "1M");
     assert_eq!(layout::compact(999_949), "999.9k");
 }
+
+#[test]
+fn retry_feedback_hugs_the_right_corner_without_moving_the_latest_link() {
+    let notice = Notice::error("retrying: provider rate limited");
+    let width = 100;
+    let painted = text(&layout::retry_rule(&notice, Some(4), width, theme()));
+    let plain = text(&layout::latest_rule(4, width, theme()));
+    assert!(painted.contains("latest"));
+    assert_eq!(painted.find("latest"), plain.find("latest"));
+    assert!(painted.ends_with(&format!("{} {}", notice.text, theme().corners()[1])));
+    assert_eq!(measure(&painted), usize::from(width));
+    for width in 0..40 {
+        let narrow = text(&layout::retry_rule(&notice, None, width, theme()));
+        assert!(measure(&narrow) <= usize::from(width.max(1)));
+    }
+}
