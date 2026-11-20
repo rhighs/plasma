@@ -4,6 +4,7 @@
 
 use plasma_tui_core::{AppState, Effect, Msg, Notice, composer::Snapshot, update};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -15,6 +16,7 @@ const MAX_BYTES: usize = 1024 * 1024;
 const MAX_PENDING: usize = 8;
 const INTERVAL: Duration = Duration::from_secs(1);
 const NOT_SAVED: &str = "A draft couldn't be saved; sending is unaffected";
+const DRAFT_CONFLICT: &str = "Saved draft kept; it would replace or conflict with a live draft";
 type Result<T> = std::result::Result<T, &'static str>;
 
 #[derive(Default, Deserialize, Serialize)]
@@ -30,6 +32,44 @@ struct Pending {
     rejected: bool,
 }
 
+#[derive(Debug)]
+enum RecordError {
+    InvalidSession,
+    Unreadable,
+    Malformed,
+    UnsupportedVersion,
+    NewerVersion,
+}
+
+impl RecordError {
+    fn message(&self) -> &'static str {
+        match self {
+            Self::InvalidSession => NOT_SAVED,
+            Self::Unreadable => "Saved draft is unreadable; file kept, saving paused",
+            Self::Malformed => "Saved draft is malformed; file kept, saving paused",
+            Self::UnsupportedVersion => "Unsupported draft format; file kept, saving paused",
+            Self::NewerVersion => "Newer draft format; file kept, update Plasma to recover it",
+        }
+    }
+
+    fn report(self, state: &mut AppState) -> bool {
+        let notice = Some(Notice::error(self.message()));
+        if state.notice == notice {
+            return false;
+        }
+        state.notice = notice;
+        true
+    }
+}
+
+impl std::fmt::Display for RecordError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.message())
+    }
+}
+
+impl std::error::Error for RecordError {}
+
 pub(crate) struct Drafts {
     dir: PathBuf,
     owner: File,
@@ -38,7 +78,17 @@ pub(crate) struct Drafts {
     written: Option<Snapshot>,
     checked: Option<Instant>,
     conflict: Option<String>,
+    needs_read: bool,
+    unstaged_drafts: HashMap<(String, String), Snapshot>,
+    deferred_admissions: HashMap<String, HashMap<String, Option<Snapshot>>>,
+    rollbacks: HashMap<String, Rollback>,
     warned: bool,
+}
+
+struct Rollback {
+    id: String,
+    client_id: String,
+    checkpoint: Option<Snapshot>,
 }
 
 impl Drop for Drafts {
@@ -85,6 +135,10 @@ impl Drafts {
             written: None,
             checked: None,
             conflict: None,
+            needs_read: false,
+            unstaged_drafts: HashMap::new(),
+            deferred_admissions: HashMap::new(),
+            rollbacks: HashMap::new(),
             warned: false,
         }))
     }
@@ -98,30 +152,43 @@ impl Drafts {
         valid_id(session).then(|| self.dir.join(format!("{session}.json")))
     }
 
-    /// An unreadable, malformed or other-version file counts as absent; the
-    /// next save replaces it.
-    fn load(&self, session: &str) -> Record {
-        self.read(session).unwrap_or_default()
+    fn load(&self, session: &str) -> std::result::Result<Record, RecordError> {
+        let path = self.path(session).ok_or(RecordError::InvalidSession)?;
+        read(&path).map(Option::unwrap_or_default)
     }
 
-    fn read(&self, session: &str) -> Option<Record> {
-        let path = self.path(session)?;
-        check_file(&path).ok()?;
-        let mut bytes = Vec::new();
-        File::open(path)
-            .and_then(|file| file.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes))
-            .ok()?;
-        let payload = bytes
-            .strip_prefix(format!("{VERSION}\n").as_bytes())
-            .filter(|_| bytes.len() <= MAX_BYTES)?;
-        let record: Record = serde_json::from_slice(payload).ok()?;
-        (record.draft.iter().all(valid_snapshot)
-            && record.pending.len() <= MAX_PENDING
-            && record
-                .pending
-                .iter()
-                .all(|p| valid_id(&p.id) && valid_snapshot(&p.snapshot)))
-        .then_some(record)
+    fn read_record(
+        &mut self,
+        state: &mut AppState,
+        session: &str,
+    ) -> std::result::Result<Record, RecordError> {
+        let mut record = self.load(session).inspect_err(|err| {
+            if self.observing(session) && !matches!(err, RecordError::InvalidSession) {
+                self.needs_read = true;
+            }
+        })?;
+        if let Some(admissions) = self.deferred_admissions.get(session) {
+            let len = record.pending.len();
+            record.pending.retain(|p| !admissions.contains_key(&p.id));
+            let clear = record.draft.as_ref().is_some_and(|draft| {
+                admissions
+                    .values()
+                    .flatten()
+                    .any(|before| same_content(before, draft))
+            });
+            if clear {
+                record.draft = None;
+                if self.observing(session) {
+                    self.needs_read = true;
+                }
+            }
+            if (!clear && len == record.pending.len()) || self.save(session, &mut record).is_ok() {
+                self.deferred_admissions.remove(session);
+            } else {
+                self.warn(state);
+            }
+        }
+        Ok(record)
     }
 
     /// Writes what fits in `MAX_BYTES`, dropping the oldest submissions first
@@ -175,9 +242,17 @@ impl Drafts {
             .filter_map(|path| Some((fs::symlink_metadata(&path).ok()?.modified().ok()?, path)))
             .collect();
         files.sort();
-        let excess = (files.len() + 1).saturating_sub(MAX_SESSIONS);
-        for (_, path) in files.into_iter().take(excess) {
-            let _ = remove(&path);
+        let mut excess = (files.len() + 1).saturating_sub(MAX_SESSIONS);
+        for (_, path) in files {
+            if excess == 0 {
+                break;
+            }
+            if matches!(read(&path), Ok(Some(_))) && remove(&path).is_ok() {
+                excess -= 1;
+            }
+        }
+        if excess > 0 {
+            return Err(io::ErrorKind::StorageFull.into());
         }
         Ok(())
     }
@@ -200,30 +275,68 @@ impl Drafts {
             .map(|session| (session.to_owned(), state.composer.revision()));
     }
 
+    fn track_rollback(&mut self, state: &AppState, session: &str, id: &str) {
+        let empty = if state.active_session() == Some(session) {
+            state.composer.draft().is_empty()
+        } else {
+            state.composer.saved_snapshot(session).is_empty()
+        };
+        if empty
+            && let Some(entry) = state
+                .composer
+                .pending()
+                .find(|entry| entry.session_id == session && entry.prompt_id == id)
+        {
+            self.rollbacks.insert(
+                session.to_owned(),
+                Rollback {
+                    id: id.to_owned(),
+                    client_id: entry.client_id.clone(),
+                    checkpoint: None,
+                },
+            );
+        }
+    }
+
+    fn unstaged_checkpoint(&self, session: &str, draft: &Option<Snapshot>) -> bool {
+        draft.as_ref().is_some_and(|draft| {
+            self.unstaged_drafts
+                .iter()
+                .any(|((owner, _), saved)| owner == session && same_content(saved, draft))
+        })
+    }
+
+    /// The draft slot now belongs to this write, not to any earlier submission.
+    fn replaced_checkpoint(&mut self, state: &AppState, session: &str, draft: &Option<Snapshot>) {
+        self.unstaged_drafts
+            .retain(|(owner, _), _| owner != session);
+        if let Some(rollback) = self.rollbacks.get_mut(session) {
+            rollback.checkpoint =
+                if state.composer.draft_rollback(session) == Some(rollback.id.as_str()) {
+                    draft.clone()
+                } else {
+                    None
+                };
+        }
+    }
+
     pub(crate) fn enter(&mut self, state: &mut AppState) -> Vec<Effect> {
         self.conflict = None;
+        self.needs_read = false;
         self.written = None;
         self.observe(state);
         let Some(session) = state.active_session().map(str::to_owned) else {
             return Vec::new();
         };
         let notice_before = state.notice.clone();
-        let record = self.load(&session);
-        let live = Some(state.composer.snapshot());
-        if record.draft.is_some() && !same(&record.draft, &live) {
-            if record
-                .draft
-                .clone()
-                .is_some_and(|snapshot| restore(state, &session, snapshot))
-            {
-                self.observe(state);
-            } else {
-                self.conflict = Some(session.clone());
-                state.notice = Some(Notice::error(
-                    "Saved draft kept; it would replace or conflict with a live draft",
-                ));
+        let record = match self.read_record(state, &session) {
+            Ok(record) => record,
+            Err(err) => {
+                err.report(state);
+                return Vec::new();
             }
-        }
+        };
+        self.reconcile_draft(state, &session, &record.draft);
         let checks = checks(&session, &record.pending);
         if !record.pending.is_empty() && state.notice == notice_before {
             let message = if checks.is_empty() {
@@ -240,13 +353,48 @@ impl Drafts {
         checks
     }
 
-    fn changed(&self, state: &AppState) -> bool {
-        matches!(&self.observed, Some((session, revision))
-            if *revision != state.composer.revision() && self.conflict.as_ref() != Some(session))
+    fn needs_reconcile(&self, session: &str, draft: &Option<Snapshot>) -> bool {
+        self.needs_read || self.conflict.as_deref() == Some(session) || !same(&self.written, draft)
     }
 
-    /// Called on every loop iteration, so it only compares revisions until a
-    /// write is due. Returns whether it posted a notice.
+    fn reconcile_draft(
+        &mut self,
+        state: &mut AppState,
+        session: &str,
+        draft: &Option<Snapshot>,
+    ) -> bool {
+        self.needs_read = false;
+        self.conflict = None;
+        // A matching checkpoint was submitted while the file was unreadable.
+        // Keep it on disk until we can replace it, but never restore it as unsent.
+        if self.unstaged_checkpoint(session, draft) {
+            return false;
+        }
+        let live = Some(state.composer.snapshot());
+        if let Some(snapshot) = draft
+            && !same(draft, &live)
+        {
+            if restore(state, session, snapshot.clone()) {
+                self.observe(state);
+                return true;
+            }
+            self.conflict = Some(session.to_owned());
+            let notice = Some(Notice::error(DRAFT_CONFLICT));
+            if state.notice != notice {
+                state.notice = notice;
+                return true;
+            }
+        }
+        false
+    }
+
+    fn changed(&self, state: &AppState) -> bool {
+        matches!(&self.observed, Some((session, revision))
+            if *revision != state.composer.revision() || self.needs_read
+                || self.deferred_admissions.contains_key(session))
+    }
+
+    /// Returns whether the composer or notice changed.
     pub(crate) fn checkpoint(&mut self, state: &mut AppState, now: Instant) -> bool {
         if !self.changed(state) || self.checked.is_some_and(|at| now < at + INTERVAL) {
             return false;
@@ -262,26 +410,67 @@ impl Drafts {
     }
 
     fn write(&mut self, state: &mut AppState) -> bool {
-        let Some((session, _)) = self.observed.take() else {
+        let Some((session, _)) = self.observed.clone() else {
             return false;
         };
-        let snapshot = if state.active_session() == Some(session.as_str()) {
-            self.observe(state);
+        let active = state.active_session() == Some(session.as_str());
+        let snapshot = if active {
             state.composer.snapshot()
         } else {
             state.composer.saved_snapshot(&session)
         };
-        let draft = checkpointable(snapshot);
-        if same(&self.written, &draft) {
+        let mut draft = checkpointable(snapshot);
+        if same(&self.written, &draft)
+            && !self.needs_read
+            && self.conflict.as_deref() != Some(&session)
+            && !self.deferred_admissions.contains_key(&session)
+        {
+            // The bytes can match even when an edit has changed who owns them.
+            if draft.is_some() {
+                self.replaced_checkpoint(state, &session, &draft);
+            }
+            if active {
+                self.observe(state);
+            }
             return false;
         }
-        let mut record = self.load(&session);
+        let mut record = match self.read_record(state, &session) {
+            Ok(record) => record,
+            Err(err) => return err.report(state),
+        };
+        if active {
+            self.observe(state);
+        }
+        let unstaged = self.unstaged_checkpoint(&session, &record.draft);
+        let mut changed = false;
+        if self.needs_reconcile(&session, &record.draft) {
+            if active {
+                changed = self.reconcile_draft(state, &session, &record.draft);
+                self.written = record.draft.clone();
+                if self.conflict.is_some() {
+                    return changed;
+                }
+                draft = checkpointable(state.composer.snapshot());
+            } else if !unstaged && record.draft.is_some() && !same(&record.draft, &draft) {
+                return false;
+            }
+        }
+        if unstaged && draft.is_none() {
+            return changed;
+        }
+        if same(&record.draft, &draft) {
+            if draft.is_some() {
+                self.replaced_checkpoint(state, &session, &record.draft);
+            }
+            return changed;
+        }
         record.draft = draft.clone();
         let saved = self.save(&session, &mut record);
         if saved.is_ok() {
+            self.replaced_checkpoint(state, &session, &record.draft);
             self.written = record.draft;
         }
-        (saved.is_err() || self.written != draft) && self.warn(state)
+        ((saved.is_err() || self.written != draft) && self.warn(state)) || changed
     }
 
     pub(crate) fn stage(
@@ -301,6 +490,26 @@ impl Drafts {
         else {
             return;
         };
+        let live = self.observing(session_id)
+            && state.active_session() == Some(session_id.as_str())
+            && before.is_some();
+        let mut record = match self.read_record(state, session_id) {
+            Ok(record) => record,
+            Err(err) => {
+                if live
+                    && valid_id(session_id)
+                    && valid_id(prompt_id)
+                    && let Some(snapshot) = self.written.as_ref().filter(|written| {
+                        before.is_some_and(|before| same_content(written, before))
+                    })
+                {
+                    self.unstaged_drafts
+                        .insert((session_id.clone(), prompt_id.clone()), snapshot.clone());
+                }
+                err.report(state);
+                return;
+            }
+        };
         let snapshot = before.cloned().unwrap_or_else(|| Snapshot {
             editor: plasma_tui_core::Draft {
                 text: text.clone(),
@@ -313,7 +522,6 @@ impl Drafts {
                 .collect(),
             ..Default::default()
         });
-        let mut record = self.load(session_id);
         // A retry sends a rejected prompt under a new id; recovering the old
         // record afterwards would invite sending it twice.
         record
@@ -330,13 +538,14 @@ impl Drafts {
                 rejected: false,
             });
         }
-        let observing = self.observing(session_id);
-        let live = before.is_some()
-            && observing
-            && self.conflict.as_ref() != Some(session_id)
-            && state.active_session() == Some(session_id.as_str());
-        if live {
+        let replace = live
+            && (!self.needs_reconcile(session_id, &record.draft)
+                || record.draft.is_none()
+                || same(&record.draft, &before.cloned()));
+        if replace {
             record.draft = checkpointable(state.composer.snapshot());
+        } else if live {
+            self.needs_read = true;
         }
         if self.save(session_id, &mut record).is_err() {
             self.warn(state);
@@ -345,10 +554,11 @@ impl Drafts {
         if record.pending.iter().any(|p| p.id == *prompt_id) {
             state.composer.set_draft_saved(client_id, true);
         }
-        if live {
+        if replace {
+            self.replaced_checkpoint(state, session_id, &record.draft);
+            self.conflict = None;
+            self.needs_read = false;
             self.observe(state);
-        }
-        if observing {
             self.written = record.draft;
         }
     }
@@ -364,7 +574,13 @@ impl Drafts {
                         && entry.prompt_id == item.id
                         && entry.session_id == item.session_id
                 })
-                .map(|entry| (entry.session_id.clone(), entry.prompt_id.clone(), false)),
+                .map(|entry| (entry.session_id.clone(), entry.prompt_id.clone(), false))
+                .or_else(|| {
+                    self.rollbacks
+                        .get(&item.session_id)
+                        .filter(|r| &r.client_id == client_id && r.id == item.id)
+                        .map(|_| (item.session_id.clone(), item.id.clone(), false))
+                }),
             Msg::PromptRejected { client_id, .. } => state
                 .composer
                 .pending()
@@ -403,29 +619,56 @@ impl Drafts {
         let Some((session, id, rejected)) = found else {
             return;
         };
-        let mut record = self.load(&session);
-        let Some(idx) = record.pending.iter().position(|p| p.id == id) else {
-            // The caps or eviction dropped it; without a record to recover,
-            // the rejection has to roll back in memory.
-            if rejected {
-                unsave(state, &id);
+        if !rejected {
+            let rollback = if self.rollbacks.get(&session).is_some_and(|r| r.id == id) {
+                self.rollbacks.remove(&session)
+            } else {
+                None
+            };
+            state.composer.clear_rollback(&session, &id);
+            if valid_id(&session) && valid_id(&id) {
+                let snapshot = self
+                    .unstaged_drafts
+                    .remove(&(session.clone(), id.clone()))
+                    .or_else(|| rollback.and_then(|rollback| rollback.checkpoint));
+                self.deferred_admissions
+                    .entry(session.clone())
+                    .or_default()
+                    .entry(id.clone())
+                    .or_insert(snapshot);
             }
-            return;
-        };
-        if rejected {
-            if record.pending[idx].rejected {
+        }
+        let mut record = match self.read_record(state, &session) {
+            Ok(record) => record,
+            Err(err) => {
+                if rejected {
+                    self.track_rollback(state, &session, &id);
+                    unsave(state, &id);
+                }
+                if state.active_session() == Some(session.as_str()) {
+                    err.report(state);
+                }
                 return;
             }
-            record.pending[idx].rejected = true;
-        } else {
-            record.pending.remove(idx);
+        };
+        if !rejected {
+            return;
         }
+        let Some(idx) = record.pending.iter().position(|p| p.id == id) else {
+            // Without a saved submission to recover, roll back in memory.
+            self.track_rollback(state, &session, &id);
+            unsave(state, &id);
+            return;
+        };
+        if record.pending[idx].rejected {
+            return;
+        }
+        record.pending[idx].rejected = true;
         if self.save(&session, &mut record).is_err() {
-            if rejected {
-                unsave(state, &id);
-            }
+            self.track_rollback(state, &session, &id);
+            unsave(state, &id);
             self.warn(state);
-        } else if rejected && state.active_session() == Some(session.as_str()) {
+        } else if state.active_session() == Some(session.as_str()) {
             state.notice = Some(Notice::info("Rejected draft saved; use /recover-draft"));
         }
     }
@@ -435,7 +678,19 @@ impl Drafts {
             .active_session()
             .ok_or("No session selected")?
             .to_string();
-        let mut record = self.load(&session);
+        let mut record = self
+            .read_record(state, &session)
+            .map_err(|err| err.message())?;
+        if self.needs_reconcile(&session, &record.draft) {
+            let reconciled = self.reconcile_draft(state, &session, &record.draft);
+            self.written = record.draft.clone();
+            if self.conflict.is_some() {
+                return Err(DRAFT_CONFLICT);
+            }
+            if reconciled {
+                return Ok(checks(&session, &record.pending));
+            }
+        }
         let Some(idx) = record.pending.iter().position(|p| p.rejected) else {
             if record.pending.is_empty() {
                 return Err("No rejected draft to recover");
@@ -445,24 +700,58 @@ impl Drafts {
             ));
             return Ok(checks(&session, &record.pending));
         };
-        if self.conflict.as_deref() == Some(&session) {
-            return Err(
-                "Saved draft kept; resolve the existing draft before recovering a submission",
-            );
-        }
         let snapshot = record.pending.remove(idx).snapshot;
         if !restore(state, &session, snapshot.clone()) {
-            return Err("Saved draft kept; it would replace or conflict with a live draft");
+            return Err(DRAFT_CONFLICT);
         }
         record.draft = Some(snapshot);
         if self.save(&session, &mut record).is_err() {
             self.warn(state);
             return Ok(Vec::new());
         }
+        self.replaced_checkpoint(state, &session, &record.draft);
         self.observe(state);
         self.written = record.draft;
         Ok(Vec::new())
     }
+}
+
+fn read(path: &Path) -> std::result::Result<Option<Record>, RecordError> {
+    match check_file(path) {
+        Ok(()) => {}
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(RecordError::Unreadable),
+    }
+    let mut bytes = Vec::new();
+    File::open(path)
+        .and_then(|file| file.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes))
+        .map_err(|_| RecordError::Unreadable)?;
+    let mut parts = bytes.splitn(2, |&b| b == b'\n');
+    let header = parts.next().ok_or(RecordError::Malformed)?;
+    let payload = parts.next().ok_or(RecordError::Malformed)?;
+    let version = std::str::from_utf8(header)
+        .ok()
+        .and_then(|header| header.parse::<u32>().ok())
+        .filter(|v| v.to_string().as_bytes() == header)
+        .ok_or(RecordError::Malformed)?;
+    if version > VERSION {
+        return Err(RecordError::NewerVersion);
+    }
+    if version < VERSION {
+        return Err(RecordError::UnsupportedVersion);
+    }
+    if bytes.len() > MAX_BYTES {
+        return Err(RecordError::Malformed);
+    }
+    let record: Record = serde_json::from_slice(payload).map_err(|_| RecordError::Malformed)?;
+    (record.draft.iter().all(valid_snapshot)
+        && record.pending.len() <= MAX_PENDING
+        && record
+            .pending
+            .iter()
+            .all(|p| valid_id(&p.id) && valid_snapshot(&p.snapshot)))
+    .then_some(Some(record))
+    .ok_or(RecordError::Malformed)
 }
 
 /// Whether two drafts hold the same content; the cursor and selection alone
@@ -470,14 +759,16 @@ impl Drafts {
 fn same(a: &Option<Snapshot>, b: &Option<Snapshot>) -> bool {
     match (a, b) {
         (None, None) => true,
-        (Some(a), Some(b)) => {
-            a.editor.text == b.editor.text
-                && a.editor.mode == b.editor.mode
-                && a.picked == b.picked
-                && a.pastes == b.pastes
-        }
+        (Some(a), Some(b)) => same_content(a, b),
         _ => false,
     }
+}
+
+fn same_content(a: &Snapshot, b: &Snapshot) -> bool {
+    a.editor.text == b.editor.text
+        && a.editor.mode == b.editor.mode
+        && a.picked == b.picked
+        && a.pastes == b.pastes
 }
 
 fn restore(state: &mut AppState, session: &str, snapshot: Snapshot) -> bool {
@@ -775,9 +1066,9 @@ mod tests {
         assert_eq!(app.composer.draft(), "newer unsent");
         // If admission is confirmed before recovery, don't offer the draft.
         store.acknowledge(&mut app, &receipt(prompt_id.clone(), InputState::Admitted));
-        assert!(store.load("ses_one").pending.is_empty());
+        assert!(store.load("ses_one")?.pending.is_empty());
         assert_eq!(
-            store.load("ses_one").draft.ok_or("draft")?.editor.text,
+            store.load("ses_one")?.draft.ok_or("draft")?.editor.text,
             "newer unsent"
         );
         assert!(store.recover(&mut app).is_err());
@@ -817,7 +1108,7 @@ mod tests {
         let dir = Store::new("evict");
         let mut store = dir.open()?;
         for i in 0..MAX_SESSIONS as u64 {
-            dir.put(&format!("old_{i}.json"), b"1\n{}")?
+            dir.put(&format!("old_{i}.json"), b"1\n{\"pending\":[]}")?
                 .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(i + 1))?;
         }
         for (session, evicted) in [("ses_one", "old_0.json"), ("ses_two", "old_1.json")] {
@@ -849,7 +1140,7 @@ mod tests {
             ids.push(prompt_id);
         }
         let saved: Vec<_> = store
-            .load("ses_one")
+            .load("ses_one")?
             .pending
             .into_iter()
             .map(|p| p.id)
@@ -859,29 +1150,429 @@ mod tests {
     }
 
     #[test]
-    fn unreadable_records_count_as_absent_and_are_replaced() -> Test {
+    fn invalid_records_survive_checkpoint_submission_recovery_and_reopen() -> Test {
         let dir = Store::new("version");
         let mut store = dir.open()?;
         let path = dir.0.join("ses_one.json");
-        for bytes in [b"1\n{".as_slice(), b"2\n{}", b"\xff"] {
+        for (bytes, reason) in [
+            (b"1\n{".as_slice(), "malformed"),
+            (b"1\n{}".as_slice(), "malformed"),
+            (b"2\n{}".as_slice(), "Newer"),
+            (b"\xff".as_slice(), "malformed"),
+        ] {
             dir.put("ses_one.json", bytes)?;
             let mut app = selected("ses_one");
             assert!(store.enter(&mut app).is_empty());
-            assert_eq!(app.notice, None);
-            let (client_id, prompt_id) = submit(&mut store, &mut app, "sent")?;
-            assert_eq!(app.notice, None);
-            assert_eq!(store.load("ses_one").pending[0].id, prompt_id);
+            let notice = app.notice.take().ok_or("missing saved draft notice")?;
+            assert!(notice.error && notice.text.contains(reason) && notice.text.contains("kept"));
+
+            app.composer.set_draft("live draft");
+            assert!(store.checkpoint(&mut app, Instant::now()));
+            assert_eq!(fs::read(&path)?, bytes);
+            assert!(store.recover(&mut app).unwrap_err().contains(reason));
+            assert_eq!(app.composer.draft(), "live draft");
+
+            let (client_id, _) = submit(&mut store, &mut app, "sent")?;
             reject(&mut store, &mut app, client_id);
-            assert_eq!(app.composer.draft(), "", "saved for /recover-draft");
+            assert_eq!(app.composer.draft(), "sent", "rolls back in memory");
+            app.composer.clear_draft();
+            store.flush(&mut app);
+            assert_eq!(fs::read(&path)?, bytes);
+
+            drop(store);
+            store = dir.open()?;
+            let mut app = selected("ses_one");
+            assert!(store.enter(&mut app).is_empty());
+            assert!(app.composer.snapshot().is_empty());
+            assert!(store.recover(&mut app).unwrap_err().contains(reason));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn nonprivate_records_are_not_opened_or_replaced() -> Test {
+        let dir = Store::new("nonprivate");
+        let mut store = dir.open()?;
+        let path = dir.0.join("ses_one.json");
+        let bytes = b"1\n{\"pending\":[]}";
+        dir.put("ses_one.json", bytes)?;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
         let mut app = selected("ses_one");
         store.enter(&mut app);
-        app.composer.set_draft("replaces a file others could read");
+        app.composer.set_draft("private draft");
         store.flush(&mut app);
-        assert_eq!(app.notice, None);
-        assert_eq!(fs::metadata(&path)?.permissions().mode() & 0o777, 0o600);
-        assert!(store.load("ses_one").draft.is_some());
+        assert!(store.recover(&mut app).unwrap_err().contains("unreadable"));
+        assert_eq!(fs::read(&path)?, bytes);
+        Ok(())
+    }
+
+    #[test]
+    fn checkpoint_reconciles_a_repaired_draft_before_writing() -> Test {
+        let dir = Store::new("repair-checkpoint");
+        let mut store = dir.open()?;
+        let mut app = selected("ses_one");
+        store.enter(&mut app);
+        app.composer.set_draft("saved unsent");
+        store.flush(&mut app);
+        let path = dir.0.join("ses_one.json");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
+
+        let mut app = selected("ses_one");
+        store.enter(&mut app);
+        app.composer.set_draft("live unsent");
+        let now = Instant::now();
+        store.checkpoint(&mut app, now);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        assert!(store.checkpoint(&mut app, now + INTERVAL));
+        assert_eq!(app.composer.draft(), "live unsent");
+        assert_eq!(
+            store.load("ses_one")?.draft.ok_or("draft")?.editor.text,
+            "saved unsent"
+        );
+        app.composer.clear_draft();
+        store.flush(&mut app);
+        assert_eq!(app.composer.draft(), "saved unsent");
+        app.composer.set_draft("edited saved draft");
+        store.flush(&mut app);
+        assert_eq!(
+            store.load("ses_one")?.draft.ok_or("draft")?.editor.text,
+            "edited saved draft"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_does_not_replace_an_unsent_draft_in_a_repaired_record() -> Test {
+        let dir = Store::new("repair-recover");
+        let mut store = dir.open()?;
+        let mut app = selected("ses_one");
+        store.enter(&mut app);
+        let (client_id, _) = submit(&mut store, &mut app, "rejected prompt")?;
+        reject(&mut store, &mut app, client_id);
+        app.composer.set_draft("saved unsent");
+        store.flush(&mut app);
+        let path = dir.0.join("ses_one.json");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
+
+        let mut app = selected("ses_one");
+        store.enter(&mut app);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        assert!(store.recover(&mut app)?.is_empty());
+        assert_eq!(app.composer.draft(), "saved unsent");
+        assert!(store.recover(&mut app).is_err());
+        assert_eq!(store.load("ses_one")?.pending.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn submission_preserves_an_unsent_draft_in_a_repaired_record() -> Test {
+        let dir = Store::new("repair-stage");
+        let mut store = dir.open()?;
+        let mut app = selected("ses_one");
+        store.enter(&mut app);
+        app.composer.set_draft("saved unsent");
+        store.flush(&mut app);
+        let path = dir.0.join("ses_one.json");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
+
+        let mut app = selected("ses_one");
+        store.enter(&mut app);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        let (_, prompt_id) = submit(&mut store, &mut app, "different prompt")?;
+        let record = store.load("ses_one")?;
+        assert_eq!(record.draft.ok_or("draft")?.editor.text, "saved unsent");
+        assert_eq!(record.pending[0].id, prompt_id);
+        store.flush(&mut app);
+        assert_eq!(app.composer.draft(), "saved unsent");
+        Ok(())
+    }
+
+    #[test]
+    fn admission_seen_while_unreadable_prunes_the_repaired_rejected_record() -> Test {
+        let dir = Store::new("repair-admission");
+        let mut store = dir.open()?;
+        let mut app = selected("ses_one");
+        store.enter(&mut app);
+        let (client_id, prompt_id) = submit(&mut store, &mut app, "later admitted")?;
+        reject(&mut store, &mut app, client_id);
+        let (client_id, _) = submit(&mut store, &mut app, "still rejected")?;
+        reject(&mut store, &mut app, client_id);
+        let path = dir.0.join("ses_one.json");
+        let bytes = fs::read(&path)?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
+
+        let msg = Msg::InputReceiptLoaded(InputReceipt {
+            session_id: "ses_one".into(),
+            request_id: prompt_id,
+            revision: 1,
+            intent: InputIntent::Steer,
+            state: InputState::Admitted,
+            admission: None,
+            actual_delivery: None,
+            message_id: None,
+            turn_id: None,
+            first_step_id: None,
+            reason: None,
+        });
+        store.acknowledge(&mut app, &msg);
+        update(&mut app, msg);
+        assert_eq!(fs::read(&path)?, bytes);
+
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        assert!(store.recover(&mut app)?.is_empty());
+        assert_eq!(app.composer.draft(), "still rejected");
+        assert!(store.load("ses_one")?.pending.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn repair_before_admission_does_not_restore_the_submitted_checkpoint() -> Test {
+        let dir = Store::new("repair-before-admission");
+        let mut store = dir.open()?;
+        let mut app = selected("ses_one");
+        assert!(store.enter(&mut app).is_empty());
+        let (_, other_id) = submit(&mut store, &mut app, "another pending prompt")?;
+        app.composer.set_draft("submitted prompt");
+        store.flush(&mut app);
+        let path = dir.0.join("ses_one.json");
+        let bytes = fs::read(&path)?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
+
+        let (_, prompt_id) = submit(&mut store, &mut app, "submitted prompt")?;
+        assert!(app.composer.snapshot().is_empty());
+        assert_eq!(fs::read(&path)?, bytes);
+
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        store.checkpoint(&mut app, Instant::now());
+        assert!(app.composer.snapshot().is_empty());
+        assert_eq!(fs::read(&path)?, bytes);
+
+        let msg = admitted("ses_one", prompt_id);
+        store.acknowledge(&mut app, &msg);
+        assert!(update(&mut app, msg).is_empty());
+        store.flush(&mut app);
+        assert!(app.composer.snapshot().is_empty());
+        let record = store.load("ses_one")?;
+        assert!(record.draft.is_none());
+        assert_eq!(record.pending.len(), 1);
+        assert_eq!(record.pending[0].id, other_id);
+        Ok(())
+    }
+
+    fn admitted(session: &str, prompt_id: String) -> Msg {
+        Msg::InputReceiptLoaded(InputReceipt {
+            session_id: session.into(),
+            request_id: prompt_id,
+            revision: 1,
+            intent: InputIntent::Steer,
+            state: InputState::Admitted,
+            admission: None,
+            actual_delivery: None,
+            message_id: None,
+            turn_id: None,
+            first_step_id: None,
+            reason: None,
+        })
+    }
+
+    #[test]
+    fn admission_while_unreadable_discards_only_the_unchanged_rollback() -> Test {
+        for (session, checkpoint, edit, repaired) in [
+            ("staged", None, None, None),
+            ("staged_edited", None, Some("keep my edits"), None),
+            ("staged_retyped", None, Some("later admitted"), None),
+            ("unstaged", Some("later admitted"), None, None),
+            (
+                "unstaged_retyped",
+                Some("later admitted"),
+                Some("later admitted"),
+                None,
+            ),
+            (
+                "unstaged_edited",
+                Some("later admitted"),
+                Some("keep my edits"),
+                None,
+            ),
+            (
+                "different_checkpoint",
+                Some("different unsent draft"),
+                None,
+                Some("different unsent draft"),
+            ),
+        ] {
+            let dir = Store::new(session);
+            let mut store = dir.open()?;
+            let mut app = selected(session);
+            store.enter(&mut app);
+            let path = dir.0.join(format!("{session}.json"));
+            if let Some(text) = checkpoint {
+                app.composer.set_draft(text);
+                store.flush(&mut app);
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
+            }
+            let (client_id, prompt_id) = submit(&mut store, &mut app, "later admitted")?;
+            let bytes = fs::read(&path)?;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
+
+            reject(&mut store, &mut app, client_id);
+            assert_eq!(app.composer.draft(), "later admitted");
+            if let Some(text) = edit {
+                app.composer.clear_draft();
+                app.composer.set_draft(text);
+            }
+            let msg = admitted(session, prompt_id);
+            store.acknowledge(&mut app, &msg);
+            update(&mut app, msg);
+            assert_eq!(app.composer.draft(), edit.unwrap_or_default());
+            assert_eq!(fs::read(&path)?, bytes);
+
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+            store.flush(&mut app);
+            let expected = edit.or(repaired);
+            assert_eq!(app.composer.draft(), expected.unwrap_or_default());
+            let record = store.load(session)?;
+            assert!(record.pending.is_empty());
+            assert_eq!(
+                record.draft.as_ref().map(|d| d.editor.text.as_str()),
+                expected
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn late_admission_preserves_retyped_checkpoint_after_restart() -> Test {
+        const SESSION: &str = "ses_one";
+        const TEXT: &str = "later admitted";
+
+        for (name, retype, reread) in [
+            ("retyped-cached", true, false),
+            ("retyped-reread", true, true),
+            ("unchanged-rollback", false, false),
+        ] {
+            let dir = Store::new(name);
+            let mut store = dir.open()?;
+            let mut app = selected(SESSION);
+            assert!(store.enter(&mut app).is_empty());
+            let (client_id, prompt_id) = submit(&mut store, &mut app, TEXT)?;
+            let path = dir.0.join(format!("{SESSION}.json"));
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
+
+            reject(&mut store, &mut app, client_id);
+            assert_eq!(
+                app.composer.draft_rollback(SESSION),
+                Some(prompt_id.as_str())
+            );
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+            store.flush(&mut app);
+            let record = store.load(SESSION)?;
+            assert_eq!(
+                record.draft.as_ref().map(|d| d.editor.text.as_str()),
+                Some(TEXT)
+            );
+            assert_eq!(record.pending.len(), 1);
+            assert_eq!(record.pending[0].id, prompt_id);
+
+            if retype {
+                app.composer.clear_draft();
+                app.composer.set_draft(TEXT);
+                assert_eq!(app.composer.draft_rollback(SESSION), None);
+            }
+            let bytes = fs::read(&path)?;
+            if reread {
+                // A known read failure bypasses the cache on the repair flush.
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
+                assert!(store.read_record(&mut app, SESSION).is_err());
+                assert_eq!(fs::read(&path)?, bytes);
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+            }
+            store.flush(&mut app);
+            assert_eq!(fs::read(&path)?, bytes);
+            // Check before switching: the outgoing flush could otherwise fix ownership.
+            assert_eq!(
+                store.rollbacks[SESSION].checkpoint.is_some(),
+                !retype,
+                "{name}"
+            );
+
+            update(
+                &mut app,
+                Msg::SelectSession {
+                    session_id: "ses_two".into(),
+                },
+            );
+            store.flush(&mut app);
+            assert!(store.enter(&mut app).is_empty());
+            assert_eq!(app.active_session(), Some("ses_two"));
+
+            let msg = admitted(SESSION, prompt_id);
+            store.acknowledge(&mut app, &msg);
+            assert!(update(&mut app, msg).is_empty());
+            assert!(app.composer.snapshot().is_empty());
+            let expected = if retype { TEXT } else { "" };
+            assert_eq!(app.composer.saved_snapshot(SESSION).editor.text, expected);
+
+            drop(store);
+            let mut store = dir.open()?;
+            let mut reopened = selected(SESSION);
+            assert!(store.enter(&mut reopened).is_empty());
+            assert_eq!(reopened.composer.draft(), expected);
+            assert!(store.load(SESSION)?.pending.is_empty());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn clearing_a_live_draft_does_not_delete_an_unreadable_checkpoint() -> Test {
+        let dir = Store::new("clear-invalid");
+        let mut store = dir.open()?;
+        let mut app = selected("ses_one");
+        store.enter(&mut app);
+        app.composer.set_draft("first checkpoint");
+        store.flush(&mut app);
+        assert!(store.load("ses_one")?.draft.is_some());
+
+        let bytes = b"2\n{}";
+        dir.put("ses_one.json", bytes)?;
+        app.composer.clear_draft();
+        store.flush(&mut app);
+        let path = dir.0.join("ses_one.json");
+        assert_eq!(fs::read(&path)?, bytes);
+        assert!(app.notice.ok_or("missing saved draft notice")?.error);
+        Ok(())
+    }
+
+    #[test]
+    fn eviction_preserves_invalid_records_without_growing_the_store() -> Test {
+        let dir = Store::new("evict-invalid");
+        let mut store = dir.open()?;
+        let malformed = b"1\n{";
+        let newer = b"2\n{}";
+        for i in 0..MAX_SESSIONS {
+            let bytes = if i == 0 { malformed.as_slice() } else { newer };
+            dir.put(&format!("old_{i}.json"), bytes)?
+                .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(i as u64 + 1))?;
+        }
+
+        let mut app = selected("ses_one");
+        store.enter(&mut app);
+        app.composer.set_draft("new draft");
+        store.flush(&mut app);
+        assert_eq!(app.notice, Some(Notice::error(NOT_SAVED)));
+        assert!(!dir.0.join("ses_one.json").exists());
+        assert_eq!(fs::read_dir(&dir.0)?.count(), MAX_SESSIONS + 1);
+
+        dir.put("old_2.json", b"1\n{\"pending\":[]}")?;
+        app.composer.set_draft("save after making space");
+        store.flush(&mut app);
+        assert!(dir.0.join("ses_one.json").exists());
+        assert!(!dir.0.join("old_2.json").exists());
+        assert_eq!(fs::read_dir(&dir.0)?.count(), MAX_SESSIONS + 1);
+        for i in (0..MAX_SESSIONS).filter(|&i| i != 2) {
+            let bytes = if i == 0 { malformed.as_slice() } else { newer };
+            assert_eq!(fs::read(dir.0.join(format!("old_{i}.json")))?, bytes);
+        }
         Ok(())
     }
 
@@ -894,7 +1585,7 @@ mod tests {
         submit(&mut store, &mut app, &"a".repeat(700_000))?;
         let (_, second) = submit(&mut store, &mut app, &"b".repeat(700_000))?;
         let saved: Vec<_> = store
-            .load("ses_one")
+            .load("ses_one")?
             .pending
             .into_iter()
             .map(|p| p.id)
@@ -902,12 +1593,12 @@ mod tests {
         assert_eq!(saved, std::slice::from_ref(&second));
         let huge = "c".repeat(MAX_BYTES + 1);
         let (client_id, _) = submit(&mut store, &mut app, &huge)?;
-        assert_eq!(store.load("ses_one").pending[0].id, second);
+        assert_eq!(store.load("ses_one")?.pending[0].id, second);
         assert!(fs::metadata(dir.0.join("ses_one.json"))?.len() <= MAX_BYTES as u64);
         reject(&mut store, &mut app, client_id);
         assert_eq!(app.composer.draft(), huge);
         store.flush(&mut app);
-        assert!(store.load("ses_one").draft.is_none());
+        assert!(store.load("ses_one")?.draft.is_none());
         assert_ne!(app.notice, Some(Notice::error(NOT_SAVED)));
         Ok(())
     }
@@ -919,16 +1610,18 @@ mod tests {
         let mut app = selected("ses_one");
         store.enter(&mut app);
         let path = dir.0.join("ses_one.json");
-        let text = |store: &Drafts| store.load("ses_one").draft.map(|draft| draft.editor.text);
+        let text = |store: &Drafts| -> std::result::Result<_, RecordError> {
+            Ok(store.load("ses_one")?.draft.map(|draft| draft.editor.text))
+        };
         let start = Instant::now();
         app.composer.set_draft("a");
         store.checkpoint(&mut app, start);
-        assert_eq!(text(&store).as_deref(), Some("a"));
+        assert_eq!(text(&store)?.as_deref(), Some("a"));
         app.composer.set_draft("ab");
         store.checkpoint(&mut app, start + INTERVAL / 2);
-        assert_eq!(text(&store).as_deref(), Some("a"));
+        assert_eq!(text(&store)?.as_deref(), Some("a"));
         store.checkpoint(&mut app, start + INTERVAL);
-        assert_eq!(text(&store).as_deref(), Some("ab"));
+        assert_eq!(text(&store)?.as_deref(), Some("ab"));
 
         fs::remove_file(&path)?;
         app.composer.editor_mut().move_left();
@@ -941,7 +1634,7 @@ mod tests {
         store.checkpoint(&mut app, start + INTERVAL * 2 + INTERVAL / 2);
         assert!(!path.exists());
         store.flush(&mut app);
-        assert_eq!(text(&store).as_deref(), Some("abc"));
+        assert_eq!(text(&store)?.as_deref(), Some("abc"));
         Ok(())
     }
 
@@ -955,7 +1648,7 @@ mod tests {
         reject(&mut store, &mut app, client_id);
         app.composer.set_mode(Mode::Shell);
         store.flush(&mut app);
-        assert!(store.load("ses_one").draft.is_none());
+        assert!(store.load("ses_one")?.draft.is_none());
         assert!(store.recover(&mut app)?.is_empty());
         assert_eq!(app.composer.draft(), "run it again");
 
@@ -993,7 +1686,7 @@ mod tests {
         };
         assert_eq!(id, &prompt_id);
         store.stage(&mut app, resent, None);
-        let record = store.load("ses_one");
+        let record = store.load("ses_one")?;
         assert_eq!(record.pending.len(), 1);
         assert!(!record.pending[0].rejected);
 
@@ -1026,7 +1719,7 @@ mod tests {
         };
         store.stage(&mut app, effect, Some(&before));
         reject(&mut store, &mut app, client_id.clone());
-        assert!(store.load("ses_one").pending[0].rejected);
+        assert!(store.load("ses_one")?.pending[0].rejected);
         let rejection_id = app
             .transcript
             .messages("ses_one")
@@ -1039,7 +1732,7 @@ mod tests {
             return Err("retry wasn't sent".into());
         };
         store.stage(&mut app, retry, None);
-        let record = store.load("ses_one");
+        let record = store.load("ses_one")?;
         assert_eq!(record.pending.len(), 1);
         assert_eq!(&record.pending[0].id, prompt_id);
         assert!(!record.pending[0].rejected);
@@ -1061,7 +1754,7 @@ mod tests {
         for i in 0..=MAX_PENDING {
             clients.push(submit(&mut store, &mut app, &format!("prompt {i}"))?.0);
         }
-        assert_eq!(store.load("ses_one").pending.len(), MAX_PENDING);
+        assert_eq!(store.load("ses_one")?.pending.len(), MAX_PENDING);
         reject(&mut store, &mut app, clients.swap_remove(1));
         assert_eq!(app.composer.draft(), "", "saved for /recover-draft");
         reject(&mut store, &mut app, clients.swap_remove(0));

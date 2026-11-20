@@ -628,8 +628,9 @@ pub struct Snapshot {
 #[derive(Debug, Clone, Default)]
 pub struct Composer {
     editor: Editor,
-    drafts: BTreeMap<String, Snapshot>,
+    drafts: BTreeMap<String, (Snapshot, Option<String>)>,
     revision: u64,
+    rollback: Option<(String, u64)>,
     histories: BTreeMap<String, Vec<String>>,
     session: Option<String>,
     outbox: Outbox,
@@ -693,7 +694,10 @@ impl Snapshot {
 
 impl Composer {
     pub fn saved_snapshot(&self, session: &str) -> Snapshot {
-        self.drafts.get(session).cloned().unwrap_or_default()
+        self.drafts
+            .get(session)
+            .map(|(snapshot, _)| snapshot.clone())
+            .unwrap_or_default()
     }
 
     pub(crate) fn recover(&mut self, snapshot: Snapshot) -> bool {
@@ -720,6 +724,33 @@ impl Composer {
 
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// The rejection that installed this draft, until it is edited or replaced.
+    pub fn draft_rollback(&self, session: &str) -> Option<&str> {
+        if self.session.as_deref() == Some(session) {
+            self.rollback
+                .as_ref()
+                .filter(|(_, revision)| *revision == self.revision)
+                .map(|(id, _)| id.as_str())
+        } else {
+            self.drafts.get(session).and_then(|(_, id)| id.as_deref())
+        }
+    }
+
+    pub fn clear_rollback(&mut self, session: &str, prompt_id: &str) {
+        if self.draft_rollback(session) != Some(prompt_id) {
+            return;
+        }
+        if self.session.as_deref() == Some(session) {
+            let mode = self.mode();
+            self.clear_draft();
+            self.editor.set_mode(mode);
+            self.picked.clear();
+            self.rollback = None;
+        } else {
+            self.drafts.remove(session);
+        }
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -811,7 +842,7 @@ impl Composer {
         let mut used = std::collections::BTreeSet::new();
         let texts = std::iter::once(self.editor.text())
             .chain(self.editor.history.iter().map(String::as_str))
-            .chain(self.drafts.values().map(|d| d.editor.text.as_str()))
+            .chain(self.drafts.values().map(|(d, _)| d.editor.text.as_str()))
             .chain(self.histories.values().flatten().map(String::as_str));
         for text in texts {
             used.extend(placeholders(text).into_iter().map(|(_, _, id)| id));
@@ -834,12 +865,15 @@ impl Composer {
         if self.session.as_deref() == Some(session_id) {
             return;
         }
-        self.revision += 1;
         self.deselect();
+        self.revision += 1;
         self.session = Some(session_id.to_string());
         self.editor.history = self.histories.remove(session_id).unwrap_or_default();
         match self.drafts.remove(session_id) {
-            Some(draft) => self.restore_snapshot(draft),
+            Some((draft, rollback)) => {
+                self.restore_snapshot(draft);
+                self.rollback = rollback.map(|id| (id, self.revision));
+            }
             None => self.editor.clear(),
         }
     }
@@ -850,12 +884,17 @@ impl Composer {
         let Some(current) = self.session.take() else {
             return;
         };
+        let rollback = self
+            .rollback
+            .take()
+            .filter(|(_, revision)| *revision == self.revision)
+            .map(|(id, _)| id);
         self.revision += 1;
         let draft = self.snapshot();
         if draft.is_empty() {
             self.drafts.remove(&current);
         } else {
-            self.drafts.insert(current.clone(), draft);
+            self.drafts.insert(current.clone(), (draft, rollback));
         }
         let history = std::mem::take(&mut self.editor.history);
         if !history.is_empty() {
@@ -906,8 +945,11 @@ impl Composer {
     /// Submit the first prompt of a created session. Picked files it mentions go with it.
     pub fn submit_text(&mut self, session_id: &str, text: String) -> Submitted {
         let files = mentioned(&self.picked, &text);
-        self.picked
-            .retain(|(path, _)| !files.iter().any(|file| file.path == *path));
+        if !files.is_empty() {
+            self.revision += 1;
+            self.picked
+                .retain(|(path, _)| !files.iter().any(|file| file.path == *path));
+        }
         self.submit_files(session_id, text, files)
     }
 
@@ -993,6 +1035,7 @@ impl Composer {
             if self.snapshot().is_empty() {
                 self.revision += 1;
                 self.editor.set_text(entry.text.clone());
+                self.rollback = Some((entry.prompt_id.clone(), self.revision));
                 self.picked = entry
                     .files
                     .iter()
@@ -1002,19 +1045,24 @@ impl Composer {
         } else {
             self.drafts
                 .entry(entry.session_id.clone())
-                .or_insert_with(|| Snapshot {
-                    editor: Draft {
-                        text: entry.text.clone(),
-                        cursor: entry.text.chars().count(),
-                        mode: Mode::Prompt,
-                        ..Draft::default()
-                    },
-                    picked: entry
-                        .files
-                        .iter()
-                        .map(|file| (file.path.clone(), file.absolute.clone()))
-                        .collect(),
-                    ..Snapshot::default()
+                .or_insert_with(|| {
+                    (
+                        Snapshot {
+                            editor: Draft {
+                                text: entry.text.clone(),
+                                cursor: entry.text.chars().count(),
+                                mode: Mode::Prompt,
+                                ..Draft::default()
+                            },
+                            picked: entry
+                                .files
+                                .iter()
+                                .map(|file| (file.path.clone(), file.absolute.clone()))
+                                .collect(),
+                            ..Snapshot::default()
+                        },
+                        Some(entry.prompt_id.clone()),
+                    )
                 });
         }
         Some(entry)
