@@ -16,17 +16,68 @@ use crate::settings::THEMES;
 use crate::transcript::{MessageKind, task_notification};
 use crate::update::{push_overlay, set_theme, switch_model};
 
+enum CommandTarget {
+    Login,
+    Builtin(&'static CommandSpec),
+    Server,
+    Workflow,
+}
+
+fn command_target(state: &AppState, name: &str) -> Option<CommandTarget> {
+    if name == "login" {
+        Some(CommandTarget::Login)
+    } else if let Some(spec) = commands::find(name) {
+        Some(CommandTarget::Builtin(spec))
+    } else if is_known_command(&state.catalog.commands.items, name)
+        || state
+            .catalog
+            .skills
+            .items
+            .iter()
+            .any(|skill| skill.name == name)
+    {
+        Some(CommandTarget::Server)
+    } else if !state.stem_run()
+        && state
+            .active_session()
+            .is_some_and(|sid| state.workflow.definition(sid, name).is_some())
+    {
+        Some(CommandTarget::Workflow)
+    } else {
+        None
+    }
+}
+
+/// Whether submission handles the current draft as a slash command.
+pub fn draft_is_command(state: &AppState) -> bool {
+    if state.composer.mode() != crate::composer::Mode::Prompt {
+        return false;
+    }
+    let draft = state.composer.draft();
+    // A folded paste in the arguments cannot change the leading command name.
+    let head = draft.split_whitespace().next().unwrap_or_default();
+    let expanded;
+    let draft = if head.contains("[pasted") || head.contains("[Pasted") {
+        expanded = state.composer.expand(draft);
+        &expanded
+    } else {
+        draft
+    };
+    slash_command(draft).is_some_and(|(name, _)| command_target(state, name).is_some())
+}
+
 /// Run the slash command in the draft. `None` when the draft is not one.
 pub(crate) fn dispatch(state: &mut AppState) -> Option<Vec<Effect>> {
     let draft = state.composer.expand(state.composer.draft());
     let (name, arguments) = slash_command(&draft)
         .map(|(name, arguments)| (name.to_string(), arguments.trim().to_string()))?;
-    if name == "login" {
+    let target = command_target(state, &name)?;
+    if matches!(target, CommandTarget::Login) {
         state.composer.editor_mut().take();
         warn(state, "Use /connect instead of /login");
         return Some(Vec::new());
     }
-    if let Some(spec) = commands::find(&name) {
+    if let CommandTarget::Builtin(spec) = target {
         if spec.name == "connect" && !arguments.is_empty() {
             // An API key never enters the prompt history.
             state.composer.editor_mut().take();
@@ -43,22 +94,11 @@ pub(crate) fn dispatch(state: &mut AppState) -> Option<Vec<Effect>> {
         }
         return Some(run(state, spec, &arguments));
     }
-    if is_known_command(&state.catalog.commands.items, &name)
-        || state
-            .catalog
-            .skills
-            .items
-            .iter()
-            .any(|skill| skill.name == name)
-    {
+    if matches!(target, CommandTarget::Server) {
         state.composer.take_for_command();
         return Some(server_command(state, name, arguments));
     }
-    if state.stem_run() {
-        return None;
-    }
     let session_id = state.active_session()?.to_string();
-    state.workflow.definition(&session_id, &name)?;
     state.composer.take_for_command();
     state.notice = None;
     let input = (!arguments.is_empty()).then_some(arguments);

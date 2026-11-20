@@ -218,6 +218,8 @@ fn unknown_slash_names_and_absolute_paths_are_sent_as_prompts() {
         "/help/file",
     ] {
         let mut state = ready();
+        state.composer.set_draft(text);
+        assert!(!plasma_tui_core::slash::draft_is_command(&state));
         let effects = submitted(&mut state, text);
         assert!(
             matches!(effects.as_slice(), [Effect::AdmitPrompt { text: sent, .. }] if sent == text),
@@ -226,6 +228,27 @@ fn unknown_slash_names_and_absolute_paths_are_sent_as_prompts() {
         assert!(state.composer.draft().is_empty());
         assert!(notices(&state).is_empty());
     }
+}
+
+#[test]
+fn folded_paste_is_classified_by_the_command_it_submits() {
+    let mut state = full();
+    let draft = format!("/help {}", "x".repeat(plasma_tui_core::PASTE_CHARS));
+    state.composer.paste(&draft);
+    assert_ne!(state.composer.draft(), draft);
+    assert!(plasma_tui_core::slash::draft_is_command(&state));
+    assert_eq!(
+        update(&mut state, Msg::SubmitPrompt),
+        [Effect::FetchCommands]
+    );
+    assert_eq!(state.overlays.top(), Some(Overlay::Help));
+
+    state.composer.set_draft("/help");
+    state
+        .composer
+        .editor_mut()
+        .set_mode(plasma_tui_core::Mode::Shell);
+    assert!(!plasma_tui_core::slash::draft_is_command(&state));
 }
 
 #[test]

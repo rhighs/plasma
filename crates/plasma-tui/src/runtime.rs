@@ -2612,23 +2612,23 @@ impl Runtime {
                     agent_index.is_none(),
                     self.caret.0,
                 ),
-                if let Some(text) = self.state.prompt_suggestion().filter(|_| {
-                    width >= 20
+                composer::delivery_rule(
+                    &self.state,
+                    width,
+                    self.theme,
+                    !requested
+                        && self.state.overlays.is_empty()
                         && !self.history_view
-                        && agent_index.is_none()
                         && self.view.popup.is_none()
-                }) {
-                    layout::clip_line(
-                        layout::titled_rule(&format!("Tab: {text}"), width, self.theme),
-                        width,
-                        self.theme,
-                    )
-                } else {
-                    composer::delivery_label(&self.state).map_or_else(
-                        || layout::rule_line(width, self.theme),
-                        |label| layout::titled_rule(label, width, self.theme),
-                    )
-                },
+                        && !self.state.stem_run()
+                        && self.view.agent_focus.is_none(),
+                    self.state.prompt_suggestion().filter(|_| {
+                        width >= 20
+                            && !self.history_view
+                            && agent_index.is_none()
+                            && self.view.popup.is_none()
+                    }),
+                ),
             ),
         };
         let kind = if overlay.is_some() {

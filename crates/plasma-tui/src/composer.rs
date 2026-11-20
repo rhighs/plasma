@@ -442,14 +442,60 @@ fn marker_of(state: &AppState, theme: Theme) -> String {
     }
 }
 
-/// The composer border's title, shown only when Enter does something other
-/// than send.
-pub fn delivery_label(state: &AppState) -> Option<&'static str> {
-    if state.composer.editor().mode() == Mode::Shell {
-        return Some("shell command");
+/// The ordinary composer's delivery intent, shortened to fit the border.
+fn delivery_label(state: &AppState, width: u16) -> Option<&'static str> {
+    let labels: &[&str] = if state.composer.mode() == Mode::Shell {
+        state.active_session()?;
+        &["Enter: shell command", "shell"]
+    } else if plasma_tui_core::slash::draft_is_command(state) {
+        return None;
+    } else if state.composer.delivery() == plasma_protocol::InputIntent::Queue {
+        &["Delivery: queue · /delivery steer", "queue"]
+    } else {
+        &["Delivery: steer · /delivery queue", "steer"]
+    };
+    let room = usize::from(width.saturating_sub(5));
+    labels
+        .iter()
+        .copied()
+        .find(|label| crate::layout::measure(label) <= room)
+}
+
+pub(crate) fn delivery_rule(
+    state: &AppState,
+    width: u16,
+    theme: Theme,
+    show_intent: bool,
+    suggestion: Option<&str>,
+) -> Line<'static> {
+    use crate::layout::{rule_line, titled_rule};
+
+    if width == 0 {
+        return Line::default();
     }
-    (state.composer.delivery() == plasma_protocol::InputIntent::Queue)
-        .then_some("queue next turn · /delivery steer")
+    if let Some(text) = suggestion.filter(|_| width >= 20) {
+        // Only trade the short label for the full one if the preview still fits.
+        let hint = crate::sanitise::one_line(text);
+        let reserve = (crate::layout::measure(&hint) + 8).min(usize::from(width - 10)) as u16;
+        let label = show_intent
+            .then(|| delivery_label(state, width - reserve))
+            .flatten();
+        let title = label.map_or_else(
+            || format!("Tab: {hint}"),
+            |label| format!("{label} · Tab: {hint}"),
+        );
+        let fitted = clip_line(Line::raw(title), width - 5, theme);
+        let title: String = fitted
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+        return titled_rule(&title, width, theme);
+    }
+    if show_intent && let Some(label) = delivery_label(state, width) {
+        return titled_rule(label, width, theme);
+    }
+    clip_line(rule_line(width, theme), width, theme)
 }
 
 pub fn pending_lines(
@@ -804,6 +850,56 @@ fn popup_window(total: usize, selected: usize, height: usize) -> std::ops::Range
 mod completion_tests {
     use super::{AppState, complete_for_submit, popup};
     use plasma_tui_core::{Msg, Overlay, update};
+
+    #[test]
+    fn delivery_and_suggestion_stay_visible_as_the_border_widens() {
+        use super::delivery_rule;
+        use crate::layout::measured;
+        use crate::theme::{ColorTier, GlyphTier, Theme};
+        use plasma_protocol::InputIntent;
+
+        let mut state = AppState::default();
+        let theme = Theme::new(ColorTier::Mono, GlyphTier::Ascii, false);
+        for (intent, label, switch) in [
+            (InputIntent::Steer, "steer", "/delivery queue"),
+            (InputIntent::Queue, "queue", "/delivery steer"),
+        ] {
+            state.composer.set_delivery(intent);
+            for width in [0, 9, 10, 19, 20, 34, 35, 44, 45, 62, 63, 80] {
+                let line = delivery_rule(&state, width, theme, true, Some("continue the work"));
+                let text: String = line
+                    .spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect();
+                assert!(measured(&line) <= usize::from(width), "{width}: {text}");
+                assert_eq!(text.contains(label), width >= 10, "{width}: {text}");
+                assert_eq!(text.contains("Tab:"), width >= 20, "{width}: {text}");
+                assert_eq!(
+                    text.contains("continue the work"),
+                    width >= 35,
+                    "{width}: {text}"
+                );
+                assert_eq!(text.contains(switch), width >= 63, "{width}: {text}");
+            }
+        }
+
+        let line = delivery_rule(&state, 40, theme, false, Some("continue the work"));
+        let text: String = line
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert!(text.contains("Tab: continue the work"));
+        assert!(!text.contains("queue"));
+
+        for draft in ["/", "//path", "/unregistered example"] {
+            state.composer.set_draft(draft);
+            assert_eq!(super::delivery_label(&state, 24), Some("queue"));
+        }
+        state.composer.set_draft("/delivery steer");
+        assert_eq!(super::delivery_label(&state, 80), None);
+    }
 
     #[test]
     fn submit_runs_the_highlighted_command_without_rewriting_prose() {
