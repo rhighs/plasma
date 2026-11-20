@@ -1449,6 +1449,35 @@ async fn effort_is_a_model_variant_and_delivery_picks_steer_or_queue() -> Test {
     Ok(())
 }
 
+#[tokio::test]
+async fn gpt_5_2_pro_catalog_lists_only_supported_effort_variants() -> Test {
+    let h = Harness::start_with(vec![], |cfg| {
+        let cell = &mut cfg.cells[0];
+        cell.wire = Wire::OpenaiResponses;
+        cell.models.extend(
+            ["gpt-5.2", "gpt-5.2-pro", "gpt-5.2-pro-2025-12-11"]
+                .into_iter()
+                .map(|id| Model {
+                    id: id.into(),
+                    ..Model::default()
+                }),
+        );
+    })
+    .await?;
+    let models = h.client.models(None).await?;
+    for (id, expected) in [
+        ("gpt-5.2", &["none", "low", "medium", "high", "xhigh"][..]),
+        ("gpt-5.2-pro", &["medium", "high", "xhigh"][..]),
+        ("gpt-5.2-pro-2025-12-11", &["medium", "high", "xhigh"][..]),
+    ] {
+        let model = models.iter().find(|m| m.id == id).ok_or(id)?;
+        let variants: Vec<_> = model.variants.iter().map(|v| v.id.as_str()).collect();
+        assert_eq!(variants, expected, "{id}");
+    }
+    h.shutdown().await;
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn bad_credentials_and_malformed_requests_are_rejected() -> Test {
     let h = Harness::start(vec![text(&["one"])]).await?;

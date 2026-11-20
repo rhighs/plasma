@@ -164,6 +164,12 @@ const FAMILIES: &[Fam] = &[
         Think::Adaptive,
     ),
     Fam(
+        "gpt-5.2-pro",
+        &["medium", "high", "xhigh"],
+        Some("medium"),
+        Think::Adaptive,
+    ),
+    Fam(
         "gpt-5.2",
         &["none", "low", "medium", "high", "xhigh"],
         Some("none"),
@@ -187,6 +193,7 @@ const FAMILIES: &[Fam] = &[
 pub(crate) fn family(id: &str) -> Option<Levels> {
     let id = id.rsplit('/').next().unwrap_or(id).to_ascii_lowercase();
     let f = FAMILIES.iter().find(|f| match f.0 {
+        "gpt-5.2-pro" => matches!(id.as_str(), "gpt-5.2-pro" | "gpt-5.2-pro-2025-12-11"),
         "gpt-5.1" | "gpt-5.2" => id
             .strip_prefix(f.0)
             .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('-')),
@@ -653,6 +660,75 @@ mod tests {
                 assert_eq!(body(&chat, model, effort)["reasoning_effort"], effort);
             }
         }
+    }
+
+    #[test]
+    fn gpt_5_2_pro_efforts_follow_the_wire() {
+        let native = cell(
+            "pro-native",
+            "https://api.openai.com/v1",
+            Wire::OpenaiResponses,
+        );
+        let gateway = cell("pro-gateway", "http://pro-gateway.test", Wire::OpenaiChat);
+        for model in [
+            "gpt-5.2-pro",
+            "gpt-5.2-pro-2025-12-11",
+            "openai/gpt-5.2-pro",
+        ] {
+            let l = native.levels(model);
+            assert_eq!(labels(&l), ["medium", "high", "xhigh"], "{model}");
+            assert_eq!(l.default, Some(Effort::MEDIUM));
+            assert_eq!(
+                labels(&gateway.levels(model)),
+                ["medium", "high"],
+                "{model}"
+            );
+            for (want, responses, chat) in [
+                ("none", "medium", "medium"),
+                ("minimal", "medium", "medium"),
+                ("low", "medium", "medium"),
+                ("medium", "medium", "medium"),
+                ("high", "high", "high"),
+                ("xhigh", "xhigh", "high"),
+            ] {
+                let b = body(&native, model, want);
+                assert_eq!(b["reasoning"]["effort"], responses, "{model}#{want}");
+                assert!(b.get("reasoning_effort").is_none());
+                let b = body(&gateway, model, want);
+                assert_eq!(b["reasoning_effort"], chat, "{model}#{want}");
+                assert!(b.get("reasoning").is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn gpt_5_2_pro_configured_and_discovered_efforts_override_fallback() {
+        let mut c = cell(
+            "pro-overrides",
+            "http://pro-overrides.test",
+            Wire::OpenaiChat,
+        );
+        let model = "openai/gpt-5.2-pro-2025-12-11";
+        assert_eq!(c.levels(model).source, Source::Table);
+        let reported = litellm(&json!({
+            "supports_reasoning": true,
+            "reasoning_effort_levels": ["xhigh"],
+        }))
+        .expect("discovered levels");
+        merge(&c, [(model.to_owned(), reported)].into());
+        let l = c.levels(model);
+        assert_eq!((labels(&l), l.source), (vec!["xhigh"], Source::Api));
+        assert_eq!(body(&c, model, "xhigh")["reasoning_effort"], "xhigh");
+
+        c.models.push(Model {
+            id: model.into(),
+            efforts: Some(vec![Effort::LOW]),
+            ..Model::default()
+        });
+        let l = c.levels(model);
+        assert_eq!((labels(&l), l.source), (vec!["low"], Source::Cell));
+        assert_eq!(body(&c, model, "xhigh")["reasoning_effort"], "low");
+        forget(&c);
     }
 
     #[test]
