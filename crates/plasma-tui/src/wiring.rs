@@ -453,25 +453,33 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
         Effect::FetchPermissions {
             session_id,
             generation,
-        } => client.permissions(&session_id).await.map_or_else(
-            |_| Msg::ActionCompleted,
-            |requests| Msg::PermissionsLoaded {
+        } => match client.permissions(&session_id).await {
+            Ok(requests) => Msg::PermissionsLoaded {
                 session_id,
                 requests,
                 generation,
             },
-        ),
+            Err(_) => Msg::QueueReadFailed {
+                session_id,
+                generation,
+                forms: false,
+            },
+        },
         Effect::FetchForms {
             session_id,
             generation,
-        } => client.forms(&session_id).await.map_or_else(
-            |_| Msg::ActionCompleted,
-            |forms| Msg::FormsLoaded {
+        } => match client.forms(&session_id).await {
+            Ok(forms) => Msg::FormsLoaded {
                 session_id,
                 forms,
                 generation,
             },
-        ),
+            Err(_) => Msg::QueueReadFailed {
+                session_id,
+                generation,
+                forms: true,
+            },
+        },
         Effect::FetchTasks { session_id } => client
             .tasks(&session_id)
             .await

@@ -134,6 +134,12 @@ pub enum Msg {
         session_id: String,
         forms: Vec<FormInfo>,
     },
+    /// A permission or form read failed without a snapshot.
+    QueueReadFailed {
+        generation: u64,
+        session_id: String,
+        forms: bool,
+    },
     /// A task list response.
     TasksLoaded {
         session_id: String,

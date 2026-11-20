@@ -26,13 +26,36 @@ use plasma_protocol::{
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use std::collections::HashSet;
 
 /// One line appended when a live stream drops.
 pub const CONNECTION_LOST: &str = "connection lost; reconnecting";
 
 /// Apply one message and return the work the I/O edge must perform.
 pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
-    let effects = reduce(state, msg);
+    let mut effects = reduce(state, msg);
+    effects.retain(|effect| {
+        let (pending, session_id, generation) = match effect {
+            Effect::FetchPermissions {
+                session_id,
+                generation,
+            } => (
+                &mut state.requests.pending_permissions,
+                session_id,
+                generation,
+            ),
+            Effect::FetchForms {
+                session_id,
+                generation,
+            } => (&mut state.requests.pending_forms, session_id, generation),
+            _ => return true,
+        };
+        if pending.get(session_id) == Some(generation) {
+            return false;
+        }
+        pending.insert(session_id.clone(), *generation);
+        true
+    });
     hold_while_scrolled(state);
     effects
 }
@@ -218,11 +241,16 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             Vec::new()
         }
         Msg::SessionLoaded(info) => {
+            let before: Vec<_> = task_lineage(state).into_iter().map(str::to_owned).collect();
             state.sessions.insert(&info);
             state
                 .workflow
                 .apply_usage(&info.id, info.cost, &info.tokens);
-            follow_directory(state, &info)
+            let mut effects = follow_directory(state, &info);
+            if state.connection.is_connected() && before.contains(&info.id) {
+                effects.extend(fetch_new_ancestors(state, &before));
+            }
+            effects
         }
         Msg::MessagesLoaded {
             session_id,
@@ -320,7 +348,15 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             requests,
             generation,
         } => {
+            finish_queue_read(
+                &mut state.requests.pending_permissions,
+                &session_id,
+                generation,
+            );
             if generation != state.requests.generation() {
+                if !state.request_scope().contains(&session_id) {
+                    return Vec::new();
+                }
                 return vec![Effect::FetchPermissions {
                     session_id,
                     generation: state.requests.generation(),
@@ -334,7 +370,11 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             forms,
             generation,
         } => {
+            finish_queue_read(&mut state.requests.pending_forms, &session_id, generation);
             if generation != state.requests.generation() {
+                if !state.request_scope().contains(&session_id) {
+                    return Vec::new();
+                }
                 return vec![Effect::FetchForms {
                     session_id,
                     generation: state.requests.generation(),
@@ -343,54 +383,72 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.requests.replace_forms(&session_id, forms);
             Vec::new()
         }
+        Msg::QueueReadFailed {
+            session_id,
+            generation,
+            forms,
+        } => {
+            let pending = if forms {
+                &mut state.requests.pending_forms
+            } else {
+                &mut state.requests.pending_permissions
+            };
+            finish_queue_read(pending, &session_id, generation);
+            Vec::new()
+        }
         Msg::TasksLoaded { session_id, tasks } => {
-            // A running child may already be waiting on the operator; its
-            // queue is answered from this view, so read it now.
-            let waiting: Vec<String> = tasks
-                .iter()
-                .filter(|task| matches!(task.status, TaskStatus::Running | TaskStatus::Waiting))
-                .filter_map(|task| task.session_id.clone())
-                .collect();
-            // A finished child may still hold agents of its own the client
-            // last saw running, so its task list is read again too.
-            let nested: Vec<String> = tasks
-                .iter()
-                .filter_map(|task| task.session_id.clone())
-                .filter(|child| {
-                    !waiting.contains(child)
-                        && state.workflow.tasks().any(|task| &task.parent_id == child)
-                })
-                .collect();
+            let before: Vec<_> = task_lineage(state).into_iter().map(str::to_owned).collect();
+            let before_scope = state.request_scope();
+            state.workflow.task_refresh_seen.insert(session_id.clone());
             state.workflow.replace_tasks(&session_id, tasks);
-            let reread = nested
+            let attachments: HashSet<_> = state
+                .sessions
+                .summaries()
                 .into_iter()
-                .map(|session_id| Effect::FetchTasks { session_id });
-            // Running children may run agents of their own, which the
-            // agents tree shows nested under them.
-            if state.active_session.as_deref() != Some(session_id.as_str()) {
-                return waiting
-                    .into_iter()
-                    .map(|session_id| Effect::FetchTasks { session_id })
-                    .chain(reread)
-                    .collect();
+                .filter(|summary| summary.resumed_parent_id.as_deref() == Some(session_id.as_str()))
+                .map(|summary| summary.id.clone())
+                .chain(
+                    state
+                        .workflow
+                        .tasks()
+                        .filter(|task| {
+                            task.parent_id == session_id && task.kind.as_deref() == Some("resumed")
+                        })
+                        .filter_map(|task| task.session_id.clone()),
+                )
+                .collect();
+            for id in attachments {
+                sync_attachment(state, &session_id, &id);
             }
-            waiting
-                .into_iter()
-                .flat_map(|session_id| {
-                    [
-                        Effect::FetchPermissions {
-                            generation: state.requests.generation(),
-                            session_id: session_id.clone(),
-                        },
-                        Effect::FetchForms {
-                            generation: state.requests.generation(),
-                            session_id: session_id.clone(),
-                        },
-                        Effect::FetchTasks { session_id },
-                    ]
+            let children: Vec<_> = state
+                .workflow
+                .tasks()
+                .filter(|task| task.parent_id == session_id)
+                .filter_map(|task| {
+                    let child = task.session_id.clone()?;
+                    let live = matches!(task.status, TaskStatus::Running | TaskStatus::Waiting);
+                    (live || state.workflow.tasks().any(|task| task.parent_id == child))
+                        .then_some(child)
                 })
-                .chain(reread)
-                .collect()
+                .collect();
+            let mut effects = if state.connection.is_connected() {
+                fetch_new_ancestors(state, &before)
+            } else {
+                Vec::new()
+            };
+            let lineage = task_lineage(state)
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<HashSet<_>>();
+            effects.extend(fetch_task_requests(state, &before_scope, Some(&session_id)));
+            for child in children {
+                if !lineage.contains(&child)
+                    && state.workflow.task_refresh_seen.insert(child.clone())
+                {
+                    effects.push(Effect::FetchTasks { session_id: child });
+                }
+            }
+            effects
         }
         Msg::WorkflowsLoaded { session_id, runs } => {
             settle(state, Overlay::Workflows);
@@ -568,11 +626,15 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             Vec::new()
         }
         Msg::SessionsLoaded(sessions) => {
+            let before: Vec<_> = task_lineage(state).into_iter().map(str::to_owned).collect();
+            let before_scope = state.request_scope();
             for info in &sessions {
                 state.sessions.insert(info);
-                state
-                    .sessions
-                    .set_attachment(&info.id, info.resumed_parent_id.clone());
+                let parent = state
+                    .workflow
+                    .attachment_hint(&info.id, info.resumed_parent_id.as_deref())
+                    .map(str::to_owned);
+                state.sessions.set_attachment(&info.id, parent);
                 state
                     .workflow
                     .apply_usage(&info.id, info.cost, &info.tokens);
@@ -580,7 +642,13 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.sessions.succeed();
             settle(state, Overlay::Sessions);
             settle(state, Overlay::Agents);
-            Vec::new()
+            if state.connection.is_connected() {
+                let mut effects = fetch_new_ancestors(state, &before);
+                effects.extend(fetch_task_requests(state, &before_scope, None));
+                effects
+            } else {
+                Vec::new()
+            }
         }
         Msg::ModelsLoaded(models) => {
             state.catalog.models.succeed(models);
@@ -2193,6 +2261,7 @@ fn connected(state: &mut AppState) -> Vec<Effect> {
 /// Events were lost (`stream.reset`, or a reconnect): refetch everything they
 /// could have changed.
 fn resync(state: &mut AppState) -> Vec<Effect> {
+    state.requests.invalidate_reads();
     state.retry_notice = None;
     state.clear_suggestion();
     state.workflow.clear_live();
@@ -2292,10 +2361,47 @@ fn fetch_active(state: &mut AppState) -> Effect {
     }
 }
 
+fn task_lineage(state: &AppState) -> Vec<&str> {
+    let mut lineage = Vec::new();
+    let mut next = state.active_session();
+    while let Some(id) = next.filter(|id| !lineage.contains(id)) {
+        lineage.push(id);
+        next = state.task_parent(id);
+    }
+    lineage
+}
+
+fn fetch_new_ancestors(state: &mut AppState, before: &[String]) -> Vec<Effect> {
+    let ancestors: Vec<_> = task_lineage(state)
+        .into_iter()
+        .skip(1)
+        .map(str::to_owned)
+        .filter(|id| !before.contains(id))
+        .collect();
+    let mut effects = Vec::new();
+    for id in ancestors {
+        if state.workflow.task_refresh_seen.insert(id.clone()) {
+            effects.push(Effect::FetchTasks {
+                session_id: id.clone(),
+            });
+        }
+        if state
+            .sessions
+            .get(&id)
+            .is_none_or(|summary| summary.directory.is_none())
+        {
+            effects.push(Effect::FetchSession { session_id: id });
+        }
+    }
+    effects
+}
+
 fn refetch_active(state: &mut AppState) -> Vec<Effect> {
     let Some(session_id) = state.active_session.clone() else {
         return Vec::new();
     };
+    state.workflow.task_refresh_seen.clear();
+    state.workflow.task_refresh_seen.insert(session_id.clone());
     let messages = fetch_newest(state, session_id.clone(), MESSAGE_WINDOW);
     let mut effects = vec![
         Effect::FetchSession {
@@ -2324,7 +2430,65 @@ fn refetch_active(state: &mut AppState) -> Vec<Effect> {
         None => effects.push(Effect::FetchWorkflows { session_id }),
     }
     effects.push(fetch_active(state));
+    effects.extend(fetch_new_ancestors(state, &[]));
     effects
+}
+
+/// Refresh live queues from this listing and any cached task branch that
+/// just entered scope. Task traversal has its own deduplication.
+fn fetch_task_requests(
+    state: &AppState,
+    before_scope: &[String],
+    refreshed_parent: Option<&str>,
+) -> Vec<Effect> {
+    let scope = state.request_scope();
+    let generation = state.requests.generation();
+    let mut seen = HashSet::new();
+    let mut effects = Vec::new();
+    for task in state.workflow.tasks() {
+        if !matches!(task.status, TaskStatus::Running | TaskStatus::Waiting) {
+            continue;
+        }
+        let Some(id) = task.session_id.as_ref() else {
+            continue;
+        };
+        if state.active_session() != Some(id.as_str())
+            && scope.contains(id)
+            && (refreshed_parent == Some(task.parent_id.as_str()) || !before_scope.contains(id))
+            && seen.insert(id)
+        {
+            effects.push(Effect::FetchPermissions {
+                session_id: id.clone(),
+                generation,
+            });
+            effects.push(Effect::FetchForms {
+                session_id: id.clone(),
+                generation,
+            });
+        }
+    }
+    effects
+}
+
+fn sync_attachment(state: &mut AppState, parent: &str, child: &str) {
+    state.workflow.reconcile_attachment(parent, child);
+    let hint = state
+        .sessions
+        .get(child)
+        .and_then(|summary| summary.resumed_parent_id.as_deref());
+    if hint == Some(parent) && state.workflow.attachment_hint(child, hint).is_none() {
+        state.sessions.set_attachment(child, None);
+    }
+}
+
+fn finish_queue_read(
+    pending: &mut std::collections::BTreeMap<String, u64>,
+    session_id: &str,
+    generation: u64,
+) {
+    if pending.get(session_id) == Some(&generation) {
+        pending.remove(session_id);
+    }
 }
 
 fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
@@ -3419,22 +3583,15 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         },
         "task.updated" => match decode::<TaskUpdated>(state, event) {
             Some(data) => {
-                state.workflow.apply_task(&data.task);
                 if data.task.kind.as_deref() == Some("resumed")
                     && let Some(id) = data.task.session_id.as_deref()
                 {
-                    let live = matches!(
-                        data.task.status,
-                        plasma_protocol::TaskStatus::Pending
-                            | plasma_protocol::TaskStatus::Blocked
-                            | plasma_protocol::TaskStatus::Ready
-                            | plasma_protocol::TaskStatus::Running
-                            | plasma_protocol::TaskStatus::Waiting
-                    );
-                    state
-                        .sessions
-                        .set_attachment(id, live.then_some(data.task.parent_id));
+                    let before_scope = state.request_scope();
+                    state.workflow.apply_task(&data.task);
+                    sync_attachment(state, &data.task.parent_id, id);
+                    return fetch_task_requests(state, &before_scope, None);
                 }
+                state.workflow.apply_task(&data.task);
                 Vec::new()
             }
             None => Vec::new(),

@@ -10,7 +10,7 @@ use crate::overlay::Overlays;
 use crate::scroll::TranscriptScroll;
 use crate::session::Sessions;
 use crate::transcript::{Block, Emission, Transcript};
-use crate::workflow::WorkflowState;
+use crate::workflow::{WorkflowState, is_resumed_attachment};
 use plasma_protocol::{
     AclpInfo, AgentInfo, CommandInfo, FileEntry, FormAnswer, FormField, FormInfo, FormOption,
     FormValue, IntegrationInfo, LocationInfo, McpServer, ModelInfo, PermissionReply,
@@ -308,6 +308,8 @@ impl FormInput {
 #[derive(Debug, Clone, Default)]
 pub struct Requests {
     generation: u64,
+    pub(crate) pending_permissions: BTreeMap<String, u64>,
+    pub(crate) pending_forms: BTreeMap<String, u64>,
     permissions: Vec<PermissionRequest>,
     forms: Vec<FormInfo>,
     inputs: BTreeMap<String, FormInput>,
@@ -317,6 +319,10 @@ pub struct Requests {
 impl Requests {
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    pub(crate) fn invalidate_reads(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
     }
 
     pub fn permissions(&self) -> &[PermissionRequest] {
@@ -1273,6 +1279,26 @@ impl AppState {
         self.active_session.as_deref()
     }
 
+    pub(crate) fn resumed_parent(&self, session_id: &str) -> Option<&str> {
+        let hint = self
+            .sessions
+            .get(session_id)
+            .and_then(|summary| summary.resumed_parent_id.as_deref());
+        self.workflow.resumed_parent(session_id, hint)
+    }
+
+    pub(crate) fn task_parent(&self, session_id: &str) -> Option<&str> {
+        self.resumed_parent(session_id)
+            .or_else(|| self.sessions.get(session_id)?.parent_id.as_deref())
+            .or_else(|| {
+                self.workflow.tasks().find_map(|task| {
+                    (task.session_id.as_deref() == Some(session_id)
+                        && task.kind.as_deref() != Some("resumed"))
+                    .then_some(task.parent_id.as_str())
+                })
+            })
+    }
+
     pub fn retry_notice(&self) -> Option<&Notice> {
         let active = self.active_session()?;
         self.retry_feedback
@@ -1312,11 +1338,24 @@ impl AppState {
                     .as_deref()
                     .map(|parent| (parent, summary.id.as_str()))
             })
-            .chain(self.workflow.tasks().filter_map(|task| {
-                task.session_id
-                    .as_deref()
-                    .map(|child| (task.parent_id.as_str(), child))
+            .chain(self.sessions.summaries().into_iter().filter_map(|summary| {
+                let hint = summary.resumed_parent_id.as_deref()?;
+                self.workflow
+                    .resumed_parent(&summary.id, Some(hint))
+                    .map(|parent| (parent, summary.id.as_str()))
             }))
+            .chain(
+                self.workflow
+                    .tasks()
+                    .filter(|task| {
+                        task.kind.as_deref() != Some("resumed") || is_resumed_attachment(task)
+                    })
+                    .filter_map(|task| {
+                        task.session_id
+                            .as_deref()
+                            .map(|child| (task.parent_id.as_str(), child))
+                    }),
+            )
             .collect();
         let mut scope = vec![active];
         let mut index = 0;
@@ -1337,21 +1376,13 @@ impl AppState {
     /// ancestors.
     pub fn transcript_scope(&self) -> Vec<String> {
         let mut scope = self.request_scope();
-        let mut current = self.active_session.clone();
+        let mut current = self.active_session();
         while let Some(session_id) = current {
             let parent = self
-                .sessions
-                .get(&session_id)
-                .and_then(|summary| summary.parent_id.clone())
-                .or_else(|| {
-                    self.workflow
-                        .tasks()
-                        .find(|task| task.session_id.as_deref() == Some(session_id.as_str()))
-                        .map(|task| task.parent_id.clone())
-                })
-                .filter(|parent| !scope.contains(parent));
-            if let Some(parent) = &parent {
-                scope.push(parent.clone());
+                .task_parent(session_id)
+                .filter(|parent| !scope.iter().any(|id| id.as_str() == *parent));
+            if let Some(parent) = parent {
+                scope.push(parent.to_owned());
             }
             current = parent;
         }

@@ -2,10 +2,12 @@
 
 mod common;
 
-use common::{Test, event, fixture_events, ready, send};
+use common::{Test, event, fixture_events, form, permission, ready, send, session_info};
+use plasma_protocol::{TaskInfo, TaskStatus};
 use plasma_tui_core::{
     AppState, CONNECTION_LOST, ConnectionStatus, Effect, MessageKind, Msg, update,
 };
+use serde_json::json;
 
 fn notices(state: &AppState) -> usize {
     state
@@ -32,9 +34,6 @@ fn replay_workflow(state: &mut AppState) -> Test {
 
 #[test]
 fn reconnect_refreshes_a_resumed_child_while_parent_remains_selected() -> Test {
-    use plasma_protocol::{TaskInfo, TaskStatus};
-    use serde_json::json;
-
     let mut state = ready();
     let pending = json!({
         "id": "tsk_resume", "title": "attached work", "kind": "resumed",
@@ -96,6 +95,625 @@ fn reconnect_refreshes_a_resumed_child_while_parent_remains_selected() -> Test {
         assert_eq!(visible.error, blocked.error);
     }
     assert_eq!(state.active_session(), Some("ses_1"));
+    Ok(())
+}
+
+fn task(id: &str, parent: &str, child: &str) -> Result<TaskInfo, serde_json::Error> {
+    serde_json::from_value(json!({
+        "id": id, "title": child, "parentID": parent, "sessionID": child,
+        "status": "running", "dependencies": [], "background": true,
+        "time": { "created": 1_000.0, "updated": 1_000.0 }
+    }))
+}
+
+fn tasks_loaded(state: &mut AppState, session_id: &str, tasks: Vec<TaskInfo>) -> Vec<Effect> {
+    update(
+        state,
+        Msg::TasksLoaded {
+            session_id: session_id.into(),
+            tasks,
+        },
+    )
+}
+
+fn fetch_tasks(session_id: &str) -> Effect {
+    Effect::FetchTasks {
+        session_id: session_id.into(),
+    }
+}
+
+#[test]
+fn reset_in_a_nested_child_refreshes_ancestor_task_lists() -> Test {
+    let mut state = ready();
+    let branch = task("tsk_branch", "ses_1", "ses_branch")?;
+    let child = task("tsk_child", "ses_branch", "ses_child")?;
+    let mut sibling = task("tsk_sibling", "ses_1", "ses_sibling")?;
+    tasks_loaded(&mut state, "ses_1", vec![branch.clone(), sibling.clone()]);
+    tasks_loaded(&mut state, "ses_branch", vec![child]);
+    update(
+        &mut state,
+        Msg::SelectSession {
+            session_id: "ses_child".into(),
+        },
+    );
+
+    let effects = send(
+        &mut state,
+        event("client-reset:1", "stream.reset", 2_000.0, json!(null))?,
+    );
+    for id in ["ses_child", "ses_branch", "ses_1"] {
+        assert!(effects.contains(&fetch_tasks(id)), "missing read of {id}");
+    }
+    sibling.status = TaskStatus::Completed;
+    sibling.time.updated = 2_000.0;
+    tasks_loaded(&mut state, "ses_1", vec![branch, sibling]);
+    assert_eq!(
+        state.workflow.task("tsk_sibling").map(|task| task.status),
+        Some(TaskStatus::Completed)
+    );
+    assert_eq!(state.active_session(), Some("ses_child"));
+    Ok(())
+}
+
+#[test]
+fn opening_an_unseen_child_discovers_its_ancestor_task_lists() -> Test {
+    let mut state = AppState::default();
+    update(
+        &mut state,
+        Msg::SelectSession {
+            session_id: "ses_child".into(),
+        },
+    );
+    update(
+        &mut state,
+        Msg::Connection {
+            status: ConnectionStatus::Connected,
+            attempt: 0,
+            error: None,
+        },
+    );
+
+    for (id, parent) in [("ses_child", "ses_branch"), ("ses_branch", "ses_1")] {
+        let effects = update(
+            &mut state,
+            Msg::SessionLoaded(Box::new(session_info(id, Some(parent), id, 1_000.0, 0.0)?)),
+        );
+        assert!(
+            effects.contains(&fetch_tasks(parent)),
+            "missing read of {parent}"
+        );
+        assert!(effects.contains(&Effect::FetchSession {
+            session_id: parent.into(),
+        }));
+    }
+    let effects = tasks_loaded(
+        &mut state,
+        "ses_1",
+        vec![task("tsk_sibling", "ses_1", "ses_sibling")?],
+    );
+    assert!(effects.contains(&fetch_tasks("ses_sibling")));
+    assert_eq!(state.active_session(), Some("ses_child"));
+    Ok(())
+}
+
+#[test]
+fn a_nested_task_listing_loads_pending_requests_from_descendants() -> Test {
+    let mut state = ready();
+    let effects = tasks_loaded(
+        &mut state,
+        "ses_1",
+        vec![task("tsk_child", "ses_1", "ses_child")?],
+    );
+    assert!(effects.contains(&fetch_tasks("ses_child")));
+    let effects = tasks_loaded(
+        &mut state,
+        "ses_child",
+        vec![task("tsk_leaf", "ses_child", "ses_leaf")?],
+    );
+    let generation = state.requests.generation();
+    assert!(effects.contains(&Effect::FetchPermissions {
+        session_id: "ses_leaf".into(),
+        generation,
+    }));
+    assert!(effects.contains(&Effect::FetchForms {
+        session_id: "ses_leaf".into(),
+        generation,
+    }));
+    update(
+        &mut state,
+        Msg::PermissionsLoaded {
+            session_id: "ses_leaf".into(),
+            requests: vec![permission("per_leaf", "ses_leaf", "read", &[])?],
+            generation,
+        },
+    );
+    update(
+        &mut state,
+        Msg::FormsLoaded {
+            session_id: "ses_leaf".into(),
+            forms: vec![form(
+                "frm_leaf",
+                "ses_leaf",
+                "Name",
+                json!({ "type": "string", "key": "name", "title": "Name" }),
+            )?],
+            generation,
+        },
+    );
+    let scope = state.request_scope();
+    assert_eq!(
+        state
+            .requests
+            .permission_in(&scope)
+            .map(|req| req.id.as_str()),
+        Some("per_leaf")
+    );
+    assert_eq!(
+        state.requests.form_in(&scope).map(|form| form.id.as_str()),
+        Some("frm_leaf")
+    );
+    Ok(())
+}
+
+#[test]
+fn refreshing_sibling_task_lists_leaves_their_requests_out_of_scope() -> Test {
+    let mut state = ready();
+    update(
+        &mut state,
+        Msg::SelectSession {
+            session_id: "ses_child".into(),
+        },
+    );
+    let effects = tasks_loaded(
+        &mut state,
+        "ses_1",
+        vec![
+            task("tsk_child", "ses_1", "ses_child")?,
+            task("tsk_sibling", "ses_1", "ses_sibling")?,
+        ],
+    );
+    assert_effects(
+        effects,
+        [
+            fetch_tasks("ses_sibling"),
+            Effect::FetchSession {
+                session_id: "ses_1".into(),
+            },
+        ],
+    );
+    Ok(())
+}
+
+fn assert_effects(mut actual: Vec<Effect>, expected: impl IntoIterator<Item = Effect>) {
+    for effect in expected {
+        let Some(index) = actual.iter().position(|candidate| *candidate == effect) else {
+            panic!("missing {effect:?}; remaining: {actual:?}");
+        };
+        actual.swap_remove(index);
+    }
+    assert!(actual.is_empty(), "unexpected effects: {actual:?}");
+}
+
+fn queue_reads(session: &str, generation: u64) -> [Effect; 2] {
+    [
+        Effect::FetchPermissions {
+            session_id: session.into(),
+            generation,
+        },
+        Effect::FetchForms {
+            session_id: session.into(),
+            generation,
+        },
+    ]
+}
+
+fn hinted_branch() -> Result<plasma_protocol::SessionInfo, Box<dyn std::error::Error>> {
+    let mut info = session_info("ses_branch", Some("ses_old"), "branch", 1.0, 0.0)?;
+    info.resumed_parent_id = Some("ses_1".into());
+    Ok(info)
+}
+
+#[test]
+fn terminal_event_for_old_parent_preserves_new_tree_attachment() -> Test {
+    let mut state = ready();
+    let leaf = task("tsk_leaf", "ses_branch", "ses_leaf")?;
+    tasks_loaded(&mut state, "ses_branch", vec![leaf]);
+    update(&mut state, Msg::SessionsLoaded(vec![hinted_branch()?]));
+    assert_eq!(state.request_scope(), ["ses_1", "ses_branch", "ses_leaf"]);
+
+    let effects = send(
+        &mut state,
+        event(
+            "evt_old_terminal",
+            "task.updated",
+            2_000.0,
+            json!({
+                "task": {
+                    "id": "tsk_old", "title": "branch", "kind": "resumed",
+                    "parentID": "ses_old", "sessionID": "ses_branch",
+                    "status": "completed", "dependencies": [], "background": true,
+                    "time": { "created": 1_000.0, "updated": 2_000.0 }
+                }
+            }),
+        )?,
+    );
+    assert_effects(effects, []);
+    assert_eq!(state.request_scope(), ["ses_1", "ses_branch", "ses_leaf"]);
+    Ok(())
+}
+
+#[test]
+fn delayed_tree_cannot_revive_branch_removed_by_empty_listing() -> Test {
+    let mut state = ready();
+    let branch = hinted_branch()?;
+    let leaf = task("tsk_leaf", "ses_branch", "ses_leaf")?;
+    tasks_loaded(&mut state, "ses_branch", vec![leaf]);
+    let generation = state.requests.generation();
+    let effects = update(&mut state, Msg::SessionsLoaded(vec![branch.clone()]));
+    assert_effects(effects, queue_reads("ses_leaf", generation));
+
+    // Settle the reads so deduplication cannot hide a bad scope restoration.
+    update(
+        &mut state,
+        Msg::PermissionsLoaded {
+            session_id: "ses_leaf".into(),
+            generation,
+            requests: vec![],
+        },
+    );
+    update(
+        &mut state,
+        Msg::FormsLoaded {
+            session_id: "ses_leaf".into(),
+            generation,
+            forms: vec![],
+        },
+    );
+
+    assert_effects(tasks_loaded(&mut state, "ses_1", vec![]), []);
+    assert_eq!(state.request_scope(), ["ses_1"]);
+    assert_effects(update(&mut state, Msg::SessionsLoaded(vec![branch])), []);
+    assert_eq!(state.request_scope(), ["ses_1"]);
+
+    let mut resumed = task("tsk_new", "ses_1", "ses_branch")?;
+    resumed.kind = Some("resumed".into());
+    let effects = tasks_loaded(&mut state, "ses_1", vec![resumed]);
+    assert_effects(
+        effects,
+        queue_reads("ses_branch", generation)
+            .into_iter()
+            .chain(queue_reads("ses_leaf", generation)),
+    );
+    assert_eq!(state.request_scope(), ["ses_1", "ses_branch", "ses_leaf"]);
+    Ok(())
+}
+
+#[test]
+fn stale_queue_reads_do_not_retry_for_a_detached_leaf() -> Test {
+    stale_leaf_queue_reads(true)
+}
+
+#[test]
+fn stale_queue_reads_retry_for_an_attached_leaf() -> Test {
+    stale_leaf_queue_reads(false)
+}
+
+fn stale_leaf_queue_reads(detach: bool) -> Test {
+    let mut state = ready();
+    let leaf = task("tsk_leaf", "ses_branch", "ses_leaf")?;
+    tasks_loaded(&mut state, "ses_branch", vec![leaf]);
+    let generation = state.requests.generation();
+    assert_effects(
+        update(&mut state, Msg::SessionsLoaded(vec![hinted_branch()?])),
+        queue_reads("ses_leaf", generation),
+    );
+    assert_eq!(state.request_scope(), ["ses_1", "ses_branch", "ses_leaf"]);
+
+    if detach {
+        assert_effects(tasks_loaded(&mut state, "ses_1", vec![]), []);
+        assert_eq!(state.request_scope(), ["ses_1"]);
+    }
+
+    // Make both in-flight reads stale without issuing new reads for the leaf.
+    send(
+        &mut state,
+        event(
+            "evt_parent_permission",
+            "permission.asked",
+            2_000.0,
+            json!({
+                "id": "per_parent",
+                "sessionID": "ses_1",
+                "action": "read",
+                "resources": []
+            }),
+        )?,
+    );
+    let retry_generation = state.requests.generation();
+    assert_ne!(generation, retry_generation);
+
+    let completions = [
+        Msg::PermissionsLoaded {
+            session_id: "ses_leaf".into(),
+            generation,
+            requests: vec![],
+        },
+        Msg::FormsLoaded {
+            session_id: "ses_leaf".into(),
+            generation,
+            forms: vec![],
+        },
+    ];
+    for (completion, retry) in completions
+        .into_iter()
+        .zip(queue_reads("ses_leaf", retry_generation))
+    {
+        assert_effects(update(&mut state, completion), (!detach).then_some(retry));
+    }
+    Ok(())
+}
+
+#[test]
+fn tree_and_task_responses_share_pending_queue_reads_until_they_settle() -> Test {
+    let mut state = ready();
+    let leaf = task("tsk_leaf", "ses_branch", "ses_leaf")?;
+    assert_effects(
+        tasks_loaded(&mut state, "ses_branch", vec![leaf.clone()]),
+        [fetch_tasks("ses_leaf")],
+    );
+    let generation = state.requests.generation();
+    assert_effects(
+        update(&mut state, Msg::SessionsLoaded(vec![hinted_branch()?])),
+        queue_reads("ses_leaf", generation),
+    );
+    assert_effects(
+        tasks_loaded(&mut state, "ses_branch", vec![leaf.clone()]),
+        [],
+    );
+
+    update(
+        &mut state,
+        Msg::PermissionsLoaded {
+            session_id: "ses_leaf".into(),
+            generation,
+            requests: vec![],
+        },
+    );
+    let [permissions, _] = queue_reads("ses_leaf", generation);
+    assert_effects(
+        tasks_loaded(&mut state, "ses_branch", vec![leaf.clone()]),
+        [permissions],
+    );
+    for forms in [false, true] {
+        update(
+            &mut state,
+            Msg::QueueReadFailed {
+                session_id: "ses_leaf".into(),
+                generation,
+                forms,
+            },
+        );
+    }
+    assert_effects(
+        tasks_loaded(&mut state, "ses_branch", vec![leaf]),
+        queue_reads("ses_leaf", generation),
+    );
+    Ok(())
+}
+
+#[test]
+fn branch_response_before_attachment_reconciles_newly_visible_queues() -> Test {
+    let mut state = ready();
+    state
+        .sessions
+        .insert(&session_info("ses_view", Some("ses_1"), "view", 1.0, 0.0)?);
+    let effects = update(
+        &mut state,
+        Msg::SelectSession {
+            session_id: "ses_view".into(),
+        },
+    );
+    assert!(effects.contains(&fetch_tasks("ses_view")));
+    assert!(effects.contains(&fetch_tasks("ses_1")));
+
+    let effects = tasks_loaded(
+        &mut state,
+        "ses_1",
+        vec![task("tsk_branch", "ses_1", "ses_branch")?],
+    );
+    assert!(effects.contains(&fetch_tasks("ses_branch")));
+    let effects = tasks_loaded(
+        &mut state,
+        "ses_branch",
+        vec![task("tsk_leaf", "ses_branch", "ses_leaf")?],
+    );
+    assert!(effects.contains(&fetch_tasks("ses_leaf")));
+    assert!(!effects.iter().any(|effect| matches!(
+        effect,
+        Effect::FetchPermissions { .. } | Effect::FetchForms { .. }
+    )));
+    assert_eq!(state.request_scope(), vec!["ses_view"]);
+
+    let mut resumed = task("tsk_resume", "ses_view", "ses_branch")?;
+    resumed.kind = Some("resumed".into());
+    let effects = tasks_loaded(&mut state, "ses_view", vec![resumed]);
+    let generation = state.requests.generation();
+    for id in ["ses_branch", "ses_leaf"] {
+        for expected in [
+            Effect::FetchPermissions {
+                session_id: id.into(),
+                generation,
+            },
+            Effect::FetchForms {
+                session_id: id.into(),
+                generation,
+            },
+        ] {
+            assert_eq!(
+                effects.iter().filter(|effect| **effect == expected).count(),
+                1
+            );
+        }
+        assert!(!effects.contains(&fetch_tasks(id)));
+    }
+    assert_eq!(
+        state.request_scope(),
+        vec!["ses_view", "ses_branch", "ses_leaf"]
+    );
+    Ok(())
+}
+
+#[test]
+fn reverse_resume_does_not_reread_a_branch_twice_in_one_refresh() -> Test {
+    let mut state = ready();
+    let branch = task("tsk_branch", "ses_1", "ses_branch")?;
+    let mut old = task("tsk_old", "ses_branch", "ses_other")?;
+    old.kind = Some("resumed".into());
+    old.status = TaskStatus::Completed;
+    let mut reverse = task("tsk_reverse", "ses_other", "ses_branch")?;
+    reverse.kind = Some("resumed".into());
+    reverse.time.updated = 2_000.0;
+    tasks_loaded(&mut state, "ses_other", vec![reverse.clone()]);
+    state
+        .sessions
+        .insert(&session_info("ses_view", Some("ses_1"), "view", 1.0, 0.0)?);
+
+    for _ in 0..2 {
+        update(
+            &mut state,
+            Msg::SelectSession {
+                session_id: "ses_view".into(),
+            },
+        );
+        assert!(
+            tasks_loaded(&mut state, "ses_1", vec![branch.clone()])
+                .contains(&fetch_tasks("ses_branch"))
+        );
+        assert!(
+            tasks_loaded(&mut state, "ses_branch", vec![old.clone()])
+                .contains(&fetch_tasks("ses_other"))
+        );
+        assert!(
+            !tasks_loaded(&mut state, "ses_other", vec![reverse.clone()])
+                .contains(&fetch_tasks("ses_branch"))
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn detaching_a_resumed_session_excludes_its_descendants_from_requests() -> Test {
+    let mut state = ready();
+    let mut resumed = task("tsk_resume", "ses_1", "ses_branch")?;
+    resumed.kind = Some("resumed".into());
+    tasks_loaded(&mut state, "ses_1", vec![resumed.clone()]);
+    let child = task("tsk_child", "ses_branch", "ses_leaf")?;
+    tasks_loaded(&mut state, "ses_branch", vec![child.clone()]);
+    state
+        .requests
+        .queue_permission(permission("per_leaf", "ses_leaf", "read", &[])?);
+    assert!(
+        state
+            .requests
+            .permission_in(&state.request_scope())
+            .is_some()
+    );
+
+    resumed.status = TaskStatus::Completed;
+    resumed.time.updated = 2_000.0;
+    tasks_loaded(&mut state, "ses_1", vec![resumed]);
+    assert_eq!(state.request_scope(), vec!["ses_1"]);
+    assert!(
+        state
+            .requests
+            .permission_in(&state.request_scope())
+            .is_none()
+    );
+    let effects = tasks_loaded(&mut state, "ses_branch", vec![child]);
+    assert!(!effects.iter().any(|effect| matches!(
+        effect,
+        Effect::FetchPermissions { .. } | Effect::FetchForms { .. }
+    )));
+    Ok(())
+}
+
+#[test]
+fn a_stale_running_snapshot_does_not_fetch_requests_after_a_terminal_event() -> Test {
+    let mut state = ready();
+    let running = task("tsk_child", "ses_1", "ses_child")?;
+    send(
+        &mut state,
+        event(
+            "evt_terminal",
+            "task.updated",
+            2_000.0,
+            json!({
+                "task": {
+                    "id": "tsk_child", "title": "ses_child", "parentID": "ses_1", "sessionID": "ses_child",
+                    "status": "completed", "dependencies": [], "background": true,
+                    "time": { "created": 1_000.0, "updated": 2_000.0 }
+                }
+            }),
+        )?,
+    );
+
+    assert!(tasks_loaded(&mut state, "ses_1", vec![running]).is_empty());
+    Ok(())
+}
+
+#[test]
+fn opening_a_summary_only_attachment_refreshes_its_attached_ancestry() -> Test {
+    let mut state = ready();
+    let mut child = session_info("ses_child", Some("ses_original"), "child", 1.0, 0.0)?;
+    child.resumed_parent_id = Some("ses_1".into());
+    let parent = session_info("ses_1", Some("ses_root"), "parent", 1.0, 0.0)?;
+    update(&mut state, Msg::SessionsLoaded(vec![child.clone(), parent]));
+    assert!(state.request_scope().iter().any(|id| id == "ses_child"));
+
+    let effects = update(
+        &mut state,
+        Msg::SelectSession {
+            session_id: "ses_child".into(),
+        },
+    );
+    assert!(effects.contains(&fetch_tasks("ses_1")));
+    assert!(effects.contains(&fetch_tasks("ses_root")));
+    assert!(!effects.contains(&fetch_tasks("ses_original")));
+
+    child.resumed_parent_id = None;
+    let effects = update(&mut state, Msg::SessionLoaded(Box::new(child)));
+    assert!(!effects.contains(&fetch_tasks("ses_original")));
+    assert!(state.transcript_scope().iter().any(|id| id == "ses_1"));
+    Ok(())
+}
+
+#[test]
+fn a_task_read_that_discovers_detach_restores_original_ancestry() -> Test {
+    let mut state = ready();
+    let mut info = session_info("ses_child", Some("ses_original"), "child", 1.0, 0.0)?;
+    info.resumed_parent_id = Some("ses_1".into());
+    update(&mut state, Msg::SessionsLoaded(vec![info.clone()]));
+    let mut resumed = task("tsk_resume", "ses_1", "ses_child")?;
+    resumed.kind = Some("resumed".into());
+    let select = || Msg::SelectSession {
+        session_id: "ses_child".into(),
+    };
+    assert!(update(&mut state, select()).contains(&fetch_tasks("ses_1")));
+
+    resumed.status = TaskStatus::Completed;
+    resumed.time.updated = 2_000.0;
+    let effects = tasks_loaded(&mut state, "ses_1", vec![resumed]);
+    assert!(effects.contains(&fetch_tasks("ses_original")));
+    assert!(
+        state
+            .sessions
+            .get("ses_child")
+            .is_some_and(|s| s.resumed_parent_id.is_none())
+    );
+    update(&mut state, Msg::SessionsLoaded(vec![info]));
+    let effects = update(&mut state, select());
+    assert!(effects.contains(&fetch_tasks("ses_original")));
+    assert!(!effects.contains(&fetch_tasks("ses_1")));
     Ok(())
 }
 

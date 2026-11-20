@@ -984,11 +984,25 @@ async fn background_reads_against_an_unreachable_server_report_nothing() -> Test
     ];
     for effect in reads {
         let name = format!("{effect:?}");
+        let forms = match effect {
+            Effect::FetchPermissions { .. } => Some(false),
+            Effect::FetchForms { .. } => Some(true),
+            _ => None,
+        };
         let msg = execute(&client, None, effect).await;
-        assert!(
-            matches!(msg, Msg::ActionCompleted),
-            "{name} produced {msg:?}"
-        );
+        let silent = match (&msg, forms) {
+            (Msg::ActionCompleted, None) => true,
+            (
+                Msg::QueueReadFailed {
+                    session_id,
+                    generation: 0,
+                    forms,
+                },
+                Some(expected),
+            ) => session_id == "ses_1" && *forms == expected,
+            _ => false,
+        };
+        assert!(silent, "{name} produced {msg:?}");
     }
     Ok(())
 }

@@ -568,8 +568,9 @@ fn session_tree(state: &AppState, needle: &str) -> Vec<Row> {
                     dir.clone()
                 });
             }
-            row.resumed = s.resumed_parent_id.is_some();
-            let parent = s.resumed_parent_id.as_deref().or(s.parent_id.as_deref());
+            let resumed = state.resumed_parent(&s.id);
+            row.resumed = resumed.is_some();
+            let parent = resumed.or(s.parent_id.as_deref());
             row.subagent = parent.is_some();
             (row, parent)
         })
