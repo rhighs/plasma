@@ -1286,11 +1286,22 @@ const FIND_LIMIT: u32 = 1_000;
 /// flight only needs one more read after it.
 pub fn coalesce_key(effect: &Effect) -> Option<String> {
     match effect {
+        Effect::FetchModels => Some("models".to_owned()),
         Effect::FetchTasks { session_id } => Some(format!("tasks:{session_id}")),
         Effect::FetchWorkflows { session_id } => Some(format!("workflows:{session_id}")),
         Effect::FetchWorkflow { run_id } => Some(format!("workflow:{run_id}")),
         _ => None,
     }
+}
+
+#[cfg(test)]
+#[test]
+fn model_refreshes_share_one_in_flight_slot() {
+    assert_eq!(
+        coalesce_key(&Effect::FetchModels).as_deref(),
+        Some("models")
+    );
+    assert!(!is_ordered(&Effect::FetchModels));
 }
 
 pub fn is_ordered(effect: &Effect) -> bool {
