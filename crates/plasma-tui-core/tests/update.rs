@@ -1468,45 +1468,121 @@ fn a_skill_expansion_follows_the_typed_command_as_a_skill_block() -> Test {
 
 #[test]
 fn rejected_attachment_retry_uses_original_files_and_keeps_fresh_draft() -> Test {
-    for (original, fresh, fresh_text) in [
-        ("read @src/α.rs now", false, ""),
-        (" \n read @src/α.rs now \t", false, ""),
-        ("read @src/α.rs now", true, "fresh @src/α.rs"),
-        ("read @src/α.rs now", true, "read @src/α.rs now"),
-        ("read @src/α.rs now", true, " read @src/α.rs now "),
+    use plasma_protocol::InputIntent;
+
+    const TEXT: &str = "read @src/α.rs now";
+    const ORIGINAL: &str = "/original/src/α.rs";
+    const DIFFERENT: &str = "/new/src/α.rs";
+    enum AfterRejection {
+        Untouched,
+        MoveCursor,
+        SelectText,
+        ReplaceSelectionIdentically,
+        EditAndRetype,
+        AttachFile,
+    }
+    use AfterRejection::*;
+
+    for (original, fresh, after_rejection) in [
+        (TEXT, None, Untouched),
+        (" \n read @src/α.rs now \t", None, Untouched),
+        (TEXT, None, MoveCursor),
+        (TEXT, None, SelectText),
+        (TEXT, None, ReplaceSelectionIdentically),
+        (TEXT, None, EditAndRetype),
+        (TEXT, None, AttachFile),
+        (TEXT, Some(("fresh @src/α.rs", DIFFERENT)), Untouched),
+        (TEXT, Some((TEXT, DIFFERENT)), Untouched),
+        (TEXT, Some((" read @src/α.rs now ", DIFFERENT)), Untouched),
+        (TEXT, Some((TEXT, ORIGINAL)), Untouched),
     ] {
         let mut state = ready();
+        state.composer.set_delivery(InputIntent::Queue);
         state
             .composer
-            .attach_file("src/α.rs".into(), "/original/src/α.rs".into());
+            .attach_file("src/α.rs".into(), ORIGINAL.into());
         let effects = submitted(&mut state, original);
         let [
             Effect::AdmitPrompt {
                 client_id,
+                prompt_id,
                 text,
                 files,
+                intent,
                 ..
             },
         ] = effects.as_slice()
         else {
             return Err("expected admission".into());
         };
-        let (client_id, text, files) = (client_id.clone(), text.clone(), files.clone());
         assert_eq!(files.len(), 1);
-        if fresh {
+        assert_eq!(*intent, InputIntent::Queue);
+        if let Some((fresh_text, absolute)) = fresh {
             state.composer.set_draft(fresh_text);
             state
                 .composer
-                .attach_file("src/α.rs".into(), "/new/src/α.rs".into());
+                .attach_file("src/α.rs".into(), absolute.into());
+            if absolute == ORIGINAL {
+                let draft = state
+                    .composer
+                    .clone()
+                    .submit("ses_1")
+                    .ok_or("fresh draft")?;
+                assert_eq!((&draft.text, &draft.files), (text, files));
+            }
         }
         let draft = state.composer.snapshot();
         update(
             &mut state,
             Msg::PromptRejected {
-                client_id,
+                client_id: client_id.clone(),
                 reason: "unreachable".into(),
             },
         );
+        assert_eq!(
+            state.composer.draft_rollback("ses_1"),
+            fresh.is_none().then_some(prompt_id.as_str()),
+        );
+        let edited_after_rejection = match after_rejection {
+            Untouched => None,
+            MoveCursor => {
+                let cursor = state.composer.editor().cursor();
+                state.composer.editor_mut().move_left();
+                assert_ne!(state.composer.editor().cursor(), cursor);
+                None
+            }
+            SelectText => {
+                state.composer.editor_mut().select_left();
+                assert!(state.composer.editor().selection().is_some());
+                None
+            }
+            ReplaceSelectionIdentically => {
+                let editor = state.composer.editor_mut();
+                editor.select_left();
+                editor.insert("w");
+                assert_eq!(editor.text(), TEXT);
+                None
+            }
+            EditAndRetype => {
+                let editor = state.composer.editor_mut();
+                editor.delete_backward();
+                editor.insert_char('w');
+                assert_eq!(editor.text(), TEXT);
+                Some(state.composer.snapshot())
+            }
+            AttachFile => {
+                state
+                    .composer
+                    .attach_file("src/extra.rs".into(), "/new/src/extra.rs".into());
+                assert_eq!(state.composer.draft(), TEXT);
+                Some(state.composer.snapshot())
+            }
+        };
+        assert_eq!(
+            state.composer.draft_rollback("ses_1"),
+            (fresh.is_none() && edited_after_rejection.is_none()).then_some(prompt_id.as_str()),
+        );
+        state.composer.set_delivery(InputIntent::Steer);
         let blocks = state.blocks();
         let BlockKind::Rejected { retry_id, .. } = &blocks[0].kind else {
             return Err("expected rejection".into());
@@ -1518,20 +1594,28 @@ fn rejected_attachment_retry_uses_original_files_and_keeps_fresh_draft() -> Test
                 rejection_id: retry_id,
             },
         );
-        assert!(
-            matches!(retry.as_slice(), [Effect::AdmitPrompt { text: retried, files: retried_files, .. }]
-            if retried == &text && retried_files == &files)
-        );
-        if fresh {
+        assert!(matches!(retry.as_slice(),
+                [Effect::AdmitPrompt {
+                    text: retried, files: retried_files, intent: retried_intent,
+                    prompt_id: retried_id, session_id, ..
+                }] if retried == text && retried_files == files
+                    && *retried_intent == InputIntent::Steer
+                    && retried_id != prompt_id && session_id == "ses_1"));
+        if let Some(draft) = edited_after_rejection {
+            assert_eq!(state.composer.snapshot(), draft);
+        } else if let Some((_, absolute)) = fresh {
             assert_eq!(state.composer.snapshot(), draft);
             let next = update(&mut state, Msg::SubmitPrompt);
             assert!(
                 matches!(next.as_slice(), [Effect::AdmitPrompt { files, .. }]
-                if files.len() == 1 && files[0].absolute == "/new/src/α.rs")
+                if files.len() == 1 && files[0].absolute == absolute)
             );
         } else {
-            assert!(state.composer.draft().is_empty());
-            let next = submitted(&mut state, &text);
+            let snapshot = state.composer.snapshot();
+            assert!(snapshot.is_empty());
+            assert!(snapshot.picked.is_empty());
+            assert_eq!(state.composer.draft_rollback("ses_1"), None);
+            let next = submitted(&mut state, text);
             assert!(
                 matches!(next.as_slice(), [Effect::AdmitPrompt { files, .. }] if files.is_empty())
             );

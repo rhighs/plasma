@@ -273,6 +273,7 @@ pub enum MessageKind {
         reason: String,
         retry_id: String,
         files: Vec<crate::AttachedFile>,
+        prompt_id: String,
     },
     Idle {
         outcome: SessionOutcome,
@@ -1414,6 +1415,7 @@ impl Transcript {
         text: &str,
         reason: &str,
         files: Vec<crate::AttachedFile>,
+        prompt_id: String,
     ) -> String {
         let id = self.local_id("rejected");
         self.upsert(
@@ -1426,6 +1428,7 @@ impl Transcript {
                     reason: reason.to_string(),
                     retry_id: id.clone(),
                     files,
+                    prompt_id,
                 },
                 local: true,
                 revision: 0,

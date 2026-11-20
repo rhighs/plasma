@@ -164,58 +164,103 @@ fn no_model_state() -> Result<plasma_tui_core::AppState, Box<dyn std::error::Err
 
 #[test]
 fn a_no_model_rejection_opens_the_picker_and_resends_after_the_pick() -> Test {
-    let mut state = no_model_state()?;
-    state
-        .composer
-        .attach_file("src/a.rs".into(), "/work/src/a.rs".into());
-    let effects = submitted(&mut state, "hello @src/a.rs");
-    let Some(Effect::AdmitPrompt { files, .. }) = effects.first() else {
-        return Err("the prompt has attachments".into());
-    };
-    let files = files.clone();
-    assert_eq!(files.len(), 1);
-    let Some(Effect::AdmitPrompt { client_id, .. }) = effects.first() else {
-        return Err("the prompt is admitted".into());
-    };
-    let client_id = client_id.clone();
-    update(
-        &mut state,
-        Msg::PromptRejected {
-            client_id,
-            reason: "no model selected: run /models, or set model in ~/.plasma/config.toml"
-                .to_string(),
-        },
-    );
-    assert_eq!(state.overlays.top(), Some(Overlay::Models));
-    assert!(state.model_retry.is_some());
-    assert_eq!(
-        state.notice.as_ref().map(|n| n.text.as_str()),
-        Some("pick a model to send this prompt")
-    );
+    use plasma_protocol::InputIntent;
 
-    let picked = update(&mut state, Msg::OverlayAccept);
-    assert!(picked.iter().any(|e| matches!(e, Effect::SelectModel(_))));
-    assert!(
-        state.model_retry.is_some(),
-        "the resend waits for the server"
-    );
+    for retyped in [false, true] {
+        let mut state = no_model_state()?;
+        state.composer.set_delivery(InputIntent::Queue);
+        state
+            .composer
+            .attach_file("src/a.rs".into(), "/work/src/a.rs".into());
+        let effects = submitted(&mut state, "hello @src/a.rs");
+        let [
+            Effect::AdmitPrompt {
+                client_id,
+                prompt_id,
+                text,
+                files,
+                intent,
+                ..
+            },
+        ] = effects.as_slice()
+        else {
+            return Err("expected admission".into());
+        };
+        assert_eq!(files.len(), 1);
+        assert_eq!(*intent, InputIntent::Queue);
+        update(
+            &mut state,
+            Msg::PromptRejected {
+                client_id: client_id.clone(),
+                reason: "no model selected: run /models, or set model in ~/.plasma/config.toml"
+                    .to_string(),
+            },
+        );
+        assert_eq!(state.overlays.top(), Some(Overlay::Models));
+        assert!(state.model_retry.is_some());
+        assert_eq!(
+            state.notice.as_ref().map(|n| n.text.as_str()),
+            Some("pick a model to send this prompt")
+        );
 
-    let resent = update(
-        &mut state,
-        Msg::ModelSelectionSaved {
-            session_id: Some("ses_1".into()),
-            result: Ok(plasma_protocol::ModelSelection {
-                revision: 1,
-                model: parse_model_slug("chatgpt/gpt-x"),
-            }),
-        },
-    );
-    assert!(matches!(
-        resent.as_slice(),
-        [Effect::AdmitPrompt { text, files: resent_files, .. }]
-            if text == "hello @src/a.rs" && resent_files == &files
-    ));
-    assert!(state.model_retry.is_none());
+        let picked = update(&mut state, Msg::OverlayAccept);
+        assert!(picked.iter().any(|e| matches!(e, Effect::SelectModel(_))));
+        assert!(
+            state.model_retry.is_some(),
+            "the resend waits for the server"
+        );
+
+        assert_eq!(
+            state.composer.draft_rollback("ses_1"),
+            Some(prompt_id.as_str())
+        );
+        let fresh_draft = if retyped {
+            state.composer.restore_snapshot(Default::default());
+            state.composer.set_draft(text.as_str());
+            state
+                .composer
+                .attach_file("src/a.rs".into(), "/work/src/a.rs".into());
+            let draft = state
+                .composer
+                .clone()
+                .submit("ses_1")
+                .ok_or("fresh draft")?;
+            assert_eq!((&draft.text, &draft.files), (text, files));
+            assert_eq!(state.composer.draft_rollback("ses_1"), None);
+            Some(state.composer.snapshot())
+        } else {
+            None
+        };
+        state.composer.set_delivery(InputIntent::Steer);
+
+        let resent = update(
+            &mut state,
+            Msg::ModelSelectionSaved {
+                session_id: Some("ses_1".into()),
+                result: Ok(plasma_protocol::ModelSelection {
+                    revision: 1,
+                    model: parse_model_slug("chatgpt/gpt-x"),
+                }),
+            },
+        );
+        assert!(matches!(
+            resent.as_slice(),
+            [Effect::AdmitPrompt {
+                text: resent_text, files: resent_files, intent: resent_intent,
+                prompt_id: resent_id, session_id, ..
+            }] if resent_text == text && resent_files == files && *resent_intent == InputIntent::Steer
+                && resent_id != prompt_id && session_id == "ses_1"
+        ));
+        assert!(state.model_retry.is_none());
+        assert_eq!(state.composer.draft_rollback("ses_1"), None);
+        if let Some(draft) = fresh_draft {
+            assert_eq!(state.composer.snapshot(), draft);
+        } else {
+            let snapshot = state.composer.snapshot();
+            assert!(snapshot.is_empty());
+            assert!(snapshot.picked.is_empty());
+        }
+    }
     Ok(())
 }
 

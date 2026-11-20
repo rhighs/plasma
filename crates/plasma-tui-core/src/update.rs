@@ -2875,6 +2875,7 @@ fn finish_receipt(state: &mut AppState, receipt: plasma_protocol::InputReceipt) 
                 &text,
                 &reason,
                 Vec::new(),
+                receipt.request_id,
             );
         }
     }
@@ -2950,10 +2951,14 @@ fn reject_prompt(state: &mut AppState, client_id: &str, reason: &str) -> Vec<Eff
     state.transcript.remove(&entry.session_id, &entry.client_id);
     state.transcript.remove(&entry.session_id, &entry.prompt_id);
     let now = state.connection.now();
-    let rejection =
-        state
-            .transcript
-            .append_rejection(&entry.session_id, now, &entry.text, reason, entry.files);
+    let rejection = state.transcript.append_rejection(
+        &entry.session_id,
+        now,
+        &entry.text,
+        reason,
+        entry.files,
+        entry.prompt_id,
+    );
     if !reason.contains("no model selected") {
         return Vec::new();
     }
@@ -2976,13 +2981,19 @@ fn retry_prompt(state: &mut AppState, rejection_id: &str) -> Vec<Effect> {
     let Some(message) = state.transcript.message(&session_id, rejection_id) else {
         return Vec::new();
     };
-    let MessageKind::Rejected { text, files, .. } = &message.kind else {
+    let MessageKind::Rejected {
+        text,
+        files,
+        prompt_id,
+        ..
+    } = &message.kind
+    else {
         return Vec::new();
     };
-    let text = text.clone();
-    let files = files.clone();
+    let submitted = state
+        .composer
+        .retry(&session_id, prompt_id, text.clone(), files.clone());
     state.transcript.remove(&session_id, rejection_id);
-    let submitted = state.composer.retry(&session_id, text, files);
     stamp_prompt(state, &submitted.client_id, state.connection.now());
     vec![Effect::AdmitPrompt {
         client_id: submitted.client_id,

@@ -173,6 +173,7 @@ pub fn is_known_command(commands: &[CommandInfo], name: &str) -> bool {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Editor {
     text: String,
+    text_revision: u64,
     /// Cursor position in characters.
     cursor: usize,
     /// The fixed end of a selection, when one is active.
@@ -228,7 +229,7 @@ impl Editor {
 
     /// Replace the text and put the cursor at the end.
     pub fn set_text(&mut self, text: impl Into<String>) {
-        self.text = text.into();
+        self.replace_text(text.into());
         self.cursor = self.char_len();
         self.anchor = None;
         self.reset_history_nav();
@@ -243,7 +244,10 @@ impl Editor {
 
     /// Replace everything with empty text. History is kept.
     pub fn clear(&mut self) {
-        self.text.clear();
+        if !self.text.is_empty() {
+            self.text_revision += 1;
+            self.text.clear();
+        }
         self.cursor = 0;
         self.anchor = None;
         self.mode = Mode::Prompt;
@@ -253,6 +257,9 @@ impl Editor {
     /// Take the text out of the editor, leaving it empty.
     pub fn take(&mut self) -> String {
         let text = std::mem::take(&mut self.text);
+        if !text.is_empty() {
+            self.text_revision += 1;
+        }
         self.cursor = 0;
         self.anchor = None;
         self.mode = Mode::Prompt;
@@ -261,10 +268,15 @@ impl Editor {
     }
 
     pub fn insert(&mut self, inserted: &str) {
-        self.delete_selection();
+        let (start, end) = self.selection().unwrap_or((self.cursor, self.cursor));
+        let range = self.byte_index(start)..self.byte_index(end);
+        if &self.text[range.clone()] != inserted {
+            self.text_revision += 1;
+            self.text.replace_range(range, inserted);
+        }
+        self.anchor = None;
         self.reset_history_nav();
-        let at = self.byte_index(self.cursor);
-        self.text.insert_str(at, inserted);
+        self.cursor = start;
         self.cursor = self.cursor.saturating_add(inserted.chars().count());
     }
 
@@ -293,6 +305,7 @@ impl Editor {
             .map_or(self.cursor - 1, |(start, _)| start);
         let start = self.byte_index(from);
         let end = self.byte_index(self.cursor);
+        self.text_revision += 1;
         self.text.replace_range(start..end, "");
         self.cursor = from;
     }
@@ -312,6 +325,7 @@ impl Editor {
             .map_or(self.cursor + 1, |(_, end)| end);
         let start = self.byte_index(self.cursor);
         let end = self.byte_index(to);
+        self.text_revision += 1;
         self.text.replace_range(start..end, "");
     }
 
@@ -421,6 +435,7 @@ impl Editor {
         };
         let start_byte = self.byte_index(start);
         let end_byte = self.byte_index(end);
+        self.text_revision += 1;
         self.text.replace_range(start_byte..end_byte, "");
         self.cursor = start;
         true
@@ -459,7 +474,7 @@ impl Editor {
             Some(index) => index.saturating_sub(1),
         };
         self.history_at = Some(next);
-        self.text = self.history[next].clone();
+        self.replace_text(self.history[next].clone());
         self.cursor = self.char_len();
         self.anchor = None;
     }
@@ -495,13 +510,14 @@ impl Editor {
         let next = index + 1;
         if next < self.history.len() {
             self.history_at = Some(next);
-            self.text = self.history[next].clone();
+            self.replace_text(self.history[next].clone());
             self.cursor = self.char_len();
             self.anchor = None;
             return;
         }
         self.history_at = None;
-        self.text = self.before_history.take().unwrap_or_default();
+        let draft = self.before_history.take().unwrap_or_default();
+        self.replace_text(draft);
         self.cursor = self.char_len();
         self.anchor = None;
     }
@@ -518,7 +534,7 @@ impl Editor {
 
     /// Restore a draft without touching history.
     pub fn restore(&mut self, draft: Draft) {
-        self.text = draft.text;
+        self.replace_text(draft.text);
         self.cursor = draft.cursor.min(self.char_len());
         self.mode = draft.mode;
         self.anchor = draft.anchor.map(|anchor| anchor.min(self.char_len()));
@@ -555,6 +571,13 @@ impl Editor {
         let anchor = self.anchor.unwrap_or(self.cursor);
         movement(self);
         self.anchor = Some(anchor);
+    }
+
+    fn replace_text(&mut self, text: String) {
+        if self.text != text {
+            self.text_revision += 1;
+            self.text = text;
+        }
     }
 
     fn reset_history_nav(&mut self) {
@@ -630,6 +653,7 @@ pub struct Composer {
     editor: Editor,
     drafts: BTreeMap<String, (Snapshot, Option<String>)>,
     revision: u64,
+    /// The rejected prompt ID and editor text revision of its restored draft.
     rollback: Option<(String, u64)>,
     histories: BTreeMap<String, Vec<String>>,
     session: Option<String>,
@@ -731,7 +755,7 @@ impl Composer {
         if self.session.as_deref() == Some(session) {
             self.rollback
                 .as_ref()
-                .filter(|(_, revision)| *revision == self.revision)
+                .filter(|(_, revision)| *revision == self.editor.text_revision)
                 .map(|(id, _)| id.as_str())
         } else {
             self.drafts.get(session).and_then(|(_, id)| id.as_deref())
@@ -768,6 +792,7 @@ impl Composer {
 
     pub fn restore_snapshot(&mut self, snapshot: Snapshot) {
         self.revision += 1;
+        self.rollback = None;
         self.editor.restore(snapshot.editor);
         self.picked = snapshot.picked;
         for (id, text) in snapshot.pastes {
@@ -872,7 +897,7 @@ impl Composer {
         match self.drafts.remove(session_id) {
             Some((draft, rollback)) => {
                 self.restore_snapshot(draft);
-                self.rollback = rollback.map(|id| (id, self.revision));
+                self.rollback = rollback.map(|id| (id, self.editor.text_revision));
             }
             None => self.editor.clear(),
         }
@@ -887,7 +912,7 @@ impl Composer {
         let rollback = self
             .rollback
             .take()
-            .filter(|(_, revision)| *revision == self.revision)
+            .filter(|(_, revision)| *revision == self.editor.text_revision)
             .map(|(id, _)| id);
         self.revision += 1;
         let draft = self.snapshot();
@@ -906,8 +931,9 @@ impl Composer {
 
     /// Record a file picked from the `@` popup.
     pub fn attach_file(&mut self, path: String, absolute: String) {
-        self.revision += 1;
         if !self.picked.iter().any(|(picked, _)| *picked == path) {
+            self.revision += 1;
+            self.rollback = None;
             self.picked.push((path, absolute));
         }
     }
@@ -947,6 +973,7 @@ impl Composer {
         let files = mentioned(&self.picked, &text);
         if !files.is_empty() {
             self.revision += 1;
+            self.rollback = None;
             self.picked
                 .retain(|(path, _)| !files.iter().any(|file| file.path == *path));
         }
@@ -956,16 +983,11 @@ impl Composer {
     pub(crate) fn retry(
         &mut self,
         session_id: &str,
+        prompt_id: &str,
         text: String,
         files: Vec<AttachedFile>,
     ) -> Submitted {
-        if self.session.as_deref() == Some(session_id)
-            && self.expand(self.editor.text()) == text
-            && mentioned(&self.picked, &text) == files
-        {
-            self.clear_draft();
-            self.picked.clear();
-        }
+        self.clear_rollback(session_id, prompt_id);
         self.submit_files(session_id, text, files)
     }
 
@@ -1035,7 +1057,7 @@ impl Composer {
             if self.snapshot().is_empty() {
                 self.revision += 1;
                 self.editor.set_text(entry.text.clone());
-                self.rollback = Some((entry.prompt_id.clone(), self.revision));
+                self.rollback = Some((entry.prompt_id.clone(), self.editor.text_revision));
                 self.picked = entry
                     .files
                     .iter()
