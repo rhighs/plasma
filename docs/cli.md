@@ -30,6 +30,7 @@ plasma sessions [--limit <n>] [--json]
 plasma trace <id|last> [--json]
 plasma incident <session-id|last> --output <new-file>
 plasma insights [--since 7d] [--dir <path>] [--json]
+plasma profile [--samples <1-30>] [--json]
 plasma --version
 ```
 
@@ -52,6 +53,7 @@ plasma --version
 | `plasma skill approve <folder>` | From the repository, approve one skill folder under `.plasma/skills` on this machine. Pass the folder name, not the slash command name. If `SKILL.md` or any supporting file changes, review the bundle and run the command again. See [Skills](settings.md#skills). |
 | `plasma config get\|set\|path` | Read or change `model`, `effort`, `yolo`, `web.allow_private`, `web.search.provider`, `web.search.key_env` or `web.search.url` in `~/.plasma/config.toml`, in place. `set` runs the startup parser and puts the file back when it refuses. `plasma config` alone still shows the effective settings. |
 | `plasma doctor` | Print versions, the server (pid, URL, uptime, yolo, sessions running), paths, cells and their credential state, the default model, rule count and the first-request token estimate. |
+| `plasma profile` | Measure the latencies a user feels, against a stack it builds itself: a temporary directory with a store seeded with two synthetic sessions (32 and 1025 messages), an in-process server on a loopback port, and a local replay provider that answers every model call with one short reply. It never opens, copies or changes your data directory, reads no `config.toml` and talks to no running server; the temporary directory is removed when it ends. Each sample (default 3, `--samples <1-30>`) times opening the seeded store, opening the kernel, the server answering its first request, `session.list`, each session's first 64-message page and the walk through all its pages (what the TUI does when you switch sessions), and a turn from prompt to its first event and first text delta. It prints the median, minimum and maximum in milliseconds; `--json` prints every sample in microseconds. |
 | `plasma incident` | Save a local, metadata-only incident snapshot without talking to the server. |
 | `plasma sessions`, `trace`, `insights` | Past sessions, one session's steps and tool calls, and where tokens were wasted; read-only, safe while `plasma` runs. See [insights](insights.md). |
 
@@ -82,4 +84,4 @@ Inside tmux, the TUI writes the pane-local `@plasma-session` option as JSON cont
 
 ## Colour in command output
 
-`doctor`, `sessions`, `trace`, `insights`, `aclp list|test`, error lines and the exit line use plain 16-colour SGR codes, and only when the stream is a terminal, `NO_COLOR` is unset or empty, `TERM` is not `dumb` and `PLASMA_COLOR` is not `mono`, `none` or `off`. Piped output and `--json` carry no escape bytes. Colour carries state only, as in the TUI: green is ok, ready or enabled; yellow is a warning, a hint or a state still moving (running, untrusted, no credential); red is a failure or an error. Cyan marks what you copy (session ids and the resume command), bold marks headings and the first column, and dim marks detail such as paths, URLs, ages and token counts.
+`doctor`, `sessions`, `trace`, `insights`, `profile`, `aclp list|test`, error lines and the exit line use plain 16-colour SGR codes, and only when the stream is a terminal, `NO_COLOR` is unset or empty, `TERM` is not `dumb` and `PLASMA_COLOR` is not `mono`, `none` or `off`. Piped output and `--json` carry no escape bytes. Colour carries state only, as in the TUI: green is ok, ready or enabled; yellow is a warning, a hint or a state still moving (running, untrusted, no credential); red is a failure or an error. Cyan marks what you copy (session ids and the resume command), bold marks headings and the first column, and dim marks detail such as paths, URLs, ages and token counts.

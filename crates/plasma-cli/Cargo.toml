@@ -26,6 +26,7 @@ plasma-server = { path = "../plasma-server", version = "=0.2.0" }
 plasma-store = { path = "../plasma-store", version = "=0.2.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tempfile = "3"
 tokio = { version = "1", features = ["io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-util = { version = "0.7", default-features = false }
 toml = { version = "1", default-features = false, features = ["display", "parse", "serde"] }
@@ -35,7 +36,6 @@ nix = { version = "0.31", default-features = false, features = ["process", "reso
 
 [dev-dependencies]
 aclp = "0.1"
-tempfile = "3"
 
 [build-dependencies]
 plasma-version = { path = "../plasma-version", version = "=0.2.0" }

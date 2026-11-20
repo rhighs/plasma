@@ -31,6 +31,7 @@ mod keys;
 mod mcp;
 mod otlp;
 mod paint;
+mod profile;
 mod run;
 mod service;
 mod stem;
@@ -43,6 +44,7 @@ const HELP: &str = "plasma {v}
   plasma serve|stop|init|trust|doctor|sessions|trace|insights
   plasma update
   plasma incident <session-id|last> --output <new-file>
+  plasma profile [--samples <1-30>] [--json]
   plasma config|login|logout|mcp|aclp|stem|service <subcommand>
   plasma skill approve <name>
 docs: docs/cli.md";
@@ -57,6 +59,12 @@ fn main() -> ExitCode {
         Ok(rt) => rt,
         Err(e) => return fail(&format!("cannot start the runtime: {e}")),
     };
+    if args.first().is_some_and(|arg| arg == "profile") {
+        return match profile::run(rt, &args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => fail(&e),
+        };
+    }
     let res = rt.block_on(async {
         match args.first().map(String::as_str) {
             Some("--version" | "-V") => {
