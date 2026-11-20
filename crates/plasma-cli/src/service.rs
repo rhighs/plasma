@@ -441,14 +441,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn legacy_launch_agent_preflight_detects_both_plists_and_loaded_domains_independently() {
+    fn legacy_launch_agent_preflight_detects_both_plists_and_loaded_domains_independently()
+    -> Result<(), String> {
         let targets = [
             "user/501/to.superaligned.plasma",
             "gui/501/to.superaligned.plasma",
         ];
         for mask in 0..4 {
             for loaded in [&[][..], &targets[..1], &targets[1..], &targets[..]] {
-                let tmp = tempfile::tempdir().unwrap();
+                let tmp = tempfile::tempdir().map_err(|err| err.to_string())?;
                 let home = tmp.path().join("home");
                 let library = tmp.path().join("Library");
                 let plists = [
@@ -457,7 +458,7 @@ mod tests {
                 ];
                 for (i, p) in plists.iter().enumerate() {
                     if mask & (1 << i) != 0 {
-                        write(p, "legacy plist").unwrap();
+                        write(p, "legacy plist")?;
                     }
                 }
 
@@ -471,7 +472,10 @@ mod tests {
                 for (i, p) in plists.iter().enumerate() {
                     assert_eq!(p.exists(), mask & (1 << i) != 0);
                     if p.exists() {
-                        assert_eq!(std::fs::read_to_string(p).unwrap(), "legacy plist");
+                        assert_eq!(
+                            std::fs::read_to_string(p).map_err(|err| err.to_string())?,
+                            "legacy plist"
+                        );
                     }
                 }
                 if mask == 0 && loaded.is_empty() {
@@ -479,7 +483,9 @@ mod tests {
                     continue;
                 }
 
-                let msg = result.unwrap_err();
+                let Err(msg) = result else {
+                    return Err("legacy agent did not block migration".into());
+                };
                 for (i, p) in plists.iter().enumerate() {
                     assert_eq!(
                         msg.contains(&format!("move `{}`", p.display())),
@@ -495,41 +501,50 @@ mod tests {
                 assert!(msg.contains("plasma service install"));
             }
         }
+        Ok(())
     }
 
     #[test]
-    fn legacy_launch_agent_preflight_reports_failed_probe_without_hiding_known_conflicts() {
-        let tmp = tempfile::tempdir().unwrap();
+    fn legacy_launch_agent_preflight_reports_failed_probe_without_hiding_known_conflicts()
+    -> Result<(), String> {
+        let tmp = tempfile::tempdir().map_err(|err| err.to_string())?;
         let home = tmp.path().join("home");
         let library = tmp.path().join("Library");
-        let msg = check_legacy_agent(&home, &library, 501, |target| {
+        let result = check_legacy_agent(&home, &library, 501, |target| {
             if target.starts_with("user/") {
                 Err("permission denied".into())
             } else {
                 Ok(true)
             }
-        })
-        .unwrap_err();
+        });
+        let Err(msg) = result else {
+            return Err("probe failure did not block migration".into());
+        };
         assert!(msg.contains("user/501/to.superaligned.plasma"));
         assert!(msg.contains("permission denied"));
         assert!(msg.contains("launchctl bootout gui/501/to.superaligned.plasma"));
+        Ok(())
     }
 
     #[test]
-    fn legacy_launch_agent_preflight_blocks_when_a_plist_path_cannot_be_checked() {
-        let tmp = tempfile::tempdir().unwrap();
+    fn legacy_launch_agent_preflight_blocks_when_a_plist_path_cannot_be_checked()
+    -> Result<(), String> {
+        let tmp = tempfile::tempdir().map_err(|err| err.to_string())?;
         let home = tmp.path().join("home");
         let library = tmp.path().join("Library");
-        write(&library.join("LaunchAgents"), "not a directory").unwrap();
+        write(&library.join("LaunchAgents"), "not a directory")?;
 
-        let err = check_legacy_agent(&home, &library, 501, |_| Ok(false)).unwrap_err();
+        let Err(err) = check_legacy_agent(&home, &library, 501, |_| Ok(false)) else {
+            return Err("unreadable plist path did not block migration".into());
+        };
         let plist = library.join("LaunchAgents/to.superaligned.plasma.plist");
         assert!(err.contains(&format!("could not check {}", plist.display())));
+        Ok(())
     }
 
     #[cfg(unix)]
     #[test]
-    fn launchctl_print_distinguishes_absence_from_probe_failure() {
+    fn launchctl_print_distinguishes_absence_from_probe_failure() -> Result<(), String> {
         use std::os::unix::process::ExitStatusExt;
         use std::process::{ExitStatus, Output};
 
@@ -543,9 +558,9 @@ mod tests {
                 stderr: b"launchctl diagnostic\n".to_vec(),
             })
         };
-        assert!(launchctl_print_result(user, output(0)).unwrap());
+        assert!(launchctl_print_result(user, output(0))?);
         for (target, code) in [(user, 113), (system, 113), (gui, 112)] {
-            assert!(!launchctl_print_result(target, output(code << 8)).unwrap());
+            assert!(!launchctl_print_result(target, output(code << 8))?);
         }
         for (target, status) in [
             (user, 1 << 8),
@@ -554,15 +569,19 @@ mod tests {
             (system, 112 << 8),
             (gui, 15),
         ] {
-            let msg = launchctl_print_result(target, output(status)).unwrap_err();
+            let Err(msg) = launchctl_print_result(target, output(status)) else {
+                return Err(format!(
+                    "unexpectedly accepted {target} probe status {status}"
+                ));
+            };
             assert!(msg.contains("launchctl diagnostic"));
         }
         let err = std::io::Error::new(std::io::ErrorKind::NotFound, "launchctl missing");
-        assert!(
-            launchctl_print_result(user, Err(err))
-                .unwrap_err()
-                .contains("launchctl missing")
-        );
+        let Err(msg) = launchctl_print_result(user, Err(err)) else {
+            return Err("missing launchctl was treated as a successful probe".into());
+        };
+        assert!(msg.contains("launchctl missing"));
+        Ok(())
     }
 
     #[test]

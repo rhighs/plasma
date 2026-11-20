@@ -1169,7 +1169,7 @@ mod tests {
             app.composer.set_draft("live draft");
             assert!(store.checkpoint(&mut app, Instant::now()));
             assert_eq!(fs::read(&path)?, bytes);
-            assert!(store.recover(&mut app).unwrap_err().contains(reason));
+            assert!(matches!(store.recover(&mut app), Err(err) if err.contains(reason)));
             assert_eq!(app.composer.draft(), "live draft");
 
             let (client_id, _) = submit(&mut store, &mut app, "sent")?;
@@ -1184,7 +1184,7 @@ mod tests {
             let mut app = selected("ses_one");
             assert!(store.enter(&mut app).is_empty());
             assert!(app.composer.snapshot().is_empty());
-            assert!(store.recover(&mut app).unwrap_err().contains(reason));
+            assert!(matches!(store.recover(&mut app), Err(err) if err.contains(reason)));
         }
         Ok(())
     }
@@ -1201,7 +1201,7 @@ mod tests {
         store.enter(&mut app);
         app.composer.set_draft("private draft");
         store.flush(&mut app);
-        assert!(store.recover(&mut app).unwrap_err().contains("unreadable"));
+        assert!(matches!(store.recover(&mut app), Err(err) if err.contains("unreadable")));
         assert_eq!(fs::read(&path)?, bytes);
         Ok(())
     }

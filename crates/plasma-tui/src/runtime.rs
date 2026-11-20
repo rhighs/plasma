@@ -3702,7 +3702,8 @@ mod mouse_tests {
     }
 
     #[test]
-    fn agent_focus_follows_the_same_session_when_a_sibling_finishes() {
+    fn agent_focus_follows_the_same_session_when_a_sibling_finishes()
+    -> Result<(), Box<dyn std::error::Error>> {
         let mut state = AppState::default();
         update(
             &mut state,
@@ -3713,28 +3714,30 @@ mod mouse_tests {
         for (idx, id) in ["left", "target", "right"].into_iter().enumerate() {
             state
                 .workflow
-                .apply_task(&agent_task(id, TaskStatus::Running, idx as f64));
+                .apply_task(&agent_task(id, TaskStatus::Running, idx as f64)?);
         }
         let mut view = View::default();
         view.focus_agent(&agents::panel(&state), Some(2));
 
         state
             .workflow
-            .apply_task(&agent_task("left", TaskStatus::Completed, 4.0));
+            .apply_task(&agent_task("left", TaskStatus::Completed, 4.0)?);
         let panel = agents::panel(&state);
         assert_eq!(view.agent_index(&panel), Some(1));
         assert_eq!(view.focused_agent_session(&panel), Some("target"));
 
         state
             .workflow
-            .apply_task(&agent_task("target", TaskStatus::Completed, 5.0));
+            .apply_task(&agent_task("target", TaskStatus::Completed, 5.0)?);
         let panel = agents::panel(&state);
         assert_eq!(view.agent_index(&panel), None);
         assert_eq!(view.focused_agent_session(&panel), None);
+        Ok(())
     }
 
     #[test]
-    fn tasks_picker_keeps_the_selected_session_when_a_task_update_reorders_rows() {
+    fn tasks_picker_keeps_the_selected_session_when_a_task_update_reorders_rows()
+    -> Result<(), Box<dyn std::error::Error>> {
         let mut state = AppState::default();
         update(
             &mut state,
@@ -3744,31 +3747,35 @@ mod mouse_tests {
         );
         state
             .workflow
-            .apply_task(&agent_task("target", TaskStatus::Running, 1.0));
+            .apply_task(&agent_task("target", TaskStatus::Running, 1.0)?);
         state
             .workflow
-            .apply_task(&agent_task("other", TaskStatus::Running, 2.0));
+            .apply_task(&agent_task("other", TaskStatus::Running, 2.0)?);
         state.overlays.push(Overlay::Agents);
-        state
+        let surface = state
             .overlays
             .top_surface_mut()
-            .unwrap()
-            .move_selection(1, 2);
+            .ok_or("missing Tasks picker")?;
+        surface.move_selection(1, 2);
 
         update_preserving_agent_selection(
             &mut state,
             Msg::TasksLoaded {
                 session_id: "parent".into(),
-                tasks: vec![agent_task("target", TaskStatus::Completed, 3.0)],
+                tasks: vec![agent_task("target", TaskStatus::Completed, 3.0)?],
             },
         );
-        let surface = state.overlays.top_surface().unwrap();
+        let surface = state
+            .overlays
+            .top_surface()
+            .ok_or("missing Tasks picker after refresh")?;
         assert_eq!(surface.selected(), 0);
         assert_eq!(surface_rows(&state, surface).items()[0].id, "target");
+        Ok(())
     }
 
     #[test]
-    fn tasks_picker_enter_never_opens_a_replacement() {
+    fn tasks_picker_enter_never_opens_a_replacement() -> Result<(), Box<dyn std::error::Error>> {
         let mut state = AppState::default();
         update(
             &mut state,
@@ -3776,13 +3783,13 @@ mod mouse_tests {
                 session_id: "parent".into(),
             },
         );
-        let other = agent_task("other", TaskStatus::Running, 1.0);
+        let other = agent_task("other", TaskStatus::Running, 1.0)?;
         state.workflow.apply_task(&other);
         state
             .workflow
-            .apply_task(&agent_task("target", TaskStatus::Running, 2.0));
+            .apply_task(&agent_task("target", TaskStatus::Running, 2.0)?);
         state.overlays.push(Overlay::Agents);
-        let surface = state.overlays.top_surface().unwrap();
+        let surface = state.overlays.top_surface().ok_or("missing Tasks picker")?;
         assert_eq!(
             surface_rows(&state, surface).items()[surface.selected()].id,
             "target"
@@ -3800,7 +3807,7 @@ mod mouse_tests {
 
         assert_eq!(transcript::newest_child(&state).as_deref(), Some("other"));
         let view = View::default();
-        let enter = enter_action(&state, &view);
+        let enter = enter_action(&state, &view)?;
         assert_eq!(enter, Action::OverlayAccept);
         assert_eq!(view.agent_open_target(&state, &enter), Some(None));
 
@@ -3809,24 +3816,26 @@ mod mouse_tests {
             crate::theme::GlyphTier::Ascii,
             false,
         );
-        let picker = overlays::view(&state, 3.0, 80, theme).unwrap();
+        let picker = overlays::view(&state, 3.0, 80, theme).ok_or("missing Tasks picker render")?;
         let row = &picker.lines[0];
         assert!(row.spans.iter().any(|span| span.content.contains("other")));
         assert_eq!(row.spans[0].content, overlays::marker(false, theme));
         assert_eq!(
-            view.agent_open_target(&state, &enter_action(&state, &view)),
+            view.agent_open_target(&state, &enter_action(&state, &view)?),
             Some(None)
         );
 
         update(&mut state, Msg::OverlayMove { delta: 1 });
         assert_eq!(
-            view.agent_open_target(&state, &enter_action(&state, &view)),
+            view.agent_open_target(&state, &enter_action(&state, &view)?),
             Some(Some("other".into()))
         );
+        Ok(())
     }
 
     #[test]
-    fn agent_enter_falls_back_only_without_a_focused_identity() {
+    fn agent_enter_falls_back_only_without_a_focused_identity()
+    -> Result<(), Box<dyn std::error::Error>> {
         let mut state = AppState::default();
         update(
             &mut state,
@@ -3836,15 +3845,15 @@ mod mouse_tests {
         );
         state
             .workflow
-            .apply_task(&agent_task("other", TaskStatus::Running, 1.0));
+            .apply_task(&agent_task("other", TaskStatus::Running, 1.0)?);
         state
             .workflow
-            .apply_task(&agent_task("target", TaskStatus::Running, 2.0));
-        let mut task_only = agent_task("task-only", TaskStatus::Running, 3.0);
+            .apply_task(&agent_task("target", TaskStatus::Running, 2.0)?);
+        let mut task_only = agent_task("task-only", TaskStatus::Running, 3.0)?;
         task_only.session_id = None;
         state.workflow.apply_task(&task_only);
         let mut view = View::default();
-        let enter = enter_action(&state, &view);
+        let enter = enter_action(&state, &view)?;
         assert_eq!(enter, Action::OpenChild);
         assert_eq!(
             view.agent_open_target(&state, &enter),
@@ -3876,14 +3885,14 @@ mod mouse_tests {
         );
 
         // Make the fallback a different child from the disappearing session.
-        let mut waiting = agent_task("other", TaskStatus::Running, 1.0);
+        let mut waiting = agent_task("other", TaskStatus::Running, 1.0)?;
         waiting.status = TaskStatus::Waiting;
         waiting.time.updated = 4.0;
         state.workflow.apply_task(&waiting);
 
         for (idx, task) in [
             (3, task_only),
-            (2, agent_task("target", TaskStatus::Running, 2.0)),
+            (2, agent_task("target", TaskStatus::Running, 2.0)?),
         ] {
             view.focus_agent(&agents::panel(&state), Some(idx));
             assert_eq!(view.agent_index(&agents::panel(&state)), Some(idx));
@@ -3894,7 +3903,7 @@ mod mouse_tests {
 
             assert_eq!(transcript::newest_child(&state).as_deref(), Some("other"));
             assert_eq!(
-                view.agent_open_target(&state, &enter_action(&state, &view)),
+                view.agent_open_target(&state, &enter_action(&state, &view)?),
                 Some(None)
             );
 
@@ -3903,13 +3912,14 @@ mod mouse_tests {
             assert_eq!(index, None);
             assert!(!agents::panel_lines(&panel, index, None, 4.0, 80, theme).is_empty());
             assert_eq!(
-                view.agent_open_target(&state, &enter_action(&state, &view)),
+                view.agent_open_target(&state, &enter_action(&state, &view)?),
                 Some(None)
             );
         }
+        Ok(())
     }
 
-    fn enter_action(state: &AppState, view: &View) -> Action {
+    fn enter_action(state: &AppState, view: &View) -> Result<Action, &'static str> {
         use ratatui::crossterm::event::{KeyCode, KeyModifiers};
         KeyState::default()
             .dispatch(
@@ -3917,18 +3927,21 @@ mod mouse_tests {
                 &KeyMap::default(),
                 &view.key_context(state, WorkflowInput::None),
             )
-            .unwrap()
+            .ok_or("Enter did not dispatch an action")
     }
 
-    fn agent_task(id: &str, status: TaskStatus, updated: f64) -> plasma_protocol::TaskInfo {
+    fn agent_task(
+        id: &str,
+        status: TaskStatus,
+        updated: f64,
+    ) -> Result<plasma_protocol::TaskInfo, serde_json::Error> {
         let mut task: plasma_protocol::TaskInfo = serde_json::from_value(serde_json::json!({
             "id": format!("task_{id}"), "parentID": "parent", "sessionID": id,
             "title": id, "status": "running", "dependencies": [], "background": false,
             "time": { "created": updated, "updated": updated }
-        }))
-        .unwrap();
+        }))?;
         task.status = status;
-        task
+        Ok(task)
     }
 
     #[test]

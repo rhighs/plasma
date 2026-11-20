@@ -286,8 +286,10 @@ fn refreshing_sibling_task_lists_leaves_their_requests_out_of_scope() -> Test {
 
 fn assert_effects(mut actual: Vec<Effect>, expected: impl IntoIterator<Item = Effect>) {
     for effect in expected {
-        let Some(index) = actual.iter().position(|candidate| *candidate == effect) else {
-            panic!("missing {effect:?}; remaining: {actual:?}");
+        let index = actual.iter().position(|candidate| *candidate == effect);
+        assert!(index.is_some(), "missing {effect:?}; remaining: {actual:?}");
+        let Some(index) = index else {
+            return;
         };
         actual.swap_remove(index);
     }
