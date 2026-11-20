@@ -1800,6 +1800,63 @@ async fn a_mentioned_agent_runs_the_prompt_with_its_definition() -> Test {
 }
 
 #[tokio::test]
+async fn a_child_inherits_the_parent_s_always_allow() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![
+        tool("call_p", "write", json!({"path": "p.txt", "content": "p"})),
+        text("granted"),
+        agent_call(false),
+        tool("call_r", "read", json!({"path": "p.txt"})),
+        tool("call_c", "write", json!({"path": "p.txt", "content": "c"})),
+        tool("call_q", "write", json!({"path": "q.txt", "content": "q"})),
+        text("child wrote"),
+        text("parent done"),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    k.prompt(&sid, "r1", "write it").await?;
+    let req = opened(&mut rx).await?;
+    assert_eq!(req["tool"], "write");
+    assert!(k.grant(&request_id(&req)?, false).await?, "allow always");
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+
+    k.prompt(&sid, "r2", "delegate").await?;
+    let req = match until(&mut rx, kind::REQUEST_OPENED).await? {
+        Signal::Durable(ev) => ev,
+        Signal::Live { .. } => return Err("live request".into()),
+    };
+    assert_eq!(
+        req.data["subject"], "q.txt",
+        "the path the parent allowed does not ask again"
+    );
+    let child = req.aggregate_id.clone();
+    assert!(k.reply(&request_id(&req.data)?, Reply::Allow));
+    let t = task_status(&k, &sid, "completed").await?;
+    assert_eq!(t.session_id, child);
+    let results = tool_results(&k, &child).await?;
+    assert_eq!(results.len(), 3);
+    assert_eq!(
+        results[1].0, "completed",
+        "the inherited grant ran without asking"
+    );
+    assert_eq!(results[2].0, "completed", "the answered ask ran");
+    assert_eq!(std::fs::read_to_string(e.work.join("p.txt"))?, "c");
+    assert_eq!(
+        of(&events(&k, &sid).await?, kind::REQUEST_OPENED).len(),
+        1,
+        "only the parent's first ask opened"
+    );
+    assert_eq!(
+        of(&events(&k, &child).await?, kind::REQUEST_OPENED).len(),
+        1,
+        "the child asked for the path no grant covers"
+    );
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_child_permission_is_answered_in_the_child() -> Test {
     let e = env()?;
     let (url, _) = serve(vec![

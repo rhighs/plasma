@@ -1368,18 +1368,33 @@ impl Kernel {
         out
     }
 
-    /// Configured rules plus the allow grants kept for the session and its
-    /// directory.
+    /// Configured rules plus the allow grants kept for the session, the
+    /// sessions it descends from, and its directory. A subagent inherits what
+    /// its parent was allowed always, so a delegated call the parent already
+    /// approved does not ask again.
     fn rules(&self, sid: &str, dir: &str) -> Result<Rules> {
         let mut rules = self.inner.cfg.rules.clone();
         permission::project(Path::new(dir), &mut rules).map_err(Error::Config)?;
-        for (tool, pattern) in self.read(|r| Ok(r.grants(&[sid, &project_scope(dir)])?))? {
+        let s = self.session(sid)?;
+        let mut scopes = vec![sid.to_owned()];
+        let mut seen = HashSet::from([sid.to_owned()]);
+        let mut parent = s.parent_id.clone();
+        while let Some(p) = parent {
+            if !seen.insert(p.clone()) {
+                break;
+            }
+            scopes.push(p.clone());
+            parent = self.session(&p).ok().and_then(|s| s.parent_id);
+        }
+        scopes.push(project_scope(dir));
+        let scopes: Vec<&str> = scopes.iter().map(String::as_str).collect();
+        for (tool, pattern) in self.read(|r| Ok(r.grants(&scopes)?))? {
             rules.push(
                 Rule::exact(&tool, &pattern, Action::Allow)
                     .map_err(|e| Error::Config(e.to_string()))?,
             );
         }
-        if self.in_stem_run(&self.session(sid)?) {
+        if self.in_stem_run(&s) {
             rules.set_yolo(true);
         }
         Ok(rules)
