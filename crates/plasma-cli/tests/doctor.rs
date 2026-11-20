@@ -1,0 +1,92 @@
+#![cfg(unix)]
+
+use std::path::Path;
+use std::process::{Command, Output};
+
+type R<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+const MCP: &str = r#"
+while IFS= read -r req; do
+    case "$req" in
+        *'"method":"server/discover"'*)
+            res='{"supportedVersions":["2026-07-28"]}' ;;
+        *'"method":"initialize"'*)
+            res='{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"fake","version":"1"}}' ;;
+        *'"method":"tools/list"'*)
+            res='{"tools":[{"name":"echo","description":"Echo text.","inputSchema":{"type":"object"}}]}' ;;
+        *) continue ;;
+    esac
+    id=${req#*'"id":'}
+    id=${id%%,*}
+    printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$id" "$res"
+done
+"#;
+
+const HEALTHY: &str = "[mcp.healthy]\ncommand = '/bin/sh'\nargs = ['fake-mcp.sh']\n";
+const BROKEN: &str = "[mcp.broken]\ncommand = './missing-mcp'\n";
+
+fn doctor(home: &Path, mcp: &str) -> R<Output> {
+    let work = home.join("work");
+    let cell = home.join(".config/plasma/cells/fake");
+    std::fs::create_dir_all(&work)?;
+    std::fs::create_dir_all(&cell)?;
+    std::fs::create_dir_all(home.join(".plasma"))?;
+    std::fs::write(work.join("fake-mcp.sh"), MCP)?;
+    std::fs::write(
+        cell.join("cell.toml"),
+        "kind = 'provider'\nwire = 'openai-chat'\nbase_url = 'http://127.0.0.1:9/v1'\n\
+         [auth]\nenv = 'PLASMA_DOCTOR_TEST_KEY'\n[[models]]\nid = 'm'\n",
+    )?;
+    std::fs::write(
+        home.join(".plasma/config.toml"),
+        format!("model = 'fake/m'\n[web.search]\nprovider = 'none'\n{mcp}"),
+    )?;
+    Ok(Command::new(env!("CARGO_BIN_EXE_plasma"))
+        .arg("doctor")
+        .current_dir(work)
+        .env_clear()
+        .env("HOME", home)
+        .env("PLASMA_TUI_BIN", home.join("missing-tui"))
+        .output()?)
+}
+
+fn has_row(text: &str, prefix: &[&str]) -> bool {
+    text.lines().any(|line| {
+        line.split_whitespace()
+            .take(prefix.len())
+            .eq(prefix.iter().copied())
+    })
+}
+
+#[test]
+fn doctor_prints_the_full_report_when_an_mcp_check_fails() -> R {
+    let home = tempfile::tempdir()?;
+    let out = doctor(&home.path().canonicalize()?, &format!("{BROKEN}{HEALTHY}"))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(text.contains("mcp:"), "{text}");
+    assert!(has_row(&text, &["broken", "failed:"]), "{text}");
+    assert!(has_row(&text, &["healthy", "1", "tools,"]), "{text}");
+    assert!(text.contains("tokens added to the prefix"), "{text}");
+    assert!(text.contains("cells:"), "{text}");
+    assert!(text.contains("effort:"), "{text}");
+    Ok(())
+}
+
+#[test]
+fn doctor_succeeds_when_all_mcp_checks_pass() -> R {
+    let home = tempfile::tempdir()?;
+    let out = doctor(&home.path().canonicalize()?, HEALTHY)?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{out:?}");
+    assert!(has_row(&text, &["healthy", "1", "tools,"]), "{text}");
+    Ok(())
+}
+
+#[test]
+fn doctor_succeeds_without_mcp_servers() -> R {
+    let home = tempfile::tempdir()?;
+    let out = doctor(&home.path().canonicalize()?, "")?;
+    assert!(out.status.success(), "{out:?}");
+    Ok(())
+}

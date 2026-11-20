@@ -3185,14 +3185,74 @@ async fn session_errors_report_nonzero_shell_exits_without_matching_output_text(
     turn(&k, &mut rx, &sid, "r1", "go").await?;
 
     let parts = tool_parts(&k, &sid).await?;
+    assert_eq!(parts[0]["status"], "completed");
     assert_eq!(parts[0]["exit"], 0);
-    assert_eq!(parts[2]["status"], "completed");
+    assert_eq!(parts[2]["status"], "error");
     assert_eq!(parts[2]["exit"], 3);
+    assert_eq!(parts[2]["output"], "failed\nExit code: 3");
     let result: Value = serde_json::from_str(parts[3]["output"].as_str().ok_or("no output")?)?;
     let errors = result["errors"].as_array().ok_or("no errors")?;
     assert_eq!(errors.len(), 1);
     assert_eq!(errors[0]["tool"], "shell");
     assert_eq!(errors[0]["error"], "failed\nExit code: 3");
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn model_shell_calls_report_exit_and_signal_without_losing_output() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![
+        tool(
+            "c1",
+            "shell",
+            json!({"command": "echo stdout; echo stderr >&2; exit 1"}),
+        ),
+        tool("c2", "shell", json!({"command": "echo boom; kill -9 $$"})),
+        tool("c3", "shell", json!({"command": "echo fine"})),
+        text("done"),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, allow_all(&e.data, &url)?).await?;
+    let mut live = k.subscribe();
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
+
+    for (status, reason) in [
+        ("failed", json!("exit 1")),
+        ("failed", json!("killed by signal 9")),
+        ("succeeded", Value::Null),
+    ] {
+        let Signal::Live { data, .. } = until(&mut live, "tool.finished").await? else {
+            return Err("expected live tool.finished".into());
+        };
+        assert_eq!(data["outcome"]["status"], status);
+        assert_eq!(data["outcome"]["error"]["message"], reason);
+    }
+
+    let parts = tool_parts(&k, &sid).await?;
+    assert_eq!(parts[0]["status"], "error");
+    assert_eq!(parts[0]["exit"], 1);
+    assert_eq!(parts[0]["metadata"]["signal"], Value::Null);
+    let output = parts[0]["output"].as_str().ok_or("no output")?;
+    assert!(output.lines().any(|line| line == "stdout"));
+    assert!(output.lines().any(|line| line == "stderr"));
+    assert!(output.ends_with("Exit code: 1"));
+    assert_eq!(parts[1]["status"], "error");
+    assert_eq!(parts[1]["exit"], Value::Null);
+    assert_eq!(parts[1]["metadata"]["signal"], 9);
+    assert_eq!(parts[1]["output"], "boom\nExit code: killed by SIGKILL");
+    assert_eq!(parts[2]["status"], "completed");
+    assert_eq!(parts[2]["exit"], 0);
+
+    let replay = bodies.lock().map_err(|_| "poisoned")?[3].clone();
+    let msgs = replay["messages"].as_array().ok_or("no messages")?;
+    for part in &parts[..2] {
+        let msg = msgs
+            .iter()
+            .find(|m| m["role"] == "tool" && m["tool_call_id"] == part["call_id"])
+            .ok_or("no tool result")?;
+        assert_eq!(msg["content"], part["output"]);
+    }
     k.shutdown().await;
     Ok(())
 }
@@ -3708,7 +3768,12 @@ async fn a_background_shell_returns_at_once_logs_and_notifies_with_the_exit_code
     .await?;
     let k = Kernel::open(&e.data, shell_cfg(&e, &url, Action::Allow)?)?;
     let sid = session(&k, &e).await?;
+    let mut rx = k.subscribe();
     k.prompt(&sid, "r1", "go").await?;
+    let Signal::Live { data, .. } = until(&mut rx, "tool.finished").await? else {
+        return Err("expected live tool.finished".into());
+    };
+    assert_eq!(data["outcome"]["status"], "succeeded");
     let user = wait_user(&k, &sid, |u| u.len() > 1).await?;
     let out = tool_results(&k, &sid).await?;
     assert_eq!(out[0].0, "completed");
@@ -3980,6 +4045,7 @@ async fn a_user_shell_returns_fast_output_and_detaches_slow_output() -> Test {
         tool_results(&k, &sid).await?[0].1,
         "immediate\nExit code: 0"
     );
+    assert_eq!(tool_parts(&k, &sid).await?[0]["status"], "completed");
 
     k.shell(
         &sid,
@@ -4007,6 +4073,27 @@ async fn a_user_shell_returns_fast_output_and_detaches_slow_output() -> Test {
             .iter()
             .any(|s| s.contains(&t.id) && s.contains("after"))
     );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_user_shell_persists_failed_exits_and_signals() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![text("noted")]).await?;
+    let (k, sid, _) = open(&e, shell_cfg(&e, &url, Action::Allow)?).await?;
+    k.shell(&sid, "echo failed >&2; exit 137").await?;
+    k.shell(&sid, "echo boom; kill -9 $$").await?;
+
+    let parts = tool_parts(&k, &sid).await?;
+    assert_eq!(parts[0]["status"], "error");
+    assert_eq!(parts[0]["exit"], 137);
+    assert_eq!(parts[0]["metadata"]["signal"], Value::Null);
+    assert_eq!(parts[0]["output"], "failed\nExit code: 137");
+    assert_eq!(parts[1]["status"], "error");
+    assert_eq!(parts[1]["exit"], Value::Null);
+    assert_eq!(parts[1]["metadata"]["signal"], 9);
+    assert_eq!(parts[1]["output"], "boom\nExit code: killed by SIGKILL");
     k.shutdown().await;
     Ok(())
 }

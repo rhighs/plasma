@@ -150,7 +150,9 @@ impl State {
                     out.push_back(Delta::ToolEnd { idx });
                 }
             }
-            "response.output_text.delta" => emit(out, text(&v, "/delta"), Delta::Text),
+            "response.output_text.delta" | "response.refusal.delta" => {
+                emit(out, text(&v, "/delta"), Delta::Text);
+            }
             "response.reasoning_summary_part.added" if num(&v, "/summary_index") > 0 => {
                 out.push_back(Delta::Reasoning("\n\n".to_owned()));
             }

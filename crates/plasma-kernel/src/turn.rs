@@ -1056,19 +1056,10 @@ impl Kernel {
                         );
                         continue;
                     }
-                    let mut done = match &res {
-                        Ok(o) => tool_part(sid, &mid, c, &input, "completed", Some(&o.text)),
+                    let done = match &res {
+                        Ok(o) => tool_output_part(sid, &mid, c, &input, o),
                         Err(e) => tool_part(sid, &mid, c, &input, "error", Some(&e.to_string())),
                     };
-                    if let Ok(o) = &res {
-                        done.data["data"]["metadata"] = o.metadata.clone();
-                        done.data["data"]["exit"] = json!(o.exit);
-                        done.data["data"]["patch"] = json!(o.change.as_ref().map(Change::patch));
-                        if let Some((p, t)) = &o.file {
-                            done.data["data"]["file"] =
-                                json!({ "path": p.to_string_lossy(), "mtime": t });
-                        }
-                    }
                     self.append(vec![done]).await?;
                     self.emit(sid, tool_finished(sid, turn_id, c, &input, &res));
                 }
@@ -1210,7 +1201,7 @@ impl Kernel {
             delta(ch);
         }
         let res = self.unchanged(&sid, &name, &input, res).await;
-        log::debug!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "tool.finish", "turn_id": owner.turn_id, "ok": res.is_ok(), "elapsed_ms": started.elapsed().as_millis()}));
+        log::debug!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "tool.finish", "turn_id": owner.turn_id, "ok": res.as_ref().is_ok_and(|o| shell_failure(&name, o).is_none()), "elapsed_ms": started.elapsed().as_millis()}));
         res
     }
 
@@ -1578,16 +1569,13 @@ impl Kernel {
         } else {
             cancel.is_cancelled()
         };
-        let mut done = match &res {
-            Ok(o) => tool_part(sid, &mid, &call, &input, "completed", Some(&o.text)),
+        let done = match &res {
+            Ok(o) => tool_output_part(sid, &mid, &call, &input, o),
             Err(_) if interrupted => {
                 tool_part(sid, &mid, &call, &input, "error", Some("interrupted"))
             }
             Err(e) => tool_part(sid, &mid, &call, &input, "error", Some(&e.to_string())),
         };
-        if let Ok(o) = &res {
-            done.data["data"]["exit"] = json!(o.exit);
-        }
         let step = if interrupted {
             json!({ "turn_id": turn_id, "step": 1, "message_id": mid, "error": "Step interrupted", "aborted": true, "retryable": false })
         } else {
@@ -1845,7 +1833,16 @@ fn observed(c: &Call, input: &Value) -> ObservedToolCall {
 
 fn tool_finished(sid: &str, turn_id: &str, c: &Call, input: &Value, res: &ToolRes) -> Lifecycle {
     let outcome = match res {
-        Ok(_) => ToolCompletion::Succeeded { output: None },
+        Ok(o) => match shell_failure(&c.name, o) {
+            Some(message) => ToolCompletion::Failed {
+                error: Some(Failure {
+                    message,
+                    code: None,
+                }),
+                output: None,
+            },
+            None => ToolCompletion::Succeeded { output: None },
+        },
         Err(plasma_tools::Error::Denied(r)) => ToolCompletion::Denied {
             reason: Some(r.clone()),
         },
@@ -1969,6 +1966,34 @@ pub(crate) fn part(sid: &str, mid: &str, pid: &str, k: &str, data: Value) -> New
         kind::MESSAGE_PART_UPDATED,
         json!({ "message_id": mid, "id": pid, "kind": k, "data": data }),
     )
+}
+
+fn shell_failure(name: &str, o: &Output) -> Option<String> {
+    if !matches!(name, "shell" | "bash") {
+        return None;
+    }
+    if let Some(signal) = o.metadata["signal"].as_i64() {
+        return Some(format!("killed by signal {signal}"));
+    }
+    o.exit
+        .filter(|&code| code != 0)
+        .map(|code| format!("exit {code}"))
+}
+
+fn tool_output_part(sid: &str, mid: &str, c: &Call, input: &Value, o: &Output) -> NewEvent {
+    let status = if shell_failure(&c.name, o).is_some() {
+        "error"
+    } else {
+        "completed"
+    };
+    let mut done = tool_part(sid, mid, c, input, status, Some(&o.text));
+    done.data["data"]["metadata"] = o.metadata.clone();
+    done.data["data"]["exit"] = json!(o.exit);
+    done.data["data"]["patch"] = json!(o.change.as_ref().map(Change::patch));
+    if let Some((p, t)) = &o.file {
+        done.data["data"]["file"] = json!({ "path": p.to_string_lossy(), "mtime": t });
+    }
+    done
 }
 
 fn tool_part(

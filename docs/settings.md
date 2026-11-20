@@ -220,7 +220,7 @@ auth = { env = "TOGETHER_API_KEY" }
 [[models]]
 id = "meta-llama/Llama-3.3-70B-Instruct-Turbo"
 price = { input = 0.88, output = 0.88 } # USD per million tokens
-max_output = 16384                      # optional: max_tokens, or max_output_tokens on the responses wire
+max_output = 16384                      # optional: output token cap
 context = 131072                        # optional: context window
 efforts = ["none", "low", "high", "xhigh"]  # optional: the levels this model takes, any labels
 default = "high"                        # optional: level used when none is chosen; must be in efforts
@@ -230,7 +230,16 @@ thinking = "budget"                     # optional, anthropic wire: "adaptive", 
 effort = "high"                         # legacy: the ladder low..max up to this level
 ```
 
-Also per cell: `discovery = "litellm"` (or `"none"`) and `style = "openrouter"` or `"deepseek"` for chat cells.
+An `openai-chat` cell with a base URL on the `https://api.openai.com` origin, such as `https://api.openai.com/v1`, uses the `"openai"` style automatically. Other origins use the `"default"` style. An explicit `style` overrides either choice. The built-in `openai` and `chatgpt` cells use the Responses wire; subscription requests through `chatgpt` omit the output cap.
+
+| Wire | Request field for `max_output` |
+| --- | --- |
+| `openai-chat` with `style = "openai"` | `max_completion_tokens` (includes reasoning tokens) |
+| `openai-chat` with `style = "default"`, `"openrouter"`, or `"deepseek"` | `max_tokens` |
+| `openai-responses` | `max_output_tokens` |
+| `anthropic` | `max_tokens` |
+
+Set `discovery = "litellm"` to use LiteLLM discovery or `discovery = "none"` to disable discovery for the cell.
 
 Reasoning levels. A level is an opaque label (`[a-z0-9_-]`, up to 32; `off` is `none`). A model's levels come from the first source that knows them:
 

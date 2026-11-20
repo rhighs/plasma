@@ -3,7 +3,7 @@ use std::time::Duration;
 use futures_util::StreamExt;
 use plasma_provider::{
     Auth, Cell, Clear, Delta, Effort, Error, Finish, Key, Message, ModelRequest, Part, Reasoning,
-    Role, Tool, Usage, Wire, http_client, stream,
+    Role, Tool, Usage, Wire, http_client, parse_cell, stream,
 };
 use serde_json::{Value, json};
 mod common;
@@ -124,6 +124,83 @@ async fn sent(wire: Wire, req: &ModelRequest) -> Result<Value, Box<dyn std::erro
     Ok(serde_json::from_str(
         raw.split("\r\n\r\n").nth(1).ok_or("no body")?,
     )?)
+}
+
+#[tokio::test]
+async fn chat_output_cap_field_follows_the_cell_style() -> Test {
+    let path = std::env::temp_dir().join(format!("plasma-chat-cap-{}.toml", std::process::id()));
+    for (name, base, style, cap, absent) in [
+        (
+            "openai",
+            None,
+            "style = \"openai\"\n",
+            "max_completion_tokens",
+            "max_tokens",
+        ),
+        (
+            "openai-compatible",
+            None,
+            "",
+            "max_tokens",
+            "max_completion_tokens",
+        ),
+        (
+            "direct-chat",
+            Some("https://api.openai.com/v1"),
+            "",
+            "max_completion_tokens",
+            "max_tokens",
+        ),
+        (
+            "lookalike-gateway",
+            Some("https://api.openai.com.example/v1"),
+            "",
+            "max_tokens",
+            "max_completion_tokens",
+        ),
+        (
+            "nondefault-port",
+            Some("https://api.openai.com:8443/v1"),
+            "",
+            "max_tokens",
+            "max_completion_tokens",
+        ),
+        (
+            "direct-chat-override",
+            Some("https://api.openai.com/v1"),
+            "style = \"default\"\n",
+            "max_tokens",
+            "max_completion_tokens",
+        ),
+    ] {
+        let (url, server) = serve(SSE_HEAD, fixture("openai_chat.sse")?, Duration::ZERO).await?;
+        let local = format!("{url}/v1");
+        let base = base.unwrap_or(&local);
+        std::fs::write(
+            &path,
+            format!(
+                "kind = \"provider\"\nname = \"{name}\"\nwire = \"openai-chat\"\nbase_url = \"{base}\"\n{style}\n[[models]]\nid = \"gpt-5\"\nmax_output = 1000\nefforts = [\"low\"]\n"
+            ),
+        )?;
+        let cell = parse_cell(&path);
+        std::fs::remove_file(&path)?;
+        let mut cell = cell?;
+        let mut req = ModelRequest {
+            model: "gpt-5".into(),
+            max_tokens: None,
+            ..request()
+        };
+        cell.tune(&mut req, &Effort::LOW);
+        cell.base_url = local;
+        let out = stream(&http_client()?, &cell, None, &req, IDLE).await?;
+        ok(out.collect().await)?;
+        let raw = server.await??;
+        let body: Value = serde_json::from_str(raw.split("\r\n\r\n").nth(1).ok_or("no body")?)?;
+        assert_eq!(body[cap], 1000, "{name}: {body}");
+        assert!(body.get(absent).is_none(), "{name}: {body}");
+        assert_eq!(body["reasoning_effort"], "low", "{name}: {body}");
+    }
+    Ok(())
 }
 
 async fn refused(head: &str) -> Result<Error, Box<dyn std::error::Error>> {
@@ -799,6 +876,55 @@ async fn openai_drops_lookaround_patterns_and_names_a_nested_error() -> Test {
     assert!(
         matches!(out.as_slice(), [Err(e)] if e.to_string() == "provider error: Invalid JSON schema (invalid_request_error invalid_json_schema)"),
         "{out:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn chat_refusal_stays_visible_during_tagged_reasoning() -> Test {
+    let data = concat!(
+        "data: {\"choices\":[{\"delta\":{\"content\":\"<think>reasoning\"}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"refusal\":\"I can't help\"}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"refusal\":\" with that request.\"},\"finish_reason\":\"stop\"}]}\n\n",
+        "data: [DONE]\n\n"
+    );
+    let (out, _) = replay(Wire::OpenaiChat, vec![data.as_bytes().to_vec()], &request()).await?;
+    let (thought, said) = texts(&out);
+    assert_eq!(thought, "reasoning");
+    assert_eq!(said, "I can't help with that request.");
+    assert_eq!(ok(out)?.last(), Some(&Delta::Finish(Finish::Stop)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn responses_refusal_deltas_are_visible_once() -> Test {
+    let data = concat!(
+        "event: response.refusal.delta\ndata: {\"type\":\"response.refusal.delta\",\"delta\":\"I can't help\"}\n\n",
+        "event: response.refusal.delta\ndata: {\"type\":\"response.refusal.delta\",\"delta\":\" with that request.\"}\n\n",
+        "event: response.refusal.done\ndata: {\"type\":\"response.refusal.done\",\"refusal\":\"I can't help with that request.\"}\n\n",
+        "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{}}\n\n"
+    );
+    let (out, _) = replay(
+        Wire::OpenaiResponses,
+        vec![data.as_bytes().to_vec()],
+        &request(),
+    )
+    .await?;
+    assert_eq!(texts(&out).1, "I can't help with that request.");
+    assert_eq!(ok(out)?.last(), Some(&Delta::Finish(Finish::Stop)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn anthropic_preserves_the_refusal_stop_reason() -> Test {
+    let data = concat!(
+        "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\"},\"usage\":{\"output_tokens\":3}}\n\n",
+        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+    );
+    let (out, _) = replay(Wire::Anthropic, vec![data.as_bytes().to_vec()], &request()).await?;
+    assert_eq!(
+        ok(out)?.last(),
+        Some(&Delta::Finish(Finish::Other("refusal".into())))
     );
     Ok(())
 }

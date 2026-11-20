@@ -22,8 +22,7 @@ pub struct ModelRequest {
     pub fast: bool,
 }
 
-/// How an OpenAI-compatible cell spells its reasoning parameters. Other wires
-/// have one spelling.
+/// How an OpenAI-compatible chat cell spells its reasoning and output cap.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Style {
@@ -34,6 +33,8 @@ pub enum Style {
     Openrouter,
     /// `thinking: { type: enabled | disabled }` with `reasoning_effort`.
     Deepseek,
+    /// First-party Chat Completions: `reasoning_effort` and `max_completion_tokens`.
+    Openai,
 }
 
 /// Keep the newest `keep` tool results and clear older ones once `batch`

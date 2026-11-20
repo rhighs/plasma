@@ -95,7 +95,12 @@ pub(super) fn body(req: &ModelRequest, style: Style) -> Value {
         ("stream_options", json!({ "include_usage": true })),
     ]);
     if let Some(n) = req.max_tokens {
-        b.insert("max_tokens".into(), json!(n));
+        let cap = if style == Style::Openai {
+            "max_completion_tokens"
+        } else {
+            "max_tokens"
+        };
+        b.insert(cap.into(), json!(n));
     }
     if !req.tools.is_empty() {
         let tools = req
@@ -115,7 +120,7 @@ pub(super) fn body(req: &ModelRequest, style: Style) -> Value {
     }
     if let Some(e) = &req.effort {
         match style {
-            Style::Default => {
+            Style::Default | Style::Openai => {
                 b.insert("reasoning_effort".into(), json!(e.as_str()));
             }
             Style::Openrouter => {
@@ -242,6 +247,11 @@ impl State {
         }
         emit(out, &reasoning, Delta::Reasoning);
         self.content(text(choice, "/delta/content"), out);
+        let refusal = text(choice, "/delta/refusal");
+        if !refusal.is_empty() {
+            self.flush(out);
+            emit(out, refusal, Delta::Text);
+        }
         for tc in choice
             .pointer("/delta/tool_calls")
             .and_then(Value::as_array)

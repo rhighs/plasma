@@ -3,6 +3,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
+use url::Url;
 
 use crate::effort::{self, Levels, Source, Think};
 use crate::error::Error;
@@ -50,7 +51,7 @@ pub struct Price {
 pub struct Model {
     pub id: String,
     pub price: Option<Price>,
-    /// Output token cap; sent as the request's `max_tokens`.
+    /// Output token cap; the request field depends on the wire and cell style.
     pub max_output: Option<u32>,
     /// Context window in tokens.
     pub context: Option<u32>,
@@ -164,7 +165,7 @@ impl Discovery {
     }
 }
 
-/// How a cell names its reasoning options.
+/// How a cell discovers and sends reasoning options, plus its chat wire style.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Reasoning {
     pub style: Style,
@@ -560,10 +561,24 @@ pub fn parse_cell(path: &Path) -> Result<Cell, Error> {
         .name
         .or_else(|| path.parent()?.file_name()?.to_str().map(str::to_owned))
         .ok_or_else(|| fail("cell has no name".into()))?;
+    let base_url = raw.base_url.trim_end_matches('/');
+    let style = raw.style.unwrap_or_else(|| {
+        if raw.wire == Wire::OpenaiChat
+            && Url::parse(base_url).is_ok_and(|url| {
+                url.scheme() == "https"
+                    && url.host_str() == Some("api.openai.com")
+                    && url.port_or_known_default() == Some(443)
+            })
+        {
+            Style::Openai
+        } else {
+            Style::Default
+        }
+    });
     Ok(Cell {
         name,
         wire: raw.wire,
-        base_url: raw.base_url.trim_end_matches('/').to_owned(),
+        base_url: base_url.to_owned(),
         auth: raw.auth.map_or(Auth::None, |a| Auth::Key {
             env: a.env,
             header: a.header,
@@ -571,7 +586,7 @@ pub fn parse_cell(path: &Path) -> Result<Cell, Error> {
         headers: raw.headers.into_iter().collect(),
         models: raw.models,
         reasoning: Reasoning {
-            style: raw.style.unwrap_or_default(),
+            style,
             discovery: raw.discovery.unwrap_or_default(),
         },
     })

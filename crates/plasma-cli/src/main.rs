@@ -1299,7 +1299,7 @@ async fn doctor() -> Result<u8, String> {
             plasma_kernel::prompt::estimate(&plasma_kernel::prompt::prefix(&system, &l.web))
         ),
     );
-    mcp_status(&l).await?;
+    let mcp_ok = mcp_status(&l).await?;
     println!("{}", p.bold("cells:"));
     let http = plasma_provider::http_client().map_err(|e| e.to_string())?;
     for c in &l.cells {
@@ -1319,7 +1319,7 @@ async fn doctor() -> Result<u8, String> {
         );
     }
     effort_status(&l).await;
-    Ok(0)
+    Ok(u8::from(!mcp_ok))
 }
 
 /// The reasoning levels of the selected model, learned the way a session
@@ -1372,10 +1372,10 @@ async fn effort_status(l: &Loaded) {
 }
 
 /// Connects each configured MCP server and prints what its tools add to
-/// every request, next to the first-request estimate.
-async fn mcp_status(l: &Loaded) -> Result<(), String> {
+/// every request, next to the first-request estimate. Returns whether all checks passed.
+async fn mcp_status(l: &Loaded) -> Result<bool, String> {
     if l.mcp.is_empty() {
-        return Ok(());
+        return Ok(true);
     }
     let http = plasma_provider::http_client().map_err(|e| e.to_string())?;
     let servers = plasma_mcp::Servers::start(l.mcp.clone(), &http, PathBuf::from(&l.dir));
@@ -1383,11 +1383,20 @@ async fn mcp_status(l: &Loaded) -> Result<(), String> {
     let p = paint::Paint::stdout();
     println!("{}", p.bold("mcp:"));
     let mut total = 0;
+    let mut ok = true;
     for s in servers.status() {
         total += s.tokens;
         let name = p.bold(&format!("{:<18}", s.name));
-        match s.error {
-            Some(e) => println!("  {name} {}", p.red(&format!("failed: {e}"))),
+        let err = s.error.as_deref().or(match s.state {
+            "connecting" => Some("did not settle within 30 seconds"),
+            "needs_auth" => Some("authentication required"),
+            _ => None,
+        });
+        match err {
+            Some(e) => {
+                ok = false;
+                println!("  {name} {}", p.red(&format!("failed: {e}")));
+            }
             None => {
                 let rev = if s.protocol.is_empty() {
                     String::new()
@@ -1408,7 +1417,7 @@ async fn mcp_status(l: &Loaded) -> Result<(), String> {
         p.dim(&format!("~{total} tokens added to the prefix"))
     );
     servers.shutdown().await;
-    Ok(())
+    Ok(ok)
 }
 
 fn password() -> Result<String, String> {
