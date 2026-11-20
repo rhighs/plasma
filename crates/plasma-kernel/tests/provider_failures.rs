@@ -96,6 +96,15 @@ async fn open_wire(
     url: &str,
     wire: Wire,
 ) -> Result<(Kernel, String, mpsc::UnboundedReceiver<Lifecycle>), Box<dyn std::error::Error>> {
+    open_wire_with_rules(tmp, url, wire, plasma_kernel::Rules::default()).await
+}
+
+async fn open_wire_with_rules(
+    tmp: &tempfile::TempDir,
+    url: &str,
+    wire: Wire,
+    rules: plasma_kernel::Rules,
+) -> Result<(Kernel, String, mpsc::UnboundedReceiver<Lifecycle>), Box<dyn std::error::Error>> {
     plasma_provider::save_key(
         &tmp.path().join("credentials"),
         "local",
@@ -118,6 +127,7 @@ async fn open_wire(
     };
     let mut cfg = Config::new(vec![cell], tmp.path().join("credentials"));
     cfg.model = Some("local/m".into());
+    cfg.rules = rules;
     let (tx, rx) = mpsc::unbounded_channel();
     cfg.hooks.push(Arc::new(Capture(tx)));
     let k = Kernel::open(&tmp.path().join("data"), cfg)?;
@@ -311,6 +321,238 @@ async fn responses_transient_failures_retry_before_output_but_permanent_failures
         assert!(!events.iter().any(|event| event.kind == "tool.called"));
         k.shutdown().await;
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn responses_retry_replays_a_committed_tool_result_without_rerunning_it() -> Test {
+    use plasma_kernel::{Action, Rule, Rules};
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    let tmp = tempfile::tempdir()?;
+    let marker = tmp.path().join("retry-invocations.txt");
+    let command = r"printf '%s\n' invoked >> retry-invocations.txt && printf '%s\n' 'committed fixture result'";
+    let rules = Rules::new(vec![Rule::exact("shell", command, Action::Allow)?]);
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}/v1", listener.local_addr()?);
+    let (k, sid, _capture) = open_wire_with_rules(&tmp, &url, Wire::OpenaiResponses, rules).await?;
+
+    let call_id = "call_committed_shell";
+    let args = json!({"command": command});
+    let answer = "done after retry";
+    let completed = json!({
+        "type": "response.completed", "response": {"status": "completed", "output": []}
+    });
+    let scripts = [
+        vec![
+            json!({
+                "type": "response.output_item.added", "output_index": 0,
+                "item": {"type": "function_call", "call_id": call_id, "name": "shell", "arguments": ""}
+            }),
+            json!({
+                "type": "response.output_item.done", "output_index": 0,
+                "item": {"type": "function_call", "call_id": call_id, "name": "shell", "arguments": args.to_string()}
+            }),
+            completed.clone(),
+        ],
+        vec![json!({
+            "type": "response.failed",
+            "response": {"error": {"code": "server_error", "message": "temporary fixture failure"}}
+        })],
+        vec![
+            json!({"type": "response.output_text.delta", "delta": answer}),
+            completed,
+        ],
+    ];
+
+    let serve = async move {
+        let mut requests = Vec::new();
+        for frames in scripts {
+            let (socket, _) = listener.accept().await?;
+            let mut socket = BufReader::new(socket);
+            let mut line = String::new();
+            socket.read_line(&mut line).await?;
+            assert_eq!(line.trim_end(), "POST /v1/responses HTTP/1.1");
+            let mut len = None;
+            loop {
+                line.clear();
+                if socket.read_line(&mut line).await? == 0 {
+                    return Err("closed request headers".into());
+                }
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some((name, value)) = line.split_once(':')
+                    && name.eq_ignore_ascii_case("content-length")
+                {
+                    len = Some(value.trim().parse::<usize>()?);
+                }
+            }
+            let mut bytes = vec![0; len.ok_or("missing request Content-Length")?];
+            socket.read_exact(&mut bytes).await?;
+            requests.push(serde_json::from_slice::<Value>(&bytes)?);
+
+            let body: String = frames
+                .iter()
+                .map(|frame| format!("data: {frame}\n\n"))
+                .collect();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            socket.get_mut().write_all(response.as_bytes()).await?;
+        }
+        Ok::<_, Box<dyn std::error::Error>>(requests)
+    };
+    let turn = async {
+        let mut rx = k.subscribe();
+        k.prompt(&sid, "request", "go").await?;
+        until(&mut rx, kind::TURN_FINISHED).await
+    };
+    let (requests, done) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::try_join!(serve, turn)
+    })
+    .await??;
+    assert_eq!(done["reason"], "stop");
+    assert_eq!(std::fs::read_to_string(marker)?, "invoked\n");
+
+    let reader = k.reader().await?;
+    let events = reader.aggregate(&sid)?;
+    let steps: Vec<_> = events
+        .iter()
+        .filter(|e| e.kind == kind::STEP_STARTED)
+        .map(|e| &e.data["message_id"])
+        .collect();
+    let [tool_step, answer_step] = steps.as_slice() else {
+        return Err("expected one tool step and one answer step".into());
+    };
+    assert!(tool_step.is_string() && answer_step.is_string());
+    assert_ne!(tool_step, answer_step);
+
+    let trace: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e.kind.as_str() {
+            kind::MESSAGE_PART_UPDATED if e.data["kind"] == "tool" => {
+                assert_eq!(&e.data["message_id"], *tool_step);
+                assert_eq!(e.data["data"]["call_id"], call_id);
+                Some((e.data["data"]["status"].as_str().unwrap(), Some(*tool_step)))
+            }
+            kind::MESSAGE_PART_UPDATED
+                if e.data["kind"] == "text" && steps.contains(&&e.data["message_id"]) =>
+            {
+                assert_eq!(&e.data["message_id"], *answer_step);
+                assert_eq!(e.data["data"]["text"], answer);
+                Some(("answer write", Some(*answer_step)))
+            }
+            kind::STEP_RETRYING => {
+                assert_eq!(e.data["attempt"], 1);
+                assert_eq!(e.data["error"], "provider is overloaded");
+                Some((e.kind.as_str(), Some(&e.data["model_call_id"])))
+            }
+            kind::STEP_STARTED
+            | "step.provider.started"
+            | "step.provider.finished"
+            | kind::STEP_FINISHED => Some((e.kind.as_str(), Some(&e.data["message_id"]))),
+            kind::STEP_FAILED | kind::TURN_FINISHED => Some((e.kind.as_str(), None)),
+            _ => None,
+        })
+        .collect();
+    let first = Some(*tool_step);
+    let second = Some(*answer_step);
+    assert_eq!(
+        trace,
+        [
+            (kind::STEP_STARTED, first),
+            ("step.provider.started", first),
+            ("step.provider.finished", first),
+            ("pending", first),
+            ("running", first),
+            ("completed", first),
+            (kind::STEP_FINISHED, first),
+            (kind::STEP_STARTED, second),
+            ("step.provider.started", second),
+            ("step.provider.finished", second),
+            (kind::STEP_RETRYING, second),
+            ("step.provider.started", second),
+            ("step.provider.finished", second),
+            ("answer write", second),
+            (kind::STEP_FINISHED, second),
+            (kind::TURN_FINISHED, None),
+        ]
+    );
+    let committed = events
+        .iter()
+        .find(|e| {
+            e.kind == kind::MESSAGE_PART_UPDATED
+                && e.data["kind"] == "tool"
+                && e.data["data"]["status"] == "completed"
+        })
+        .ok_or("missing durable completed-tool event")?;
+    let tool = &committed.data["data"];
+    assert_eq!(tool["name"], "shell");
+    assert_eq!(tool["input"], args);
+    let output = tool["output"].as_str().ok_or("missing tool output")?;
+    assert!(output.contains("committed fixture result"), "{output:?}");
+
+    assert_eq!(requests.len(), 3);
+    for (index, request) in requests.iter().enumerate() {
+        let history: Vec<_> = request["input"]
+            .as_array()
+            .ok_or("missing Responses input")?
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item["type"].as_str(),
+                    Some("function_call" | "function_call_output")
+                )
+            })
+            .collect();
+        if index == 0 {
+            assert!(history.is_empty());
+        } else {
+            assert_eq!(
+                history,
+                [
+                    &json!({
+                        "type": "function_call", "call_id": call_id,
+                        "name": "shell", "arguments": args.to_string()
+                    }),
+                    &json!({
+                        "type": "function_call_output", "call_id": call_id, "output": output
+                    }),
+                ],
+            );
+        }
+    }
+    assert_eq!(
+        requests[1], requests[2],
+        "retry changed the provider request"
+    );
+
+    let messages = reader.messages(&sid)?.val;
+    let retained_tools: Vec<_> = messages
+        .iter()
+        .flat_map(|m| m.parts.iter().map(move |p| (m, p)))
+        .filter(|(_, p)| p.kind == "tool")
+        .collect();
+    let [(message, retained)] = retained_tools.as_slice() else {
+        return Err("expected exactly one retained tool result".into());
+    };
+    assert_eq!(
+        committed.data["message_id"].as_str(),
+        Some(message.id.as_str())
+    );
+    assert_eq!(committed.data["id"].as_str(), Some(retained.id.as_str()));
+    assert_eq!(&retained.data, tool);
+    let assistant_text: Vec<_> = messages
+        .iter()
+        .filter(|m| m.role == "assistant")
+        .flat_map(|m| &m.parts)
+        .filter(|p| p.kind == "text")
+        .map(|p| p.data["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(assistant_text, [answer]);
+    k.shutdown().await;
     Ok(())
 }
 

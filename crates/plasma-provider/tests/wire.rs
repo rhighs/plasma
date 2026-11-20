@@ -463,17 +463,45 @@ async fn error_frames_and_truncation_are_classified() -> Test {
         ("unknown_error", false),
     ] {
         for kind in [None, Some("invalid_request_error")] {
-            let error = json!({ "code": code, "type": kind, "message": "failed request" });
-            let failed = format!(
-                "event: response.failed\ndata: {}\n\n",
-                json!({ "type": "response.failed", "response": { "status": "failed", "error": error } })
-            );
-            let (out, _) =
-                replay(Wire::OpenaiResponses, vec![failed.into_bytes()], &request()).await?;
-            assert!(
-                matches!(out.as_slice(), [Err(e)] if e.retryable() == retry && e.to_string().contains(code)),
-                "{out:?}"
-            );
+            let with_code = format!("Upstream could not complete the response: {code}");
+            for message in [
+                "Upstream could not complete the response",
+                &with_code,
+                "",
+                " \t\n",
+            ] {
+                let error = json!({ "code": code, "type": kind, "message": message });
+                let failed = format!(
+                    "event: response.failed\ndata: {}\n\n",
+                    json!({ "type": "response.failed", "response": { "status": "failed", "error": error } })
+                );
+                let (out, _) =
+                    replay(Wire::OpenaiResponses, vec![failed.into_bytes()], &request()).await?;
+                let [Err(failure)] = out.as_slice() else {
+                    return Err(format!("expected one stream failure for {error}: {out:?}").into());
+                };
+                assert_eq!(failure.retryable(), retry, "{error}: {failure}");
+                let detail = match failure {
+                    Error::Overloaded(detail) if retry => detail,
+                    Error::Provider(detail) if !retry => detail,
+                    _ => return Err(format!("unexpected error for {error}: {failure:?}").into()),
+                };
+                assert!(detail.contains(code), "{error}: {failure}");
+                if message.trim().is_empty() {
+                    let decoded: Value = serde_json::from_str(detail)
+                        .map_err(|e| format!("invalid fallback for {error}: {detail:?}: {e}"))?;
+                    assert_eq!(decoded, error, "fallback detail: {detail:?}");
+                } else {
+                    let expected = match (kind, message == with_code) {
+                        (Some(kind), true) if kind != code => format!("{message} ({kind})"),
+                        (Some(_), true) => message.to_owned(),
+                        (Some(kind), false) => format!("{message} ({kind} {code})"),
+                        (None, true) => message.to_owned(),
+                        (None, false) => format!("{message} ({code})"),
+                    };
+                    assert_eq!(detail, &expected, "{error}: {failure}");
+                }
+            }
         }
     }
     Ok(())
