@@ -32,6 +32,12 @@ fn the_first_request_prefix_stays_within_the_budget() {
 }
 
 #[test]
+fn implementation_requests_have_a_stopping_point_for_search() {
+    let prompt = build(&empty(PathBuf::from("/work/project")));
+    assert!(prompt.contains("search until you can name the next edit, then make it"));
+}
+
+#[test]
 fn the_prefix_is_byte_identical_for_the_same_env() {
     let env = empty(PathBuf::from("/work/project"));
     assert_eq!(prefix(&env), prefix(&env.clone()));

@@ -2276,10 +2276,10 @@ impl Runtime {
         );
         screen.tail = tail.lines;
         if !self.state.scroll.following() {
-            let below = self.state.scroll.offset();
-            screen.rule = Some(self.state.retry_notice().map_or_else(
-                || layout::latest_rule(below, width, theme),
-                |notice| layout::retry_rule(notice, Some(below), width, theme),
+            screen.rule = Some(layout::latest_rule(
+                self.state.scroll.offset(),
+                width,
+                theme,
             ));
         }
         self.select_map =
@@ -2513,9 +2513,7 @@ impl Runtime {
                     self.view.agent_focus.is_none(),
                     self.caret.0,
                 ),
-                if let Some(notice) = self.state.retry_notice() {
-                    layout::retry_rule(notice, None, width, self.theme)
-                } else if let Some(text) = self.state.prompt_suggestion().filter(|_| {
+                if let Some(text) = self.state.prompt_suggestion().filter(|_| {
                     width >= 20
                         && !self.history_view
                         && self.view.agent_focus.is_none()
