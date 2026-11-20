@@ -363,8 +363,8 @@ per run and sending continues.
   written ones to make room.
 - A session file holds at most 1 MiB and eight unresolved submissions. Past
   either limit the oldest submissions are dropped, then the draft.
-- A file that is unreadable, malformed or from another version counts as absent
-  and is replaced by the next save.
+- Unreadable, malformed, or unsupported-version draft files are preserved.
+  Close the client before moving a file aside for manual recovery.
 - Only one client holds the store at a time. Other clients start normally and
   keep their drafts in memory.
 
