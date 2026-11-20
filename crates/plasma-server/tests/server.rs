@@ -27,6 +27,7 @@ const SSE_HEAD: &str =
 const WAIT: Duration = Duration::from_secs(10);
 
 struct Script {
+    head: Option<String>,
     chunks: Vec<String>,
     hang: bool,
 }
@@ -48,6 +49,7 @@ fn text(parts: &[&str]) -> Script {
     ));
     chunks.push("data: [DONE]\n\n".into());
     Script {
+        head: None,
         chunks,
         hang: false,
     }
@@ -62,6 +64,7 @@ fn tools(calls: &[(&str, &str, Value)]) -> Script {
         json!({"index":i,"id":id,"type":"function","function":{"name":name,"arguments":args.to_string()}})
     }).collect();
     Script {
+        head: None,
         chunks: vec![
             chunk(json!({"choices":[{"index":0,"delta":{"tool_calls":calls}}]})),
             chunk(json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]})),
@@ -73,10 +76,31 @@ fn tools(calls: &[(&str, &str, Value)]) -> Script {
 
 fn hang(t: &str) -> Script {
     Script {
+        head: None,
         chunks: vec![chunk(
             json!({"choices":[{"index":0,"delta":{"content":t}}]}),
         )],
         hang: true,
+    }
+}
+
+const FAILURE_BODY_MARKER: &str = "loopback-provider-private-body";
+
+fn http_failure(status: u16) -> Script {
+    let body = json!({
+        "error": {
+            "message": format!("Bearer {FAILURE_BODY_MARKER} {}", "x".repeat(10_000)),
+        },
+    })
+    .to_string();
+    Script {
+        head: Some(format!(
+            "HTTP/1.1 {status} Failure\r\ncontent-type: application/json\r\n\
+             retry-after: 0\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+            body.len()
+        )),
+        chunks: vec![body],
+        hang: false,
     }
 }
 
@@ -105,7 +129,8 @@ async fn gated_provider(
             if let Ok(mut b) = bodies.lock() {
                 b.push(body);
             }
-            if sock.write_all(SSE_HEAD.as_bytes()).await.is_err() {
+            let head = s.head.as_deref().unwrap_or(SSE_HEAD);
+            if sock.write_all(head.as_bytes()).await.is_err() {
                 return;
             }
             for c in s.chunks {
@@ -415,6 +440,217 @@ async fn a_prompt_streams_and_finishes_through_the_protocol_client() -> Test {
     let sessions = h.client.sessions(&Default::default()).await?;
     assert_eq!(sessions.data[0].tokens.output, 3.0);
     h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn provider_http_failures_preserve_public_cause_and_finalize_once() -> Test {
+    use plasma_kernel::kind;
+    use plasma_protocol::{FailureCause, FailureKind};
+
+    for (status, requests, retryable) in [(400, 1, false), (429, 9, true)] {
+        let h = Harness::start((0..requests).map(|_| http_failure(status)).collect()).await?;
+        let sid = h.session().await?;
+        let cursor = h
+            .kernel
+            .reader()
+            .await?
+            .aggregate(&sid)?
+            .iter()
+            .find(|e| e.kind == plasma_store::kind::SESSION_CREATED)
+            .ok_or("missing pre-prompt session event")?
+            .stream_seq;
+        let mut ev = h.events().await?;
+        let request_id = "provider-http-failure";
+        h.prompt(&sid, request_id, "go").await?;
+
+        let seen = tokio::time::timeout(WAIT, async {
+            let mut seen = until(&mut ev, "session.idle").await?;
+            assert_eq!(
+                seen.last().ok_or("missing idle event")?.data["sessionID"],
+                sid
+            );
+
+            // Read through a later durable event, not just the first idle frame.
+            let marker = json!({ "providerFailureReplayBarrier": status });
+            h.client
+                .update_session(
+                    &sid,
+                    &SessionUpdate {
+                        title: None,
+                        metadata: Some(marker.clone()),
+                    },
+                )
+                .await?;
+            let tail = until(&mut ev, "session.updated").await?;
+            let boundary = tail.last().ok_or("missing stream boundary")?;
+            assert_eq!(boundary.data["sessionID"], sid);
+            assert_eq!(boundary.data["metadata"], marker);
+            seen.extend(tail);
+            Ok::<_, Box<dyn std::error::Error>>(seen)
+        })
+        .await??;
+
+        let receipt = h
+            .client
+            .input(&sid, request_id)
+            .await?
+            .ok_or("missing input receipt")?;
+        assert_eq!(receipt.session_id, sid);
+        assert_eq!(receipt.state, plasma_protocol::InputState::Consumed);
+        let turn = receipt.turn_id.as_deref().ok_or("missing receipt turn")?;
+        let reader = h.kernel.reader().await?;
+        assert_eq!(
+            reader.session(&sid)?.val.ok_or("missing session")?.status,
+            "idle"
+        );
+        let stored = reader.aggregate(&sid)?;
+        drop(reader);
+        for e in &stored {
+            assert!(
+                !e.data.to_string().contains(FAILURE_BODY_MARKER),
+                "HTTP {status}: provider body leaked into durable {}",
+                e.kind
+            );
+        }
+        let steps: Vec<_> = stored
+            .iter()
+            .filter(|e| e.kind == kind::STEP_FAILED)
+            .collect();
+        let turns: Vec<_> = stored
+            .iter()
+            .filter(|e| e.kind == kind::TURN_FINISHED)
+            .collect();
+        let ([step], [finished]) = (steps.as_slice(), turns.as_slice()) else {
+            return Err(format!(
+                "HTTP {status}: expected one durable failed step and terminal turn"
+            )
+            .into());
+        };
+        assert_eq!(step.data["turn_id"], turn);
+        assert_eq!(finished.data["turn_id"], turn);
+        assert_eq!(finished.data["reason"], "failed");
+        assert!(!stored.iter().any(|e| e.kind == kind::STEP_FINISHED));
+        assert_eq!(
+            stored
+                .iter()
+                .filter(|e| e.kind == kind::STEP_RETRYING)
+                .count(),
+            requests - 1
+        );
+        assert_eq!(h.bodies.lock().map_err(|e| e.to_string())?.len(), requests);
+
+        let mut failed_steps = Vec::new();
+        let mut terminals = Vec::new();
+        let mut idle = 0;
+        let mut idle_status = 0;
+        for e in &seen {
+            if e.data["sessionID"] != sid {
+                continue;
+            }
+            assert!(!e.data.to_string().contains(FAILURE_BODY_MARKER));
+            match e.event_type.as_str() {
+                "session.step.failed" => failed_steps.push(e),
+                "session.step.ended" => {
+                    return Err(format!("HTTP {status}: unexpected successful step").into());
+                }
+                "session.execution.failed"
+                | "session.execution.succeeded"
+                | "session.execution.interrupted" => terminals.push(e),
+                "session.idle" => idle += 1,
+                "session.status" if e.data["status"]["type"] == "idle" => idle_status += 1,
+                _ => {}
+            }
+        }
+        let ([public_step], [terminal]) = (failed_steps.as_slice(), terminals.as_slice()) else {
+            return Err(format!(
+                "HTTP {status}: expected one public failed step and terminal turn"
+            )
+            .into());
+        };
+        assert_eq!(idle, 1);
+        assert_eq!(idle_status, 1);
+        assert_eq!(terminal.event_type, "session.execution.failed");
+        assert_eq!(terminal.data["turnID"], turn);
+
+        // The public step has no turnID; its durable source supplies the turn.
+        let message_id = step.data["message_id"]
+            .as_str()
+            .ok_or("missing durable step message ID")?;
+        assert_eq!(public_step.data["assistantMessageID"], message_id);
+
+        let expected = FailureCause {
+            kind: FailureKind::Provider,
+            message: format!("provider returned HTTP {status}"),
+            status: Some(status),
+            retryable,
+        };
+        for (public, durable) in [(*public_step, *step), (*terminal, *finished)] {
+            assert_eq!(public.id, format!("{}:0", durable.id));
+            assert_eq!(
+                serde_json::from_value::<FailureCause>(public.data["cause"].clone())?,
+                expected
+            );
+            assert_eq!(public.data["cause"], durable.data["cause"]);
+            assert_eq!(public.data["cause"], json!(expected));
+            assert_eq!(public.data["recoverable"], durable.data["retryable"]);
+            assert_eq!(public.data["recoverable"], retryable);
+            assert_eq!(durable.data["error"], expected.message);
+        }
+        assert_eq!(public_step.data["error"]["message"], expected.message);
+        assert_eq!(terminal.data["error"], expected.message);
+
+        let boundary = seen.last().ok_or("missing live replay boundary")?;
+        let replayed = tokio::time::timeout(WAIT, async {
+            let response = reqwest::Client::new()
+                .get(format!("{}api/event", h.url))
+                .basic_auth("plasma", Some("pw"))
+                .header("Last-Event-ID", cursor.to_string())
+                .send()
+                .await?
+                .error_for_status()?;
+            let mut stream = response.bytes_stream();
+            let mut decoder = plasma_protocol::sse::SseDecoder::new();
+            let mut failures = Vec::new();
+            while let Some(chunk) = stream.next().await {
+                for decoded in decoder.push(&chunk?) {
+                    let plasma_protocol::sse::Frame::Data(data) = decoded else {
+                        continue;
+                    };
+                    let event: Event = serde_json::from_str(&data)?;
+                    if event.data["sessionID"] != sid {
+                        continue;
+                    }
+                    assert!(!data.contains(FAILURE_BODY_MARKER));
+                    if event.id == boundary.id {
+                        assert_eq!(event.event_type, boundary.event_type);
+                        assert_eq!(event.data, boundary.data);
+                        return Ok::<_, Box<dyn std::error::Error>>(failures);
+                    }
+                    if matches!(
+                        event.event_type.as_str(),
+                        "session.step.failed"
+                            | "session.step.ended"
+                            | "session.execution.failed"
+                            | "session.execution.succeeded"
+                            | "session.execution.interrupted"
+                    ) {
+                        failures.push(event);
+                    }
+                }
+            }
+            Err("replay ended before the metadata boundary".into())
+        })
+        .await??;
+
+        assert_eq!(replayed.len(), 2, "HTTP {status}: replayed failure count");
+        for (replay, live) in replayed.iter().zip([*public_step, *terminal]) {
+            assert_eq!(replay.id, live.id);
+            assert_eq!(replay.event_type, live.event_type);
+            assert_eq!(replay.data, live.data);
+        }
+        h.shutdown().await;
+    }
     Ok(())
 }
 
