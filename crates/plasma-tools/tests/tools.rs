@@ -914,11 +914,14 @@ async fn atomic_writes_preserve_macos_acl_xattrs_and_resource_fork() -> R {
         &path,
     )?;
     let acl = |path: &Path| -> R<String> {
-        let output = macos_file_command("/bin/ls", &["-le"], path)?;
+        let output = macos_file_command("/bin/ls", &["-len"], path)?;
         Ok(String::from_utf8(output)?.lines().skip(1).collect())
     };
     let before = acl(&path)?;
-    assert!(before.contains("user:nobody deny read"));
+    assert!(
+        before.contains(" deny read"),
+        "fixture did not install the expected deny-read ACL: {before:?}"
+    );
     let c = ctx(dir.path(), Rules::default(), answer(Reply::Allow).0);
     for (tool, args) in [
         ("write", json!({ "path": "target", "content": "new" })),
