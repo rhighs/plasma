@@ -1112,6 +1112,7 @@ impl WorkflowState {
 
     /// Merge a `workflow.get` read: the read's order, each step at its newest
     /// write, then steps that streamed in while the read was in flight.
+    /// On a tie, a nonterminal read can reopen a terminal step only on a higher attempt.
     pub fn apply_detail(&mut self, detail: &WorkflowDetail, active_session: Option<&str>) {
         let run_id = detail.run.id.clone();
         let session_id = detail.run.session_id.clone();
@@ -1124,7 +1125,13 @@ impl WorkflowState {
                 local
                     .iter()
                     .find(|existing| existing.id == step.id)
-                    .filter(|existing| existing.time.updated > step.time.updated)
+                    .filter(|existing| {
+                        existing.time.updated > step.time.updated
+                            || (existing.time.updated == step.time.updated
+                                && step.attempt <= existing.attempt
+                                && step_finished(existing.state)
+                                && !step_finished(step.state))
+                    })
                     .unwrap_or(step)
                     .clone()
             })
@@ -2019,6 +2026,16 @@ pub(crate) fn workflow_finished(status: WorkflowStatus) -> bool {
     matches!(
         status,
         WorkflowStatus::Completed | WorkflowStatus::Failed | WorkflowStatus::Cancelled
+    )
+}
+
+fn step_finished(state: WorkflowStepState) -> bool {
+    matches!(
+        state,
+        WorkflowStepState::Completed
+            | WorkflowStepState::Failed
+            | WorkflowStepState::Cancelled
+            | WorkflowStepState::Interrupted
     )
 }
 

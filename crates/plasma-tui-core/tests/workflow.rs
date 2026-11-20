@@ -339,3 +339,59 @@ fn stale_run_reads_preserve_terminal_state_but_allow_newer_retries() -> Test {
     }
     Ok(())
 }
+
+#[test]
+fn stale_detail_preserves_terminal_steps_but_allows_newer_retries() -> Test {
+    for (wire, terminal, retry_updated) in [
+        ("completed", RowState::Completed, None),
+        ("failed", RowState::Failed, Some(6000.0)),
+        ("failed", RowState::Failed, Some(6001.0)),
+        ("cancelled", RowState::Cancelled, Some(6001.0)),
+        ("interrupted", RowState::Interrupted, Some(6001.0)),
+    ] {
+        let mut state = ready();
+        common::send_json(
+            &mut state,
+            "evt_step_terminal",
+            "workflow.step.updated",
+            6000.0,
+            serde_json::json!({ "step": {
+                "runID": "wfr_1", "id": "step_1", "kind": "task",
+                "title": "Implement", "state": wire, "attempt": 1,
+                "time": { "created": 1000.0, "updated": 6000.0, "completed": 6000.0 }
+            } }),
+        )?;
+        let mut detail: WorkflowDetail = serde_json::from_value(serde_json::json!({
+            "run": {
+                "id": "wfr_1", "sessionID": "ses_1", "workflow": "review",
+                "source": "project", "status": "running",
+                "time": { "created": 1000.0, "updated": 6000.0 }
+            },
+            "steps": [{
+                "runID": "wfr_1", "id": "step_1", "kind": "task",
+                "title": "Implement", "state": "running", "attempt": 1,
+                "time": { "created": 1000.0, "updated": 6000.0, "started": 1000.0 }
+            }]
+        }))?;
+        update(&mut state, Msg::WorkflowLoaded(Box::new(detail.clone())));
+        let projection = state.workflow.projection_for("wfr_1");
+        let row = &projection.agents[0];
+        assert_eq!((row.state, row.attempt), (terminal, 1), "{wire} on a tie");
+
+        if let Some(updated) = retry_updated {
+            detail.run.time.updated = updated;
+            detail.steps[0].time.updated = updated;
+            detail.steps[0].time.started = Some(updated);
+            detail.steps[0].attempt = 2.0;
+            update(&mut state, Msg::WorkflowLoaded(Box::new(detail)));
+            let projection = state.workflow.projection_for("wfr_1");
+            let row = &projection.agents[0];
+            assert_eq!(
+                (row.state, row.attempt),
+                (RowState::Running, 2),
+                "{wire} retry at {updated}",
+            );
+        }
+    }
+    Ok(())
+}
