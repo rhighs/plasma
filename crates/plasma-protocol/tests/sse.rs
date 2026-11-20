@@ -65,6 +65,26 @@ fn oversized_multiline_frames_are_discarded_through_the_blank_line() {
 }
 
 #[test]
+fn normalized_newline_counts_toward_frame_cap() {
+    for eol in ["\n", "\r\n"] {
+        let mut decoder = SseDecoder::with_limit(10);
+
+        // The completed comment and data lines retain 2 and 8 bytes.
+        let exact = format!(":{eol}data: x{eol}");
+        assert!(decoder.push(exact.as_bytes()).is_empty());
+        assert_eq!(decoder.push(eol.as_bytes()), [Frame::Data("x".into())]);
+
+        // One extra comment byte reaches the cap before the final line ends.
+        let over = format!("::{eol}data: x");
+        assert!(decoder.push(over.as_bytes()).is_empty());
+        assert_eq!(decoder.push(eol.as_bytes()), [Frame::Oversized]);
+
+        let next = format!("{eol}data: y{eol}{eol}");
+        assert_eq!(decoder.push(next.as_bytes()), [Frame::Data("y".into())]);
+    }
+}
+
+#[test]
 fn a_frame_above_the_limit_is_dropped_and_the_stream_continues() -> Test {
     let frames = SseDecoder::with_limit(128).push(&fixture("oversized.txt")?);
     assert!(

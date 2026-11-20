@@ -18,7 +18,7 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-/// The hard cap for one frame, counted in bytes before the terminating blank line.
+/// The hard cap for one frame, in normalized bytes before the terminating blank line.
 pub const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 
 /// The server sends a heartbeat every 15 s. Three missed heartbeats mean the
@@ -125,6 +125,13 @@ impl SseDecoder {
         // the line that just ended was empty.
         if self.buffer.is_empty() || self.buffer.last() == Some(&b'\n') {
             self.complete(frames);
+            return;
+        }
+        if self.buffer.len() == self.max_frame_bytes {
+            self.buffer.clear();
+            // This line has ended, so the next skipped line starts empty.
+            self.skipped_line_nonempty = Some(false);
+            frames.push(Frame::Oversized);
             return;
         }
         self.buffer.push(b'\n');
