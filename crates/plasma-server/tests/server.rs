@@ -86,7 +86,7 @@ fn hang(t: &str) -> Script {
 
 const FAILURE_BODY_MARKER: &str = "loopback-provider-private-body";
 
-fn http_failure(status: u16) -> Script {
+fn http_failure(status: u16, retry_after_secs: u64) -> Script {
     let body = json!({
         "error": {
             "message": format!("Bearer {FAILURE_BODY_MARKER} {}", "x".repeat(10_000)),
@@ -96,7 +96,7 @@ fn http_failure(status: u16) -> Script {
     Script {
         head: Some(format!(
             "HTTP/1.1 {status} Failure\r\ncontent-type: application/json\r\n\
-             retry-after: 0\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+             retry-after: {retry_after_secs}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
             body.len()
         )),
         chunks: vec![body],
@@ -449,7 +449,7 @@ async fn provider_http_failures_preserve_public_cause_and_finalize_once() -> Tes
     use plasma_protocol::{FailureCause, FailureKind};
 
     for (status, requests, retryable) in [(400, 1, false), (429, 9, true)] {
-        let h = Harness::start((0..requests).map(|_| http_failure(status)).collect()).await?;
+        let h = Harness::start((0..requests).map(|_| http_failure(status, 0)).collect()).await?;
         let sid = h.session().await?;
         let cursor = h
             .kernel
@@ -651,6 +651,119 @@ async fn provider_http_failures_preserve_public_cause_and_finalize_once() -> Tes
         }
         h.shutdown().await;
     }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn interrupt_during_provider_retry_backoff_finalizes_once() -> Test {
+    use plasma_kernel::kind;
+
+    // Keep the provider listening so an unexpected second request is recorded.
+    let h = Harness::start(vec![http_failure(429, 60), text(&["unexpected retry"])]).await?;
+    let sid = h.session().await?;
+    let mut ev = h.events().await?;
+    let request_id = "interrupt-provider-retry";
+    h.prompt(&sid, request_id, "go").await?;
+
+    let seen = tokio::time::timeout(WAIT, async {
+        let mut seen = Vec::new();
+        loop {
+            let e = ev.next().await?;
+            let retry = e.event_type == "session.status"
+                && e.data["sessionID"] == sid
+                && e.data["status"]["type"] == "retry";
+            if retry {
+                assert_eq!(e.data["status"]["attempt"], 1);
+                assert_eq!(e.data["status"]["wait"], 60_000);
+            }
+            seen.push(e);
+            if retry {
+                break;
+            }
+        }
+        assert!(h.client.interrupt(&sid).await?.interrupted);
+        seen.extend(until(&mut ev, "session.idle").await?);
+
+        // Read past idle to catch duplicate or conflicting terminal events.
+        let marker = json!({ "providerRetryInterruptBarrier": true });
+        h.client
+            .update_session(
+                &sid,
+                &SessionUpdate {
+                    title: None,
+                    metadata: Some(marker.clone()),
+                },
+            )
+            .await?;
+        let tail = until(&mut ev, "session.updated").await?;
+        let boundary = tail.last().ok_or("missing stream boundary")?;
+        assert_eq!(boundary.data["sessionID"], sid);
+        assert_eq!(boundary.data["metadata"], marker);
+        seen.extend(tail);
+        Ok::<_, Box<dyn std::error::Error>>(seen)
+    })
+    .await??;
+
+    let mut terminals = Vec::new();
+    let mut idle = 0;
+    for e in seen.iter().filter(|e| e.data["sessionID"] == sid) {
+        match e.event_type.as_str() {
+            "session.execution.failed"
+            | "session.execution.succeeded"
+            | "session.execution.interrupted" => terminals.push(e),
+            "session.idle" => idle += 1,
+            _ => {}
+        }
+    }
+    let [terminal] = terminals.as_slice() else {
+        return Err(format!("expected one public terminal, got {}", terminals.len()).into());
+    };
+    assert_eq!(terminal.event_type, "session.execution.interrupted");
+    assert!(terminal.data.get("cause").is_none());
+    assert!(terminal.data.get("error").is_none());
+    assert_eq!(idle, 1);
+    assert_eq!(h.bodies.lock().map_err(|e| e.to_string())?.len(), 1);
+
+    let receipt = h
+        .client
+        .input(&sid, request_id)
+        .await?
+        .ok_or("missing input receipt")?;
+    let turn = receipt.turn_id.as_deref().ok_or("missing receipt turn")?;
+    assert_eq!(terminal.data["turnID"], turn);
+    let reader = h.kernel.reader().await?;
+    assert_eq!(
+        reader.session(&sid)?.val.ok_or("missing session")?.status,
+        "idle"
+    );
+    let stored = reader.aggregate(&sid)?;
+    drop(reader);
+    let retry_message = seen
+        .iter()
+        .find(|e| {
+            e.event_type == "session.status"
+                && e.data["sessionID"] == sid
+                && e.data["status"]["type"] == "retry"
+        })
+        .and_then(|e| e.data["status"]["messageID"].as_str())
+        .filter(|id| !id.is_empty())
+        .ok_or("missing retry message ID")?;
+    let attempts: Vec<_> = stored
+        .iter()
+        .filter(|e| e.kind == "step.provider.started")
+        .map(|e| e.data["message_id"].as_str())
+        .collect();
+    assert_eq!(attempts, [Some(retry_message)]);
+    let mut turns = stored.iter().filter(|e| e.kind == kind::TURN_FINISHED);
+    let finished = turns.next().ok_or("missing durable terminal turn")?;
+    assert!(turns.next().is_none(), "duplicate durable terminal turn");
+    assert_eq!(finished.data["turn_id"], turn);
+    assert_eq!(finished.data["reason"], "interrupted");
+    assert_eq!(finished.data["by"], "user");
+    assert!(finished.data.get("cause").is_none());
+    assert!(finished.data.get("error").is_none());
+    assert_eq!(terminal.id, format!("{}:0", finished.id));
+    h.shutdown().await;
     Ok(())
 }
 
