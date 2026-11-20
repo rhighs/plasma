@@ -161,7 +161,7 @@ pub fn mentioned<'a>(defs: &'a [Def], text: &str) -> Option<&'a Def> {
 
 /// The model-visible `agent` tool.
 pub fn spec() -> (String, Value) {
-    let desc = "Run a subagent and return its final answer. Delegate broad searches and self-contained tasks you do not need to watch. The subagent sees none of this conversation: give it a complete prompt. Calls in one response run in parallel. With run_in_background it returns at once and notifies you when it finishes.";
+    let desc = "Run a subagent with a self-contained prompt; return its answer. Calls run in parallel. Background calls return immediately and notify on completion.";
     let s = json!({ "type": "string" });
     let schema = json!({
         "type": "object",
@@ -169,7 +169,7 @@ pub fn spec() -> (String, Value) {
             "description": { "type": "string", "description": "3-5 words" },
             "prompt": s,
             "run_in_background": { "type": "boolean" },
-            "model": { "type": "string", "description": "Omit to inherit the parent's provider, model, and effort. Use <cell>/<model>[#<effort>] to override; an unknown cell inherits the parent." },
+            "model": { "type": "string", "description": "Omit to inherit. Override: <cell>/<model>[#<effort>]. An unknown cell inherits." },
         },
         "required": ["description", "prompt"],
     });
