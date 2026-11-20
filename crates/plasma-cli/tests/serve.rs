@@ -855,6 +855,41 @@ fn the_tui_is_told_to_follow_the_registration_of_a_restarted_server() -> R {
     Ok(())
 }
 
+/// A stopped server leaves the TUI on `reconnecting` only until the launcher
+/// starts a detached replacement, whose registration the TUI follows.
+#[test]
+fn a_gone_server_is_replaced_while_the_tui_runs() -> R {
+    let env = Env::new()?;
+    let w = env.root.join("w");
+    let mut p = env.plasma(&w, "tui", &[])?;
+    env.handshake("tui")?;
+    let first = env.reg()?;
+    assert!(alive(first.pid) && answers(&first));
+
+    let out = env.run(&["stop"])?;
+    assert!(out.status.success());
+    assert!(!env.registration().exists(), "the server is gone");
+    assert!(!alive(first.pid));
+
+    let end = Instant::now() + Duration::from_secs(30);
+    let second = loop {
+        match env.reg().ok().filter(|r| r.pid != first.pid && answers(r)) {
+            Some(r) => break r,
+            None if Instant::now() > end => return Err("no replacement server started".into()),
+            None => std::thread::sleep(Duration::from_millis(100)),
+        }
+    };
+    assert!(env.registration().exists(), "the TUI can follow the file");
+
+    env.quit("tui")?;
+    wait(&mut p)?;
+    assert!(
+        alive(second.pid) && answers(&second),
+        "the TUI exit leaves it"
+    );
+    Ok(())
+}
+
 #[test]
 fn force_stop_refuses_a_pid_reused_after_the_registration() -> R {
     let env = Env::new()?;

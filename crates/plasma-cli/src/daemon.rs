@@ -123,28 +123,7 @@ pub fn raise_nofile() {
 }
 
 pub async fn ensure(l: &Loaded, yolo: bool) -> Result<(String, String), String> {
-    let reg = l.paths.registration();
-    let r = match live(&reg).await {
-        Some(r) => r,
-        None => match crate::service::active_for_store() {
-            Some(log) => {
-                let deadline = Instant::now() + READY;
-                loop {
-                    if let Some(r) = live(&reg).await {
-                        break r;
-                    }
-                    if Instant::now() >= deadline {
-                        return Err(format!(
-                            "the managed server is not answering; see {}",
-                            log.display()
-                        ));
-                    }
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                }
-            }
-            None => spawn(l, yolo).await?,
-        },
-    };
+    let r = attach(l, yolo).await?;
     if r.yolo != yolo {
         return Err(
             "existing server YOLO mode differs; run `plasma stop` before changing modes".into(),
@@ -162,6 +141,41 @@ pub async fn ensure(l: &Loaded, yolo: bool) -> Result<(String, String), String> 
         );
     }
     Ok((r.url, r.password))
+}
+
+/// A live registration, else a server the managed service is about to
+/// register, else a fresh detached server. The rules a launch and a revival
+/// share.
+async fn attach(l: &Loaded, yolo: bool) -> Result<Reg, String> {
+    let reg = l.paths.registration();
+    match live(&reg).await {
+        Some(r) => Ok(r),
+        None => match crate::service::active_for_store() {
+            Some(log) => {
+                let deadline = Instant::now() + READY;
+                loop {
+                    if let Some(r) = live(&reg).await {
+                        break Ok(r);
+                    }
+                    if Instant::now() >= deadline {
+                        break Err(format!(
+                            "the managed server is not answering; see {}",
+                            log.display()
+                        ));
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            }
+            None => spawn(l, yolo).await,
+        },
+    }
+}
+
+/// Starts a server for clients that are already attached: a launcher whose
+/// TUI outlived its server calls this while the registration is gone and no
+/// service owns the store, so the clients follow the new registration.
+pub async fn revive(l: &Loaded, yolo: bool) -> Result<(), String> {
+    attach(l, yolo).await.map(|_| ())
 }
 
 async fn spawn(l: &Loaded, yolo: bool) -> Result<Reg, String> {

@@ -832,7 +832,30 @@ async fn run(args: &[String]) -> Result<u8, String> {
     });
     let stop = terminated(true);
     tokio::pin!(stop);
-    let (code, signalled) = launch_tui(&tui, &handshake.to_string(), &mut stop).await;
+    let handshake = handshake.to_string();
+    let (code, signalled) = {
+        let tui = launch_tui(&tui, &handshake, &mut stop);
+        tokio::pin!(tui);
+        let mut poll = tokio::time::interval(POLL);
+        poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut failed = String::new();
+        loop {
+            tokio::select! {
+                biased;
+                r = &mut tui => break r,
+                _ = poll.tick() => {
+                    match revive_server(&l, yolo).await {
+                        Ok(()) => failed.clear(),
+                        Err(e) if failed != e => {
+                            eprintln!("plasma: {e}");
+                            failed = e;
+                        }
+                        Err(_) => {}
+                    }
+                }
+            }
+        }
+    };
     let Some(mut r) = running else {
         return code;
     };
@@ -851,6 +874,22 @@ async fn run(args: &[String]) -> Result<u8, String> {
     }
     r.stop().await;
     code
+}
+
+const POLL: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// While the TUI runs, a gone registration with no service that owns the
+/// store gets a fresh detached server, the same rules a launch follows, so
+/// the TUI follows the new registration instead of staying on `reconnecting`.
+/// Returns the failure to report, so a repeated one prints once.
+async fn revive_server(l: &Loaded, yolo: bool) -> Result<(), String> {
+    #[cfg(unix)]
+    return daemon::revive(l, yolo).await;
+    #[cfg(not(unix))]
+    {
+        let _ = (l, yolo);
+        std::future::pending().await
+    }
 }
 
 /// SIGTERM, and SIGHUP when `hup`; otherwise SIGHUP is swallowed. Ctrl-C is
