@@ -343,6 +343,7 @@ The client log is `$XDG_DATA_HOME/plasma/log/tui.log`, else `$HOME/.local/share/
 - The client redacts every line before it writes it, so a password in a handshake error or an `Authorization` header does not reach the file.
 - At 2 MiB the file rotates once, to `tui.log.1`.
 - Transcript bodies are not logged unless `PLASMA_LOG_TRANSCRIPT=1` (or `true`). Those lines are redacted too.
+- On an open event subscription, the client logs each loss reason at most once: `malformed_frame`, `oversized_frame`, or `invalid_known_payload`. These lines contain no event data.
 - After a panic, the client restores the terminal, then prints `plasma-tui crashed. Diagnostics: <path>`.
 
 ### Composer drafts

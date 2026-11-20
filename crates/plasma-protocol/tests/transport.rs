@@ -210,6 +210,8 @@ async fn subscribe_skips_heartbeats_and_resets_on_undecodable_frames() -> Test {
     assert_eq!(second.id, "evt_2");
     assert_eq!(second.data["text"], "hello");
     assert_eq!(events.malformed_frames(), 1);
+    assert!(events.live_frame_drops().malformed);
+    assert!(!events.live_frame_drops().oversized);
     assert!(
         events.next().await.is_err(),
         "the closed stream should fail"
@@ -234,6 +236,24 @@ async fn adjacent_bad_frames_share_one_reset_and_leading_ones_none() -> Test {
     assert_eq!(events.next().await?.event_type, "stream.reset");
     assert_eq!(events.next().await?.id, "evt_2");
     assert_eq!(events.malformed_frames(), 3);
+    Ok(())
+}
+
+#[tokio::test]
+async fn malformed_frames_before_handshake_do_not_set_live_loss_flags() -> Test {
+    let frames = format!(
+        "data: junk\n\n{}{}",
+        connected("evt_1"),
+        delta("evt_2", "hello")
+    );
+    let server = Server::start(vec![sse_response(&frames)]).await?;
+    let mut events = EventClient::new(EventSource::Endpoint(Endpoint::parse(&server.url)?))?;
+    events.subscribe().await?;
+    assert_eq!(events.next().await?.event_type, "server.connected");
+    assert_eq!(events.next().await?.id, "evt_2");
+    assert_eq!(events.malformed_frames(), 1);
+    assert!(!events.live_frame_drops().malformed);
+    assert!(!events.live_frame_drops().oversized);
     Ok(())
 }
 

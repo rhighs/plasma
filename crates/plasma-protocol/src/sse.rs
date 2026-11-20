@@ -193,6 +193,15 @@ struct Subscription {
     decoder: SseDecoder,
     pending: VecDeque<Event>,
     idle_timeout: Duration,
+    saw_connected: bool,
+    live_drops: LiveFrameDrops,
+}
+
+/// Which frame losses have occurred after the connection marker.
+#[derive(Clone, Copy, Default)]
+pub struct LiveFrameDrops {
+    pub malformed: bool,
+    pub oversized: bool,
 }
 
 /// Frames dropped while reading, counted per read.
@@ -237,6 +246,15 @@ impl EventClient {
     /// How many frames could not be decoded as an event and were skipped.
     pub fn malformed_frames(&self) -> u64 {
         self.malformed
+    }
+
+    /// Loss flags for the current subscription, excluding pre-handshake drops.
+    pub fn live_frame_drops(&self) -> LiveFrameDrops {
+        self.subscription
+            .as_ref()
+            .map_or_else(LiveFrameDrops::default, |subscription| {
+                subscription.live_drops
+            })
     }
 
     fn count(&mut self, dropped: &Dropped) {
@@ -322,6 +340,8 @@ impl EventClient {
             decoder: SseDecoder::new(),
             pending: VecDeque::new(),
             idle_timeout: self.idle_timeout,
+            saw_connected: false,
+            live_drops: LiveFrameDrops::default(),
         };
         let mut dropped = Dropped::default();
         let mut first = read_next(&mut subscription, &mut dropped).await;
@@ -379,14 +399,20 @@ async fn read_next(
         for frame in subscription.decoder.push(&chunk) {
             match frame {
                 Frame::Data(data) => match serde_json::from_str::<Event>(&data) {
-                    Ok(event) => subscription.pending.push_back(event),
+                    Ok(event) => {
+                        // The first read can decode frames on both sides of the marker.
+                        subscription.saw_connected |= event.event_type == "server.connected";
+                        subscription.pending.push_back(event);
+                    }
                     Err(_) => {
                         dropped.malformed = dropped.malformed.saturating_add(1);
+                        subscription.live_drops.malformed |= subscription.saw_connected;
                         push_reset(&mut subscription.pending);
                     }
                 },
                 Frame::Oversized => {
                     dropped.oversized = dropped.oversized.saturating_add(1);
+                    subscription.live_drops.oversized |= subscription.saw_connected;
                     push_reset(&mut subscription.pending);
                 }
             }

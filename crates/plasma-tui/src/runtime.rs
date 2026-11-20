@@ -1937,7 +1937,12 @@ impl Runtime {
         if let Some(drafts) = &mut self.drafts {
             drafts.acknowledge(&mut self.state, receipt.as_ref().unwrap_or(&msg));
         }
+        let had_invalid_payload = self.state.connection.invalid_known_payload();
         let mut effects = update_preserving_agent_selection(&mut self.state, msg);
+        if !had_invalid_payload && self.state.connection.invalid_known_payload() {
+            self.log
+                .event("event stream loss: reason=invalid_known_payload");
+        }
         if let Some(drafts) = &mut self.drafts {
             for effect in &effects {
                 drafts.stage(&mut self.state, effect, before.as_ref());
@@ -3122,9 +3127,18 @@ fn spawn_events(
                     {
                         return;
                     }
+                    let mut reported = plasma_protocol::sse::LiveFrameDrops::default();
                     loop {
                         match events.next().await {
                             Ok(event) => {
+                                let drops = events.live_frame_drops();
+                                if drops.malformed && !reported.malformed {
+                                    log.event("event stream loss: reason=malformed_frame");
+                                }
+                                if drops.oversized && !reported.oversized {
+                                    log.event("event stream loss: reason=oversized_frame");
+                                }
+                                reported = drops;
                                 if tx.send(Msg::Event(Box::new(event))).is_err() {
                                     return;
                                 }

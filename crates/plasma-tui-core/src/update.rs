@@ -3909,7 +3909,7 @@ fn inbox_delivered(state: &mut AppState, created: f64, data: &InboxRef) -> Vec<E
 fn decode<T: DeserializeOwned>(state: &mut AppState, event: &Event) -> Option<T> {
     let data = event.decode_data::<T>().ok();
     if data.is_none() {
-        state.connection.lose_event();
+        state.connection.lose_invalid_known_payload();
     }
     data
 }

@@ -44,6 +44,7 @@ pub struct Connection {
     connected_once: bool,
     seen: SeenEvents,
     resync_pending: bool,
+    invalid_known_payload: bool,
     resynced_at: Option<f64>,
 }
 
@@ -58,6 +59,7 @@ impl Default for Connection {
             connected_once: false,
             seen: SeenEvents::default(),
             resync_pending: false,
+            invalid_known_payload: false,
             resynced_at: None,
         }
     }
@@ -112,6 +114,7 @@ impl Connection {
         self.connected_once = true;
         if !was_connected {
             self.resync_pending = false;
+            self.invalid_known_payload = false;
         }
         !was_connected
     }
@@ -151,6 +154,16 @@ impl Connection {
     /// Note that an event was lost, so retained history needs a resync.
     pub(crate) fn lose_event(&mut self) {
         self.resync_pending = true;
+    }
+
+    /// Whether a known event failed payload decoding on the open connection.
+    pub fn invalid_known_payload(&self) -> bool {
+        self.invalid_known_payload
+    }
+
+    pub(crate) fn lose_invalid_known_payload(&mut self) {
+        self.lose_event();
+        self.invalid_known_payload |= self.is_connected();
     }
 
     /// Whether a pending resync runs now. Live streams resync at most once per
