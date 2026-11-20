@@ -5155,6 +5155,17 @@ async fn a_resume_batch_dispatches_without_a_child_subscriber() -> Test {
     assert_eq!(continuations, 2);
     assert_eq!(of(&events(&k, &busy).await?, kind::PROMPT_QUEUED).len(), 1);
     assert!(k.interrupt(&busy));
+    let cancelled = task_status(&k, &parent, "cancelled").await?;
+    assert_eq!(cancelled.session_id, busy);
+    let settled = k.tasks(&parent).await?;
+    for sid in [first.as_str(), second.as_str()] {
+        assert!(
+            settled
+                .iter()
+                .any(|task| task.session_id == sid && task.status == "completed"),
+            "resumed sibling {sid} must remain completed"
+        );
+    }
     k.shutdown().await;
     Ok(())
 }
