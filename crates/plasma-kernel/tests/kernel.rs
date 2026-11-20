@@ -1205,6 +1205,7 @@ async fn an_aclp_notification_counts_delivered_only_when_the_endpoint_accepts_it
     let (ok, refused) = (&stats["ok"], &stats["refused"]);
     assert_eq!((ok.delivered, ok.failures), (2, 0), "{ok:?}");
     assert_eq!((refused.delivered, refused.failures), (0, 2), "{refused:?}");
+    assert_eq!(k.hook_drops(), 2);
     k.shutdown().await;
     Ok(())
 }
