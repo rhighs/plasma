@@ -300,8 +300,13 @@ impl Surface {
         &self.filter
     }
 
+    /// The selected index, or `usize::MAX` when selection was cleared.
     pub fn selected(&self) -> usize {
         self.selected
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.selected = usize::MAX;
     }
 
     pub fn loading(&self) -> bool {
@@ -348,6 +353,10 @@ impl Surface {
             return;
         }
         if rows == 0 || !self.kind.selectable() {
+            return;
+        }
+        if self.selected == usize::MAX {
+            self.selected = if delta < 0 { rows - 1 } else { 0 };
             return;
         }
         let rows = rows as isize;

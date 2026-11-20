@@ -6,6 +6,7 @@ All notable changes to Plasma. Generated from conventional commits with `git cli
 
 - **skills:** Discover `SKILL.md` folders under `~/.plasma/skills` and `.plasma/skills` as slash commands. The frontmatter name defaults to the folder name. Global skills need no approval; project skills require local `plasma skill approve <folder>` and reapproval after bundle changes. Project skills can't override built-in or global commands.
 - **tui:** Show `Loading skill /name…` below the invocation, then update the line when loading succeeds, fails or is canceled. Keep the skill body collapsed by default.
+- **tui:** Keep the Tasks picker open with nothing selected when its selected session disappears. Enter no longer opens an unrelated child when the focused agent is gone or has no session.
 
 ## [0.2.0] - 2026-11-16
 

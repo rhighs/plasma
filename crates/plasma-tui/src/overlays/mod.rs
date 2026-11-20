@@ -461,6 +461,9 @@ fn palette_lines(rows: &[Row], selected: usize, width: u16, theme: Theme) -> Vec
 /// The visible slice of a list and the selection index inside it.
 fn window(rows: &[Row], selected: usize, height: usize) -> (&[Row], usize) {
     let height = height.min(usize::from(OVERLAY_ROWS));
+    if selected == usize::MAX {
+        return (&rows[..rows.len().min(height)], selected);
+    }
     let selected = selected.min(rows.len().saturating_sub(1));
     let start = selected
         .saturating_sub(height.saturating_sub(1))
