@@ -31,6 +31,7 @@ Guidelines applied: `general/rust` (`GEN-RS-001`–`GEN-RS-020`),
 | `session.active` | GET | `/api/session/active` |
 | `session.get` | GET | `/api/session/{sessionID}` |
 | `session.contextBreakdown` | GET | `/api/session/{sessionID}/context/breakdown` |
+| `session.tools` | GET | `/api/session/{sessionID}/tools` |
 | `session.message.list` | GET | `/api/session/{sessionID}/message` |
 | `session.prompt` | POST | `/api/session/{sessionID}/prompt` |
 | `session.input.get` | GET | `/api/session/{sessionID}/input/{requestID}` |

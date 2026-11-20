@@ -3194,6 +3194,69 @@ async fn session_errors_obey_permission_denials() -> Test {
 }
 
 #[tokio::test]
+async fn session_inspect_reports_the_model_visible_tools() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![
+        tool("c1", "session_inspect", json!({})),
+        text("done"),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, allow_all(&e.data, &url)?).await?;
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
+
+    let parts = tool_parts(&k, &sid).await?;
+    let result: Value = serde_json::from_str(parts[0]["output"].as_str().ok_or("no output")?)?;
+    let tools = result["tools"].as_array().ok_or("no tools")?;
+    assert!(
+        tools
+            .iter()
+            .any(|t| t["name"] == "session_inspect" && t["source"] == "session")
+    );
+    assert!(tools.iter().all(|t| t["permission"] == "allow"));
+    assert!(result["context"].is_object());
+    assert!(result["servers"].is_array());
+    assert!(
+        tool_names(&bodies.lock().map_err(|_| "lock")?[0])
+            .contains(&"session_inspect".to_owned())
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn session_inspect_refuses_arguments_and_respects_deny_rules() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![
+        tool("c1", "session_inspect", json!({"x": 1})),
+        tool("c2", "session_inspect", json!({})),
+        text("done"),
+    ])
+    .await?;
+    let mut c = allow_all(&e.data, &url)?;
+    c.rules
+        .push(Rule::new("session_inspect", "*", Action::Deny)?);
+    let (k, sid, mut rx) = open(&e, c).await?;
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
+    let parts = tool_parts(&k, &sid).await?;
+    assert_eq!(parts[0]["status"], "error");
+    assert!(
+        parts[0]["output"]
+            .as_str()
+            .ok_or("no output")?
+            .contains("expected an empty object")
+    );
+    assert_eq!(parts[1]["status"], "error");
+    assert!(
+        parts[1]["output"]
+            .as_str()
+            .ok_or("no output")?
+            .contains("denied")
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_edit_of_an_unread_file_is_refused_until_it_is_read_even_after_a_restart() -> Test {
     let e = env()?;
     std::fs::write(e.work.join("a.txt"), "one\n")?;

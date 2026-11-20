@@ -1141,6 +1141,7 @@ pub struct AppState {
     pub composer: Composer,
     pub catalog: Catalog,
     pub inspect_context: Option<(String, Result<plasma_protocol::ContextBreakdown, String>)>,
+    pub inspect_tools: Option<(String, Result<plasma_protocol::ToolsInfo, String>)>,
     /// `[skills]` as the server runs it, once `/settings` has read it.
     pub skill_settings: Option<plasma_protocol::SkillSettings>,
     /// When the open `/stem` list was last reread, in the clock's milliseconds.

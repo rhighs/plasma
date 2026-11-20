@@ -19,6 +19,7 @@ mod notify;
 pub mod permission;
 pub mod prompt;
 mod session_errors;
+mod session_inspect;
 mod session_resume;
 pub mod skill;
 pub mod skills;

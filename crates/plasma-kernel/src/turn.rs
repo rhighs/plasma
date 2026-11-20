@@ -24,7 +24,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     AgentSpec, Error, Invocation, Job, Kernel, Lifecycle, Pending, Resolved, Result, agent,
-    compact, ev, id, kind, model_ref, prompt, session_errors, session_resume, skills,
+    compact, ev, history, id, kind, model_ref, prompt, session_errors, session_inspect,
+    session_resume, skills,
 };
 
 /// Retries come from [`plasma_agent::retry_wait`]. Nothing of a failed
@@ -692,6 +693,9 @@ impl Kernel {
         {
             tools.push(session_resume::spec());
         }
+        if allowed.is_none_or(|a| a.iter().any(|n| n == session_inspect::NAME)) {
+            tools.push(session_inspect::spec());
+        }
         tools.extend(self.stem_tools(s0));
         if self.skill_settings().model
             && allowed.is_none_or(|a| a.iter().any(|n| n == skills::TOOL))
@@ -1284,6 +1288,20 @@ impl Kernel {
                 .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?;
             return Ok(Output {
                 text: session_errors::collect(events).to_string(),
+                ..Output::default()
+            });
+        }
+        if name == session_inspect::NAME {
+            if !input.as_object().is_some_and(|o| o.is_empty()) {
+                return Err(plasma_tools::Error::Args("expected an empty object".into()));
+            }
+            plasma_tools::permit(ctx, session_inspect::NAME, "*").await?;
+            let snapshot = self
+                .inspect_snapshot(sid)
+                .await
+                .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?;
+            return Ok(Output {
+                text: snapshot.to_string(),
                 ..Output::default()
             });
         }

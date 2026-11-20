@@ -276,7 +276,7 @@ impl Surface {
     }
 
     pub fn move_inspect_tab(&mut self, delta: isize) {
-        self.inspect_tab = (self.inspect_tab as isize + delta).rem_euclid(3) as usize;
+        self.inspect_tab = (self.inspect_tab as isize + delta).rem_euclid(4) as usize;
         self.selected = 0;
         self.inspect_item_offset = 0;
     }

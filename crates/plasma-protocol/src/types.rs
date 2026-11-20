@@ -1783,6 +1783,22 @@ pub struct ContextItem {
     pub tokens: u64,
 }
 
+/// `SessionTools.Info`: what the Tools tab of the `/inspect` dashboard shows.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ToolsInfo {
+    pub tools: Vec<ToolInfo>,
+}
+
+/// One tool visible to the model: where it comes from and what it needs to run.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ToolInfo {
+    pub name: String,
+    /// `builtin`, `session`, `stems` or `mcp`.
+    pub source: String,
+    /// `allow`, `ask` or `deny`; what a call takes when no rule overrides it.
+    pub permission: String,
+}
+
 /// `FileDiff.Info`: one file a session changed.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct FileDiff {
