@@ -322,6 +322,11 @@ fn pending(state: &mut AppState) -> Vec<Effect> {
 fn new_session(state: &mut AppState) -> Vec<Effect> {
     state.retry_notice = None;
     if let Some(session_id) = state.active_session.take() {
+        state.input_notice = None;
+        state.saved_input_notice = None;
+        for (_, _, foreground) in state.input_fetches.values_mut() {
+            *foreground = false;
+        }
         if let Some(summary) = state.sessions.get(&session_id) {
             state.carry = Carry {
                 agent: summary.agent.clone(),

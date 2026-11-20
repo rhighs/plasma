@@ -657,22 +657,22 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 .and_then(|info| info.branch.current),
         },
         Effect::FetchInput {
+            token,
             session_id,
             input_id,
         } => match client.input(&session_id, &input_id).await {
             Ok(Some(receipt))
                 if receipt.session_id == session_id && receipt.request_id == input_id =>
             {
-                Msg::InputReceiptLoaded(receipt)
+                Msg::InputReceiptFetched { token, receipt }
             }
-            Ok(None) => Msg::InputReceiptFailed {
+            Ok(None) => Msg::InputReceiptAbsent {
+                token,
                 session_id,
                 input_id,
-                error: plasma_protocol::Error::NotFound(
-                    "input receipt is not available".to_string(),
-                ),
             },
             Ok(Some(_)) => Msg::InputReceiptFailed {
+                token,
                 session_id,
                 input_id,
                 error: plasma_protocol::Error::Malformed(
@@ -680,6 +680,7 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 ),
             },
             Err(error) => Msg::InputReceiptFailed {
+                token,
                 session_id,
                 input_id,
                 error,
@@ -705,10 +706,16 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 delivery: Some(intent),
             };
             match client.prompt(&session_id, &request).await {
-                Ok(item) => Msg::PromptAdmitted {
-                    client_id,
-                    item: Box::new(item),
-                },
+                Ok(item)
+                    if item.session_id == session_id
+                        && request.id.as_deref() == Some(item.id.as_str()) =>
+                {
+                    Msg::PromptAdmitted {
+                        client_id,
+                        item: Box::new(item),
+                    }
+                }
+                Ok(_) => Msg::PromptChecking { client_id },
                 Err(
                     plasma_protocol::Error::Retryable(_)
                     | plasma_protocol::Error::Malformed(_)

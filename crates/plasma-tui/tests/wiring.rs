@@ -23,12 +23,16 @@ type Served = (String, JoinHandle<Vec<Recorded>>);
 /// Serve one canned JSON body per connection and record each request.
 /// `Value::Null` answers with an empty `204`.
 fn serve(bodies: Vec<Value>) -> Result<Served, Box<dyn Error>> {
+    serve_responses(bodies.into_iter().map(|body| ("200 OK", body)).collect())
+}
+
+fn serve_responses(responses: Vec<(&'static str, Value)>) -> Result<Served, Box<dyn Error>> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let url = format!("http://{}", listener.local_addr()?);
     let handle = std::thread::spawn(move || {
-        bodies
+        responses
             .into_iter()
-            .filter_map(|body| {
+            .filter_map(|(status, body)| {
                 let (stream, _) = listener.accept().ok()?;
                 let mut reader = BufReader::new(stream.try_clone().ok()?);
                 let mut line = String::new();
@@ -60,7 +64,7 @@ fn serve(bodies: Vec<Value>) -> Result<Served, Box<dyn Error>> {
                     let text = body.to_string();
                     write!(
                         stream,
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
                         text.len()
                     )
                     .ok()?;
@@ -216,6 +220,35 @@ async fn admission_sends_a_branded_stable_id_and_picked_files_as_uris() -> Test 
 }
 
 #[tokio::test]
+async fn mismatched_admission_keeps_the_original_submission_uncertain() -> Test {
+    let mut wrong_session = admitted("msg_original");
+    wrong_session["data"]["sessionID"] = json!("ses_other");
+    let (url, handle) = serve(vec![wrong_session, admitted("msg_other")])?;
+    let client = Client::new(Endpoint::parse(&url)?)?;
+    for _ in 0..2 {
+        let msg = execute(
+            &client,
+            None,
+            Effect::AdmitPrompt {
+                client_id: "local_original".into(),
+                prompt_id: "msg_original".into(),
+                intent: plasma_protocol::InputIntent::Queue,
+                session_id: "ses_new".into(),
+                text: "preserve this submission".into(),
+                files: Vec::new(),
+            },
+        )
+        .await;
+        assert!(
+            matches!(&msg, Msg::PromptChecking { client_id } if client_id == "local_original"),
+            "{msg:?}"
+        );
+    }
+    recorded(handle)?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn receipt_reads_validate_identity_and_failed_ack_does_not_reject() -> Test {
     let receipt = json!({
         "sessionID": "ses_1", "requestID": "msg_1", "messageID": "msg_1",
@@ -231,11 +264,12 @@ async fn receipt_reads_validate_identity_and_failed_ack_does_not_reject() -> Tes
     ])?;
     let client = Client::new(Endpoint::parse(&url)?)?;
     let fetch = || Effect::FetchInput {
+        token: 42,
         session_id: "ses_1".into(),
         input_id: "msg_1".into(),
     };
     assert!(
-        matches!(execute(&client, None, fetch()).await, Msg::InputReceiptLoaded(receipt) if receipt.first_step_id.as_deref() == Some("step_1"))
+        matches!(execute(&client, None, fetch()).await, Msg::InputReceiptFetched { token: 42, receipt } if receipt.first_step_id.as_deref() == Some("step_1"))
     );
     assert!(matches!(
         execute(&client, None, fetch()).await,
@@ -246,10 +280,8 @@ async fn receipt_reads_validate_identity_and_failed_ack_does_not_reject() -> Tes
     ));
     assert!(matches!(
         execute(&client, None, fetch()).await,
-        Msg::InputReceiptFailed {
-            error: plasma_protocol::Error::NotFound(_),
-            ..
-        }
+        Msg::InputReceiptAbsent { token: 42, session_id, input_id }
+            if session_id == "ses_1" && input_id == "msg_1"
     ));
     assert!(matches!(
         execute(
@@ -277,6 +309,42 @@ async fn receipt_reads_validate_identity_and_failed_ack_does_not_reject() -> Tes
         requests[3]
             .line
             .starts_with("POST /api/session/ses_1/prompt ")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn unknown_session_receipt_lookup_is_an_http_failure() -> Test {
+    let (url, handle) = serve_responses(vec![(
+        "404 Not Found",
+        json!({"message": "unknown session"}),
+    )])?;
+    let client = Client::new(Endpoint::parse(&url)?)?;
+    let msg = execute(
+        &client,
+        None,
+        Effect::FetchInput {
+            token: 43,
+            session_id: "ses_missing".into(),
+            input_id: "msg_1".into(),
+        },
+    )
+    .await;
+    assert!(matches!(
+        msg,
+        Msg::InputReceiptFailed {
+            token: 43,
+            session_id,
+            input_id,
+            error: plasma_protocol::Error::NotFound(_),
+        } if session_id == "ses_missing" && input_id == "msg_1"
+    ));
+    let requests = recorded(handle)?;
+    assert_eq!(requests.len(), 1);
+    assert!(
+        requests[0]
+            .line
+            .starts_with("GET /api/session/ses_missing/input/msg_1 ")
     );
     Ok(())
 }

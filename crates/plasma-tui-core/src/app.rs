@@ -1185,7 +1185,15 @@ pub struct AppState {
     pub queued: BTreeMap<String, QueuedItem>,
     pub input_receipts: BTreeMap<String, plasma_protocol::InputReceipt>,
     pub input_checks: BTreeMap<String, f64>,
-    pub input_fetches: BTreeSet<String>,
+    /// Request ID -> (session ID, lookup token, foreground).
+    pub input_fetches: BTreeMap<String, (String, u64, bool)>,
+    pub input_lookup_token: u64,
+    /// Tokens through this value keep their slots but no longer own results.
+    pub obsolete_input_lookup_through: u64,
+    pub input_notice: Option<(String, String, Notice)>,
+    pub saved_input_notice: Option<SavedInputNotice>,
+    /// Saved-only submissions are GET candidates, never outbox entries.
+    pub saved_input_checks: BTreeMap<String, String>,
     pub input_missing: BTreeSet<String>,
     /// The fullscreen transcript position for the active session.
     pub scroll: TranscriptScroll,
@@ -1269,7 +1277,60 @@ pub struct QueuedItem {
     pub status: Option<plasma_protocol::TaskStatus>,
 }
 
+pub const CHECKING_SAVED_INPUTS: &str =
+    "Checking saved submissions; use /recover-draft to recover a rejected draft";
+pub const CHECKING_INPUT_RECOVERY: &str =
+    "Checking submission status; unknown submissions aren't restored";
+
+#[derive(Debug, Clone)]
+pub struct SavedInputNotice {
+    pub(crate) session_id: String,
+    pub(crate) input_ids: Vec<String>,
+    notice: Notice,
+    pub(crate) until: Option<f64>,
+}
+
 impl AppState {
+    pub fn set_saved_input_notice(
+        &mut self,
+        session_id: &str,
+        mut input_ids: Vec<String>,
+        text: &'static str,
+    ) {
+        input_ids.retain(|id| {
+            self.saved_input_checks
+                .get(id)
+                .is_some_and(|owner| owner == session_id)
+        });
+        self.saved_input_notice = (!input_ids.is_empty()).then(|| SavedInputNotice {
+            session_id: session_id.to_owned(),
+            input_ids,
+            notice: Notice::info(text),
+            until: None,
+        });
+    }
+
+    pub fn displayed_notice(&self) -> Option<&Notice> {
+        self.notice
+            .as_ref()
+            .or_else(|| {
+                self.saved_input_notice
+                    .as_ref()
+                    .map(|checking| &checking.notice)
+            })
+            .or_else(|| self.input_notice.as_ref().map(|(_, _, notice)| notice))
+    }
+
+    pub fn owns_input_lookup(&self, session: &str, id: &str, token: u64) -> bool {
+        token > self.obsolete_input_lookup_through && self.reserves_input_lookup(session, id, token)
+    }
+
+    pub(crate) fn reserves_input_lookup(&self, session: &str, id: &str, token: u64) -> bool {
+        self.input_fetches
+            .get(id)
+            .is_some_and(|(owner, current, _)| owner == session && *current == token)
+    }
+
     pub(crate) fn set_notice(&mut self, notice: Notice) {
         self.notice_until = None;
         self.notice = Some(notice);

@@ -368,9 +368,10 @@ per run and sending continues.
 - Only one client holds the store at a time. Other clients start normally and
   keep their drafts in memory.
 
-The client checks uncertain submissions by request ID. One the server never
-received is sent again under the same ID; after a restart it becomes
-recoverable instead. Use `/recover-draft` from an empty composer to put a
-rejected or never-received submission back in the editor. A submission whose
-status can't be read stays saved without being restored. Retrying a rejected
-prompt removes its saved copy.
+The client checks uncertain submissions by request ID. Only a successful
+lookup with no receipt can trigger a resend under the same ID. After a client
+restart, that result makes the submission recoverable instead of sending it.
+If the session is missing or the lookup fails, the submission stays saved
+without being sent or restored. Use `/recover-draft` from an empty composer
+to put a rejected or never-received submission back in the editor. Retrying
+a rejected prompt removes its saved copy.

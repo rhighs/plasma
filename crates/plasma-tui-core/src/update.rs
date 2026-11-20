@@ -105,6 +105,11 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 state.notice = None;
                 state.notice_until = None;
             }
+            if let Some(checking) = &mut state.saved_input_notice
+                && now >= *checking.until.get_or_insert(now + 3_000.0)
+            {
+                state.saved_input_notice = None;
+            }
             if state
                 .system_stats
                 .as_ref()
@@ -116,9 +121,10 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 state.system_stats = None;
             }
             let mut effects = stem_poll(state, now);
-            effects.extend(reconcile_inputs(state, false));
             if state.connection.take_resync() {
                 effects.extend(resync(state));
+            } else {
+                effects.extend(reconcile_inputs(state, false));
             }
             effects
         }
@@ -151,7 +157,11 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.scroll.follow();
             submit_prompt(state)
         }
-        Msg::PromptAdmitted { client_id, item } => admit_prompt(state, &client_id, &item),
+        Msg::PromptAdmitted { client_id, item } => {
+            retire_input_notice(state, &item.session_id, &item.id);
+            resolve_saved_input_check(state, &item.session_id, &item.id);
+            admit_prompt(state, &client_id, &item)
+        }
         Msg::PromptRejected { client_id, reason } => reject_prompt(state, &client_id, &reason),
         Msg::SessionCreated { info, text } => session_created(state, &info, text),
         Msg::SessionCreateFailed { text, message } => {
@@ -172,34 +182,93 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             reconcile_inputs(state, false)
         }
-        Msg::InputReceiptLoaded(receipt) => {
+        Msg::CheckSavedInputs {
+            session_id,
+            input_ids,
+        } => {
+            state
+                .saved_input_checks
+                .retain(|_, owner| owner != &session_id);
+            let mut registered = false;
+            for id in input_ids {
+                if !state.input_receipts.contains_key(&id)
+                    && !state.composer.pending().any(|entry| entry.prompt_id == id)
+                {
+                    state.saved_input_checks.insert(id, session_id.clone());
+                    registered = true;
+                }
+            }
+            if registered {
+                reconcile_inputs(state, false)
+            } else {
+                Vec::new()
+            }
+        }
+        Msg::InputReceiptLoaded(receipt) => apply_receipt(state, receipt),
+        Msg::InputReceiptFetched { token, receipt } => {
+            if release_obsolete_input_lookup(state, &receipt.session_id, &receipt.request_id, token)
+            {
+                return reconcile_inputs(state, false);
+            }
+            if !state.owns_input_lookup(&receipt.session_id, &receipt.request_id, token) {
+                return Vec::new();
+            }
             state.input_fetches.remove(&receipt.request_id);
             apply_receipt(state, receipt)
         }
         Msg::InputReceiptFailed {
+            token,
             session_id,
             input_id,
             error,
         } => {
-            state.input_fetches.remove(&input_id);
-            state
-                .input_checks
-                .insert(input_id.clone(), state.connection.now());
+            if release_obsolete_input_lookup(state, &session_id, &input_id, token) {
+                return reconcile_inputs(state, false);
+            }
+            let Some(foreground) = complete_input_lookup(state, &session_id, &input_id, token)
+            else {
+                return Vec::new();
+            };
+            if foreground && matches!(error, plasma_protocol::Error::NotFound(_)) {
+                if let Some(checking) = &state.saved_input_notice {
+                    if checking.session_id != session_id || !checking.input_ids.contains(&input_id)
+                    {
+                        return Vec::new();
+                    }
+                    state.saved_input_notice = None;
+                }
+                state.input_notice = Some((
+                    session_id,
+                    input_id,
+                    Notice::error("Session not found; check the server connection before retrying"),
+                ));
+            }
+            Vec::new()
+        }
+        Msg::InputReceiptAbsent {
+            token,
+            session_id,
+            input_id,
+        } => {
+            if release_obsolete_input_lookup(state, &session_id, &input_id, token) {
+                return reconcile_inputs(state, false);
+            }
+            if complete_input_lookup(state, &session_id, &input_id, token).is_none() {
+                return Vec::new();
+            }
+            retire_input_notice(state, &session_id, &input_id);
+            resolve_saved_input_check(state, &session_id, &input_id);
             // The server never got a prompt whose admission failed in transit;
             // send it again under the same id, which the server deduplicates.
-            let resend = matches!(error, plasma_protocol::Error::NotFound(_))
-                .then(|| {
-                    state
-                        .composer
-                        .pending()
-                        .find(|entry| {
-                            entry.prompt_id == input_id
-                                && entry.session_id == session_id
-                                && entry.submission == crate::prompt::PromptSubmission::Checking
-                        })
-                        .cloned()
+            let resend = state
+                .composer
+                .pending()
+                .find(|entry| {
+                    entry.prompt_id == input_id
+                        && entry.session_id == session_id
+                        && entry.submission == crate::prompt::PromptSubmission::Checking
                 })
-                .flatten();
+                .cloned();
             if let Some(entry) = resend {
                 if let Some(pending) = state.composer.pending_mut(&entry.client_id) {
                     pending.submission = crate::prompt::PromptSubmission::Sending;
@@ -218,7 +287,7 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     .composer
                     .pending()
                     .any(|entry| entry.prompt_id == input_id && entry.session_id == session_id);
-            if !known && matches!(error, plasma_protocol::Error::NotFound(_)) {
+            if !known {
                 state.input_missing.insert(input_id);
             }
             Vec::new()
@@ -1452,6 +1521,11 @@ fn stem_poll(state: &mut AppState, now: f64) -> Vec<Effect> {
 
 pub(crate) fn select_session(state: &mut AppState, session_id: &str) -> Vec<Effect> {
     if state.active_session.as_deref() != Some(session_id) {
+        state.input_notice = None;
+        state.saved_input_notice = None;
+        for (_, _, foreground) in state.input_fetches.values_mut() {
+            *foreground = false;
+        }
         state.retry_notice = None;
         state.retry_feedback = None;
         state.older_fetches.clear();
@@ -2234,6 +2308,7 @@ fn apply_connection(
     }
     state.clear_suggestion();
     let lost = state.connection.disconnect(status, attempt, error);
+    state.obsolete_input_lookup_through = state.input_lookup_token;
     state.workflow.clear_live();
     if !lost {
         return Vec::new();
@@ -2261,6 +2336,7 @@ fn connected(state: &mut AppState) -> Vec<Effect> {
 /// Events were lost (`stream.reset`, or a reconnect): refetch everything they
 /// could have changed.
 fn resync(state: &mut AppState) -> Vec<Effect> {
+    state.obsolete_input_lookup_through = state.input_lookup_token;
     state.requests.invalidate_reads();
     state.retry_notice = None;
     state.clear_suggestion();
@@ -2673,15 +2749,86 @@ fn admit_prompt(state: &mut AppState, client_id: &str, item: &InboxUser) -> Vec<
     reconcile_inputs(state, false)
 }
 
+fn retire_input_notice(state: &mut AppState, session: &str, id: &str) {
+    if state
+        .input_notice
+        .as_ref()
+        .is_some_and(|(owner, input, _)| owner == session && input == id)
+    {
+        state.input_notice = None;
+    }
+}
+
+fn resolve_saved_input_check(state: &mut AppState, session: &str, id: &str) {
+    if state
+        .saved_input_checks
+        .get(id)
+        .is_some_and(|owner| owner == session)
+    {
+        state.saved_input_checks.remove(id);
+    }
+    if let Some(checking) = &mut state.saved_input_notice
+        && checking.session_id == session
+    {
+        checking.input_ids.retain(|owned| owned != id);
+        if checking.input_ids.is_empty() {
+            state.saved_input_notice = None;
+        }
+    }
+}
+
+// Invalidated work still occupies a slot until the ordered worker replies.
+fn release_obsolete_input_lookup(
+    state: &mut AppState,
+    session: &str,
+    id: &str,
+    token: u64,
+) -> bool {
+    if token > state.obsolete_input_lookup_through
+        || !state.reserves_input_lookup(session, id, token)
+    {
+        return false;
+    }
+    state.input_fetches.remove(id);
+    state.input_checks.remove(id);
+    true
+}
+
+fn complete_input_lookup(
+    state: &mut AppState,
+    session: &str,
+    id: &str,
+    token: u64,
+) -> Option<bool> {
+    if !state.owns_input_lookup(session, id, token) {
+        return None;
+    }
+    let foreground = state.input_fetches[id].2 && state.active_session() == Some(session);
+    state.input_fetches.remove(id);
+    if state
+        .input_receipts
+        .get(id)
+        .is_some_and(|receipt| receipt.session_id == session)
+    {
+        return None;
+    }
+    state
+        .input_checks
+        .insert(id.to_string(), state.connection.now());
+    Some(foreground)
+}
+
 fn reconcile_inputs(state: &mut AppState, force: bool) -> Vec<Effect> {
     if !state.connection.is_connected() {
         return Vec::new();
     }
-    let mut pending: std::collections::BTreeMap<String, String> = state
-        .composer
-        .pending()
-        .map(|entry| (entry.prompt_id.clone(), entry.session_id.clone()))
-        .collect();
+    let mut pending = state.saved_input_checks.clone();
+    pending.extend(
+        state
+            .composer
+            .pending()
+            .map(|entry| (entry.prompt_id.clone(), entry.session_id.clone())),
+    );
     pending.extend(
         state
             .queued
@@ -2697,7 +2844,7 @@ fn reconcile_inputs(state: &mut AppState, force: bool) -> Vec<Effect> {
     let mut pending: Vec<_> = pending
         .into_iter()
         .filter(|(id, _)| {
-            !state.input_fetches.contains(id)
+            !state.input_fetches.contains_key(id)
                 && (force
                     || state
                         .input_checks
@@ -2717,9 +2864,15 @@ fn reconcile_inputs(state: &mut AppState, force: bool) -> Vec<Effect> {
         .into_iter()
         .take(16_usize.saturating_sub(state.input_fetches.len()))
         .map(|(input_id, session_id)| {
-            state.input_fetches.insert(input_id.clone());
+            let foreground = state.active_session() == Some(session_id.as_str());
+            state.input_lookup_token += 1;
+            let token = state.input_lookup_token;
+            state
+                .input_fetches
+                .insert(input_id.clone(), (session_id.clone(), token, foreground));
             state.input_checks.insert(input_id.clone(), now);
             Effect::FetchInput {
+                token,
                 session_id,
                 input_id,
             }
@@ -2754,6 +2907,8 @@ fn apply_receipt(state: &mut AppState, receipt: plasma_protocol::InputReceipt) -
     {
         return Vec::new();
     }
+    resolve_saved_input_check(state, &receipt.session_id, &id);
+    retire_input_notice(state, &receipt.session_id, &id);
     state.input_receipts.insert(id.clone(), receipt.clone());
     if !receipt_terminal(&receipt) {
         if !direct_prompt(state, &receipt.session_id, &id)
@@ -3044,6 +3199,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
         }
         "server.connected" => connected(state),
         "stream.reset" => {
+            state.obsolete_input_lookup_through = state.input_lookup_token;
             state.connection.lose_event();
             Vec::new()
         }

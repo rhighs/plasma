@@ -4,6 +4,22 @@ use common::{Test, assistant_message, load_messages, ready, send_json, submitted
 use plasma_protocol::{InputIntent, InputReceipt, InputState};
 use plasma_tui_core::{Effect, Msg, Overlay, prompt::PendingPhase, update};
 
+// Simple fixtures answer whichever GET currently owns the request.
+fn lookup_reply(state: &mut plasma_tui_core::AppState, mut msg: Msg) -> Vec<Effect> {
+    match &mut msg {
+        Msg::InputReceiptAbsent {
+            token, input_id, ..
+        }
+        | Msg::InputReceiptFailed {
+            token, input_id, ..
+        } if *token == 0 => {
+            *token = state.input_fetches.get(input_id).map_or(0, |slot| slot.1);
+        }
+        _ => {}
+    }
+    update(state, msg)
+}
+
 fn completed_assistant(
     id: &str,
     created: f64,
@@ -242,12 +258,12 @@ fn uncertain_delivery_polls_and_resubmits_only_what_the_server_never_got() -> Te
             .all(|effect| matches!(effect, Effect::FetchInput { .. }))
     );
     assert_eq!(state.pending_prompts()[0].label, "checking delivery");
-    let effects = update(
+    let effects = lookup_reply(
         &mut state,
-        Msg::InputReceiptFailed {
+        Msg::InputReceiptAbsent {
+            token: 0,
             session_id: "ses_1".into(),
             input_id: prompt_id.clone(),
-            error: plasma_protocol::Error::NotFound("not yet".into()),
         },
     );
     assert!(
@@ -259,18 +275,22 @@ fn uncertain_delivery_polls_and_resubmits_only_what_the_server_never_got() -> Te
             client_id: client_id.clone(),
         },
     );
-    let effects = update(
+    assert!(update(&mut state, Msg::Tick { now: 4000.0 }).iter().any(
+        |effect| matches!(effect, Effect::FetchInput { input_id, .. } if input_id == prompt_id)
+    ));
+    let effects = lookup_reply(
         &mut state,
         Msg::InputReceiptFailed {
+            token: 0,
             session_id: "ses_1".into(),
             input_id: prompt_id.clone(),
             error: plasma_protocol::Error::Retryable("server down".into()),
         },
     );
     assert!(effects.is_empty());
-    assert!(update(&mut state, Msg::Tick { now: 1001.0 }).is_empty());
+    assert!(update(&mut state, Msg::Tick { now: 4001.0 }).is_empty());
     assert!(
-        update(&mut state, Msg::Tick { now: 4000.0 })
+        update(&mut state, Msg::Tick { now: 7000.0 })
             .iter()
             .any(|effect| matches!(effect, Effect::FetchInput { .. }))
     );
@@ -295,12 +315,18 @@ fn uncertain_delivery_polls_and_resubmits_only_what_the_server_never_got() -> Te
 #[test]
 fn a_saved_submission_the_server_never_got_is_resent() -> Test {
     let mut state = busy()?;
-    let effects = submitted(&mut state, "save for recovery");
+    state
+        .composer
+        .attach_file("note.txt".into(), "/work/note.txt".into());
+    let effects = submitted(&mut state, "save @note.txt for recovery");
     let [
         Effect::AdmitPrompt {
             client_id,
             prompt_id,
-            ..
+            text,
+            files,
+            session_id,
+            intent,
         },
     ] = effects.as_slice()
     else {
@@ -314,19 +340,35 @@ fn a_saved_submission_the_server_never_got_is_resent() -> Test {
             client_id: client_id.clone(),
         },
     );
-    let resent = update(
+    let resent = lookup_reply(
         &mut state,
-        Msg::InputReceiptFailed {
+        Msg::InputReceiptAbsent {
+            token: 0,
             session_id: "ses_1".into(),
             input_id: prompt_id.clone(),
-            error: plasma_protocol::Error::NotFound("unknown".into()),
         },
     );
     assert!(matches!(
         resent.as_slice(),
-        [Effect::AdmitPrompt { client_id: client, prompt_id: prompt, text, .. }]
-            if client == client_id && prompt == prompt_id && text == "save for recovery"
+        [Effect::AdmitPrompt {
+            client_id: client, prompt_id: prompt, text: resent_text, files: resent_files,
+            session_id: resent_session, intent: resent_intent,
+        }] if client == client_id && prompt == prompt_id && resent_session == session_id
+            && resent_intent == intent && resent_text == text && resent_files == files
     ));
+    assert_eq!(files.len(), 1);
+    assert!(
+        lookup_reply(
+            &mut state,
+            Msg::InputReceiptAbsent {
+                token: 0,
+                session_id: session_id.clone(),
+                input_id: prompt_id.clone(),
+            }
+        )
+        .is_empty(),
+        "one lookup can authorize only one resend"
+    );
     let entry = state
         .composer
         .pending()
@@ -335,6 +377,656 @@ fn a_saved_submission_the_server_never_got_is_resent() -> Test {
     assert_eq!(
         entry.submission,
         plasma_tui_core::prompt::PromptSubmission::Sending
+    );
+    Ok(())
+}
+
+#[test]
+fn positive_receipt_wins_over_late_negative_lookup_results() -> Test {
+    for absent in [true, false] {
+        let mut state = busy()?;
+        let sent = submitted(&mut state, "delivery unknown");
+        let [
+            Effect::AdmitPrompt {
+                client_id,
+                prompt_id,
+                ..
+            },
+        ] = sent.as_slice()
+        else {
+            return Err("missing admission".into());
+        };
+        update(
+            &mut state,
+            Msg::PromptChecking {
+                client_id: client_id.clone(),
+            },
+        );
+        send_json(
+            &mut state,
+            "receipt",
+            "session.input.updated",
+            1001.0,
+            serde_json::to_value(receipt(prompt_id, InputState::Admitted, 1))?,
+        )?;
+        state.notice = Some(plasma_tui_core::Notice::info("keep this notice"));
+        let msg = if absent {
+            Msg::InputReceiptAbsent {
+                token: 0,
+                session_id: "ses_1".into(),
+                input_id: prompt_id.clone(),
+            }
+        } else {
+            Msg::InputReceiptFailed {
+                token: 0,
+                session_id: "ses_1".into(),
+                input_id: prompt_id.clone(),
+                error: plasma_protocol::Error::NotFound("unknown session".into()),
+            }
+        };
+        assert!(lookup_reply(&mut state, msg).is_empty());
+        assert_eq!(
+            state.notice,
+            Some(plasma_tui_core::Notice::info("keep this notice"))
+        );
+        assert_eq!(state.input_receipts[prompt_id].state, InputState::Admitted);
+    }
+    Ok(())
+}
+
+#[test]
+fn session_switch_revokes_notice_from_outstanding_receipt_lookup() -> Test {
+    for switch_back in [false, true] {
+        let mut state = busy()?;
+        let sent = submitted(&mut state, "delivery unknown");
+        let [
+            Effect::AdmitPrompt {
+                client_id,
+                prompt_id,
+                ..
+            },
+        ] = sent.as_slice()
+        else {
+            return Err("missing admission".into());
+        };
+        let checks = update(
+            &mut state,
+            Msg::PromptChecking {
+                client_id: client_id.clone(),
+            },
+        );
+        assert!(checks.iter().any(|effect| matches!(effect,
+            Effect::FetchInput { input_id, .. } if input_id == prompt_id
+        )));
+        update(
+            &mut state,
+            Msg::SelectSession {
+                session_id: "ses_2".into(),
+            },
+        );
+        state.composer.set_draft("other draft");
+        if switch_back {
+            update(
+                &mut state,
+                Msg::SelectSession {
+                    session_id: "ses_1".into(),
+                },
+            );
+        }
+        let before = state.composer.snapshot();
+        state.notice = Some(plasma_tui_core::Notice::info("current view notice"));
+        assert!(
+            lookup_reply(
+                &mut state,
+                Msg::InputReceiptFailed {
+                    token: 0,
+                    session_id: "ses_1".into(),
+                    input_id: prompt_id.clone(),
+                    error: plasma_protocol::Error::NotFound("unknown session".into()),
+                }
+            )
+            .is_empty()
+        );
+        assert_eq!(state.composer.snapshot(), before);
+        assert_eq!(
+            state.notice,
+            Some(plasma_tui_core::Notice::info("current view notice"))
+        );
+        update(
+            &mut state,
+            Msg::SelectSession {
+                session_id: "ses_2".into(),
+            },
+        );
+        assert_eq!(state.composer.draft(), "other draft");
+    }
+    Ok(())
+}
+
+#[test]
+fn checking_notice_only_tracks_registered_saved_inputs() -> Test {
+    use plasma_tui_core::{Notice, app::CHECKING_SAVED_INPUTS};
+
+    let mut state = busy()?;
+    let sent = submitted(&mut state, "live prompt");
+    let [
+        Effect::AdmitPrompt {
+            client_id,
+            prompt_id,
+            ..
+        },
+    ] = sent.as_slice()
+    else {
+        return Err("missing admission".into());
+    };
+    update(
+        &mut state,
+        Msg::PromptChecking {
+            client_id: client_id.clone(),
+        },
+    );
+    update(
+        &mut state,
+        Msg::InputReceiptLoaded(receipt("resolved", InputState::Admitted, 1)),
+    );
+    state.notice = None;
+    let ineligible = vec![prompt_id.clone(), "resolved".into()];
+    update(
+        &mut state,
+        Msg::CheckSavedInputs {
+            session_id: "ses_1".into(),
+            input_ids: ineligible.clone(),
+        },
+    );
+    state.set_saved_input_notice("ses_1", ineligible.clone(), CHECKING_SAVED_INPUTS);
+    assert!(state.displayed_notice().is_none());
+
+    let mut requested = ineligible;
+    requested.push("saved_input".into());
+    update(
+        &mut state,
+        Msg::CheckSavedInputs {
+            session_id: "ses_1".into(),
+            input_ids: requested.clone(),
+        },
+    );
+    state.set_saved_input_notice("ses_1", requested, CHECKING_SAVED_INPUTS);
+    let checking = Notice::info(CHECKING_SAVED_INPUTS);
+    let live_token = state
+        .input_fetches
+        .get(prompt_id)
+        .ok_or("live lookup not issued")?
+        .1;
+    assert!(
+        update(
+            &mut state,
+            Msg::InputReceiptFailed {
+                token: live_token,
+                session_id: "ses_1".into(),
+                input_id: prompt_id.clone(),
+                error: plasma_protocol::Error::NotFound("unknown session".into()),
+            }
+        )
+        .is_empty()
+    );
+    assert_eq!(state.displayed_notice(), Some(&checking));
+    Ok(())
+}
+
+#[test]
+fn validated_receipt_and_confirmed_absence_retire_only_their_saved_progress() -> Test {
+    use plasma_tui_core::{Notice, app::CHECKING_SAVED_INPUTS};
+
+    for absence_first in [false, true] {
+        let mut state = busy()?;
+        let ids = vec!["first".to_string(), "second".to_string()];
+        update(
+            &mut state,
+            Msg::CheckSavedInputs {
+                session_id: "ses_1".into(),
+                input_ids: ids.clone(),
+            },
+        );
+        state.notice = None;
+        state.set_saved_input_notice("ses_1", ids, CHECKING_SAVED_INPUTS);
+        let checking = Notice::info(CHECKING_SAVED_INPUTS);
+        assert_eq!(state.displayed_notice(), Some(&checking));
+
+        for (id, absent) in [("first", absence_first), ("second", !absence_first)] {
+            let token = state
+                .input_fetches
+                .get(id)
+                .ok_or("saved lookup not issued")?
+                .1;
+            let response = |token, session_id: &str| {
+                if absent {
+                    Msg::InputReceiptAbsent {
+                        token,
+                        session_id: session_id.into(),
+                        input_id: id.into(),
+                    }
+                } else {
+                    let mut found = receipt(id, InputState::Admitted, 1);
+                    found.session_id = session_id.into();
+                    Msg::InputReceiptFetched {
+                        token,
+                        receipt: found,
+                    }
+                }
+            };
+            assert!(update(&mut state, response(token, "ses_other")).is_empty());
+            assert_eq!(state.displayed_notice(), Some(&checking));
+            assert!(update(&mut state, response(token, "ses_1")).is_empty());
+            assert!(!state.saved_input_checks.contains_key(id));
+            if id == "first" {
+                assert_eq!(state.displayed_notice(), Some(&checking));
+                assert!(state.saved_input_checks.contains_key("second"));
+            }
+        }
+        assert!(state.displayed_notice().is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn matching_admission_retires_registered_saved_progress() -> Test {
+    use plasma_tui_core::{Notice, app::CHECKING_SAVED_INPUTS};
+
+    let mut state = busy()?;
+    let ids = vec!["saved_input".to_string()];
+    update(
+        &mut state,
+        Msg::CheckSavedInputs {
+            session_id: "ses_1".into(),
+            input_ids: ids.clone(),
+        },
+    );
+    state.notice = None;
+    state.set_saved_input_notice("ses_1", ids, CHECKING_SAVED_INPUTS);
+    let checking = Notice::info(CHECKING_SAVED_INPUTS);
+    assert_eq!(state.displayed_notice(), Some(&checking));
+
+    for session in ["ses_other", "ses_1"] {
+        let item = serde_json::from_value(serde_json::json!({
+            "id": "saved_input", "sessionID": session, "type": "user",
+            "payload": {"text": "saved prompt"}, "delivery": "steer",
+            "time": {"created": 1000.0}
+        }))?;
+        update(
+            &mut state,
+            Msg::PromptAdmitted {
+                client_id: "client".into(),
+                item: Box::new(item),
+            },
+        );
+        if session == "ses_other" {
+            assert_eq!(state.displayed_notice(), Some(&checking));
+            assert!(state.saved_input_checks.contains_key("saved_input"));
+        }
+    }
+    assert!(state.displayed_notice().is_none());
+    assert!(!state.saved_input_checks.contains_key("saved_input"));
+    Ok(())
+}
+
+#[test]
+fn only_a_matching_saved_input_failure_replaces_the_checking_notice() -> Test {
+    use plasma_tui_core::{Notice, app::CHECKING_SAVED_INPUTS};
+
+    let mut state = busy()?;
+    history(&mut state, &["history_input"])?;
+    update(
+        &mut state,
+        Msg::CheckSavedInputs {
+            session_id: "ses_1".into(),
+            input_ids: vec!["saved_input".into()],
+        },
+    );
+    state.notice = None;
+    state.set_saved_input_notice("ses_1", vec!["saved_input".into()], CHECKING_SAVED_INPUTS);
+    let checking = Notice::info(CHECKING_SAVED_INPUTS);
+    assert_eq!(state.displayed_notice(), Some(&checking));
+
+    for id in ["history_input", "saved_input"] {
+        let token = state.input_fetches.get(id).ok_or("lookup not issued")?.1;
+        assert!(
+            update(
+                &mut state,
+                Msg::InputReceiptFailed {
+                    token,
+                    session_id: "ses_1".into(),
+                    input_id: id.into(),
+                    error: plasma_protocol::Error::NotFound("unknown session".into()),
+                },
+            )
+            .is_empty()
+        );
+        if id == "history_input" {
+            assert_eq!(state.displayed_notice(), Some(&checking));
+        }
+    }
+    assert!(
+        state
+            .displayed_notice()
+            .is_some_and(|notice| { notice.error && notice.text.contains("Session not found") })
+    );
+    Ok(())
+}
+
+#[test]
+fn repeated_resets_keep_all_receipt_slots_reserved_until_matching_completion() -> Test {
+    let mut state = busy()?;
+    let ids: Vec<_> = (0..16).map(|n| format!("history_{n:02}")).collect();
+    let refs: Vec<_> = ids.iter().map(String::as_str).collect();
+    let held: Vec<_> = history(&mut state, &refs)?
+        .into_iter()
+        .filter_map(|effect| match effect {
+            Effect::FetchInput {
+                token,
+                session_id,
+                input_id,
+            } => Some((token, session_id, input_id)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(held.len(), 16);
+    for n in 1..=3 {
+        let effects = send_json(
+            &mut state,
+            &format!("reset_{n}"),
+            "stream.reset",
+            1000.0,
+            serde_json::json!({}),
+        )?;
+        assert!(
+            !effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::FetchInput { .. }))
+        );
+        let effects = update(
+            &mut state,
+            Msg::Tick {
+                now: 1000.0 + 3000.0 * f64::from(n),
+            },
+        );
+        assert!(
+            !effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::FetchInput { .. }))
+        );
+        assert_eq!(state.input_fetches.len(), 16);
+    }
+    for (n, (token, session, id)) in held.into_iter().enumerate() {
+        let absent = || Msg::InputReceiptAbsent {
+            token,
+            session_id: session.clone(),
+            input_id: id.clone(),
+        };
+        let obsolete = match n % 3 {
+            0 => absent(),
+            1 => Msg::InputReceiptFailed {
+                token,
+                session_id: session.clone(),
+                input_id: id.clone(),
+                error: plasma_protocol::Error::NotFound("unknown session".into()),
+            },
+            _ => Msg::InputReceiptFetched {
+                token,
+                receipt: receipt(&id, InputState::Admitted, 1),
+            },
+        };
+        let effects = update(&mut state, obsolete);
+        let [
+            Effect::FetchInput {
+                token: fresh,
+                session_id,
+                input_id,
+            },
+        ] = effects.as_slice()
+        else {
+            return Err("each obsolete completion must emit exactly one fresh GET".into());
+        };
+        assert_eq!((session_id, input_id), (&session, &id));
+        assert_ne!(*fresh, token);
+        assert!(state.owns_input_lookup(&session, &id, *fresh));
+        assert!(!state.input_missing.contains(&id));
+        assert!(!state.input_receipts.contains_key(&id));
+        assert!(state.input_notice.is_none());
+        assert!(update(&mut state, absent()).is_empty());
+        assert_eq!(state.input_fetches.len(), 16);
+    }
+    Ok(())
+}
+
+#[test]
+fn pre_resync_absence_cannot_send_or_complete_the_replacement_lookup() -> Test {
+    for reset in [false, true] {
+        let mut state = busy()?;
+        let sent = submitted(&mut state, "delivery unknown");
+        let [
+            original @ Effect::AdmitPrompt {
+                client_id,
+                prompt_id,
+                ..
+            },
+        ] = sent.as_slice()
+        else {
+            return Err("missing admission".into());
+        };
+        update(
+            &mut state,
+            Msg::PromptChecking {
+                client_id: client_id.clone(),
+            },
+        );
+        let old = state.input_fetches[prompt_id].1;
+        let issued = if reset {
+            send_json(
+                &mut state,
+                "reset",
+                "stream.reset",
+                1001.0,
+                serde_json::json!({}),
+            )?
+        } else {
+            update(
+                &mut state,
+                Msg::Connection {
+                    status: plasma_tui_core::ConnectionStatus::Reconnecting,
+                    attempt: 1,
+                    error: None,
+                },
+            );
+            update(
+                &mut state,
+                Msg::Connection {
+                    status: plasma_tui_core::ConnectionStatus::Connected,
+                    attempt: 0,
+                    error: None,
+                },
+            )
+        };
+        assert!(!issued.iter().any(|effect| matches!(effect,
+            Effect::FetchInput { input_id, .. } if input_id == prompt_id
+        )));
+        let missing = |token| Msg::InputReceiptAbsent {
+            token,
+            session_id: "ses_1".into(),
+            input_id: prompt_id.clone(),
+        };
+        let replacement = update(&mut state, missing(old));
+        let [
+            Effect::FetchInput {
+                token: fresh,
+                input_id,
+                ..
+            },
+        ] = replacement.as_slice()
+        else {
+            return Err("obsolete completion must emit only a replacement GET".into());
+        };
+        let fresh = *fresh;
+        assert_eq!(input_id, prompt_id);
+        assert_ne!(old, fresh);
+        assert!(update(&mut state, missing(old)).is_empty());
+        assert!(state.owns_input_lookup("ses_1", prompt_id, fresh));
+        assert_eq!(
+            update(&mut state, missing(fresh)).as_slice(),
+            [(*original).clone()]
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn published_receipt_notice_is_retired_without_clearing_other_notices() -> Test {
+    for action in ["switch", "receipt", "absence", "new"] {
+        let mut state = busy()?;
+        let sent = submitted(&mut state, "delivery unknown");
+        let [
+            Effect::AdmitPrompt {
+                client_id,
+                prompt_id,
+                ..
+            },
+        ] = sent.as_slice()
+        else {
+            return Err("missing admission".into());
+        };
+        update(
+            &mut state,
+            Msg::PromptChecking {
+                client_id: client_id.clone(),
+            },
+        );
+        state.notice = None;
+        lookup_reply(
+            &mut state,
+            Msg::InputReceiptFailed {
+                token: 0,
+                session_id: "ses_1".into(),
+                input_id: prompt_id.clone(),
+                error: plasma_protocol::Error::NotFound("unknown session".into()),
+            },
+        );
+        assert!(
+            state.displayed_notice().is_some_and(|notice| {
+                notice.error && notice.text.contains("Session not found")
+            })
+        );
+        let other = plasma_tui_core::Notice::error("keep this notice");
+        state.notice = Some(other.clone());
+        match action {
+            "new" => {
+                submitted(&mut state, "/new");
+                assert_eq!(state.active_session(), None);
+                assert!(state.input_notice.is_none());
+                update(
+                    &mut state,
+                    Msg::SelectSession {
+                        session_id: "ses_1".into(),
+                    },
+                );
+                state.notice = None;
+                assert!(state.displayed_notice().is_none());
+                continue;
+            }
+            "switch" => {
+                update(
+                    &mut state,
+                    Msg::SelectSession {
+                        session_id: "ses_2".into(),
+                    },
+                );
+            }
+            "receipt" => {
+                update(
+                    &mut state,
+                    Msg::InputReceiptLoaded(receipt(prompt_id, InputState::Admitted, 1)),
+                );
+            }
+            _ => {
+                update(&mut state, Msg::Tick { now: 4000.0 });
+                lookup_reply(
+                    &mut state,
+                    Msg::InputReceiptAbsent {
+                        token: 0,
+                        session_id: "ses_1".into(),
+                        input_id: prompt_id.clone(),
+                    },
+                );
+            }
+        }
+        assert_eq!(state.notice.take(), Some(other));
+        assert!(state.displayed_notice().is_none(), "{action}");
+    }
+    Ok(())
+}
+
+#[test]
+fn unknown_session_does_not_resend_or_discard_pending_input() -> Test {
+    let mut state = busy()?;
+    state
+        .composer
+        .attach_file("note.txt".into(), "/work/note.txt".into());
+    let effects = submitted(&mut state, "keep @note.txt");
+    let [
+        Effect::AdmitPrompt {
+            client_id,
+            prompt_id,
+            text,
+            files,
+            ..
+        },
+    ] = effects.as_slice()
+    else {
+        return Err("missing admission".into());
+    };
+    assert_eq!(files.len(), 1);
+    state.composer.set_draft_saved(client_id, true);
+    update(
+        &mut state,
+        Msg::PromptChecking {
+            client_id: client_id.clone(),
+        },
+    );
+    state.notice = None;
+    assert!(
+        lookup_reply(
+            &mut state,
+            Msg::InputReceiptFailed {
+                token: 0,
+                session_id: "ses_1".into(),
+                input_id: prompt_id.clone(),
+                error: plasma_protocol::Error::NotFound("unknown session".into()),
+            },
+        )
+        .is_empty(),
+        "a failed lookup must not enqueue a POST"
+    );
+    let entry = state
+        .composer
+        .pending()
+        .find(|entry| &entry.prompt_id == prompt_id)
+        .ok_or("the prompt left the outbox")?;
+    assert_eq!((&entry.text, &entry.files), (text, files));
+    assert_eq!(
+        entry.submission,
+        plasma_tui_core::prompt::PromptSubmission::Checking
+    );
+    assert!(
+        state
+            .displayed_notice()
+            .is_some_and(|notice| { notice.error && notice.text.contains("Session not found") })
+    );
+    assert!(update(&mut state, Msg::Tick { now: 1001.0 }).is_empty());
+    assert!(
+        update(&mut state, Msg::Tick { now: 4000.0 })
+            .iter()
+            .any(|effect| matches!(effect,
+                Effect::FetchInput { session_id, input_id, .. }
+                    if session_id == "ses_1" && input_id == prompt_id
+            ))
     );
     Ok(())
 }
@@ -440,12 +1132,12 @@ fn fresh_history_is_visible_until_receipts_demote_it_and_legacy_stays_visible() 
             .count(),
         2
     );
-    update(
+    lookup_reply(
         &mut state,
-        Msg::InputReceiptFailed {
+        Msg::InputReceiptAbsent {
+            token: 0,
             session_id: "ses_1".into(),
             input_id: "legacy".into(),
-            error: plasma_protocol::Error::NotFound("legacy input".into()),
         },
     );
     let mut pending = receipt("persisted_pending", InputState::Delivered, 1);
@@ -488,9 +1180,10 @@ fn history_receipt_fetches_are_bounded_and_transient_failures_retry() -> Test {
             .iter()
             .any(|effect| matches!(effect, Effect::FetchInput { .. }))
     );
-    update(
+    lookup_reply(
         &mut state,
         Msg::InputReceiptFailed {
+            token: 0,
             session_id: "ses_1".into(),
             input_id: "history_00".into(),
             error: plasma_protocol::Error::Retryable("temporary".into()),
@@ -508,25 +1201,26 @@ fn history_receipt_fetches_are_bounded_and_transient_failures_retry() -> Test {
         if let Effect::FetchInput {
             session_id,
             input_id,
+            ..
         } = effect
         {
-            update(
+            lookup_reply(
                 &mut state,
-                Msg::InputReceiptFailed {
+                Msg::InputReceiptAbsent {
+                    token: 0,
                     session_id,
                     input_id,
-                    error: plasma_protocol::Error::NotFound("legacy".into()),
                 },
             );
         }
     }
     for id in &ids[1..16] {
-        update(
+        lookup_reply(
             &mut state,
-            Msg::InputReceiptFailed {
+            Msg::InputReceiptAbsent {
+                token: 0,
                 session_id: "ses_1".into(),
                 input_id: (*id).into(),
-                error: plasma_protocol::Error::NotFound("legacy".into()),
             },
         );
     }
@@ -536,15 +1230,16 @@ fn history_receipt_fetches_are_bounded_and_transient_failures_retry() -> Test {
             if let Effect::FetchInput {
                 session_id,
                 input_id,
+                ..
             } = effect
             {
                 retried |= input_id == "history_00";
-                update(
+                lookup_reply(
                     &mut state,
-                    Msg::InputReceiptFailed {
+                    Msg::InputReceiptAbsent {
+                        token: 0,
                         session_id,
                         input_id,
-                        error: plasma_protocol::Error::NotFound("legacy".into()),
                     },
                 );
             }

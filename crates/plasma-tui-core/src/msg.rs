@@ -75,8 +75,23 @@ pub enum Msg {
     PromptChecking {
         client_id: String,
     },
+    CheckSavedInputs {
+        session_id: String,
+        input_ids: Vec<String>,
+    },
     InputReceiptLoaded(plasma_protocol::InputReceipt),
+    InputReceiptFetched {
+        token: u64,
+        receipt: plasma_protocol::InputReceipt,
+    },
+    /// The session exists, but the successful lookup returned no receipt.
+    InputReceiptAbsent {
+        token: u64,
+        session_id: String,
+        input_id: String,
+    },
     InputReceiptFailed {
+        token: u64,
         session_id: String,
         input_id: String,
         error: plasma_protocol::Error,
@@ -590,6 +605,7 @@ pub enum Effect {
     FetchCommands,
     FetchReferences,
     FetchInput {
+        token: u64,
         session_id: String,
         input_id: String,
     },

@@ -2123,13 +2123,13 @@ impl Runtime {
         #[cfg(unix)]
         self.incident.publish(&self.state);
         let had_stats = self.state.system_stats.is_some();
-        let had_notice = self.state.notice.is_some();
+        let notice_before = self.state.displayed_notice().cloned();
         let retry = self.state.retry_notice().cloned();
         let effects = self.reduce(Msg::Tick { now });
         self.dirty |= retry.as_ref() != self.state.retry_notice();
         self.effects.extend(effects);
         self.dirty |= had_stats != self.state.system_stats.is_some()
-            || had_notice != self.state.notice.is_some();
+            || notice_before.as_ref() != self.state.displayed_notice();
         self.poll_system_stats();
         let redraws = tick_redraws(&self.state);
         if redraws {
@@ -2679,7 +2679,7 @@ impl Runtime {
             agents,
             rule: Some(rule),
             retry: self.retry_line(width),
-            notice: self.state.notice.as_ref().and_then(|notice| {
+            notice: self.state.displayed_notice().and_then(|notice| {
                 layout::border_notice(notice, width.saturating_sub(4), self.theme)
             }),
             prompt,
