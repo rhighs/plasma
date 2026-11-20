@@ -42,7 +42,7 @@ pub enum Frame {
 pub struct SseDecoder {
     buffer: Vec<u8>,
     max_frame_bytes: usize,
-    skipping: bool,
+    skipped_line_nonempty: Option<bool>,
     pending_cr: bool,
 }
 
@@ -57,7 +57,7 @@ impl SseDecoder {
         Self {
             buffer: Vec::new(),
             max_frame_bytes,
-            skipping: false,
+            skipped_line_nonempty: None,
             pending_cr: false,
         }
     }
@@ -79,7 +79,7 @@ impl SseDecoder {
     /// Discard any partial frame. An incomplete frame at EOF yields no event.
     pub fn finish(&mut self) -> Vec<Frame> {
         self.buffer.clear();
-        self.skipping = false;
+        self.skipped_line_nonempty = None;
         self.pending_cr = false;
         Vec::new()
     }
@@ -102,18 +102,24 @@ impl SseDecoder {
             self.line_break(frames);
             return;
         }
-        if self.skipping {
+        if let Some(nonempty) = &mut self.skipped_line_nonempty {
+            *nonempty = true;
             return;
         }
         self.buffer.push(byte);
         if self.buffer.len() > self.max_frame_bytes {
-            self.skipping = true;
+            self.skipped_line_nonempty = Some(true);
             self.buffer.clear();
             frames.push(Frame::Oversized);
         }
     }
 
     fn line_break(&mut self, frames: &mut Vec<Frame>) {
+        // Only a blank line can end an oversized frame.
+        if let Some(nonempty) = self.skipped_line_nonempty {
+            self.skipped_line_nonempty = nonempty.then_some(false);
+            return;
+        }
         // A blank line ends the frame. `buffer` holds complete lines including
         // their newline, so either "no bytes yet" or a trailing newline means
         // the line that just ended was empty.
@@ -121,17 +127,10 @@ impl SseDecoder {
             self.complete(frames);
             return;
         }
-        if !self.skipping {
-            self.buffer.push(b'\n');
-        }
+        self.buffer.push(b'\n');
     }
 
     fn complete(&mut self, frames: &mut Vec<Frame>) {
-        if self.skipping {
-            self.skipping = false;
-            self.buffer.clear();
-            return;
-        }
         let text = String::from_utf8_lossy(&self.buffer).into_owned();
         self.buffer.clear();
         if let Some(data) = parse_frame(&text) {

@@ -57,6 +57,14 @@ fn an_incomplete_final_frame_is_discarded() -> Test {
 }
 
 #[test]
+fn oversized_multiline_frames_are_discarded_through_the_blank_line() {
+    let wire = b"data: 123456\r\ndata: no\r\n\r\ndata: yes\r\n\r\n";
+    let mut decoder = SseDecoder::with_limit(11);
+    let frames: Vec<_> = wire.chunks(1).flat_map(|byte| decoder.push(byte)).collect();
+    assert_eq!(frames, [Frame::Oversized, Frame::Data("yes".into())]);
+}
+
+#[test]
 fn a_frame_above_the_limit_is_dropped_and_the_stream_continues() -> Test {
     let frames = SseDecoder::with_limit(128).push(&fixture("oversized.txt")?);
     assert!(
