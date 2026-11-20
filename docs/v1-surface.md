@@ -243,6 +243,18 @@ sanitized `reason` with `type` and `message`. Unknown historical turn/step
 facts stay absent. `session.input.updated` carries the same receipt directly,
 projected at that event's durable cursor so replay cannot expose later state.
 
+For `session.prompt` and `session.input.get`, HTTP errors use
+`application/json` with a single string field: `{ "message": "..." }`. Use
+the HTTP status to classify the error; the message is not a typed error code.
+Both operations return `401` for missing or wrong credentials, `400` for an
+unreadable or malformed JSON body, `404` for an unknown session, `413` for a
+body over 16 MiB, `500` for internal failures, or `503` if the kernel has
+stopped. `session.prompt` also uses `400` for invalid prompt input or model
+selection, `404` if the original prompt cannot be found during a duplicate
+retry, and `409` for a full input queue or a prompt ID already owned by another
+session. An unknown request ID in an existing session is not an HTTP error:
+`session.input.get` returns `200` with `{ "data": null }`.
+
 ## Deferred events
 
 None. A deferred surface emits no events because its emitters are deleted with it.

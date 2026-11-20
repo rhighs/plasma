@@ -4624,55 +4624,71 @@
             }
           },
           "400": {
-            "description": "InvalidRequestError",
+            "description": "Unreadable or invalid JSON body, or invalid prompt input or model selection",
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
-                    },
-                    {
-                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/MessageOnlyError"
                 }
               }
             }
           },
           "401": {
-            "description": "UnauthorizedError",
+            "description": "Missing or wrong credentials",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                  "$ref": "#/components/schemas/MessageOnlyError"
                 }
               }
             }
           },
           "404": {
-            "description": "SessionNotFoundError",
+            "description": "Unknown session or the original prompt could not be found during a duplicate retry",
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
-                    },
-                    {
-                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/MessageOnlyError"
                 }
               }
             }
           },
           "409": {
-            "description": "ConflictError",
+            "description": "Prompt ID belongs to another session or the input queue is full",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                  "$ref": "#/components/schemas/MessageOnlyError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageOnlyError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error while admitting or looking up the prompt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageOnlyError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Kernel stopped",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageOnlyError"
                 }
               }
             }
@@ -6182,6 +6198,66 @@
                   "required": [
                     "data"
                   ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unreadable or invalid JSON body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageOnlyError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageOnlyError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Session not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageOnlyError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageOnlyError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error while looking up the receipt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageOnlyError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Kernel stopped",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageOnlyError"
                 }
               }
             }
@@ -22367,6 +22443,18 @@
   },
   "components": {
     "schemas": {
+      "MessageOnlyError": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "additionalProperties": false
+      },
       "Aclp.Provider": {
         "type": "object",
         "properties": {

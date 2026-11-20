@@ -2696,6 +2696,146 @@ async fn prompt_delivery_preserves_steer_and_queue_at_http_boundary() -> Test {
     Ok(())
 }
 
+#[tokio::test]
+async fn session_input_errors_match_openapi() -> Test {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    let h = Harness::start(vec![text(&["done"])]).await?;
+    let owner = h.session().await?;
+    let other = h.session().await?;
+    h.prompt(&owner, "msg_contract_conflict", "first").await?;
+    let conflict_path = format!("api/session/{other}/prompt");
+    let addr = h.url.trim_start_matches("http://").trim_end_matches('/');
+    let auth = plasma_protocol::basic_authorization("plasma", "pw");
+    let document: Value = serde_json::from_str(include_str!("../../plasma-protocol/openapi.json"))?;
+    let http = reqwest::Client::builder().no_proxy().build()?;
+    for (method, template, path, errors) in [
+        (
+            Method::POST,
+            "/api/session/{sessionID}/prompt",
+            "api/session/ses_missing/prompt",
+            &["400", "401", "404", "409", "413", "500", "503"][..],
+        ),
+        (
+            Method::GET,
+            "/api/session/{sessionID}/input/{requestID}",
+            "api/session/ses_missing/input/msg_missing",
+            &["400", "401", "404", "413", "500", "503"][..],
+        ),
+    ] {
+        let operation = &document["paths"][template][method.as_str().to_ascii_lowercase()];
+        let responses = operation["responses"]
+            .as_object()
+            .ok_or("missing OpenAPI responses")?;
+        let mut advertised: Vec<_> = responses
+            .keys()
+            .map(String::as_str)
+            .filter(|code| !code.starts_with('2'))
+            .collect();
+        advertised.sort_unstable();
+        assert_eq!(advertised, errors, "{method} {template}");
+        // Pin the closed, message-only schema for every reachable error,
+        // including server failures we don't induce in this fixture.
+        for &code in errors {
+            let pointer = responses[code]["content"]["application/json"]["schema"]["$ref"]
+                .as_str()
+                .and_then(|reference| reference.strip_prefix('#'))
+                .ok_or_else(|| format!("{method} {template} {code}: missing local schema ref"))?;
+            assert_eq!(
+                document.pointer(pointer),
+                Some(&json!({
+                    "type": "object",
+                    "properties": {"message": {"type": "string"}},
+                    "required": ["message"],
+                    "additionalProperties": false
+                })),
+                "{method} {template} {code}"
+            );
+        }
+
+        let check_body = |expected: u16, bytes: &[u8]| -> Test {
+            let body: Value = serde_json::from_slice(bytes)?;
+            // Validate the instance against the closed schema checked above.
+            assert!(
+                body.as_object().is_some_and(|object| object.len() == 1)
+                    && body["message"].is_string(),
+                "{method} {template} {expected}: {body}"
+            );
+            Ok(())
+        };
+        let mut cases = vec![
+            (401, path, false, "{"),
+            (400, path, true, "{"),
+            (404, path, true, r#"{"text":"hello"}"#),
+        ];
+        if method == Method::POST {
+            cases.push((
+                409,
+                conflict_path.as_str(),
+                true,
+                r#"{"text":"second","id":"msg_contract_conflict"}"#,
+            ));
+        }
+        for (expected, path, authenticated, body) in cases {
+            let mut req = http
+                .request(method.clone(), format!("{}{path}", h.url))
+                .header("content-type", "application/json")
+                .body(body);
+            if authenticated {
+                req = req.basic_auth("plasma", Some("pw"));
+            }
+            let response = req.send().await?;
+            assert_eq!(response.status().as_u16(), expected, "{method} {path}");
+            assert_eq!(
+                response.headers()["content-type"],
+                "application/json",
+                "{method} {path} {expected}"
+            );
+            check_body(expected, &response.bytes().await?)?;
+        }
+
+        // Like the early-rejection test, declare an oversized body without
+        // sending it. Read the framed response without waiting for EOF.
+        let mut socket = BufReader::new(tokio::net::TcpStream::connect(addr).await?);
+        let request = format!(
+            "{method} /{path} HTTP/1.1\r\nhost: x\r\nauthorization: {auth}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n",
+            100 << 20
+        );
+        socket.get_mut().write_all(request.as_bytes()).await?;
+        tokio::time::timeout(Duration::from_secs(2), async {
+            let mut line = String::new();
+            socket.read_line(&mut line).await?;
+            assert!(line.starts_with("HTTP/1.1 413 "), "{method} {path}: {line}");
+            let mut length = None;
+            let mut is_json = false;
+            loop {
+                line.clear();
+                if socket.read_line(&mut line).await? == 0 {
+                    return Err("incomplete 413 response headers".into());
+                }
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some((name, value)) = line.trim_end().split_once(':') {
+                    if name.eq_ignore_ascii_case("content-length") {
+                        length = Some(value.trim().parse::<usize>()?);
+                    }
+                    if name.eq_ignore_ascii_case("content-type") {
+                        is_json = value.trim() == "application/json";
+                    }
+                }
+            }
+            assert!(is_json, "{method} {path} 413: missing JSON content type");
+            let mut body = vec![0; length.ok_or("missing 413 content length")?];
+            socket.read_exact(&mut body).await?;
+            check_body(413, &body)
+        })
+        .await??;
+    }
+    h.shutdown().await;
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn input_receipts_match_http_durable_events_and_lost_ack_replay() -> Test {
     let h = Harness::start(vec![text(&["done"])]).await?;
