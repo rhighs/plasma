@@ -495,6 +495,9 @@ fn undo(state: &mut AppState) -> Vec<Effect> {
 }
 
 fn models(state: &mut AppState, query: &str) -> Vec<Effect> {
+    if let Some(model) = crate::parse_model_slug(query) {
+        return switch_model(state, &model.provider_id, &model.id, model.variant);
+    }
     if query.is_empty() || !state.catalog.models.loaded {
         let effects = push_overlay(state, Overlay::Models);
         if let Some(surface) = state.overlays.surface_mut(Overlay::Models) {

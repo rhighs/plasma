@@ -1292,6 +1292,113 @@ async fn an_oversized_body_is_refused_before_it_is_read() -> Test {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn model_listing_refreshes_when_a_gateway_adds_a_model() -> Test {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base_url = format!("http://{}/v1", listener.local_addr()?);
+    let ids = Arc::new(Mutex::new(vec!["gpt-6.1-sol"]));
+    let offered = Arc::clone(&ids);
+    let server = tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            if read_request(&mut sock).await.is_none() {
+                continue;
+            }
+            let data: Vec<_> = offered
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .iter()
+                .map(|id| json!({"id": id}))
+                .collect();
+            let body = json!({"data": data}).to_string();
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(reply.as_bytes()).await;
+        }
+    });
+    let cell = Cell {
+        name: "varco".into(),
+        wire: Wire::OpenaiChat,
+        base_url,
+        auth: Auth::None,
+        headers: Vec::new(),
+        models: Vec::new(),
+        reasoning: Reasoning::default(),
+    };
+    let h = Harness::boot(
+        vec![cell],
+        None,
+        Default::default(),
+        Bodies::default(),
+        |_| {},
+    )
+    .await?;
+    assert_eq!(h.client.models(None).await?.len(), 1);
+    ids.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push("gpt-6.2-sol");
+    let models = h.client.models(None).await?;
+    assert!(models.iter().any(|m| m.model_id == "gpt-6.2-sol"));
+    let sid = h.session().await?;
+    let picked = ModelRef {
+        id: "gpt-6.2-sol".into(),
+        provider_id: "varco".into(),
+        variant: None,
+    };
+    h.client
+        .select_model(&plasma_protocol::ModelSelectionUpdate {
+            session_id: Some(sid.clone()),
+            model: Some(picked.clone()),
+            effort: None,
+        })
+        .await?;
+    assert_eq!(
+        h.client.session(&sid).await?.model,
+        Some(ModelRef {
+            variant: Some("high".into()),
+            ..picked
+        })
+    );
+    h.shutdown().await;
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn switching_models_changes_the_next_provider_request() -> Test {
+    let h = Harness::start_with(vec![text(&["one"]), text(&["two"])], |cfg| {
+        cfg.cells[0].models.push(Model {
+            id: "gpt-6.2-sol".into(),
+            ..Model::default()
+        });
+    })
+    .await?;
+    let mut ev = h.events().await?;
+    let sid = h.session().await?;
+    h.prompt(&sid, "p1", "first").await?;
+    until(&mut ev, "session.execution.succeeded").await?;
+    let first: Value = serde_json::from_str(&h.last_body())?;
+    assert_eq!(first["model"], "m");
+    h.client
+        .select_model(&plasma_protocol::ModelSelectionUpdate {
+            session_id: Some(sid.clone()),
+            model: Some(ModelRef {
+                id: "gpt-6.2-sol".into(),
+                provider_id: "fake".into(),
+                variant: None,
+            }),
+            effort: None,
+        })
+        .await?;
+    h.prompt(&sid, "p2", "second").await?;
+    until(&mut ev, "session.execution.succeeded").await?;
+    let second: Value = serde_json::from_str(&h.last_body())?;
+    assert_eq!(second["model"], "gpt-6.2-sol");
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn effort_is_a_model_variant_and_delivery_picks_steer_or_queue() -> Test {
     let h = Harness::start(vec![hang("partial")]).await?;
     let models = h.client.models(None).await?;

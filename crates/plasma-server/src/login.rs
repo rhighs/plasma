@@ -82,7 +82,6 @@ pub async fn handle(app: &App, op: &str, p: &[String], dir: &str, body: &Value) 
             }
             plasma_provider::save_key(app.k.cred_dir(), integration, key)
                 .map_err(|e| ApiErr(500, e.to_string()))?;
-            app.listed.lock().await.remove(integration);
             Ok(Value::Null)
         }
         "integration.custom.connect" => {
@@ -108,7 +107,6 @@ pub async fn handle(app: &App, op: &str, p: &[String], dir: &str, body: &Value) 
                     .map_err(|e| ApiErr(500, e.to_string()))?;
             }
             app.k.put_cell(cell);
-            app.listed.lock().await.remove(integration);
             Ok(Value::Null)
         }
         "integration.oauth.connect" => connect(app, integration, body),

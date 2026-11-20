@@ -1434,10 +1434,12 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
             }
         }
         Overlay::Models | Overlay::Effort => {
-            if !state.catalog.models.loaded {
-                state.catalog.models.begin();
-                if let Some(surface) = state.overlays.surface_mut(overlay) {
-                    surface.begin();
+            if overlay == Overlay::Models || !state.catalog.models.loaded {
+                if !state.catalog.models.loaded {
+                    state.catalog.models.begin();
+                    if let Some(surface) = state.overlays.surface_mut(overlay) {
+                        surface.begin();
+                    }
                 }
                 effects.push(Effect::FetchModels);
             }
