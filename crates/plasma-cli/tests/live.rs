@@ -2,30 +2,35 @@
 //! the config, starts or stops just that server, and the next model request
 //! carries the new tools. Everything runs under an isolated HOME.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use plasma_protocol::{Client, Endpoint, PromptRequest, SessionCreateRequest};
+use plasma_protocol::{Client, Endpoint, PermissionReply, PromptRequest, SessionCreateRequest};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
+const POLICY_SHELL: &str = "cat policy-input.txt";
+const POLICY_CALL: &str = "policy-shell";
+
 struct Srv {
-    child: Child,
+    _child: ServerChild,
     home: PathBuf,
     client: Client,
     bodies: Arc<Mutex<Vec<String>>>,
     _tmp: tempfile::TempDir,
 }
 
-impl Drop for Srv {
+struct ServerChild(Child);
+
+impl Drop for ServerChild {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let _ = self.0.kill();
+        let _ = self.0.wait();
     }
 }
 
@@ -70,16 +75,27 @@ async fn provider(bodies: Arc<Mutex<Vec<String>>>) -> R<String> {
                     "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
                 );
                 let request: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-                let read = request["messages"].to_string().contains("POLICY_READ")
-                    && request["messages"].as_array().is_some_and(|messages| {
-                        messages
-                            .last()
-                            .is_some_and(|message| message["role"] == "user")
+                let shell = request["messages"]
+                    .as_array()
+                    .and_then(|messages| messages.last())
+                    .is_some_and(|message| {
+                        message["role"] == "user"
+                            && message["content"]
+                                .as_str()
+                                .is_some_and(|text| text.contains("POLICY_SHELL:"))
                     });
-                let chunks = if read {
-                    vec![
-                        json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"policy-read","type":"function","function":{"name":"read","arguments":"{\"path\":\"private.txt\"}"}}]},"finish_reason":"tool_calls"}]}),
-                    ]
+                let chunks = if shell {
+                    vec![json!({"choices":[{
+                        "index":0,
+                        "delta":{"tool_calls":[{
+                            "index":0, "id":POLICY_CALL, "type":"function",
+                            "function":{
+                                "name":"shell",
+                                "arguments":json!({"command":POLICY_SHELL}).to_string()
+                            }
+                        }]},
+                        "finish_reason":"tool_calls"
+                    }]})]
                 } else {
                     vec![
                         json!({"choices":[{"index":0,"delta":{"content":"ok"}}]}),
@@ -142,11 +158,13 @@ async fn mcp_fake() -> R<String> {
 }
 
 async fn start() -> R<Srv> {
+    start_in(|root, _| Ok(root.join("work"))).await
+}
+
+async fn start_in(prepare: impl FnOnce(&Path, &Path) -> R<PathBuf>) -> R<Srv> {
     let tmp = tempfile::tempdir()?;
     let root = std::fs::canonicalize(tmp.path())?;
     let home = root.join("home");
-    let work = root.join("work");
-    std::fs::create_dir_all(&work)?;
     let bodies = Arc::new(Mutex::new(Vec::new()));
     let url = provider(Arc::clone(&bodies)).await?;
     let cell = home.join(".config/plasma/cells/fake");
@@ -159,17 +177,20 @@ async fn start() -> R<Srv> {
     )?;
     std::fs::create_dir_all(home.join(".plasma"))?;
     std::fs::write(home.join(".plasma/config.toml"), "model = \"fake/m\"\n")?;
-    let mut child = Command::new(env!("CARGO_BIN_EXE_plasma"))
-        .arg("serve")
-        .current_dir(&work)
-        .env("HOME", &home)
-        .env_remove("XDG_CONFIG_HOME")
-        .env_remove("XDG_DATA_HOME")
-        .env_remove("PLASMA_MODEL")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
+    let work = prepare(&root, &home)?;
+    std::fs::create_dir_all(&work)?;
+    let child = ServerChild(
+        Command::new(env!("CARGO_BIN_EXE_plasma"))
+            .arg("serve")
+            .current_dir(&work)
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", "/usr/bin:/bin")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?,
+    );
     let reg = home.join(".local/share/plasma/server.toml");
     let mut found = None;
     for _ in 0..200 {
@@ -185,11 +206,9 @@ async fn start() -> R<Srv> {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     let (url, password) = found.ok_or("the server did not register")?;
-    let _keep = child.stdout.take();
-    std::mem::forget(_keep);
     let client = Client::new(Endpoint::parse(&url)?.with_password(password))?;
     Ok(Srv {
-        child,
+        _child: child,
         home,
         client,
         bodies,
@@ -268,71 +287,137 @@ async fn turn(s: &Srv, text: &str) -> R<String> {
     Ok(body)
 }
 
+async fn policy_shell(s: &Srv, project: &str, expect_ask: bool) -> R<String> {
+    let id = s
+        .client
+        .create_session(&SessionCreateRequest {
+            location: Some(plasma_protocol::types::LocationRef {
+                directory: s.home.join(project).display().to_string(),
+            }),
+            ..SessionCreateRequest::default()
+        })
+        .await?
+        .id;
+    let prompt = format!("POLICY_SHELL:{project}");
+    let before = s.bodies.lock().map_err(|error| error.to_string())?.len();
+    s.client
+        .prompt(
+            &id,
+            &PromptRequest {
+                text: prompt.clone(),
+                files: vec![],
+                id: None,
+                delivery: None,
+            },
+        )
+        .await?;
+
+    tokio::time::timeout(Duration::from_secs(15), async {
+        let mut asked = false;
+        let mut next = before;
+        loop {
+            {
+                let bodies = s.bodies.lock().map_err(|error| error.to_string())?;
+                for body in &bodies[next..] {
+                    let request: Value = serde_json::from_str(body)?;
+                    let Some(messages) = request["messages"].as_array() else {
+                        continue;
+                    };
+                    if !messages.iter().any(|m| {
+                        m["role"] == "user"
+                            && m["content"]
+                                .as_str()
+                                .is_some_and(|text| text.contains(&prompt))
+                    }) {
+                        continue;
+                    }
+                    if let Some(result) = messages
+                        .iter()
+                        .find(|m| m["role"] == "tool" && m["tool_call_id"] == POLICY_CALL)
+                    {
+                        assert_eq!(
+                            asked, expect_ask,
+                            "{project}: unexpected policy result: {result}"
+                        );
+                        return Ok(result["content"]
+                            .as_str()
+                            .ok_or("missing shell result text")?
+                            .to_owned());
+                    }
+                }
+                next = bodies.len();
+            }
+            if !asked {
+                let requests = s.client.permissions(&id).await?;
+                if let Some(request) = requests.first() {
+                    assert!(
+                        expect_ask,
+                        "{project}: unexpected permission request: {request:?}"
+                    );
+                    assert_eq!(requests.len(), 1);
+                    assert_eq!(request.session_id, id);
+                    assert_eq!(request.action, "shell");
+                    assert_eq!(request.resources, [POLICY_SHELL]);
+                    s.client
+                        .reply_permission(&id, &request.id, PermissionReply::Reject, None)
+                        .await?;
+                    asked = true;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .map_err(|_| format!("{project}: timed out waiting for shell tool result"))?
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shared_daemon_enforces_each_projects_policy_at_tool_execution() -> R {
-    let s = start().await?;
-    let root = s.home.parent().ok_or("missing root")?;
-    let project_a = root.join("project-a");
-    let project_b = root.join("project-b");
-    for project in [&project_a, &project_b] {
-        std::fs::create_dir_all(project.join(".plasma"))?;
-    }
-    std::fs::write(
-        project_a.join(".plasma/config.toml"),
-        "[[rule]]\ntool='read'\npattern='private.txt'\naction='allow'\n",
-    )?;
-    std::fs::write(
-        project_b.join(".plasma/config.toml"),
-        "[[rule]]\ntool='read'\npattern='private.txt'\naction='deny'\n",
-    )?;
-    std::fs::write(project_a.join("private.txt"), "PUBLIC_A")?;
-    std::fs::write(project_b.join("private.txt"), "PRIVATE_B_SENTINEL")?;
-    let trusted = project_a
-        .join(".plasma")
-        .display()
-        .to_string()
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"");
-    std::fs::write(
-        s.home.join(".plasma/trusted.toml"),
-        format!("trusted = [\"{trusted}\"]\n"),
-    )?;
-    for (project, expected) in [(&project_a, "PUBLIC_A"), (&project_b, "denied:")] {
-        let id = s
-            .client
-            .create_session(&SessionCreateRequest {
-                location: Some(plasma_protocol::types::LocationRef {
-                    directory: project.display().to_string(),
-                }),
-                ..SessionCreateRequest::default()
-            })
-            .await?
-            .id;
-        let before = s.bodies.lock().map_err(|error| error.to_string())?.len();
-        s.client
-            .prompt(
-                &id,
-                &PromptRequest {
-                    text: "POLICY_READ".into(),
-                    files: vec![],
-                    id: None,
-                    delivery: None,
-                },
-            )
-            .await?;
-        until("tool result in followup", || async {
-            s.bodies
-                .lock()
-                .is_ok_and(|bodies| bodies.len() >= before + 2)
-        })
-        .await?;
-        let bodies = s.bodies.lock().map_err(|error| error.to_string())?;
-        assert!(
-            bodies[before + 1].contains(expected),
-            "{}",
-            bodies[before + 1]
+    let s = start_in(|_, home| {
+        let mut trusted = String::new();
+        for (name, action, trust) in [
+            ("project-a", Some("allow"), true),
+            ("project-b", Some("deny"), true),
+            ("no-allow", None, true),
+            ("untrusted", Some("allow"), false),
+        ] {
+            let project = home.join(name);
+            std::fs::create_dir_all(project.join(".plasma"))?;
+            let rules = action.map_or_else(String::new, |action| {
+                format!("[[rule]]\ntool='shell'\npattern='{POLICY_SHELL}'\naction='{action}'\n")
+            });
+            std::fs::write(project.join(".plasma/config.toml"), rules)?;
+            std::fs::write(
+                project.join("policy-input.txt"),
+                format!("SHELL_FIXTURE:{name}\n"),
+            )?;
+            if trust {
+                trusted.push_str(&std::fs::canonicalize(&project)?.display().to_string());
+                trusted.push('\n');
+            }
+        }
+        // Trust entries are canonical project roots, not their .plasma directories.
+        std::fs::write(home.join(".plasma/trusted"), trusted)?;
+        Ok(home.join("project-a"))
+    })
+    .await?;
+
+    let allowed = policy_shell(&s, "project-a", false).await?;
+    assert!(allowed.contains("SHELL_FIXTURE:project-a"), "{allowed}");
+    assert!(allowed.trim_end().ends_with("Exit code: 0"), "{allowed}");
+
+    for (project, expect_ask, reason) in [
+        ("project-b", false, "a permission rule denies"),
+        ("no-allow", true, "the user refused"),
+        ("untrusted", true, "the user refused"),
+    ] {
+        let result = policy_shell(&s, project, expect_ask).await?;
+        assert_eq!(
+            result,
+            format!("denied: {reason} shell on {POLICY_SHELL}"),
+            "{project}"
         );
-        assert!(!bodies[before + 1].contains("PRIVATE_B_SENTINEL"));
+        assert!(!result.contains("SHELL_FIXTURE:"), "{project}: {result}");
     }
     Ok(())
 }
