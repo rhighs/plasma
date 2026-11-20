@@ -3423,7 +3423,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
 
 fn clear_retry_notice(state: &mut AppState, session_id: &str, message_id: Option<&str>) {
     if state.active_session() == Some(session_id)
-        && state.retry_notice.as_ref().is_some_and(|(retry_id, _)| {
+        && state.retry_notice.as_ref().is_none_or(|(retry_id, _)| {
             message_id.is_none()
                 || retry_id.as_deref().is_none()
                 || retry_id.as_deref() == message_id
