@@ -1,4 +1,5 @@
 use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
@@ -6,6 +7,7 @@ use futures_util::stream::{FuturesUnordered, StreamExt};
 use plasma_store::{Event, NewEvent};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
+use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use crate::js::{self, Msg, Settle};
@@ -43,10 +45,47 @@ pub struct Start {
 }
 
 /// Pause stops at the next `agent()` boundary; cancel stops in-flight calls too.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Control {
     pub pause: CancellationToken,
     pub cancel: CancellationToken,
+    steps: mpsc::UnboundedSender<StepCmd>,
+    inbox: Arc<Mutex<Option<mpsc::UnboundedReceiver<StepCmd>>>>,
+}
+
+/// What `Control::step` does to one running `agent()` call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepAction {
+    /// Stop the call; `agent()` resolves to null.
+    Skip,
+    /// Stop the call and run it again as a new attempt.
+    Restart,
+}
+
+type StepCmd = (String, StepAction, oneshot::Sender<Result<(), String>>);
+
+impl Default for Control {
+    fn default() -> Self {
+        let (steps, inbox) = mpsc::unbounded_channel();
+        Self {
+            pause: CancellationToken::new(),
+            cancel: CancellationToken::new(),
+            steps,
+            inbox: Arc::new(Mutex::new(Some(inbox))),
+        }
+    }
+}
+
+impl Control {
+    /// Skips or restarts the running `agent()` call `key`, once its current attempt has stopped.
+    pub async fn step(&self, key: &str, action: StepAction) -> Result<(), String> {
+        let (tx, rx) = oneshot::channel();
+        self.steps
+            .send((key.to_owned(), action, tx))
+            .map_err(|_| "the workflow run is not running".to_owned())?;
+        rx.await
+            .map_err(|_| "the workflow run stopped".to_owned())?
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -148,6 +187,7 @@ pub async fn run(runner: &dyn Runner, start: Start, history: &[Event], ctl: Cont
                 d.journal
                     .insert(key, e.data.get("value").cloned().unwrap_or(Value::Null));
             }
+            kind::STEP_CANCELLED => d.spent += n("input") + n("output"),
             kind::STEP_FAILED => {
                 d.spent += n("input") + n("output");
                 if completed && let Some(error) = e.data.get("error").and_then(Value::as_str) {
@@ -197,6 +237,14 @@ pub async fn run(runner: &dyn Runner, start: Start, history: &[Event], ctl: Cont
     let mut seen: HashMap<String, u32> = HashMap::new();
     let mut index = 0u32;
     let mut paused = false;
+    let mut steps = ctl
+        .inbox
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+        .unwrap_or_else(|| mpsc::unbounded_channel().1);
+    let mut acting: HashMap<u32, (StepAction, oneshot::Sender<Result<(), String>>)> =
+        HashMap::new();
     // Replaying recorded calls repeats the logs written around them; up to the recorded count, they are skipped
     // until the first call that runs anew.
     let mut replay = !d.journal.is_empty();
@@ -215,8 +263,46 @@ pub async fn run(runner: &dyn Runner, start: Start, history: &[Event], ctl: Cont
                 paused = true;
                 Ok(None)
             }
+            Some((key, action, reply)) = steps.recv() => {
+                let running = tokens
+                    .iter()
+                    .find(|(id, (_, k))| *k == key && !acting.contains_key(*id))
+                    .map(|(id, (t, _))| (*id, t.clone()));
+                match running {
+                    Some(_) if paused && action == StepAction::Restart => {
+                        let _ = reply.send(Err("the workflow run is pausing".into()));
+                    }
+                    Some((id, t)) => {
+                        t.cancel();
+                        acting.insert(id, (action, reply));
+                    }
+                    None => {
+                        let _ = reply.send(Err(format!("agent {key} is not running")));
+                    }
+                }
+                Ok(None)
+            }
             Some((id, call, n, used, res)) = flight.next(), if !flight.is_empty() => {
                 tokens.remove(&id);
+                if let Some((action, reply)) = acting.remove(&id) {
+                    // The stopped attempt's output, if it finished anyway, is dropped.
+                    let used = res.as_ref().map_or(used, |out| add(used, out.usage));
+                    let done = match action {
+                        StepAction::Skip => d.skipped(&call, used).await.map(|()| {
+                            settle(id, Ok(Value::Null.to_string()), d.spent);
+                        }),
+                        StepAction::Restart => match d.cancelled(&call.key, used).await {
+                            Ok(()) => d.begin(&call).await.map(|()| {
+                                let t = CancellationToken::new();
+                                tokens.insert(id, (t.clone(), call.key.clone()));
+                                flight.push(dispatch(runner, id, call.clone(), 0, Usage::default(), call, t));
+                            }),
+                            Err(e) => Err(e),
+                        },
+                    };
+                    let _ = reply.send(done.clone());
+                    done.map(|()| None)
+                } else {
                 match res {
                     Ok(out) => {
                         let used = add(used, out.usage);
@@ -258,6 +344,7 @@ pub async fn run(runner: &dyn Runner, start: Start, history: &[Event], ctl: Cont
                         settle(id, Err(e), d.spent);
                         None
                     }),
+                }
                 }
             }
             Some((id, call, res)) = effects.flight.next(), if !effects.flight.is_empty() => {
@@ -370,18 +457,7 @@ pub async fn run(runner: &dyn Runner, start: Start, history: &[Event], ctl: Cont
             let Some((id, c)) = queue.pop_front() else {
                 break;
             };
-            let attempt = d.attempts.entry(c.key.clone()).or_insert(0);
-            *attempt += 1;
-            let started = ev(
-                &d.id,
-                kind::STEP_STARTED,
-                json!({
-                    "key": c.key, "index": c.index, "label": c.label, "phase": c.phase,
-                    "prompt": c.prompt, "agent": c.subagent_type, "model": c.model,
-                    "isolation": c.isolation, "attempt": *attempt,
-                }),
-            );
-            if let Err(e) = d.record(vec![started]).await {
+            if let Err(e) = d.begin(&c).await {
                 d.stop(&mut tokens, &mut flight, &mut effects).await;
                 return d.fail(e).await;
             }
@@ -436,6 +512,45 @@ impl Driver<'_> {
             .await?;
         self.spent += tokens(used);
         self.journal.insert(c.key.clone(), v.clone());
+        Ok(())
+    }
+
+    /// Records the next attempt of `c` as started.
+    async fn begin(&mut self, c: &AgentCall) -> Result<(), String> {
+        let attempt = self.attempts.entry(c.key.clone()).or_insert(0);
+        *attempt += 1;
+        let started = ev(
+            &self.id,
+            kind::STEP_STARTED,
+            json!({
+                "key": c.key, "index": c.index, "label": c.label, "phase": c.phase,
+                "prompt": c.prompt, "agent": c.subagent_type, "model": c.model,
+                "isolation": c.isolation, "attempt": *attempt,
+            }),
+        );
+        self.record(vec![started]).await
+    }
+
+    async fn skipped(&mut self, c: &AgentCall, used: Usage) -> Result<(), String> {
+        self.record(vec![ev(
+            &self.id,
+            kind::STEP_FINISHED,
+            json!({ "key": c.key, "value": Value::Null, "skipped": true, "usage": used }),
+        )])
+        .await?;
+        self.spent += tokens(used);
+        self.journal.insert(c.key.clone(), Value::Null);
+        Ok(())
+    }
+
+    async fn cancelled(&mut self, key: &str, used: Usage) -> Result<(), String> {
+        self.record(vec![ev(
+            &self.id,
+            kind::STEP_CANCELLED,
+            json!({ "key": key, "usage": used }),
+        )])
+        .await?;
+        self.spent += tokens(used);
         Ok(())
     }
 

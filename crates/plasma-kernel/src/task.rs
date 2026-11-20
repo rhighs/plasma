@@ -203,7 +203,13 @@ impl Kernel {
             ));
         }
         if !t.done() {
-            return Err(Error::Busy(t.session_id));
+            return match self.restart_workflow_task(task_id).await? {
+                Some(id) => self
+                    .task(&id)
+                    .await?
+                    .ok_or_else(|| Error::Agent(format!("unknown task {id}"))),
+                None => Err(Error::Busy(t.session_id)),
+            };
         }
         let now = now();
         t.attempt += 1;
@@ -362,7 +368,7 @@ impl Kernel {
         }
     }
 
-    async fn start_task(
+    pub(crate) async fn start_task(
         &self,
         parent: &str,
         spec: AgentSpec,
@@ -455,7 +461,11 @@ impl Kernel {
         Ok((t, token))
     }
 
-    async fn finish_task(&self, t: Task, token: CancellationToken) -> Result<AgentResult> {
+    pub(crate) async fn finish_task(
+        &self,
+        t: Task,
+        token: CancellationToken,
+    ) -> Result<AgentResult> {
         let mut rx = self.subscribe();
         let rid = format!("task:{}:{}", t.id, t.attempt);
         let res = match self.prompt(&t.session_id, &rid, &t.prompt).await {

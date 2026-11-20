@@ -65,6 +65,11 @@ async fn http_pages_match_the_full_transcript_without_providers() -> Test {
     let reader = store.reader()?;
     let expected = view::messages(&reader.messages("s")?.val, &reader.aggregate("s")?);
     assert_eq!(expected.len(), 244);
+    let hooks: Vec<_> = expected
+        .iter()
+        .filter_map(|m| m["id"].as_str()?.strip_prefix("msg_aclp_"))
+        .collect();
+    assert_eq!(hooks, ["hook3", "hook2", "hook1", "hook0"]);
     assert!(
         expected
             .iter()

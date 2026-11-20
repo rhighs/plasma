@@ -1424,6 +1424,7 @@ pub const UNSUPPORTED: &[&str] = &[
     "integration.command.connect",
     "integration.command.status",
     "workflow.skip",
+    "workflow.save",
 ];
 
 /// Whether the server answers an operation.

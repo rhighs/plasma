@@ -43,6 +43,8 @@ pub struct Connection {
     frozen_at: Option<f64>,
     connected_once: bool,
     seen: SeenEvents,
+    resync_pending: bool,
+    resynced_at: Option<f64>,
 }
 
 impl Default for Connection {
@@ -55,6 +57,8 @@ impl Default for Connection {
             frozen_at: None,
             connected_once: false,
             seen: SeenEvents::default(),
+            resync_pending: false,
+            resynced_at: None,
         }
     }
 }
@@ -106,6 +110,9 @@ impl Connection {
         self.error = None;
         self.frozen_at = None;
         self.connected_once = true;
+        if !was_connected {
+            self.resync_pending = false;
+        }
         !was_connected
     }
 
@@ -140,7 +147,31 @@ impl Connection {
     pub(crate) fn record_event(&mut self, event_id: &str) -> bool {
         self.seen.insert(event_id)
     }
+
+    /// Note that an event was lost, so retained history needs a resync.
+    pub(crate) fn lose_event(&mut self) {
+        self.resync_pending = true;
+    }
+
+    /// Whether a pending resync runs now. Live streams resync at most once per
+    /// `RESYNC_INTERVAL_MS`, so a run of junk frames never becomes a refetch
+    /// loop; a deferred one runs on a later tick.
+    pub(crate) fn take_resync(&mut self) -> bool {
+        if !self.resync_pending
+            || self.status != ConnectionStatus::Connected
+            || self
+                .resynced_at
+                .is_some_and(|at| self.now - at < RESYNC_INTERVAL_MS)
+        {
+            return false;
+        }
+        self.resync_pending = false;
+        self.resynced_at = Some(self.now);
+        true
+    }
 }
+
+const RESYNC_INTERVAL_MS: f64 = 1000.0;
 
 #[derive(Debug, Clone, Default)]
 struct SeenEvents {

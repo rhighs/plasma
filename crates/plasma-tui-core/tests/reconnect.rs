@@ -397,3 +397,52 @@ fn a_turn_that_fails_outside_a_step_says_why_in_the_transcript() -> Test {
     assert_eq!(notices, ["turn failed: unable to open database file"]);
     Ok(())
 }
+
+fn message_fetches(effects: &[Effect]) -> usize {
+    effects
+        .iter()
+        .filter(|effect| matches!(effect, Effect::FetchMessages { .. }))
+        .count()
+}
+
+#[test]
+fn lost_events_resync_history_at_a_bounded_rate() -> Test {
+    let mut state = ready();
+    update(&mut state, Msg::Tick { now: 5000.0 });
+    let invalid = event(
+        "evt_bad_1",
+        "session.step.ended",
+        5000.0,
+        serde_json::json!({ "sessionID": 7 }),
+    )?;
+    assert_eq!(message_fetches(&send(&mut state, invalid)), 1);
+
+    let mut burst = 0;
+    for n in 0..50 {
+        burst += message_fetches(&send(
+            &mut state,
+            event(
+                &format!("client-reset:{n}"),
+                "stream.reset",
+                0.0,
+                serde_json::Value::Null,
+            )?,
+        ));
+    }
+    assert_eq!(burst, 0, "junk inside one interval waits");
+    assert_eq!(
+        message_fetches(&update(&mut state, Msg::Tick { now: 5500.0 })),
+        0
+    );
+    assert_eq!(
+        message_fetches(&update(&mut state, Msg::Tick { now: 6000.0 })),
+        1,
+        "the deferred resync still runs"
+    );
+    assert_eq!(
+        message_fetches(&update(&mut state, Msg::Tick { now: 9000.0 })),
+        0,
+        "nothing left to resync"
+    );
+    Ok(())
+}
