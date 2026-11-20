@@ -5,7 +5,7 @@
 //! so a CJK character or an emoji cluster never splits across lines, and a code
 //! line is clipped with an overflow marker instead of wrapped.
 
-use crate::sanitise::{is_clean, one_line, sanitise};
+use crate::sanitise::{is_clean, sanitise};
 use crate::theme::{TextRole, Theme};
 use plasma_tui_core::goal::{GoalFooter, GoalState};
 use ratatui::layout::Rect;
