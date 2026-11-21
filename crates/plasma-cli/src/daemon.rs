@@ -9,6 +9,8 @@ use crate::{Loaded, now_ms, probe};
 
 const READY: Duration = Duration::from_secs(15);
 const LOG_CAP: u64 = 5 << 20;
+/// How long `status` waits for a server that is busy but alive.
+const PROBE: Duration = Duration::from_secs(5);
 
 pub struct Reg {
     pub url: String,
@@ -332,6 +334,13 @@ pub async fn status(l: &Loaded) -> String {
     let Some(r) = read(&l.paths.registration()).filter(|r| r.pid.is_some_and(alive)) else {
         return "not running (starts with the next `plasma`)".into();
     };
+    report(&r, PROBE).await
+}
+
+/// The line starts with `answering <latency>` or `not answering (<why>)`, then
+/// the registered server. The latency is how long a probe took, so a busy host
+/// shows as seconds, not as an outage; only `not answering` is a failed probe.
+async fn report(r: &Reg, probe: Duration) -> String {
     let mut s = format!("pid {} at {}", r.pid.unwrap_or(0), r.url);
     if let Some(t) = r.started {
         let secs = now_ms().saturating_sub(t) / 1000;
@@ -344,15 +353,33 @@ pub async fn status(l: &Loaded) -> String {
     let client = ep
         .ok()
         .and_then(|e| plasma_protocol::Client::new(e).ok())
-        .map(|c| c.with_timeout(Duration::from_secs(1)));
-    match client {
-        Some(c) => match c.active_sessions().await {
-            Ok(a) => s.push_str(&format!(", {} running", a.len())),
-            Err(_) => s.push_str(", not answering"),
-        },
-        None => s.push_str(", not answering"),
+        .map(|c| c.with_timeout(probe));
+    let Some(c) = client else {
+        return format!("not answering (the registration is unusable), {s}");
+    };
+    let sent = Instant::now();
+    match c.active_sessions().await {
+        Ok(a) => format!(
+            "answering {}, {s}, {} running",
+            took(sent.elapsed()),
+            a.len()
+        ),
+        Err(plasma_protocol::Error::Retryable(m)) if m.ends_with("did not answer in time") => {
+            format!("not answering (no answer in {}), {s}", took(probe))
+        }
+        Err(plasma_protocol::Error::Retryable(m)) if m.ends_with("is not reachable") => {
+            format!("not answering (not reachable), {s}")
+        }
+        Err(e) => format!("not answering ({e}), {s}"),
     }
-    s
+}
+
+fn took(d: Duration) -> String {
+    if d < Duration::from_secs(1) {
+        format!("{}ms", d.as_millis())
+    } else {
+        format!("{:.1}s", d.as_secs_f64())
+    }
 }
 
 fn up(s: u64) -> String {
@@ -434,6 +461,78 @@ mod tests {
             Some(2 * 86400 + 3 * 3600 + 245)
         );
         assert_eq!(super::elapsed("1:2:3:4"), None);
+        Ok(())
+    }
+
+    /// Answers `GET /api/session/active` after `delay`, or never.
+    async fn registered(
+        delay: Option<std::time::Duration>,
+    ) -> Result<super::Reg, Box<dyn std::error::Error>> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}/", listener.local_addr()?);
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                    let mut buf = [0u8; 4096];
+                    let _ = sock.read(&mut buf).await;
+                    match delay {
+                        Some(d) => tokio::time::sleep(d).await,
+                        None => std::future::pending().await,
+                    }
+                    let _ = sock
+                        .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 11\r\nconnection: close\r\n\r\n{\"data\":{}}")
+                        .await;
+                });
+            }
+        });
+        Ok(super::Reg {
+            url,
+            password: "synthetic".into(),
+            yolo: false,
+            pid: Some(std::process::id()),
+            started: Some(crate::now_ms() - 5_000),
+            exe: None,
+        })
+    }
+
+    fn states(line: &str) -> Vec<&str> {
+        line.split(' ').take(3).collect()
+    }
+
+    #[tokio::test]
+    async fn the_server_line_tells_a_slow_answer_from_a_timeout_and_from_a_refusal()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::time::Duration;
+        let probe = Duration::from_secs(3);
+        let r = registered(Some(Duration::ZERO)).await?;
+        let line = super::report(&r, probe).await;
+        assert_eq!(states(&line)[0], "answering", "{line}");
+        assert!(line.contains(&format!(", pid {} at {}, up ", std::process::id(), r.url)));
+        assert!(line.ends_with(", 0 running"), "{line}");
+
+        let r = registered(Some(Duration::from_millis(1200))).await?;
+        let line = super::report(&r, probe).await;
+        assert_eq!(states(&line)[0], "answering", "{line}");
+        assert!(line.starts_with("answering 1."), "{line}");
+
+        let r = registered(None).await?;
+        let line = super::report(&r, Duration::from_millis(300)).await;
+        assert_eq!(states(&line), ["not", "answering", "(no"], "{line}");
+        assert!(
+            line.starts_with("not answering (no answer in 300ms), pid "),
+            "{line}"
+        );
+
+        let r = registered(None).await?;
+        let gone = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}/", gone.local_addr()?);
+        drop(gone);
+        let line = super::report(&super::Reg { url, ..r }, probe).await;
+        assert!(
+            line.starts_with("not answering (not reachable), pid "),
+            "{line}"
+        );
         Ok(())
     }
 }
