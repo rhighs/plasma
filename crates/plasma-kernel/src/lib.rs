@@ -1943,7 +1943,7 @@ fn recover(store: &mut Store, resumed: &HashSet<String>) -> Result<Vec<(String, 
             .iter()
             .filter(|e| e.kind == kind::PROMPT_QUEUED)
         {
-            let Some(r) = rid(e).filter(|r| !done.contains(r)) else {
+            let Some(r) = rid(e).filter(|r| !done.contains(r) && !settled(&read, &s.id, r)) else {
                 continue;
             };
             let Some(text) = e.data.get("text").and_then(Value::as_str) else {
@@ -1983,6 +1983,22 @@ fn recover(store: &mut Store, resumed: &HashSet<String>) -> Result<Vec<(String, 
         }
     }
     Ok(queued)
+}
+
+/// Whether the receipt of a prompt is terminal, such as the rejection of one
+/// whose turn failed before it got a message. Replaying it would run a prompt
+/// the client already shows as failed. A receipt that cannot be read is not
+/// terminal, so one corrupt row cannot stop the server from opening.
+fn settled(read: &Reader, sid: &str, rid: &str) -> bool {
+    match read.input(sid, rid) {
+        Ok(snap) => snap
+            .val
+            .is_some_and(|r| matches!(r["state"].as_str(), Some("rejected" | "consumed"))),
+        Err(e) => {
+            log::warn!("could not read the receipt of prompt {rid} of session {sid}: {e}");
+            false
+        }
+    }
 }
 
 /// The inputs a restart left `delivered` in `s`: those of a session running

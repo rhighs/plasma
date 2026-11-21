@@ -23,7 +23,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    AgentSpec, Error, Invocation, Job, Kernel, Lifecycle, Pending, Resolved, Result, agent,
+    AgentSpec, Error, Invocation, Job, Kernel, Lifecycle, Pending, Resolved, Result, Signal, agent,
     compact, ev, id, kind, model_ref, prompt, session_errors, session_inspect, session_resume,
     skill, skills,
 };
@@ -130,12 +130,43 @@ pub(crate) struct Recorded {
     finished: bool,
 }
 
-/// Live signal: a turn failed and its end could not be written, so a waiter
-/// stops waiting for a `turn.finished` that will not come.
-pub(crate) const UNRECORDED: &str = "turn.unrecorded";
+/// Live signal: the end of a turn could not be written, so a waiter stops
+/// waiting for a `turn.finished` that will not come.
+const UNRECORDED: &str = "turn.unrecorded";
 
-/// Tries, with doubled waits from [`END_WAIT`], to write the end of a failed
-/// turn before giving up.
+/// The failure an [`UNRECORDED`] signal reports to a waiter on `child`. The
+/// signal belongs to the waiter's turn when it names that turn, else when it
+/// names the request that started it, so a turn queued ahead of the waiter's
+/// cannot end the wait.
+pub(crate) fn unrecorded(
+    sig: &Signal,
+    child: &str,
+    turn: Option<&str>,
+    rid: Option<&str>,
+) -> Option<String> {
+    let Signal::Live {
+        session_id,
+        kind: UNRECORDED,
+        data,
+        ..
+    } = sig
+    else {
+        return None;
+    };
+    let ours = match turn {
+        Some(turn) => data["turn_id"] == turn,
+        None => data["request_id"].as_str() == rid,
+    };
+    (session_id == child && ours).then(|| {
+        format!(
+            "the agent's turn could not be recorded: {}",
+            data["error"].as_str().unwrap_or("unknown error")
+        )
+    })
+}
+
+/// Tries, with doubled waits from [`END_WAIT`], to write the end of a turn
+/// before giving up.
 const END_TRIES: u32 = 6;
 const END_WAIT: Duration = Duration::from_millis(50);
 
@@ -328,7 +359,7 @@ impl Kernel {
         if let Err(e) = self.finish_inputs(sid, turn_id).await {
             self.error(sid, &e.to_string());
         }
-        self.append(vec![
+        self.append_ending(vec![
             ev(sid, kind::TURN_FINISHED, done),
             ev(sid, kind::SESSION_UPDATED, json!({ "status": "idle" })),
         ])
@@ -373,10 +404,11 @@ impl Kernel {
     }
 
     /// Ends a turn that `turn` could not, so no waiter, task or session stays
-    /// open on it: the turn is recorded failed, and one that never started as
-    /// started and failed, with the receipt of the prompt that never got a
-    /// message. A store that stays unwritable is retried, then reported live
-    /// so waiters give up; a restart recovers from what the log holds.
+    /// open on it. One that never started is recorded as started and failed,
+    /// with the receipt of the prompt that never got a message. One that
+    /// started already had its end retried by `turn`, and is never rewritten
+    /// here as a failure. An end the store will not take is reported live, so
+    /// waiters give up; a restart recovers from what the log holds.
     async fn end_failed(
         &self,
         sid: &str,
@@ -392,51 +424,37 @@ impl Kernel {
             run.cancel = None;
         }
         let cause = FailureCause::from(e);
-        let mut evs = Vec::new();
-        if !recorded.started {
-            evs.push(ev(
+        if recorded.started {
+            log::error!("could not record the end of turn {turn_id} of session {sid}: {e}");
+        } else {
+            let mut evs = vec![ev(
                 sid,
                 kind::TURN_STARTED,
                 json!({ "turn_id": turn_id, "request_id": rid }),
-            ));
+            )];
             evs.extend(rid.map(|rid| crate::input::failed(sid, rid, turn_id, &cause.message)));
+            evs.push(ev(
+                sid,
+                kind::TURN_FINISHED,
+                json!({ "turn_id": turn_id, "reason": "failed", "error": cause.message, "retryable": cause.retryable, "cause": cause }),
+            ));
+            match self.append_ending(evs).await {
+                Ok(()) => return,
+                Err(err) => {
+                    log::error!(
+                        "could not record the end of turn {turn_id} of session {sid}: {err}"
+                    );
+                }
+            }
         }
-        evs.push(ev(
+        self.live(
             sid,
-            kind::TURN_FINISHED,
-            json!({ "turn_id": turn_id, "reason": "failed", "error": cause.message, "retryable": cause.retryable, "cause": cause }),
-        ));
-        if recorded.started {
-            evs.push(ev(sid, kind::SESSION_UPDATED, json!({ "status": "idle" })));
-        }
-        if let Err(err) = self.append_ending(evs).await {
-            log::error!("could not record the end of turn {turn_id} of session {sid}: {err}");
-            self.live(
-                sid,
-                UNRECORDED,
-                json!({ "turn_id": turn_id, "error": cause.message }),
-            );
-            return;
-        }
-        if recorded.started {
-            self.emit(
-                sid,
-                Lifecycle::RunFinished(RunFinishedParams {
-                    session_id: sid.to_owned(),
-                    run_id: Some(turn_id.to_owned()),
-                    agent_id: None,
-                    outcome: RunCompletion::Failed {
-                        error: Some(Failure {
-                            message: cause.message,
-                            code: cause.status.map(|status| status.to_string()),
-                        }),
-                        output: None,
-                    },
-                }),
-            );
-        }
+            UNRECORDED,
+            json!({ "turn_id": turn_id, "request_id": rid, "error": cause.message }),
+        );
     }
 
+    /// Appends the end of a turn, retrying a store that refuses it.
     async fn append_ending(&self, evs: Vec<NewEvent>) -> Result<()> {
         let mut wait = END_WAIT;
         let mut tries = 1;
@@ -445,7 +463,7 @@ impl Kernel {
                 Ok(_) => return Ok(()),
                 Err(Error::Stopped) => return Err(Error::Stopped),
                 Err(e) if tries >= END_TRIES => return Err(e),
-                Err(e) => log::warn!("retrying the end of a failed turn: {e}"),
+                Err(e) => log::warn!("retrying the end of a turn: {e}"),
             }
             tokio::time::sleep(wait).await;
             wait *= 2;
@@ -2282,4 +2300,47 @@ fn tool_part(
         "tool",
         json!({ "call_id": c.id, "name": c.name, "input": input, "status": status, "output": output }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn live(session: &str, kind: &'static str, data: Value) -> Signal {
+        Signal::Live {
+            after: 0,
+            session_id: session.into(),
+            kind,
+            data,
+        }
+    }
+
+    #[test]
+    fn an_unrecorded_turn_fails_only_the_wait_that_follows_it() {
+        let sig = live(
+            "child",
+            UNRECORDED,
+            json!({ "turn_id": "t1", "request_id": "r1", "error": "disk full" }),
+        );
+        let msg = unrecorded(&sig, "child", None, Some("r1")).unwrap_or_default();
+        assert!(msg.contains("could not be recorded") && msg.contains("disk full"));
+        assert!(unrecorded(&sig, "child", Some("t1"), Some("other")).is_some());
+        assert!(unrecorded(&sig, "child", None, Some("r2")).is_none());
+        assert!(unrecorded(&sig, "child", None, None).is_none());
+        assert!(unrecorded(&sig, "child", Some("t2"), Some("r1")).is_none());
+        assert!(unrecorded(&sig, "other", None, Some("r1")).is_none());
+        let unnamed = live(
+            "child",
+            UNRECORDED,
+            json!({ "turn_id": "t3", "request_id": null }),
+        );
+        assert!(unrecorded(&unnamed, "child", None, None).is_some());
+        assert!(unrecorded(&unnamed, "child", None, Some("r1")).is_none());
+    }
+
+    #[test]
+    fn only_the_unrecorded_signal_counts() {
+        let other = live("child", "part.delta", json!({ "turn_id": "t1" }));
+        assert!(unrecorded(&other, "child", Some("t1"), None).is_none());
+    }
 }

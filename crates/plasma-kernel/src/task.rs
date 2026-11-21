@@ -18,7 +18,7 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::notify::Note;
-use crate::turn::UNRECORDED;
+use crate::turn::unrecorded;
 use crate::{Error, Job, Kernel, NewSession, Result, Signal, agent, ev, id, kind, now};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -491,7 +491,10 @@ impl Kernel {
         let (mut rx, after) = self.watch();
         let rid = format!("task:{}:{}", t.id, t.attempt);
         let res = match self.prompt(&t.session_id, &rid, &t.prompt).await {
-            Ok(_) => self.wait_turn(&t.session_id, &mut rx, after, &token).await,
+            Ok(_) => {
+                self.wait_turn(&t.session_id, &mut rx, after, Some(&rid), &token)
+                    .await
+            }
             Err(e) => Err(e),
         };
         self.settle(t, res).await
@@ -532,7 +535,9 @@ impl Kernel {
         }
         let (mut rx, after) = self.watch();
         self.admit(&t.session_id, Job::default())?;
-        let res = self.wait_turn(&t.session_id, &mut rx, after, &token).await;
+        let res = self
+            .wait_turn(&t.session_id, &mut rx, after, None, &token)
+            .await;
         self.settle(t, res).await
     }
 
@@ -588,12 +593,15 @@ impl Kernel {
     /// stops the child and still waits for a running turn to record its end.
     /// The bus is shared by every session, so a receiver that lags may have
     /// lost the end; the store then says whether it happened. A read that
-    /// fails is logged and the wait goes on, since the child still runs.
+    /// fails is logged and the wait goes on, since the child still runs. A
+    /// turn the store could not record fails the wait only when `rid`, the
+    /// request the wait follows, started it.
     async fn wait_turn(
         &self,
         child: &str,
         rx: &mut broadcast::Receiver<Signal>,
         after: i64,
+        rid: Option<&str>,
         token: &CancellationToken,
     ) -> Result<String> {
         let mut stopping = false;
@@ -608,22 +616,16 @@ impl Kernel {
                 }
                 r = rx.recv() => r,
             };
+            if let Ok(sig) = &sig
+                && let Some(msg) = unrecorded(sig, child, None, rid)
+            {
+                return Err(Error::Agent(msg));
+            }
             match sig {
                 Ok(Signal::Durable(e))
                     if e.aggregate_id == child && e.kind == kind::TURN_FINISHED =>
                 {
                     return Ok(reason(&e));
-                }
-                Ok(Signal::Live {
-                    session_id,
-                    kind: UNRECORDED,
-                    data,
-                    ..
-                }) if session_id == child => {
-                    return Err(Error::Agent(format!(
-                        "the agent failed and the failure could not be recorded: {}",
-                        data["error"].as_str().unwrap_or("unknown error")
-                    )));
                 }
                 Err(broadcast::error::RecvError::Lagged(_)) => {
                     match self.turn_end(child, after).await {

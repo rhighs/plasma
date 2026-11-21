@@ -7,6 +7,7 @@ use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
 use crate::task::{self, Task, reason};
+use crate::turn::unrecorded;
 use crate::{Admission, Error, Kernel, Result, Signal, id, kind, now};
 
 pub(crate) const NAME: &str = "session_resume";
@@ -264,10 +265,16 @@ impl Kernel {
                 }
             }
             loop {
-                match tokio::select! {
+                let signal = tokio::select! {
                     () = token.cancelled() => return Ok(("cancelled", Some("Stopped following the session".into()))),
                     signal = rx.recv() => signal,
-                } {
+                };
+                if let Ok(sig) = &signal
+                    && let Some(msg) = unrecorded(sig, &child, turn.as_deref(), Some(&rid))
+                {
+                    return Ok(("failed", Some(msg)));
+                }
+                match signal {
                     Ok(Signal::Durable(e)) if e.aggregate_id == child => break,
                     Err(broadcast::error::RecvError::Lagged(_)) => break,
                     Err(broadcast::error::RecvError::Closed) => return Err(Error::Stopped),

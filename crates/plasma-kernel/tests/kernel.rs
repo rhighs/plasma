@@ -6516,12 +6516,8 @@ async fn a_background_agent_fails_when_its_turn_cannot_open_a_reader() -> Test {
 
 /// Corrupts the session's own creation record as its prompt is queued, so
 /// the turn that prompt starts cannot read the session before `turn.started`.
-fn corrupt_on_prompt(children_only: bool) -> String {
-    let scope = if children_only {
-        "AND (SELECT parent_id FROM sessions WHERE id = NEW.aggregate_id) IS NOT NULL"
-    } else {
-        ""
-    };
+/// `scope` is a further condition on the new row.
+fn corrupt_on_prompt(scope: &str) -> String {
     format!(
         "CREATE TRIGGER corrupt_session AFTER INSERT ON events
          WHEN NEW.type = 'prompt.queued' {scope}
@@ -6532,13 +6528,19 @@ fn corrupt_on_prompt(children_only: bool) -> String {
     )
 }
 
-/// Makes the store refuse the end of every child turn, as a failing disk does.
-const REFUSE_CHILD_END: &str = "CREATE TRIGGER refuse_child_end BEFORE INSERT ON events
-    WHEN NEW.type = 'turn.finished'
-        AND (SELECT parent_id FROM sessions WHERE id = NEW.aggregate_id) IS NOT NULL
-    BEGIN
-        SELECT RAISE(ABORT, 'disk I/O error');
-    END;";
+/// Makes the store refuse the end of a turn, as a failing disk does.
+fn refuse_end(scope: &str) -> String {
+    format!(
+        "CREATE TRIGGER refuse_end BEFORE INSERT ON events
+         WHEN NEW.type = 'turn.finished' {scope}
+         BEGIN
+             SELECT RAISE(ABORT, 'disk I/O error');
+         END;"
+    )
+}
+
+const CHILDREN: &str =
+    "AND (SELECT parent_id FROM sessions WHERE id = NEW.aggregate_id) IS NOT NULL";
 
 fn store_sql(e: &Env, sql: &str) -> Result<rusqlite::Connection, Box<dyn std::error::Error>> {
     let db = rusqlite::Connection::open(e.data.join("kernel.db"))?;
@@ -6567,7 +6569,7 @@ async fn a_turn_that_cannot_start_ends_failed_and_settles_its_receipt() -> Test 
     let e = env()?;
     let (url, _) = serve(Vec::new()).await?;
     let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
-    let _db = store_sql(&e, &corrupt_on_prompt(false))?;
+    let _db = store_sql(&e, &corrupt_on_prompt(""))?;
     let end = turn(&k, &mut rx, &sid, "r1", "hi").await?;
     assert_eq!(end.data["reason"], "failed");
     assert_eq!(end.data["retryable"], false);
@@ -6593,7 +6595,7 @@ async fn an_agent_whose_turn_cannot_start_fails_its_task_and_the_parent_call() -
     let e = env()?;
     let (url, _) = serve(vec![agent_call(false), text("parent done")]).await?;
     let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
-    let _db = store_sql(&e, &corrupt_on_prompt(true))?;
+    let _db = store_sql(&e, &corrupt_on_prompt(CHILDREN))?;
     let end = turn(&k, &mut rx, &sid, "r1", "delegate").await?;
     assert_eq!(end.data["reason"], "stop");
 
@@ -6626,6 +6628,23 @@ async fn an_agent_whose_turn_cannot_start_fails_its_task_and_the_parent_call() -
     Ok(())
 }
 
+fn lift_when(
+    db: rusqlite::Connection,
+    seen: &'static str,
+    trigger: &'static str,
+) -> std::thread::JoinHandle<rusqlite::Result<()>> {
+    std::thread::spawn(move || {
+        while db.query_row(seen, [], |r| r.get::<_, i64>(0))? == 0 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        db.execute_batch(&format!("DROP TRIGGER {trigger}"))
+    })
+}
+
+const CHILD_PROMPTED: &str = "SELECT count(*) FROM events WHERE type = 'prompt.queued'
+    AND aggregate_id IN (SELECT id FROM sessions WHERE parent_id IS NOT NULL)";
+
 #[tokio::test]
 async fn the_end_of_a_failed_turn_is_retried_until_the_store_takes_it() -> Test {
     let e = env()?;
@@ -6633,17 +6652,9 @@ async fn the_end_of_a_failed_turn_is_retried_until_the_store_takes_it() -> Test 
     let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
     let db = store_sql(
         &e,
-        &format!("{} {REFUSE_CHILD_END}", corrupt_on_prompt(true)),
+        &format!("{} {}", corrupt_on_prompt(CHILDREN), refuse_end(CHILDREN)),
     )?;
-    let lift = std::thread::spawn(move || -> rusqlite::Result<()> {
-        let queued = "SELECT count(*) FROM events WHERE type = 'prompt.queued'
-                      AND aggregate_id IN (SELECT id FROM sessions WHERE parent_id IS NOT NULL)";
-        while db.query_row(queued, [], |r| r.get::<_, i64>(0))? == 0 {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        std::thread::sleep(Duration::from_millis(200));
-        db.execute_batch("DROP TRIGGER refuse_child_end")
-    });
+    let lift = lift_when(db, CHILD_PROMPTED, "refuse_end");
     turn(&k, &mut rx, &sid, "r1", "delegate").await?;
     lift.join().map_err(|_| "lift panicked")??;
 
@@ -6662,13 +6673,42 @@ async fn the_end_of_a_failed_turn_is_retried_until_the_store_takes_it() -> Test 
 }
 
 #[tokio::test]
+async fn a_turn_keeps_its_outcome_when_the_store_takes_its_end_late() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![text("all done")]).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    let db = store_sql(&e, &refuse_end(""))?;
+    let lift = lift_when(
+        db,
+        "SELECT count(*) FROM events WHERE type = 'step.finished'",
+        "refuse_end",
+    );
+    let end = turn(&k, &mut rx, &sid, "r1", "hi").await?;
+    lift.join().map_err(|_| "lift panicked")??;
+
+    assert_eq!(end.data["reason"], "stop");
+    assert!(end.data.get("error").is_none());
+    let evs = events(&k, &sid).await?;
+    assert_eq!(of(&evs, kind::TURN_FINISHED).len(), 1);
+    let step = of(&evs, kind::STEP_FINISHED);
+    assert!(end.created - step[0].created >= 150);
+    assert_eq!(
+        k.input(&sid, "r1").await?.ok_or("no receipt")?["state"],
+        "consumed"
+    );
+    assert_eq!(status_of(&k, &sid).await?, "idle");
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_task_settles_even_when_the_store_never_takes_its_turn_end() -> Test {
     let e = env()?;
     let (url, _) = serve(vec![agent_call(false), text("parent done")]).await?;
     let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
     let _db = store_sql(
         &e,
-        &format!("{} {REFUSE_CHILD_END}", corrupt_on_prompt(true)),
+        &format!("{} {}", corrupt_on_prompt(CHILDREN), refuse_end(CHILDREN)),
     )?;
     let end = turn(&k, &mut rx, &sid, "r1", "delegate").await?;
     assert_eq!(end.data["reason"], "stop");
@@ -6684,6 +6724,96 @@ async fn a_task_settles_even_when_the_store_never_takes_its_turn_end() -> Test {
     assert_eq!(tool_data(&k, &sid).await?["status"], "error");
     assert!(turns_of(&k, &t.session_id).await?.is_empty());
     assert!(k.tasks(&sid).await?.iter().all(plasma_kernel::Task::done));
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_resumed_task_settles_when_the_store_never_takes_its_turn_end() -> Test {
+    let e = env()?;
+    let child = {
+        let k = Kernel::open(&e.data, cfg(&e.data, "http://127.0.0.1:1/v1"))?;
+        let child = session(&k, &e).await?;
+        k.shutdown().await;
+        child
+    };
+    let (url, _) = serve(vec![
+        tool(
+            "resume",
+            "session_resume",
+            json!({"session_ids": [child], "prompt": "continue"}),
+        ),
+        text("parent done"),
+    ])
+    .await?;
+    let mut config = cfg(&e.data, &url);
+    config.rules = Rules::new(vec![Rule::new("session_resume", "*", Action::Allow)?]);
+    let (k, parent, mut rx) = open(&e, config).await?;
+    let only = format!("AND NEW.aggregate_id = '{child}'");
+    let _db = store_sql(
+        &e,
+        &format!("{} {}", corrupt_on_prompt(&only), refuse_end(&only)),
+    )?;
+    turn(&k, &mut rx, &parent, "parent", "resume it").await?;
+
+    let t = task_status(&k, &parent, "failed").await?;
+    assert_eq!(t.kind, "resumed");
+    assert!(
+        t.error
+            .as_deref()
+            .is_some_and(|m| m.contains("could not be recorded")),
+        "{:?}",
+        t.error
+    );
+    assert!(turns_of(&k, &child).await?.is_empty());
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_prompt_rejected_before_its_turn_started_is_not_replayed_after_a_restart() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![text("replayed"), text("answer")]).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    let db = store_sql(&e, "")?;
+    let created: String = db.query_row(
+        "SELECT data FROM events WHERE type = 'session.created' AND aggregate_id = ?1",
+        [&sid],
+        |r| r.get(0),
+    )?;
+    db.execute_batch(&corrupt_on_prompt(""))?;
+    turn(&k, &mut rx, &sid, "r1", "lost").await?;
+    let receipt = k.input(&sid, "r1").await?.ok_or("no receipt")?;
+    assert_eq!(receipt["state"], "rejected");
+    k.shutdown().await;
+    drop(k);
+    db.execute_batch("DROP TRIGGER corrupt_session")?;
+    db.execute(
+        "UPDATE events SET data = ?1 WHERE type = 'session.created' AND aggregate_id = ?2",
+        [&created, &sid],
+    )?;
+
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    k.prompt(&sid, "r2", "again").await?;
+    let settled = async {
+        loop {
+            let receipt = k.input(&sid, "r2").await?.ok_or("no receipt")?;
+            let turns = turns_of(&k, &sid).await?;
+            let started = of(&turns, kind::TURN_STARTED).len();
+            if receipt["state"] == "consumed" && started == of(&turns, kind::TURN_FINISHED).len() {
+                return Ok::<_, Box<dyn std::error::Error>>(started);
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    let started = tokio::time::timeout(Duration::from_secs(10), settled).await??;
+    let seen = bodies_of(&bodies)?;
+    assert_eq!(
+        (started, seen.len()),
+        (2, 1),
+        "the rejected prompt ran again"
+    );
+    assert!(last_user(&seen[0]).contains("again"));
     k.shutdown().await;
     Ok(())
 }
