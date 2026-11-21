@@ -1,9 +1,11 @@
 //! Completion notifications: when a background task or a workflow run ends,
-//! the parent session gets one synthetic user message, so the model never
-//! has to poll. Whether a task was already told about is read from the
-//! parent's log, so a restart neither repeats nor drops one.
+//! the parent session gets a synthetic user message with each result, so the
+//! model never has to poll. Completions gather into one message while the
+//! parent has not read the previous one, and a session is woken at most once
+//! per `GAP`. Whether a task was already told about is read from the parent's
+//! log, so a restart neither repeats nor drops one.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use plasma_store::{Event, NewEvent, Store};
@@ -14,8 +16,9 @@ use crate::{Job, Kernel, Result, Synthetic, ev, id, kind};
 
 const WINDOW: Duration = Duration::from_millis(150);
 const MINUTE: Duration = Duration::from_secs(60);
-const STORM: usize = 20;
+const GAP: Duration = Duration::from_secs(2);
 const CAP: usize = 4000;
+const LIMIT: usize = 32_000;
 const OLD: &str = "notify:";
 
 #[derive(Clone)]
@@ -30,7 +33,8 @@ pub(crate) struct Note {
 #[derive(Default)]
 pub(crate) struct Notes {
     pending: Vec<Note>,
-    sent: VecDeque<Instant>,
+    last: Option<Instant>,
+    active: bool,
 }
 
 pub(crate) fn note_of(t: &Task) -> Note {
@@ -77,33 +81,49 @@ fn block(n: &Note) -> String {
     )
 }
 
+/// How many leading notes fit one message; a message holds at least one.
+fn fit(list: &[Note]) -> usize {
+    let mut size = 0;
+    for (i, n) in list.iter().enumerate() {
+        size += block(n).len() + 1;
+        if i > 0 && size > LIMIT {
+            return i;
+        }
+    }
+    list.len()
+}
+
+fn is_cancel(list: &[Note]) -> bool {
+    list.iter().all(|n| n.status == "cancelled")
+}
+
+fn is_note(j: &Job) -> bool {
+    j.synthetic
+        .as_ref()
+        .and_then(|s| s.metadata.as_ref()?.get("source")?.as_str())
+        == Some("task")
+}
+
 /// The text the model reads, the transcript description and the metadata
 /// that records which tasks the message covers.
-fn compose(list: &[Note], rest: &[Note]) -> Option<(String, String, Value)> {
-    let all: Vec<&Note> = list.iter().chain(rest).collect();
-    let first = all.first()?;
-    let mut parts: Vec<String> = list.iter().map(block).collect();
-    if !rest.is_empty() {
-        parts.push(format!(
-            "<task-notification>{} more tasks finished; see the task list</task-notification>",
-            rest.len()
-        ));
-    }
-    let desc = match all.as_slice() {
+fn compose(list: &[Note]) -> (String, String, Value) {
+    let text = list.iter().map(block).collect::<Vec<_>>().join("\n");
+    let desc = match list {
         [n] => format!("task {} {}", n.title, verb(&n.status)),
-        _ => format!("{} tasks finished", all.len()),
+        _ => format!("{} tasks finished", list.len()),
     };
-    let tasks: Vec<Value> = all
+    let tasks: Vec<Value> = list
         .iter()
         .map(|n| json!({ "id": n.id, "attempt": n.attempt, "status": n.status }))
         .collect();
+    let first = list.first();
     let meta = json!({
         "source": "task",
-        "task_id": first.id,
-        "status": first.status,
+        "task_id": first.map(|n| &n.id),
+        "status": first.map(|n| &n.status),
         "tasks": tasks,
     });
-    Some((parts.join("\n"), desc, meta))
+    (text, desc, meta)
 }
 
 /// A transcript line no turn follows.
@@ -153,59 +173,75 @@ fn notified(evs: &[Event]) -> HashSet<(String, u32)> {
 }
 
 impl Kernel {
-    /// Queues a notification for `sid`; notes that arrive within a short
-    /// window leave as one message. A flush the session cannot queue yet,
+    /// Queues a notification for `sid`. Notes that arrive within a short
+    /// window, or while an earlier notification still waits in the queue,
+    /// leave as one message; a long backlog splits into messages of at most
+    /// `LIMIT` bytes, one per `GAP`. A flush the session cannot queue yet,
     /// such as one whose model does not resolve, is retried until it lands.
     pub(crate) fn notify(&self, sid: &str, n: Note) {
-        let first = {
+        let start = {
             let mut m = self.notes();
             let e = m.entry(sid.to_owned()).or_default();
             e.pending.push(n);
-            e.pending.len() == 1
+            !std::mem::replace(&mut e.active, true)
         };
-        if first {
-            let (k, sid) = (self.clone(), sid.to_owned());
-            tokio::spawn(async move {
-                let mut wait = WINDOW;
-                let mut said = false;
-                loop {
-                    tokio::time::sleep(wait).await;
-                    match k.flush_notes(&sid).await {
-                        Ok(()) => break,
-                        Err(e) => {
-                            if !said {
-                                said = true;
-                                k.error(&sid, &e.to_string());
-                            }
-                            wait = (wait * 2).min(MINUTE);
+        if !start {
+            return;
+        }
+        let (k, sid) = (self.clone(), sid.to_owned());
+        tokio::spawn(async move {
+            let mut wait = WINDOW;
+            let mut said = false;
+            loop {
+                tokio::time::sleep(wait).await;
+                match k.flush_notes(&sid).await {
+                    Ok(None) => break,
+                    Ok(Some(next)) => wait = next,
+                    Err(e) => {
+                        if !said {
+                            said = true;
+                            k.error(&sid, &e.to_string());
                         }
+                        wait = (wait * 2).min(MINUTE);
                     }
                 }
-            });
-        }
+            }
+        });
     }
 
-    async fn flush_notes(&self, sid: &str) -> Result<()> {
-        let (batch, room) = {
-            let mut m = self.notes();
-            let Some(e) = m.get_mut(sid) else {
-                return Ok(());
-            };
-            let batch = std::mem::take(&mut e.pending);
-            let now = Instant::now();
-            e.sent.retain(|t| now.duration_since(*t) < MINUTE);
-            let room = STORM.saturating_sub(e.sent.len()).min(batch.len());
-            (batch, room)
-        };
-        if self.session(sid).is_err() {
-            return Ok(());
+    /// Sends the oldest notes that fit one message. Returns how long to wait
+    /// before the next flush, or `None` once nothing is pending.
+    async fn flush_notes(&self, sid: &str) -> Result<Option<Duration>> {
+        if self
+            .runs()
+            .get(sid)
+            .is_some_and(|r| r.queue.iter().any(is_note))
+        {
+            return Ok(Some(WINDOW));
         }
-        let (list, rest) = batch.split_at(room);
-        let Some((text, desc, meta)) = compose(list, rest) else {
-            return Ok(());
+        let gone = self.session(sid).is_err();
+        let batch = {
+            let mut m = self.notes();
+            if gone {
+                m.remove(sid);
+                return Ok(None);
+            }
+            let Some(e) = m.get_mut(sid) else {
+                return Ok(None);
+            };
+            if e.pending.is_empty() {
+                e.active = false;
+                return Ok(None);
+            }
+            if let Some(left) = e.last.and_then(|t| GAP.checked_sub(t.elapsed())) {
+                return Ok(Some(left));
+            }
+            let n = fit(&e.pending);
+            e.pending.drain(..n).collect::<Vec<_>>()
         };
+        let (text, desc, meta) = compose(&batch);
         let running = self.runs().get(sid).is_some_and(|r| r.task.is_some());
-        let out = if !running && batch.iter().all(|n| n.status == "cancelled") {
+        let out = if !running && is_cancel(&batch) {
             self.append(note_events(sid, &text, &desc, &meta))
                 .await
                 .map(|_| ())
@@ -222,20 +258,20 @@ impl Kernel {
                 .await
                 .map(|_| ())
         };
-        if let Err(e) = out {
-            let mut m = self.notes();
-            if let Some(slot) = m.get_mut(sid) {
-                slot.pending.splice(0..0, batch);
-            }
-            return Err(e);
-        }
-        let now = Instant::now();
         let mut m = self.notes();
-        if let Some(e) = m.get_mut(sid) {
-            e.sent.retain(|t| now.duration_since(*t) < MINUTE);
-            e.sent.extend(std::iter::repeat_n(now, room));
+        let Some(e) = m.get_mut(sid) else {
+            return out.map(|()| None);
+        };
+        if let Err(err) = out {
+            e.pending.splice(0..0, batch);
+            return Err(err);
         }
-        Ok(())
+        e.last = Some(Instant::now());
+        if e.pending.is_empty() {
+            e.active = false;
+            return Ok(None);
+        }
+        Ok(Some(GAP))
     }
 
     fn notes(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, Notes>> {
@@ -266,33 +302,35 @@ pub(crate) fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
             .map(note_of)
             .filter(|n| !seen.contains(&(n.id.clone(), n.attempt)))
             .collect();
-        let (list, rest) = notes.split_at(notes.len().min(STORM));
-        let Some((text, desc, meta)) = compose(list, rest) else {
-            continue;
-        };
-        if notes.iter().all(|n| n.status == "cancelled") {
-            evs.extend(note_events(&p, &text, &desc, &meta));
-            continue;
+        let mut rest = notes.as_slice();
+        while !rest.is_empty() {
+            let (list, tail) = rest.split_at(fit(rest));
+            rest = tail;
+            let (text, desc, meta) = compose(list);
+            if is_cancel(list) {
+                evs.extend(note_events(&p, &text, &desc, &meta));
+                continue;
+            }
+            let rid = id("inbox");
+            evs.push(ev(
+                &p,
+                kind::PROMPT_QUEUED,
+                json!({ "request_id": rid, "text": text, "synthetic": true, "description": desc, "metadata": meta }),
+            ));
+            jobs.push((
+                p.clone(),
+                Job {
+                    request_id: Some(rid),
+                    text: Some(text),
+                    steer: true,
+                    synthetic: Some(Synthetic {
+                        description: Some(desc),
+                        metadata: Some(meta),
+                    }),
+                    ..Job::default()
+                },
+            ));
         }
-        let rid = id("inbox");
-        evs.push(ev(
-            &p,
-            kind::PROMPT_QUEUED,
-            json!({ "request_id": rid, "text": text, "synthetic": true, "description": desc, "metadata": meta }),
-        ));
-        jobs.push((
-            p,
-            Job {
-                request_id: Some(rid),
-                text: Some(text),
-                steer: true,
-                synthetic: Some(Synthetic {
-                    description: Some(desc),
-                    metadata: Some(meta),
-                }),
-                ..Job::default()
-            },
-        ));
     }
     if !evs.is_empty() {
         store.append(evs)?;
