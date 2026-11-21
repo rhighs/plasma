@@ -487,8 +487,8 @@ impl Kernel {
             completed: None,
         };
         let token = scope.map_or_else(CancellationToken::new, CancellationToken::child_token);
-        self.track(&t, &token);
         self.save(&t).await?;
+        self.track(&t, &token);
         Ok((t, token))
     }
 
@@ -530,6 +530,9 @@ impl Kernel {
         task_id: &str,
         token: &CancellationToken,
     ) -> Result<Option<OwnedSemaphorePermit>> {
+        if token.is_cancelled() {
+            return Ok(None);
+        }
         let slots = Arc::clone(&self.inner.slots);
         let slot = match Arc::clone(&slots).try_acquire_owned() {
             Ok(slot) => slot,
@@ -904,4 +907,64 @@ fn call_of(p: &plasma_store::Part) -> &str {
     p.data["call_id"]
         .as_str()
         .unwrap_or_else(|| p.id.strip_prefix("tool:").unwrap_or(&p.id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Config;
+
+    type Test = std::result::Result<(), Box<dyn std::error::Error>>;
+
+    async fn open(dir: &Path) -> std::result::Result<(Kernel, String), Box<dyn std::error::Error>> {
+        let k = Kernel::open(dir, Config::new(Vec::new(), dir.join("cred")))?;
+        let sid = k
+            .create(NewSession {
+                title: "t".into(),
+                directory: dir.display().to_string(),
+                ..NewSession::default()
+            })
+            .await?;
+        Ok((k, sid))
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_task_does_not_take_a_free_slot() -> Test {
+        let tmp = tempfile::tempdir()?;
+        let (k, _) = open(&tmp.path().join("data")).await?;
+        let token = CancellationToken::new();
+        token.cancel();
+        assert!(k.slot("task", &token).await?.is_none());
+        k.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_task_whose_snapshot_cannot_be_saved_is_not_left_live() -> Test {
+        let tmp = tempfile::tempdir()?;
+        let data = tmp.path().join("data");
+        let (k, sid) = open(&data).await?;
+        let db = rusqlite::Connection::open(data.join("kernel.db"))?;
+        db.busy_timeout(Duration::from_secs(5))?;
+        db.execute_batch(
+            "CREATE TRIGGER refuse_task BEFORE INSERT ON events
+             WHEN NEW.type = 'task.updated'
+             BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END;",
+        )?;
+        let spec = AgentSpec {
+            agent: None,
+            description: "d".into(),
+            prompt: "p".into(),
+            model: None,
+            call_id: None,
+        };
+        assert!(
+            k.start_task(&sid, spec, None, true, None, false)
+                .await
+                .is_err()
+        );
+        assert!(k.live_tasks().is_empty());
+        k.shutdown().await;
+        Ok(())
+    }
 }
