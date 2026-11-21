@@ -572,7 +572,7 @@ impl View {
                 .popup
                 .as_ref()
                 .is_some_and(|popup| popup.kind == composer::PopupKind::Slash);
-        context.agents = self.agent_focus.is_some();
+        context.agents = self.agent_focus.is_some() && context.draft_empty;
         context
     }
 
@@ -3878,6 +3878,36 @@ mod mouse_tests {
             Some(WheelTarget::Agents)
         );
         assert_eq!(popup_area(area, view.rule.y, 0), None);
+    }
+
+    #[test]
+    fn focused_agent_hotkeys_do_not_steal_typed_letters() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let mut state = AppState::default();
+        update(
+            &mut state,
+            Msg::SelectSession {
+                session_id: "parent".into(),
+            },
+        );
+        state
+            .workflow
+            .apply_task(&agent_task("scout", TaskStatus::Running, 1.0)?);
+        let mut view = View::default();
+        view.focus_agent(&agents::panel(&state), Some(0));
+        assert!(
+            view.key_context(&state, WorkflowInput::None).agents,
+            "empty draft keeps the agent hotkeys"
+        );
+        state.composer.editor_mut().insert_char('p');
+        let context = view.key_context(&state, WorkflowInput::None);
+        assert!(!context.agents);
+        let key = KeyEvent::new(event::KeyCode::Char('x'), event::KeyModifiers::NONE);
+        assert_eq!(
+            KeyState::default().dispatch(key, &KeyMap::default(), &context),
+            Some(Action::Insert('x'))
+        );
+        Ok(())
     }
 
     #[test]
