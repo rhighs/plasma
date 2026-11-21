@@ -32,17 +32,8 @@ impl Kernel {
             .then(|| ToolError::Failed(SLEEP_MSG.into()))
     }
 
-    pub(crate) async fn shell_bg(
-        &self,
-        sid: &str,
-        input: Value,
-        ctx: &Ctx,
-    ) -> Result<Output, ToolError> {
-        let token = CancellationToken::new();
-        let task = self.shell_task(sid, &input);
-        let log = std::path::Path::new(task.log.as_deref().unwrap_or_default());
-        let bg = plasma_tools::shell_start_bg(input, ctx, log, token.clone()).await?;
-        self.finish_shell(task, token, bg).await
+    pub(crate) async fn shell_bg(&self, sid: &str, input: Value, ctx: &Ctx) -> ToolResult {
+        self.start_shell_bg(sid, input, ctx, false).await
     }
 
     pub(crate) async fn operator_shell_bg(&self, sid: &str, input: Value, ctx: &Ctx) -> ToolResult {
@@ -54,6 +45,19 @@ impl Kernel {
                 "This session cannot detach a shell command".into(),
             ));
         }
+        self.start_shell_bg(sid, input, ctx, true).await
+    }
+
+    /// Registers the task, then launches under the runs lock, so a delete or
+    /// interrupt either sweeps the task or stops the launch. An operator
+    /// command ends its turn, so it also takes the turn's token.
+    async fn start_shell_bg(
+        &self,
+        sid: &str,
+        input: Value,
+        ctx: &Ctx,
+        handoff: bool,
+    ) -> ToolResult {
         let token = CancellationToken::new();
         let mut task = self.shell_task(sid, &input);
         let path = std::path::PathBuf::from(task.log.as_deref().unwrap_or_default());
@@ -70,7 +74,7 @@ impl Kernel {
             let _ = tokio::fs::remove_file(&path).await;
             return Err(ToolError::Failed(e.to_string()));
         }
-        let bg = self.detach_shell(sid, || {
+        let bg = self.detach_shell(sid, handoff, || {
             if token.is_cancelled() {
                 return Err(ToolError::Cancelled);
             }
@@ -101,16 +105,19 @@ impl Kernel {
     fn detach_shell<T>(
         &self,
         sid: &str,
+        handoff: bool,
         launch: impl FnOnce() -> Result<T, ToolError>,
     ) -> Result<T, ToolError> {
-        // Interrupt takes this same lock to remove the turn token.
+        // Interrupt and delete take this same lock to remove the turn token.
         let mut runs = self.runs();
         let run = runs.get_mut(sid).ok_or(ToolError::Cancelled)?;
         if run.cancel.as_ref().is_none_or(|c| c.is_cancelled()) {
             return Err(ToolError::Cancelled);
         }
         let bg = launch()?;
-        run.cancel = None;
+        if handoff {
+            run.cancel = None;
+        }
         Ok(bg)
     }
 
@@ -263,7 +270,7 @@ mod tests {
             let detached = detached.clone();
             Box::new(move || {
                 k.track(&task, &detached);
-                assert!(k.detach_shell(&sid, || Ok(())).is_ok());
+                assert!(k.detach_shell(&sid, true, || Ok(())).is_ok());
             })
         };
         // Complete registration and handoff at the point where deletion used to
@@ -321,7 +328,7 @@ mod tests {
         k.track(&task, &detached);
         assert!(!detached.is_cancelled(), "registration missed the sweep");
         let mut spawned = false;
-        let result = k.detach_shell(&sid, || {
+        let result = k.detach_shell(&sid, true, || {
             spawned = true;
             Ok(())
         });
@@ -329,6 +336,73 @@ mod tests {
         assert!(!spawned, "a shell must not spawn after deletion starts");
 
         k.live_tasks().remove(&task.id);
+        release.cancel();
+        deletion.await?;
+        k.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_model_background_shell_does_not_spawn_after_deletion_took_the_turn_token()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let k = Kernel::open(
+            dir.path(),
+            Config::new(Vec::new(), dir.path().join("creds")),
+        )?;
+        let sid = k
+            .create(NewSession {
+                directory: dir.path().display().to_string(),
+                ..Default::default()
+            })
+            .await?;
+        let turn = CancellationToken::new();
+        let release = CancellationToken::new();
+        let wait_for_release = release.clone();
+        k.runs().insert(
+            sid.clone(),
+            Run {
+                cancel: Some(turn.clone()),
+                task: Some(tokio::spawn(async move {
+                    wait_for_release.cancelled().await;
+                })),
+                ..Run::default()
+            },
+        );
+        let deletion = k.delete(&sid);
+        tokio::pin!(deletion);
+        tokio::select! {
+            biased;
+            result = &mut deletion => panic!("deletion finished before the turn: {result:?}"),
+            () = turn.cancelled() => {}
+        }
+        let marker = dir.path().join("marker");
+        let ctx = Ctx {
+            root: dir.path().to_owned(),
+            cwd: dir.path().to_owned(),
+            rules: plasma_tools::Rules::new(vec![plasma_tools::Rule::new(
+                "shell",
+                "*",
+                plasma_tools::Action::Allow,
+            )?]),
+            cancel: CancellationToken::new(),
+            ask: std::sync::Arc::new(|_| Box::pin(async { plasma_tools::Reply::Cancel })),
+            out: None,
+            read: None,
+            web: std::sync::Arc::clone(&k.inner.cfg.web),
+        };
+        let input = serde_json::json!({
+            "command": format!("touch {}", marker.display()),
+            "run_in_background": true,
+        });
+        let res = k.shell_bg(&sid, input, &ctx).await;
+        assert!(matches!(res, Err(ToolError::Cancelled)));
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(!marker.exists(), "a shell spawned after deletion started");
+        let tasks = k.tasks(&sid).await?;
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].status, "cancelled");
+
         release.cancel();
         deletion.await?;
         k.shutdown().await;
@@ -354,12 +428,13 @@ mod tests {
         );
 
         // A failed launch must not consume the turn's ability to interrupt.
-        let failure = k.detach_shell::<()>(sid, || Err(ToolError::Failed("spawn failed".into())));
+        let failure =
+            k.detach_shell::<()>(sid, true, || Err(ToolError::Failed("spawn failed".into())));
         assert!(matches!(failure, Err(ToolError::Failed(_))));
         assert!(k.interrupt(sid));
         assert!(token.is_cancelled());
         let mut spawned = false;
-        let res = k.detach_shell::<()>(sid, || {
+        let res = k.detach_shell::<()>(sid, true, || {
             spawned = true;
             Ok(())
         });
