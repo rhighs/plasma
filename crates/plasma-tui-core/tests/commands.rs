@@ -764,6 +764,62 @@ fn a_picked_skill_starts_its_slash_command_in_the_draft() -> Test {
 }
 
 #[test]
+fn the_skills_overlay_shows_hints_and_plugins_and_leaves_out_model_only_skills() -> Test {
+    let mut state = full();
+    submitted(&mut state, "/skills");
+    let skills = json!([
+        { "id": "ship", "name": "ship", "description": "Ship it", "args": "[version]",
+          "path": "/p/ship", "scope": "project" },
+        { "id": "kit:go", "name": "kit:go", "args": "[where]", "plugin": "kit",
+          "path": "/p/kit", "scope": "plugin" },
+        { "id": "plain", "name": "plain", "path": "/p/plain", "scope": "user" },
+        { "id": "agent-only", "name": "agent-only", "description": "Model only",
+          "userInvocable": false, "path": "/p/a", "scope": "user" },
+    ]);
+    update(
+        &mut state,
+        Msg::SkillsLoaded(serde_json::from_value(skills)?),
+    );
+    let rows = plasma_tui_core::overlay::skill_rows(&state);
+    let seen: Vec<(&str, Option<&str>)> = rows
+        .iter()
+        .map(|row| (row.id.as_str(), row.detail.as_deref()))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("ship", Some("project · [version] · Ship it")),
+            ("kit:go", Some("plugin kit · [where]")),
+            ("plain", Some("user · /p/plain")),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_model_only_skill_is_not_a_slash_command_and_a_namespaced_one_is() -> Test {
+    let mut state = full();
+    state.unsupported = plasma_tui_core::Unsupported(&[]);
+    submitted(&mut state, "/skills");
+    update(
+        &mut state,
+        Msg::SkillsLoaded(serde_json::from_value(json!([
+            { "id": "agent-only", "name": "agent-only", "userInvocable": false, "path": "/a" },
+            { "id": "kit:go", "name": "kit:go", "path": "/k", "scope": "plugin" },
+        ]))?),
+    );
+    assert!(plasma_tui_core::is_known_skill(
+        &state.catalog.skills.items,
+        "KIT:go"
+    ));
+    assert!(!plasma_tui_core::is_known_skill(
+        &state.catalog.skills.items,
+        "agent-only"
+    ));
+    Ok(())
+}
+
+#[test]
 fn the_cheatsheet_slash_section_is_generated_from_the_manifest() -> Test {
     let path =
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/cheatsheet.md");

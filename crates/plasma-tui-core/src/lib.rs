@@ -39,7 +39,8 @@ pub use app::{
 pub use commands::{COMMANDS, CommandSpec, Group, Scope};
 pub use composer::{
     AttachedFile, Composer, Draft, Editor, HISTORY_LIMIT, Mode, PASTE_CHARS, PASTE_LIMIT,
-    PASTE_LINES, Submitted, is_known_command, placeholders, prepare_paste, slash_command,
+    PASTE_LINES, Submitted, is_known_command, is_known_skill, placeholders, prepare_paste,
+    slash_command,
 };
 pub use config::{
     CliConfig, Config, CopyMode, Grouping, KeybindValue, Markdown, ScreenMode, SessionPreferences,

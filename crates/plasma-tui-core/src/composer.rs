@@ -8,7 +8,7 @@
 //! prompt may contain, and the terminal layer only forwards a bracketed paste.
 
 use crate::prompt::Outbox;
-use plasma_protocol::CommandInfo;
+use plasma_protocol::{CommandInfo, SkillInfo};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -164,9 +164,18 @@ pub fn slash_command(text: &str) -> Option<(&str, &str)> {
     Some((name, arguments))
 }
 
-/// Whether a command name is one the server advertised.
+/// Whether a command name is one the server advertised, ignoring case.
 pub fn is_known_command(commands: &[CommandInfo], name: &str) -> bool {
-    commands.iter().any(|command| command.name == name)
+    commands
+        .iter()
+        .any(|command| command.name.to_lowercase() == name.to_lowercase())
+}
+
+/// Whether `name` is a skill `/name` runs: one a user may invoke.
+pub fn is_known_skill(skills: &[SkillInfo], name: &str) -> bool {
+    skills
+        .iter()
+        .any(|skill| skill.user_invocable && skill.name.to_lowercase() == name.to_lowercase())
 }
 
 /// One editing cursor over the prompt text.

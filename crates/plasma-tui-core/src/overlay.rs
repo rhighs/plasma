@@ -1058,11 +1058,22 @@ pub fn skill_rows(state: &AppState) -> Vec<Row> {
         .skills
         .items
         .iter()
+        .filter(|skill| skill.user_invocable)
         .map(|skill| {
-            let scope = skill.scope.clone().unwrap_or_else(|| "skill".to_string());
-            let detail = match &skill.description {
-                Some(description) => format!("{scope} · {description}"),
-                None => format!("{scope} · {}", skill.path),
+            let scope = match (&skill.scope, &skill.plugin) {
+                (Some(scope), Some(plugin)) if scope == "plugin" => format!("plugin {plugin}"),
+                (Some(scope), _) => scope.clone(),
+                (None, _) => "skill".to_string(),
+            };
+            let detail = match (&skill.args, &skill.description) {
+                (Some(args), Some(description)) if !description.is_empty() => {
+                    format!("{scope} · {args} · {description}")
+                }
+                (Some(args), _) => format!("{scope} · {args}"),
+                (None, Some(description)) if !description.is_empty() => {
+                    format!("{scope} · {description}")
+                }
+                (None, _) => format!("{scope} · {}", skill.path),
             };
             Row::new(skill.name.clone(), skill.name.clone())
                 .detail(detail)

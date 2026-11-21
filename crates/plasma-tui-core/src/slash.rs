@@ -7,7 +7,7 @@
 
 use crate::app::{AppState, Carry, Notice};
 use crate::commands::{self, CommandSpec, Scope};
-use crate::composer::{is_known_command, slash_command};
+use crate::composer::{is_known_command, is_known_skill, slash_command};
 use crate::config::ScreenMode;
 use crate::goal::{self, GoalCommand};
 use crate::msg::{Effect, ExportFormat};
@@ -29,12 +29,7 @@ fn command_target(state: &AppState, name: &str) -> Option<CommandTarget> {
     } else if let Some(spec) = commands::find(name) {
         Some(CommandTarget::Builtin(spec))
     } else if is_known_command(&state.catalog.commands.items, name)
-        || state
-            .catalog
-            .skills
-            .items
-            .iter()
-            .any(|skill| skill.name == name)
+        || is_known_skill(&state.catalog.skills.items, name)
     {
         Some(CommandTarget::Server)
     } else if !state.stem_run()

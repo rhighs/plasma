@@ -174,12 +174,7 @@ fn slash_items(state: &AppState, query: &str) -> Vec<PopupItem> {
                 && !d.name.chars().any(char::is_whitespace)
                 && commands::find(&d.name).is_none()
                 && !plasma_tui_core::is_known_command(&state.catalog.commands.items, &d.name)
-                && !state
-                    .catalog
-                    .skills
-                    .items
-                    .iter()
-                    .any(|skill| skill.name == d.name)
+                && !plasma_tui_core::is_known_skill(&state.catalog.skills.items, &d.name)
         })
         .map(Slash::Workflow);
     let matched = fuzzy::filter(
