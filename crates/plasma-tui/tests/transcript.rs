@@ -2576,6 +2576,30 @@ fn a_resume_batch_shows_blocked_children_alongside_attached_children() -> Test {
 }
 
 #[test]
+fn inline_blocks_held_for_a_pending_prompt_are_not_cloned_per_frame() {
+    let mut state = fixture::ready();
+    state.screen = plasma_tui_core::ScreenMode::Inline;
+    fixture::load(
+        &mut state,
+        vec![
+            fixture::user("u1", "go", 900.0),
+            fixture::assistant("a1", 1_000.0, 1_500.0, vec![fixture::text("done")]),
+        ],
+    );
+    let settled = state.blocks();
+    assert!(settled.iter().all(|block| block.complete));
+    state.composer.set_draft("next");
+    update(&mut state, Msg::SubmitPrompt);
+    let held = state.blocks();
+    assert!(!held.is_empty() && held.iter().all(|block| !block.complete));
+    let again = state.blocks();
+    assert_eq!(held.len(), again.len());
+    for (a, b) in held.iter().zip(&again) {
+        assert!(std::sync::Arc::ptr_eq(a, b), "a frame cloned a held block");
+    }
+}
+
+#[test]
 fn a_block_that_flips_between_held_and_complete_is_not_drawn_from_the_old_cache() {
     let text = "intro\n\n| left | right |\n|---|---|\n| 1111 | 2222 |";
     let block = |complete: bool| {

@@ -890,17 +890,24 @@ pub struct Transcript {
 /// at. Every frame reads the blocks; only changed messages are projected
 /// again, so tool output is not joined and parsed per frame.
 #[derive(Default)]
-struct BlockCache(
-    std::sync::Mutex<BlockMap>,
-    std::sync::Mutex<Option<Grouped>>,
-);
+struct BlockCache(std::sync::Mutex<BlockMap>, std::sync::Mutex<Option<Shaped>>);
 
 type BlockMap = HashMap<String, [HashMap<String, (u64, Vec<Arc<Block>>)>; 2]>;
 
-/// The last merged tool runs and the blocks they were merged from.
-struct Grouped {
+/// How a view reshapes the cached blocks.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Shape {
+    /// Tool runs of one answer joined into one.
+    Grouped,
+    /// Every block incomplete, so none is committed yet.
+    Held,
+}
+
+/// The last reshaped blocks and the blocks they were made from.
+struct Shaped {
     session_id: String,
     reasoning_visible: bool,
+    shape: Shape,
     input: Vec<Arc<Block>>,
     output: Vec<Arc<Block>>,
 }
@@ -1690,10 +1697,14 @@ impl Transcript {
         blocks
     }
 
-    /// [`Self::blocks`] with the tool runs of each answer joined. The merged
-    /// runs are rebuilt only when a block changes, so a frame does not clone
-    /// every tool output again.
-    pub fn grouped_blocks(&self, session_id: &str, reasoning_visible: bool) -> Vec<Arc<Block>> {
+    /// [`Self::blocks`] reshaped. The result is rebuilt only when a block
+    /// changes, so a frame does not clone every tool output and text again.
+    pub(crate) fn shaped_blocks(
+        &self,
+        session_id: &str,
+        reasoning_visible: bool,
+        shape: Shape,
+    ) -> Vec<Arc<Block>> {
         let blocks = self.blocks(session_id, reasoning_visible);
         let mut cache = match self.blocks.1.lock() {
             Ok(cache) => cache,
@@ -1702,6 +1713,7 @@ impl Transcript {
         if let Some(last) = cache.as_ref()
             && last.session_id == session_id
             && last.reasoning_visible == reasoning_visible
+            && last.shape == shape
             && last.input.len() == blocks.len()
             && last
                 .input
@@ -1711,10 +1723,14 @@ impl Transcript {
         {
             return last.output.clone();
         }
-        let output = group_tools(blocks.clone());
-        *cache = Some(Grouped {
+        let output = match shape {
+            Shape::Grouped => group_tools(blocks.clone()),
+            Shape::Held => hold(blocks.clone()),
+        };
+        *cache = Some(Shaped {
             session_id: session_id.to_string(),
             reasoning_visible,
+            shape,
             input: blocks,
             output: output.clone(),
         });
@@ -1806,6 +1822,15 @@ pub fn group_tools(blocks: Vec<Arc<Block>>) -> Vec<Arc<Block>> {
     }
     out.extend(run.map(Arc::new));
     out
+}
+
+fn hold(mut blocks: Vec<Arc<Block>>) -> Vec<Arc<Block>> {
+    for block in &mut blocks {
+        if block.complete {
+            Arc::make_mut(block).complete = false;
+        }
+    }
+    blocks
 }
 
 fn join(run: &mut Block, block: &Block, next: &ToolRunBlock) {

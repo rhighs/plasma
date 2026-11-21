@@ -9,7 +9,7 @@ use crate::config::Config;
 use crate::overlay::Overlays;
 use crate::scroll::TranscriptScroll;
 use crate::session::Sessions;
-use crate::transcript::{Block, Emission, Transcript};
+use crate::transcript::{Block, Emission, Shape, Transcript};
 use crate::workflow::{WorkflowState, is_resumed_attachment};
 use plasma_protocol::{
     AclpInfo, AgentInfo, CommandInfo, FileEntry, FormAnswer, FormField, FormInfo, FormOption,
@@ -1544,15 +1544,16 @@ impl AppState {
         // Inline mode has already written earlier rows to scrollback, so
         // only fullscreen can fold later calls into them.
         if self.settings.compact_tools() && self.screen == crate::config::ScreenMode::Fullscreen {
-            return self.transcript.grouped_blocks(session_id, visible);
+            return self
+                .transcript
+                .shaped_blocks(session_id, visible, Shape::Grouped);
         }
-        let mut blocks = self.transcript.blocks(session_id, visible);
         if self.screen == crate::config::ScreenMode::Inline && self.awaiting_input(session_id) {
-            for block in &mut blocks {
-                std::sync::Arc::make_mut(block).complete = false;
-            }
+            return self
+                .transcript
+                .shaped_blocks(session_id, visible, Shape::Held);
         }
-        blocks
+        self.transcript.blocks(session_id, visible)
     }
 
     /// Accepted inputs stay here until a receipt names the consuming step.
