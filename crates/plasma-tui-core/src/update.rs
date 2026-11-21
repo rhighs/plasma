@@ -1660,6 +1660,8 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
                 surface.begin();
             }
             effects.push(Effect::FetchSkills);
+            state.catalog.commands.begin();
+            effects.push(Effect::FetchCommands);
         }
         Overlay::Inspect => {
             state.inspect_context = None;

@@ -748,7 +748,10 @@ fn connect_sends_a_key_that_never_enters_history() -> Test {
 #[test]
 fn a_picked_skill_starts_its_slash_command_in_the_draft() -> Test {
     let mut state = full();
-    assert_eq!(submitted(&mut state, "/skills"), vec![Effect::FetchSkills]);
+    assert_eq!(
+        submitted(&mut state, "/skills"),
+        vec![Effect::FetchSkills, Effect::FetchCommands]
+    );
     update(
         &mut state,
         Msg::SkillsLoaded(vec![serde_json::from_value(json!({
