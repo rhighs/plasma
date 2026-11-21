@@ -16,6 +16,7 @@ pub struct Reg {
     pub yolo: bool,
     pub pid: Option<u32>,
     pub started: Option<u64>,
+    pub exe: Option<String>,
 }
 
 pub fn read(path: &Path) -> Option<Reg> {
@@ -33,6 +34,7 @@ pub fn read(path: &Path) -> Option<Reg> {
         yolo: v["yolo"].as_bool().unwrap_or(false),
         pid: v["pid"].as_u64().and_then(|p| u32::try_from(p).ok()),
         started: v["started"].as_u64(),
+        exe: v["exe"].as_str().map(str::to_owned),
     })
 }
 
@@ -55,21 +57,24 @@ fn signal(pid: u32, sig: Signal) -> Result<(), String> {
 }
 
 /// Whether `pid` is still the server that wrote the registration: run by the
-/// registration's owner and started no later than it was written. A reused pid
-/// starts after the old server died, so it fails the second check.
-fn owned(pid: u32, started: Option<u64>, uid: u32) -> bool {
+/// registration's owner, started no later than it was written, and running the
+/// executable it names. A reused pid starts after the old server died and is
+/// rarely the same program, so it fails one of the checks.
+fn owned(pid: u32, started: Option<u64>, uid: u32, exe: Option<&str>) -> bool {
     let Some(started) = started else {
         return false;
     };
     let Ok(out) = std::process::Command::new("ps")
-        .args(["-o", "uid=,etime=", "-p", &pid.to_string()])
+        .args(["-o", "uid=,etime=,comm=", "-p", &pid.to_string()])
         .output()
     else {
         return false;
     };
     let text = String::from_utf8_lossy(&out.stdout);
-    let mut cols = text.split_whitespace();
-    let (Some(owner), Some(etime)) = (cols.next(), cols.next()) else {
+    let Some((owner, rest)) = text.trim().split_once(char::is_whitespace) else {
+        return false;
+    };
+    let Some((etime, comm)) = rest.trim_start().split_once(char::is_whitespace) else {
         return false;
     };
     let Some(secs) = elapsed(etime) else {
@@ -79,6 +84,19 @@ fn owned(pid: u32, started: Option<u64>, uid: u32) -> bool {
     out.status.success()
         && owner.parse() == Ok(uid)
         && now_ms().saturating_sub(secs * 1000) <= started + 2000
+        && exe.is_none_or(|exe| same_program(exe, comm.trim()))
+}
+
+/// `comm` is the executable's name, cut to 15 characters on Linux and a path
+/// on macOS.
+fn same_program(exe: &str, comm: &str) -> bool {
+    let name = |p: &str| {
+        Path::new(p)
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+    };
+    let (want, got) = (name(exe), name(comm));
+    !got.is_empty() && (got == want || got == want.chars().take(15).collect::<String>())
 }
 
 /// `ps` etime, `[[dd-]hh:]mm:ss`, in seconds.
@@ -279,7 +297,7 @@ pub async fn stop(l: &Loaded, force: bool) -> Result<u8, String> {
     if force {
         use std::os::unix::fs::MetadataExt;
         let meta = std::fs::metadata(&reg).map_err(|e| format!("{}: {e}", reg.display()))?;
-        if !owned(pid, r.started, meta.uid()) {
+        if !owned(pid, r.started, meta.uid(), r.exe.as_deref()) {
             return Err(format!(
                 "pid {pid} cannot be confirmed as the server registered in {}; not killing it",
                 reg.display()
@@ -392,14 +410,23 @@ mod tests {
         let pid = child.id();
         let now = crate::now_ms();
         let checks = [
-            super::owned(pid, Some(now), me),
-            super::owned(pid, Some(now - 60_000), me),
-            super::owned(pid, None, me),
-            super::owned(pid, Some(now), me + 1),
+            super::owned(pid, Some(now), me, None),
+            super::owned(pid, Some(now - 60_000), me, None),
+            super::owned(pid, None, me, None),
+            super::owned(pid, Some(now), me + 1, None),
+            super::owned(pid, Some(now), me, Some("/opt/plasma/bin/sleep")),
+            super::owned(pid, Some(now), me, Some("/opt/plasma/bin/plasma")),
         ];
         child.kill()?;
         child.wait()?;
-        assert_eq!(checks, [true, false, false, false]);
+        assert_eq!(checks, [true, false, false, false, true, false]);
+        assert!(super::same_program("/a b/plasma", "/c d/plasma"));
+        assert!(super::same_program(
+            "/x/plasma-with-a-long-name",
+            "plasma-with-a-l"
+        ));
+        assert!(!super::same_program("/x/plasma", "plasma-tui"));
+        assert!(!super::same_program("/x/plasma", ""));
         assert_eq!(super::elapsed("05"), Some(5));
         assert_eq!(super::elapsed("01:02"), Some(62));
         assert_eq!(
