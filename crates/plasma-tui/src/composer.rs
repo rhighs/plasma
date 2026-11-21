@@ -447,7 +447,7 @@ fn delivery_label(state: &AppState, width: u16) -> Option<&'static str> {
     } else if state.composer.delivery() == plasma_protocol::InputIntent::Queue {
         &["Delivery: queue · /delivery steer", "queue"]
     } else {
-        &["Delivery: steer · /delivery queue", "steer"]
+        return None;
     };
     let room = usize::from(width.saturating_sub(5));
     labels
@@ -855,28 +855,38 @@ mod completion_tests {
 
         let mut state = AppState::default();
         let theme = Theme::new(ColorTier::Mono, GlyphTier::Ascii, false);
-        for (intent, label, switch) in [
-            (InputIntent::Steer, "steer", "/delivery queue"),
-            (InputIntent::Queue, "queue", "/delivery steer"),
-        ] {
-            state.composer.set_delivery(intent);
-            for width in [0, 9, 10, 19, 20, 34, 35, 44, 45, 62, 63, 80] {
-                let line = delivery_rule(&state, width, theme, true, Some("continue the work"));
-                let text: String = line
-                    .spans
-                    .iter()
-                    .map(|span| span.content.as_ref())
-                    .collect();
-                assert!(measured(&line) <= usize::from(width), "{width}: {text}");
-                assert_eq!(text.contains(label), width >= 10, "{width}: {text}");
-                assert_eq!(text.contains("Tab:"), width >= 20, "{width}: {text}");
-                assert_eq!(
-                    text.contains("continue the work"),
-                    width >= 35,
-                    "{width}: {text}"
-                );
-                assert_eq!(text.contains(switch), width >= 63, "{width}: {text}");
-            }
+        state.composer.set_delivery(InputIntent::Steer);
+        for width in [0, 10, 20, 63, 80] {
+            let line = delivery_rule(&state, width, theme, true, None);
+            let text: String = line
+                .spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect();
+            assert!(!text.contains("steer"), "{width}: {text}");
+            assert!(!text.contains("Delivery"), "{width}: {text}");
+        }
+        state.composer.set_delivery(InputIntent::Queue);
+        for width in [0, 9, 10, 19, 20, 34, 35, 44, 45, 62, 63, 80] {
+            let line = delivery_rule(&state, width, theme, true, Some("continue the work"));
+            let text: String = line
+                .spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect();
+            assert!(measured(&line) <= usize::from(width), "{width}: {text}");
+            assert_eq!(text.contains("queue"), width >= 10, "{width}: {text}");
+            assert_eq!(text.contains("Tab:"), width >= 20, "{width}: {text}");
+            assert_eq!(
+                text.contains("continue the work"),
+                width >= 35,
+                "{width}: {text}"
+            );
+            assert_eq!(
+                text.contains("/delivery steer"),
+                width >= 63,
+                "{width}: {text}"
+            );
         }
 
         let line = delivery_rule(&state, 40, theme, false, Some("continue the work"));

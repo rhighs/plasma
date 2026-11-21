@@ -92,7 +92,7 @@ A stop cancels the task on the server. The row reads from the task's own state: 
 
 ## Prompt delivery
 
-When the ordinary prompt has focus, the composer border names the next prompt's delivery intent. It shows the command to switch when space permits and a short mode label on narrow terminals. `/delivery queue` queues future prompts for a later turn; `/delivery steer` restores the default, which steers the next model step while work is running. Changing the mode does not change prompts already accepted by the server. Both commands are available through the command palette.
+Prompts steer by default and the composer border shows nothing for it. After `/delivery queue`, the border shows the queue mode and, when space permits, the command to switch back. `/delivery queue` queues future prompts for a later turn; `/delivery steer` restores the default, which steers the next model step while work is running. Changing the mode does not change prompts already accepted by the server. Both commands are available through the command palette.
 
 Pending prompts appear above the input: up to two previews, then a count of additional prompts. `/pending` opens their full text and attachment details. Compact terminals collapse the stack while retaining the working indicator, input, status and a transcript row. Submitting and preparing prompts have a small animated marker; `NO_COLOR` keeps it static. Prompt text itself never animates.
 
