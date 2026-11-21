@@ -80,12 +80,42 @@ impl Rules {
         self.0.push(rule);
     }
 
+    /// A shell command is also denied when a deny rule matches one of its
+    /// chained parts; only a deny looks inside the command.
     pub fn evaluate(&self, tool: &str, subject: &str) -> Option<Action> {
-        self.0
+        let action = self
+            .0
             .iter()
             .filter(|r| r.matches(tool, subject))
             .map(|r| r.action)
-            .max()
+            .max();
+        if tool == "shell" && action != Some(Action::Deny) && self.denies_part(tool, subject) {
+            return Some(Action::Deny);
+        }
+        action
+    }
+
+    fn denies(&self, tool: &str, subject: &str) -> bool {
+        self.0
+            .iter()
+            .any(|r| r.action == Action::Deny && r.matches(tool, subject))
+    }
+
+    fn denies_part(&self, tool: &str, cmd: &str) -> bool {
+        cmd.split([';', '&', '|', '\n', '(', ')', '`']).any(|part| {
+            let mut part = part.trim();
+            while !part.is_empty() {
+                if self.denies(tool, part) {
+                    return true;
+                }
+                let (word, rest) = split_word(part);
+                if !(is_assign(word) || PREFIXES.contains(&word)) {
+                    return false;
+                }
+                part = rest.trim_start();
+            }
+            false
+        })
     }
 
     /// The action a call with `subject` would take: `Allow` runs, `Deny`
@@ -168,6 +198,41 @@ pub(crate) async fn check(
             }
         }
     }
+}
+
+/// Words that run the next command, such as `then` and `{`, and wrappers that
+/// take no options of their own.
+const PREFIXES: [&str; 14] = [
+    "!", "{", "if", "elif", "while", "until", "then", "do", "else", "time", "command", "exec",
+    "nohup", "sudo",
+];
+
+fn is_assign(word: &str) -> bool {
+    let Some((name, _)) = word.split_once('=') else {
+        return false;
+    };
+    name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// The first shell word of `s`, with a quoted value kept whole, and the rest.
+fn split_word(s: &str) -> (&str, &str) {
+    let mut quote = None;
+    let mut escaped = false;
+    for (i, c) in s.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match (c, quote) {
+            ('\\', None | Some('"')) => escaped = true,
+            ('\'' | '"', None) => quote = Some(c),
+            (_, Some(q)) if c == q => quote = None,
+            (_, None) if c.is_whitespace() => return s.split_at(i),
+            _ => {}
+        }
+    }
+    (s, "")
 }
 
 fn chained(cmd: &str) -> bool {

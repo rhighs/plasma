@@ -101,6 +101,86 @@ async fn yolo_bypasses_prompts_but_not_denies() -> R {
     Ok(())
 }
 
+const HIDDEN_DENIED: [&str; 18] = [
+    "ls; touch f",
+    "ls && touch f",
+    "false || touch f",
+    "ls | touch f",
+    "ls & touch f",
+    "ls\ntouch f",
+    "echo $(touch f)",
+    "echo `touch f`",
+    "(touch f)",
+    "FOO=1 touch f",
+    "FOO=\"a b\" BAR='c d' touch f",
+    "ls && FOO=1 touch f",
+    "echo `echo $(touch f)`",
+    "if true; then touch f; fi",
+    "{ touch f; }",
+    "time touch f",
+    "ls;touch f",
+    "  touch f",
+];
+
+const NOT_DENIED: [&str; 6] = [
+    "ls; echo hi",
+    "echo a && echo b | cat",
+    "echo $(echo hi)",
+    "FOO=1 echo touch",
+    "echo \"touched f\"",
+    "echo git touch f",
+];
+
+#[test]
+fn a_deny_rule_matches_each_part_of_a_chained_shell_command() -> R {
+    let rules = Rules::new(vec![
+        Rule::new("shell", "*", Action::Allow)?,
+        Rule::new("shell", "touch *", Action::Deny)?,
+        Rule::new("shell", "git push*", Action::Deny)?,
+    ]);
+    for cmd in HIDDEN_DENIED {
+        assert_eq!(rules.evaluate("shell", cmd), Some(Action::Deny), "{cmd:?}");
+    }
+    for cmd in [
+        "git add . && git push",
+        "git add .\ngit push origin main",
+        "ls; GIT_SSH=x git push",
+        "echo $(git push)",
+    ] {
+        assert_eq!(rules.evaluate("shell", cmd), Some(Action::Deny), "{cmd:?}");
+    }
+    for cmd in NOT_DENIED {
+        assert_eq!(rules.evaluate("shell", cmd), Some(Action::Allow), "{cmd:?}");
+    }
+    assert_eq!(rules.evaluate("read", "touch f; touch g"), None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_chained_command_cannot_dodge_a_deny_rule_even_under_yolo() -> R {
+    for yolo in [false, true] {
+        let dir = tempfile::tempdir()?;
+        let mut rules = Rules::new(vec![
+            Rule::new("shell", "*", Action::Allow)?,
+            Rule::new("shell", "touch *", Action::Deny)?,
+        ]);
+        rules.set_yolo(yolo);
+        let (ask, log) = answer(Reply::Allow);
+        let c = ctx(dir.path(), rules, ask);
+        for cmd in HIDDEN_DENIED {
+            let res = run("shell", json!({ "command": cmd }), &c).await;
+            assert!(matches!(res, Err(Error::Denied(_))), "{cmd:?}: {res:?}");
+            assert!(!dir.path().join("f").exists(), "{cmd:?} ran");
+        }
+        for cmd in NOT_DENIED {
+            let res = run("shell", json!({ "command": cmd }), &c).await;
+            assert!(res.is_ok(), "{cmd:?}: {res:?}");
+        }
+        assert!(asked(&log).is_empty());
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn edits_and_writes_restore_and_binary_is_refused() -> R {
     let dir = tempfile::tempdir()?;
