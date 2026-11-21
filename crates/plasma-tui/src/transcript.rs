@@ -181,6 +181,21 @@ pub fn children(state: &AppState) -> Vec<ChildRow> {
     rows
 }
 
+/// The run id of the newest `workflow` call, when it is in the last tool run.
+pub fn newest_workflow_run(state: &AppState) -> Option<String> {
+    let blocks = state.blocks();
+    let run = blocks.iter().rev().find_map(|block| match &block.kind {
+        BlockKind::ToolRun(run) => Some(run),
+        _ => None,
+    })?;
+    let call = run
+        .calls
+        .iter()
+        .rev()
+        .find(|call| call.name == "workflow")?;
+    plasma_tui_core::transcript::workflow_run(call.output.as_deref()?).map(|(_, id)| id)
+}
+
 /// The child session enter should open: a subagent waiting on a permission
 /// or question, then the newest subagent block, then the newest child session.
 pub fn newest_child(state: &AppState) -> Option<String> {
@@ -1037,14 +1052,13 @@ impl Renderer {
             TaskStatus::Failed | TaskStatus::TimedOut | TaskStatus::Cancelled => theme.cross(),
             _ => theme.arrow(),
         };
-        let mut lines = vec![clip_line(
-            Line::from(vec![
-                Span::styled(format!("{glyph} "), theme.style(tone)),
-                Span::styled(one_line(text), theme.style(TextRole::Dim)),
-            ]),
-            width,
+        let mut head = vec![Span::styled(format!("{glyph} "), theme.style(tone))];
+        head.extend(crate::cascade::spans(
+            &one_line(text).replace('\u{b7}', theme.separator()),
+            theme.style(TextRole::Dim),
             theme,
-        )];
+        ));
+        let mut lines = vec![clip_line(Line::from(head), width, theme)];
         if self.expand_all || self.open_items.contains(&block.id) {
             let mut rows = wrap_text(
                 body,
@@ -1281,7 +1295,8 @@ impl Renderer {
         let available = width
             .min(PROSE_WIDTH)
             .saturating_sub(u16::try_from(crate::layout::measure(&mark)).unwrap_or(2));
-        let mut lines = wrap_text(text, available, self.theme.user_style());
+        let mut lines =
+            crate::layout::wrap_cascade(text, available, self.theme.user_style(), self.theme);
         if let Some(first) = lines.first_mut() {
             let mut spans = vec![Span::styled(mark, self.theme.style(TextRole::Faint))];
             spans.append(&mut first.spans);

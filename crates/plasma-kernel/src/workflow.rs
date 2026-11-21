@@ -172,6 +172,29 @@ fn result_text(v: Value) -> String {
     }
 }
 
+/// The transcript row of a run's note: name, outcome, agents and cost.
+fn run_row(history: &[Event], status: &str) -> Option<String> {
+    let d = wf::fold(history)?;
+    let done = d
+        .steps
+        .iter()
+        .filter(|s| s.kind == wf::StepKind::Task && s.state == wf::StepState::Completed)
+        .count();
+    let cost: f64 = history
+        .iter()
+        .filter_map(|e| e.data.pointer("/usage/cost")?.as_f64())
+        .sum();
+    let verb = if status == "completed" {
+        "finished"
+    } else {
+        status
+    };
+    Some(format!(
+        "cascade \u{b7} {} {verb} \u{b7} {done}/{} agents \u{b7} ${cost:.2}",
+        d.run.workflow, d.run.projection.agents
+    ))
+}
+
 /// The note a run's parent is owed for the state its log ends in: its
 /// result, error or cancellation, or the pause a restart left it in.
 pub(crate) fn run_note(history: &[Event]) -> Option<Note> {
@@ -198,6 +221,7 @@ pub(crate) fn run_note(history: &[Event]) -> Option<Note> {
         body,
         run: true,
         cascade: opted(history),
+        row: run_row(history, status),
     })
 }
 
@@ -527,10 +551,12 @@ impl Kernel {
             let end = wf::run(&flow, start, &history, ctl).await;
             flow.k.live_workflows().remove(&run_id);
             let id = run_id.clone();
-            let attempt = match flow.k.query(move |r| Ok(r.aggregate(&id)?)).await {
-                Ok(h) => attempts(&h),
-                Err(_) => attempts(&history),
-            };
+            let h = flow
+                .k
+                .query(move |r| Ok(r.aggregate(&id)?))
+                .await
+                .unwrap_or(history);
+            let attempt = attempts(&h);
             let (status, body) = match end {
                 wf::End::Completed(v) => ("completed", result_text(v)),
                 wf::End::Failed(e) => ("failed", e),
@@ -547,6 +573,7 @@ impl Kernel {
                     body,
                     run: true,
                     cascade,
+                    row: run_row(&h, status),
                 },
             );
         });

@@ -61,7 +61,7 @@ These keys are fixed. They apply when no popup, request, workflow surface or ove
 
 | Key | Action |
 |---|---|
-| `enter` | Submit the draft. On an empty draft, open the newest child session. |
+| `enter` | Submit the draft. On an empty draft, open the progress view of the run the newest tool row started with the `workflow` tool, else the newest child session. |
 | `alt+enter`, `ctrl+j` | Insert a newline. `shift+enter` too, where the terminal reports it apart from `enter`. |
 | `ctrl+c` | Clear the draft without interrupting or quitting, even while a turn is running. |
 | `ctrl+u` | Clear the draft. |
@@ -89,6 +89,12 @@ While subagents run, a panel under the prompt lists the session's agents as a tr
 | `y` | Confirm the question; any other key keeps the agents running. |
 
 A stop cancels the task on the server. The row reads from the task's own state: `queued` while it waits for a place under `[agents] max_concurrent` or for the session's current work, `blocked`, `needs you · enter` while it waits for your answer in its own session, and `stopped` for a cancelled agent still shown because you are inside its session. A finished agent leaves the panel. An attached (`resumed`) session is not stopped from here.
+
+## The cascade keyword
+
+The whole word `cascade`, in any case, draws as a rainbow, one hue per letter, in the composer as you type and in your prompt rows. It means the turn is opted in to model-written workflows (see [workflows](workflows.md#cascade)); `cascading` and `cascade_x` do not match. Truecolor uses a smooth hue ramp, 256 and 16 colours the nearest palette entries, and `NO_COLOR` bold and underline.
+
+A `workflow` tool call asks first: the ask lists the workflow's name, description, phases, path and script hash on their own rows. The call's row shows the run's name and id; `enter` on an empty draft opens its progress view. When the run ends or a restart pauses it, a one-row note follows, such as `cascade · review finished · 4/4 agents · $0.31`.
 
 ## Prompt delivery
 

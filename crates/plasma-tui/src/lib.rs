@@ -6,6 +6,7 @@
 
 pub mod agents;
 mod cards;
+pub mod cascade;
 pub mod composer;
 pub mod config;
 pub mod diagram;

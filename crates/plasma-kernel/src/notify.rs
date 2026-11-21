@@ -34,6 +34,8 @@ pub(crate) struct Note {
     /// The run was launched on a turn that opted in to workflows, so the
     /// turn this note starts is opted in too.
     pub cascade: bool,
+    /// The transcript row of a run's note, when it has one of its own.
+    pub row: Option<String>,
 }
 
 #[derive(Default)]
@@ -64,6 +66,7 @@ pub(crate) fn note_of(t: &Task) -> Note {
         body: body.unwrap_or_default(),
         run: false,
         cascade: false,
+        row: None,
     }
 }
 
@@ -126,7 +129,10 @@ fn is_note(j: &Job) -> bool {
 fn compose(list: &[Note]) -> (String, String, Value) {
     let text = list.iter().map(block).collect::<Vec<_>>().join("\n");
     let desc = match list {
-        [n] => format!("task {} {}", n.title, verb(&n.status)),
+        [n] => n
+            .row
+            .clone()
+            .unwrap_or_else(|| format!("task {} {}", n.title, verb(&n.status))),
         _ => format!("{} tasks finished", list.len()),
     };
     let tasks: Vec<Value> = list
@@ -408,6 +414,7 @@ mod tests {
             body: format!("result {id}"),
             run,
             cascade: false,
+            row: None,
         }
     }
 

@@ -39,6 +39,8 @@ Colour carries state, with one exception: your own prompt has its own hue so it 
 | `Injection` | `#c084fc` | magenta | The strip of text plasma or an ACLP server injected, and a skill's `skill(name)` strip; `#7e22ce` on a light background, bold in mono |
 | `Phase(n)` | 6-step ramp | blue, cyan, magenta, … | Workflow phases only. Tells adjacent phases apart; never encodes state |
 
+`Theme::rainbow(i)` is not a role: it paints the letters of the whole word `cascade` in a prompt, one hue per letter, cycling every 8. Truecolor takes the hue itself (darker on a light background), 256 and 16-colour the nearest palette entry, and `mono` bold and underline.
+
 The 16-colour fallback is chosen per role, not by RGB distance, because the muted Console colours are closer to grey than to their own hue. The 256-colour tier uses the nearest xterm-256 index (`nearest_256`).
 
 ## Colour tier

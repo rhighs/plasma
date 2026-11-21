@@ -2055,7 +2055,19 @@ pub fn tool_detail(tool: &ToolPart) -> Option<String> {
     Some(value)
 }
 
+/// The workflow name and run id a `workflow` call returned.
+pub fn workflow_run(output: &str) -> Option<(String, String)> {
+    let v: serde_json::Value = serde_json::from_str(output).ok()?;
+    let name = v.get("name")?.as_str()?;
+    let id = v.get("run_id")?.as_str()?;
+    Some((name.to_string(), id.to_string()))
+}
+
 fn span_detail(tool: &ToolPart) -> Option<String> {
+    if tool.name == "workflow" {
+        let (name, id) = workflow_run(&tool_output(tool)?)?;
+        return Some(format!("{name} {id}"));
+    }
     let path = tool_detail(tool)?;
     let ToolInput::Ready(input) = &tool.input else {
         return Some(path);

@@ -637,6 +637,21 @@ impl Theme {
         }
     }
 
+    /// One letter of a rainbow word: the hue steps 45 degrees a letter and
+    /// cycles. Truecolor gets the hue itself, the other tiers its nearest
+    /// palette entry, and mono bold and underline.
+    pub fn rainbow(self, idx: usize) -> Style {
+        let hue = (idx % 8) as f32 * 45.0;
+        let (r, g, b) = hue_rgb(hue, if self.light { 0.6 } else { 1.0 });
+        match self.color {
+            ColorTier::Mono => Style::default().add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+            ColorTier::TrueColor => Style::default().fg(Color::Rgb(r, g, b)),
+            ColorTier::Ansi256 => Style::default().fg(Color::Indexed(nearest_256(r, g, b))),
+            ColorTier::Ansi16 if self.light => Style::default().fg(on_light(nearest_16(r, g, b))),
+            ColorTier::Ansi16 => Style::default().fg(nearest_16(r, g, b)),
+        }
+    }
+
     pub fn user_style(self) -> Style {
         self.style(TextRole::Prompt).add_modifier(Modifier::BOLD)
     }
@@ -966,6 +981,21 @@ fn on_light(color: Color) -> Color {
         Color::DarkGray => Color::Gray,
         other => other,
     }
+}
+
+/// The colour of a hue in degrees at full saturation, scaled to `val`.
+fn hue_rgb(hue: f32, val: f32) -> (u8, u8, u8) {
+    let x = 1.0 - ((hue / 60.0) % 2.0 - 1.0).abs();
+    let (r, g, b) = match (hue / 60.0) as u8 {
+        0 => (1.0, x, 0.0),
+        1 => (x, 1.0, 0.0),
+        2 => (0.0, 1.0, x),
+        3 => (0.0, x, 1.0),
+        4 => (x, 0.0, 1.0),
+        _ => (1.0, 0.0, x),
+    };
+    let c = |v: f32| (v * val * 255.0).round() as u8;
+    (c(r), c(g), c(b))
 }
 
 /// Nearest xterm-256 index for an RGB triple.

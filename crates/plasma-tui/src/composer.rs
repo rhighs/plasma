@@ -426,6 +426,7 @@ fn groups(
         .into_iter()
         .map(|(start, end, _)| (start, end))
         .collect();
+    let keys = crate::cascade::ranges(editor.text());
     let mut out = Vec::new();
     let mut line_start = 0usize;
     while line_start <= chars.len() {
@@ -440,6 +441,7 @@ fn groups(
             selection,
             &cmds,
             &pastes,
+            &keys,
             theme,
         );
         let mut wrapped = wrap_spans(&spans, available);
@@ -770,6 +772,7 @@ fn line_spans(
     selection: Option<(usize, usize)>,
     cmds: &[(usize, usize)],
     pastes: &[(usize, usize)],
+    keys: &[(usize, usize)],
     theme: Theme,
 ) -> Vec<Span<'static>> {
     let text: String = line.iter().collect();
@@ -791,6 +794,13 @@ fn line_spans(
             TextRole::ComposerText
         };
         let mut style = theme.style(role);
+        if role == TextRole::ComposerText
+            && let Some(&(from, _)) = keys.iter().find(|&&(from, to)| start >= from && start < to)
+        {
+            style = style
+                .patch(theme.rainbow(start - from))
+                .add_modifier(Modifier::BOLD);
+        }
         if selected {
             style = style.add_modifier(Modifier::REVERSED);
         }

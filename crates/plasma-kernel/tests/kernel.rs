@@ -7482,6 +7482,16 @@ async fn name_runs_a_saved_definition() -> Test {
     turns_done(&mut rx, &sid, 2).await?;
     let notes = last_has(&bodies_of(&bodies)?, NOTIFIED);
     assert!(notes[0].to_string().contains(r#"{\"got\":[\"x\"]}"#));
+    let q = of(&events(&k, &sid).await?, kind::PROMPT_QUEUED)
+        .into_iter()
+        .find(|e| e.data["metadata"]["source"] == "task")
+        .ok_or("no notification")?
+        .data
+        .clone();
+    assert_eq!(
+        q["description"],
+        "cascade \u{b7} saved-flow finished \u{b7} 0/0 agents \u{b7} $0.00"
+    );
     k.shutdown().await;
     Ok(())
 }

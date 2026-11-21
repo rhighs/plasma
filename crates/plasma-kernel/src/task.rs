@@ -761,6 +761,7 @@ impl Kernel {
                     body,
                     run: false,
                     cascade: false,
+                    row: None,
                 },
             );
         });
