@@ -350,6 +350,18 @@ fn escape_interrupts_only_a_running_turn() {
 }
 
 #[test]
+fn escape_leaves_a_focused_agent_panel_instead_of_interrupting_the_run() {
+    expect(
+        &KeyContext {
+            running: true,
+            agents: true,
+            ..KeyContext::default()
+        },
+        &[(key(KeyCode::Esc), Some(Action::Back))],
+    );
+}
+
+#[test]
 fn interrupt_can_be_rebound_or_disabled() -> Result<(), Box<dyn std::error::Error>> {
     let ctx = KeyContext {
         running: true,

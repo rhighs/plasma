@@ -176,6 +176,7 @@ pub fn key_context(state: &AppState, popup: bool, workflow: WorkflowInput) -> Ke
         form: form && !overlay,
         guard: false,
         running: active.is_some_and(|session_id| state.sessions.is_running(session_id)),
+        agents: false,
         draft_empty: state.composer.draft().is_empty(),
         shell: state.composer.mode() == plasma_tui_core::Mode::Shell,
         workflow,
@@ -566,6 +567,7 @@ impl View {
                 .popup
                 .as_ref()
                 .is_some_and(|popup| popup.kind == composer::PopupKind::Slash);
+        context.agents = self.agent_focus.is_some();
         context
     }
 

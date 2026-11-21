@@ -273,6 +273,8 @@ pub struct KeyContext {
     pub guard: bool,
     /// The active session has a turn in flight.
     pub running: bool,
+    /// The agent panel has keyboard focus, so escape leaves it.
+    pub agents: bool,
     pub draft_empty: bool,
     /// The editor is in shell mode.
     pub shell: bool,
@@ -677,7 +679,8 @@ fn global_key(key: KeyEvent, map: &KeyMap, context: &KeyContext) -> Option<Actio
     if is_ctrl(key, KeyCode::Char('c')) {
         return Some(Action::ClearDraft);
     }
-    if context.running && map.interrupt.completes(key) {
+    let leaves_panel = context.agents && key.code == KeyCode::Esc;
+    if context.running && !leaves_panel && map.interrupt.completes(key) {
         return Some(Action::Interrupt);
     }
     if key.code == KeyCode::Esc {
