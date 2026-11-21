@@ -1346,13 +1346,15 @@ impl Kernel {
         };
         let owner = Arc::new(owner);
         let ask_owner = Arc::clone(&owner);
+        let ask_mid = mid.to_owned();
         let ctx = Ctx {
             root: root.to_owned(),
             cwd: root.to_owned(),
             rules,
             cancel: cancel.clone(),
             ask: Arc::new(move |req| -> Pin<Box<dyn Future<Output = Reply> + Send>> {
-                Box::pin(k.clone().ask(Arc::clone(&ask_owner), req))
+                let (k, owner, mid) = (k.clone(), Arc::clone(&ask_owner), ask_mid.clone());
+                Box::pin(async move { k.asked(&mid, owner, req).await })
             }),
             out: Some(tx),
             read,
@@ -1497,6 +1499,27 @@ impl Kernel {
     /// first, in which case the operator is never asked.
     async fn ask(self, o: Arc<Owner>, req: Request) -> Reply {
         self.ask_until(o, req, None).await
+    }
+
+    /// Answers a tool's request. A granted permission starts the call's
+    /// running state again, so its duration leaves out the wait for the
+    /// operator.
+    async fn asked(&self, mid: &str, o: Arc<Owner>, req: Request) -> Reply {
+        let permission = matches!(req, Request::Permission { .. });
+        let reply = self.clone().ask(Arc::clone(&o), req).await;
+        if permission
+            && reply == Reply::Allow
+            && let Some(id) = &o.call.id
+        {
+            let call = Call {
+                id: id.clone(),
+                name: o.call.name.clone(),
+                args: String::new(),
+            };
+            let running = tool_part(&o.sid, mid, &call, &o.call.arguments, "running", None);
+            let _ = self.append(vec![running]).await;
+        }
+        reply
     }
 
     pub(crate) async fn cascade_question(

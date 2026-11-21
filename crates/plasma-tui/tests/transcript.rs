@@ -969,6 +969,51 @@ fn a_held_tool_stays_named_and_private_in_inline_and_fullscreen() {
 }
 
 #[test]
+fn a_tool_that_waited_for_permission_shows_only_the_time_since_the_grant() -> Test {
+    let mut state = fixture::ready();
+    let mut message = fixture::assistant("msg_a", 1_000.0, 2_000.0, vec![fixture::text("working")]);
+    if let plasma_protocol::SessionMessage::Assistant(assistant) = &mut message {
+        assistant.time.completed = None;
+        assistant.time.streamed = None;
+        assistant.finish = None;
+    }
+    fixture::load(&mut state, vec![message]);
+    let input = json!({"input": {"path": "a.txt"}, "executed": true});
+    for (kind, at, fields) in [
+        (
+            "session.tool.input.started",
+            1_200.0,
+            json!({"name": "write"}),
+        ),
+        ("session.tool.input.ended", 1_300.0, json!({"text": "{}"})),
+        ("session.tool.called", 1_400.0, input.clone()),
+        ("session.tool.called", 18_400.0, input),
+        ("session.tool.success", 18_900.0, json!({"executed": true})),
+    ] {
+        let mut data = json!({"sessionID": "ses_1", "assistantMessageID": "msg_a", "id": "held"});
+        for (key, value) in fields.as_object().into_iter().flatten() {
+            data[key] = value.clone();
+        }
+        update(
+            &mut state,
+            Msg::Event(Box::new(fixture::event(
+                &format!("{kind}@{at}"),
+                kind,
+                at,
+                data,
+            ))),
+        );
+    }
+    let plan = Renderer::new(theme()).plan(&state.blocks(), &[], false, 19_000.0, 80);
+    let text =
+        all_text(&transcript::commit_lines(&plan)) + &all_text(&transcript::tail_lines(&plan));
+    assert!(text.contains("write"), "{text}");
+    assert!(text.contains("0.5s"), "{text}");
+    assert!(!text.contains("18s"), "{text}");
+    Ok(())
+}
+
+#[test]
 fn a_finished_subagent_commits_once_without_a_following_answer() -> Test {
     let mut state = fixture::ready();
     fixture::load(

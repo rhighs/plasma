@@ -664,6 +664,49 @@ async fn an_allowed_permission_runs_the_write() -> Test {
 }
 
 #[tokio::test]
+async fn a_tool_restarts_its_running_state_when_the_permission_is_granted() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![
+        tool(
+            "call_1",
+            "write",
+            json!({"path": "b.txt", "content": "new"}),
+        ),
+        text("written"),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    k.prompt(&sid, "r1", "write it").await?;
+    let req = opened(&mut rx).await?;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(k.reply(&request_id(&req)?, Reply::Allow));
+    until(&mut rx, kind::TURN_FINISHED).await?;
+
+    let evs = events(&k, &sid).await?;
+    let status =
+        |e: &&Event, want: &str| e.data["kind"] == "tool" && e.data["data"]["status"] == want;
+    let parts = of(&evs, kind::MESSAGE_PART_UPDATED);
+    let running = parts
+        .iter()
+        .filter(|e| status(e, "running"))
+        .map(|e| e.created)
+        .max()
+        .ok_or("no running part")?;
+    let done = parts
+        .iter()
+        .find(|e| status(e, "completed"))
+        .ok_or("no completed part")?
+        .created;
+    assert!(
+        done - running < 300,
+        "the {}ms between the request and the grant count as running time",
+        done - running
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_denied_permission_reaches_the_model_and_skips_the_write() -> Test {
     let e = env()?;
     let (url, bodies) = serve(vec![
