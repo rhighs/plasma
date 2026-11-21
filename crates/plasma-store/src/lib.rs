@@ -310,6 +310,13 @@ impl Store {
         private_file(&path)?;
         let mut conn = Connection::open(&path)?;
         conn.busy_timeout(BUSY)?;
+        // Before any pragma: a newer schema is left exactly as it was found,
+        // including the journal mode.
+        let found: u32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        let supported = MIGRATIONS.len() as u32;
+        if found > supported {
+            return Err(Error::NewerSchema { found, supported });
+        }
         conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get::<_, String>(0))?;
         // WAL + NORMAL survives a process crash; a power loss may drop the last commits.
         conn.pragma_update(None, "synchronous", "NORMAL")?;
@@ -922,13 +929,6 @@ impl Reader {
 fn migrate(conn: &mut Connection) -> Result<()> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let cur: u32 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    let supported = MIGRATIONS.len() as u32;
-    if cur > supported {
-        return Err(Error::NewerSchema {
-            found: cur,
-            supported,
-        });
-    }
     for sql in MIGRATIONS.iter().skip(cur as usize) {
         tx.execute_batch(sql)?;
     }
