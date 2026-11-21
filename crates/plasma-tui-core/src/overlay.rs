@@ -1118,7 +1118,7 @@ pub fn stem_state(stem: &StemInfo) -> (RowState, &'static str) {
         (true, _, _) => (RowState::Failed, "error"),
         (_, false, _) => (RowState::Idle, "paused"),
         (_, _, Some(r)) if r.running => (RowState::Running, "running"),
-        (_, _, Some(r)) if r.status == "skipped" => (RowState::Idle, "skipped by check"),
+        (_, _, Some(r)) if r.status == "skipped" => (RowState::Idle, "skipped"),
         (_, _, Some(r)) if matches!(r.status.as_str(), "error" | "interrupted") => {
             (RowState::Failed, "failed")
         }

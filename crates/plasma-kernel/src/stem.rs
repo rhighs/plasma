@@ -240,7 +240,11 @@ fn expand(dir: &str) -> Result<String, String> {
 }
 
 fn unquote(v: &str) -> &str {
-    v.trim().trim_matches('"').trim_matches('\'')
+    let v = v.trim();
+    ["\"", "'"]
+        .iter()
+        .find_map(|q| v.strip_prefix(q).and_then(|r| r.strip_suffix(q)))
+        .unwrap_or(v)
 }
 
 fn flag(key: &str, v: &str) -> Result<bool, String> {
@@ -579,6 +583,22 @@ mod tests {
         assert!(parsed("---\nwatch: {a\n---\nx").is_err());
         assert!(parsed("---\ngit: sometimes\n---\nx").is_err());
         assert!(parsed("---\nschedule: * * * * *\nx").is_err());
+    }
+
+    #[test]
+    fn quotes_inside_a_value_survive_and_a_wrapping_pair_is_removed() -> Result<(), String> {
+        let d = parsed("---\ncheck: grep -q 'x' f\ndescription: \"it's\"\n---\nx")?;
+        assert_eq!(d.check.as_deref(), Some("grep -q 'x' f"));
+        assert_eq!(d.description, "it's");
+        assert_eq!(
+            parsed("---\ncheck: echo 'a'\n---\nx")?.check.as_deref(),
+            Some("echo 'a'")
+        );
+        assert_eq!(
+            parsed("---\ncheck: 'echo a'\n---\nx")?.check.as_deref(),
+            Some("echo a")
+        );
+        Ok(())
     }
 
     #[test]

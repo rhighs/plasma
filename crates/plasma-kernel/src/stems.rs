@@ -299,18 +299,14 @@ impl Kernel {
             return Err(Error::Busy(r.session_id.clone()));
         }
         if !Path::new(&d.dir).is_dir() {
-            return Err(Error::Invalid(format!("{} is not a directory", d.dir)));
+            let e = Error::Invalid(format!("{} is not a directory", d.dir));
+            return Err(self.stem_skip(name, trigger, e).await);
         }
         let extra = if trigger != "manual" && d.check.is_some() {
             match self.check(&d).await {
                 Ok(out) => out,
                 Err(reason) => {
-                    self.append(vec![crate::ev(
-                        &format!("stem:{name}"),
-                        SKIPPED,
-                        json!({ "trigger": trigger, "reason": reason }),
-                    )])
-                    .await?;
+                    self.stem_note(name, trigger, &reason).await?;
                     return Err(Error::Invalid(format!("skipped by check: {reason}")));
                 }
             }
@@ -325,14 +321,18 @@ impl Kernel {
             std::fs::write(&mem, "")
                 .map_err(|e| Error::Config(format!("{}: {e}", mem.display())))?;
         }
-        let sid = self
+        let made = self
             .create(NewSession {
                 title: format!("stem:{name}"),
                 directory: d.dir.clone(),
                 model: d.model.clone(),
                 ..NewSession::default()
             })
-            .await?;
+            .await;
+        let sid = match made {
+            Ok(sid) => sid,
+            Err(e) => return Err(self.stem_skip(name, trigger, e).await),
+        };
         self.set_metadata(&sid, json!({ "stem": name, "trigger": trigger }))
             .await?;
         let mut text = format!("Run ({trigger}).{detail} Do the job in your instructions now.");
@@ -341,6 +341,25 @@ impl Kernel {
         }
         self.prompt(&sid, &crate::id("stem"), &text).await?;
         Ok(sid)
+    }
+
+    async fn stem_note(&self, name: &str, trigger: &str, reason: &str) -> Result<()> {
+        self.append(vec![crate::ev(
+            &format!("stem:{name}"),
+            SKIPPED,
+            json!({ "trigger": trigger, "reason": reason }),
+        )])
+        .await?;
+        Ok(())
+    }
+
+    /// A scheduled start that cannot happen is recorded, so it covers its
+    /// slot instead of failing unseen on every tick.
+    async fn stem_skip(&self, name: &str, trigger: &str, e: Error) -> Error {
+        if trigger != "manual" {
+            let _ = self.stem_note(name, trigger, &e.to_string()).await;
+        }
+        e
     }
 
     async fn check(&self, d: &Def) -> std::result::Result<String, String> {
@@ -479,11 +498,7 @@ impl Kernel {
     }
 
     pub fn stem_set_model(&self, name: &str, model: &str) -> Result<()> {
-        if !model.contains('/') {
-            return Err(Error::Invalid(format!(
-                "model is <cell>/<model>, not {model}"
-            )));
-        }
+        self.describe_model(model)?;
         self.stem_set(name, "model", model)
     }
 
@@ -495,9 +510,16 @@ impl Kernel {
     }
 
     pub fn stem_remove(&self, name: &str) -> Result<()> {
-        let d = self.stem_def(name)?;
-        std::fs::remove_file(&d.file).map_err(|e| Error::Config(e.to_string()))?;
-        let _ = std::fs::remove_file(d.memory);
+        let dir = self
+            .stems_dir()
+            .ok_or_else(|| Error::Config("stems are off".into()))?;
+        let l = self
+            .stem_load()
+            .into_iter()
+            .find(|l| l.name == name)
+            .ok_or_else(|| Error::Invalid(format!("no stem {name}")))?;
+        std::fs::remove_file(&l.file).map_err(|e| Error::Config(e.to_string()))?;
+        let _ = std::fs::remove_file(dir.join(format!("{name}.memory.md")));
         Ok(())
     }
 
@@ -650,8 +672,8 @@ impl Kernel {
                 if let Some(c) = &d.schedule {
                     Cron::parse(c).map_err(E::Args)?;
                 }
-                if d.model.as_deref().is_some_and(|m| !m.contains('/')) {
-                    return Err(E::Args("model is <cell>/<model>".into()));
+                if let Some(m) = &d.model {
+                    self.describe_model(m).map_err(|e| E::Args(e.to_string()))?;
                 }
                 if d.dir.starts_with('~') {
                     let h = stem::home().ok_or_else(|| E::Args("HOME is not set".into()))?;

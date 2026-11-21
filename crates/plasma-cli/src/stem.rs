@@ -46,7 +46,7 @@ pub fn inn(at: i64) -> String {
 
 pub fn last_text(r: &StemRun) -> String {
     match r.status.as_str() {
-        "skipped" => format!("skipped by check {}", ago(r.started)),
+        "skipped" => format!("skipped {}", ago(r.started)),
         _ if r.running => format!("running since {}", ago(r.started)),
         s => format!("{s} {}", ago(r.started)),
     }

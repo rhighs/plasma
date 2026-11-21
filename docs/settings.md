@@ -213,12 +213,12 @@ Frontmatter keys (an unknown key makes the file an error that names it):
 | --- | --- |
 | `description` | One line shown in lists. |
 | `schedule` | Five cron fields (minute hour day month weekday) in local time: `*`, `a`, `a-b`, `*/n`, `a-b/n` and lists. When both day and weekday are set, either matches. Absent, with no `watch` or `git`, means manual runs only; a run that is due fires once even if the server was off. |
-| `model` | `<cell>/<model>#<effort>`; the server's default when absent. |
+| `model` | `<cell>/<model>#<effort>`; the server's default when absent. `m` in `/stem`, `stem_update` and the API refuse a model that is not configured; a file that names one anyway makes its scheduled runs end as `skipped` with the reason. |
 | `dir` | Absolute or `~` path the run works in; defaults to your home. |
 | `enabled` | `false` pauses the stem. `plasma stem pause` and `resume` edit this line. |
 | `watch` | Comma-separated globs relative to `dir` (`src/**/*.rs`, `*.toml`; `*` stays within one folder, `**` crosses them). The stem runs once a matching file has changed and held still for one 15 s tick; the first message names up to ten changed paths. Folders `.git`, `node_modules`, `target` and `.venv` are skipped, and at most 5,000 files at depth 8 are looked at. Changes made while the stem itself runs never trigger another run. |
 | `git` | `true` runs the stem when a new commit lands on the `HEAD` of the repository at `dir`. |
-| `check` | A shell command run in `dir` before each scheduled run (not before a manual one). Exit 0 starts the run and its first 2,000 characters of stdout are appended to the first message as `check output`; a nonzero exit or a 30 s timeout skips the run without a session and is recorded as `skipped by check` in `plasma stem logs` and `/stem`. It runs with your privileges like any shell command. |
+| `check` | A shell command run in `dir` before each scheduled run (not before a manual one). Exit 0 starts the run and its first 2,000 characters of stdout are appended to the first message as `check output`; a nonzero exit or a 30 s timeout skips the run without a session and is recorded as `skipped` with the reason in `plasma stem logs` and `/stem`. A scheduled start that fails otherwise (a missing `dir`, an unknown `model`) is recorded the same way, once per due time. It runs with your privileges like any shell command. |
 
 The body is the stem's instructions. Next to the file the server keeps `<name>.memory.md`; its path is in the stem's system prompt, and the stem reads and appends to it with the normal file tools. A run that is overdue when the server starts (its last scheduled time passed with no run since) fires once, a stem that is still running is skipped, and edits to the files apply within seconds without a restart.
 
@@ -228,7 +228,7 @@ A project can carry its own stems in `<project>/.plasma/stems/*.md`, in the same
 
 Create one with `/stem new` or `plasma stem new`: the session's agent interviews you, writes the file, test-runs it and confirms. Only that session has the four tools `stem_create`, `stem_update`, `stem_list` and `stem_run`; other sessions never see them, so they add nothing to a normal request.
 
-`plasma stem list|new|run|logs|pause|resume|edit|rm` talk to the running server (starting it when needed). `/stem` opens the list beside the selected stem's schedule, triggers, model, directory, check, last run and instructions: enter opens the latest run (read-only: only the stem writes to it, and esc comes back), `n` germinates, `r` runs now, `p` pauses or resumes, `m` picks its model from the same list as `/models`, `d` deletes (`y` confirms).
+`plasma stem list|new|run|logs|pause|resume|edit|rm` talk to the running server (starting it when needed). `/stem` opens the list beside the selected stem's schedule, triggers, model, directory, check, last run and instructions: enter opens the latest run (read-only: only the stem writes to it, and esc comes back), `n` germinates, `r` runs now, `p` pauses or resumes, `m` picks its model from the same list as `/models`, `d` deletes (`y` confirms), which also works on a stem whose file has an error; past runs stay in `/sessions`.
 
 ### Running stems without a terminal
 

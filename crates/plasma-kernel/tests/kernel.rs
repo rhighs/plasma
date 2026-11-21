@@ -5865,6 +5865,64 @@ async fn a_trusted_projects_stems_load_and_the_users_win_a_name_clash() -> Test 
     Ok(())
 }
 
+#[tokio::test]
+async fn a_model_the_server_cannot_resolve_is_refused_before_it_is_written() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![text("a")]).await?;
+    let k = Kernel::open(&e.data, stem_cfg(&e, &url)?)?;
+    stem_file(&e, "tidy", "description: t\n", 300)?;
+    for bad in ["nope/x", "nocell"] {
+        assert!(k.stem_set_model("tidy", bad).is_err(), "{bad}");
+    }
+    let src = std::fs::read_to_string(e.data.join("stems/tidy.md"))?;
+    assert!(!src.contains("model:"), "{src}");
+    k.stem_set_model("tidy", "fake/m2#low")?;
+    assert_eq!(k.stems(now_ms())?[0].model.as_deref(), Some("fake/m2#low"));
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_scheduled_start_that_fails_is_recorded_once_instead_of_retried_silently() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![text("a")]).await?;
+    let k = Kernel::open(&e.data, stem_cfg(&e, &url)?)?;
+    stem_file(
+        &e,
+        "badmodel",
+        "schedule: * * * * *\nmodel: nope/x\n",
+        300,
+    )?;
+    let now = now_ms();
+    assert!(k.stem_tick(now).await.is_empty());
+    assert!(k.stem_tick(now).await.is_empty());
+    let r = k.stem_runs("badmodel", 5)?;
+    assert_eq!(r.len(), 1, "{r:?}");
+    assert_eq!(r[0].status, "skipped");
+    assert!(
+        r[0].reason.as_deref().is_some_and(|m| m.contains("nope")),
+        "{:?}",
+        r[0].reason
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_malformed_stem_can_still_be_deleted() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![text("a")]).await?;
+    let k = Kernel::open(&e.data, stem_cfg(&e, &url)?)?;
+    let p = e.data.join("stems/broken.md");
+    std::fs::write(&p, "---\nschedule: nope\n---\nx\n")?;
+    assert!(k.stems(now_ms())?[0].error.is_some());
+    k.stem_remove("broken")?;
+    assert!(!p.exists());
+    assert!(k.stems(now_ms())?.is_empty());
+    k.shutdown().await;
+    Ok(())
+}
+
 async fn bodies_len(bodies: &Arc<Mutex<Vec<Value>>>, n: usize) -> Test {
     for _ in 0..200 {
         if bodies.lock().map_err(|_| "poisoned")?.len() >= n {
