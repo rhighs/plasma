@@ -122,7 +122,9 @@ impl Effort {
     }
 }
 
-const LADDER: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+const LADDER: [&str; 8] = [
+    "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
+];
 
 impl Default for Effort {
     fn default() -> Self {

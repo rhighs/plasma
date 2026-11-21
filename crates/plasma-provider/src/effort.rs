@@ -635,6 +635,31 @@ mod tests {
     }
 
     #[test]
+    fn ultra_ranks_above_max_and_clamps_down_where_unlisted() {
+        let v = json!({"supports_reasoning": true,
+            "supported_reasoning_efforts": ["ultra", "low", "max"],
+            "default_reasoning_effort": "low"});
+        let l = litellm(&v).expect("levels");
+        assert_eq!(labels(&l), ["low", "max", "ultra"]);
+        assert_eq!(l.default.as_ref().map(Effort::as_str), Some("low"));
+        let ultra: Effort = "ultra".parse().expect("label");
+        assert_eq!(
+            l.resolve(&ultra).as_ref().map(Effort::as_str),
+            Some("ultra")
+        );
+        let capped = levels(
+            vec!["low".parse().expect("label"), "max".parse().expect("label")],
+            None,
+            false,
+            None,
+        );
+        assert_eq!(
+            capped.resolve(&ultra).as_ref().map(Effort::as_str),
+            Some("max")
+        );
+    }
+
+    #[test]
     fn gpt_5_versions_offer_only_their_supported_levels() {
         let c = cell(
             "gpt-versions",
@@ -811,7 +836,7 @@ mod tests {
         assert_eq!(l.resolve(&Effort::LOW), Some(Effort::LOW));
         assert_eq!(l.resolve(&Effort::NONE), Some(Effort::MEDIUM));
         let ultra: Effort = "ultra".parse().expect("label");
-        assert_eq!(l.resolve(&ultra), Some(Effort::MEDIUM));
+        assert_eq!(l.resolve(&ultra), Some(Effort::HIGH));
         assert_eq!(Levels::default().resolve(&Effort::HIGH), None);
     }
 
