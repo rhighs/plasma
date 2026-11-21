@@ -21,6 +21,8 @@ type R<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const TURNS: usize = 170;
 const CHILD_URL: &str = "PLASMA_HISTORY_TEST_URL";
 const CHILD_SESSION: &str = "PLASMA_HISTORY_TEST_SESSION";
+const CHILD_TASK: &str = "history-child-task";
+const CHILD_RESULT: &str = "history-output-child result from the subagent";
 
 struct Replay {
     address: std::net::SocketAddr,
@@ -84,7 +86,7 @@ fn replay(connection: &mut TcpStream, calls: &AtomicUsize) -> R {
         return Ok(());
     }
     assert!(line.starts_with("POST /chat/completions "), "{line}");
-    let call = calls.fetch_add(1, Ordering::SeqCst);
+    calls.fetch_add(1, Ordering::SeqCst);
     let mut length = 0;
     loop {
         line.clear();
@@ -102,8 +104,44 @@ fn replay(connection: &mut TcpStream, calls: &AtomicUsize) -> R {
     request.read_exact(&mut body)?;
     let body: serde_json::Value = serde_json::from_slice(&body)?;
     assert_eq!(body["model"], "history-replay");
-    let turn = call / 2;
-    let (delta, finish) = if call.is_multiple_of(2) {
+    let messages = body["messages"].as_array().ok_or("missing messages")?;
+    let text_of = |message: &serde_json::Value| match &message["content"] {
+        serde_json::Value::String(text) => text.clone(),
+        serde_json::Value::Array(parts) => parts
+            .iter()
+            .filter_map(|part| part["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    };
+    let last = messages.last().ok_or("empty request")?;
+    let prompt = messages
+        .iter()
+        .rev()
+        .filter(|message| message["role"] == "user")
+        .map(text_of)
+        .find(|text| text.contains("history-prompt-") || text.contains(CHILD_TASK))
+        .ok_or("no history prompt")?;
+    let turn: usize = prompt
+        .split_once("history-prompt-")
+        .and_then(|(_, rest)| rest.get(..3))
+        .and_then(|digits| digits.parse().ok())
+        .unwrap_or(0);
+    let (delta, finish) = if prompt.contains(CHILD_TASK) {
+        (json!({"content": CHILD_RESULT}), "stop")
+    } else if last["role"] == "tool" {
+        (
+            json!({"content":format!("history-final-{turn:03}\n\nThis final reply was saved after its tool completed.")}),
+            "stop",
+        )
+    } else if turn == 0 {
+        let arguments = json!({"description": "history child", "prompt": CHILD_TASK}).to_string();
+        (
+            json!({"tool_calls":[{"index":0,"id":"history-call-000",
+                "type":"function","function":{"name":"agent","arguments":arguments}}]}),
+            "tool_calls",
+        )
+    } else {
         let arguments = json!({
             "command": format!("printf 'history-%s-%03d\\n' output {turn}"),
             "description": format!("history-tool-{turn:03}")
@@ -113,11 +151,6 @@ fn replay(connection: &mut TcpStream, calls: &AtomicUsize) -> R {
             json!({"tool_calls":[{"index":0,"id":format!("history-call-{turn:03}"),
                 "type":"function","function":{"name":"shell","arguments":arguments}}]}),
             "tool_calls",
-        )
-    } else {
-        (
-            json!({"content":format!("history-final-{turn:03}\n\nThis final reply was saved after its tool completed.")}),
-            "stop",
         )
     };
     write!(
@@ -225,6 +258,17 @@ fn resume_process(root: &Path, server: &Server, session: &str) -> R {
     Ok(())
 }
 
+async fn newest_message(client: &Client, session: &str) -> R<String> {
+    let page = client
+        .messages(session, &MessageListQuery::default())
+        .await?;
+    Ok(match page.data.first().ok_or("empty history")? {
+        SessionMessage::User(message) => message.id.clone(),
+        SessionMessage::Assistant(message) => message.id.clone(),
+        other => format!("{other:?}"),
+    })
+}
+
 #[tokio::test]
 async fn real_server_history_survives_fresh_clients_and_restart() -> R {
     let root = std::env::temp_dir().join(format!(
@@ -294,13 +338,23 @@ async fn real_server_history_survives_fresh_clients_and_restart() -> R {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     }
-    assert_eq!(replay.calls.load(Ordering::SeqCst), TURNS * 2);
+    let requests = TURNS * 2 + 1;
+    assert_eq!(replay.calls.load(Ordering::SeqCst), requests);
+    let newest = newest_message(&client, &session.id).await?;
     resume_process(&root, &server, &session.id)?;
+    assert_eq!(newest_message(&client, &session.id).await?, newest);
     drop(server);
-    drop(replay);
     let server = Server::start(&root)?;
     resume_process(&root, &server, &session.id)?;
+    let client = Client::new(server.endpoint.clone())?;
+    assert_eq!(newest_message(&client, &session.id).await?, newest);
+    assert_eq!(
+        replay.calls.load(Ordering::SeqCst),
+        requests,
+        "resuming never sends a model request"
+    );
     drop(server);
+    drop(replay);
     std::fs::remove_dir_all(root)?;
     Ok(())
 }
@@ -324,6 +378,16 @@ async fn history_resume_client_process() -> R {
         wiring::initial_session(&client, &args, None).await?,
         Some(session.clone())
     );
+    let resumed = HandshakeArgs {
+        session_id: None,
+        continue_session: true,
+        ..args.clone()
+    };
+    assert_eq!(
+        wiring::initial_session(&client, &resumed, None).await?,
+        Some(session.clone()),
+        "-c picks the root session even though its child ran last"
+    );
     let _ = update(
         &mut state,
         Msg::Connection {
@@ -344,6 +408,16 @@ async fn history_resume_client_process() -> R {
     }
     let mut previous_count = state.transcript.messages(&session).len();
     assert_eq!(previous_count, plasma_tui_core::transcript::MESSAGE_WINDOW);
+    let tasks = wiring::execute(
+        &client,
+        None,
+        Effect::FetchTasks {
+            session_id: session.clone(),
+        },
+    )
+    .await;
+    assert!(matches!(&tasks, Msg::TasksLoaded { tasks, .. } if tasks.len() == 1));
+    let _ = update(&mut state, tasks);
     let mut renderer = Renderer::new(Theme::default());
     renderer.set_expand_all(true);
     let mut pages = 0;
@@ -410,19 +484,30 @@ async fn history_resume_client_process() -> R {
                 .map(|line| line.to_string())
                 .collect::<Vec<_>>()
                 .join("\n");
+            let mut order = Vec::new();
             for turn in 0..TURNS {
+                let output = if turn == 0 {
+                    "history-output-child".to_string()
+                } else {
+                    format!("history-output-{turn:03}")
+                };
                 for marker in [
                     format!("history-prompt-{turn:03}"),
+                    output,
                     format!("history-final-{turn:03}"),
-                    format!("history-output-{turn:03}"),
                 ] {
-                    assert_eq!(
-                        text.matches(&marker).count(),
-                        1,
-                        "{marker} at width {width}"
+                    let count = text.matches(&marker).count();
+                    assert!(
+                        count == 1 || turn == 0 && count >= 1,
+                        "{marker} at width {width}: {count}"
                     );
+                    order.push(text.find(&marker).ok_or("missing marker")?);
                 }
             }
+            assert!(
+                order.windows(2).all(|pair| pair[0] < pair[1]),
+                "prompts, tool results and final replies keep their order at width {width}"
+            );
         }
     }
     println!(
