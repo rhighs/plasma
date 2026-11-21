@@ -154,6 +154,21 @@ fn write(p: &Path, text: &str) -> Result<(), String> {
     std::fs::write(p, text).map_err(|e| format!("{}: {e}", p.display()))
 }
 
+/// launchd opens the log it is given and keeps its mode, so the service log
+/// is created private, and an older one is made so.
+#[cfg(unix)]
+fn private_log(p: &Path) -> Result<(), String> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(p)
+        .map_err(|e| format!("{}: {e}", p.display()))?;
+    f.set_permissions(std::fs::Permissions::from_mode(0o600))
+        .map_err(|e| format!("{}: {e}", p.display()))
+}
+
 fn run(cmd: &str, args: &[&str]) -> bool {
     Command::new(cmd)
         .args(args)
@@ -341,6 +356,8 @@ async fn install(dir: Option<PathBuf>) -> Result<u8, String> {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }
     if cfg!(target_os = "macos") {
+        #[cfg(unix)]
+        private_log(&c.log)?;
         let p = c.plist_path();
         let text = c.plist_text();
         if mac_loaded()? {
@@ -629,5 +646,31 @@ mod tests {
         assert!(u.contains("Environment=\"HOME=/home/u\"\n"));
         assert!(u.contains("Environment=\"XDG_CONFIG_HOME=/a b/config\"\n"));
         assert!(u.contains("Environment=\"XDG_DATA_HOME=/data/100%%\"\n"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_service_log_is_private_new_or_old() -> Result<(), String> {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let mode = |p: &Path| {
+            std::fs::metadata(p)
+                .map(|m| m.permissions().mode() & 0o777)
+                .map_err(|e| e.to_string())
+        };
+        let fresh = tmp.path().join("fresh.log");
+        private_log(&fresh)?;
+        assert_eq!(mode(&fresh)?, 0o600);
+        let old = tmp.path().join("old.log");
+        std::fs::write(&old, "kept").map_err(|e| e.to_string())?;
+        std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o644))
+            .map_err(|e| e.to_string())?;
+        private_log(&old)?;
+        assert_eq!(mode(&old)?, 0o600);
+        assert_eq!(
+            std::fs::read_to_string(&old).map_err(|e| e.to_string())?,
+            "kept"
+        );
+        Ok(())
     }
 }

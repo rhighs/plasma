@@ -124,7 +124,12 @@ pub(crate) async fn prepare_logged(
             .await
             .map_err(|err| Error::Failed(format!("cannot create {}: {err}", parent.display())))?;
     }
-    let file = tokio::fs::File::create(log)
+    let mut opts = tokio::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    opts.mode(0o600);
+    let file = opts
+        .open(log)
         .await
         .map_err(|err| Error::Failed(format!("cannot create {}: {err}", log.display())))?;
     let timeout = if foreground {

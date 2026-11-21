@@ -401,6 +401,45 @@ fn existing_rotated_server_log_is_private_without_rotation() -> R {
     Ok(())
 }
 
+#[cfg(unix)]
+#[test]
+fn the_data_dir_database_and_task_logs_are_private() -> R {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mode = |p: &Path| -> R<u32> { Ok(std::fs::metadata(p)?.permissions().mode() & 0o777) };
+    let env = Env::new()?;
+    std::fs::create_dir_all(env.data())?;
+    std::fs::set_permissions(env.data(), std::fs::Permissions::from_mode(0o755))?;
+    env.launch_and_leave(&env.root.join("w"), "a")?;
+    let r = env.reg()?;
+    let (status, body) = http(&r.url, &r.password, "POST", "/api/session", "{}")?;
+    assert!(status < 300, "{body}");
+    let id = body
+        .split("\"id\":\"")
+        .nth(1)
+        .and_then(|s| s.split('"').next())
+        .ok_or("no session id")?
+        .to_owned();
+    let (status, body) = http(
+        &r.url,
+        &r.password,
+        "POST",
+        &format!("/api/session/{id}/shell"),
+        "{\"command\":\"sleep 3\"}",
+    )?;
+    assert!(status < 300, "{body}");
+    let tasks = env.data().join("tasks");
+    until(|| std::fs::read_dir(&tasks).is_ok_and(|mut d| d.next().is_some()))?;
+
+    assert_eq!(mode(&env.data())?, 0o700);
+    assert_eq!(mode(&env.data().join("kernel.db"))? & 0o077, 0);
+    for log in std::fs::read_dir(&tasks)? {
+        let log = log?.path();
+        assert_eq!(mode(&log)? & 0o077, 0, "{}", log.display());
+    }
+    Ok(())
+}
+
 #[test]
 fn stop_ends_the_server_and_a_second_stop_says_so() -> R {
     let env = Env::new()?;
