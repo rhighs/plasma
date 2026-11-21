@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -90,7 +91,12 @@ fn write(p: &Path, s: &Saved) -> std::io::Result<()> {
     if let Some(d) = p.parent() {
         std::fs::create_dir_all(d)?;
     }
-    let tmp = p.with_extension("toml.tmp");
+    static SAVES: AtomicU64 = AtomicU64::new(0);
+    let tmp = p.with_extension(format!(
+        "toml.{}.{}.tmp",
+        std::process::id(),
+        SAVES.fetch_add(1, Ordering::Relaxed)
+    ));
     write_private(
         &tmp,
         toml::to_string(s)
@@ -184,8 +190,18 @@ impl Auth {
                 Refresh::Ok
             }
             Err(Failed::Rejected(_)) => {
-                self.forget();
-                Refresh::Gone
+                // Another process may have spent the refresh token first and
+                // saved the new ones.
+                match read(&self.path, &self.endpoint).filter(|n| n.access != cur.access) {
+                    Some(n) => {
+                        *self.saved() = Some(n);
+                        Refresh::Ok
+                    }
+                    None => {
+                        self.forget();
+                        Refresh::Gone
+                    }
+                }
             }
             Err(Failed::Transient(m)) => Refresh::Transient(m),
         }
@@ -585,6 +601,32 @@ impl Flow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_save_never_writes_through_another_processs_temporary_file()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let p = file(dir.path(), "remote");
+        let other = p.with_extension("toml.tmp");
+        std::fs::write(&other, "another process is writing this")?;
+        let saved = Saved {
+            endpoint: "https://x.test/mcp".into(),
+            client_id: "cid".into(),
+            client_secret: None,
+            token_endpoint: "https://x.test/token".into(),
+            resource: "https://x.test/mcp".into(),
+            access: "at".into(),
+            refresh: None,
+            expires: None,
+        };
+        write(&p, &saved)?;
+        assert_eq!(
+            std::fs::read_to_string(&other)?,
+            "another process is writing this"
+        );
+        assert!(read(&p, "https://x.test/mcp").is_some_and(|s| s.access == "at"));
+        Ok(())
+    }
 
     #[test]
     fn challenge_parameters_are_read_quoted_or_bare() {

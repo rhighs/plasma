@@ -145,7 +145,13 @@ async fn token(st: &Mutex<St>, body: &str, sock: &mut TcpStream) {
             let b = json!({ "access_token": at, "refresh_token": rt, "expires_in": 3600 });
             send(sock, "200 OK", &[], &b.to_string()).await;
         }
-        Err(400) => send(sock, "400 Bad Request", &[], r#"{"error":"invalid_grant"}"#).await,
+        Err(400) => {
+            if grant == "refresh_token" {
+                // The winning process saves its tokens before the loser hears.
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            send(sock, "400 Bad Request", &[], r#"{"error":"invalid_grant"}"#).await;
+        }
         Err(c) => send(sock, &format!("{c} Error"), &[], "{}").await,
     }
 }
@@ -454,6 +460,27 @@ async fn concurrent_refused_calls_share_one_refresh_and_save_the_rotated_token()
     assert_eq!(saved(dir.path())["refresh"], "rt2");
     assert_eq!(echo(&s, "b").await?, "echo:b");
     assert_eq!(o.st().refreshes, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refresh_that_loses_to_another_process_adopts_the_winners_tokens() -> R {
+    let o = serve().await?;
+    let dir = tempfile::tempdir()?;
+    let first = start(&o, dir.path()).await?;
+    login(&o, &first).await?;
+    let second = start(&o, dir.path()).await?;
+    assert_eq!(second.status()[0].state, "ready");
+    o.expire();
+    let (a, b) = tokio::join!(echo(&first, "a"), echo(&second, "b"));
+    assert_eq!(a?, "echo:a");
+    assert_eq!(b?, "echo:b");
+    assert_eq!(o.st().refreshes, 1);
+    assert_eq!(saved(dir.path())["refresh"], "rt2");
+    for s in [&first, &second] {
+        assert_eq!(s.status()[0].state, "ready");
+    }
+    assert_eq!(echo(&second, "c").await?, "echo:c");
     Ok(())
 }
 
