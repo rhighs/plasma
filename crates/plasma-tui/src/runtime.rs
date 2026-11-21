@@ -31,7 +31,7 @@ use plasma_tui_core::{
     Overlay, ScreenMode, WorkflowDialog, prepare_paste, surface_rows, update,
 };
 use ratatui::Frame;
-use ratatui::crossterm::event::{self, KeyEvent, MouseButton, MouseEventKind};
+use ratatui::crossterm::event::{self, KeyEvent, KeyEventKind, MouseButton, MouseEventKind};
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
@@ -39,7 +39,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::io::IsTerminal;
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 /// The tick that keeps elapsed timers moving while a turn is live. It also
@@ -52,6 +52,9 @@ const IDLE_TICK: Duration = Duration::from_millis(250);
 const BLINK: Duration = Duration::from_millis(530);
 /// Rows one wheel notch scrolls the fullscreen transcript.
 const WHEEL_ROWS: isize = 3;
+/// How long after a request appears, or after the last typed-ahead key, the
+/// keys that would answer it are held back.
+const REQUEST_GUARD: Duration = Duration::from_millis(500);
 
 /// Everything one draw pass renders. It is built before the terminal is
 /// borrowed, which keeps the borrow of the frame short.
@@ -171,10 +174,62 @@ pub fn key_context(state: &AppState, popup: bool, workflow: WorkflowInput) -> Ke
         ),
         permission: permission && !overlay,
         form: form && !overlay,
+        guard: false,
         running: active.is_some_and(|session_id| state.sessions.is_running(session_id)),
         draft_empty: state.composer.draft().is_empty(),
         shell: state.composer.mode() == plasma_tui_core::Mode::Shell,
         workflow,
+    }
+}
+
+/// The request that owns the keys: the head permission, else the head form, of
+/// the active scope, and none while an overlay covers the request zone.
+pub fn request_head(state: &AppState) -> Option<String> {
+    if state.requests.permissions().is_empty() && state.requests.forms().is_empty() {
+        return None;
+    }
+    if !state.overlays.is_empty() {
+        return None;
+    }
+    let scope = state.request_scope();
+    state
+        .requests
+        .permission_in(&scope)
+        .map(|request| request.id.clone())
+        .or_else(|| state.requests.form_in(&scope).map(|form| form.id.clone()))
+}
+
+/// Keeps keys typed ahead of a request from answering it. A key typed
+/// within [`REQUEST_GUARD`] of the request appearing is held back, and each
+/// held key restarts the wait, so a burst of typing stays held until the
+/// operator pauses. The first key after a pause answers.
+#[derive(Debug, Clone, Default)]
+pub struct RequestGuard {
+    head: Option<String>,
+    until: Option<Instant>,
+}
+
+impl RequestGuard {
+    /// Record the request that owns the keys at `now`; a new one arms the guard.
+    pub fn watch(&mut self, head: Option<String>, now: Instant) {
+        if head == self.head {
+            return;
+        }
+        self.until = head.as_ref().map(|_| now + REQUEST_GUARD);
+        self.head = head;
+    }
+
+    /// Whether a key pressed at `now` is held back.
+    pub fn holds(&mut self, now: Instant) -> bool {
+        let Some(until) = self.until else {
+            return false;
+        };
+        if now >= until {
+            self.until = None;
+            return false;
+        }
+        self.until = Some(now + REQUEST_GUARD);
+        true
     }
 }
 
@@ -625,6 +680,7 @@ pub struct Runtime {
     stats_polled: Option<std::time::Instant>,
     keymap: KeyMap,
     keys: KeyState,
+    guard: RequestGuard,
     hover: Option<(u16, u16)>,
     /// The fullscreen mouse selection, and whether the next frame copies it.
     selection: Option<crate::select::Selection>,
@@ -821,6 +877,7 @@ impl Runtime {
             stats_polled: None,
             keymap,
             keys: KeyState::default(),
+            guard: RequestGuard::default(),
             hover: None,
             selection: None,
             copy_selection: false,
@@ -887,6 +944,7 @@ impl Runtime {
             let (frame, ticked) = tokio::select! {
                 Some(input) = self.inputs.recv() => {
                     self.on_input(input);
+                    self.watch_request();
                     if !self.caret.0 {
                         self.dirty = true;
                     }
@@ -895,6 +953,7 @@ impl Runtime {
                 }
                 Some(msg) = self.inbox.recv() => {
                     self.on_message(msg);
+                    self.watch_request();
                     (false, None)
                 }
                 () = tokio::time::sleep_until(next_tick) => (true, Some(self.on_tick())),
@@ -1031,11 +1090,12 @@ impl Runtime {
                 self.dirty = true;
             }
             Input::Key(key) => {
-                let context = if self.history_view {
+                let mut context = if self.history_view {
                     KeyContext::idle()
                 } else {
                     self.context()
                 };
+                context.guard = key.kind == KeyEventKind::Press && self.guard.holds(Instant::now());
                 let action = self.keys.dispatch(key, &self.keymap, &context);
                 if self.last_width >= 20
                     && !self.history_view
@@ -1075,6 +1135,10 @@ impl Runtime {
 
     fn context(&self) -> KeyContext {
         self.view.key_context(&self.state, self.workflow_input())
+    }
+
+    fn watch_request(&mut self) {
+        self.guard.watch(request_head(&self.state), Instant::now());
     }
 
     fn workflow_input(&self) -> WorkflowInput {

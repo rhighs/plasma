@@ -268,6 +268,9 @@ pub struct KeyContext {
     pub permission: bool,
     /// A form owns the request zone.
     pub form: bool,
+    /// The request appeared moments ago or the operator is still typing: only
+    /// escape and ctrl+c reach it.
+    pub guard: bool,
     /// The active session has a turn in flight.
     pub running: bool,
     pub draft_empty: bool,
@@ -423,6 +426,9 @@ impl KeyState {
             return popup_key(key);
         }
         // 2. A pending request owns the request zone; the draft is untouched.
+        if context.guard && (context.permission || context.form) && !aborts(key) {
+            return None;
+        }
         if context.permission {
             return permission_key(key);
         }
@@ -478,8 +484,12 @@ fn popup_key(key: KeyEvent) -> Option<Action> {
     }
 }
 
+fn aborts(key: KeyEvent) -> bool {
+    key.code == KeyCode::Esc || is_ctrl(key, KeyCode::Char('c'))
+}
+
 fn permission_key(key: KeyEvent) -> Option<Action> {
-    if key.code == KeyCode::Esc || is_ctrl(key, KeyCode::Char('c')) {
+    if aborts(key) {
         return Some(Action::RequestReject);
     }
     match key.code {
@@ -495,7 +505,7 @@ fn permission_key(key: KeyEvent) -> Option<Action> {
 }
 
 fn form_key(key: KeyEvent) -> Option<Action> {
-    if key.code == KeyCode::Esc || is_ctrl(key, KeyCode::Char('c')) {
+    if aborts(key) {
         return Some(Action::FormCancel);
     }
     match key.code {
