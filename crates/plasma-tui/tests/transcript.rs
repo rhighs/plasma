@@ -2262,6 +2262,83 @@ fn a_subagent_without_a_spawning_call_never_hangs_under_an_unrelated_tool_run() 
 }
 
 #[test]
+fn a_fresh_completion_without_a_retained_spawn_shows_once_as_its_task_note() -> Test {
+    let note = |created: f64| -> Result<plasma_protocol::SessionMessage, Box<dyn Error>> {
+        Ok(serde_json::from_value(json!({
+            "type": "synthetic", "id": "msg_note", "time": { "created": created },
+            "text": "<task-notification><summary>task_wf finished</summary></task-notification>",
+            "description": "task_wf finished",
+            "metadata": { "source": "task", "tasks": [{ "id": "task_wf", "status": "completed" }] }
+        }))?)
+    };
+    let history = || -> Result<Vec<plasma_protocol::SessionMessage>, Box<dyn Error>> {
+        Ok(vec![
+            fixture::user("msg_u", "start the audit", 100.0),
+            fixture::assistant("msg_a", 110.0, 120.0, vec![fixture::text("started")]),
+            note(300.0)?,
+        ])
+    };
+    let task = || {
+        fixture::task(
+            "task_wf",
+            "ses_1",
+            "ses_wf",
+            "workflow step",
+            TaskStatus::Completed,
+            150.0,
+            290.0,
+        )
+    };
+    let shown = |state: &plasma_tui_core::AppState| {
+        let blocks = state.blocks();
+        let subs = transcript::subagents(&state.workflow, state.active_session());
+        let items = transcript::sequence(&blocks, &subs);
+        let notes = blocks
+            .iter()
+            .filter(|block| matches!(block.kind, BlockKind::TaskNote { .. }))
+            .count();
+        let cards = items
+            .iter()
+            .filter(|item| matches!(item, transcript::Item::Subagent(_)))
+            .count();
+        (notes, cards)
+    };
+    let mut state = fixture::ready();
+    fixture::load(&mut state, history()?);
+    update(
+        &mut state,
+        Msg::TasksLoaded {
+            session_id: "ses_1".into(),
+            tasks: vec![task()],
+        },
+    );
+    assert_eq!(shown(&state), (1, 0));
+    for _ in 0..2 {
+        fixture::load(&mut state, history()?);
+        update(
+            &mut state,
+            Msg::TasksLoaded {
+                session_id: "ses_1".into(),
+                tasks: vec![task()],
+            },
+        );
+        assert_eq!(shown(&state), (1, 0), "a reconnect resync adds nothing");
+    }
+    update(&mut state, Msg::LoadOlder);
+    update(
+        &mut state,
+        Msg::OlderMessagesLoaded {
+            session_id: "ses_1".into(),
+            cursor: None,
+            messages: vec![fixture::user("msg_old", "earlier", 10.0)],
+        },
+    );
+    assert_eq!(shown(&state), (1, 0), "an older page adds nothing");
+    assert_eq!(transcript::children(&state).len(), 1);
+    Ok(())
+}
+
+#[test]
 fn ui_cards_render_after_close_and_keep_source_for_unsupported_blocks() -> Test {
     let source = r#"```ui
 {"type":"key-value","title":"Build","items":[{"key":"Checks","value":3},{"key":"Clean","value":true},{"key":"Note","value":"\u001b[31m安全\u202e"}]}
