@@ -110,6 +110,7 @@ pub mod kind {
     pub const HOOK_SKIPPED: &str = "hook.skipped";
     pub const MCP_FAILED: &str = "mcp.failed";
     pub const RESOURCES: &str = "resources.updated";
+    pub const RESOURCES_NOTED: &str = "resources.noted";
     pub const TASK_UPDATED: &str = "task.updated";
     pub const WORKFLOW_LINKED: &str = "session.workflow.linked";
 }
@@ -335,6 +336,7 @@ struct Inner {
     snap: tokio::sync::Mutex<()>,
     notes: Mutex<HashMap<String, notify::Notes>>,
     resources: Mutex<resources::State>,
+    resource_low: AtomicBool,
     workflows: Mutex<HashMap<String, plasma_workflow::Control>>,
     stem_seen: Mutex<HashMap<String, stems::Seen>>,
     skill_cfg: std::sync::RwLock<skills::Settings>,
@@ -543,6 +545,7 @@ impl Kernel {
                 snap: tokio::sync::Mutex::new(()),
                 notes: Mutex::new(HashMap::new()),
                 resources: Mutex::default(),
+                resource_low: AtomicBool::new(false),
                 workflows: Mutex::new(HashMap::new()),
                 stem_seen: Mutex::new(HashMap::new()),
             }),

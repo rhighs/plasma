@@ -409,3 +409,40 @@ async fn the_note_survives_a_restart_in_rebuilt_history() -> Test {
     k.shutdown().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn a_restart_does_not_repeat_a_note_until_the_amount_halves() -> Test {
+    let e = env()?;
+    put(&e, 900)?;
+    let (url, bodies) = serve(vec![text("one"), text("two"), text("three")], None).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e, &url, true)?).await?;
+    k.resources_tick().await;
+    turn(&k, &mut rx, &sid, "r1").await?;
+    k.shutdown().await;
+    drop(k);
+
+    let k = Kernel::open(&e.data, cfg(&e, &url, true)?)?;
+    let mut rx = k.subscribe();
+    k.resources_tick().await;
+    turn(&k, &mut rx, &sid, "r2").await?;
+    put(&e, 400)?;
+    k.resources_tick().await;
+    turn(&k, &mut rx, &sid, "r3").await?;
+    assert_eq!(notes(&bodies), [1, 1, 2]);
+    assert_eq!(recorded(&k, &sid).await?.len(), 2);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_volume_not_sampled_yet_is_read_at_the_first_step() -> Test {
+    let e = env()?;
+    put(&e, 900)?;
+    let (url, bodies) = serve(vec![text("one")], None).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e, &url, true)?).await?;
+    turn(&k, &mut rx, &sid, "r1").await?;
+    assert_eq!(notes(&bodies), [1]);
+    assert_eq!(k.resources_low()["low"][0]["kind"], "disk");
+    k.shutdown().await;
+    Ok(())
+}

@@ -821,10 +821,18 @@ impl Kernel {
     /// Warns the model that disk or memory is low, once per episode, as a
     /// synthetic message ahead of the next request.
     async fn resource_note(&self, sid: &str, turn_id: &str, dir: &str) -> Result<()> {
-        let Some(text) = self.resource_note_for(sid, dir) else {
+        if !self.resources_alert() {
+            return Ok(());
+        }
+        self.resources_restore(sid).await;
+        let Some((text, notes)) = self.resource_note_for(sid, dir) else {
             return Ok(());
         };
         let mid = id("msg");
+        let facts: Vec<Value> = notes
+            .iter()
+            .map(|(key, free)| json!({ "key": key, "free": free }))
+            .collect();
         self.append(vec![
             ev(
                 sid,
@@ -838,6 +846,7 @@ impl Kernel {
                 "text",
                 json!({ "text": text, "synthetic": true }),
             ),
+            ev(sid, kind::RESOURCES_NOTED, json!({ "notes": facts })),
         ])
         .await?;
         Ok(())
@@ -957,6 +966,7 @@ impl Kernel {
             );
         }
         self.warm_index(Path::new(&s0.directory)).await;
+        self.resources_sight(&s0.directory).await;
         let (system, tools) = self.prefix(&s0)?;
         let shown =
             std::fs::canonicalize(&s0.directory).unwrap_or_else(|_| PathBuf::from(&s0.directory));

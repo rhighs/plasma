@@ -32,7 +32,6 @@ fn sizes_percentages_and_the_switch_are_accepted() -> R {
         "[resources]\nenabled = false\n",
         "[resources]\ndisk_min_free = \"5GiB\"\nmemory_min_available = \"500MB\"\n",
         "[resources]\ndisk_min_free = \"5%\"\nmemory_min_available = \"2.5%\"\n",
-        "[resources]\ndisk_min_free = 5000000000\n",
     ] {
         let (_home, out) = with(text)?;
         assert!(out.status.success(), "{text}: {}", stderr(&out));
@@ -45,7 +44,12 @@ fn a_bad_value_fails_naming_the_file_and_the_key() -> R {
     for (text, key) in [
         ("[resources]\ndisk_min_free = \"lots\"\n", "disk_min_free"),
         ("[resources]\ndisk_min_free = \"150%\"\n", "disk_min_free"),
-        ("[resources]\ndisk_min_free = 0\n", "disk_min_free"),
+        ("[resources]\ndisk_min_free = \"0\"\n", "disk_min_free"),
+        ("[resources]\ndisk_min_free = \"5\"\n", "disk_min_free"),
+        (
+            "[resources]\nmemory_min_available = \"1024\"\n",
+            "memory_min_available",
+        ),
         (
             "[resources]\nmemory_min_available = \"5XB\"\n",
             "memory_min_available",
@@ -61,6 +65,7 @@ fn a_bad_value_fails_naming_the_file_and_the_key() -> R {
         "[resources]\nenabled = \"yes\"\n",
         "[resources]\ndisk_min = \"5GiB\"\n",
         "[resources]\ndisk_min_free = true\n",
+        "[resources]\ndisk_min_free = 5000000000\n",
     ] {
         let (_home, out) = with(text)?;
         assert!(!out.status.success(), "{text}");
