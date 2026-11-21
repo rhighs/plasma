@@ -114,7 +114,7 @@ Kept: 86 of 94 operations.
 
 `command.list` carries one entry per name a user can run, aliases included. `skill.list` entries add `args` (the argument hint), `plugin`, `userInvocable` and the `plugin` scope.
 
-`session.message.list` accepts `limit`, `order`, and `cursor`. Omit `cursor` on
+`session.message.list` accepts `limit` (1 to 1000, default 100; 0 is a 400, larger values are clamped), `order`, and `cursor`. Omit `cursor` on
 the first request. To continue, pass the opaque `cursor.next` value unchanged as
 the `cursor` query parameter and keep the same `order` as on the first request.
 Stop when `cursor.next` is `null`.

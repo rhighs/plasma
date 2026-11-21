@@ -616,6 +616,10 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
         "session.message.list" => {
             let asc = asc(q)?;
             let limit = limit(q)?.unwrap_or(100);
+            if limit == 0 {
+                return Err(bad("limit must be at least 1"));
+            }
+            let limit = limit.min(MAX_PAGE);
             let cursor = q.get("cursor").map(str::to_owned);
             let sid = sid().to_owned();
             app.blocking(move |r| {
@@ -969,6 +973,8 @@ fn requests(r: &Reader, sid: &str, kind: &str) -> Result<Vec<Value>, ApiErr> {
         })
         .collect())
 }
+
+const MAX_PAGE: usize = 1000;
 
 fn limit(q: &Query) -> Result<Option<usize>, ApiErr> {
     q.get("limit")

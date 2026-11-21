@@ -3792,6 +3792,47 @@ async fn recent_workflows_read_only_the_newest_runs() -> Test {
     Ok(())
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn message_list_rejects_a_zero_limit_and_caps_a_huge_one() -> Test {
+    let h = Harness::start_seeded(
+        Vec::new(),
+        |_| {},
+        |data, _| {
+            let mut store = plasma_store::Store::open(data)?;
+            let ids: Vec<String> = (0..1005).map(|i| format!("m{i}")).collect();
+            let mut evs = vec![(
+                "created",
+                plasma_store::kind::SESSION_CREATED,
+                json!({"title": "big", "directory": "/tmp"}),
+            )];
+            for id in &ids {
+                evs.push((
+                    id,
+                    plasma_store::kind::MESSAGE_CREATED,
+                    json!({"id": id, "role": "user"}),
+                ));
+            }
+            store.append(events_of("big", evs))?;
+            Ok(())
+        },
+    )
+    .await?;
+    let (code, body) = status(&h, Method::GET, "api/session/big/message?limit=0", None).await?;
+    assert_eq!(code, 400, "{body}");
+    let (code, body) = status(
+        &h,
+        Method::GET,
+        "api/session/big/message?limit=100000",
+        None,
+    )
+    .await?;
+    assert_eq!(code, 200, "{body}");
+    assert_eq!(body["data"].as_array().map(Vec::len), Some(1000), "{body}");
+    assert!(body["cursor"]["next"].is_string(), "{body}");
+    h.shutdown().await;
+    Ok(())
+}
+
 #[derive(Debug)]
 struct DenyModel;
 
