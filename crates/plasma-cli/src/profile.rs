@@ -24,7 +24,7 @@ type Result<T> = std::result::Result<T, &'static str>;
 const HISTORIES: [(&str, u32); 2] = [("short", 32), ("long", 1025)];
 const PAGE_SIZE: u32 = 64;
 const TEXT: &str = "Synthetic history for a local profile. ";
-const USAGE: &str = "plasma profile [--samples <1-30>] [--json]";
+pub(crate) const USAGE: &str = "plasma profile [--samples <1-30>] [--json]";
 const MODEL: &str = "replay/replay";
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -58,12 +58,6 @@ struct History {
 }
 
 pub(crate) fn run(rt: Runtime, args: &[String]) -> std::result::Result<(), String> {
-    if matches!(args.first().map(String::as_str), Some("--help" | "-h")) {
-        println!(
-            "{USAGE}\nMeasure a temporary local store, server and replay provider. Never opens your sessions."
-        );
-        return Ok(());
-    }
     let (count, as_json) = parse(args)?;
     let tmp = tempfile::Builder::new()
         .prefix("plasma-profile-")

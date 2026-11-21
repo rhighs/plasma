@@ -25,6 +25,7 @@ mod aclp;
 #[cfg(unix)]
 mod daemon;
 mod diagnostics;
+mod help;
 mod incident;
 mod insights;
 mod keys;
@@ -53,18 +54,12 @@ fn served_version() -> String {
     }
     VERSION.to_owned()
 }
-const HELP: &str = "plasma {v}
-  plasma [-c|--continue] [-s|--session <id>] [--inline] [--yolo]
-  plasma run|ask [--model <cell>/<model>] <prompt>
-  plasma serve|stop|init|trust|doctor|sessions|trace|insights
-  plasma update
-  plasma incident <session-id|last> --output <new-file>
-  plasma profile [--samples <1-30>] [--json]
-  plasma config|login|logout|mcp|aclp|stem|service <subcommand>
-docs: docs/cli.md";
-
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(text) = help::request(&args, VERSION) {
+        print!("{text}");
+        return ExitCode::SUCCESS;
+    }
     let rt = match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -83,13 +78,6 @@ fn main() -> ExitCode {
         match args.first().map(String::as_str) {
             Some("--version" | "-V") => {
                 println!("plasma {VERSION}");
-                Ok(0)
-            }
-            Some(a)
-                if matches!(a, "--help" | "-h")
-                    || matches!(args.get(1).map(String::as_str), Some("--help" | "-h")) =>
-            {
-                println!("{}", HELP.replace("{v}", VERSION));
                 Ok(0)
             }
             Some("run") => run::exec(&args[1..]).await,

@@ -12,7 +12,7 @@ use plasma_protocol::incident::{
     TUI_SAMPLE_FILE, TUI_SAMPLE_MAX_AGE_MS, TUI_SAMPLE_MAX_BYTES, TuiSample,
 };
 
-const USAGE: &str = "usage: plasma incident <session-id|last> --output <new-file>";
+pub(crate) const USAGE: &str = "usage: plasma incident <session-id|last> --output <new-file>";
 
 pub fn run(data: &Path, args: &[String]) -> Result<u8, String> {
     let [selector, flag, output] = args else {

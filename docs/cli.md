@@ -1,5 +1,7 @@
 # CLI reference
 
+`plasma --help` (also `-h` and `help`) prints the commands in groups: Start, Run, Server, Inspect, Configure and Maintain, then the global options. `plasma <command> --help` prints that command's usage, description, options and an example. Both answer with exit code 0 and never start a server or touch state; headings are bold only on a terminal with `NO_COLOR` unset.
+
 ```text
 plasma [-c|--continue] [-s|--session <id>] [--inline] [--yolo]
 plasma run [--model <cell>/<model>[#effort]] [--dir <path>] [-w|--worktree[=<name>]] [--archived] [-c|--continue] [-s|--session <id>] [--json] [--yolo] [<prompt>... | -]
