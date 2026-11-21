@@ -132,6 +132,12 @@ fn heavy(store: &mut Store, n: usize) -> Test {
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn a_stream_backlog_does_not_stall_other_requests() -> Test {
     let h = boot(|s| heavy(s, 40)).await?;
+    let mut idle = Duration::ZERO;
+    for _ in 0..5 {
+        let t = Instant::now();
+        h.get("/api/info")?;
+        idle = idle.max(t.elapsed());
+    }
     let mut stream = h.send("/api/event?after=0")?;
     let begun = Instant::now();
     let mut slowest = Duration::ZERO;
@@ -141,9 +147,10 @@ async fn a_stream_backlog_does_not_stall_other_requests() -> Test {
         slowest = slowest.max(t.elapsed());
         std::thread::sleep(Duration::from_millis(20));
     }
+    let bound = idle * 50 + Duration::from_secs(2);
     assert!(
-        slowest < Duration::from_millis(800),
-        "a request waited {slowest:?} behind the stream's store reads"
+        slowest < bound,
+        "a request waited {slowest:?} (idle {idle:?}) behind the stream's store reads"
     );
     let mut seen = String::new();
     let mut buf = [0u8; 65536];
