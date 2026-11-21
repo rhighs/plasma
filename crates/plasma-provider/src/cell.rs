@@ -136,6 +136,10 @@ const ANTHROPIC: &[Known] = &[
 ];
 
 const OPENAI: &[Known] = &[
+    Known("gpt-5-chat-latest", 16_384, 128_000),
+    Known("gpt-5.1-chat-latest", 16_384, 128_000),
+    Known("gpt-5.2-chat-latest", 16_384, 128_000),
+    Known("gpt-5.3-chat-latest", 16_384, 128_000),
     Known("gpt-6", 128_000, 1_050_000),
     Known("gpt-5.4-mini", 128_000, 400_000),
     Known("gpt-5.4-nano", 128_000, 400_000),
@@ -284,15 +288,15 @@ impl Cell {
     }
 
     /// Whether `model` takes the priority service tier: the Responses wire,
-    /// and `gpt-*` models on a chat wire.
+    /// and `gpt-*` models on a chat wire, except the open-weight gpt-oss that
+    /// other providers serve.
     pub fn takes_fast(&self, model: &str) -> bool {
         match self.wire {
             Wire::OpenaiResponses => true,
-            Wire::OpenaiChat => model
-                .rsplit('/')
-                .next()
-                .unwrap_or(model)
-                .starts_with("gpt-"),
+            Wire::OpenaiChat => {
+                let id = model.rsplit('/').next().unwrap_or(model);
+                id.starts_with("gpt-") && !id.starts_with("gpt-oss")
+            }
             Wire::Anthropic => false,
         }
     }

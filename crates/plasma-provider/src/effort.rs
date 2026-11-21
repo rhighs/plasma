@@ -145,6 +145,16 @@ const DEEPSEEK: &[&str] = &["none", "low", "high", "max"];
 /// declares levels.
 const FAMILIES: &[Fam] = &[
     Fam("claude-opus-4-5", LMH, Some("high"), Think::Both),
+    Fam("claude-opus-4-1", LMH, Some("high"), Think::Budget),
+    Fam("claude-opus-4-0", LMH, Some("high"), Think::Budget),
+    Fam("claude-opus-4-2025", LMH, Some("high"), Think::Budget),
+    Fam("claude-sonnet-4-0", CLAUDE_OLD, Some("high"), Think::Budget),
+    Fam(
+        "claude-sonnet-4-2025",
+        CLAUDE_OLD,
+        Some("high"),
+        Think::Budget,
+    ),
     Fam("claude-sonnet-4-5", CLAUDE_OLD, Some("high"), Think::Budget),
     Fam("claude-haiku-4-5", CLAUDE_OLD, Some("high"), Think::Budget),
     Fam("claude-opus-4-6", CLAUDE_OLD, Some("high"), Think::Adaptive),
@@ -936,6 +946,24 @@ mod tests {
         );
         assert!(b.get("output_config").is_none());
         assert!(b["max_tokens"].as_u64() > Some(16_384));
+        for (model, cap) in [
+            ("claude-opus-4-1-20250805", 32_000),
+            ("claude-opus-4-20250514", 32_000),
+            ("claude-opus-4-0", 32_000),
+            ("claude-sonnet-4-20250514", 64_000),
+            ("claude-sonnet-4-0", 64_000),
+        ] {
+            for want in ["high", "max"] {
+                let b = body(&an, model, want);
+                assert_eq!(b["thinking"]["type"], "enabled", "{model} {want}");
+                assert!(b.get("output_config").is_none(), "{model} {want}");
+                let budget = b["thinking"]["budget_tokens"].as_u64();
+                assert!(
+                    budget < b["max_tokens"].as_u64() && b["max_tokens"].as_u64() <= Some(cap),
+                    "{model} {want}: {b}"
+                );
+            }
+        }
     }
 
     async fn serve(routes: Vec<(&'static str, Value)>) -> std::io::Result<String> {

@@ -835,6 +835,40 @@ async fn claude_chat_gateways_send_an_output_limit_above_the_thinking_budget() -
     Ok(())
 }
 
+#[tokio::test]
+async fn openai_chat_latest_models_send_their_smaller_output_limit() -> Test {
+    let openai = cell(Wire::OpenaiResponses, "http://localhost:1");
+    for (model, output, context) in [
+        ("gpt-5-chat-latest", 16_384, 128_000),
+        ("gpt-5.1-chat-latest", 16_384, 128_000),
+        ("gpt-5.2-chat-latest", 16_384, 128_000),
+        ("gpt-5.3-chat-latest", 16_384, 128_000),
+        ("gpt-5", 128_000, 400_000),
+        ("gpt-5.5", 128_000, 1_050_000),
+    ] {
+        let mut req = ModelRequest {
+            model: model.into(),
+            ..request()
+        };
+        openai.tune(&mut req, &Effort::MEDIUM);
+        let body = sent(Wire::OpenaiResponses, &req).await?;
+        assert_eq!(body["max_output_tokens"], output, "{model}");
+        assert_eq!(openai.spec(model).context, Some(context), "{model}");
+    }
+    Ok(())
+}
+
+#[test]
+fn gpt_oss_on_a_chat_wire_never_takes_the_priority_tier() {
+    let chat = cell(Wire::OpenaiChat, "http://localhost:1");
+    for model in ["gpt-oss-120b", "openai/gpt-oss-20b"] {
+        assert!(!chat.takes_fast(model), "{model}");
+    }
+    for model in ["gpt-5.5", "openai/gpt-4.1"] {
+        assert!(chat.takes_fast(model), "{model}");
+    }
+}
+
 fn said(t: &str) -> Message {
     Message {
         role: Role::User,
