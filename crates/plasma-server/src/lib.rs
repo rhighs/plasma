@@ -32,7 +32,7 @@ use plasma_provider::{Cell, Listed};
 use plasma_store::Reader;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
-use tokio::sync::{broadcast, mpsc, watch};
+use tokio::sync::{Semaphore, broadcast, mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
 pub use events::Translator;
@@ -79,12 +79,26 @@ struct App {
     read: Mutex<Reader>,
     /// Idle readers; each blocking read takes one or opens another.
     readers: Mutex<Vec<Reader>>,
+    /// Blocking reads in flight, so readers stay under [`READERS`].
+    slots: Semaphore,
     url: String,
     auth: String,
     login: Mutex<Option<login::Attempt>>,
 }
 
 const IDLE_READERS: usize = 4;
+
+/// Readers the blocking reads hold at once; each holds a few file descriptors.
+const READERS: usize = 8;
+
+/// Accept errors, such as running out of file descriptors, are retried after
+/// 10 ms, doubling to 1 s, so a burst neither spins nor floods the log.
+const ACCEPT_WAIT: Duration = Duration::from_millis(10);
+const ACCEPT_WAIT_MAX: Duration = Duration::from_secs(1);
+
+fn accept_wait(prev: Option<Duration>) -> Duration {
+    prev.map_or(ACCEPT_WAIT, |w| (w * 2).min(ACCEPT_WAIT_MAX))
+}
 
 /// Counts an open event stream until the stream is dropped.
 struct Subscriber(watch::Sender<usize>);
@@ -123,6 +137,7 @@ pub async fn serve(
         opts,
         read: Mutex::new(read),
         readers: Mutex::new(Vec::new()),
+        slots: Semaphore::new(READERS),
         url,
         login: Mutex::new(None),
     });
@@ -141,6 +156,8 @@ pub async fn serve(
             k.stem_tick(ms).await;
         }
     });
+    let mut wait: Option<Duration> = None;
+    let mut failures = 0u32;
     loop {
         let sock = tokio::select! {
             () = stop.cancelled() => {
@@ -148,9 +165,24 @@ pub async fn serve(
                 return Ok(());
             },
             r = listener.accept() => match r {
-                Ok((sock, _)) => sock,
-                Err(_) => {
-                    log::warn!(target: "plasma_server::diagnostics", "{}", json!({"event": "server.accept_failed"}));
+                Ok((sock, _)) => {
+                    if failures > 0 {
+                        log::info!(target: "plasma_server::diagnostics", "{}", json!({"event": "server.accept_recovered", "failures": failures}));
+                        (wait, failures) = (None, 0);
+                    }
+                    sock
+                }
+                Err(e) => {
+                    if failures == 0 {
+                        log::warn!(target: "plasma_server::diagnostics", "{}", json!({"event": "server.accept_failed", "error": e.to_string()}));
+                    }
+                    failures += 1;
+                    let next = accept_wait(wait);
+                    wait = Some(next);
+                    tokio::select! {
+                        () = stop.cancelled() => {}
+                        () = tokio::time::sleep(next) => {}
+                    }
                     continue;
                 },
             },
@@ -815,6 +847,11 @@ impl App {
         &self,
         f: impl FnOnce(&Reader) -> Result<T, ApiErr> + Send + 'static,
     ) -> Result<T, ApiErr> {
+        let _slot = self
+            .slots
+            .acquire()
+            .await
+            .map_err(|e| ApiErr(500, e.to_string()))?;
         let idle = self
             .readers
             .lock()
@@ -1451,7 +1488,22 @@ fn id(prefix: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{OPERATIONS, ResponseKind, UNSUPPORTED, method, route};
+    use std::time::Duration;
+
+    use super::{OPERATIONS, ResponseKind, UNSUPPORTED, accept_wait, method, route};
+
+    #[test]
+    fn accept_errors_back_off_from_10ms_to_1s() {
+        let mut wait = None;
+        let mut seen = Vec::new();
+        for _ in 0..9 {
+            let next = accept_wait(wait);
+            seen.push(next.as_millis());
+            wait = Some(next);
+        }
+        assert_eq!(seen, [10, 20, 40, 80, 160, 320, 640, 1000, 1000]);
+        assert_eq!(accept_wait(None), Duration::from_millis(10));
+    }
 
     #[test]
     fn every_operation_is_handled_or_listed_unsupported() {

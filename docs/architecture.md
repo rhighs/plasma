@@ -139,6 +139,7 @@ A turn runs steps until the model stops; one step is one model call (`crates/pla
   ```
 
 - The server is its own process, detached with `setsid` (no controlling terminal, stdin null, output to `log/server.log`), so ending the TUI by any means leaves it and its running turns up. A launcher reads `server.toml` (0600: `url`, `pid`, `password`, `yolo`, `exe`, `started`), attaches when the pid is alive and `/api/info` answers, else starts one. Simultaneous launchers each start a candidate; the store lock lets one win and the others attach to it. `plasma stop` signals the registered pid. Config is read at server start; `plasma stop` then `plasma` applies a change.
+- The server's blocking reads hold at most 8 connections at once. After an `accept` error, such as running out of file descriptors, it waits 10 ms, doubling to 1 s, and logs only the first error of a burst and its recovery.
 - `plasma serve [--port n]`, `plasma stop`, `plasma login chatgpt`, `plasma logout chatgpt` and `plasma doctor` cover the headless server, the subscription login and diagnostics.
 
 ## System stats (Rust TUI)
