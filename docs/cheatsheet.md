@@ -191,6 +191,7 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 |---|---|---|---|
 | `/help` | `ctrl+g` | client | Show every command and key. |
 | `/exit` |  | client | Quit the client. |
+| `/quiet [on\|off]` |  | client | Hide the notes of successful background tasks; approvals, questions and failures stay. |
 | `/settings` |  | client | Client settings, saved to state.toml. |
 
 ### Session

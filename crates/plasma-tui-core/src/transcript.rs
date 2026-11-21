@@ -2186,8 +2186,8 @@ fn code_calls(code: &str) -> String {
 
 /// A background agent's completion arrives as a `<task-notification>` user
 /// prompt; it shows as its one-line summary, not as something the user typed.
-/// How the tasks a `task` message covers ended: failed if any failed,
-/// cancelled if all were, otherwise completed.
+/// How the tasks a `task` message covers ended: failed if any failed, timed
+/// out if any did, cancelled if all were, otherwise completed.
 pub(crate) fn task_status(metadata: &serde_json::Value) -> Option<TaskStatus> {
     let list = metadata.get("tasks")?.as_array()?;
     let has = |s: &str| {
@@ -2196,6 +2196,8 @@ pub(crate) fn task_status(metadata: &serde_json::Value) -> Option<TaskStatus> {
     };
     Some(if has("failed") {
         TaskStatus::Failed
+    } else if has("timed_out") {
+        TaskStatus::TimedOut
     } else if !list.is_empty()
         && list
             .iter()

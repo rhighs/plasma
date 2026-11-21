@@ -2830,6 +2830,7 @@ impl Runtime {
             fast: footer.fast,
             waiting: pending_requests,
             subagents: agents::panel(&self.state).running_subs(),
+            quiet: self.state.quiet_hidden(),
             connection,
             attention: self.attention,
             focused: self.focused,

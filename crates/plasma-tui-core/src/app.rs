@@ -1211,6 +1211,9 @@ pub struct AppState {
     pub suggestion: Option<String>,
     pub transcript: Transcript,
     pub search: Option<crate::search::Search>,
+    /// Quiet mode hides the notes of successful background tasks. Display
+    /// only: the events, the tasks and every request stay as they are.
+    pub quiet: bool,
     /// Where the fullscreen view was before each search jump; `/return` pops.
     pub reading: crate::search::Back,
     /// A scroll the next fullscreen draw applies.
@@ -1295,6 +1298,18 @@ pub struct AppState {
     pub oauth: Option<OAuthCode>,
     /// The `/mcp` and `/aclp` forms, the delete question and the import picks.
     pub manage: crate::manage::Manage,
+}
+
+/// A background task that finished well; a failure, timeout or cancel stays
+/// in view because someone may need to act on it.
+fn is_quiet_note(block: &Block) -> bool {
+    matches!(
+        block.kind,
+        crate::transcript::BlockKind::TaskNote {
+            status: plasma_protocol::TaskStatus::Completed,
+            ..
+        }
+    )
 }
 
 /// An OAuth attempt that completes with a pasted code.
@@ -1547,17 +1562,40 @@ impl AppState {
         let visible = self.overlays.reasoning_visible(session_id);
         // Inline mode has already written earlier rows to scrollback, so
         // only fullscreen can fold later calls into them.
-        if self.settings.compact_tools() && self.screen == crate::config::ScreenMode::Fullscreen {
-            return self
-                .transcript
-                .shaped_blocks(session_id, visible, Shape::Grouped);
+        let mut blocks = if self.settings.compact_tools()
+            && self.screen == crate::config::ScreenMode::Fullscreen
+        {
+            self.transcript
+                .shaped_blocks(session_id, visible, Shape::Grouped)
+        } else if self.screen == crate::config::ScreenMode::Inline
+            && self.awaiting_input(session_id)
+        {
+            self.transcript
+                .shaped_blocks(session_id, visible, Shape::Held)
+        } else {
+            self.transcript.blocks(session_id, visible)
+        };
+        if self.quiet {
+            blocks.retain(|block| !is_quiet_note(block));
         }
-        if self.screen == crate::config::ScreenMode::Inline && self.awaiting_input(session_id) {
-            return self
-                .transcript
-                .shaped_blocks(session_id, visible, Shape::Held);
+        blocks
+    }
+
+    /// How many notes quiet mode hides in the active session, `None` while it
+    /// is off.
+    pub fn quiet_hidden(&self) -> Option<usize> {
+        if !self.quiet {
+            return None;
         }
-        self.transcript.blocks(session_id, visible)
+        let session_id = self.active_session()?;
+        let visible = self.overlays.reasoning_visible(session_id);
+        Some(
+            self.transcript
+                .blocks(session_id, visible)
+                .iter()
+                .filter(|block| is_quiet_note(block))
+                .count(),
+        )
     }
 
     /// Accepted inputs stay here until a receipt names the consuming step.

@@ -379,6 +379,7 @@ pub enum SegmentKind {
     Place,
     Waiting,
     Subagents,
+    Quiet,
     Keyword,
     Connection,
     SystemCpu,
@@ -392,7 +393,12 @@ impl SegmentKind {
     pub fn is_primary(self) -> bool {
         matches!(
             self,
-            Self::Model | Self::Goal | Self::Waiting | Self::Subagents | Self::Connection
+            Self::Model
+                | Self::Goal
+                | Self::Waiting
+                | Self::Subagents
+                | Self::Quiet
+                | Self::Connection
         )
     }
 
@@ -407,7 +413,12 @@ impl SegmentKind {
             Self::Cost => 5,
             Self::Keyword => 7,
             Self::Reasoning => 6,
-            Self::Model | Self::Goal | Self::Waiting | Self::Subagents | Self::Connection => 6,
+            Self::Model
+            | Self::Goal
+            | Self::Waiting
+            | Self::Subagents
+            | Self::Quiet
+            | Self::Connection => 6,
         }
     }
 }
@@ -425,6 +436,8 @@ pub struct StatusInput<'a> {
     pub fast: bool,
     pub waiting: u32,
     pub subagents: usize,
+    /// Quiet mode is on and hides this many notes.
+    pub quiet: Option<usize>,
     /// The event stream's state while it is not connected.
     pub connection: Option<plasma_tui_core::ConnectionStatus>,
     /// The footer's `new output` marker: output arrived while the view was
@@ -578,6 +591,17 @@ fn status_segments_for_width(input: &StatusInput<'_>, narrow: bool) -> Vec<Segme
             SegmentKind::Waiting,
             format!("{} waiting", input.waiting),
             TextRole::Waiting,
+        ));
+    }
+    if let Some(hidden) = input.quiet {
+        segments.push(Segment::plain(
+            SegmentKind::Quiet,
+            if hidden == 0 {
+                "quiet".to_string()
+            } else {
+                format!("quiet ({hidden} hidden)")
+            },
+            TextRole::Info,
         ));
     }
     let connection = input.connection.and_then(|status| match status {

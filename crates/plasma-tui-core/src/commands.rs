@@ -141,6 +141,12 @@ pub const COMMANDS: &[CommandSpec] = &[
         "search retained history in a read-only view; enter jumps to the match in fullscreen",
     ),
     client(
+        "quiet",
+        Group::App,
+        "[on|off]",
+        "hide the notes of successful background tasks; approvals, questions and failures stay",
+    ),
+    client(
         "return",
         Group::Session,
         "",

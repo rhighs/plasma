@@ -167,6 +167,7 @@ fn status_input(model: &str) -> StatusInput<'_> {
         fast: false,
         waiting: 1,
         subagents: 0,
+        quiet: None,
         connection: None,
         attention: false,
         focused: true,

@@ -113,6 +113,27 @@ pub(crate) fn dispatch(state: &mut AppState) -> Option<Vec<Effect>> {
     ))
 }
 
+fn quiet(state: &mut AppState, arguments: &str) -> Vec<Effect> {
+    state.quiet = match arguments {
+        "" => !state.quiet,
+        "on" => true,
+        "off" => false,
+        _ => {
+            warn(state, "usage: /quiet [on|off]");
+            return Vec::new();
+        }
+    };
+    if state.quiet {
+        tell(
+            state,
+            "quiet: successful background task notes are hidden; /quiet turns them back",
+        );
+    } else {
+        tell(state, "quiet off");
+    }
+    Vec::new()
+}
+
 /// Runs `/name` with no arguments, as a `/settings` row does, without
 /// touching the draft or the prompt history.
 pub(crate) fn run_named(state: &mut AppState, name: &str) -> Vec<Effect> {
@@ -175,6 +196,7 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
         "inspect" => push_overlay(state, Overlay::Inspect),
         "search" => push_overlay(state, Overlay::Search),
         "return" => crate::update::return_to_reading(state),
+        "quiet" => quiet(state, arguments),
         "mcp" => mcp(state, arguments),
         "stem" => stem(state, arguments),
         "aclp" => aclp(state, arguments),
