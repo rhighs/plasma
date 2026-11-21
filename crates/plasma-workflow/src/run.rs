@@ -659,6 +659,11 @@ fn call(
 ) -> Result<AgentCall, String> {
     let o: Map<String, Value> =
         serde_json::from_str(opts).map_err(|e| format!("agent() options are not JSON: {e}"))?;
+    for k in ["model", "effort"] {
+        if o.get(k).is_some_and(|v| !v.is_string() && !v.is_null()) {
+            return Err(format!("agent() option `{k}` must be a string"));
+        }
+    }
     let s = |k: &str| o.get(k).and_then(Value::as_str).map(str::to_owned);
     let cache: Map<String, Value> = CACHE_KEYS
         .iter()

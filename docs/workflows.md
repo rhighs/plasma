@@ -146,7 +146,9 @@ with a `#effort` suffix. Native model tiers (`strong`, `standard`, `fast`) have 
 configured mapping and are rejected, not replaced by the parent model. If `model`
 is omitted, the agent type's model default wins, then the parent session's model,
 then the configured default. `effort` overrides the selected model's suffix for
-that child only; it must be a reasoning level that model supports. Invalid or
+that child only; it must be a reasoning level that model supports. Both must be
+strings (`null` or leaving them out means unset); any other type rejects the
+`agent()` call with the error "agent() option `model` must be a string". Invalid or
 unsupported explicit model/effort choices fail before a child starts. The parent
 session's settings do not change.
 

@@ -244,6 +244,48 @@ async fn invalid_fan_out_and_impossible_schemas_do_not_start_agents() -> Test {
     Ok(())
 }
 
+#[tokio::test]
+async fn a_non_string_model_or_effort_is_an_error_not_an_ignored_option() -> Test {
+    let dir = tempfile::tempdir()?;
+    let fake = Fake::new(dir.path(), echo())?;
+    let src = format!(
+        "{META}let errors = [];\n\
+         for (const opts of [\n\
+           {{model: 5}}, {{model: ['a/b']}}, {{model: true}}, {{model: {{}}}},\n\
+           {{effort: 3}}, {{effort: false}}, {{effort: ['high']}}\n\
+         ]) {{ try {{ await agent('bad', opts); }} catch (e) {{ errors.push(e.message); }} }}\n\
+         const ok = await agent('good', {{model: null, effort: undefined}});\n\
+         const named = await agent('named', {{model: 'a/b', effort: 'high'}});\n\
+         return {{errors, ok, named}};"
+    );
+    let end = run(&fake, start(&src, Value::Null)?, &[], Control::default()).await;
+    let End::Completed(out) = end else {
+        return Err(format!("expected a completed run, got {end:?}").into());
+    };
+    let errors: Vec<&str> = out["errors"]
+        .as_array()
+        .ok_or("no error list")?
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(
+        errors,
+        [
+            "agent() option `model` must be a string",
+            "agent() option `model` must be a string",
+            "agent() option `model` must be a string",
+            "agent() option `model` must be a string",
+            "agent() option `effort` must be a string",
+            "agent() option `effort` must be a string",
+            "agent() option `effort` must be a string",
+        ]
+    );
+    assert_eq!(fake.calls_for("bad"), 0);
+    assert_eq!(out["ok"], "re:good");
+    assert_eq!(out["named"], "re:named");
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_restart_leaves_a_live_run_paused_with_its_reason() -> Test {
     let dir = tempfile::tempdir()?;
