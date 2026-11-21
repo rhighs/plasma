@@ -610,7 +610,7 @@ fn command(text: &str, s: &Skill, st: &mut State<'_>) -> Result<String, String> 
     let out = substitute(text, s, st, true);
     match st.bad.take() {
         Some(v) => Err(format!(
-            "`{v}` is not safe in this command: with $(...), backticks or a here-document it takes only letters, digits and _-.:/@%+=,~"
+            "`{v}` is not safe in this command: where this cannot follow the shell's quoting (substitution, comments, here-documents, `$'...'`, eval, sh -c) an argument takes only letters, digits and _-.:/@%+=,~"
         )),
         None => Ok(out),
     }
@@ -650,16 +650,22 @@ fn safe_char(c: char) -> bool {
 }
 
 /// `v` as one literal word wherever the shell reads it: quoted to match the
-/// quotes it sits in. `tricky` marks a command whose quoting this cannot
-/// follow (command substitution, a here-document): only plain words go in.
-/// A `quoted` value is quoted even when plain.
-fn shell_word(v: &str, q: Quote, tricky: bool, quoted: bool) -> Option<String> {
+/// quotes it sits in. In a `tricky` command, whose quoting this cannot follow,
+/// a value from the arguments must be a plain word and any other value (a
+/// path) is single-quoted. A value from the arguments is quoted even when
+/// plain.
+fn shell_word(v: &str, q: Quote, tricky: bool, from_args: bool) -> Option<String> {
     let safe = v.chars().all(safe_char);
+    let single = || format!("'{}'", v.replace('\'', "'\\''"));
     if tricky {
-        return safe.then(|| v.to_owned());
+        return match (from_args, safe) {
+            (true, false) => None,
+            (_, true) => Some(v.to_owned()),
+            (false, false) => Some(single()),
+        };
     }
     Some(match q {
-        Quote::Bare if quoted || !safe => format!("'{}'", v.replace('\'', "'\\''")),
+        Quote::Bare if from_args || !safe => single(),
         Quote::Bare => v.to_owned(),
         Quote::Single => v.replace('\'', "'\\''"),
         Quote::Double => {
@@ -675,13 +681,56 @@ fn shell_word(v: &str, q: Quote, tricky: bool, quoted: bool) -> Option<String> {
     })
 }
 
+const VARS: [&str; 5] = [
+    "CLAUDE_SKILL_DIR",
+    "PLASMA_SKILL_DIR",
+    "CLAUDE_SESSION_ID",
+    "CLAUDE_PROJECT_DIR",
+    "CLAUDE_PLUGIN_ROOT",
+];
+
+/// Whether quote tracking cannot be trusted for `text`: it ends inside a
+/// quote, has a comment, `$'...'`, command or process substitution, a
+/// here-document or a `${...}` expansion of its own, or hands text to another
+/// parser (`eval`, `sh -c`, `ssh`).
+fn tricky(text: &str) -> bool {
+    quote_state(text) != Quote::Bare
+        || ["$(", "`", "<<", "<(", ">(", "#", "$'"]
+            .iter()
+            .any(|t| text.contains(t))
+        || text.match_indices("${").any(|(i, _)| {
+            !VARS.iter().any(|v| {
+                text[i + 2..]
+                    .strip_prefix(v)
+                    .is_some_and(|r| r.starts_with('}'))
+            })
+        })
+        || reparses(text)
+}
+
+/// A word that runs text through a shell again: `eval`, `ssh`, or a shell
+/// given `-c`.
+fn reparses(text: &str) -> bool {
+    let words: Vec<&str> = text
+        .split(|c: char| c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | ')' | '"' | '\''))
+        .filter(|w| !w.is_empty())
+        .collect();
+    words.iter().enumerate().any(|(i, w)| {
+        let name = w.rsplit('/').next().unwrap_or(w);
+        match name {
+            "eval" | "ssh" | "su" => true,
+            "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish" => words[i + 1..]
+                .iter()
+                .any(|a| a.starts_with('-') && !a.starts_with("--") && a.contains('c')),
+            _ => false,
+        }
+    })
+}
+
 /// Replaces the placeholders of `text`. In a command (`shell`) each value is
 /// made safe for the quotes it sits in.
 fn substitute(text: &str, s: &Skill, st: &mut State<'_>, shell: bool) -> String {
-    let tricky = shell
-        && ["$(", "`", "<<", "<(", ">("]
-            .iter()
-            .any(|t| text.contains(t));
+    let tricky = shell && tricky(text);
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find(['$', '\\']) {
@@ -1149,6 +1198,91 @@ mod tests {
         assert_eq!(
             command_of("cat <<EOF\n$ARGUMENTS\nEOF", "xy")?,
             "cat <<EOF\nxy\nEOF"
+        );
+        Ok(())
+    }
+
+    fn command_in(template: &str, args: &str, s: Skill, vars: &Vars<'_>) -> Result<String, String> {
+        let name = s.name.clone();
+        let s = Skill {
+            body: format!("!`{template}`"),
+            ..s
+        };
+        let mut ran = Vec::new();
+        expand(&name, args, &[s], vars, &mut |c| {
+            ran.push(c.to_owned());
+            Ok(String::new())
+        })?;
+        ran.pop().ok_or_else(|| "no command".to_owned())
+    }
+
+    #[test]
+    fn a_comment_a_dollar_quote_or_a_reparsing_command_takes_only_plain_arguments()
+    -> Result<(), String> {
+        let run = |body: &str, args: &str| {
+            let s = skill("s", &format!("```!\n{body}\n```"), &[]);
+            let mut ran = Vec::new();
+            expand("s", args, &[s], &VARS, &mut |c| {
+                ran.push(c.to_owned());
+                Ok(String::new())
+            })?;
+            ran.pop().ok_or_else(|| "no command".to_owned())
+        };
+        let hostile = "x;id";
+        let unsafe_in = |r: Result<String, String>| {
+            let err = r.err().unwrap_or_default();
+            assert!(err.contains("is not safe in this command"), "{err}");
+        };
+        unsafe_in(run("# don't do this\ngit log $ARGUMENTS", hostile));
+        assert_eq!(
+            run("# don't do this\ngit log $ARGUMENTS", "main")?,
+            "# don't do this\ngit log main"
+        );
+        unsafe_in(run("echo $'it\\'s' $ARGUMENTS", hostile));
+        unsafe_in(run("echo 'unclosed $ARGUMENTS", hostile));
+        for template in [
+            "eval \"echo $ARGUMENTS\"",
+            "sh -c \"echo $ARGUMENTS\"",
+            "bash -lc 'echo $ARGUMENTS'",
+            "/bin/dash -c \"echo $ARGUMENTS\"",
+            "ssh host \"echo $ARGUMENTS\"",
+            "echo ${HOME} $ARGUMENTS",
+        ] {
+            unsafe_in(command_of(template, hostile));
+            assert!(command_of(template, "main").is_ok(), "{template}");
+        }
+        assert!(command_of("sh script.sh $ARGUMENTS", "main --stat").is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn paths_with_spaces_are_quoted_not_rejected_even_in_a_tricky_command() -> Result<(), String> {
+        let vars = Vars {
+            session: "ses 1",
+            project: "/Users/me/My Projects",
+        };
+        let mut s = skill("s", "", &[]);
+        s.dir = PathBuf::from("/skills/My Skill");
+        assert_eq!(
+            command_in(
+                "echo $(ls ${CLAUDE_PROJECT_DIR} ${CLAUDE_SKILL_DIR}/x)",
+                "",
+                s.clone(),
+                &vars
+            )?,
+            "echo $(ls '/Users/me/My Projects' '/skills/My Skill'/x)"
+        );
+        assert_eq!(
+            command_in("cat ${CLAUDE_SKILL_DIR}/y # note", "", s.clone(), &vars)?,
+            "cat '/skills/My Skill'/y # note"
+        );
+        assert_eq!(
+            command_in("ls ${CLAUDE_PROJECT_DIR}", "", s.clone(), &vars)?,
+            "ls '/Users/me/My Projects'"
+        );
+        assert_eq!(
+            command_in("ls \"${CLAUDE_PROJECT_DIR}\"", "", s, &vars)?,
+            "ls \"/Users/me/My Projects\""
         );
         Ok(())
     }
