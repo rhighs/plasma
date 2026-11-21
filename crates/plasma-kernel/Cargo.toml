@@ -22,7 +22,6 @@ plasma-workflow = { path = "../plasma-workflow", version = "=0.2.0" }
 reqwest = { version = "0.13", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.10"
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 tokio-util = { version = "0.7", default-features = false }

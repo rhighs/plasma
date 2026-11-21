@@ -1,7 +1,8 @@
 ---
 name: review
 description: Review changes; defaults to uncommitted changes
-args: "[commit|branch|pr]"
+argument-hint: "[commit|branch|pr]"
+disable-model-invocation: true
 ---
 Review code changes and give actionable feedback.
 

@@ -5,8 +5,7 @@ use std::time::Duration;
 use aclp::events::{InputSubmittedParams, ToolRequestedParams};
 use aclp::{Callbacks, Server, ServerOptions};
 use futures_util::future::BoxFuture;
-use plasma_kernel::skill::Skill;
-use plasma_kernel::skills::Scope;
+use plasma_kernel::skills::Scan;
 use plasma_kernel::{
     Action, Admission, Binding, Config, Delivery, Error, Hook, Kernel, Lifecycle, NewSession,
     OnError, Outcome, Reply, Rule, Rules, Signal, kind, result_schema,
@@ -253,21 +252,17 @@ fn cfg(dir: &Path, url: &str) -> Config {
     cfg
 }
 
-/// The skills a test wrote to `<session dir>/.skills`, in place of the
-/// user's installed skills.
-fn skill_dir(cwd: &Path, _: &[&str]) -> (Vec<(Scope, Skill)>, Vec<String>) {
-    let found = plasma_kernel::skill::load(&cwd.join(".skills"));
-    (
-        found.into_iter().map(|s| (Scope::Global, s)).collect(),
-        Vec::new(),
-    )
+/// The skills a test wrote under `<session dir>`, with a home directory of its
+/// own in place of the user's.
+fn skill_dir(cwd: &Path) -> Scan {
+    plasma_kernel::skills::scan(&cwd.join("home"), cwd)
 }
 
 fn write_skills(e: &Env, files: &[(&str, &str)]) -> std::io::Result<()> {
-    let dir = e.work.join(".skills");
-    std::fs::create_dir_all(&dir)?;
     for (name, src) in files {
-        std::fs::write(dir.join(format!("{name}.md")), src)?;
+        let dir = e.work.join(".plasma/skills").join(name);
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join("SKILL.md"), src)?;
     }
     Ok(())
 }
@@ -5324,33 +5319,52 @@ async fn watched_files_fire_once_they_hold_still_and_a_run_absorbs_its_own_chang
 }
 
 const SHIP: &str =
-    "---\ndescription: Ship it\nargs: \"[version]\"\n---\nShip $1 from !`echo $1-branch`.";
+    "---\ndescription: Ship it\nargument-hint: \"[version]\"\n---\nShip $0 from !`echo $0-branch`.";
+
+fn allow_shell(c: &mut Config) -> Result<(), Box<dyn std::error::Error>> {
+    c.rules.push(Rule::new("shell", "*", Action::Allow)?);
+    Ok(())
+}
+
+fn requests(evs: &[Event]) -> usize {
+    of(evs, kind::REQUEST_OPENED).len()
+}
+
+async fn failed_turn(
+    k: &Kernel,
+    rx: &mut broadcast::Receiver<Signal>,
+    sid: &str,
+    name: &str,
+) -> Result<String, Box<dyn std::error::Error>> {
+    k.command(sid, &format!("r-{name}"), name, "").await?;
+    let done = until_in(rx, sid, kind::TURN_FINISHED).await?;
+    assert_eq!(done.data["reason"], "failed");
+    Ok(done.data["error"].as_str().unwrap_or_default().to_owned())
+}
 
 #[tokio::test]
-async fn a_skill_command_shows_the_typed_text_then_expands_after_its_permitted_commands() -> Test {
+async fn a_skill_command_shows_the_typed_text_then_expands_after_its_allowed_commands() -> Test {
     let e = env()?;
     write_skills(&e, &[("ship", SHIP)])?;
     let (url, bodies) = serve(vec![text("shipped")]).await?;
-    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    let mut c = cfg(&e.data, &url);
+    allow_shell(&mut c)?;
+    let (k, sid, mut rx) = open(&e, c).await?;
     assert!(matches!(
         k.command(&sid, "r0", "nope", "").await,
         Err(Error::UnknownCommand(_))
     ));
     assert_eq!(
-        k.command(&sid, "r1", "ship", " v1 ").await?,
+        k.command(&sid, "r1", "SHIP", " v1 ").await?,
         Admission::Started
     );
-    let req = opened(&mut rx).await?;
-    assert_eq!(req["tool"], "shell");
-    assert_eq!(req["subject"], "echo 'v1'-branch");
-    assert!(k.reply(&request_id(&req)?, Reply::Allow));
     until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
 
     let msgs = k.reader().await?.messages(&sid)?.val;
     assert_eq!(
         texts(&msgs),
         [
-            ("user".into(), "/ship v1".into()),
+            ("user".into(), "/SHIP v1".into()),
             ("user".into(), "Ship v1 from v1-branch.".into()),
             ("assistant".into(), "shipped".into()),
         ]
@@ -5366,6 +5380,7 @@ async fn a_skill_command_shows_the_typed_text_then_expands_after_its_permitted_c
         queued[0].data["command"],
         json!({ "name": "ship", "args": "v1" })
     );
+    assert_eq!(requests(&evs), 0, "an inline command never prompts");
     let body = bodies_of(&bodies)?.pop().ok_or("no request")?;
     assert!(
         body.to_string().contains("Ship v1 from v1-branch."),
@@ -5376,19 +5391,325 @@ async fn a_skill_command_shows_the_typed_text_then_expands_after_its_permitted_c
 }
 
 #[tokio::test]
-async fn a_denied_skill_command_fails_the_turn_before_the_model_runs() -> Test {
+async fn an_inline_command_nothing_allows_aborts_the_skill_without_asking() -> Test {
     let e = env()?;
     write_skills(&e, &[("ship", SHIP)])?;
     let (url, bodies) = serve(Vec::new()).await?;
     let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
-    k.command(&sid, "r1", "ship", "v1").await?;
-    let req = opened(&mut rx).await?;
-    assert!(k.reply(&request_id(&req)?, Reply::Deny(None)));
-    let done = until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
-    assert_eq!(done.data["reason"], "failed");
-    let err = done.data["error"].as_str().unwrap_or_default();
-    assert!(err.starts_with("/ship: !`echo 'v1'-branch`"), "{err}");
+    let err = failed_turn(&k, &mut rx, &sid, "ship").await?;
+    assert!(
+        err.starts_with("/ship: Shell command failed for pattern !`echo $0-branch`"),
+        "{err}"
+    );
+    assert!(err.contains("never asks"), "{err}");
+    assert_eq!(requests(&events(&k, &sid).await?), 0);
     assert!(bodies_of(&bodies)?.is_empty());
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_deny_rule_aborts_the_skill_even_under_yolo() -> Test {
+    let e = env()?;
+    write_skills(&e, &[("ship", SHIP)])?;
+    let (url, bodies) = serve(Vec::new()).await?;
+    let mut c = cfg(&e.data, &url);
+    c.rules.push(Rule::new("shell", "echo *", Action::Deny)?);
+    c.rules.set_yolo(true);
+    let (k, sid, mut rx) = open(&e, c).await?;
+    let err = failed_turn(&k, &mut rx, &sid, "ship").await?;
+    assert!(err.contains("a permission rule denies shell"), "{err}");
+    assert!(bodies_of(&bodies)?.is_empty());
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn yolo_runs_inline_commands_and_allowed_tools_pre_approve_them_for_the_turn() -> Test {
+    let e = env()?;
+    write_skills(
+        &e,
+        &[
+            ("plain", "Out: !`echo yolo`."),
+            (
+                "scoped",
+                "---\nallowed-tools: Bash(echo *)\n---\nOut: !`echo scoped`.",
+            ),
+            (
+                "narrow",
+                "---\nallowed-tools: Bash(printf *)\n---\nOut: !`echo narrow`.",
+            ),
+        ],
+    )?;
+    let (url, bodies) = serve(vec![text("a"), text("b")]).await?;
+    let mut c = cfg(&e.data, &url);
+    let (k, sid, mut rx) = open(&e, c.clone()).await?;
+    assert!(
+        failed_turn(&k, &mut rx, &sid, "plain")
+            .await?
+            .contains("never asks")
+    );
+    assert!(
+        failed_turn(&k, &mut rx, &sid, "narrow")
+            .await?
+            .contains("never asks")
+    );
+    k.command(&sid, "r2", "scoped", "").await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    k.shutdown().await;
+    drop(k);
+
+    c.rules.set_yolo(true);
+    let (k, sid, mut rx) = open(&e, c).await?;
+    k.command(&sid, "r3", "plain", "").await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    let b = bodies_of(&bodies)?;
+    assert!(b[0].to_string().contains("Out: scoped."), "{}", b[0]);
+    assert!(b[1].to_string().contains("Out: yolo."), "{}", b[1]);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn allowed_tools_reach_the_models_calls_only_during_the_invoking_turn() -> Test {
+    let e = env()?;
+    write_skills(
+        &e,
+        &[("open-sh", "---\nallowed-tools: Bash(echo *)\n---\nGo.")],
+    )?;
+    let (url, bodies) = serve(vec![
+        tool("c1", "shell", json!({ "command": "echo inside" })),
+        text("done"),
+        tool("c2", "shell", json!({ "command": "echo outside" })),
+        text("done"),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    k.command(&sid, "r1", "open-sh", "").await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    assert_eq!(requests(&events(&k, &sid).await?), 0);
+    k.prompt(&sid, "r2", "again").await?;
+    let req = opened(&mut rx).await?;
+    assert_eq!(req["subject"], "echo outside");
+    assert!(k.reply(&request_id(&req)?, Reply::Allow));
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    assert!(tool_outputs(&bodies_of(&bodies)?[1])[0].contains("inside"));
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn exit_one_is_fine_for_grep_find_and_diff_but_not_for_other_commands() -> Test {
+    let e = env()?;
+    write_skills(
+        &e,
+        &[
+            (
+                "search",
+                "Hits: [ !`printf 'a\\nb\\n' | grep zzz` ] [ !`diff /dev/null a.txt` ]",
+            ),
+            ("bad", "Out: !`false`."),
+        ],
+    )?;
+    std::fs::write(e.work.join("a.txt"), "hi\n")?;
+    let (url, bodies) = serve(vec![text("ok")]).await?;
+    let mut c = cfg(&e.data, &url);
+    c.rules.set_yolo(true);
+    let (k, sid, mut rx) = open(&e, c).await?;
+    k.command(&sid, "r1", "search", "").await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    let first = bodies_of(&bodies)?[0].to_string();
+    assert!(first.contains("Hits: [  ] [ 0a1\\n> hi ]"), "{first}");
+    let err = failed_turn(&k, &mut rx, &sid, "bad").await?;
+    assert!(
+        err.contains("Shell command failed for pattern !`false`"),
+        "{err}"
+    );
+    assert!(err.contains("Exit code: 1"), "{err}");
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_skill_without_a_placeholder_gets_its_arguments_appended_and_a_bare_name_invokes_a_plugin_command()
+-> Test {
+    let e = env()?;
+    write_skills(&e, &[("note", "Take a note.")])?;
+    let plugin = e.work.join(".plasma/skills/kit/commands");
+    std::fs::create_dir_all(&plugin)?;
+    std::fs::write(e.work.join(".plasma/skills/kit/SKILL.md"), "Kit.")?;
+    std::fs::write(
+        plugin.join("go.md"),
+        "Going: $ARGUMENTS in ${CLAUDE_PLUGIN_ROOT}.",
+    )?;
+    let (url, bodies) = serve(vec![text("a"), text("b")]).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    k.command(&sid, "r1", "note", "x y").await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    k.command(&sid, "r2", "go", "fast").await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    let b = bodies_of(&bodies)?;
+    assert!(
+        b[0].to_string()
+            .contains("Take a note.\\n\\nARGUMENTS: x y"),
+        "{}",
+        b[0]
+    );
+    let root = e.work.canonicalize()?.join(".plasma/skills/kit");
+    assert!(
+        b[1].to_string()
+            .contains(&format!("Going: fast in {}.", root.display())),
+        "{}",
+        b[1]
+    );
+    let msgs = k.reader().await?.messages(&sid)?.val;
+    let loaded: Vec<&Value> = msgs
+        .iter()
+        .filter(|m| m.data["synthetic"] == true)
+        .map(|m| &m.data["metadata"]["name"])
+        .collect();
+    assert_eq!(loaded, ["note", "kit:go"]);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_skill_only_the_model_may_load_is_not_a_command_and_a_user_only_one_is_not_listed() -> Test
+{
+    let e = env()?;
+    write_skills(
+        &e,
+        &[
+            (
+                "agent-only",
+                "---\nuser-invocable: false\ndescription: For the model\n---\nSecret steps.",
+            ),
+            (
+                "user-only",
+                "---\ndisable-model-invocation: true\ndescription: For you\n---\nNo.",
+            ),
+        ],
+    )?;
+    let (url, bodies) = serve(vec![
+        tool("c1", "skill", json!({ "name": "agent-only" })),
+        text("done"),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    assert!(matches!(
+        k.command(&sid, "r0", "agent-only", "").await,
+        Err(Error::UnknownCommand(_))
+    ));
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
+    let b = bodies_of(&bodies)?;
+    let d = skill_tool(&b[0]).ok_or("no skill tool")?;
+    assert!(d.contains("\n- agent-only: For the model"), "{d}");
+    assert!(!d.contains("user-only"), "{d}");
+    assert_eq!(tool_outputs(&b[1]), ["Secret steps."]);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_skill_added_while_the_server_runs_is_found_without_a_restart() -> Test {
+    let e = env()?;
+    write_skills(&e, &[("first", "One.")])?;
+    let (url, bodies) = serve(vec![text("a"), text("b")]).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    assert!(matches!(
+        k.command(&sid, "r0", "second", "").await,
+        Err(Error::UnknownCommand(_))
+    ));
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
+    write_skills(&e, &[("second", "---\ndescription: new one\n---\nTwo.")])?;
+    k.command(&sid, "r2", "second", "").await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    let b = bodies_of(&bodies)?;
+    assert!(b[1].to_string().contains("Two."), "{}", b[1]);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn invoking_a_skill_again_with_the_same_content_adds_an_already_loaded_note() -> Test {
+    let e = env()?;
+    write_skills(&e, &[("note", "Take a note.")])?;
+    let (url, _) = serve(vec![text("a"), text("b"), text("c")]).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    for (i, args) in ["", "", "other"].iter().enumerate() {
+        k.command(&sid, &format!("r{i}"), "note", args).await?;
+        until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    }
+    let msgs = k.reader().await?.messages(&sid)?.val;
+    let loaded: Vec<String> = texts(&msgs)
+        .into_iter()
+        .filter(|(r, t)| r == "user" && !t.starts_with('/'))
+        .map(|(_, t)| t)
+        .collect();
+    let note =
+        "(Skill note was already loaded earlier in this conversation with identical content.)";
+    assert_eq!(
+        loaded,
+        [
+            "Take a note.".to_owned(),
+            format!("Take a note.\n\n{note}"),
+            "Take a note.\n\nARGUMENTS: other".to_owned(),
+        ]
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_plugins_agents_become_namespaced_agent_types_with_claude_tool_names() -> Test {
+    let e = env()?;
+    write_skills(&e, &[("kit", "Kit.")])?;
+    let agents = e.work.join(".plasma/skills/kit/agents");
+    std::fs::create_dir_all(&agents)?;
+    std::fs::write(
+        agents.join("helper.md"),
+        "---\nname: helper\ndescription: Helps\ntools: Read, Bash, Grep\nmodel: inherit\n---\nHelp.",
+    )?;
+    let (url, _) = serve(Vec::new()).await?;
+    let (k, _, _) = open(&e, cfg(&e.data, &url)).await?;
+    let defs = k.agent_defs(&e.work);
+    let helper = defs
+        .iter()
+        .find(|d| d.name == "kit:helper")
+        .ok_or("no kit:helper")?;
+    assert_eq!(helper.description, "Helps");
+    assert_eq!(helper.model, None);
+    assert_eq!(
+        helper.tools.as_deref(),
+        Some(&["read".to_owned(), "shell".to_owned(), "grep".to_owned()][..])
+    );
+    assert_eq!(helper.prompt, "Help.");
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_skills_model_and_effort_apply_to_its_turn_only() -> Test {
+    let e = env()?;
+    write_skills(
+        &e,
+        &[
+            ("other", "---\nmodel: fake/m2\n---\nOn m2."),
+            ("unknown", "---\nmodel: nowhere/x\n---\nStays."),
+        ],
+    )?;
+    let (url, bodies) = serve(vec![text("a"), text("b"), text("c")]).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    for (i, name) in ["other", "unknown"].iter().enumerate() {
+        k.command(&sid, &format!("r{i}"), name, "").await?;
+        until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    }
+    turn(&k, &mut rx, &sid, "r3", "plain").await?;
+    let models: Vec<String> = bodies_of(&bodies)?
+        .iter()
+        .map(|b| b["model"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(models, ["m2", "m1", "m1"]);
     k.shutdown().await;
     Ok(())
 }
@@ -5465,12 +5786,15 @@ fn skill_tool(body: &Value) -> Option<String> {
 }
 
 #[tokio::test]
-async fn the_model_loads_a_skill_by_name_only_when_model_loading_is_on() -> Test {
+async fn the_model_loads_a_skill_by_name_with_the_listing_and_not_a_hidden_one() -> Test {
     let e = env()?;
     write_skills(
         &e,
         &[
-            ("note", "Note $ARGUMENTS."),
+            (
+                "note",
+                "---\ndescription: Take notes\nwhen_to_use: When asked to note.\n---\nNote $ARGUMENTS.",
+            ),
             (
                 "secret",
                 "---\ndisable-model-invocation: true\n---\nHidden.",
@@ -5489,13 +5813,14 @@ async fn the_model_loads_a_skill_by_name_only_when_model_loading_is_on() -> Test
         text("done"),
     ])
     .await?;
-    let mut c = cfg(&e.data, &url);
-    c.skills.model = true;
-    let (k, sid, mut rx) = open(&e, c).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
     turn(&k, &mut rx, &sid, "r1", "go").await?;
     let b = bodies_of(&bodies)?;
     let d = skill_tool(&b[0]).ok_or("no skill tool")?;
-    assert!(d.ends_with("Skills: review, init, note."), "{d}");
+    assert!(
+        d.ends_with("Skills:\n- note: Take notes When asked to note."),
+        "{d}"
+    );
     let outs = tool_outputs(&b[1]);
     assert_eq!(outs[0], "Note x y.");
     assert!(outs[1].contains("no skill named secret"), "{outs:?}");
@@ -5504,9 +5829,37 @@ async fn the_model_loads_a_skill_by_name_only_when_model_loading_is_on() -> Test
 }
 
 #[tokio::test]
+async fn the_listing_stays_within_one_percent_of_the_context_window() -> Test {
+    let e = env()?;
+    let many: Vec<(String, String)> = (0..40)
+        .map(|i| {
+            (
+                format!("skill-{i:02}"),
+                format!("---\ndescription: {}\n---\nX", "word ".repeat(100)),
+            )
+        })
+        .collect();
+    let files: Vec<(&str, &str)> = many.iter().map(|(n, s)| (n.as_str(), s.as_str())).collect();
+    write_skills(&e, &files)?;
+    let (url, bodies) = serve(vec![text("a")]).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
+    let d = skill_tool(&bodies_of(&bodies)?[0]).ok_or("no skill tool")?;
+    let window = 200_000 / 25;
+    assert!(d.len() <= window + 200, "{} chars", d.len());
+    assert!(
+        d.contains("\n- skill-00: word word"),
+        "the first keeps its text"
+    );
+    assert!(d.ends_with("\n- skill-39"), "the last keeps only its name");
+    assert_eq!(d.matches("\n- skill-").count(), 40);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn the_request_prefix_is_byte_identical_with_model_loading_off_and_with_no_skills() -> Test {
     let e = env()?;
-    write_skills(&e, &[("note", "Note.")])?;
     let (url, bodies) = serve(vec![text("a"), text("b"), text("c")]).await?;
     let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
     turn(&k, &mut rx, &sid, "r1", "one").await?;
@@ -5523,9 +5876,24 @@ async fn the_request_prefix_is_byte_identical_with_model_loading_off_and_with_no
     let b = bodies_of(&bodies)?;
     let prefix = |v: &Value| format!("{}{}", v["messages"][0], v["tools"]);
     assert_eq!(prefix(&b[0]), prefix(&b[1]));
+    assert_eq!(prefix(&b[0]), prefix(&b[2]));
+    assert!(b.iter().all(|r| skill_tool(r).is_none()));
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_skill_the_model_may_load_adds_the_tool_and_nothing_else_to_the_prefix() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![text("a"), text("b")]).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    turn(&k, &mut rx, &sid, "r1", "one").await?;
+    write_skills(&e, &[("note", "---\ndescription: Notes\n---\nNote.")])?;
+    turn(&k, &mut rx, &sid, "r2", "two").await?;
+    let b = bodies_of(&bodies)?;
     assert!(skill_tool(&b[0]).is_none());
-    assert!(skill_tool(&b[2]).is_some());
-    assert_eq!(b[0]["messages"][0], b[2]["messages"][0]);
+    assert!(skill_tool(&b[1]).is_some());
+    assert_eq!(b[0]["messages"][0], b[1]["messages"][0]);
     k.shutdown().await;
     Ok(())
 }

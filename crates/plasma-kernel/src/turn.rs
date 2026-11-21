@@ -25,7 +25,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     AgentSpec, Error, Invocation, Job, Kernel, Lifecycle, Pending, Resolved, Result, agent,
     compact, ev, id, kind, model_ref, prompt, session_errors, session_inspect, session_resume,
-    skills,
+    skill, skills,
 };
 
 /// Retries come from [`plasma_agent::retry_wait`]. Nothing of a failed
@@ -61,6 +61,8 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
             };
             let cancel = CancellationToken::new();
             run.cancel = Some(cancel.clone());
+            run.grants.clear();
+            run.model = None;
             (job, cancel)
         };
         let turn_id = if job.shell.is_none() && job.compact.is_none() {
@@ -96,6 +98,10 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
             }
         };
         log::info!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "turn.finish", "turn_id": turn_id, "reason": out.reason, "elapsed_ms": started.elapsed().as_millis()}));
+        if let Some(run) = k.runs().get_mut(&sid) {
+            run.grants.clear();
+            run.model = None;
+        }
         out.cont = cont;
         if !out.reason.is_empty()
             && let Err(e) = k.goal_step(&sid, &out).await
@@ -436,26 +442,26 @@ impl Kernel {
         out: &mut Outcome,
     ) -> Result<&'static str> {
         let s = self.session(sid)?;
-        let rules = self.rules(sid, &s.directory)?;
         let status = |kind| ev(sid, kind, json!({"name": c.name, "turn_id": turn_id}));
         self.append(vec![status("skill.loading")]).await?;
         let idx = self.skills(Path::new(&s.directory));
         let run = async {
+            let skill = idx
+                .find(&c.name)
+                .filter(|k| k.user)
+                .ok_or_else(|| format!("no skill named {}", c.name))?;
+            self.apply_for_turn(sid, skill);
+            let rules = self.rules(sid, &s.directory).map_err(|e| e.to_string())?;
+            let vars = skill::Vars {
+                session: sid,
+                project: &s.directory,
+            };
             let mut outs = Vec::new();
-            for cmd in skills::commands(&c.name, &c.args, &idx.skills)? {
-                let owner = Owner {
-                    sid: sid.to_owned(),
-                    turn_id: turn_id.to_owned(),
-                    call: ProposedToolCall {
-                        id: Some(id("call")),
-                        name: "shell".into(),
-                        arguments: json!({ "command": cmd }),
-                    },
-                };
-                let ctx = self.ctx(Path::new(&s.directory), owner, rules.clone(), cancel);
+            for cmd in skills::commands(&c.name, &c.args, &idx.skills, &vars)? {
+                let ctx = self.quiet(Path::new(&s.directory), rules.clone(), cancel);
                 outs.push(skill_command(&ctx, &cmd).await?);
             }
-            skills::fill(&c.name, &c.args, &idx.skills, outs)
+            skills::fill(&c.name, &c.args, &idx.skills, &vars, outs)
         };
         let result = run.await;
         if cancel.is_cancelled() {
@@ -468,6 +474,14 @@ impl Kernel {
                 self.append(vec![status("skill.failed")]).await?;
                 return Err(Error::Invalid(format!("/{}: {e}", c.name)));
             }
+        };
+        let text = if self.skill_in_history(sid, &c.name, &text)? {
+            format!(
+                "{text}\n\n(Skill {} was already loaded earlier in this conversation with identical content.)",
+                c.name
+            )
+        } else {
+            text
         };
         let mid = id("msg");
         self.append(vec![
@@ -493,18 +507,28 @@ impl Kernel {
         self.steps(sid, turn_id, cancel, out).await
     }
 
-    /// A tool context with the kernel as its `ask`, for calls the kernel
-    /// makes on the model's or the user's behalf.
-    fn ctx(&self, root: &Path, owner: Owner, rules: Rules, cancel: &CancellationToken) -> Ctx {
-        let k = self.clone();
-        let owner = Arc::new(owner);
+    /// Whether the session already holds this skill's expansion.
+    fn skill_in_history(&self, sid: &str, name: &str, text: &str) -> Result<bool> {
+        let msgs = self.read(|r| Ok(r.messages(sid)?.val))?;
+        Ok(msgs.iter().any(|m| {
+            m.data["metadata"]["source"] == "skill"
+                && m.data["metadata"]["name"] == name
+                && m.parts
+                    .iter()
+                    .any(|p| p.kind == "text" && p.data["text"] == text)
+        }))
+    }
+
+    /// A tool context that never prompts: a call that would ask is refused.
+    /// Inline commands of a skill run in it.
+    fn quiet(&self, root: &Path, rules: Rules, cancel: &CancellationToken) -> Ctx {
         Ctx {
             root: root.to_owned(),
             cwd: root.to_owned(),
             rules,
             cancel: cancel.clone(),
-            ask: Arc::new(move |req| -> Pin<Box<dyn Future<Output = Reply> + Send>> {
-                Box::pin(k.clone().ask(Arc::clone(&owner), req))
+            ask: Arc::new(|_| -> Pin<Box<dyn Future<Output = Reply> + Send>> {
+                Box::pin(async { Reply::Deny(Some(NOT_ALLOWED.to_owned())) })
             }),
             out: None,
             read: None,
@@ -512,30 +536,32 @@ impl Kernel {
         }
     }
 
-    /// The `skill` tool: the named skill expanded, its commands run as shell
-    /// calls under this call's permissions.
+    /// The `skill` tool: the named skill expanded; its inline commands run as
+    /// shell calls under this call's permissions and never prompt.
     async fn skill_tool(&self, sid: &str, input: &Value, ctx: &Ctx) -> ToolRes {
         let name = input.get("name").and_then(Value::as_str).unwrap_or("");
         let args = input.get("arguments").and_then(Value::as_str).unwrap_or("");
-        let s = self
-            .session(sid)
-            .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?;
+        let fail = |e: String| plasma_tools::Error::Failed(e);
+        let s = self.session(sid).map_err(|e| fail(e.to_string()))?;
         let idx = self.skills(Path::new(&s.directory));
-        if !self.skill_settings().model || !idx.find(name).is_some_and(|k| k.model) {
-            return Err(plasma_tools::Error::Failed(format!(
-                "no skill named {name} for the model"
-            )));
-        }
+        let skill = idx
+            .find(name)
+            .filter(|k| k.model && self.skill_settings().model)
+            .ok_or_else(|| fail(format!("no skill named {name} for the model")))?;
+        self.apply_for_turn(sid, skill);
+        let rules = self
+            .rules(sid, &s.directory)
+            .map_err(|e| fail(e.to_string()))?;
+        let vars = skill::Vars {
+            session: sid,
+            project: &s.directory,
+        };
         let mut outs = Vec::new();
-        for cmd in skills::commands(name, args, &idx.skills).map_err(plasma_tools::Error::Failed)? {
-            outs.push(
-                skill_command(ctx, &cmd)
-                    .await
-                    .map_err(plasma_tools::Error::Failed)?,
-            );
+        for cmd in skills::commands(name, args, &idx.skills, &vars).map_err(fail)? {
+            let quiet = self.quiet(&ctx.root, rules.clone(), &ctx.cancel);
+            outs.push(skill_command(&quiet, &cmd).await.map_err(fail)?);
         }
-        let text =
-            skills::fill(name, args, &idx.skills, outs).map_err(plasma_tools::Error::Failed)?;
+        let text = skills::fill(name, args, &idx.skills, &vars, outs).map_err(fail)?;
         Ok(Output {
             text,
             ..Output::default()
@@ -644,10 +670,22 @@ impl Kernel {
         Ok(())
     }
 
+    /// Characters the skill listing may take: 1% of the model's context
+    /// window in tokens, four characters each.
+    fn skill_budget(&self, s: &Session) -> usize {
+        let window = s
+            .model
+            .as_deref()
+            .and_then(|m| self.describe_model(m).ok())
+            .and_then(|m| m.cell.spec(&m.id).context)
+            .map_or(200_000, u64::from);
+        usize::try_from(window / 25).unwrap_or(usize::MAX)
+    }
+
     /// The system prompt and tools of a session's requests, which every
     /// step and its compaction share as the cached prefix.
     pub(crate) fn prefix(&self, s0: &Session) -> Result<(String, Vec<Tool>)> {
-        let defs = agent::defs(Path::new(&s0.directory));
+        let defs = self.agent_defs(Path::new(&s0.directory));
         let def = s0
             .parent_id
             .as_ref()
@@ -701,9 +739,9 @@ impl Kernel {
             && allowed.is_none_or(|a| a.iter().any(|n| n == skills::TOOL))
         {
             let idx = self.skills(Path::new(&s0.directory));
-            let names: Vec<&str> = idx.for_model().map(|s| s.name.as_str()).collect();
-            if !names.is_empty() {
-                let (description, schema) = skills::spec(names.into_iter());
+            let mut listed = idx.for_model().peekable();
+            if listed.peek().is_some() {
+                let (description, schema) = skills::spec(listed, self.skill_budget(s0));
                 tools.push(Tool {
                     name: skills::TOOL.to_owned(),
                     description,
@@ -1270,7 +1308,7 @@ impl Kernel {
             let session = self
                 .session(sid)
                 .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?;
-            let defs = agent::defs(Path::new(&session.directory));
+            let defs = self.agent_defs(Path::new(&session.directory));
             let allowed = session
                 .parent_id
                 .as_ref()
@@ -1815,20 +1853,48 @@ impl Kernel {
     }
 }
 
-/// Runs one `` !`cmd` `` of a skill as a shell call; a clean exit leaves
-/// only the output.
+const NOT_ALLOWED: &str = "not allowed, and a skill's inline command never asks: allow it with a permission rule or the skill's allowed-tools";
+
+/// Runs one inline command of a skill as a shell call. It must exit 0, or 1
+/// for a command that uses 1 for "nothing found"; anything else, a refusal
+/// or a timeout fails the whole skill.
 async fn skill_command(ctx: &Ctx, cmd: &str) -> std::result::Result<String, String> {
+    let failed = |why: &str| format!("Shell command failed for pattern !`{cmd}`: {why}");
     let o = plasma_tools::run("shell", json!({ "command": cmd }), ctx)
         .await
-        .map_err(|e| format!("!`{cmd}`: {e}"))?;
+        .map_err(|e| failed(&e.to_string()))?;
     match o.exit {
-        Some(0) => Ok(o
-            .text
-            .strip_suffix("Exit code: 0")
-            .unwrap_or(&o.text)
-            .trim_end()
-            .to_owned()),
-        _ => Err(format!("!`{cmd}`: {}", o.text)),
+        Some(0) => Ok(command_output(&o.text)),
+        Some(1) if finds_nothing(cmd) => Ok(command_output(&o.text)),
+        _ => Err(failed(&o.text)),
+    }
+}
+
+/// A shell call's text without its closing `Exit code:` line.
+fn command_output(text: &str) -> String {
+    let (body, last) = text.rsplit_once('\n').unwrap_or(("", text));
+    if last.starts_with("Exit code: ") {
+        body.trim_end().to_owned()
+    } else {
+        text.trim_end().to_owned()
+    }
+}
+
+/// Whether the last command of `cmd` is one that exits 1 when it finds
+/// nothing or a difference: `grep`, `find`, `diff` and `git diff`.
+fn finds_nothing(cmd: &str) -> bool {
+    let last = cmd
+        .rsplit(['|', ';', '&', '\n'])
+        .map(str::trim)
+        .find(|p| !p.is_empty())
+        .unwrap_or_default();
+    let mut words = last
+        .split_whitespace()
+        .skip_while(|w| w.contains('=') && !w.starts_with('-'));
+    match words.next() {
+        Some("grep" | "egrep" | "fgrep" | "find" | "diff") => true,
+        Some("git") => words.find(|w| !w.starts_with('-')) == Some("diff"),
+        _ => false,
     }
 }
 

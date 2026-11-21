@@ -202,7 +202,7 @@ pub struct Config {
     /// Seconds east of UTC for stem schedules; the system's when `None`.
     pub utc_offset: Option<i64>,
     pub skills: skills::Settings,
-    /// Where installed skills come from; `skills::discover` outside tests.
+    /// Where skills come from; `skills::discover` outside tests.
     pub skill_load: skills::Load,
 }
 
@@ -313,6 +313,9 @@ struct Inner {
     workflows: Mutex<HashMap<String, plasma_workflow::Control>>,
     stem_seen: Mutex<HashMap<String, stems::Seen>>,
     skill_cfg: std::sync::RwLock<skills::Settings>,
+    /// The skill index per session directory, rebuilt when a file it read
+    /// changes.
+    skill_index: Mutex<HashMap<PathBuf, Arc<skills::Index>>>,
 }
 
 enum Cmd {
@@ -332,6 +335,10 @@ struct Run {
     task: Option<JoinHandle<()>>,
     /// Set while `delete` waits for the turn; admission is refused.
     deleting: bool,
+    /// What the turn's skills pre-approved with `allowed-tools`.
+    grants: Vec<Rule>,
+    /// The model a skill chose for the turn.
+    model: Option<String>,
     /// Cancels the idle cache-warming pings.
     warm: Option<CancellationToken>,
     suggestion: Option<CancellationToken>,
@@ -471,6 +478,7 @@ impl Kernel {
                 mcp_seen: Mutex::default(),
                 cells: std::sync::RwLock::new(cfg.cells.clone()),
                 skill_cfg: std::sync::RwLock::new(cfg.skills),
+                skill_index: Mutex::default(),
                 cfg,
                 dir: dir.to_owned(),
                 tx,
@@ -798,9 +806,9 @@ impl Kernel {
     ) -> Result<Admission> {
         let s = self.session(sid)?;
         let idx = self.skills(Path::new(&s.directory));
-        if idx.find(name).is_none() {
+        let Some(skill) = idx.find(name).filter(|k| k.user) else {
             return Err(Error::UnknownCommand(name.to_owned()));
-        }
+        };
         let args = args.trim();
         let text = if args.is_empty() {
             format!("/{name}")
@@ -809,7 +817,7 @@ impl Kernel {
         };
         let job = Job {
             command: Some(Invocation {
-                name: name.to_owned(),
+                name: skill.name.clone(),
                 args: args.to_owned(),
             }),
             ..Job::default()
@@ -834,13 +842,73 @@ impl Kernel {
             .unwrap_or_else(PoisonError::into_inner) = s;
     }
 
-    /// The skills `dir`'s project offers; none while `[skills] enabled` is
-    /// off.
+    /// The skills a session in `dir` offers; none while `[skills] enabled` is
+    /// off. The index is rebuilt once a file or folder it read changes.
     pub fn skills(&self, dir: &Path) -> Arc<skills::Index> {
         if !self.skill_settings().enabled {
             return Arc::default();
         }
-        Arc::new(skills::build(&prompt::root(dir), self.inner.cfg.skill_load))
+        let cached = self
+            .inner
+            .skill_index
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(dir)
+            .cloned();
+        if let Some(idx) = cached.filter(|i| i.fresh()) {
+            return idx;
+        }
+        let idx = Arc::new(skills::build(dir, self.inner.cfg.skill_load));
+        for w in &idx.warnings {
+            log::warn!(target: "plasma_kernel::skills", "{w}");
+        }
+        let mut cache = self
+            .inner
+            .skill_index
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if cache.len() >= 64 {
+            cache.clear();
+        }
+        cache.insert(dir.to_owned(), Arc::clone(&idx));
+        idx
+    }
+
+    /// The agent types a session in `dir` offers: the built-in and `.plasma`
+    /// ones, then those of plugins.
+    pub fn agent_defs(&self, dir: &Path) -> Vec<agent::Def> {
+        let mut defs = agent::defs(dir);
+        for d in &self.skills(dir).agents {
+            defs.retain(|x| x.name != d.name);
+            defs.push(d.clone());
+        }
+        defs
+    }
+
+    /// Applies what a loaded skill asks of the session's turn until it ends:
+    /// the calls its `allowed-tools` pre-approve, and its `model` and
+    /// `effort` when they name a model the kernel can run.
+    pub(crate) fn apply_for_turn(&self, sid: &str, skill: &skill::Skill) {
+        let rules: Vec<Rule> = skills::grants(&skill.allowed)
+            .into_iter()
+            .filter_map(|(tool, pattern)| Rule::new(tool, &pattern, Action::Allow).ok())
+            .collect();
+        let current = || self.session(sid).ok().and_then(|s| s.model);
+        let model = match (&skill.with_model, &skill.with_effort) {
+            (None, None) => None,
+            (Some(m), None) => Some(m.clone()),
+            (m, Some(e)) => m
+                .clone()
+                .or_else(current)
+                .map(|b| format!("{}#{e}", b.split('#').next().unwrap_or(&b))),
+        }
+        .filter(|m| self.describe_model(m).is_ok());
+        if let Some(run) = self.runs().get_mut(sid) {
+            run.grants.extend(rules);
+            if model.is_some() {
+                run.model = model;
+            }
+        }
     }
 
     /// Admits a message the model reads like a prompt but the transcript
@@ -899,7 +967,7 @@ impl Kernel {
         let intent = if job.steer { "steer" } else { "queue" };
         if !is_cascade && job.synthetic.is_none() && job.command.is_none() && s.parent_id.is_none()
         {
-            job.agent = agent::mentioned(&agent::defs(Path::new(&s.directory)), text)
+            job.agent = agent::mentioned(&self.agent_defs(Path::new(&s.directory)), text)
                 .map(|d| d.name.clone());
             job.steer &= job.agent.is_none();
         }
@@ -1400,6 +1468,11 @@ impl Kernel {
                     .map_err(|e| Error::Config(e.to_string()))?,
             );
         }
+        if let Some(run) = self.runs().get(sid) {
+            for r in &run.grants {
+                rules.push(r.clone());
+            }
+        }
         if self.in_stem_run(&s) {
             rules.set_yolo(true);
         }
@@ -1551,7 +1624,8 @@ impl Kernel {
     }
 
     fn selected_for(&self, s: &Session) -> Result<Option<String>> {
-        Ok(s.model.clone())
+        let pinned = self.runs().get(&s.id).and_then(|r| r.model.clone());
+        Ok(pinned.or_else(|| s.model.clone()))
     }
 
     async fn model_for(&self, s: &Session) -> Result<Resolved> {

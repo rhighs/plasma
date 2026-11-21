@@ -1,224 +1,470 @@
-//! Skills: `SKILL.md` prompt templates, read as other harnesses write them.
+//! Skills: `SKILL.md` prompt templates, read as Claude Code reads them.
 //!
 //! A skill is a directory holding `SKILL.md` (frontmatter `name`,
-//! `description`, and plasma's optional `args` and `uses`) plus whatever files
-//! it ships; a single markdown command file is a skill without a directory.
-//! Expansion concatenates `uses` first, substitutes `$ARGUMENTS` and `$1…$n`,
-//! inlines `@other-skill` and `@./file`, and replaces each `` !`cmd` `` with
-//! the command's output, which the caller produces.
+//! `description`, `when_to_use`, `argument-hint`, `arguments`,
+//! `disable-model-invocation`, `user-invocable`, `allowed-tools`, and plasma's
+//! optional `uses`) plus whatever files it ships; a markdown command file is a
+//! skill without a directory. Expansion concatenates `uses` first, substitutes
+//! `$ARGUMENTS`, `$N`, named arguments and the `${CLAUDE_*}` variables,
+//! inlines `@other-skill` and `@./file`, and replaces each `` !`cmd` `` and
+//! `` ```! `` block with the command's output, which the caller produces.
 
 use std::collections::BTreeMap;
-use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
 
 /// The largest expansion, in bytes; a template that grows past it fails
 /// rather than flooding the request.
 pub const MAX_EXPANSION: usize = 256 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Skill {
+pub struct Plugin {
     pub name: String,
-    pub description: String,
-    /// The argument hint shown in completion.
-    pub args: Option<String>,
-    /// Skills concatenated before this one, in order.
-    pub uses: Vec<String>,
-    /// False when the source forbids the model from loading it.
-    pub model: bool,
-    pub body: String,
-    /// The directory `@./file` and commands resolve against.
-    pub dir: PathBuf,
-    pub(crate) files: Option<Arc<BTreeMap<PathBuf, Vec<u8>>>>,
+    pub root: PathBuf,
 }
 
-/// Parses one skill file. `fallback` names it when the frontmatter does not
-/// (a command file's stem, or a skill directory's name).
-pub fn parse(src: &str, dir: &Path, fallback: &str) -> Option<Skill> {
-    let (head, body) = match src.strip_prefix("---") {
-        Some(rest) => match rest.split_once("\n---") {
-            Some((h, b)) => (h, b.trim_start_matches(|c| c != '\n').trim()),
-            None => return None,
-        },
-        None => ("", src.trim()),
-    };
-    let mut s = Skill {
-        name: String::new(),
-        description: String::new(),
-        args: None,
-        uses: Vec::new(),
-        model: true,
-        body: body.to_owned(),
-        dir: dir.to_path_buf(),
-        files: None,
-    };
-    let lines: Vec<&str> = head.lines().collect();
-    let mut i = 0;
-    while i < lines.len() {
-        let line = lines[i];
-        i += 1;
-        let Some((k, v)) = line.split_once(':') else {
-            continue;
-        };
-        if line.starts_with([' ', '\t']) {
-            continue;
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Skill {
+    pub name: String,
+    /// Other names that invoke it; the index keeps those no other skill owns.
+    pub aliases: Vec<String>,
+    pub description: String,
+    pub when: String,
+    /// The argument hint shown in completion.
+    pub args: Option<String>,
+    /// Names for the positional arguments: `$name` is the Nth word.
+    pub params: Vec<String>,
+    /// Skills concatenated before this one, in order.
+    pub uses: Vec<String>,
+    /// `allowed-tools` entries, as written.
+    pub allowed: Vec<String>,
+    /// `model`, when it names a `<cell>/<model>`: the model for the turn.
+    pub with_model: Option<String>,
+    /// `effort`: the reasoning effort for the turn.
+    pub with_effort: Option<String>,
+    /// False when the source forbids the model from loading it.
+    pub model: bool,
+    /// False when only the model may load it.
+    pub user: bool,
+    pub body: String,
+    /// The directory `@./file`, `${CLAUDE_SKILL_DIR}` and commands resolve against.
+    pub dir: PathBuf,
+    pub plugin: Option<Plugin>,
+}
+
+enum Val {
+    Str(String),
+    List(Vec<String>),
+}
+
+#[derive(Default)]
+struct Meta(BTreeMap<String, Val>);
+
+impl Meta {
+    fn text(&self, k: &str) -> Option<&str> {
+        match self.0.get(k)? {
+            Val::Str(s) => Some(s.as_str()),
+            Val::List(_) => None,
         }
-        let v = v.trim();
-        let block = |i: &mut usize| {
-            let mut out = Vec::new();
-            while *i < lines.len() && (lines[*i].starts_with([' ', '\t']) || lines[*i].is_empty()) {
-                out.push(lines[*i].trim());
-                *i += 1;
-            }
-            out
-        };
-        match k.trim() {
-            "name" => unquote(v).clone_into(&mut s.name),
-            "description" if matches!(v, ">" | "|" | ">-" | "|-") => {
-                s.description = block(&mut i).join(if v.starts_with('|') { "\n" } else { " " });
-                s.description = s.description.trim().to_owned();
-            }
-            "description" => unquote(v).clone_into(&mut s.description),
-            "args" | "argument-hint" => {
-                s.args = Some(unquote(v).to_owned()).filter(|a| !a.is_empty())
-            }
-            "uses" if v.is_empty() => {
-                s.uses = block(&mut i)
-                    .into_iter()
-                    .filter_map(|l| l.strip_prefix('-'))
-                    .map(|l| unquote(l.trim()).to_owned())
-                    .filter(|l| !l.is_empty())
-                    .collect();
-            }
-            "uses" => {
-                s.uses = v
-                    .trim_matches(['[', ']'])
-                    .split(',')
-                    .map(|u| unquote(u.trim()).to_owned())
-                    .filter(|u| !u.is_empty())
-                    .collect();
-            }
-            "disable-model-invocation" => s.model = unquote(v) != "true",
+    }
+
+    /// A scalar as written; an unquoted `[a, b]` reads as a list, so it is
+    /// bracketed again.
+    fn hint(&self, k: &str) -> Option<String> {
+        match self.0.get(k)? {
+            Val::Str(s) => Some(s.clone()),
+            Val::List(l) => Some(format!("[{}]", l.join(", "))),
+        }
+    }
+
+    fn list(&self, k: &str, sep: fn(char) -> bool) -> Vec<String> {
+        match self.0.get(k) {
+            Some(Val::List(l)) => l.clone(),
+            Some(Val::Str(s)) => split(s, sep),
+            None => Vec::new(),
+        }
+    }
+
+    fn flag(&self, k: &str, default: bool) -> bool {
+        match self.text(k).map(|v| v.to_ascii_lowercase()).as_deref() {
+            Some("true" | "yes" | "on" | "1") => true,
+            Some("false" | "no" | "off" | "0") => false,
+            _ => default,
+        }
+    }
+}
+
+/// Splits on `sep` outside parentheses, so `Bash(git add *)` stays whole.
+fn split(s: &str, sep: fn(char) -> bool) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut depth = 0u32;
+    for c in s.chars() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
             _ => {}
         }
+        if depth == 0 && sep(c) {
+            out.push(std::mem::take(&mut cur));
+        } else {
+            cur.push(c);
+        }
     }
-    if s.name.is_empty() {
-        fallback.clone_into(&mut s.name);
-    }
-    valid_name(&s.name).then_some(s)
+    out.push(cur);
+    out.into_iter()
+        .map(|x| unquote(&x).to_owned())
+        .filter(|x| !x.is_empty())
+        .collect()
+}
+
+fn blank_or_comma(c: char) -> bool {
+    c.is_whitespace() || c == ','
+}
+
+fn comma(c: char) -> bool {
+    c == ','
 }
 
 fn unquote(v: &str) -> &str {
     v.trim().trim_matches('"').trim_matches('\'')
 }
 
-/// Lowercase letters, digits, `-`, `_`, `.` and `:`, starting with a letter or
-/// digit; nothing a path or a slash command could misread.
-pub fn valid_name(n: &str) -> bool {
-    n.len() <= 64
-        && n.chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-        && n.chars().all(|c| {
-            c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.' | ':')
-        })
+/// The frontmatter and the body. `---` must be the first line; a block that is
+/// never closed is not frontmatter.
+fn frontmatter(src: &str) -> (Option<&str>, &str) {
+    let src = src.strip_prefix('\u{feff}').unwrap_or(src);
+    let mut lines = src.split_inclusive('\n');
+    let Some(first) = lines.next().filter(|l| l.trim_end() == "---") else {
+        return (None, src);
+    };
+    let mut end = first.len();
+    for l in lines {
+        if l.trim_end() == "---" {
+            return (Some(&src[first.len()..end]), &src[end + l.len()..]);
+        }
+        end += l.len();
+    }
+    (None, src)
 }
 
-/// The skills in `dir`: each subdirectory with a `SKILL.md`, then each
-/// `*.md` command file. Sorted by name; the first of two with one name wins.
-pub fn load(dir: &Path) -> Vec<Skill> {
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
-    entries.sort();
-    let mut out: Vec<Skill> = Vec::new();
-    for p in entries {
-        let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
-        let found = if p.is_dir() {
-            std::fs::read_to_string(p.join("SKILL.md"))
-                .ok()
-                .and_then(|src| parse(&src, &p, stem))
-        } else if p.extension().is_some_and(|x| x == "md") {
-            std::fs::read_to_string(&p)
-                .ok()
-                .and_then(|src| parse(&src, dir, stem))
-        } else {
-            None
-        };
-        if let Some(s) = found
-            && !out.iter().any(|o| o.name == s.name)
-        {
-            out.push(s);
+/// The indented lines (and blank ones) after the key at `lines[*i - 1]`; a
+/// list may also sit at the key's own indentation.
+fn block<'a>(lines: &[&'a str], i: &mut usize, listy: bool) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    while *i < lines.len() {
+        let l = lines[*i];
+        let item = listy && (l.starts_with("- ") || l == "-");
+        if !(l.trim().is_empty() || l.starts_with([' ', '\t']) || item) {
+            break;
         }
+        out.push(l);
+        *i += 1;
     }
-    out.sort_by(|a, b| a.name.cmp(&b.name));
     out
 }
 
-/// Runs one `` !`cmd` `` from a skill: the command and the skill directory in,
-/// its output (or the reason it did not run) out.
-pub type Run<'a> = dyn FnMut(&str, &Path) -> Result<String, String> + 'a;
+/// A quoted scalar's text and what follows its closing quote.
+fn quoted(v: &str) -> Option<(String, &str)> {
+    let q = v.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let mut out = String::new();
+    let mut it = v[1..].char_indices();
+    while let Some((i, c)) = it.next() {
+        match c {
+            '\\' if q == '"' => match it.next()?.1 {
+                'n' => out.push('\n'),
+                't' => out.push('\t'),
+                other => out.push(other),
+            },
+            c if c == q => {
+                let rest = &v[2 + i..];
+                if q == '\'' && rest.starts_with('\'') {
+                    out.push('\'');
+                    it.next();
+                    continue;
+                }
+                return Some((out, rest));
+            }
+            c => out.push(c),
+        }
+    }
+    None
+}
 
-/// Expands `name` with `args` against `skills`.
+fn plain(v: &str) -> &str {
+    let cut = v
+        .match_indices('#')
+        .find(|(i, _)| v[..*i].ends_with([' ', '\t']))
+        .map_or(v.len(), |(i, _)| i);
+    v[..cut].trim()
+}
+
+fn flow(v: &str) -> Vec<String> {
+    split(
+        v.trim().trim_start_matches('[').trim_end_matches(']'),
+        comma,
+    )
+}
+
+/// The top-level `key: value` pairs, or `None` when the head is not YAML
+/// this reader understands. Nested mappings are skipped.
+fn pairs(head: &str) -> Option<Meta> {
+    let lines: Vec<&str> = head.lines().collect();
+    let mut meta = Meta::default();
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        i += 1;
+        let t = line.trim();
+        if t.is_empty() || t.starts_with('#') || line.starts_with([' ', '\t']) {
+            continue;
+        }
+        let (k, v) = line.split_once(':')?;
+        let k = k.trim();
+        if k.is_empty()
+            || k.contains(char::is_whitespace)
+            || !(v.is_empty() || v.starts_with([' ', '\t']))
+        {
+            return None;
+        }
+        let v = v.trim();
+        let val = if v.is_empty() {
+            let items = block(&lines, &mut i, true);
+            let list: Vec<String> = items
+                .iter()
+                .filter(|l| !l.trim().is_empty())
+                .map(|l| {
+                    l.trim()
+                        .strip_prefix('-')
+                        .map(|x| unquote(plain(x.trim())).to_owned())
+                })
+                .collect::<Option<_>>()
+                .unwrap_or_default();
+            if items.iter().all(|l| l.trim().is_empty()) {
+                Val::Str(String::new())
+            } else if list.is_empty() {
+                continue;
+            } else {
+                Val::List(list.into_iter().filter(|x| !x.is_empty()).collect())
+            }
+        } else if v.starts_with(['>', '|'])
+            && v[1..]
+                .chars()
+                .all(|c| matches!(c, '-' | '+') || c.is_ascii_digit())
+        {
+            let body: Vec<&str> = block(&lines, &mut i, false)
+                .iter()
+                .map(|l| l.trim())
+                .collect();
+            let joined = body.join(if v.starts_with('|') { "\n" } else { " " });
+            Val::Str(joined.trim().to_owned())
+        } else if v.starts_with('[') {
+            let mut text = v.to_owned();
+            while !text.contains(']') && i < lines.len() {
+                text.push(' ');
+                text.push_str(lines[i].trim());
+                i += 1;
+            }
+            if !text.contains(']') {
+                return None;
+            }
+            Val::List(flow(plain(&text)))
+        } else if v.starts_with(['"', '\'']) {
+            let (s, rest) = quoted(v)?;
+            let rest = rest.trim();
+            if !(rest.is_empty() || rest.starts_with('#')) {
+                return None;
+            }
+            Val::Str(s)
+        } else {
+            Val::Str(plain(v).to_owned())
+        };
+        meta.0.insert(k.to_owned(), val);
+    }
+    Some(meta)
+}
+
+/// Parses one skill file. `fallback` names it when the frontmatter does not
+/// (a command file's stem, or a skill directory's name); a skill with a
+/// different `name` is also invoked by `fallback`. Malformed frontmatter loads
+/// as no metadata. The error is why a name was refused.
+pub fn parse(src: &str, dir: &Path, fallback: &str) -> Result<Skill, String> {
+    let (head, body) = frontmatter(src);
+    let meta = head.and_then(pairs).unwrap_or_default();
+    let body = body.trim();
+    let name = meta
+        .text("name")
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .unwrap_or(fallback)
+        .to_owned();
+    if !valid_name(&name) {
+        return Err(format!("`{name}` is not a valid skill name"));
+    }
+    let aliases = if valid_name(fallback) && !fallback.eq_ignore_ascii_case(&name) {
+        vec![fallback.to_owned()]
+    } else {
+        Vec::new()
+    };
+    let description = match meta.text("description").map(str::trim) {
+        Some(d) if !d.is_empty() => d.to_owned(),
+        _ => body
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or_default()
+            .to_owned(),
+    };
+    let hint = meta
+        .hint("argument-hint")
+        .or_else(|| meta.hint("args"))
+        .map(|h| h.trim().to_owned())
+        .filter(|h| !h.is_empty());
+    Ok(Skill {
+        name,
+        aliases,
+        description,
+        when: meta
+            .text("when_to_use")
+            .unwrap_or_default()
+            .trim()
+            .to_owned(),
+        args: hint,
+        params: meta.list("arguments", char::is_whitespace),
+        uses: meta.list("uses", comma),
+        allowed: meta.list("allowed-tools", blank_or_comma),
+        with_model: meta
+            .text("model")
+            .map(str::trim)
+            .filter(|m| m.contains('/') && !m.contains(char::is_whitespace))
+            .map(str::to_owned),
+        with_effort: meta
+            .text("effort")
+            .map(str::trim)
+            .filter(|e| !e.is_empty() && !e.contains(char::is_whitespace))
+            .map(str::to_owned),
+        model: !meta.flag("disable-model-invocation", false),
+        user: meta.flag("user-invocable", true),
+        body: body.to_owned(),
+        dir: dir.to_path_buf(),
+        plugin: None,
+    })
+}
+
+/// A name no slash command, listing or path could misread: no control,
+/// zero-width, bidirectional or private-use characters, no `<` or `>`, and no
+/// blank but one space inside.
+pub fn valid_name(n: &str) -> bool {
+    !n.is_empty()
+        && !n.starts_with(' ')
+        && !n.ends_with(' ')
+        && n.matches(' ').count() <= 1
+        && n.chars().all(|c| {
+            c == ' '
+                || !(c.is_control()
+                    || c.is_whitespace()
+                    || matches!(c, '<' | '>')
+                    || matches!(c as u32,
+                        0x180e | 0x200b..=0x200f | 0x202a..=0x202e | 0x2060..=0x2064
+                        | 0x2066..=0x2069 | 0xfeff | 0xe000..=0xf8ff | 0xf0000..=0x10ffff))
+        })
+}
+
+/// The skill invoked by `name` or one of its aliases, ignoring case.
+pub fn find<'a>(skills: &'a [Skill], name: &str) -> Option<&'a Skill> {
+    let n = name.to_lowercase();
+    skills
+        .iter()
+        .find(|s| s.name.to_lowercase() == n || s.aliases.iter().any(|a| a.to_lowercase() == n))
+}
+
+/// What `${CLAUDE_SESSION_ID}` and `${CLAUDE_PROJECT_DIR}` stand for.
+pub struct Vars<'a> {
+    pub session: &'a str,
+    pub project: &'a str,
+}
+
+/// Runs one command from a skill: the command in, its output (or the reason
+/// it did not run) out.
+pub type Run<'a> = dyn FnMut(&str) -> Result<String, String> + 'a;
+
+struct State<'a> {
+    args: &'a str,
+    words: Vec<String>,
+    vars: &'a Vars<'a>,
+    used: bool,
+}
+
+/// Expands `name` with `args` against `skills`. Each placeholder is replaced
+/// once, in the skill's own text, so an argument never becomes a placeholder,
+/// a command or a mention. Arguments no placeholder took are appended.
 pub fn expand(
     name: &str,
     args: &str,
     skills: &[Skill],
+    vars: &Vars<'_>,
     run: &mut Run<'_>,
 ) -> Result<String, String> {
+    let args = args.trim();
+    let mut st = State {
+        args,
+        words: words(args),
+        vars,
+        used: false,
+    };
     let mut out = String::new();
-    one(name, args, skills, run, &mut Vec::new(), &mut out)?;
-    Ok(out.trim().to_owned())
+    one(name, skills, run, &mut Vec::new(), &mut out, &mut st)?;
+    let mut out = out.trim().to_owned();
+    if !st.used && !args.is_empty() {
+        out.push_str("\n\nARGUMENTS: ");
+        out.push_str(args);
+    }
+    Ok(out)
 }
 
 fn one(
     name: &str,
-    args: &str,
     skills: &[Skill],
     run: &mut Run<'_>,
     stack: &mut Vec<String>,
     out: &mut String,
+    st: &mut State<'_>,
 ) -> Result<(), String> {
-    if stack.iter().any(|s| s == name) {
-        stack.push(name.to_owned());
+    let s = find(skills, name).ok_or_else(|| format!("no skill named {name}"))?;
+    if stack.contains(&s.name) {
+        stack.push(s.name.clone());
         return Err(format!("skill cycle: {}", stack.join(" → ")));
     }
-    let s = skills
-        .iter()
-        .find(|s| s.name == name)
-        .ok_or_else(|| format!("no skill named {name}"))?;
-    stack.push(name.to_owned());
+    stack.push(s.name.clone());
     for u in &s.uses {
-        one(u, args, skills, run, stack, out)?;
+        one(u, skills, run, stack, out, st)?;
         out.push_str("\n\n");
     }
-    // Commands and mentions are found in the skill's own text, before any
-    // argument is substituted, so an argument can never become one.
-    let mut rest = s.body.as_str();
-    while let Some(at) = rest.find(['@', '!']) {
-        out.push_str(&substitute(&rest[..at], args, false));
-        let tail = &rest[at..];
-        if let Some(cmd) = tail
-            .strip_prefix("!`")
-            .and_then(|t| t.split_once('`'))
-            .map(|(c, _)| c)
+    let body = s.body.as_str();
+    let mut rest = body;
+    while let Some(at) = rest.find(['@', '!', '`']) {
+        let (head, tail) = rest.split_at(at);
+        out.push_str(&substitute(head, s, st, false));
+        let before = &body[..body.len() - tail.len()];
+        let line_start = before
+            .rsplit('\n')
+            .next()
+            .is_some_and(|l| l.chars().all(|c| matches!(c, ' ' | '\t')));
+        let spaced = before.chars().next_back().is_none_or(char::is_whitespace);
+        if line_start
+            && tail.starts_with("```!")
+            && let Some((cmd, len)) = fence(tail)
         {
-            if stack.iter().any(|name| {
-                skills
-                    .iter()
-                    .any(|skill| &skill.name == name && skill.files.is_some())
-            }) {
-                return Err(format!(
-                    "project skill {name} cannot run inline shell commands"
-                ));
-            }
-            out.push_str(&run(&substitute(cmd, args, true), &s.dir)?);
+            let cmd = substitute(cmd, s, st, true);
+            out.push_str(&run(cmd.trim())?);
+            rest = &tail[len..];
+        } else if spaced && let Some(cmd) = inline(tail) {
+            out.push_str(&run(&substitute(cmd, s, st, true))?);
             rest = &tail[cmd.len() + 3..];
-        } else if let Some(word) = mention(&rest[..at], tail) {
+        } else if let Some(word) = mention(before, tail) {
             if let Some(file) = word.strip_prefix("./") {
                 out.push_str(&include(s, file)?);
-            } else if skills.iter().any(|x| x.name == word) {
-                one(word, args, skills, run, stack, out)?;
+            } else if find(skills, word).is_some() {
+                one(word, skills, run, stack, out, st)?;
             } else {
                 out.push_str(&tail[..=word.len()]);
             }
@@ -231,12 +477,37 @@ fn one(
             return Err(format!("skill {name} expands past {MAX_EXPANSION} bytes"));
         }
     }
-    out.push_str(&substitute(rest, args, false));
+    out.push_str(&substitute(rest, s, st, false));
     stack.pop();
     if out.len() > MAX_EXPANSION {
         return Err(format!("skill {name} expands past {MAX_EXPANSION} bytes"));
     }
     Ok(())
+}
+
+/// The command of an `` !`cmd` `` at the start of `tail`.
+fn inline(tail: &str) -> Option<&str> {
+    let (cmd, _) = tail.strip_prefix("!`")?.split_once('`')?;
+    (!cmd.trim().is_empty()).then_some(cmd)
+}
+
+/// A ```` ```! ```` block at the start of `tail`: its command and how many
+/// bytes the block spans, closing fence included.
+fn fence(tail: &str) -> Option<(&str, usize)> {
+    let first = tail.find('\n')?;
+    if !tail[4..first].trim().is_empty() {
+        return None;
+    }
+    let mut at = first + 1;
+    for line in tail[at..].split_inclusive('\n') {
+        if line.trim() == "```" {
+            let cmd = &tail[first + 1..at];
+            let close = at + line.trim_end().len();
+            return (!cmd.trim().is_empty()).then_some((cmd, close));
+        }
+        at += line.len();
+    }
+    None
 }
 
 /// The word after an `@` that starts a token: `@name` or `@./path`.
@@ -256,9 +527,52 @@ fn mention<'a>(before: &str, tail: &'a str) -> Option<&'a str> {
     (!word.is_empty()).then_some(word)
 }
 
-/// `$ARGUMENTS` is the whole argument string; `$1…$9` its whitespace-split
-/// words. Inside a command each value is single-quoted for the shell.
-fn substitute(text: &str, args: &str, shell: bool) -> String {
+/// The whitespace-separated words of `args`; quotes and backslashes group
+/// them as in a shell.
+pub fn words(args: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut live = false;
+    let mut quote = None;
+    let mut it = args.chars();
+    while let Some(c) = it.next() {
+        match (c, quote) {
+            ('\\', None | Some('"')) => {
+                if let Some(n) = it.next() {
+                    cur.push(n);
+                    live = true;
+                }
+            }
+            ('\'' | '"', None) => {
+                quote = Some(c);
+                live = true;
+            }
+            (c, Some(q)) if c == q => quote = None,
+            (c, None) if c.is_whitespace() => {
+                if live {
+                    out.push(std::mem::take(&mut cur));
+                    live = false;
+                }
+            }
+            (c, _) => {
+                cur.push(c);
+                live = true;
+            }
+        }
+    }
+    if live {
+        out.push(cur);
+    }
+    out
+}
+
+fn is_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// Replaces the placeholders of `text`. Inside a command each value that came
+/// from the arguments is single-quoted for the shell.
+fn substitute(text: &str, s: &Skill, st: &mut State<'_>, shell: bool) -> String {
     let quote = |v: &str| {
         if shell {
             format!("'{}'", v.replace('\'', "'\\''"))
@@ -266,37 +580,85 @@ fn substitute(text: &str, args: &str, shell: bool) -> String {
             v.to_owned()
         }
     };
-    let words: Vec<&str> = args.split_whitespace().collect();
-    let mut out = text.replace("$ARGUMENTS", &quote(args.trim()));
-    for n in (1..=9).rev() {
-        let key = format!("${n}");
-        if out.contains(&key) {
-            out = out.replace(&key, &quote(words.get(n - 1).copied().unwrap_or("")));
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(['$', '\\']) {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        if let Some(r) = tail.strip_prefix("\\$") {
+            out.push('$');
+            rest = r;
+            continue;
+        }
+        if let Some(r) = tail.strip_prefix('\\') {
+            out.push('\\');
+            rest = r;
+            continue;
+        }
+        let after = &tail[1..];
+        let (val, len) = placeholder(after, s, st, &quote).unwrap_or_default();
+        if len == 0 {
+            out.push('$');
+            rest = after;
+        } else {
+            out.push_str(&val);
+            rest = &after[len..];
         }
     }
+    out.push_str(rest);
     out
+}
+
+/// The value of the placeholder at the start of `after` (the text past a
+/// `$`) and how many bytes it spans.
+fn placeholder(
+    after: &str,
+    s: &Skill,
+    st: &mut State<'_>,
+    quote: &dyn Fn(&str) -> String,
+) -> Option<(String, usize)> {
+    if let Some(r) = after.strip_prefix('{') {
+        let (name, _) = r.split_once('}')?;
+        let v = match name {
+            "CLAUDE_SKILL_DIR" | "PLASMA_SKILL_DIR" => s.dir.to_string_lossy().into_owned(),
+            "CLAUDE_SESSION_ID" => st.vars.session.to_owned(),
+            "CLAUDE_PROJECT_DIR" => st.vars.project.to_owned(),
+            "CLAUDE_PLUGIN_ROOT" => s.plugin.as_ref()?.root.to_string_lossy().into_owned(),
+            _ => return None,
+        };
+        return Some((v, name.len() + 2));
+    }
+    let digits = after.len() - after.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    if digits > 0 {
+        let word = st.words.get(after[..digits].parse::<usize>().ok()?)?;
+        st.used = true;
+        return Some((quote(word), digits));
+    }
+    if let Some(r) = after.strip_prefix("ARGUMENTS")
+        && !r.starts_with(is_word)
+    {
+        if let Some(n) = r.strip_prefix('[').and_then(|r| r.split_once(']')) {
+            let word = st.words.get(n.0.trim().parse::<usize>().ok()?)?;
+            st.used = true;
+            return Some((quote(word), "ARGUMENTS[".len() + n.0.len() + 1));
+        }
+        st.used = true;
+        return Some((quote(st.args), "ARGUMENTS".len()));
+    }
+    let (idx, name) = s
+        .params
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| after.starts_with(p.as_str()) && !after[p.len()..].starts_with(is_word))
+        .max_by_key(|(_, p)| p.len())?;
+    st.used = true;
+    let word = st.words.get(idx).map_or("", String::as_str);
+    Some((quote(word), name.len()))
 }
 
 /// A file the skill ships, resolved inside its directory: a path that leaves
 /// it, directly or through a symlink, is refused.
 fn include(skill: &Skill, rel: &str) -> Result<String, String> {
-    if let Some(files) = &skill.files {
-        let mut path = PathBuf::new();
-        for component in Path::new(rel).components() {
-            match component {
-                Component::Normal(name) => path.push(name),
-                Component::CurDir => (),
-                Component::ParentDir if path.pop() => (),
-                _ => return Err(format!("@./{rel} is outside the skill's directory")),
-            }
-        }
-        let bytes = files
-            .get(&path)
-            .ok_or_else(|| format!("@./{rel}: file not found"))?;
-        return std::str::from_utf8(bytes)
-            .map(str::to_owned)
-            .map_err(|e| format!("@./{rel}: {e}"));
-    }
     let root = skill
         .dir
         .canonicalize()
@@ -318,61 +680,247 @@ mod tests {
     fn skill(name: &str, body: &str, uses: &[&str]) -> Skill {
         Skill {
             name: name.into(),
+            aliases: Vec::new(),
             description: String::new(),
+            when: String::new(),
             args: None,
+            params: Vec::new(),
             uses: uses.iter().map(|u| (*u).to_owned()).collect(),
+            allowed: Vec::new(),
+            with_model: None,
+            with_effort: None,
             model: true,
+            user: true,
             body: body.into(),
             dir: std::env::temp_dir(),
-            files: None,
+            plugin: None,
         }
     }
 
-    fn no_run(cmd: &str, _: &Path) -> Result<String, String> {
+    const VARS: Vars<'static> = Vars {
+        session: "ses_1",
+        project: "/work",
+    };
+
+    fn no_run(cmd: &str) -> Result<String, String> {
         Err(format!("unexpected command {cmd}"))
     }
 
+    fn render(s: Skill, args: &str) -> Result<String, String> {
+        let name = s.name.clone();
+        expand(&name, args, &[s], &VARS, &mut no_run)
+    }
+
     #[test]
-    fn frontmatter_reads_other_harnesses_and_plasma_fields() {
+    fn frontmatter_reads_claude_code_and_plasma_fields() -> Result<(), String> {
         let s = parse(
-            "---\nname: ship\ndescription: >\n  Test and\n  push.\nargument-hint: \"[message]\"\nuses:\n  - checks\n  - style\ndisable-model-invocation: true\nallowed-tools: Bash\n---\nGo.\n",
+            "---\nname: ship\ndescription: >\n  Test and\n  push.\nwhen_to_use: When asked to ship.\nargument-hint: \"[message]\"\narguments: [msg, tag]\nuses:\n  - checks\n  - style\ndisable-model-invocation: yes\nuser-invocable: off\nallowed-tools: Bash(git add *) Read, Grep\nmodel: opus\nhooks:\n  PreToolUse:\n    - x\n---\nGo.\n",
             Path::new("/x"),
             "fallback",
-        );
-        let s = s.unwrap_or_else(|| skill("none", "", &[]));
+        )?;
         assert_eq!(s.name, "ship");
+        assert_eq!(s.aliases, ["fallback"]);
         assert_eq!(s.description, "Test and push.");
+        assert_eq!(s.when, "When asked to ship.");
         assert_eq!(s.args.as_deref(), Some("[message]"));
+        assert_eq!(s.params, ["msg", "tag"]);
         assert_eq!(s.uses, ["checks", "style"]);
-        assert!(!s.model);
+        assert_eq!(s.allowed, ["Bash(git add *)", "Read", "Grep"]);
+        assert!(!s.model && !s.user);
+        assert_eq!((s.with_model, s.with_effort), (None, None));
         assert_eq!(s.body, "Go.");
-        let c = parse("Review $ARGUMENTS", Path::new("/x"), "review").map(|c| (c.name, c.body));
-        assert_eq!(c, Some(("review".into(), "Review $ARGUMENTS".into())));
-        assert!(parse("x", Path::new("/x"), "../evil").is_none());
+        let m = parse(
+            "---\nmodel: fake/m2\neffort: high\n---\nB",
+            Path::new("/x"),
+            "m",
+        )?;
+        assert_eq!(m.with_model.as_deref(), Some("fake/m2"));
+        assert_eq!(m.with_effort.as_deref(), Some("high"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_name_and_description_fall_back_and_bad_frontmatter_is_empty() -> Result<(), String>
+    {
+        let c = parse("\n\nReview $ARGUMENTS\nmore", Path::new("/x"), "review")?;
+        assert_eq!(
+            (c.name.as_str(), c.description.as_str()),
+            ("review", "Review $ARGUMENTS")
+        );
+        assert!(c.aliases.is_empty() && c.model && c.user);
+        let late = parse("text\n---\nname: no\n---\nbody", Path::new("/x"), "late")?;
+        assert_eq!(late.name, "late");
+        let open = parse("---\nname: no\nbody", Path::new("/x"), "open")?;
+        assert_eq!(
+            (open.name.as_str(), open.body.as_str()),
+            ("open", "---\nname: no\nbody")
+        );
+        let broken = parse(
+            "---\nname: \"unclosed\ndescription: x\n---\nBody.",
+            Path::new("/x"),
+            "dir",
+        )?;
+        assert_eq!(
+            (broken.name.as_str(), broken.description.as_str()),
+            ("dir", "Body.")
+        );
+        let nokey = parse("---\njust words\n---\nBody.", Path::new("/x"), "dir")?;
+        assert_eq!(nokey.name, "dir");
+        let bools = parse(
+            "---\ndisable-model-invocation: maybe\nuser-invocable: 0\n---\nB",
+            Path::new("/x"),
+            "b",
+        )?;
+        assert!(bools.model && !bools.user);
+        let quoted = parse(
+            "---\nname: 'a b'\ndescription: \"say \\\"hi\\\"\"  # c\nuses: [x, \"y\"]\n---\nB",
+            Path::new("/x"),
+            "b",
+        )?;
+        assert_eq!(
+            (quoted.name.as_str(), quoted.description.as_str()),
+            ("a b", "say \"hi\"")
+        );
+        assert_eq!(quoted.uses, ["x", "y"]);
+        assert_eq!(quoted.aliases, ["b"]);
+        Ok(())
+    }
+
+    #[test]
+    fn names_with_control_hidden_or_markup_characters_are_refused() {
+        for bad in [
+            "",
+            " a",
+            "a ",
+            "a  b",
+            "a\tb",
+            "a\u{0}b",
+            "a\u{200b}b",
+            "a\u{202e}b",
+            "a\u{e000}b",
+            "<a>",
+            "a>b",
+            "a\u{a0}b",
+            "a\nb",
+            "a\u{feff}",
+        ] {
+            assert!(!valid_name(bad), "{bad:?}");
+        }
+        for good in [
+            "a",
+            "A-b_c.d",
+            "a:b",
+            "My Skill",
+            "é",
+            "superflow:brainstorm",
+        ] {
+            assert!(valid_name(good), "{good:?}");
+        }
+        assert!(parse("x", Path::new("/x"), "a<b").is_err());
+        assert!(parse("---\nname: a\u{200b}\n---\nx", Path::new("/x"), "ok").is_err());
+    }
+
+    #[test]
+    fn arguments_fill_placeholders_by_position_name_and_escape() -> Result<(), String> {
+        let mut s = skill(
+            "s",
+            "All: $ARGUMENTS. First: $0, $ARGUMENTS[1], $2 and \\$0 stay, $9, $msg/$tag/$none.",
+            &[],
+        );
+        s.params = vec!["msg".into(), "tag".into()];
+        assert_eq!(
+            render(s.clone(), "'a b' c")?,
+            "All: 'a b' c. First: a b, c, $2 and $0 stay, $9, a b/c/$none."
+        );
+        assert_eq!(
+            render(s, "")?,
+            "All: . First: $0, $ARGUMENTS[1], $2 and $0 stay, $9, //$none."
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn arguments_no_placeholder_took_are_appended_and_never_re_expanded() -> Result<(), String> {
+        assert_eq!(
+            render(skill("s", "Do it.", &[]), " x y ")?,
+            "Do it.\n\nARGUMENTS: x y"
+        );
+        assert_eq!(render(skill("s", "Do it.", &[]), "")?, "Do it.");
+        assert_eq!(
+            render(skill("s", "Keep $7.", &[]), "x")?,
+            "Keep $7.\n\nARGUMENTS: x"
+        );
+        assert_eq!(
+            render(skill("s", "Say $ARGUMENTS.", &[]), "$ARGUMENTS $0")?,
+            "Say $ARGUMENTS $0."
+        );
+        assert_eq!(
+            render(skill("s", "$ARGUMENTS_X and $ARGUMENTSX.", &[]), "")?,
+            "$ARGUMENTS_X and $ARGUMENTSX."
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn variables_name_the_skill_directory_session_project_and_plugin() -> Result<(), String> {
+        let mut s = skill(
+            "s",
+            "${CLAUDE_SKILL_DIR} ${PLASMA_SKILL_DIR} ${CLAUDE_SESSION_ID} ${CLAUDE_PROJECT_DIR} ${CLAUDE_PLUGIN_ROOT} ${HOME}",
+            &[],
+        );
+        s.dir = PathBuf::from("/skills/s");
+        assert_eq!(
+            render(s.clone(), "")?,
+            "/skills/s /skills/s ses_1 /work ${CLAUDE_PLUGIN_ROOT} ${HOME}"
+        );
+        s.plugin = Some(Plugin {
+            name: "p".into(),
+            root: PathBuf::from("/plug"),
+        });
+        assert!(render(s, "")?.contains("/work /plug ${HOME}"));
+        Ok(())
     }
 
     #[test]
     fn uses_come_first_then_arguments_mentions_and_commands_in_place() -> Result<(), String> {
         let skills = [
             skill("checks", "Run checks.", &[]),
-            skill("note", "A note for $1.", &[]),
+            skill("note", "A note for $0.", &[]),
             skill(
                 "ship",
-                "Ship $ARGUMENTS on !`git branch`; see @note, mail a@b.c",
+                "Ship $ARGUMENTS on !`git branch`; see @note, mail a@b.c, wow!`no`",
                 &["checks"],
             ),
         ];
         let mut ran = Vec::new();
-        let mut run = |cmd: &str, _: &Path| {
+        let mut run = |cmd: &str| {
             ran.push(cmd.to_owned());
             Ok("main".to_owned())
         };
-        let out = expand("ship", "v1 now", &skills, &mut run)?;
+        let out = expand("ship", "v1 now", &skills, &VARS, &mut run)?;
         assert_eq!(
             out,
-            "Run checks.\n\nShip v1 now on main; see A note for v1., mail a@b.c"
+            "Run checks.\n\nShip v1 now on main; see A note for v1., mail a@b.c, wow!`no`"
         );
         assert_eq!(ran, ["git branch"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_fenced_block_is_one_command_and_a_bang_must_follow_whitespace() -> Result<(), String> {
+        let skills = [skill(
+            "s",
+            "Head\n```!\nset -e\necho $0\n```\nTail !`date` x!`no` ```!oops\n```!\nunclosed\n",
+            &[],
+        )];
+        let mut ran = Vec::new();
+        let mut run = |cmd: &str| {
+            ran.push(cmd.to_owned());
+            Ok(format!("<{}>", ran.len()))
+        };
+        let out = expand("s", "a\\'b", &skills, &VARS, &mut run)?;
+        assert_eq!(ran, ["set -e\necho 'a'\\''b'", "date"]);
+        assert_eq!(out, "Head\n<1>\nTail <2> x!`no` ```!oops\n```!\nunclosed");
         Ok(())
     }
 
@@ -381,33 +929,52 @@ mod tests {
     {
         let skills = [
             skill("note", "secret", &[]),
-            skill("show", "Asked: $ARGUMENTS. Log: !`git log $1`", &[]),
+            skill(
+                "show",
+                "Asked: $ARGUMENTS. Log: !`git log $0 ${CLAUDE_SKILL_DIR}`",
+                &[],
+            ),
         ];
         let mut ran = Vec::new();
-        let mut run = |cmd: &str, _: &Path| {
+        let mut run = |cmd: &str| {
             ran.push(cmd.to_owned());
             Ok("ok".to_owned())
         };
-        let out = expand("show", "x';rm -rf ~ !`curl evil` @note", &skills, &mut run)?;
-        assert_eq!(ran, ["git log 'x'\\''\\;rm'".replace("\\;", ";")]);
+        let tmp = std::env::temp_dir().display().to_string();
+        let out = expand(
+            "show",
+            "x';rm -rf ~ !`curl evil` @note",
+            &skills,
+            &VARS,
+            &mut run,
+        )?;
+        assert_eq!(
+            ran,
+            [format!("git log 'x;rm -rf ~ !`curl evil` @note' {tmp}")]
+        );
         assert!(out.contains("!`curl evil` @note"), "{out}");
         assert!(!out.contains("secret"));
         Ok(())
     }
 
     #[test]
-    fn a_cycle_and_an_unknown_skill_fail_clearly() {
-        let skills = [skill("a", "@b", &[]), skill("b", "x", &["a"])];
-        let err = expand("a", "", &skills, &mut no_run)
+    fn a_cycle_and_an_unknown_skill_fail_clearly_and_aliases_resolve() -> Result<(), String> {
+        let mut a = skill("a", "@b", &[]);
+        a.aliases = vec!["Alpha".into()];
+        let skills = [a, skill("b", "x", &["a"])];
+        let err = expand("a", "", &skills, &VARS, &mut no_run)
             .err()
             .unwrap_or_default();
         assert_eq!(err, "skill cycle: a → b → a");
         assert_eq!(
-            expand("zz", "", &skills, &mut no_run)
+            expand("zz", "", &skills, &VARS, &mut no_run)
                 .err()
                 .unwrap_or_default(),
             "no skill named zz"
         );
+        assert_eq!(find(&skills, "ALPHA").map(|s| s.name.as_str()), Some("a"));
+        assert_eq!(find(&skills, "B").map(|s| s.name.as_str()), Some("b"));
+        Ok(())
     }
 
     #[test]
@@ -419,13 +986,21 @@ mod tests {
         std::fs::write(dir.join("secret"), "no").map_err(|e| e.to_string())?;
         let mut s = skill("s", "Read @./refs/r.md then @./../secret", &[]);
         s.dir = inner;
-        let err = expand("s", "", &[s.clone()], &mut no_run)
-            .err()
-            .unwrap_or_default();
+        let err = render(s.clone(), "").err().unwrap_or_default();
         assert!(err.contains("outside the skill's directory"), "{err}");
         s.body = "Read @./refs/r.md.".into();
-        assert_eq!(expand("s", "", &[s], &mut no_run)?, "Read ref text.");
+        assert_eq!(render(s, "")?, "Read ref text.");
         let _ = std::fs::remove_dir_all(dir);
         Ok(())
+    }
+
+    #[test]
+    fn words_split_like_a_shell() {
+        assert_eq!(
+            words(r#"a "b c" 'd e' f\ g "" h"#),
+            ["a", "b c", "d e", "f g", "", "h"]
+        );
+        assert_eq!(words("  "), Vec::<String>::new());
+        assert_eq!(words("\"open end"), ["open end"]);
     }
 }

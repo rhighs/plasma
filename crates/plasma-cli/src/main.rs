@@ -46,7 +46,6 @@ const HELP: &str = "plasma {v}
   plasma incident <session-id|last> --output <new-file>
   plasma profile [--samples <1-30>] [--json]
   plasma config|login|logout|mcp|aclp|stem|service <subcommand>
-  plasma skill approve <name>
 docs: docs/cli.md";
 
 fn main() -> ExitCode {
@@ -98,7 +97,6 @@ fn main() -> ExitCode {
             Some("trust") => trust(args.get(1).map(String::as_str)),
             Some("aclp") => aclp::run(&args[1..]).await,
             Some("mcp") => mcp::run(&args[1..]).await,
-            Some("skill") => skill(&args[1..]),
             Some("service") => service::main(&args[1..]).await,
             Some("update") => update::main(&args[1..]).await,
             Some("stem") => stem::run(&args[1..]).await,
@@ -479,18 +477,6 @@ fn search(s: SearchCfg, creds: &Path) -> Result<Option<Search>, String> {
         key,
         url: s.url,
     }))
-}
-
-fn skill(args: &[String]) -> Result<u8, String> {
-    match args {
-        [action, name] if action == "approve" => {
-            let cwd = std::env::current_dir()
-                .map_err(|e| format!("cannot read the working directory: {e}"))?;
-            plasma_kernel::skills::approve(&cwd, name)?;
-            Ok(0)
-        }
-        _ => Err("usage: plasma skill approve <name>".into()),
-    }
 }
 
 /// `~/.plasma/trusted`: one absolute directory per line.

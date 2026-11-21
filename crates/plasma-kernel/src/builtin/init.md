@@ -1,7 +1,8 @@
 ---
 name: init
 description: Guided AGENTS.md setup
-args: "[focus]"
+argument-hint: "[focus]"
+disable-model-invocation: true
 ---
 Create or update `AGENTS.md` at the project root.
 

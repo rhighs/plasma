@@ -399,7 +399,7 @@ impl Kernel {
         workflow: bool,
     ) -> Result<(Task, CancellationToken)> {
         let p = self.session(parent)?;
-        let defs = agent::defs(Path::new(&p.directory));
+        let defs = self.agent_defs(Path::new(&p.directory));
         let def = spec
             .agent
             .as_deref()

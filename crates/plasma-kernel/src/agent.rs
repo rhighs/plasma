@@ -143,6 +143,18 @@ pub fn parse(src: &str) -> Option<Def> {
     })
 }
 
+/// The plasma tool a Claude Code tool name stands for.
+pub(crate) fn claude_tool(name: &str) -> String {
+    match name {
+        "bash" => "shell",
+        "webfetch" => "web_fetch",
+        "websearch" => "web_search",
+        "task" => NAME,
+        other => other,
+    }
+    .to_owned()
+}
+
 fn tool(s: &str) -> Option<String> {
     let s = s.trim().trim_matches('"').trim_matches('\'').to_lowercase();
     (!s.is_empty()).then_some(s)

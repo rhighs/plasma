@@ -146,20 +146,48 @@ fn nested_plasma_layers_stack_outermost_first_and_the_innermost_system_wins() ->
 }
 
 #[test]
-fn two_hundred_skills_add_a_bounded_skill_tool_to_the_prefix() {
+fn two_hundred_skills_add_a_skill_tool_within_one_percent_of_a_200k_window() -> Test {
     let env = empty(PathBuf::from("/work/project"));
-    let names: Vec<String> = (0..200).map(|i| format!("team-skill-{i:03}")).collect();
-    let (description, schema) = plasma_kernel::skills::spec(names.iter().map(String::as_str));
+    let skills = (0..200)
+        .map(|i| {
+            let name = format!("team-skill-{i:03}");
+            let src = format!(
+                "---\ndescription: {}\n---\nBody.",
+                "What it does and when to use it. ".repeat(10)
+            );
+            plasma_kernel::skill::parse(&src, std::path::Path::new("/x"), &name)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let budget = 200_000 / 25;
+    let (description, schema) = plasma_kernel::skills::spec(skills.iter(), budget);
     let tool =
         serde_json::json!({ "name": "skill", "description": description, "input_schema": schema });
     let base = estimate(&prefix(&env));
     let added = estimate(&tool.to_string());
+    let names = description.matches("\n- team-skill-").count();
     println!("skill tool with 200 skills: {added} tokens on a {base}-token prefix");
+    assert_eq!(names, 200, "every name stays listed");
     assert!(
-        description.ends_with("team-skill-049 …and 150 more."),
+        description.contains("\n- team-skill-000: What it does"),
         "{description}"
     );
-    assert!(added <= 300, "the skill tool is {added} tokens");
+    assert!(
+        description.ends_with("\n- team-skill-199"),
+        "late skills keep only their names"
+    );
+    assert!(description.len() <= budget, "{} chars", description.len());
+    assert!(added <= 2_100, "the skill tool is {added} tokens");
+    Ok(())
+}
+
+#[test]
+fn the_fixed_text_of_the_skill_tool_stays_short() {
+    let (bare, _) = plasma_kernel::skills::spec(std::iter::empty(), 0);
+    assert!(
+        estimate(&bare) <= 30,
+        "the fixed text is {} tokens",
+        estimate(&bare)
+    );
 }
 
 #[test]
