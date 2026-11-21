@@ -717,10 +717,24 @@ impl Kernel {
             steer
         };
         let mut denied = false;
-        for j in &jobs {
-            let (evs, deny) = self.user_message(sid, turn_id, j, "steer").await?;
-            self.append(evs).await?;
-            denied |= deny.is_some();
+        for (i, j) in jobs.iter().enumerate() {
+            let wrote = async {
+                let (evs, deny) = self.user_message(sid, turn_id, j, "steer").await?;
+                self.append(evs).await?;
+                Ok::<_, Error>(deny)
+            }
+            .await;
+            match wrote {
+                Ok(deny) => denied |= deny.is_some(),
+                Err(e) => {
+                    if let Some(run) = self.runs().get_mut(sid) {
+                        for j in jobs.into_iter().skip(i).rev() {
+                            run.queue.push_front(j);
+                        }
+                    }
+                    return Err(e);
+                }
+            }
         }
         Ok((!jobs.is_empty(), denied))
     }
@@ -2399,6 +2413,78 @@ mod tests {
         );
         assert!(unrecorded(&unnamed, "child", None, None).is_some());
         assert!(unrecorded(&unnamed, "child", None, Some("r1")).is_none());
+    }
+
+    #[derive(Debug, Default)]
+    struct StopOnSecond {
+        kernel: std::sync::Mutex<Option<Kernel>>,
+        calls: std::sync::atomic::AtomicUsize,
+    }
+
+    impl crate::Hook for StopOnSecond {
+        fn actor(&self) -> &str {
+            "stop-on-second"
+        }
+        fn revision(&self) -> &str {
+            "1"
+        }
+        fn delivery(&self, method: &str) -> Option<crate::Delivery> {
+            (method == "input.submitted").then_some(crate::Delivery::Request)
+        }
+        fn call<'a>(
+            &'a self,
+            _: &'a crate::Lifecycle,
+        ) -> futures_util::future::BoxFuture<'a, std::result::Result<crate::hooks::Outcome, String>>
+        {
+            Box::pin(async move {
+                let n = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let k = self
+                    .kernel
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone();
+                if let (1, Some(k)) = (n, k) {
+                    k.shutdown().await;
+                }
+                Ok(crate::hooks::Outcome::Noop)
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_steer_write_keeps_the_unwritten_jobs_queued()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let hook = Arc::new(StopOnSecond::default());
+        let mut cfg = crate::Config::new(Vec::new(), dir.path().join("creds"));
+        cfg.hooks.push(hook.clone());
+        let k = Kernel::open(dir.path(), cfg)?;
+        *hook
+            .kernel
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(k.clone());
+        let sid = k
+            .create(crate::NewSession {
+                directory: dir.path().display().to_string(),
+                ..Default::default()
+            })
+            .await?;
+        let job = |r: &str| Job {
+            request_id: Some(r.into()),
+            text: Some(r.into()),
+            steer: true,
+            ..Job::default()
+        };
+        k.runs().entry(sid.clone()).or_default().queue =
+            ["a", "b", "c"].into_iter().map(job).collect();
+        assert!(k.steer(&sid, "turn").await.is_err());
+        let left: Vec<Option<String>> = k
+            .runs()
+            .get(&sid)
+            .map(|r| r.queue.iter().map(|j| j.request_id.clone()).collect())
+            .unwrap_or_default();
+        assert_eq!(left, [Some("b".into()), Some("c".into())]);
+        Ok(())
     }
 
     fn mcp_seen(
