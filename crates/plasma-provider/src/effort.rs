@@ -131,6 +131,9 @@ const LMH: &[&str] = &["low", "medium", "high"];
 const CLAUDE_OLD: &[&str] = &["low", "medium", "high", "max"];
 const CLAUDE: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 const GPT: &[&str] = &["low", "medium", "high", "xhigh"];
+const GPT_NONE: &[&str] = &["none", "low", "medium", "high", "xhigh"];
+const GPT_PRO: &[&str] = &["medium", "high", "xhigh"];
+const GPT5_6: &[&str] = &["none", "low", "medium", "high", "xhigh", "max"];
 const GPT6: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 const GPT5: &[&str] = &["minimal", "low", "medium", "high"];
 const GEMINI: &[&str] = &["minimal", "low", "medium", "high"];
@@ -155,7 +158,11 @@ const FAMILIES: &[Fam] = &[
     Fam("claude-haiku-5-5", CLAUDE, Some("medium"), Think::Adaptive),
     Fam("claude-3", &[], None, Think::Adaptive),
     Fam("claude-", CLAUDE, Some("high"), Think::Adaptive),
-    Fam("gpt-5.5", GPT, Some("medium"), Think::Adaptive),
+    Fam("gpt-5.4-pro", GPT_PRO, Some("medium"), Think::Adaptive),
+    Fam("gpt-5.4", GPT_NONE, Some("none"), Think::Adaptive),
+    Fam("gpt-5.5-pro", GPT_PRO, Some("high"), Think::Adaptive),
+    Fam("gpt-5.5", GPT_NONE, Some("medium"), Think::Adaptive),
+    Fam("gpt-5.6", GPT5_6, Some("medium"), Think::Adaptive),
     Fam("gpt-6", GPT6, Some("medium"), Think::Adaptive),
     Fam(
         "gpt-5.1",
@@ -659,6 +666,55 @@ mod tests {
             for effort in ["none", "low", "medium", "high"] {
                 assert_eq!(body(&chat, model, effort)["reasoning_effort"], effort);
             }
+        }
+    }
+
+    #[test]
+    fn gpt_5_4_and_later_send_none_and_clamp_levels_they_lack() {
+        let native = cell(
+            "gpt-new-native",
+            "https://api.openai.com/v1",
+            Wire::OpenaiResponses,
+        );
+        let chat = cell("gpt-new-chat", "http://gpt-new-chat.test", Wire::OpenaiChat);
+        for model in [
+            "gpt-5.4",
+            "gpt-5.4-mini",
+            "gpt-5.4-nano",
+            "gpt-5.5",
+            "openai/gpt-5.6-sol",
+        ] {
+            for (want, responses, chat_sent) in [
+                ("none", "none", "none"),
+                ("minimal", "none", "none"),
+                ("low", "low", "low"),
+                ("xhigh", "xhigh", "high"),
+            ] {
+                let b = body(&native, model, want);
+                assert_eq!(b["reasoning"]["effort"], responses, "{model}#{want}");
+                let b = body(&chat, model, want);
+                assert_eq!(b["reasoning_effort"], chat_sent, "{model}#{want}");
+            }
+        }
+        assert_eq!(
+            body(&native, "gpt-5.6-terra", "max")["reasoning"]["effort"],
+            "max"
+        );
+        for (model, default) in [("gpt-5.4-pro", "medium"), ("gpt-5.5-pro", "high")] {
+            for want in ["none", "minimal", "low"] {
+                let b = body(&native, model, want);
+                assert_eq!(b["reasoning"]["effort"], default, "{model}#{want}");
+                let b = body(&chat, model, want);
+                assert_eq!(b["reasoning_effort"], default, "{model}#{want}");
+            }
+            assert_eq!(
+                body(&native, model, "xhigh")["reasoning"]["effort"],
+                "xhigh"
+            );
+        }
+        for want in ["none", "minimal"] {
+            let b = body(&native, "gpt-6.2-astra", want);
+            assert_eq!(b["reasoning"]["effort"], "medium", "gpt-6.2-astra#{want}");
         }
     }
 

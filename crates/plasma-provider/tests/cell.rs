@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use plasma_provider::{
-    Auth, Error, Key, Wire, builtins, catalog, http_client, install, key, models, save_key,
+    Auth, Cell, Error, Key, Wire, builtins, catalog, http_client, install, key, models, save_key,
 };
 
 type Test = Result<(), Box<dyn std::error::Error>>;
@@ -191,6 +191,56 @@ default = "low"
     assert_eq!(names, ["none", "low", "xhigh", "ultra"]);
     assert_eq!(l.default.as_ref().map(|e| e.as_str()), Some("low"));
     assert_eq!(l.source, plasma_provider::Source::Cell);
+    Ok(())
+}
+
+#[test]
+fn openai_reasoning_levels_follow_the_models_guide() -> Test {
+    let builtin = |name: &str| builtins().into_iter().find(|c| c.name == name);
+    let openai = builtin("openai").ok_or("openai")?;
+    let gateway = builtin("openai-compatible").ok_or("openai-compatible")?;
+    let check = |cell: &Cell, model: &str, want: &[&str], default: &str| {
+        let l = cell.levels(model);
+        let got: Vec<&str> = l.efforts.iter().map(|e| e.as_str()).collect();
+        assert_eq!(got, want, "{model}");
+        assert_eq!(
+            l.default.as_ref().map(|e| e.as_str()),
+            Some(default),
+            "{model}"
+        );
+        assert_eq!(l.source, plasma_provider::Source::Table, "{model}");
+    };
+    let to_xhigh = ["none", "low", "medium", "high", "xhigh"];
+    let to_max = ["none", "low", "medium", "high", "xhigh", "max"];
+    let pro = ["medium", "high", "xhigh"];
+    for (model, want, default) in [
+        ("gpt-5.2", &to_xhigh[..], "none"),
+        ("gpt-5.4", &to_xhigh, "none"),
+        ("openai/gpt-5.4-mini", &to_xhigh, "none"),
+        ("gpt-5.4-nano", &to_xhigh, "none"),
+        ("gpt-5.4-pro", &pro, "medium"),
+        ("openai/gpt-5.4-pro", &pro, "medium"),
+        ("gpt-5.5", &to_xhigh, "medium"),
+        ("gpt-5.5-pro", &pro, "high"),
+        ("gpt-5.6-sol", &to_max, "medium"),
+        ("gpt-5.6-luna", &to_max, "medium"),
+        ("openai/gpt-5.6-terra", &to_max, "medium"),
+        (
+            "gpt-6.2-astra",
+            &["low", "medium", "high", "xhigh", "max"],
+            "medium",
+        ),
+    ] {
+        check(&openai, model, want, default);
+    }
+    for (model, want, default) in [
+        ("gpt-5.4", &["none", "low", "medium", "high"][..], "none"),
+        ("gpt-5.4-pro", &["medium", "high"], "medium"),
+        ("gpt-5.5-pro", &["medium", "high"], "high"),
+        ("gpt-5.6-sol", &["none", "low", "medium", "high"], "medium"),
+    ] {
+        check(&gateway, model, want, default);
+    }
     Ok(())
 }
 
