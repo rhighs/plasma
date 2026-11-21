@@ -281,14 +281,15 @@ async fn spawn(l: &Loaded, yolo: bool) -> Result<Reg, String> {
 
 pub async fn stop(l: &Loaded, force: bool) -> Result<u8, String> {
     let reg = l.paths.registration();
-    let Some(r) = read(&reg) else {
-        println!("plasma: no server running");
-        return Ok(0);
-    };
-    let Some(pid) = r.pid.filter(|p| alive(*p)) else {
-        let _ = std::fs::remove_file(&reg);
-        println!("plasma: no server running");
-        return Ok(0);
+    let file = read(&reg);
+    let found = file
+        .as_ref()
+        .and_then(|r| r.pid.filter(|p| alive(*p)).map(|pid| (r, pid)));
+    let Some((r, pid)) = found else {
+        if file.is_some() {
+            let _ = std::fs::remove_file(&reg);
+        }
+        return stop_unregistered(l, force).await;
     };
     if !force && probe(&r.url, &r.password).await.is_err() {
         return Err(format!(
@@ -306,6 +307,15 @@ pub async fn stop(l: &Loaded, force: bool) -> Result<u8, String> {
             ));
         }
     }
+    end(pid, force).await?;
+    if read(&reg).is_some_and(|x| x.pid == Some(pid)) {
+        let _ = std::fs::remove_file(&reg);
+    }
+    println!("plasma: server stopped (pid {pid})");
+    Ok(0)
+}
+
+async fn end(pid: u32, force: bool) -> Result<(), String> {
     signal(
         pid,
         if force {
@@ -323,11 +333,48 @@ pub async fn stop(l: &Loaded, force: bool) -> Result<u8, String> {
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    if read(&reg).is_some_and(|x| x.pid == Some(pid)) {
-        let _ = std::fs::remove_file(&reg);
+    Ok(())
+}
+
+/// A server that removed its registration (a stop that hangs removes it
+/// first) still holds the store and its lock names it, so it can be stopped
+/// and the next one can start. Only a program of the same name run by the same
+/// user is signalled.
+async fn stop_unregistered(l: &Loaded, force: bool) -> Result<u8, String> {
+    use std::os::unix::fs::MetadataExt;
+    let Some(pid) = plasma_store::lock_holder(&l.paths.data).filter(|p| alive(*p)) else {
+        println!("plasma: no server running");
+        return Ok(0);
+    };
+    let uid = std::fs::metadata(&l.paths.data)
+        .map_err(|e| format!("{}: {e}", l.paths.data.display()))?
+        .uid();
+    let exe = std::env::current_exe()
+        .map_err(|e| e.to_string())?
+        .display()
+        .to_string();
+    if !ran_by(pid, uid, &exe) {
+        return Err(format!(
+            "pid {pid} holds the store but cannot be confirmed as a plasma of yours; not signalling it"
+        ));
     }
-    println!("plasma: server stopped (pid {pid})");
+    end(pid, force).await?;
+    println!("plasma: server stopped (pid {pid}, registration was gone)");
     Ok(0)
+}
+
+fn ran_by(pid: u32, uid: u32, exe: &str) -> bool {
+    let Ok(out) = std::process::Command::new("ps")
+        .args(["-o", "uid=,comm=", "-p", &pid.to_string()])
+        .output()
+    else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let Some((owner, comm)) = text.trim().split_once(char::is_whitespace) else {
+        return false;
+    };
+    out.status.success() && owner.parse() == Ok(uid) && same_program(exe, comm.trim())
 }
 
 pub async fn status(l: &Loaded) -> String {

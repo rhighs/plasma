@@ -10,7 +10,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -1447,5 +1447,190 @@ fn concurrent_shells_start_under_a_low_inherited_descriptor_limit() -> R {
         })?;
         assert!(body.contains("exit 0"), "{body}");
     }
+    Ok(())
+}
+
+/// A streamable-HTTP MCP server that opens a session and then never answers
+/// the DELETE that closes it.
+fn mcp_without_delete(opened: Arc<AtomicUsize>) -> R<String> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let url = format!("http://{}/mcp", listener.local_addr()?);
+    std::thread::spawn(move || {
+        for conn in listener.incoming().flatten() {
+            let opened = Arc::clone(&opened);
+            std::thread::spawn(move || {
+                let _ = mcp_conn(conn, &opened);
+            });
+        }
+    });
+    Ok(url)
+}
+
+fn mcp_conn(mut conn: TcpStream, opened: &AtomicUsize) -> R {
+    let mut buf = Vec::new();
+    let mut tmp = [0u8; 8192];
+    loop {
+        let (end, len) = loop {
+            if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                let head = String::from_utf8_lossy(&buf[..end]).to_ascii_lowercase();
+                let len = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:")?.trim().parse().ok())
+                    .unwrap_or(0usize);
+                break (end + 4, len);
+            }
+            let n = conn.read(&mut tmp)?;
+            if n == 0 {
+                return Ok(());
+            }
+            buf.extend_from_slice(&tmp[..n]);
+        };
+        while buf.len() < end + len {
+            let n = conn.read(&mut tmp)?;
+            if n == 0 {
+                return Ok(());
+            }
+            buf.extend_from_slice(&tmp[..n]);
+        }
+        let head = String::from_utf8_lossy(&buf[..end]).into_owned();
+        let body: Value = serde_json::from_slice(&buf[end..end + len]).unwrap_or(Value::Null);
+        buf.drain(..end + len);
+        if head.starts_with("DELETE") || head.starts_with("GET") {
+            std::thread::sleep(Duration::from_secs(120));
+            return Ok(());
+        }
+        let Some(id) = body.get("id") else {
+            conn.write_all(b"HTTP/1.1 202 Accepted\r\ncontent-length: 0\r\n\r\n")?;
+            continue;
+        };
+        if body["method"] == "initialize" {
+            opened.fetch_add(1, Ordering::SeqCst);
+        }
+        let res = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": { "tools": {} },
+                "serverInfo": { "name": "fake", "version": "1" },
+                "tools": []
+            }
+        })
+        .to_string();
+        write!(
+            conn,
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nmcp-session-id: s\r\ncontent-length: {}\r\n\r\n{res}",
+            res.len()
+        )?;
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn stop_is_not_held_up_by_mcp_servers_that_never_close_their_session() -> R {
+    let env = Env::new()?;
+    let opened = Arc::new(AtomicUsize::new(0));
+    let mut cfg = String::new();
+    for i in 0..5 {
+        cfg += &format!(
+            "[mcp.s{i}]\nurl = \"{}\"\n",
+            mcp_without_delete(Arc::clone(&opened))?
+        );
+    }
+    std::fs::create_dir_all(env.root.join("home/.plasma"))?;
+    std::fs::write(env.root.join("home/.plasma/config.toml"), cfg)?;
+    env.launch_and_leave(&env.root.join("w"), "a")?;
+    let r = env.reg()?;
+    until(|| opened.load(Ordering::SeqCst) >= 5)?;
+    let start = Instant::now();
+    let out = env.run(&["stop"])?;
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        start.elapsed() < Duration::from_secs(7),
+        "stop took {:?}",
+        start.elapsed()
+    );
+    assert!(!alive(r.pid));
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn the_registration_stays_until_a_stopping_server_has_exited() -> R {
+    let env = Env::new()?;
+    let opened = Arc::new(AtomicUsize::new(0));
+    std::fs::create_dir_all(env.root.join("home/.plasma"))?;
+    std::fs::write(
+        env.root.join("home/.plasma/config.toml"),
+        format!(
+            "[mcp.s]\nurl = \"{}\"\n",
+            mcp_without_delete(Arc::clone(&opened))?
+        ),
+    )?;
+    env.launch_and_leave(&env.root.join("w"), "a")?;
+    let r = env.reg()?;
+    until(|| opened.load(Ordering::SeqCst) >= 1)?;
+    signal("-TERM", r.pid)?;
+    std::thread::sleep(Duration::from_millis(1000));
+    assert!(alive(r.pid), "the server did not wait for its MCP session");
+    assert!(env.registration().exists(), "the registration went early");
+    let out = env.run(&["stop", "--force"])?;
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!alive(r.pid));
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn stop_finds_a_server_whose_registration_is_gone_by_the_store_lock() -> R {
+    for args in [&["stop"][..], &["stop", "--force"][..]] {
+        let env = Env::new()?;
+        env.launch_and_leave(&env.root.join("w"), "a")?;
+        let r = env.reg()?;
+        std::fs::remove_file(env.registration())?;
+        let out = env.run(args)?;
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains("registration was gone"),
+            "{}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        until(|| !alive(r.pid))?;
+        let out = env.run(&["stop"])?;
+        assert!(String::from_utf8_lossy(&out.stdout).contains("no server running"));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn the_server_log_says_why_and_when_the_server_stopped() -> R {
+    let env = Env::new()?;
+    env.launch_and_leave(&env.root.join("w"), "a")?;
+    let r = env.reg()?;
+    assert!(env.log().contains(&format!("server pid {} serving", r.pid)));
+    let out = env.run(&["stop"])?;
+    assert!(out.status.success());
+    let log = env.log();
+    assert!(
+        log.contains(&format!("server pid {} stopping on SIGTERM", r.pid)),
+        "{log}"
+    );
+    assert!(
+        log.contains(&format!("server pid {} stopped", r.pid)),
+        "{log}"
+    );
     Ok(())
 }

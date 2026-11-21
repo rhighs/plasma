@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::fs::{File, OpenOptions, TryLockError};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -253,6 +254,21 @@ fn try_lock(file: &File) -> std::result::Result<(), TryLockError> {
     }
 }
 
+/// The pid the process that holds the store's lock recorded in it, `None`
+/// when nobody holds the lock. The registration file can be gone while that
+/// process runs on.
+pub fn lock_holder(dir: &Path) -> Option<u32> {
+    let mut lock = File::open(dir.join(LOCK)).ok()?;
+    match try_lock(&lock) {
+        Err(TryLockError::WouldBlock) => {
+            let mut text = String::new();
+            lock.read_to_string(&mut text).ok()?;
+            text.trim().parse().ok()
+        }
+        _ => None,
+    }
+}
+
 #[derive(Debug)]
 pub struct Store {
     conn: Connection,
@@ -307,6 +323,8 @@ impl Store {
                 Err(TryLockError::Error(e)) => return Err(e.into()),
             }
         }
+        lock.set_len(0)?;
+        (&lock).write_all(std::process::id().to_string().as_bytes())?;
         let path = dir.join(DB);
         private_file(&path)?;
         let mut conn = Connection::open(&path)?;

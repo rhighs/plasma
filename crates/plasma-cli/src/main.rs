@@ -28,6 +28,7 @@ mod diagnostics;
 mod incident;
 mod insights;
 mod keys;
+mod lifecycle;
 mod mcp;
 mod otlp;
 mod paint;
@@ -700,9 +701,15 @@ struct Running {
 }
 
 impl Running {
-    /// The registration goes first, while this process still holds the store,
-    /// so it never removes the file of a process that started after it.
+    /// The registration stays until the store is released, so a stop that
+    /// hangs leaves a server that `plasma stop` and the TUI can still find.
+    /// Only a file that still names this process is removed: a server that
+    /// started after the release has written its own.
     async fn stop(self) {
+        lifecycle::exit_after_stop_wait();
+        self.stop.cancel();
+        let _ = self.server.await;
+        self.kernel.shutdown().await;
         let ours = std::fs::read_to_string(&self.registration)
             .ok()
             .and_then(|t| toml::from_str::<serde_json::Value>(&t).ok())
@@ -710,9 +717,6 @@ impl Running {
         if ours {
             let _ = std::fs::remove_file(&self.registration);
         }
-        self.stop.cancel();
-        let _ = self.server.await;
-        self.kernel.shutdown().await;
         if let Some(exporter) = self.exporter {
             exporter.finish().await;
         }
@@ -893,7 +897,7 @@ async fn run(args: &[String]) -> Result<u8, String> {
         eprintln!("plasma: another client is attached; serving until it disconnects");
         tokio::select! {
             _ = r.clients.wait_for(|n| *n == 0) => {}
-            () = &mut stop => {}
+            _ = &mut stop => {}
         }
     }
     r.stop().await;
@@ -917,8 +921,8 @@ async fn revive_server(l: &Loaded, yolo: bool) -> Result<(), String> {
 }
 
 /// SIGTERM, and SIGHUP when `hup`; otherwise SIGHUP is swallowed. Ctrl-C is
-/// not here: in the terminal it belongs to the TUI.
-async fn terminated(hup: bool) {
+/// not here: in the terminal it belongs to the TUI. Returns the signal's name.
+async fn terminated(hup: bool) -> &'static str {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{SignalKind, signal};
@@ -930,13 +934,13 @@ async fn terminated(hup: bool) {
         };
         loop {
             tokio::select! {
-                _ = term.recv() => return,
-                _ = hup_sig.recv() => if hup { return },
+                _ = term.recv() => return "SIGTERM",
+                _ = hup_sig.recv() => if hup { return "SIGHUP" },
             }
         }
     }
     #[cfg(not(unix))]
-    std::future::pending::<()>().await;
+    std::future::pending().await
 }
 
 /// Runs the TUI to its exit. A stop signal is passed on as SIGTERM, so the
@@ -944,7 +948,7 @@ async fn terminated(hup: bool) {
 async fn launch_tui(
     bin: &Path,
     handshake: &str,
-    stop: &mut std::pin::Pin<&mut impl std::future::Future<Output = ()>>,
+    stop: &mut std::pin::Pin<&mut impl std::future::Future<Output = &'static str>>,
 ) -> (Result<u8, String>, bool) {
     let mut child = match tokio::process::Command::new(bin)
         .stdin(std::process::Stdio::piped())
@@ -962,7 +966,7 @@ async fn launch_tui(
     }
     let (status, signalled) = tokio::select! {
         s = child.wait() => (s, false),
-        () = stop.as_mut() => {
+        _ = stop.as_mut() => {
             if let Some(pid) = child.id() {
                 let _ = tokio::process::Command::new("kill")
                     .arg("-TERM")
@@ -1112,12 +1116,25 @@ async fn serve(args: &[String]) -> Result<u8, String> {
         }
         daemon::raise_nofile();
     }
+    lifecycle::log_panics();
     let l = load()?;
     yolo |= l.yolo;
+    let mut waiting = false;
     let r = loop {
         match start(&l, port, yolo).await? {
             Some(r) => break r,
-            None if managed => tokio::time::sleep(std::time::Duration::from_secs(2)).await,
+            None if managed => {
+                if !std::mem::replace(&mut waiting, true) {
+                    eprintln!(
+                        "plasma: {} server pid {} waiting for the store held by pid {}",
+                        now_ms() / 1000,
+                        std::process::id(),
+                        plasma_store::lock_holder(&l.paths.data)
+                            .map_or_else(|| "?".to_owned(), |p| p.to_string())
+                    );
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            }
             None if detached => return Ok(0),
             None => return Err("another plasma already serves this store".into()),
         }
@@ -1133,11 +1150,22 @@ async fn serve(args: &[String]) -> Result<u8, String> {
             json!({ "url": r.url, "registration": r.registration })
         );
     }
-    tokio::select! {
-        _ = tokio::signal::ctrl_c() => {}
-        () = terminated(!detached) => {}
-    }
+    let pid = std::process::id();
+    eprintln!(
+        "plasma: {} server pid {pid} serving {}",
+        now_ms() / 1000,
+        r.url
+    );
+    let signal = tokio::select! {
+        _ = tokio::signal::ctrl_c() => "SIGINT",
+        signal = terminated(!detached) => signal,
+    };
+    eprintln!(
+        "plasma: {} server pid {pid} stopping on {signal}",
+        now_ms() / 1000
+    );
     r.stop().await;
+    eprintln!("plasma: {} server pid {pid} stopped", now_ms() / 1000);
     Ok(0)
 }
 

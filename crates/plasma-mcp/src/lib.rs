@@ -612,22 +612,27 @@ impl Servers {
         self.connect(name)
     }
 
-    /// Ends HTTP sessions. Stdio children die when the servers drop.
+    /// Ends HTTP sessions, all at once and within [`CLOSE_WAIT`] in all, so
+    /// servers that do not answer never stretch a shutdown. Stdio children
+    /// die when the servers drop.
     pub async fn shutdown(&self) {
-        for e in &self.all() {
+        let closes = self.all().into_iter().filter_map(|e| {
             let link = e
                 .link
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .clone();
-            if let Some(l) = link
-                && let Wire::Http(h) = &l.wire
-            {
-                h.close().await;
-            }
-        }
+                .clone()?;
+            Some(async move {
+                if let Wire::Http(h) = &link.wire {
+                    h.close().await;
+                }
+            })
+        });
+        let _ = tokio::time::timeout(CLOSE_WAIT, futures_util::future::join_all(closes)).await;
     }
 }
+
+const CLOSE_WAIT: Duration = Duration::from_secs(3);
 
 impl Drop for Servers {
     fn drop(&mut self) {
