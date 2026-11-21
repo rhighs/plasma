@@ -2195,6 +2195,8 @@ pub(crate) fn task_status(metadata: &serde_json::Value) -> Option<TaskStatus> {
             .all(|t| t.get("status").and_then(serde_json::Value::as_str) == Some("cancelled"))
     {
         TaskStatus::Cancelled
+    } else if has("paused") {
+        TaskStatus::Waiting
     } else {
         TaskStatus::Completed
     })

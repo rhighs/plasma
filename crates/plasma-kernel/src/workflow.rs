@@ -152,6 +152,57 @@ impl wf::Runner for Flow {
     }
 }
 
+fn attempts(history: &[Event]) -> u32 {
+    let n = history
+        .iter()
+        .filter(|e| e.kind == wf::kind::STARTED || e.kind == wf::kind::RESUMED)
+        .count();
+    u32::try_from(n).unwrap_or(u32::MAX).max(1)
+}
+
+fn opted(history: &[Event]) -> bool {
+    history
+        .iter()
+        .find(|e| e.kind == wf::kind::STARTED)
+        .is_some_and(|e| e.data["cascade"] == true)
+}
+
+fn result_text(v: Value) -> String {
+    match v {
+        Value::String(s) => s,
+        v => v.to_string(),
+    }
+}
+
+/// The note a run's parent is owed for the state its log ends in: its
+/// result, error or cancellation, or the pause a restart left it in.
+pub(crate) fn run_note(history: &[Event]) -> Option<Note> {
+    let run = wf::fold(history)?.run;
+    let (status, body) = match run.status {
+        wf::Status::Completed => ("completed", result_text(run.result.unwrap_or(Value::Null))),
+        wf::Status::Failed => ("failed", run.error.unwrap_or_default()),
+        wf::Status::Cancelled => ("cancelled", String::new()),
+        wf::Status::Paused if run.reason.as_deref() == Some(wf::RESTARTED) => (
+            "paused",
+            format!(
+                "{}. Finished agents are kept: call workflow with resume_from \"{}\" and the script to run the rest.",
+                wf::RESTARTED,
+                run.id
+            ),
+        ),
+        _ => return None,
+    };
+    Some(Note {
+        id: run.id,
+        attempt: attempts(history),
+        title: run.workflow,
+        status: status.into(),
+        body,
+        run: true,
+        cascade: opted(history),
+    })
+}
+
 impl Kernel {
     /// Built-ins, then `workflows/` in every `.plasma` layer, outermost
     /// first, plus one error per file that does not parse.
@@ -187,7 +238,7 @@ impl Kernel {
         input: Option<String>,
         args: Option<Value>,
     ) -> Result<Detail> {
-        self.launch_workflow(sid, def, input, args, Vec::new())
+        self.launch_workflow(sid, def, input, args, Vec::new(), false)
             .await
     }
 
@@ -200,6 +251,7 @@ impl Kernel {
         input: Option<String>,
         args: Option<Value>,
         replay: Vec<(String, Value)>,
+        cascade: bool,
     ) -> Result<Detail> {
         self.session(sid)?;
         let start = wf::Start {
@@ -217,7 +269,11 @@ impl Kernel {
             kind::WORKFLOW_LINKED,
             json!({ "run_id": start.run_id }),
         );
-        let mut evs = vec![link, wf::started(&start)];
+        let mut started = wf::started(&start);
+        if cascade {
+            started.data["cascade"] = json!(true);
+        }
+        let mut evs = vec![link, started];
         evs.extend(replay.into_iter().map(|(k, d)| ev(&start.run_id, &k, d)));
         let evs = self.append(evs).await?;
         let history: Vec<Event> = evs
@@ -460,22 +516,19 @@ impl Kernel {
             k: self.clone(),
             sid: start.session_id.clone(),
         };
-        let attempt = u32::try_from(
-            history
-                .iter()
-                .filter(|e| e.kind == wf::kind::STARTED || e.kind == wf::kind::RESUMED)
-                .count(),
-        )
-        .unwrap_or(u32::MAX)
-        .max(1);
+        let cascade = opted(&history);
         tokio::spawn(async move {
             let run_id = start.run_id.clone();
             let title = start.def.script.meta.name.clone();
             let end = wf::run(&flow, start, &history, ctl).await;
             flow.k.live_workflows().remove(&run_id);
+            let id = run_id.clone();
+            let attempt = match flow.k.query(move |r| Ok(r.aggregate(&id)?)).await {
+                Ok(h) => attempts(&h),
+                Err(_) => attempts(&history),
+            };
             let (status, body) = match end {
-                wf::End::Completed(Value::String(s)) => ("completed", s),
-                wf::End::Completed(v) => ("completed", v.to_string()),
+                wf::End::Completed(v) => ("completed", result_text(v)),
                 wf::End::Failed(e) => ("failed", e),
                 wf::End::Cancelled => ("cancelled", String::new()),
                 wf::End::Paused(_) => return,
@@ -489,6 +542,7 @@ impl Kernel {
                     status: status.into(),
                     body,
                     run: true,
+                    cascade,
                 },
             );
         });

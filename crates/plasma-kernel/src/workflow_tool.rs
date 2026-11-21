@@ -58,6 +58,31 @@ struct Input {
     resume_from: Option<String>,
 }
 
+/// Reads a script the model named: a path under the session directory or its
+/// own save directory, once links are followed. Anything else, a missing file
+/// included, fails the same way, so the error says nothing about the disk.
+async fn read_script(
+    dir: &Path,
+    saved: &Path,
+    p: &str,
+) -> Result<(std::path::PathBuf, String), ToolError> {
+    let denied = || ToolError::Args("script_path is not allowed or not found".into());
+    let mut roots = Vec::new();
+    for r in [dir, saved] {
+        roots.extend(tokio::fs::canonicalize(r).await.ok());
+    }
+    let path = tokio::fs::canonicalize(dir.join(p))
+        .await
+        .map_err(|_| denied())?;
+    if !roots.iter().any(|r| path.starts_with(r)) {
+        return Err(denied());
+    }
+    let src = tokio::fs::read_to_string(&path)
+        .await
+        .map_err(|_| denied())?;
+    Ok((path, src))
+}
+
 impl Kernel {
     /// Whether the session's running turn opted in to workflows.
     pub(crate) fn opted(&self, sid: &str) -> bool {
@@ -86,10 +111,8 @@ impl Kernel {
                 wf::Source::Dynamic,
             ),
             (None, Some(p), None) => {
-                let path = dir.join(p);
-                let src = tokio::fs::read_to_string(&path)
-                    .await
-                    .map_err(|e| ToolError::Args(format!("{}: {e}", path.display())))?;
+                let saved = self.inner.dir.join("workflows").join(sid);
+                let (path, src) = read_script(dir, &saved, p).await?;
                 (
                     wf::parse(&src).map_err(ToolError::Args)?,
                     Some(path),
@@ -116,6 +139,13 @@ impl Kernel {
             let titles: Vec<&str> = m.phases.iter().map(|p| p.title.as_str()).collect();
             subject.push_str(&format!(" (phases: {})", titles.join(", ")));
         }
+        let from = match (&inp.script, &path) {
+            (Some(_), _) => "inline".to_owned(),
+            (_, Some(p)) => p.display().to_string(),
+            _ => "builtin".to_owned(),
+        };
+        let hash: String = wf::digest(&script.source).chars().take(12).collect();
+        subject.push_str(&format!(" {from} sha256:{hash}"));
         plasma_tools::permit(ctx, NAME, &subject).await?;
         if inp.script.is_some() {
             let dir = self.inner.dir.join("workflows").join(sid);
@@ -140,6 +170,7 @@ impl Kernel {
                 None,
                 inp.args,
                 replay,
+                true,
             )
             .await
             .map_err(fail)?;

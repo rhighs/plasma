@@ -31,6 +31,9 @@ pub(crate) struct Note {
     /// A workflow run: no restart derives its note again, so it leaves
     /// without waiting for the parent to read an earlier one.
     pub run: bool,
+    /// The run was launched on a turn that opted in to workflows, so the
+    /// turn this note starts is opted in too.
+    pub cascade: bool,
 }
 
 #[derive(Default)]
@@ -60,6 +63,7 @@ pub(crate) fn note_of(t: &Task) -> Note {
         status: t.status.clone(),
         body: body.unwrap_or_default(),
         run: false,
+        cascade: false,
     }
 }
 
@@ -273,6 +277,7 @@ impl Kernel {
         } else {
             let job = Job {
                 steer: true,
+                cascade: batch.iter().any(|n| n.cascade),
                 synthetic: Some(Synthetic {
                     description: Some(desc),
                     metadata: Some(meta),
@@ -307,24 +312,42 @@ impl Kernel {
     }
 }
 
-/// Finished background tasks whose parent was never told, because the
-/// process ended first. Returns the jobs that start a turn.
+/// Finished background tasks and workflow runs whose parent was never told,
+/// because the process ended first, and runs a restart paused. Returns the
+/// jobs that start a turn.
 pub(crate) fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
     let read = store.reader()?;
     let live: HashSet<String> = read.sessions()?.val.into_iter().map(|s| s.id).collect();
+    let mut parents = read.aggregates_with(kind::TASK_UPDATED)?;
+    parents.extend(read.aggregates_with(kind::WORKFLOW_LINKED)?);
+    parents.sort();
+    parents.dedup();
     let mut evs = Vec::new();
     let mut jobs = Vec::new();
-    for p in read
-        .aggregates_with(kind::TASK_UPDATED)?
-        .into_iter()
-        .filter(|p| live.contains(p))
-    {
-        let log = read.aggregate_of(&p, &[kind::PROMPT_QUEUED, kind::TASK_UPDATED])?;
+    for p in parents.into_iter().filter(|p| live.contains(p)) {
+        let log = read.aggregate_of(
+            &p,
+            &[
+                kind::PROMPT_QUEUED,
+                kind::TASK_UPDATED,
+                kind::WORKFLOW_LINKED,
+            ],
+        )?;
         let seen = notified(&log);
-        let notes: Vec<Note> = task::fold(&log)
+        let mut notes: Vec<Note> = task::fold(&log)
             .iter()
             .filter(|t| t.done() && t.background && !t.workflow)
-            .map(|t| clipped(note_of(t)))
+            .map(note_of)
+            .collect();
+        for l in log.iter().filter(|e| e.kind == kind::WORKFLOW_LINKED) {
+            if let Some(run) = l.data.get("run_id").and_then(Value::as_str) {
+                notes
+                    .extend(crate::workflow::run_note(&read.aggregate(run)?).filter(|n| n.cascade));
+            }
+        }
+        let notes: Vec<Note> = notes
+            .into_iter()
+            .map(clipped)
             .filter(|n| !seen.contains(&(n.id.clone(), n.attempt)))
             .collect();
         let mut rest = notes.as_slice();
@@ -336,18 +359,20 @@ pub(crate) fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
                 evs.extend(note_events(&p, &text, &desc, &meta));
                 continue;
             }
+            let cascade = list.iter().any(|n| n.cascade);
             let rid = id("inbox");
-            evs.push(ev(
-                &p,
-                kind::PROMPT_QUEUED,
-                json!({ "request_id": rid, "text": text, "synthetic": true, "description": desc, "metadata": meta }),
-            ));
+            let mut queued = json!({ "request_id": rid, "text": text, "synthetic": true, "description": desc, "metadata": meta });
+            if cascade {
+                queued["cascade"] = json!(true);
+            }
+            evs.push(ev(&p, kind::PROMPT_QUEUED, queued));
             jobs.push((
                 p.clone(),
                 Job {
                     request_id: Some(rid),
                     text: Some(text),
-                    steer: true,
+                    steer: !cascade,
+                    cascade,
                     synthetic: Some(Synthetic {
                         description: Some(desc),
                         metadata: Some(meta),
@@ -382,6 +407,7 @@ mod tests {
             status: "completed".into(),
             body: format!("result {id}"),
             run,
+            cascade: false,
         }
     }
 

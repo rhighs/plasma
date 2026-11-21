@@ -66,6 +66,7 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
             run.grants.clear();
             run.model = None;
             run.cascade = job.cascade;
+            run.cascade_note = job.cascade && job.synthetic.is_none();
             (job, cancel)
         };
         let turn_id = if job.shell.is_none() && job.compact.is_none() {
@@ -111,6 +112,7 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
             run.grants.clear();
             run.model = None;
             run.cascade = false;
+            run.cascade_note = false;
         }
         out.cont = cont;
         if !out.reason.is_empty()
@@ -961,7 +963,7 @@ impl Kernel {
         let s0 = self.session(sid)?;
         self.inner.mcp.settled(MCP_WAIT).await;
         self.mcp_note(sid, turn_id).await?;
-        if self.opted(sid) {
+        if self.runs().get(sid).is_some_and(|r| r.cascade_note) {
             self.cascade_note(sid, turn_id).await?;
         }
         for (server, error) in self.inner.mcp.take_failures() {

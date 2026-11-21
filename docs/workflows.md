@@ -98,7 +98,11 @@ On an opted-in turn, and only then:
 
 The call returns at once with `run_id`, `script_path`, `name` and `phases`. The run is an ordinary run: it shows in the live line, the overlay and the progress view, and pause, resume and stop work as usual. When it completes, fails or is cancelled, the parent session gets a task notification with the script's return value or the error, clipped as every notification is (see Task notifications in `architecture.md`).
 
-Permission: a `workflow` call asks by default, with the subject `<meta.name>: <meta.description> (phases: ...)`, so a rule can allow one workflow by name (`tool = "workflow"`, `pattern = "audit-auth*"`). Yolo allows it as usual, and a deny rule still wins.
+Permission: a `workflow` call asks by default, with the subject `<meta.name>: <meta.description> (phases: ...) <path or inline or builtin> sha256:<12 hex of the script>`. A rule or an earlier approval therefore covers one script as it is: an edited relaunch or a changed definition has another hash and asks again. A rule can still match by name (`tool = "workflow"`, `pattern = "audit-auth:*"`). Yolo allows it as usual, and a deny rule still wins.
+
+`script_path` is resolved against the session directory and must stay under it or under the session's save directory after links are followed. Anything else, a missing file included, fails with the one message `script_path is not allowed or not found`.
+
+A run the tool launched keeps the opt-in for its notifications: the turn that its completion, failure, cancellation or a restart's pause starts is opted in too, without the keyword, so the model can relaunch or `resume_from`. Such a notification does not steer a running turn; it waits for it to end. The notification is derived from the run's own log, so a restart after the run ended but before the note was delivered still delivers it once, and a run a restart paused is announced as `paused` with its run id.
 
 ## Ultra
 

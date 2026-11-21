@@ -368,6 +368,9 @@ struct Run {
     model: Option<String>,
     /// The turn's prompt opted in to the `workflow` tool.
     cascade: bool,
+    /// The opt-in came from the user's own prompt, so the turn's first
+    /// request tells the model.
+    cascade_note: bool,
     /// Cancels the idle cache-warming pings.
     warm: Option<CancellationToken>,
     suggestion: Option<CancellationToken>,
@@ -1070,16 +1073,16 @@ impl Kernel {
         {
             return Err(Error::QueueFull(sid.to_owned()));
         }
-        job.cascade = job.synthetic.is_none()
-            && job.command.is_none()
-            && s.parent_id.is_none()
-            && workflow_tool::opts_in(text);
+        job.cascade = job.cascade
+            || (job.synthetic.is_none()
+                && job.command.is_none()
+                && s.parent_id.is_none()
+                && workflow_tool::opts_in(text));
         if job.cascade {
             job.steer = false;
         }
         let intent = if job.steer { "steer" } else { "queue" };
-        if !job.cascade && job.synthetic.is_none() && job.command.is_none() && s.parent_id.is_none()
-        {
+        if job.synthetic.is_none() && job.command.is_none() && s.parent_id.is_none() {
             self.warm_index(Path::new(&s.directory)).await;
             job.agent = agent::mentioned(&self.agent_defs(Path::new(&s.directory)), text)
                 .map(|d| d.name.clone());

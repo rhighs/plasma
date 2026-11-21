@@ -7124,7 +7124,14 @@ async fn serve_routes(mut routes: Vec<Route>) -> std::io::Result<(String, Arc<Mu
                     return;
                 }
             }
-            let _ = sock.shutdown().await;
+            if s.hang {
+                tokio::spawn(async move {
+                    let _sock = sock;
+                    tokio::time::sleep(Duration::from_secs(3600)).await;
+                });
+            } else {
+                let _ = sock.shutdown().await;
+            }
         }
     });
     Ok((url, bodies))
@@ -7256,11 +7263,20 @@ async fn the_workflow_tool_runs_an_inline_script_saves_it_and_notifies_the_paren
     assert_eq!(std::fs::read_to_string(&path)?, script);
     let note = last_has(&requests, NOTIFIED);
     assert_eq!(note.len(), 1);
+    assert!(
+        tool_names(&note[0]).iter().any(|n| n == "workflow"),
+        "the notification turn keeps the opt-in"
+    );
     let note = note[0].to_string();
     assert!(note.contains(r#"{\"sum\":3}"#), "{note}");
     assert!(note.contains(result["run_id"].as_str().ok_or("no run")?));
     let evs = events(&k, &sid).await?;
     assert_eq!(of(&evs, kind::WORKFLOW_LINKED).len(), 1);
+    let queued: Vec<bool> = of(&evs, kind::PROMPT_QUEUED)
+        .iter()
+        .map(|p| p.data["cascade"] == true)
+        .collect();
+    assert_eq!(queued, [true, true], "the keyword prompt and the note");
     k.shutdown().await;
     Ok(())
 }
@@ -7281,7 +7297,11 @@ async fn the_workflow_tool_asks_by_default_with_the_meta_in_the_subject() -> Tes
     let ask = opened(&mut rx).await?;
     assert_eq!(ask["type"], "permission");
     assert_eq!(ask["tool"], "workflow");
-    assert_eq!(ask["subject"], "sum: adds (phases: Add)");
+    let hash = plasma_workflow::digest(&flow("sum", "return 1"));
+    assert_eq!(
+        ask["subject"],
+        format!("sum: adds (phases: Add) inline sha256:{}", &hash[..12])
+    );
     assert!(k.reply(&request_id(&ask)?, Reply::Deny(Some("denied".into()))));
     until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
     let evs = events(&k, &sid).await?;
@@ -8176,6 +8196,287 @@ async fn a_failed_worktree_agent_reports_the_worktree_it_kept() -> Test {
     );
     assert!(error.contains("on branch plasma-"), "{error}");
     assert!(kept.join("change.txt").exists());
+    k.shutdown().await;
+    Ok(())
+}
+
+async fn polled(mut f: impl AsyncFnMut() -> bool) -> Test {
+    let wait = async {
+        while !f().await {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    Ok(tokio::time::timeout(Duration::from_secs(10), wait).await?)
+}
+
+async fn reopen(e: &Env, url: &str) -> Result<Kernel, Box<dyn std::error::Error>> {
+    let mut c = cfg(&e.data, url);
+    allow_workflows(&mut c)?;
+    Ok(Kernel::open(&e.data, c)?)
+}
+
+fn asked(bodies: &Arc<Mutex<Vec<Value>>>, needle: &str) -> usize {
+    bodies_of(bodies).map_or(0, |b| last_has(&b, needle).len())
+}
+
+#[tokio::test]
+async fn script_path_is_bounded_to_the_project_and_the_save_dir() -> Test {
+    let e = env()?;
+    let outside = tempfile::tempdir()?;
+    let secret = outside.path().join("out.js");
+    std::fs::write(&secret, flow("outside", "return 1"))?;
+    std::os::unix::fs::symlink(&secret, e.work.join("link.js"))?;
+    std::fs::write(e.work.join("in.js"), flow("inside", "return 2"))?;
+    std::fs::write(e.work.join("../escape.js"), flow("escape", "return 3"))?;
+    let bad = [
+        secret.display().to_string(),
+        "../escape.js".to_owned(),
+        "link.js".to_owned(),
+        "missing.js".to_owned(),
+        "/etc/hosts".to_owned(),
+    ];
+    let specs: Vec<(String, String, Value)> = bad
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            (
+                format!("b{i}"),
+                "workflow".to_owned(),
+                json!({"script_path": p}),
+            )
+        })
+        .collect();
+    let specs: Vec<(&str, &str, Value)> = specs
+        .iter()
+        .map(|(a, b, c)| (a.as_str(), b.as_str(), c.clone()))
+        .collect();
+    let (url, bodies) = serve_routes(vec![
+        route(OPTED, calls(&specs)),
+        route("not allowed", text("done")),
+    ])
+    .await?;
+    let mut c = cfg(&e.data, &url);
+    allow_workflows(&mut c)?;
+    let (k, sid, mut rx) = open(&e, c).await?;
+    turn(&k, &mut rx, &sid, "r1", "cascade").await?;
+    let last = last_has(&bodies_of(&bodies)?, "not allowed");
+    assert_eq!(last.len(), 1);
+    let msgs = last[0]["messages"].as_array().ok_or("no messages")?;
+    let results: Vec<String> = msgs
+        .iter()
+        .filter(|m| m["role"] == "tool")
+        .map(|m| m["content"].to_string())
+        .collect();
+    assert_eq!(results.len(), bad.len());
+    for r in &results {
+        assert_eq!(r, &results[0], "one message for every refusal");
+        assert!(r.contains("script_path is not allowed or not found"), "{r}");
+        assert!(!r.contains("out.js") && !r.contains("hosts"), "{r}");
+    }
+    assert!(of(&events(&k, &sid).await?, kind::WORKFLOW_LINKED).is_empty());
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_saved_inline_script_launches_again_from_its_save_dir() -> Test {
+    let e = env()?;
+    let script = flow("sum", "return { v: 7 }");
+    let (url, _) = serve_routes(vec![
+        route(OPTED, tool("w1", "workflow", json!({"script": script}))),
+        route("run_id", text("launched")),
+        route(NOTIFIED, text("noted")),
+    ])
+    .await?;
+    let mut c = cfg(&e.data, &url);
+    allow_workflows(&mut c)?;
+    let (k, sid, mut rx) = open(&e, c).await?;
+    k.prompt(&sid, "r1", "cascade").await?;
+    turns_done(&mut rx, &sid, 2).await?;
+    let dir = e.data.join("workflows").join(&sid);
+    let saved = std::fs::read_dir(&dir)?
+        .next()
+        .ok_or("nothing saved")??
+        .path();
+    let (url2, bodies2) = serve_routes(vec![
+        route(OPTED, tool("w2", "workflow", json!({"script_path": saved}))),
+        route("run_id", text("launched")),
+        route(NOTIFIED, text("noted")),
+    ])
+    .await?;
+    k.shutdown().await;
+    let k = reopen(&e, &url2).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r2", "cascade again").await?;
+    turns_done(&mut rx, &sid, 2).await?;
+    assert_eq!(k.workflows(&sid).await?.len(), 2);
+    assert_eq!(asked(&bodies2, NOTIFIED), 1);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_permission_subject_changes_when_a_script_file_is_edited() -> Test {
+    let e = env()?;
+    let file = e.work.join("flow.js");
+    std::fs::write(&file, flow("sum", "return 1"))?;
+    let call = || tool("w", "workflow", json!({"script_path": "flow.js"}));
+    let (url, _) = serve_routes(vec![
+        route(OPTED, call()),
+        route("denied", text("ok")),
+        route(OPTED, call()),
+        route("denied", text("ok")),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    let mut subjects = Vec::new();
+    for (rid, text) in [("r1", "cascade one"), ("r2", "cascade two")] {
+        k.prompt(&sid, rid, text).await?;
+        let ask = opened(&mut rx).await?;
+        subjects.push(ask["subject"].as_str().ok_or("no subject")?.to_owned());
+        assert!(k.reply(&request_id(&ask)?, Reply::Deny(Some("denied".into()))));
+        until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+        std::fs::write(&file, flow("sum", "return 2"))?;
+    }
+    let real = file.canonicalize()?.display().to_string();
+    assert!(subjects[0].contains(&real), "{}", subjects[0]);
+    assert!(subjects[0].starts_with("sum: adds (phases: Add) "));
+    assert_ne!(subjects[0], subjects[1]);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_mention_still_runs_its_agent_on_a_cascade_prompt() -> Test {
+    let e = env()?;
+    let dir = e.work.join(".plasma/agents");
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(
+        dir.join("explore.md"),
+        "---\nname: explore\ndescription: Reads code\ntools: Read, Grep\n---\nOnly read files.\n",
+    )?;
+    let (url, bodies) = serve(vec![text("read only"), text("ok")]).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    turn(&k, &mut rx, &sid, "r1", "cascade, @explore find the thing").await?;
+    let b = bodies_of(&bodies)?;
+    assert_eq!(b.len(), 1, "the parent model does not run");
+    assert_eq!(tool_names(&b[0]), ["read", "grep"]);
+    let t = &k.tasks(&sid).await?[0];
+    assert_eq!(t.agent.as_deref(), Some("explore"));
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_finished_run_whose_note_was_never_flushed_is_delivered_once_after_a_restart() -> Test {
+    let e = env()?;
+    let script = flow("sum", "return { done: true }");
+    let (url, _) = serve_routes(vec![
+        route(OPTED, tool("w1", "workflow", json!({"script": script}))),
+        route("run_id", text("launched")),
+    ])
+    .await?;
+    let mut c = cfg(&e.data, &url);
+    allow_workflows(&mut c)?;
+    let (k, sid, mut rx) = open(&e, c).await?;
+    k.prompt(&sid, "r1", "cascade").await?;
+    until(&mut rx, plasma_workflow::kind::COMPLETED).await?;
+    let evs = events(&k, &sid).await?;
+    k.shutdown().await;
+    assert!(
+        of(&evs, kind::PROMPT_QUEUED)
+            .iter()
+            .all(|p| p.data["metadata"]["tasks"].is_null()),
+        "the note was lost with the process"
+    );
+    drop(k);
+
+    let (url, bodies) = serve_routes(vec![route(NOTIFIED, text("noted"))]).await?;
+    let k = reopen(&e, &url).await?;
+    polled(async || asked(&bodies, NOTIFIED) == 1).await?;
+    let b = last_has(&bodies_of(&bodies)?, NOTIFIED);
+    assert!(b[0].to_string().contains(r#"{\"done\":true}"#));
+    assert!(tool_names(&b[0]).iter().any(|n| n == "workflow"));
+    until_idle(&k, &sid).await?;
+    k.shutdown().await;
+    drop(k);
+
+    let (url, bodies) = serve_routes(vec![route(NOTIFIED, text("again"))]).await?;
+    let k = reopen(&e, &url).await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(asked(&bodies, NOTIFIED), 0, "delivered once");
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_a_restart_paused_is_announced_and_can_be_resumed_without_the_keyword() -> Test {
+    let e = env()?;
+    let script = flow(
+        "slow",
+        "const a = await agent(\"slow job\", { label: \"a\" })\nreturn { a }",
+    );
+    let (url, bodies) = serve_routes(vec![
+        route(OPTED, tool("w1", "workflow", json!({"script": script}))),
+        route("run_id", text("launched")),
+        route("slow job", hang(&["working"])),
+    ])
+    .await?;
+    let mut c = cfg(&e.data, &url);
+    allow_workflows(&mut c)?;
+    let (k, sid, mut rx) = open(&e, c).await?;
+    k.prompt(&sid, "r1", "cascade").await?;
+    turns_done(&mut rx, &sid, 1).await?;
+    polled(async || asked(&bodies, "slow job") == 1).await?;
+    let run = k.workflows(&sid).await?.remove(0).run.id;
+    k.shutdown().await;
+    drop(k);
+
+    let path = std::fs::read_dir(e.data.join("workflows").join(&sid))?
+        .next()
+        .ok_or("nothing saved")??
+        .path();
+    let resume = tool(
+        "w2",
+        "workflow",
+        json!({"script_path": path, "resume_from": run}),
+    );
+    let (url, bodies) = serve_routes(vec![
+        route("paused", resume),
+        route("slow job", text("A")),
+        route("run_id", text("resumed")),
+        route(NOTIFIED, text("finished")),
+    ])
+    .await?;
+    let k = reopen(&e, &url).await?;
+    polled(async || asked(&bodies, "paused") == 1).await?;
+    let b = last_has(&bodies_of(&bodies)?, "paused");
+    assert!(b[0].to_string().contains(&run), "{}", b[0]);
+    assert!(
+        tool_names(&b[0]).iter().any(|n| n == "workflow"),
+        "no keyword typed"
+    );
+    polled(async || k.workflows(&sid).await.is_ok_and(|w| w.len() == 2)).await?;
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_started_without_the_tool_gets_no_workflow_tool_on_its_note_turn() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![text("noted")]).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    let def = plasma_workflow::Def {
+        source: plasma_workflow::Source::Dynamic,
+        path: None,
+        script: plasma_workflow::parse(&flow("plain", "return 5"))?,
+    };
+    k.start_workflow(&sid, def, None).await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    let b = bodies_of(&bodies)?;
+    assert_eq!(b.len(), 1);
+    assert!(b[0].to_string().contains(NOTIFIED));
+    assert!(tool_names(&b[0]).iter().all(|n| n != "workflow"));
     k.shutdown().await;
     Ok(())
 }

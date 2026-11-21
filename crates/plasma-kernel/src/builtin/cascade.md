@@ -29,11 +29,11 @@ Use `pipeline` when items are independent and stage two can start for item A whi
 - Use `schema` (`{type: "object", required: [...], properties: {...}}`) for anything you will branch on or count. The reply is validated, with two correction retries.
 - Verify adversarially: a second agent, with fresh context, tries to refute each finding or fix and cites file:line. Keep only what survives.
 - Size it: agents cost tokens. Use the fewest agents that cover independent work; do small steps inline in the script.
-- The run is in the background. After launching, tell the user it started and end your turn; the result arrives as a notification.
+- The run is in the background. After launching, tell the user it started and end your turn; the result arrives as a notification. The turn that notification starts keeps the opt-in, so you can relaunch or `resume_from` without the user typing the word again. A run a server restart paused is announced the same way, with its id.
 
 ## Launching
 
-`workflow({script})` saves your script under the session's data dir and returns its path and the run id. To change it, edit that file and call `workflow({script_path, resume_from: <run id>})`: finished `agent()` calls whose prompts did not change replay without running. `workflow({name, args})` runs a saved or built-in definition.
+`workflow({script})` saves your script under the session's data dir and returns its path and the run id. `script_path` must be under the project directory or that save directory. To change it, edit that file and call `workflow({script_path, resume_from: <run id>})`: finished `agent()` calls whose prompts did not change replay without running. `workflow({name, args})` runs a saved or built-in definition.
 
 ## Example
 
