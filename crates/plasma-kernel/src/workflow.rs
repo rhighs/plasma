@@ -15,23 +15,15 @@ use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
 use crate::notify::Note;
-use crate::{AgentSpec, Error, Kernel, Result, cascade, ev, id, kind};
+use crate::{AgentSpec, Error, Kernel, Result, ev, id, kind};
 
 mod endurance;
 
 const PARALLEL: usize = 4;
 
-fn cascade_origin(history: &[Event]) -> Option<&str> {
-    history
-        .iter()
-        .find(|e| e.kind == wf::kind::STARTED)
-        .and_then(|e| e.data["cascade_turn"].as_str())
-}
-
 struct Flow {
     k: Kernel,
     sid: String,
-    cascade_turn: Option<String>,
 }
 
 impl Flow {
@@ -104,12 +96,7 @@ impl wf::Runner for Flow {
                 }
                 self.k.finish_task(t, token).await
             };
-            let r = if self.cascade_turn.is_some() {
-                cascade::CHILD_OF.scope(self.sid.clone(), run).await
-            } else {
-                run.await
-            }
-            .map_err(|e| e.to_string());
+            let r = run.await.map_err(|e| e.to_string());
             let kept = match &wt {
                 Some(w) => wf::worktree::settle(w)
                     .await
@@ -153,26 +140,8 @@ impl wf::Runner for Flow {
         async move { endurance::invoke(Path::new("endurance"), &call, cancel).await }.boxed()
     }
 
-    fn record(&self, mut evs: Vec<NewEvent>) -> BoxFuture<'_, std::result::Result<(), String>> {
+    fn record(&self, evs: Vec<NewEvent>) -> BoxFuture<'_, std::result::Result<(), String>> {
         async move {
-            if let Some(turn) = &self.cascade_turn
-                && let Some(end) = evs.iter().find(|e| {
-                    matches!(
-                        e.kind.as_str(),
-                        wf::kind::COMPLETED | wf::kind::FAILED | wf::kind::CANCELLED
-                    )
-                })
-            {
-                let run = &end.aggregate_id;
-                let id = run.clone();
-                let history = self
-                    .k
-                    .query(move |r| Ok(r.aggregate(&id)?))
-                    .await
-                    .map_err(|e| e.to_string())?;
-                let report = cascade::report(run, &history, end);
-                evs.extend(cascade::message(&self.sid, Some(turn), Some(run), &report));
-            }
             self.k
                 .append(evs)
                 .await
@@ -218,34 +187,21 @@ impl Kernel {
         input: Option<String>,
         args: Option<Value>,
     ) -> Result<Detail> {
-        self.launch_workflow(sid, def, input, args, None).await
-    }
-
-    pub(crate) async fn start_cascade(
-        &self,
-        sid: &str,
-        turn: &str,
-        def: wf::Def,
-        input: &str,
-    ) -> Result<Detail> {
-        self.launch_workflow(sid, def, Some(input.into()), None, Some(turn))
+        self.launch_workflow(sid, def, input, args, Vec::new())
             .await
     }
 
-    async fn launch_workflow(
+    /// Starts a run whose log opens with `replay`, the `(kind, data)` events
+    /// of the finished calls an earlier run journaled.
+    pub(crate) async fn launch_workflow(
         &self,
         sid: &str,
         def: wf::Def,
         input: Option<String>,
         args: Option<Value>,
-        cascade_turn: Option<&str>,
+        replay: Vec<(String, Value)>,
     ) -> Result<Detail> {
         self.session(sid)?;
-        if self.cascade_child(sid)? {
-            return Err(crate::Error::Invalid(
-                "Cascade agents cannot start workflows".into(),
-            ));
-        }
         let start = wf::Start {
             run_id: id("wfr"),
             session_id: sid.to_owned(),
@@ -256,17 +212,14 @@ impl Kernel {
             input,
             parallel: PARALLEL,
         };
-        let mut link = ev(
+        let link = ev(
             sid,
             kind::WORKFLOW_LINKED,
             json!({ "run_id": start.run_id }),
         );
-        let mut started = wf::started(&start);
-        if let Some(turn) = cascade_turn {
-            link.data["turn_id"] = json!(turn);
-            started.data["cascade_turn"] = json!(turn);
-        }
-        let evs = self.append(vec![link, started]).await?;
+        let mut evs = vec![link, wf::started(&start)];
+        evs.extend(replay.into_iter().map(|(k, d)| ev(&start.run_id, &k, d)));
+        let evs = self.append(evs).await?;
         let history: Vec<Event> = evs
             .into_iter()
             .filter(|e| e.aggregate_id == start.run_id)
@@ -310,11 +263,6 @@ impl Kernel {
         let start = wf::Start::from_history(&h, PARALLEL).map_err(invalid)?;
         if start.session_id != sid {
             return Err(invalid("The workflow belongs to another session".into()));
-        }
-        if cascade_origin(&h).is_some() {
-            return Err(invalid(
-                "Cascade plans cannot be saved as unrestricted workflows".into(),
-            ));
         }
         let mut script = start.def.script;
         script.meta.name = name.into();
@@ -511,7 +459,6 @@ impl Kernel {
         let flow = Flow {
             k: self.clone(),
             sid: start.session_id.clone(),
-            cascade_turn: cascade_origin(&history).map(str::to_owned),
         };
         let attempt = u32::try_from(
             history
@@ -526,9 +473,6 @@ impl Kernel {
             let title = start.def.script.meta.name.clone();
             let end = wf::run(&flow, start, &history, ctl).await;
             flow.k.live_workflows().remove(&run_id);
-            if flow.cascade_turn.is_some() {
-                return;
-            }
             let (status, body) = match end {
                 wf::End::Completed(Value::String(s)) => ("completed", s),
                 wf::End::Completed(v) => ("completed", v.to_string()),

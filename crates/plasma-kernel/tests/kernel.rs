@@ -7053,91 +7053,498 @@ async fn prompt_suggestion_emits_nothing_for_null_or_unusable_model_output() -> 
     Ok(())
 }
 
-const CASCADE_PLAN: &str = r#"{"steps":[{"label":"Read the module","prompt":"Review the caching module and cite file and line numbers."}]}"#;
+type Route = (&'static str, Box<dyn FnOnce(&[Value]) -> Script + Send>);
+
+fn route(needle: &'static str, s: Script) -> Route {
+    (needle, Box::new(move |_| s))
+}
+
+/// Serves by the last message of each request, which holds a route's needle:
+/// the parent and the children of a run race, so replies cannot go in order.
+async fn serve_routes(mut routes: Vec<Route>) -> std::io::Result<(String, Arc<Mutex<Vec<Value>>>)> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}/v1", listener.local_addr()?);
+    let bodies = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&bodies);
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                return;
+            };
+            let mut buf = Vec::new();
+            let mut tmp = [0u8; 8192];
+            let body = loop {
+                let Ok(n) = sock.read(&mut tmp).await else {
+                    return;
+                };
+                buf.extend_from_slice(&tmp[..n]);
+                let head = String::from_utf8_lossy(&buf).to_string();
+                if let Some(end) = head.find("\r\n\r\n") {
+                    let len = head[..end]
+                        .lines()
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .and_then(|v| v.trim().parse::<usize>().ok())
+                        })
+                        .unwrap_or(0);
+                    if buf.len() >= end + 4 + len {
+                        break buf[end + 4..end + 4 + len].to_vec();
+                    }
+                }
+                if n == 0 {
+                    return;
+                }
+            };
+            let Ok(req) = serde_json::from_slice::<Value>(&body) else {
+                return;
+            };
+            let last = req["messages"]
+                .as_array()
+                .and_then(|m| m.last())
+                .map(Value::to_string)
+                .unwrap_or_default();
+            let prior = {
+                let Ok(mut b) = seen.lock() else {
+                    return;
+                };
+                let prior = b.clone();
+                b.push(req);
+                prior
+            };
+            let s = match routes.iter().position(|(n, _)| last.contains(n)) {
+                Some(i) => (routes.remove(i).1)(&prior),
+                None => text("unrouted"),
+            };
+            if sock.write_all(s.head.as_bytes()).await.is_err() {
+                return;
+            }
+            for c in s.chunks {
+                if sock.write_all(c.as_bytes()).await.is_err() {
+                    return;
+                }
+            }
+            let _ = sock.shutdown().await;
+        }
+    });
+    Ok((url, bodies))
+}
+
+const OPTED: &str = "multi-agent orchestration";
+const NOTIFIED: &str = "task-notification";
+
+fn allow_workflows(c: &mut Config) -> Result<(), Box<dyn std::error::Error>> {
+    c.rules.push(Rule::new("workflow", "*", Action::Allow)?);
+    Ok(())
+}
+
+fn flow(name: &str, body: &str) -> String {
+    format!(
+        "export const meta = {{ name: \"{name}\", description: \"adds\", phases: [{{ title: \"Add\", detail: \"adds two\" }}] }}\n{body}\n"
+    )
+}
+
+/// The requests whose last message holds `needle`.
+fn last_has(bodies: &[Value], needle: &str) -> Vec<Value> {
+    bodies
+        .iter()
+        .filter(|b| {
+            b["messages"]
+                .as_array()
+                .and_then(|m| m.last())
+                .is_some_and(|m| m.to_string().contains(needle))
+        })
+        .cloned()
+        .collect()
+}
+
+fn run_id_in(bodies: &[Value]) -> Result<String, Box<dyn std::error::Error>> {
+    let all = bodies.iter().map(Value::to_string).collect::<String>();
+    let at = all.rfind("wfr_").ok_or("no run id in any request")?;
+    Ok(all[at..]
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect())
+}
+
+async fn turns_done(
+    rx: &mut broadcast::Receiver<Signal>,
+    sid: &str,
+    n: usize,
+) -> Result<(), Box<dyn std::error::Error>> {
+    for _ in 0..n {
+        until_in(rx, sid, kind::TURN_FINISHED).await?;
+    }
+    Ok(())
+}
 
 #[tokio::test]
-async fn cascade_runs_one_read_only_workflow_only_after_approval() -> Test {
+async fn only_a_cascade_prompt_offers_the_workflow_tool_and_its_note() -> Test {
     let e = env()?;
-    let (url, bodies) = serve(vec![
-        text(CASCADE_PLAN),
-        tool(
-            "forged",
-            "write",
-            json!({"path": "should-not-exist", "content": "no"}),
+    let (url, bodies) = serve(vec![text("a"), text("b"), text("c")]).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    for (rid, prompt) in [
+        ("r1", "plain request"),
+        ("r2", "Please CASCADE this, thanks"),
+        ("r3", "cascading effects and cascade_x"),
+    ] {
+        turn(&k, &mut rx, &sid, rid, prompt).await?;
+    }
+    let requests = bodies_of(&bodies)?;
+    assert_eq!(requests.len(), 3);
+    assert!(!requests[0].to_string().contains(OPTED));
+    assert!(requests[1].to_string().contains(OPTED));
+    for (i, opted) in [false, true, false].into_iter().enumerate() {
+        let names = tool_names(&requests[i]);
+        assert_eq!(names.iter().any(|n| n == "workflow"), opted, "request {i}");
+        let skills = requests[i]["tools"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|t| t["function"]["name"] == "skill")
+            .map(Value::to_string)
+            .collect::<String>();
+        assert_eq!(skills.contains("- cascade"), opted, "request {i}");
+    }
+    let evs = events(&k, &sid).await?;
+    let queued: Vec<bool> = of(&evs, kind::PROMPT_QUEUED)
+        .iter()
+        .map(|p| p.data["cascade"] == true)
+        .collect();
+    assert_eq!(queued, [false, true, false]);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_workflow_tool_runs_an_inline_script_saves_it_and_notifies_the_parent() -> Test {
+    let e = env()?;
+    let script = flow("sum", "phase(\"Add\")\nreturn { sum: args.n + 1 }");
+    let (url, bodies) = serve_routes(vec![
+        route(
+            OPTED,
+            tool(
+                "w1",
+                "workflow",
+                json!({"script": script, "args": {"n": 2}}),
+            ),
         ),
-        text("The cache is rebuilt on demand (src/cache.rs:42)."),
+        route("run_id", text("launched")),
+        route(NOTIFIED, text("noted")),
+    ])
+    .await?;
+    let mut c = cfg(&e.data, &url);
+    allow_workflows(&mut c)?;
+    let (k, sid, mut rx) = open(&e, c).await?;
+    k.prompt(&sid, "r1", "cascade: add the numbers").await?;
+    turns_done(&mut rx, &sid, 2).await?;
+    let requests = bodies_of(&bodies)?;
+    let launched = last_has(&requests, "run_id");
+    let result = launched
+        .first()
+        .and_then(|b| b["messages"].as_array()?.last()?["content"].as_str())
+        .ok_or("no tool result")?;
+    let result: Value = serde_json::from_str(result)?;
+    assert_eq!(result["name"], "sum");
+    assert_eq!(result["phases"][0]["title"], "Add");
+    assert_eq!(result["phases"][0]["detail"], "adds two");
+    let path = PathBuf::from(result["script_path"].as_str().ok_or("no path")?);
+    assert_eq!(
+        path.parent(),
+        Some(e.data.join("workflows").join(&sid).as_path())
+    );
+    assert_eq!(std::fs::read_to_string(&path)?, script);
+    let note = last_has(&requests, NOTIFIED);
+    assert_eq!(note.len(), 1);
+    let note = note[0].to_string();
+    assert!(note.contains(r#"{\"sum\":3}"#), "{note}");
+    assert!(note.contains(result["run_id"].as_str().ok_or("no run")?));
+    let evs = events(&k, &sid).await?;
+    assert_eq!(of(&evs, kind::WORKFLOW_LINKED).len(), 1);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_workflow_tool_asks_by_default_with_the_meta_in_the_subject() -> Test {
+    let e = env()?;
+    let (url, _) = serve_routes(vec![
+        route(
+            OPTED,
+            tool("w1", "workflow", json!({"script": flow("sum", "return 1")})),
+        ),
+        route("denied", text("ok")),
     ])
     .await?;
     let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
-    k.prompt(&sid, "cascade", "cascade: Review the cache")
-        .await?;
+    k.prompt(&sid, "r1", "cascade").await?;
     let ask = opened(&mut rx).await?;
-    let question = ask["questions"][0]["question"]
-        .as_str()
-        .ok_or("missing question")?;
-    assert_eq!(ask["type"], "question");
-    assert_eq!(bodies_of(&bodies)?.len(), 1);
-    let receipt = k.input(&sid, "cascade").await?.ok_or("missing receipt")?;
-    assert_eq!(receipt["state"], "consumed");
-    let before = events(&k, &sid).await?;
-    assert!(of(&before, kind::WORKFLOW_LINKED).is_empty());
-    assert!(
-        of(&before, kind::MESSAGE_PART_UPDATED)
-            .iter()
-            .any(|p| p.data.to_string().contains("Read the module"))
+    assert_eq!(ask["type"], "permission");
+    assert_eq!(ask["tool"], "workflow");
+    assert_eq!(ask["subject"], "sum: adds (phases: Add)");
+    assert!(k.reply(&request_id(&ask)?, Reply::Deny(Some("denied".into()))));
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    let evs = events(&k, &sid).await?;
+    assert!(of(&evs, kind::WORKFLOW_LINKED).is_empty());
+    assert!(!e.data.join("workflows").exists());
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn script_path_runs_an_edited_script_again() -> Test {
+    let e = env()?;
+    let file = e.work.join("flow.js");
+    std::fs::write(&file, flow("sum", "return { v: 1 }"))?;
+    let call = || tool("w", "workflow", json!({"script_path": "flow.js"}));
+    let (url, bodies) = serve_routes(vec![
+        route(OPTED, call()),
+        route("run_id", text("launched")),
+        route(NOTIFIED, text("noted")),
+        route(OPTED, call()),
+        route("run_id", text("launched")),
+        route(NOTIFIED, text("noted")),
+    ])
+    .await?;
+    let mut c = cfg(&e.data, &url);
+    allow_workflows(&mut c)?;
+    let (k, sid, mut rx) = open(&e, c).await?;
+    k.prompt(&sid, "r1", "cascade one").await?;
+    turns_done(&mut rx, &sid, 2).await?;
+    std::fs::write(&file, flow("sum", "return { v: 2 }"))?;
+    k.prompt(&sid, "r2", "cascade two").await?;
+    turns_done(&mut rx, &sid, 2).await?;
+    let notes = last_has(&bodies_of(&bodies)?, NOTIFIED);
+    assert_eq!(notes.len(), 2);
+    assert!(notes[0].to_string().contains(r#"{\"v\":1}"#));
+    assert!(notes[1].to_string().contains(r#"{\"v\":2}"#));
+    assert!(!e.data.join("workflows").exists());
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn name_runs_a_saved_definition() -> Test {
+    let e = env()?;
+    let dir = e.work.join(".plasma/workflows");
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(
+        dir.join("saved.js"),
+        flow("saved-flow", "return { got: args }"),
+    )?;
+    let (url, bodies) = serve_routes(vec![
+        route(
+            OPTED,
+            tool(
+                "w",
+                "workflow",
+                json!({"name": "saved-flow", "args": ["x"]}),
+            ),
+        ),
+        route("run_id", text("launched")),
+        route(NOTIFIED, text("noted")),
+    ])
+    .await?;
+    let mut c = cfg(&e.data, &url);
+    allow_workflows(&mut c)?;
+    let (k, sid, mut rx) = open(&e, c).await?;
+    k.prompt(&sid, "r1", "cascade").await?;
+    turns_done(&mut rx, &sid, 2).await?;
+    let notes = last_has(&bodies_of(&bodies)?, NOTIFIED);
+    assert!(notes[0].to_string().contains(r#"{\"got\":[\"x\"]}"#));
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn resume_from_replays_finished_agents_from_the_journal() -> Test {
+    let e = env()?;
+    let file = e.work.join("flow.js");
+    let body = "const a = await agent(\"first job\", { label: \"a\" })\nconst b = await agent(\"second job \" + args.n, { label: \"b\" })\nreturn { a, b }";
+    std::fs::write(&file, flow("jobs", body))?;
+    let second: Route = (
+        OPTED,
+        Box::new(|prior| {
+            let id = run_id_in(prior).unwrap_or_default();
+            tool(
+                "w2",
+                "workflow",
+                json!({"script_path": "flow.js", "args": {"n": 2}, "resume_from": id}),
+            )
+        }),
     );
-    let rid = request_id(&ask)?;
-    assert!(k.reply(&rid, Reply::Answer(json!({(question): "Approve once"}))));
-    assert!(!k.reply(&rid, Reply::Answer(json!({(question): "Approve once"}))));
-    until(&mut rx, plasma_workflow::kind::COMPLETED).await?;
-    let parent = events(&k, &sid).await?;
-    let links = of(&parent, kind::WORKFLOW_LINKED);
-    assert_eq!(links.len(), 1);
-    assert!(links[0].data["turn_id"].is_string());
-    let run = links[0].data["run_id"].as_str().ok_or("missing run")?;
-    let journal = events(&k, run).await?;
-    assert_eq!(of(&journal, plasma_workflow::kind::STEP_FINISHED).len(), 1);
-    assert!(
-        of(&parent, kind::MESSAGE_PART_UPDATED)
-            .iter()
-            .any(|p| p.data.to_string().contains("src/cache.rs:42"))
-    );
-    assert!(!e.work.join("should-not-exist").exists());
+    let (url, bodies) = serve_routes(vec![
+        route(
+            OPTED,
+            tool(
+                "w1",
+                "workflow",
+                json!({"script_path": "flow.js", "args": {"n": 1}}),
+            ),
+        ),
+        route("first job", text("A1")),
+        route("second job 1", text("B1")),
+        route("run_id", text("launched")),
+        route(NOTIFIED, text("noted")),
+        second,
+        route("second job 2", text("B2")),
+        route("run_id", text("launched")),
+        route(NOTIFIED, text("noted")),
+    ])
+    .await?;
+    let mut c = cfg(&e.data, &url);
+    allow_workflows(&mut c)?;
+    let (k, sid, mut rx) = open(&e, c).await?;
+    k.prompt(&sid, "r1", "cascade one").await?;
+    turns_done(&mut rx, &sid, 2).await?;
+    k.prompt(&sid, "r2", "cascade two").await?;
+    turns_done(&mut rx, &sid, 2).await?;
     let requests = bodies_of(&bodies)?;
-    assert!(requests[0]["tools"].is_null() || requests[0]["tools"] == json!([]));
-    for request in &requests[1..] {
-        let tools = request["tools"].as_array().ok_or("missing reader tools")?;
-        assert!(!tools.is_empty());
-        assert!(tools.iter().all(|t| matches!(
-            t["function"]["name"].as_str(),
-            Some("read" | "glob" | "grep")
-        )));
-    }
+    assert_eq!(
+        last_has(&requests, "first job").len(),
+        1,
+        "replayed, not run"
+    );
+    assert_eq!(last_has(&requests, "second job 2").len(), 1);
+    let notes = last_has(&requests, NOTIFIED);
+    assert_eq!(notes.len(), 2);
     assert!(
-        requests[2]["messages"]
+        notes[0]
             .to_string()
-            .contains("Cascade agents are read-only")
+            .contains(r#"{\"a\":\"A1\",\"b\":\"B1\"}"#)
+    );
+    assert!(
+        notes[1]
+            .to_string()
+            .contains(r#"{\"a\":\"A1\",\"b\":\"B2\"}"#)
+    );
+    let runs = k.workflows(&sid).await?;
+    assert_eq!(runs.len(), 2);
+    let second = runs
+        .iter()
+        .find(|d| d.run.args == Some(json!({"n": 2})))
+        .ok_or("no second run")?;
+    for title in ["a", "b"] {
+        assert!(
+            second
+                .steps
+                .iter()
+                .any(|s| s.kind == plasma_workflow::StepKind::Task
+                    && s.title == title
+                    && s.state == plasma_workflow::StepState::Completed)
+        );
+    }
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_workflow_tool_rejects_bad_meta_and_bad_arguments() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve_routes(vec![
+        route(
+            OPTED,
+            calls(&[
+                ("a", "workflow", json!({"script": "return 1"})),
+                ("b", "workflow", json!({})),
+                (
+                    "c",
+                    "workflow",
+                    json!({"script": flow("x", "return 1"), "name": "ultra"}),
+                ),
+                (
+                    "d",
+                    "workflow",
+                    json!({"script": flow("x", "return 1"), "resume_from": "wfr_nope"}),
+                ),
+                ("e", "workflow", json!({"name": "missing"})),
+                (
+                    "f",
+                    "workflow",
+                    json!({"script": "export const meta = { description: \"d\" }\nreturn 1"}),
+                ),
+            ]),
+        ),
+        route("needs string", text("done")),
+    ])
+    .await?;
+    let mut c = cfg(&e.data, &url);
+    allow_workflows(&mut c)?;
+    let (k, sid, mut rx) = open(&e, c).await?;
+    turn(&k, &mut rx, &sid, "r1", "cascade").await?;
+    let requests = bodies_of(&bodies)?;
+    let last = last_has(&requests, "needs string");
+    assert_eq!(last.len(), 1);
+    let all = last[0]["messages"].to_string();
+    for want in [
+        "must be the FIRST statement",
+        "exactly one of script, script_path or name",
+        "no run wfr_nope in this session",
+        "no workflow named missing",
+        "needs string `name`",
+    ] {
+        assert!(all.contains(want), "{want}: {all}");
+    }
+    let evs = events(&k, &sid).await?;
+    assert!(of(&evs, kind::WORKFLOW_LINKED).is_empty());
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_that_fails_on_its_args_notifies_the_error() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve_routes(vec![
+        route(OPTED, tool("w", "workflow", json!({"name": "ultra"}))),
+        route("run_id", text("launched")),
+        route(NOTIFIED, text("noted")),
+    ])
+    .await?;
+    let mut c = cfg(&e.data, &url);
+    allow_workflows(&mut c)?;
+    let (k, sid, mut rx) = open(&e, c).await?;
+    k.prompt(&sid, "r1", "cascade").await?;
+    turns_done(&mut rx, &sid, 2).await?;
+    let note = last_has(&bodies_of(&bodies)?, NOTIFIED)[0].to_string();
+    assert!(note.contains("failed"), "{note}");
+    assert!(
+        note.contains("Start the ultra workflow with a task"),
+        "{note}"
     );
     k.shutdown().await;
     Ok(())
 }
 
 #[tokio::test]
-async fn cascade_decline_and_invalid_plan_never_launch() -> Test {
+async fn the_cascade_skill_loads_on_an_opted_in_turn_only() -> Test {
     let e = env()?;
-    let (url, bodies) = serve(vec![text(CASCADE_PLAN), text("await agent('raw code');")]).await?;
+    let (url, bodies) = serve_routes(vec![
+        route(OPTED, tool("s", "skill", json!({"name": "cascade"}))),
+        route("pipeline", text("read")),
+        route("ordinary", tool("s2", "skill", json!({"name": "cascade"}))),
+        route("unknown tool: skill", text("refused")),
+    ])
+    .await?;
     let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
-    k.prompt(&sid, "decline", "cascade: Review the cache")
-        .await?;
-    let ask = opened(&mut rx).await?;
-    assert!(k.reply(&request_id(&ask)?, Reply::Cancel));
-    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
-    let invalid = turn(&k, &mut rx, &sid, "invalid", "cascade: Review again").await?;
-    assert_eq!(invalid.data["reason"], "failed");
-    let parent = events(&k, &sid).await?;
-    assert!(of(&parent, kind::WORKFLOW_LINKED).is_empty());
-    assert_eq!(of(&parent, kind::REQUEST_OPENED).len(), 1);
-    assert_eq!(bodies_of(&bodies)?.len(), 2);
+    turn(&k, &mut rx, &sid, "r1", "cascade").await?;
+    turn(&k, &mut rx, &sid, "r2", "ordinary").await?;
+    let requests = bodies_of(&bodies)?;
+    let read = last_has(&requests, "pipeline");
+    assert_eq!(
+        read.len(),
+        1,
+        "{:?}",
+        requests
+            .iter()
+            .map(|r| r["messages"].as_array().and_then(|m| m.last()).cloned())
+            .collect::<Vec<_>>()
+    );
+    let text = read[0]["messages"].to_string();
+    assert!(
+        text.contains("agent(prompt, opts?)") && text.contains("isolation"),
+        "{text}"
+    );
+    assert_eq!(last_has(&requests, "unknown tool: skill").len(), 1);
     k.shutdown().await;
     Ok(())
 }

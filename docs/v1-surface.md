@@ -142,8 +142,8 @@ the last task read plus the steps the event stream reported after `lastStepSeq`.
 
 `workflow.save` saves a run's journaled script under a reusable name in the
 project's `.plasma/workflows/` or the server user's `~/.plasma/workflows/`. It
-returns the saved definition without overwriting existing files. Dynamic Cascade
-plans cannot be saved as unrestricted scripts. The TUI refreshes
+returns the saved definition without overwriting existing files. A run
+launched by the `workflow` tool saves like any other. The TUI refreshes
 discovery after saving. `workflow.start` accepts optional JSON `args`; when
 present, even `null`, it supplies the script's `args` instead of the legacy
 string `input`.

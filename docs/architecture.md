@@ -203,11 +203,13 @@ When a background task (a `run_in_background` subagent, a background shell, or a
 - Background shell: `shell` takes `run_in_background`. Permission rules apply at start as for a foreground call. The command runs in its own process group with no default timeout (a `timeout` argument is honoured), writes `<data>/tasks/<task id>.log` (capped at 5 MB), and appears as a task of kind `shell` in `task.list` and `/tasks`. `task.cancel`, deleting the session or stopping the server kills the group; a TUI exit does not.
 - Sleep guard: while the session has a running background task, a foreground shell whose command is only `sleep N` (30 s or more, alone or before `&&` or `;` and a command) fails at once with a message to use `run_in_background` or end the turn.
 - A workflow `agent()` call starts its task as a foreground `agent` tool call does, but never detaches after 2 s.
+- A workflow run's end is announced the same way, with the script's return value or error as the body.
 
 ## Workflow scripts (Rust)
 
 `crates/plasma-workflow` runs workflow scripts (`export const meta = {...}` first, then plain JS with `agent`, `parallel`, `pipeline`, `phase`, `log`, `args`) on QuickJS (`rquickjs`), one thread per run. The kernel implements its `Runner`: each `agent()` call is a subagent of the session that started the run, and a `schema` call returns validated JSON (up to two correction retries).
 
+- The `workflow` tool (`crates/plasma-kernel/src/workflow_tool.rs`) is offered only to a top-level session's turn whose prompt holds the word `cascade`; the kernel keeps that opt-in on the queued prompt and the turn, and injects a note at the turn's start. See [workflows](workflows.md#cascade).
 - Definitions are the built-in `ultra`, then `workflows/*.js|ts` in every `.plasma` layer from `~/.plasma` inward; a later name replaces an earlier one. A file that is not plain JavaScript is rejected with the parse error.
 - A run's events live under the run ID; the session log only holds a `session.workflow.linked` event. `workflow.started` stores the script, so resume and retry work after a restart. Every finished `agent()` call is journaled by a hash of its prompt and cache-relevant options; resume (paused) and retry (failed or cancelled) replay finished calls and run the rest again. Pause takes effect at the next `agent()` boundary; cancel stops in-flight agents. Runs a previous process left running open as paused with the reason "The server restarted while the workflow ran".
 - `plasma_workflow::fold` projects the events into the protocol's `Workflow.Run` / `Workflow.Step`; the SSE stream folds the run on each workflow event and sends `workflow.run.updated` plus `workflow.step.updated` for the steps that event touched.

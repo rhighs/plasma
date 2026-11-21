@@ -25,7 +25,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     AgentSpec, Error, Invocation, Job, Kernel, Lifecycle, Pending, Resolved, Result, Signal, agent,
     compact, ev, id, kind, model_ref, prompt, session_errors, session_inspect, session_resume,
-    skill, skills,
+    skill, skills, workflow_tool,
 };
 
 /// Retries come from [`plasma_agent::retry_wait`]. Nothing of a failed
@@ -65,6 +65,7 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
             run.cancel = Some(cancel.clone());
             run.grants.clear();
             run.model = None;
+            run.cascade = job.cascade;
             (job, cancel)
         };
         let turn_id = if job.shell.is_none() && job.compact.is_none() {
@@ -109,6 +110,7 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
         if let Some(run) = k.runs().get_mut(&sid) {
             run.grants.clear();
             run.model = None;
+            run.cascade = false;
         }
         out.cont = cont;
         if !out.reason.is_empty()
@@ -255,13 +257,7 @@ impl Kernel {
         recorded: &mut Recorded,
     ) -> Result<Outcome> {
         self.stop_warm(sid);
-        let read_only = self.cascade_child(sid)?;
         if let Some((cmd, background)) = &job.shell {
-            if read_only {
-                return Err(Error::Invalid(
-                    "Cascade agents cannot run shell commands".into(),
-                ));
-            }
             return self
                 .run_shell(sid, cmd, *background, cancel)
                 .await
@@ -314,26 +310,10 @@ impl Kernel {
             }),
         );
         let mut out = Outcome::default();
-        let cascade =
-            job.command.is_none() && job.agent.is_none() && job.synthetic.is_none() && !read_only;
-        let cascade = cascade
-            .then(|| job.text.as_deref().and_then(crate::cascade::request))
-            .flatten();
-        let res = if let Some(input) = cascade {
-            if job.files.is_empty() {
-                self.cascade_turn(sid, turn_id, input, cancel).await
-            } else {
-                Err(Error::Invalid("Cascade accepts text requests only".into()))
-            }
-        } else {
-            match (&job.command, &job.agent, &job.text) {
-                (Some(_), _, _) | (_, Some(_), _) if read_only => Err(Error::Invalid(
-                    "Cascade agents cannot invoke commands or delegate".into(),
-                )),
-                (Some(c), _, _) => self.invoke(sid, turn_id, c, cancel, &mut out).await,
-                (None, Some(a), Some(t)) => self.mentioned_agent(sid, turn_id, a, t, cancel).await,
-                _ => self.steps(sid, turn_id, cancel, &mut out).await,
-            }
+        let res = match (&job.command, &job.agent, &job.text) {
+            (Some(c), _, _) => self.invoke(sid, turn_id, c, cancel, &mut out).await,
+            (None, Some(a), Some(t)) => self.mentioned_agent(sid, turn_id, a, t, cancel).await,
+            _ => self.steps(sid, turn_id, cancel, &mut out).await,
         };
         let (reason, err) = match res {
             Ok(r) => (r, None),
@@ -395,11 +375,9 @@ impl Kernel {
         if let Some(e) = err {
             return Err(e);
         }
-        if cascade.is_none() {
-            out.reason = reason;
-            if reason == "stop" && !out.text.trim().is_empty() && job.synthetic.is_none() {
-                out.suggest = Some(turn_id.to_owned());
-            }
+        out.reason = reason;
+        if reason == "stop" && !out.text.trim().is_empty() && job.synthetic.is_none() {
+            out.suggest = Some(turn_id.to_owned());
         }
         if let ("stop", Some(w)) = (reason, out.warm.take()) {
             self.start_warm(sid, w);
@@ -675,8 +653,9 @@ impl Kernel {
         let s = self.session(sid).map_err(|e| fail(e.to_string()))?;
         self.warm_index(Path::new(&s.directory)).await;
         let idx = self.skills(Path::new(&s.directory));
+        let (models, opted) = (self.skill_settings().model, self.opted(sid));
         idx.find(name)
-            .filter(|k| k.model && self.skill_settings().model)
+            .filter(|k| idx.loadable(models, opted).any(|l| l.name == k.name))
             .ok_or_else(|| fail(format!("no skill named {name} for the model")))?;
         self.apply_for_turn(sid, &skill::with_uses(&idx.skills, name));
         let rules = self
@@ -818,6 +797,28 @@ impl Kernel {
         Ok(())
     }
 
+    /// Tells the model the user opted this turn in to workflows, as a
+    /// synthetic message ahead of its first request.
+    async fn cascade_note(&self, sid: &str, turn_id: &str) -> Result<()> {
+        let mid = id("msg");
+        self.append(vec![
+            ev(
+                sid,
+                kind::MESSAGE_CREATED,
+                json!({ "id": mid, "role": "user", "turn_id": turn_id }),
+            ),
+            part(
+                sid,
+                &mid,
+                "cascade:0",
+                "text",
+                json!({ "text": workflow_tool::NOTE, "synthetic": true }),
+            ),
+        ])
+        .await?;
+        Ok(())
+    }
+
     /// Warns the model that disk or memory is low, once per episode, as a
     /// synthetic message ahead of the next request.
     async fn resource_note(&self, sid: &str, turn_id: &str, dir: &str) -> Result<()> {
@@ -911,9 +912,14 @@ impl Kernel {
             tools.push(session_inspect::spec());
         }
         tools.extend(self.stem_tools(s0));
-        if self.skill_settings().model && allows(skills::TOOL) {
+        let opted = s0.parent_id.is_none() && self.opted(&s0.id);
+        if opted && allows(workflow_tool::NAME) {
+            tools.push(workflow_tool::spec());
+        }
+        let models = self.skill_settings().model;
+        if (models || opted) && allows(skills::TOOL) {
             let idx = self.skills(Path::new(&s0.directory));
-            let mut listed = idx.for_model().peekable();
+            let mut listed = idx.loadable(models, opted).peekable();
             if listed.peek().is_some() {
                 let (description, schema) = skills::spec(listed, self.skill_budget(s0));
                 tools.push(Tool {
@@ -942,9 +948,6 @@ impl Kernel {
         if let Some(d) = def {
             tools.retain(|t| !d.denies(&t.name));
         }
-        if self.cascade_child(&s0.id)? {
-            tools.retain(|t| crate::cascade::allowed(&t.name));
-        }
         Ok((system, tools))
     }
 
@@ -958,6 +961,9 @@ impl Kernel {
         let s0 = self.session(sid)?;
         self.inner.mcp.settled(MCP_WAIT).await;
         self.mcp_note(sid, turn_id).await?;
+        if self.opted(sid) {
+            self.cascade_note(sid, turn_id).await?;
+        }
         for (server, error) in self.inner.mcp.take_failures() {
             self.live(
                 sid,
@@ -1178,15 +1184,10 @@ impl Kernel {
                 End::Done(f) => f,
             };
             let root = PathBuf::from(&s.directory);
-            let read_only = self.cascade_child(sid)?;
             let exec = async |c: &Call, input: &Value| -> Result<(Value, ToolRes)> {
                 let mut input = input.clone();
                 let res = if cancel.is_cancelled() {
                     Err(plasma_tools::Error::Cancelled)
-                } else if read_only && !crate::cascade::allowed(&c.name) {
-                    Err(plasma_tools::Error::Denied(
-                        "Cascade agents are read-only".into(),
-                    ))
                 } else if !tools.iter().any(|t| t.name == c.name) {
                     Err(plasma_tools::Error::Unknown(c.name.clone()))
                 } else if input.is_object() {
@@ -1453,15 +1454,6 @@ impl Kernel {
         let part_id = format!("tool:{}", owner.call.id.as_deref().unwrap_or_default());
         let part_id = part_id.as_str();
         let input = owner.call.arguments.clone();
-        if !crate::cascade::allowed(name)
-            && self
-                .cascade_child(sid)
-                .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?
-        {
-            return Err(plasma_tools::Error::Denied(
-                "Cascade agents are read-only".into(),
-            ));
-        }
         if name == session_resume::NAME {
             return self
                 .session_resume_tool(sid, part_id.trim_start_matches("tool:"), &input, ctx)
@@ -1483,6 +1475,9 @@ impl Kernel {
         }
         if name.starts_with("stem_") {
             return self.stem_tool(sid, name, &input).await;
+        }
+        if name == workflow_tool::NAME {
+            return self.workflow_tool(sid, &input, ctx).await;
         }
         if name == skills::TOOL {
             return self.skill_tool(sid, turn_id, &input, ctx).await;
@@ -1578,30 +1573,6 @@ impl Kernel {
             let _ = self.append(vec![running]).await;
         }
         reply
-    }
-
-    pub(crate) async fn cascade_question(
-        &self,
-        sid: &str,
-        turn: &str,
-        title: &str,
-        approve: &str,
-        cancel: &CancellationToken,
-    ) -> Reply {
-        let req = json!({"questions": [{"question": title, "options": ["Decline", approve]}]});
-        let owner = Owner {
-            sid: sid.into(),
-            turn_id: turn.into(),
-            call: ProposedToolCall {
-                id: Some(turn.into()),
-                name: "question".into(),
-                arguments: req.clone(),
-            },
-            extra: None,
-        };
-        self.clone()
-            .ask_until(Arc::new(owner), Request::Question(req), Some(cancel))
-            .await
     }
 
     async fn ask_until(

@@ -6,7 +6,6 @@ pub mod agent;
 mod bgshell;
 pub mod bindings;
 pub mod cache;
-mod cascade;
 mod compact;
 mod context;
 mod ends;
@@ -34,6 +33,7 @@ mod turn;
 mod warm;
 pub mod wording;
 mod workflow;
+mod workflow_tool;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
@@ -366,6 +366,8 @@ struct Run {
     grants: Vec<Rule>,
     /// The model a skill chose for the turn.
     model: Option<String>,
+    /// The turn's prompt opted in to the `workflow` tool.
+    cascade: bool,
     /// Cancels the idle cache-warming pings.
     warm: Option<CancellationToken>,
     suggestion: Option<CancellationToken>,
@@ -413,6 +415,8 @@ struct Job {
     /// `/name args`: the skill expands into a message of its own when the
     /// turn starts.
     command: Option<Invocation>,
+    /// The prompt names `cascade`: its turn may start workflows.
+    cascade: bool,
     done: Option<oneshot::Sender<Result<()>>>,
 }
 
@@ -748,7 +752,7 @@ impl Kernel {
         let sid = session_id()?;
         let slug = (s.parent_id.is_some() || s.agent.is_some())
             .then(|| agent::slug(s.agent.as_deref().unwrap_or(&s.title), &sid));
-        let mut data = json!({
+        let data = json!({
             "parent_id": s.parent_id,
             "title": s.title,
             "directory": s.directory,
@@ -757,12 +761,6 @@ impl Kernel {
             "agent": s.agent,
             "slug": slug,
         });
-        if cascade::CHILD_OF
-            .try_with(|parent| s.parent_id.as_ref() == Some(parent))
-            .unwrap_or(false)
-        {
-            data[cascade::MARK] = json!(true);
-        }
         self.append(vec![ev(&sid, kind::SESSION_CREATED, data)])
             .await?;
         self.emit(
@@ -1072,15 +1070,15 @@ impl Kernel {
         {
             return Err(Error::QueueFull(sid.to_owned()));
         }
-        let is_cascade = job.synthetic.is_none()
+        job.cascade = job.synthetic.is_none()
             && job.command.is_none()
-            && !self.cascade_child(sid)?
-            && cascade::request(text).is_some();
-        if is_cascade {
+            && s.parent_id.is_none()
+            && workflow_tool::opts_in(text);
+        if job.cascade {
             job.steer = false;
         }
         let intent = if job.steer { "steer" } else { "queue" };
-        if !is_cascade && job.synthetic.is_none() && job.command.is_none() && s.parent_id.is_none()
+        if !job.cascade && job.synthetic.is_none() && job.command.is_none() && s.parent_id.is_none()
         {
             self.warm_index(Path::new(&s.directory)).await;
             job.agent = agent::mentioned(&self.agent_defs(Path::new(&s.directory)), text)
@@ -1093,6 +1091,9 @@ impl Kernel {
         });
         if let Some(c) = &job.command {
             data["command"] = json!({ "name": c.name, "args": c.args });
+        }
+        if job.cascade {
+            data["cascade"] = json!(true);
         }
         if let Some(s) = &job.synthetic {
             data["synthetic"] = json!(true);
@@ -1132,11 +1133,6 @@ impl Kernel {
 
     pub async fn user_shell(&self, sid: &str, command: &str, background: bool) -> Result<()> {
         self.session(sid)?;
-        if self.cascade_child(sid)? {
-            return Err(Error::Invalid(
-                "Cascade agents cannot run shell commands".into(),
-            ));
-        }
         if background && !self.can_detach(sid) {
             return Err(Error::Invalid(
                 "This session cannot detach a shell command".into(),
@@ -2096,6 +2092,7 @@ fn recover(store: &mut Store, resumed: &HashSet<String>) -> Result<Vec<(String, 
                         .and_then(Value::as_str)
                         .map(str::to_owned),
                     command: e.data.get("command").and_then(invocation),
+                    cascade: e.data.get("cascade") == Some(&json!(true)),
                     synthetic: (e.data.get("synthetic") == Some(&json!(true))).then(|| Synthetic {
                         description: e
                             .data

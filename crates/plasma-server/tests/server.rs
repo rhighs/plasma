@@ -2894,60 +2894,6 @@ async fn background_shell_cancellation_is_scoped_to_its_task_over_http() -> Test
 }
 
 #[tokio::test]
-async fn read_only_cascade_session_rejects_both_shell_modes_over_http() -> Test {
-    const SID: &str = "ses_read_only";
-    let h = Harness::boot_with_store(
-        vec![],
-        None,
-        Default::default(),
-        Bodies::default(),
-        |_| {},
-        |data, work| {
-            let mut store = plasma_store::Store::open(data)?;
-            store.append(vec![plasma_store::NewEvent {
-                id: "cascade-child-created".into(),
-                aggregate_id: SID.into(),
-                kind: plasma_store::kind::SESSION_CREATED.into(),
-                version: 1,
-                data: json!({
-                    "title": "Read-only Cascade child",
-                    "directory": work,
-                    "cascade_read_only": true,
-                }),
-            }])?;
-            Ok(())
-        },
-    )
-    .await?;
-    let result = async {
-        for field in ["command", "backgroundCommand"] {
-            let (code, body) = tokio::time::timeout(
-                WAIT,
-                status(
-                    &h,
-                    Method::POST,
-                    &format!("api/session/{SID}/shell"),
-                    Some(json!({(field): "printf denied > shell-denied"})),
-                ),
-            )
-            .await??;
-            assert_eq!(code, 400, "{field}: {body}");
-            assert_eq!(body["message"], "Cascade agents cannot run shell commands");
-        }
-        assert!(!h.work.join("shell-denied").exists());
-        assert!(
-            tokio::time::timeout(WAIT, h.client.tasks(SID))
-                .await??
-                .is_empty()
-        );
-        Ok(())
-    }
-    .await;
-    h.shutdown().await;
-    result
-}
-
-#[tokio::test]
 async fn a_full_session_queue_does_not_block_another_sessions_shell() -> Test {
     let h = Harness::start_with(vec![hang("holding the turn")], |cfg| cfg.queue = 1).await?;
     let result = async {

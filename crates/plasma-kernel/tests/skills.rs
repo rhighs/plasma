@@ -74,7 +74,7 @@ fn personal_roots_rank_plasma_before_claude_and_skip_synced_and_plain_folders() 
     let work = t.root.join("work");
     std::fs::create_dir_all(&work)?;
     let idx = t.index(&work);
-    assert_eq!(names(&idx), ["review", "init", "shared", "apte"]);
+    assert_eq!(names(&idx), ["review", "init", "cascade", "shared", "apte"]);
     assert_eq!(desc(&idx, "shared"), "plasma");
     assert_eq!(origin(&idx, "apte"), Some(Origin::Global));
     assert!(
@@ -115,7 +115,7 @@ fn symlinked_skill_folders_are_followed_and_deduplicated_by_real_path() -> Test 
     let idx = t.index(&t.root);
     #[cfg(unix)]
     {
-        assert_eq!(names(&idx), ["review", "init", "mine", "ext"]);
+        assert_eq!(names(&idx), ["review", "init", "cascade", "mine", "ext"]);
         assert_eq!(desc(&idx, "ext"), "external");
         assert!(idx.warnings.is_empty(), "{:?}", idx.warnings);
     }
@@ -152,6 +152,7 @@ fn project_roots_walk_to_the_repository_root_nearest_first_and_personal_wins() -
         [
             "review",
             "init",
+            "cascade",
             "both",
             "near",
             "root-plasma",
@@ -197,7 +198,7 @@ fn commands_merge_into_skills_with_directories_as_namespaces() -> Test {
     let idx = t.index(&t.root.join("repo"));
     assert_eq!(
         names(&idx),
-        ["review", "init", "ship", "deploy:prod", "lint"]
+        ["review", "init", "cascade", "ship", "deploy:prod", "lint"]
     );
     assert_eq!(desc(&idx, "ship"), "the skill");
     assert_eq!(desc(&idx, "deploy:prod"), "Deploy to prod.");
@@ -260,6 +261,7 @@ fn a_plugin_shaped_skill_folder_is_a_plugin_named_for_the_folder() -> Test {
         [
             "review",
             "init",
+            "cascade",
             "superflow",
             "plan",
             "superflow:brainstorm",
@@ -369,6 +371,7 @@ fn installed_claude_code_plugins_are_read_from_installed_plugins_json() -> Test 
         [
             "review",
             "init",
+            "cascade",
             "sf:helper",
             "sf:renamed",
             "sf:superflow",
@@ -447,6 +450,7 @@ fn plasma_plugins_use_the_manifest_name_else_the_folder() -> Test {
         [
             "review",
             "init",
+            "cascade",
             "Fancy-Name-x:Fancy-Name-x",
             "tools:lint",
             "tools:fmt"
@@ -467,7 +471,7 @@ fn a_missing_or_malformed_plugin_index_warns_and_skips_only_that_source() -> Tes
     ] {
         installed(&t, bad)?;
         let idx = t.index(&t.root);
-        assert_eq!(names(&idx), ["review", "init", "mine"]);
+        assert_eq!(names(&idx), ["review", "init", "cascade", "mine"]);
         assert_eq!(idx.warnings.len(), 1, "{bad}: {:?}", idx.warnings);
     }
     Ok(())
@@ -567,9 +571,12 @@ fn only_small_regular_files_are_read_and_a_link_loop_ends() -> Test {
     }
     let idx = t.index(&t.root);
     #[cfg(unix)]
-    assert_eq!(names(&idx), ["review", "init", "ok", "a", "sub:s"]);
+    assert_eq!(
+        names(&idx),
+        ["review", "init", "cascade", "ok", "a", "sub:s"]
+    );
     #[cfg(not(unix))]
-    assert_eq!(names(&idx), ["review", "init", "ok", "a"]);
+    assert_eq!(names(&idx), ["review", "init", "cascade", "ok", "a"]);
     let warned = |what: &str| idx.warnings.iter().any(|w| w.contains(what));
     assert!(warned("big/SKILL.md: over 1 MiB"), "{:?}", idx.warnings);
     #[cfg(unix)]
@@ -634,7 +641,7 @@ fn invalid_names_are_skipped_with_a_warning_and_the_directory_name_invokes_a_ren
         "---\nname: Check Release\ndescription: d\n---\nX",
     )?;
     let idx = t.index(&t.root);
-    assert_eq!(names(&idx), ["review", "init", "Check Release"]);
+    assert_eq!(names(&idx), ["review", "init", "cascade", "Check Release"]);
     assert_eq!(idx.warnings.len(), 4, "{:?}", idx.warnings);
     assert_eq!(
         idx.find("checks").map(|s| s.name.as_str()),
@@ -667,7 +674,7 @@ fn frontmatter_flags_decide_who_may_invoke_a_skill() -> Test {
         "---\nname: \"oops\ndisable-model-invocation: true\n---\nBody wins.",
     )?;
     let idx = t.index(&t.root);
-    let model: Vec<&str> = idx.for_model().map(|s| s.name.as_str()).collect();
+    let model: Vec<&str> = idx.loadable(true, false).map(|s| s.name.as_str()).collect();
     assert_eq!(model, ["broken", "model-only", "open"]);
     let user: Vec<&str> = idx
         .skills
@@ -688,7 +695,7 @@ fn the_index_follows_new_edited_and_removed_skills_without_a_restart() -> Test {
     std::fs::create_dir_all(&work)?;
     let first = t.index(&work);
     assert!(first.fresh());
-    assert_eq!(names(&first), ["review", "init"]);
+    assert_eq!(names(&first), ["review", "init", "cascade"]);
 
     let file = t.file(
         "home/.claude/skills/new/SKILL.md",
@@ -737,7 +744,7 @@ fn the_listing_keeps_every_name_and_drops_descriptions_from_the_end_over_budget(
         "---\ndescription: gamma text\n---\nX",
     )?;
     let idx = t.index(&t.root);
-    let (d, _) = skills::spec(idx.for_model(), 10_000);
+    let (d, _) = skills::spec(idx.loadable(true, false), 10_000);
     assert!(
         d.contains("\n- a: alpha text when alpha\n- b: beta text\n- c: gamma text"),
         "{d}"
@@ -745,16 +752,19 @@ fn the_listing_keeps_every_name_and_drops_descriptions_from_the_end_over_budget(
     let head = "Load a skill: instructions for a task. Use one when the task matches its description. Skills:";
     let names_only = head.len() + "\n- a\n- b\n- c".len();
     let (tight, _) = skills::spec(
-        idx.for_model(),
+        idx.loadable(true, false),
         names_only + ": alpha text when alpha".len(),
     );
     assert_eq!(
         tight,
         format!("{head}\n- a: alpha text when alpha\n- b\n- c")
     );
-    let (none, _) = skills::spec(idx.for_model(), 0);
+    let (none, _) = skills::spec(idx.loadable(true, false), 0);
     assert_eq!(none, format!("{head}\n…and 3 more"));
-    let (names, _) = skills::spec(idx.for_model(), head.len() + "\n- a\n- b\n- c".len());
+    let (names, _) = skills::spec(
+        idx.loadable(true, false),
+        head.len() + "\n- a\n- b\n- c".len(),
+    );
     assert_eq!(names, format!("{head}\n- a\n- b\n- c"));
     Ok(())
 }
@@ -770,7 +780,7 @@ fn names_count_against_the_listing_budget_and_the_rest_is_counted() -> Test {
     }
     let idx = t.index(&t.root);
     for budget in [130, 150, 400, 5_000] {
-        let (d, _) = skills::spec(idx.for_model(), budget);
+        let (d, _) = skills::spec(idx.loadable(true, false), budget);
         assert!(d.len() <= budget, "{} chars over {budget}", d.len());
         let shown = d.matches("\n- n").count();
         match d.rsplit_once("\n…and ") {
@@ -781,7 +791,7 @@ fn names_count_against_the_listing_budget_and_the_rest_is_counted() -> Test {
             None => assert_eq!(shown, 10, "{d}"),
         }
     }
-    let (all, _) = skills::spec(idx.for_model(), 5_000);
+    let (all, _) = skills::spec(idx.loadable(true, false), 5_000);
     assert!(!all.contains("more") && all.contains("\n- n9: d"));
     Ok(())
 }
@@ -794,7 +804,7 @@ fn hidden_characters_never_reach_the_listing() -> Test {
         "---\ndescription: \"red\u{1b}[31m \u{200b}text\u{202e}\u{e0041}\"\nwhen_to_use: \"then\\u0007 now\"\n---\nX",
     )?;
     let idx = t.index(&t.root);
-    let (d, _) = skills::spec(idx.for_model(), 5_000);
+    let (d, _) = skills::spec(idx.loadable(true, false), 5_000);
     assert!(d.ends_with("\n- a: red[31m text then now"), "{d:?}");
     let mut s = idx.find("a").ok_or("no a")?.clone();
     s.description = "x\u{1b}[2Jy\u{0}z".into();
@@ -812,7 +822,7 @@ fn a_long_description_is_capped_at_1536_characters() -> Test {
         &format!("---\ndescription: {long}\n---\nX"),
     )?;
     let idx = t.index(&t.root);
-    let (d, _) = skills::spec(idx.for_model(), 1_000_000);
+    let (d, _) = skills::spec(idx.loadable(true, false), 1_000_000);
     let line = d.lines().last().ok_or("no line")?;
     assert_eq!(line.chars().count(), "- a: ".len() + 1536);
     Ok(())
@@ -858,7 +868,7 @@ fn a_folder_over_the_listing_limit_is_skipped_whole() -> Test {
         std::fs::write(cmds.join(format!("x{i}.md")), "X")?;
     }
     let idx = t.index(&t.root.join("repo"));
-    assert_eq!(names(&idx), ["review", "init", "own"]);
+    assert_eq!(names(&idx), ["review", "init", "cascade", "own"]);
     assert!(
         idx.warnings.iter().any(|w| w.contains("over 5000 entries")),
         "{:?}",
@@ -945,5 +955,24 @@ fn a_symlinked_skill_file_is_skipped_with_a_warning() -> Test {
         "{:?}",
         idx.warnings
     );
+    Ok(())
+}
+
+#[test]
+fn the_cascade_reference_is_listed_only_for_an_opted_in_turn() -> Test {
+    let t = Tree::new()?;
+    let idx = t.index(&t.root);
+    let listed = |models, cascade| -> Vec<&str> {
+        idx.loadable(models, cascade)
+            .map(|s| s.name.as_str())
+            .collect()
+    };
+    assert!(listed(true, false).is_empty());
+    assert!(listed(false, false).is_empty());
+    assert_eq!(listed(true, true), ["cascade"]);
+    assert_eq!(listed(false, true), ["cascade"]);
+    let s = idx.find("cascade").ok_or("no cascade skill")?;
+    assert!(!s.user && !s.model);
+    assert!(s.body.contains("agent(prompt, opts?)"));
     Ok(())
 }

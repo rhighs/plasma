@@ -7,7 +7,7 @@ type R = Result<(), Box<dyn std::error::Error>>;
 /// to the planner, SQLite prefers the `(aggregate_id, aggregate_seq)` unique
 /// index and fetches every row of the aggregate to filter `type` in C — for
 /// a large session that is a full walk of its history per call, on hot paths
-/// such as the per-step cascade check. A plan test is the only device that
+/// such as a per-step lookup. A plan test is the only device that
 /// catches this: the planner's choice depends on store size, and the kind
 /// filter inside SQLite keeps a malformed unrelated event from ever reaching
 /// Rust, so behavioral tests stay green while the walk remains.

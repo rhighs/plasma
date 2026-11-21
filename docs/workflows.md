@@ -83,15 +83,22 @@ Launching a definition from the overlay asks for consent before the run starts. 
 
 An `always` answer is saved in the client's `state.toml` (mode 0600, under `$XDG_STATE_HOME/plasma/`) as project → workflow → script digest. The next launch of the same workflow in the same project starts without the dialog, while the digest still matches. If the script changes, the digest changes and the dialog opens again. Approvals saved by an earlier client, which used a 64-bit digest, never match and ask again. A built-in that has no script file gets a digest of its definition. `/approvals`, or `a` in the workflow surfaces, lists the saved approvals for the current project. `x` or `d` revokes one. See [settings](settings.md#statetoml).
 
-Only definition launches from the TUI use this dialog. Cascade asks separately through the session's question dialog.
+Only definition launches from the TUI use this dialog. A run the model starts with the `workflow` tool asks through the permission system instead (see [Cascade](#cascade)).
 
 ## Cascade
 
-Send a text prompt beginning with `cascade:`, for example `cascade: Review the caching code for stale-data risks and cite the relevant lines.` Cascade asks the session's model for a plan without offering any tools. It shows the full plan in the transcript, then asks you to approve it once or decline. Nothing runs unless you approve that plan; Cascade has no saved approval setting.
+The word `cascade` in a prompt, in any case and as a whole word (`Cascade this`, `cascade:`; not `cascading`), opts that turn in to model-written workflows. There is no session mode and no setting: the next prompt without the word is an ordinary turn. The kernel records the opt-in on the queued prompt (`prompt.queued` carries `cascade: true`), so a restart replays the turn the same way. A prompt that opts in never steers a running turn; it queues and starts its own turn.
 
-One approval starts one native workflow linked to the conversation. It runs up to four independent review or planning steps in parallel. The agents can only `read`, `glob`, and `grep`, subject to normal file permissions. They cannot edit, run commands, use network tools, or delegate. The final report includes the run ID, the agents' findings and file citations as reported by those agents, and any step failures.
+On an opted-in turn, and only then:
 
-Interrupt the turn to abandon a pending plan. After approval, use the normal workflow controls to pause, resume, or stop the run. Cascade plans cannot be saved as named workflows.
+- The kernel adds one short synthetic note before the first request: the user opted into multi-agent orchestration, use the `workflow` tool when the task benefits, load the `cascade` skill before writing a script, and state the expected size (agents, rough duration) in one line before launching. The base system prompt does not change.
+- The model is offered the `workflow` tool, and the `skill` tool lists the built-in `cascade` skill, the authoring reference for the script API, determinism and resume, `pipeline` against `parallel`, schemas, adversarial verify passes and self-contained child prompts. Any other turn has neither tool entry, so its request is byte-identical to a build without the feature.
+
+`workflow` takes `script` (inline JavaScript), `script_path` (a file, relative to the session directory) or `name` (a saved or built-in definition, resolved as the overlay does); give exactly one. Optional `args` (any JSON) becomes the script's `args`, and `resume_from` (a run id of this session that is not running) opens the new run's journal with that run's finished `agent()` calls, so edited scripts replay what did not change and run the rest. An inline script is saved to `<data>/workflows/<session id>/<id>.js`; edit that file and launch it again with `script_path`. `meta` is validated as for any definition (a pure literal with `name`, `description`, optional `phases` of `{title, detail}`), and an invalid one fails the call before anything starts.
+
+The call returns at once with `run_id`, `script_path`, `name` and `phases`. The run is an ordinary run: it shows in the live line, the overlay and the progress view, and pause, resume and stop work as usual. When it completes, fails or is cancelled, the parent session gets a task notification with the script's return value or the error, clipped as every notification is (see Task notifications in `architecture.md`).
+
+Permission: a `workflow` call asks by default, with the subject `<meta.name>: <meta.description> (phases: ...)`, so a rule can allow one workflow by name (`tool = "workflow"`, `pattern = "audit-auth*"`). Yolo allows it as usual, and a deny rule still wins.
 
 ## Ultra
 
@@ -105,7 +112,7 @@ Put a file in `.plasma/workflows/<name>.js` of any layer: `~/.plasma` (global) o
 export const meta = {
   name: "audit-auth",
   description: "Audit authentication and verify every finding",
-  phases: [{ title: "Map" }, { title: "Verify" }],
+  phases: [{ title: "Map", detail: "one agent per route" }, { title: "Verify" }],
 }
 
 phase("Map")
@@ -126,7 +133,7 @@ const checked = await parallel(
 return { found, checked }
 ```
 
-`meta` must be a pure literal. The globals:
+`meta` must be a pure literal; a phase's optional `detail` is shown with it. The globals:
 
 | Call | What it does |
 |---|---|
