@@ -34,6 +34,21 @@ struct Flow {
     cascade_turn: Option<String>,
 }
 
+impl Flow {
+    async fn worktree(
+        &self,
+        call: &AgentCall,
+    ) -> std::result::Result<wf::worktree::Worktree, String> {
+        let dir = self
+            .k
+            .session(&self.sid)
+            .map_err(|e| e.to_string())?
+            .directory;
+        let root = self.k.inner.dir.join("worktrees");
+        wf::worktree::create(&root, Path::new(&dir), &call.run_id, &call.key).await
+    }
+}
+
 impl wf::Runner for Flow {
     fn agent(
         &self,
@@ -41,9 +56,15 @@ impl wf::Runner for Flow {
         cancel: CancellationToken,
     ) -> BoxFuture<'_, std::result::Result<AgentOut, String>> {
         async move {
-            if call.isolation.is_some() {
-                return Err("Workflow agent isolation is unsupported".into());
-            }
+            let wt = match call.isolation.as_deref() {
+                None => None,
+                Some("worktree") => Some(self.worktree(&call).await?),
+                Some(other) => {
+                    return Err(format!(
+                        "Workflow agent isolation `{other}` is unsupported; use \"worktree\""
+                    ));
+                }
+            };
             let prompt = match &call.schema {
                 Some(s) => format!(
                     "{}\n\nReply with only a JSON object matching this JSON Schema:\n{s}",
@@ -57,6 +78,7 @@ impl wf::Runner for Flow {
                 prompt,
                 model: call.model,
                 call_id: None,
+                dir: wt.as_ref().map(|w| w.dir.display().to_string()),
             };
             let run = async {
                 let (t, token) = self
@@ -87,9 +109,25 @@ impl wf::Runner for Flow {
             } else {
                 run.await
             }
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string());
+            let kept = match &wt {
+                Some(w) => wf::worktree::settle(w)
+                    .await
+                    .unwrap_or(true)
+                    .then(|| w.clone()),
+                None => None,
+            };
+            let note = |e: String| match &kept {
+                Some(w) => format!(
+                    "{e}\nworktree kept at {} on branch {}",
+                    w.path.display(),
+                    w.branch
+                ),
+                None => e,
+            };
+            let r = r.map_err(note)?;
             if r.status != "completed" {
-                return Err(r.error.unwrap_or(r.status));
+                return Err(note(r.error.unwrap_or(r.status)));
             }
             Ok(AgentOut {
                 text: r.text,
@@ -101,6 +139,7 @@ impl wf::Runner for Flow {
                     output: r.usage.output,
                     cost: r.cost,
                 },
+                worktree: kept,
             })
         }
         .boxed()
@@ -344,6 +383,25 @@ impl Kernel {
             Ok(out)
         })
         .await
+    }
+
+    /// Removes the worktrees the runs of a session kept.
+    pub(crate) async fn drop_worktrees(&self, sid: &str) {
+        let sid = sid.to_owned();
+        let runs = self
+            .query(move |r| {
+                Ok(r.aggregate_of(&sid, &[kind::WORKFLOW_LINKED])?
+                    .iter()
+                    .filter_map(|e| e.data.get("run_id").and_then(Value::as_str))
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>())
+            })
+            .await
+            .unwrap_or_default();
+        let root = self.inner.dir.join("worktrees");
+        for run in runs {
+            wf::worktree::remove_run(&root, &run).await;
+        }
     }
 
     pub async fn workflow(&self, run_id: &str) -> Result<Option<Detail>> {

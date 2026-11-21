@@ -7487,3 +7487,299 @@ fn a_stored_task_of_the_build_agent_has_no_agent_type() -> Test {
     assert_eq!(old(json!("reviewer"))?.agent.as_deref(), Some("reviewer"));
     Ok(())
 }
+
+fn git(dir: &Path, args: &[&str]) -> Result<String, Box<dyn std::error::Error>> {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+        .args([
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+        ])
+        .args(args)
+        .output()?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).into_owned().into());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+fn repo(e: &Env) -> Result<(), Box<dyn std::error::Error>> {
+    git(&e.work, &["init", "-q"])?;
+    std::fs::write(e.work.join("f.txt"), "base\n")?;
+    git(&e.work, &["add", "."])?;
+    git(&e.work, &["commit", "-q", "-m", "base"])?;
+    Ok(())
+}
+
+fn isolated(opts: &str) -> Result<plasma_workflow::Def, String> {
+    Ok(plasma_workflow::Def {
+        source: plasma_workflow::Source::Dynamic,
+        path: None,
+        script: plasma_workflow::parse(&format!(
+            "export const meta = {{ name: 'iso', description: 'Isolated agent' }};\n\
+             return await agent('Change a file', {opts});"
+        ))?,
+    })
+}
+
+fn write_change(last: &str) -> Vec<Script> {
+    vec![
+        tool(
+            "call_w",
+            "write",
+            json!({"path": "change.txt", "content": "new\n"}),
+        ),
+        text(last),
+    ]
+}
+
+fn yolo(e: &Env, url: &str) -> Config {
+    let mut c = cfg(&e.data, url);
+    c.rules.set_yolo(true);
+    c
+}
+
+#[tokio::test]
+async fn a_worktree_agent_that_changes_a_file_keeps_its_worktree_and_branch() -> Test {
+    let e = env()?;
+    repo(&e)?;
+    let (url, _) = serve(write_change("changed")).await?;
+    let (k, sid, mut rx) = open(&e, yolo(&e, &url)).await?;
+    let run = k
+        .start_workflow(&sid, isolated(r#"{ isolation: "worktree" }"#)?, None)
+        .await?;
+    until_in(&mut rx, &run.run.id, plasma_workflow::kind::COMPLETED).await?;
+    let detail = k.workflow(&run.run.id).await?.ok_or("missing run")?;
+    assert_eq!(detail.run.status, plasma_workflow::Status::Completed);
+    let wts = e.data.join("worktrees").join(&run.run.id);
+    let kept: Vec<_> = std::fs::read_dir(&wts)?.collect::<Result<_, _>>()?;
+    assert_eq!(kept.len(), 1);
+    let path = kept[0].path();
+    let branch = format!(
+        "plasma-{}-{}",
+        run.run.id,
+        kept[0].file_name().to_string_lossy()
+    );
+    assert_eq!(std::fs::read_to_string(path.join("change.txt"))?, "new\n");
+    assert!(!e.work.join("change.txt").exists());
+    let listed = git(
+        &e.work,
+        &["branch", "--list", "--format=%(refname:short)", &branch],
+    )?;
+    assert_eq!(listed, branch);
+    let result = detail.run.result.ok_or("no result")?;
+    assert_eq!(
+        result,
+        json!(format!(
+            "changed\n\nWorktree: {} (branch {branch})",
+            path.display()
+        ))
+    );
+    let tasks = k.tasks(&sid).await?;
+    let child = k.reader().await?.session(&tasks[0].session_id)?.val;
+    assert_eq!(
+        Path::new(&child.ok_or("no child")?.directory),
+        path.as_path()
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_worktree_schema_result_carries_the_worktree_beside_it() -> Test {
+    let e = env()?;
+    repo(&e)?;
+    let (url, _) = serve(write_change(r#"{"ok": true}"#)).await?;
+    let (k, sid, mut rx) = open(&e, yolo(&e, &url)).await?;
+    let run = k
+        .start_workflow(
+            &sid,
+            isolated(r#"{ isolation: "worktree", schema: { type: "object", properties: { ok: { type: "boolean" } } } }"#)?,
+            None,
+        )
+        .await?;
+    until_in(&mut rx, &run.run.id, plasma_workflow::kind::COMPLETED).await?;
+    let detail = k.workflow(&run.run.id).await?.ok_or("missing run")?;
+    let result = detail.run.result.ok_or("no result")?;
+    assert_eq!(result["ok"], true);
+    let path = result["worktree"]["path"].as_str().ok_or("no path")?;
+    assert!(Path::new(path).join("change.txt").exists());
+    assert!(
+        result["worktree"]["branch"]
+            .as_str()
+            .is_some_and(|b| b.starts_with("plasma-"))
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_worktree_agent_that_changes_nothing_leaves_no_worktree_or_branch() -> Test {
+    let e = env()?;
+    repo(&e)?;
+    let (url, _) = serve(vec![text("nothing to do")]).await?;
+    let (k, sid, mut rx) = open(&e, yolo(&e, &url)).await?;
+    let run = k
+        .start_workflow(&sid, isolated(r#"{ isolation: "worktree" }"#)?, None)
+        .await?;
+    until_in(&mut rx, &run.run.id, plasma_workflow::kind::COMPLETED).await?;
+    let detail = k.workflow(&run.run.id).await?.ok_or("missing run")?;
+    assert_eq!(detail.run.result, Some(json!("nothing to do")));
+    assert!(!e.data.join("worktrees").join(&run.run.id).exists());
+    assert_eq!(git(&e.work, &["branch", "--list", "plasma-*"])?, "");
+    assert_eq!(git(&e.work, &["worktree", "list"])?.lines().count(), 1);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn replaying_a_worktree_run_reuses_the_journal_and_creates_no_second_worktree() -> Test {
+    let e = env()?;
+    repo(&e)?;
+    let (url, bodies) = serve(write_change("changed")).await?;
+    let (k, sid, mut rx) = open(&e, yolo(&e, &url)).await?;
+    let run = k
+        .start_workflow(&sid, isolated(r#"{ isolation: "worktree" }"#)?, None)
+        .await?;
+    let id = run.run.id;
+    until_in(&mut rx, &id, plasma_workflow::kind::COMPLETED).await?;
+    let first = k.workflow(&id).await?.ok_or("missing run")?.run.result;
+    assert!(k.continue_workflow(&id).await?);
+    until_in(&mut rx, &id, plasma_workflow::kind::COMPLETED).await?;
+    let again = k.workflow(&id).await?.ok_or("missing run")?.run.result;
+    assert_eq!(first, again);
+    assert_eq!(bodies_of(&bodies)?.len(), 2);
+    assert_eq!(
+        std::fs::read_dir(e.data.join("worktrees").join(&id))?.count(),
+        1
+    );
+    assert_eq!(
+        git(&e.work, &["branch", "--list", "plasma-*"])?
+            .lines()
+            .count(),
+        1
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_worktree_agent_outside_a_git_repository_fails_with_a_clear_error() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![text("unexpected")]).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    let run = k
+        .start_workflow(&sid, isolated(r#"{ isolation: "worktree" }"#)?, None)
+        .await?;
+    until_in(&mut rx, &run.run.id, plasma_workflow::kind::FAILED).await?;
+    let detail = k.workflow(&run.run.id).await?.ok_or("missing run")?;
+    assert!(
+        detail
+            .run
+            .error
+            .as_deref()
+            .is_some_and(|m| m.contains("needs a git repository")),
+        "{detail:?}"
+    );
+    assert!(bodies_of(&bodies)?.is_empty());
+    assert!(!e.data.join("worktrees").exists());
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn other_isolation_values_stay_rejected() -> Test {
+    let e = env()?;
+    repo(&e)?;
+    let (url, _) = serve(vec![text("unexpected")]).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    let run = k
+        .start_workflow(&sid, isolated(r#"{ isolation: "remote" }"#)?, None)
+        .await?;
+    until_in(&mut rx, &run.run.id, plasma_workflow::kind::FAILED).await?;
+    let detail = k.workflow(&run.run.id).await?.ok_or("missing run")?;
+    assert!(
+        detail
+            .run
+            .error
+            .as_deref()
+            .is_some_and(|m| m.contains("`remote` is unsupported")),
+        "{detail:?}"
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn deleting_the_session_removes_worktrees_but_keeps_the_branches_holding_work() -> Test {
+    let e = env()?;
+    repo(&e)?;
+    let (url, _) = serve(write_change("changed")).await?;
+    let (k, sid, mut rx) = open(&e, yolo(&e, &url)).await?;
+    let run = k
+        .start_workflow(&sid, isolated(r#"{ isolation: "worktree" }"#)?, None)
+        .await?;
+    until_in(&mut rx, &run.run.id, plasma_workflow::kind::COMPLETED).await?;
+    let wts = e.data.join("worktrees").join(&run.run.id);
+    assert!(wts.exists());
+    assert_eq!(
+        git(&e.work, &["branch", "--list", "plasma-*"])?
+            .lines()
+            .count(),
+        1
+    );
+    k.delete(&sid).await?;
+    assert!(!wts.exists());
+    let branch = git(
+        &e.work,
+        &["branch", "--list", "--format=%(refname:short)", "plasma-*"],
+    )?;
+    assert!(branch.starts_with("plasma-"), "{branch}");
+    assert_eq!(
+        git(&e.work, &["show", &format!("{branch}:change.txt")])?,
+        "new"
+    );
+    let subject = git(&e.work, &["log", "-1", "--format=%s", &branch])?;
+    assert!(
+        subject.starts_with("wip: plasma workflow agent "),
+        "{subject}"
+    );
+    assert_eq!(git(&e.work, &["worktree", "list"])?.lines().count(), 1);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_worktree_agent_reports_the_worktree_it_kept() -> Test {
+    let e = env()?;
+    repo(&e)?;
+    let fail = Script {
+        head: "HTTP/1.1 400 Bad Request\r\ncontent-type: text/plain\r\ncontent-length: 4\r\nconnection: close\r\n\r\n",
+        chunks: vec!["nope".into()],
+        hang: false,
+    };
+    let (url, _) = serve(vec![write_change("unused").remove(0), fail]).await?;
+    let (k, sid, mut rx) = open(&e, yolo(&e, &url)).await?;
+    let run = k
+        .start_workflow(&sid, isolated(r#"{ isolation: "worktree" }"#)?, None)
+        .await?;
+    until_in(&mut rx, &run.run.id, plasma_workflow::kind::FAILED).await?;
+    let detail = k.workflow(&run.run.id).await?.ok_or("missing run")?;
+    let error = detail.run.error.ok_or("no error")?;
+    let kept = std::fs::read_dir(e.data.join("worktrees").join(&run.run.id))?
+        .next()
+        .ok_or("no worktree")??
+        .path();
+    assert!(
+        error.contains(&format!("worktree kept at {}", kept.display())),
+        "{error}"
+    );
+    assert!(error.contains("on branch plasma-"), "{error}");
+    assert!(kept.join("change.txt").exists());
+    k.shutdown().await;
+    Ok(())
+}

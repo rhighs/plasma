@@ -89,6 +89,8 @@ pub struct AgentSpec {
     pub prompt: String,
     pub model: Option<String>,
     pub call_id: Option<String>,
+    /// The child's working directory; the parent's when `None`.
+    pub dir: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -275,6 +277,7 @@ impl Kernel {
                 Some(_) => return Err(plasma_tools::Error::Args("model must be a string".into())),
             },
             call_id: Some(call_id.to_owned()),
+            dir: None,
         };
         let bg = input.get("run_in_background").and_then(Value::as_bool) == Some(true);
         self.delegate(parent, spec, bg, cancel).await
@@ -467,7 +470,7 @@ impl Kernel {
         let child = self
             .create(NewSession {
                 title: spec.description.clone(),
-                directory: p.directory,
+                directory: spec.dir.clone().unwrap_or(p.directory),
                 model: model.clone(),
                 agent: def.map(|d| d.name.clone()),
                 parent_id: Some(parent.to_owned()),
@@ -1036,6 +1039,7 @@ mod tests {
             prompt: "p".into(),
             model: None,
             call_id: None,
+            dir: None,
         };
         assert!(
             k.start_task(&sid, spec, None, true, None, false)

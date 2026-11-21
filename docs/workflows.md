@@ -130,7 +130,7 @@ return { found, checked }
 
 | Call | What it does |
 |---|---|
-| `agent(prompt, opts?)` | Runs one subagent task and returns its final text, or the parsed JSON when `opts.schema` (an object JSON Schema) is given. Options: `label`, `phase`, `subagent_type`, `model`, `effort`, `isolation`, `schema`. |
+| `agent(prompt, opts?)` | Runs one subagent task and returns its final text, or the parsed JSON when `opts.schema` (an object JSON Schema) is given. Options: `label`, `phase`, `subagent_type`, `model`, `effort`, `isolation` (`"worktree"`, see below), `schema`. |
 | `parallel([...thunks])` | Runs functions concurrently and returns their results in order. Pass functions, not promises. |
 | `pipeline(items, ...stages)` | Streams each item through the stages with no barrier between stages; a stage gets `(previous, item, index)`, and `null` drops the item. |
 | `phase(title)` | Marks the start of a phase; later `agent()` calls belong to it. |
@@ -151,6 +151,12 @@ strings (`null` or leaving them out means unset); any other type rejects the
 `agent()` call with the error "agent() option `model` must be a string". Invalid or
 unsupported explicit model/effort choices fail before a child starts. The parent
 session's settings do not change.
+
+### Worktree isolation
+
+`agent(prompt, { isolation: "worktree" })` runs the child in its own git worktree, so parallel agents that write code do not collide. The call creates a worktree on a new branch `plasma-<run>-<call>` from the HEAD of the repository holding the session's directory, under `<data>/worktrees/<run>/<call>`, and the child session works there (in the same subdirectory when the session started in one). Outside a git repository, in one without a commit, or when the session's subdirectory is missing at HEAD, the call fails with an error. Any other `isolation` value is rejected.
+
+When the child completes with no changes and no commits beyond its base, the worktree and branch are removed. Otherwise they are kept (a child that fails or is cancelled after leaving changes reports the kept path and branch in its error), and the result says where: a text result gains a trailing `Worktree: <path> (branch <branch>)` line, and a `schema` result gains a `worktree: {path, branch}` field beside the reply. The journal stores that result, so resume and restart replay it without creating another worktree; a call interrupted mid-run reuses its worktree when it runs again. Deleting the session commits any uncommitted work in a kept worktree (untracked files included) as `wip: plasma workflow agent <call>` on its branch, removes the worktree directory, and keeps every branch with commits beyond its base; only a branch equal to its base is deleted. Find the kept branches with `git branch --list 'plasma-*'`, then merge or delete them yourself.
 
 ### Endurance host effects
 
@@ -181,7 +187,7 @@ The installed `endurance` executable must support `--input -` and `--json`. Plas
 
 Host effects have separate durable `workflow.effect.started`, `finished`, `failed` and `cancelled` events. Keys hash the operation and canonical args plus an occurrence number, independent of agent steps. Finished responses replay without a CLI call and do not add agents, tokens or model cost. Interrupted or failed reports may retry only with the same supplied idempotency key; snapshot retries rely on Endurance's content hash, and identity is a read. Keep keys unique per intended report and stable across resume. There is no distributed transaction: a remote write may finish before Plasma records its response, so Endurance's idempotency guarantee is required.
 
-Pause drains in-flight host effects and stops before the next uncached effect; cancellation kills and waits for the CLI child. Calls have a 30-second timeout, 256 KiB JSON input limit, 1 MiB limit each for stdout and stderr, and a 1,000-call cap per execution. CLI failures return status rather than potentially sensitive diagnostic output. Arguments and successful responses are journaled locally, so do not include credentials. This is not an arbitrary shell or HTTP bridge. Host effects do not imply governed leases, and `agent({isolation: ...})` remains explicitly unsupported by the native runner.
+Pause drains in-flight host effects and stops before the next uncached effect; cancellation kills and waits for the CLI child. Calls have a 30-second timeout, 256 KiB JSON input limit, 1 MiB limit each for stdout and stderr, and a 1,000-call cap per execution. CLI failures return status rather than potentially sensitive diagnostic output. Arguments and successful responses are journaled locally, so do not include credentials. This is not an arbitrary shell or HTTP bridge. Host effects do not imply governed leases.
 
 ## Tasks
 

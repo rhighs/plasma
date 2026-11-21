@@ -716,10 +716,16 @@ fn canonical(v: &Value) -> Value {
 
 fn answer(c: &AgentCall, out: &AgentOut) -> Result<Value, String> {
     let Some(s) = &c.schema else {
-        return Ok(Value::String(out.text.clone()));
+        return Ok(Value::String(match &out.worktree {
+            Some(w) => format!("{}\n\n{}", out.text, w.note()),
+            None => out.text.clone(),
+        }));
     };
-    let v = schema::reply(out.json.as_ref(), &out.text)?;
+    let mut v = schema::reply(out.json.as_ref(), &out.text)?;
     schema::validate(s, &v)?;
+    if let (Some(w), Value::Object(m)) = (&out.worktree, &mut v) {
+        m.insert("worktree".into(), w.json());
+    }
     Ok(v)
 }
 

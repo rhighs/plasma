@@ -807,6 +807,7 @@ impl Kernel {
         if let Some(t) = task {
             let _ = t.await;
         }
+        self.drop_worktrees(sid).await;
         let deleted = self
             .append(vec![ev(sid, kind::SESSION_DELETED, json!({}))])
             .await;

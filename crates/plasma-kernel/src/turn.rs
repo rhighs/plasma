@@ -1910,6 +1910,7 @@ impl Kernel {
             prompt: text.to_owned(),
             model: None,
             call_id: Some(call.id.clone()),
+            dir: None,
         };
         let res = self.delegate(sid, spec, false, cancel).await;
         let interrupted = cancel.is_cancelled();

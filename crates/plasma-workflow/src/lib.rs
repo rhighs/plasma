@@ -7,6 +7,7 @@ mod js;
 mod project;
 mod run;
 mod schema;
+pub mod worktree;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -101,6 +102,8 @@ pub struct AgentOut {
     pub task_id: Option<String>,
     pub session_id: Option<String>,
     pub usage: Usage,
+    /// The kept worktree of an `isolation: "worktree"` call.
+    pub worktree: Option<worktree::Worktree>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
