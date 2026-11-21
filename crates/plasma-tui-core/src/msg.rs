@@ -200,6 +200,15 @@ pub enum Msg {
     WorkflowActionFailed {
         message: String,
     },
+    /// Ask whether to stop these subagents, named by `label`.
+    AskStop {
+        tasks: Vec<String>,
+        label: String,
+    },
+    /// The answer to the stop question; only `y` is a yes.
+    AnswerStop {
+        yes: bool,
+    },
     /// A `workflow.get` response.
     WorkflowLoaded(Box<WorkflowDetail>),
     /// Open one run in the progress view.
@@ -580,6 +589,10 @@ pub enum Effect {
     },
     RestartTask {
         task_id: String,
+    },
+    /// Cancel these tasks, each through `task.cancel`.
+    CancelTasks {
+        task_ids: Vec<String>,
     },
     /// Copy a run's script into a scope. The server owns the destination
     /// and refuses a symlinked target.

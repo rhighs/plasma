@@ -183,6 +183,7 @@ pub fn key_context(state: &AppState, popup: bool, workflow: WorkflowInput) -> Ke
         draft_empty: state.composer.draft().is_empty(),
         shell: state.composer.mode() == plasma_tui_core::Mode::Shell,
         workflow,
+        stop_ask: state.stop_ask.is_some(),
     }
 }
 
@@ -1348,6 +1349,33 @@ impl Runtime {
             Action::OpenPalette => self.push(Overlay::Palette),
             Action::OpenWorkflows => self.push(Overlay::Workflows),
             Action::OpenHelp => self.push(Overlay::Help),
+            Action::StopAgent => {
+                let panel = agents::panel(&self.state);
+                let row = self
+                    .view
+                    .agent_index(&panel)
+                    .and_then(|idx| panel.agents.get(idx));
+                self.send(Msg::AskStop {
+                    tasks: row
+                        .and_then(agents::AgentRow::stoppable)
+                        .map(|id| vec![id.to_owned()])
+                        .unwrap_or_default(),
+                    label: row.map(|row| row.name.clone()).unwrap_or_default(),
+                });
+            }
+            Action::StopAgents => {
+                let tasks: Vec<String> = agents::panel(&self.state)
+                    .agents
+                    .iter()
+                    .filter_map(|row| row.stoppable().map(str::to_owned))
+                    .collect();
+                let label = match tasks.len() {
+                    1 => "1 subagent".to_owned(),
+                    n => format!("{n} subagents"),
+                };
+                self.send(Msg::AskStop { tasks, label });
+            }
+            Action::StopAnswer(yes) => self.send(Msg::AnswerStop { yes }),
             Action::Back => {
                 if self.view.popup.take().is_some() || self.view.agent_focus.take().is_some() {
                     self.dirty = true;

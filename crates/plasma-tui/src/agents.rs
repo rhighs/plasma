@@ -43,6 +43,15 @@ pub struct AgentRow {
     pub current: bool,
 }
 
+impl AgentRow {
+    /// The task a stop acts on: a subagent that has not ended. An attached
+    /// session is not one; cancelling its task only stops following it.
+    pub fn stoppable(&self) -> Option<&str> {
+        let id = self.task_id.as_deref()?;
+        (!self.resumed && !finished(self.status)).then_some(id)
+    }
+}
+
 /// The agents of the active session that still run, as a tree in start
 /// order.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -100,13 +109,16 @@ fn live(status: TaskStatus) -> bool {
     matches!(status, TaskStatus::Running | TaskStatus::Waiting)
 }
 
+/// Waiting for a place or for the session's current work, not yet running.
+fn queued(status: TaskStatus) -> bool {
+    matches!(
+        status,
+        TaskStatus::Pending | TaskStatus::Ready | TaskStatus::Blocked
+    )
+}
+
 fn visible(task: &TaskInfo) -> bool {
-    live(task.status)
-        || (task.kind.as_deref() == Some("resumed")
-            && matches!(
-                task.status,
-                TaskStatus::Pending | TaskStatus::Ready | TaskStatus::Blocked
-            ))
+    live(task.status) || queued(task.status)
 }
 
 /// Collect the main session and its tree, even when viewing a child.
@@ -358,14 +370,7 @@ pub fn window(panel: &AgentPanel, focus: Option<usize>, scroll: Option<usize>) -
     let anchor = panel
         .agents
         .iter()
-        .rposition(|agent| {
-            live(agent.status)
-                || (agent.resumed
-                    && matches!(
-                        agent.status,
-                        TaskStatus::Pending | TaskStatus::Ready | TaskStatus::Blocked
-                    ))
-        })
+        .rposition(|agent| live(agent.status) || queued(agent.status))
         .map_or(count, |index| index + 1);
     let end = anchor.max(room.min(count));
     let start = end.saturating_sub(room);
@@ -509,12 +514,7 @@ fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> L
             format!("{separator}needs you · enter"),
             theme.style(TextRole::Waiting),
         ));
-    } else if agent.resumed
-        && matches!(
-            agent.status,
-            TaskStatus::Pending | TaskStatus::Blocked | TaskStatus::Ready
-        )
-    {
+    } else if queued(agent.status) {
         let label = if agent.status == TaskStatus::Blocked {
             "blocked · waiting for current work"
         } else {
@@ -523,6 +523,11 @@ fn row(agent: &AgentRow, focused: bool, now: f64, width: u16, theme: Theme) -> L
         spans.push(Span::styled(
             format!("{separator}{label}"),
             theme.style(role),
+        ));
+    } else if agent.status == TaskStatus::Cancelled {
+        spans.push(Span::styled(
+            format!("{separator}stopped"),
+            theme.style(TextRole::Faint),
         ));
     } else if let Some(activity) = &agent.activity {
         spans.push(Span::styled(

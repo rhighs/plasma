@@ -273,7 +273,8 @@ pub struct KeyContext {
     pub guard: bool,
     /// The active session has a turn in flight.
     pub running: bool,
-    /// The agent panel has keyboard focus, so escape leaves it.
+    /// The agent panel has keyboard focus, so escape leaves it and `x` and
+    /// `X` stop agents.
     pub agents: bool,
     /// The active session was opened from a parent, so escape returns to it.
     pub child: bool,
@@ -282,6 +283,8 @@ pub struct KeyContext {
     pub shell: bool,
     /// The workflow surface that owns input.
     pub workflow: WorkflowInput,
+    /// A stop waits for its answer: the next key gives it.
+    pub stop_ask: bool,
 }
 
 impl KeyContext {
@@ -315,6 +318,12 @@ pub enum Action {
     OpenPalette,
     OpenWorkflows,
     OpenHelp,
+    /// Ask to stop the selected agent of the panel.
+    StopAgent,
+    /// Ask to stop every running agent of the panel.
+    StopAgents,
+    /// The answer to a stop question; only `y` says yes.
+    StopAnswer(bool),
     Back,
     Up,
     Down,
@@ -678,6 +687,11 @@ fn overlay_key(key: KeyEvent, sideways: bool) -> Option<Action> {
 }
 
 fn global_key(key: KeyEvent, map: &KeyMap, context: &KeyContext) -> Option<Action> {
+    if context.stop_ask {
+        return Some(Action::StopAnswer(
+            key.code == KeyCode::Char('y') && plain(key),
+        ));
+    }
     if is_ctrl(key, KeyCode::Char('c')) {
         return Some(Action::ClearDraft);
     }
@@ -737,11 +751,13 @@ fn global_key(key: KeyEvent, map: &KeyMap, context: &KeyContext) -> Option<Actio
             KeyCode::Home => Some(Action::SelectHome),
             KeyCode::End => Some(Action::SelectEnd),
             KeyCode::Char('?') => Some(Action::OpenHelp),
+            KeyCode::Char('X') if context.agents => Some(Action::StopAgents),
             KeyCode::Char(value) => Some(Action::Insert(value)),
             _ => None,
         };
     }
     match key.code {
+        KeyCode::Char('x') if context.agents => Some(Action::StopAgent),
         KeyCode::Up => Some(Action::Up),
         KeyCode::Down => Some(Action::Down),
         KeyCode::Left => Some(Action::Left),

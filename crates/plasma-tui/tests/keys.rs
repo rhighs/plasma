@@ -652,6 +652,48 @@ mod cheatsheet {
 }
 
 #[test]
+fn x_and_shift_x_stop_agents_only_while_a_panel_row_is_selected() {
+    let shift_x = KeyEvent::new(KeyCode::Char('X'), KeyModifiers::SHIFT);
+    expect(
+        &KeyContext {
+            agents: true,
+            ..KeyContext::idle()
+        },
+        &[
+            (ch('x'), Some(Action::StopAgent)),
+            (shift_x, Some(Action::StopAgents)),
+            (ch('y'), Some(Action::Insert('y'))),
+        ],
+    );
+    expect(
+        &KeyContext::idle(),
+        &[
+            (ch('x'), Some(Action::Insert('x'))),
+            (shift_x, Some(Action::Insert('X'))),
+        ],
+    );
+}
+
+#[test]
+fn a_stop_question_takes_the_next_key_and_only_y_confirms() {
+    expect(
+        &KeyContext {
+            agents: true,
+            stop_ask: true,
+            ..KeyContext::idle()
+        },
+        &[
+            (ch('y'), Some(Action::StopAnswer(true))),
+            (ch('n'), Some(Action::StopAnswer(false))),
+            (ch('x'), Some(Action::StopAnswer(false))),
+            (key(KeyCode::Esc), Some(Action::StopAnswer(false))),
+            (key(KeyCode::Enter), Some(Action::StopAnswer(false))),
+            (ctrl('c'), Some(Action::StopAnswer(false))),
+        ],
+    );
+}
+
+#[test]
 fn shifted_navigation_uses_selection_actions() {
     expect(
         &drafting(),

@@ -929,6 +929,46 @@ fn resumed_sessions_show_queued_and_blocked_without_counting_as_running() {
 }
 
 #[test]
+fn rows_read_their_task_state_and_stop_only_reaches_unfinished_subagents() {
+    let mut state = fixture::ready();
+    let make = |id, status, kind: Option<&str>| {
+        let mut task = fixture::task(id, "ses_1", id, id, status, 100.0, 100.0);
+        task.kind = kind.map(Into::into);
+        task
+    };
+    update(
+        &mut state,
+        Msg::TasksLoaded {
+            session_id: "ses_1".into(),
+            tasks: vec![
+                make("ran", TaskStatus::Running, None),
+                make("held", TaskStatus::Pending, None),
+                make("asks", TaskStatus::Waiting, None),
+                make("done", TaskStatus::Completed, None),
+                make("attached", TaskStatus::Running, Some("resumed")),
+            ],
+        },
+    );
+    let panel = agents::panel(&state);
+    let stoppable: Vec<&str> = panel
+        .agents
+        .iter()
+        .filter_map(agents::AgentRow::stoppable)
+        .collect();
+    assert_eq!(stoppable, ["asks", "held", "ran"]);
+    let theme = Theme::new(ColorTier::Mono, GlyphTier::Ascii, true);
+    let text: Vec<String> = agents::panel_lines(&panel, None, None, 200.0, 100, theme)
+        .iter()
+        .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+        .collect();
+    let row = |name: &str| text.iter().find(|line| line.contains(name));
+    assert!(row("held").is_some_and(|line| line.contains("queued")));
+    assert!(row("asks").is_some_and(|line| line.contains("needs you")));
+    assert!(row("ran").is_some_and(|line| !line.contains("queued")));
+    assert!(row("done").is_none());
+}
+
+#[test]
 fn the_default_agent_window_keeps_a_blocked_resume_visible() {
     let mut state = fixture::ready();
     let mut tasks: Vec<_> = (0..8)

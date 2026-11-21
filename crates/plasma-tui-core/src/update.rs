@@ -5,7 +5,9 @@
 //! touches a file or emits a random value, so replaying a fixture twice yields
 //! the same state.
 
-use crate::app::{AnswerKind, AppState, Carry, CatalogPart, ConnectionStatus, Notice, RetryClock};
+use crate::app::{
+    AnswerKind, AppState, Carry, CatalogPart, ConnectionStatus, Notice, RetryClock, StopAsk,
+};
 use crate::composer::Mode;
 use crate::config::ScreenMode;
 use crate::msg::{Effect, Msg};
@@ -631,6 +633,31 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             note(state, &format!("workflow: {message}"));
             Vec::new()
+        }
+        Msg::AskStop { tasks, label } => {
+            if tasks.is_empty() {
+                tell(state, "no running subagent to stop");
+                return Vec::new();
+            }
+            warn(
+                state,
+                &format!("stop {label}? y confirms, any other key keeps it"),
+            );
+            state.stop_ask = Some(StopAsk { tasks, label });
+            Vec::new()
+        }
+        Msg::AnswerStop { yes } => {
+            let Some(ask) = state.stop_ask.take() else {
+                return Vec::new();
+            };
+            if !yes {
+                tell(state, "kept");
+                return Vec::new();
+            }
+            tell(state, &format!("stopping {}", ask.label));
+            vec![Effect::CancelTasks {
+                task_ids: ask.tasks,
+            }]
         }
         Msg::WorkflowOpen { run_id } => open_workflow(state, run_id),
         Msg::WorkflowMove { delta } => match state.workflow.move_selection(delta) {
@@ -1565,6 +1592,7 @@ pub(crate) fn select_session(state: &mut AppState, session_id: &str) -> Vec<Effe
     // shows its page at once, and a child's parent may not be known yet.
     let mut scope = state.transcript_scope();
     state.clear_suggestion();
+    state.stop_ask = None;
     state.active_session = Some(session_id.to_string());
     state.composer.select_session(session_id);
     scope.extend(state.transcript_scope());

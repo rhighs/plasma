@@ -78,6 +78,18 @@ These keys are fixed. They apply when no popup, request, workflow surface or ove
 
 A bracketed paste is inserted as text. Its control bytes are removed, so a paste cannot submit, approve or launch anything. A paste over 800 characters or 10 lines shows as one placeholder, `[Pasted text #1 +42 lines]` (or `+1200 chars` for one long line): backspace and delete remove it whole, the cursor steps over it, and the prompt sends the full text. History keeps the placeholder, and a recalled prompt sends the full text again.
 
+## Agents panel
+
+While subagents run, a panel under the prompt lists the session's agents as a tree. On an empty draft `↓` selects a row; `↑` `↓` move, `enter` opens that agent's session and `esc` or typing leaves the panel. With a row selected:
+
+| Key | Action |
+|---|---|
+| `x` | Ask to stop the selected subagent. |
+| `X` | Ask to stop every subagent of the session that has not finished, queued ones too. |
+| `y` | Confirm the question; any other key keeps the agents running. |
+
+A stop cancels the task on the server. The row reads from the task's own state: `queued` while it waits for a place under `[agents] max_concurrent` or for the session's current work, `blocked`, `needs you · enter` while it waits for your answer in its own session, and `stopped` for a cancelled agent still shown because you are inside its session. A finished agent leaves the panel. An attached (`resumed`) session is not stopped from here.
+
 ## Prompt delivery
 
 When the ordinary prompt has focus, the composer border names the next prompt's delivery intent. It shows the command to switch when space permits and a short mode label on narrow terminals. `/delivery queue` queues future prompts for a later turn; `/delivery steer` restores the default, which steers the next model step while work is running. Changing the mode does not change prompts already accepted by the server. Both commands are available through the command palette.

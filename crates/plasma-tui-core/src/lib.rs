@@ -33,8 +33,8 @@ pub mod workflow;
 
 pub use app::{
     AnswerKind, AppState, Carry, Catalog, CatalogPart, Connection, ConnectionStatus, FileMatches,
-    FormInput, Loaded, LocationState, Notice, QueuedItem, Requests, RetryClock, Unsupported,
-    field_choices, field_hidden, field_label, field_options, typable, visible_fields,
+    FormInput, Loaded, LocationState, Notice, QueuedItem, Requests, RetryClock, StopAsk,
+    Unsupported, field_choices, field_hidden, field_label, field_options, typable, visible_fields,
 };
 pub use commands::{COMMANDS, CommandSpec, Group, Scope};
 pub use composer::{

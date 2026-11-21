@@ -1298,6 +1298,15 @@ pub struct AppState {
     pub oauth: Option<OAuthCode>,
     /// The `/mcp` and `/aclp` forms, the delete question and the import picks.
     pub manage: crate::manage::Manage,
+    /// A stop of subagents that waits for the next key: `y` confirms.
+    pub stop_ask: Option<StopAsk>,
+}
+
+/// The subagents a stop was asked for, by task id, and what the question named.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StopAsk {
+    pub tasks: Vec<String>,
+    pub label: String,
 }
 
 /// A background task that finished well; a failure, timeout or cancel stays

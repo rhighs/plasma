@@ -601,6 +601,15 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             },
             |_| Msg::ActionCompleted,
         ),
+        Effect::CancelTasks { task_ids } => {
+            let mut first = None;
+            for task_id in task_ids {
+                if let Err(error) = client.cancel_task(&task_id).await {
+                    first.get_or_insert(error.to_string());
+                }
+            }
+            first.map_or(Msg::ActionCompleted, failed)
+        }
         Effect::SaveWorkflow {
             run_id,
             name,
@@ -1353,6 +1362,7 @@ pub fn is_ordered(effect: &Effect) -> bool {
             | Effect::FetchCommands
             | Effect::FetchReferences
             | Effect::Interrupt { .. }
+            | Effect::CancelTasks { .. }
             | Effect::Background { .. }
             | Effect::RunShell { .. }
             | Effect::SetScreen { .. }
