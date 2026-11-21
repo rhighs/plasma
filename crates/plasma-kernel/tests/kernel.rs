@@ -1683,6 +1683,8 @@ async fn a_foreground_agent_returns_the_child_answer() -> Test {
         (t.status.as_str(), t.result.as_deref(), t.background),
         ("completed", Some("child answer"), false)
     );
+    assert_eq!(t.call_id.as_deref(), Some("call_a"));
+    assert_eq!(tool["call_id"], "call_a");
     let child = k
         .reader()
         .await?
@@ -1695,6 +1697,42 @@ async fn a_foreground_agent_returns_the_child_answer() -> Test {
     assert!(tool_names(&b[0]).contains(&"agent".to_owned()));
     assert!(!tool_names(&b[1]).contains(&"agent".to_owned()));
     assert_eq!(k.task(&t.id).await?.as_ref(), Some(t));
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_restarted_agent_keeps_the_call_that_spawned_it() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![
+        agent_call(false),
+        text("child answer"),
+        text("parent done"),
+        text("again"),
+        text("noted"),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    turn(&k, &mut rx, &sid, "r1", "delegate").await?;
+    let first = k.tasks(&sid).await?.remove(0);
+    let restarted = k.restart_task(&first.id).await?;
+    assert_eq!(
+        (
+            restarted.id.as_str(),
+            restarted.attempt,
+            restarted.call_id.as_deref()
+        ),
+        (first.id.as_str(), 2, Some("call_a"))
+    );
+    let done = task_status(&k, &sid, "completed").await?;
+    assert_eq!(
+        (
+            done.attempt,
+            done.result.as_deref(),
+            done.call_id.as_deref()
+        ),
+        (2, Some("again"), Some("call_a"))
+    );
     k.shutdown().await;
     Ok(())
 }
@@ -1722,6 +1760,8 @@ async fn a_background_agent_notifies_the_parent() -> Test {
 
     let t = &k.tasks(&sid).await?[0];
     assert_eq!((t.status.as_str(), t.background), ("completed", true));
+    assert_eq!(t.call_id.as_deref(), Some("call_a"));
+    assert_eq!(started["call_id"], "call_a");
     let msgs = k.reader().await?.messages(&sid)?.val;
     let user: Vec<String> = texts(&msgs)
         .into_iter()
@@ -1878,6 +1918,8 @@ async fn a_mentioned_agent_runs_the_prompt_with_its_definition() -> Test {
         (&call["name"], &call["output"]),
         (&json!("agent"), &json!("read only"))
     );
+    assert!(t.call_id.is_some());
+    assert_eq!(t.call_id.as_deref(), call["call_id"].as_str());
     let write = tool_data(&k, &t.session_id).await?;
     assert_eq!(write["status"], "error");
     assert!(
@@ -2851,6 +2893,7 @@ async fn native_workflow_children_use_the_selected_model_and_effort() -> Test {
             tasks[i].slug
         );
         assert_eq!(tasks[i].status, "completed");
+        assert_eq!(tasks[i].call_id, None);
         assert_eq!(
             detail.steps[i].task_id.as_deref(),
             Some(tasks[i].id.as_str())

@@ -1007,7 +1007,7 @@ impl Kernel {
                                 },
                             };
                             if c.name == agent::NAME {
-                                self.agent_tool(sid, &input, cancel).await
+                                self.agent_tool(sid, &c.id, &input, cancel).await
                             } else {
                                 let rules = self.rules(sid, &s.directory)?;
                                 self.run_tool(&mid, &root, owner, rules, cancel, false)
@@ -1663,6 +1663,7 @@ impl Kernel {
             description: agent.to_owned(),
             prompt: text.to_owned(),
             model: None,
+            call_id: Some(call.id.clone()),
         };
         let res = self.delegate(sid, spec, false, cancel).await;
         let interrupted = cancel.is_cancelled();

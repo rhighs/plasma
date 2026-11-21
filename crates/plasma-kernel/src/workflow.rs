@@ -56,6 +56,7 @@ impl wf::Runner for Flow {
                 description: call.label,
                 prompt,
                 model: call.model,
+                call_id: None,
             };
             let run = async {
                 let (t, token) = self

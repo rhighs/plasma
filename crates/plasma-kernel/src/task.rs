@@ -82,6 +82,7 @@ pub struct AgentSpec {
     pub description: String,
     pub prompt: String,
     pub model: Option<String>,
+    pub call_id: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -218,6 +219,7 @@ impl Kernel {
     pub(crate) async fn agent_tool(
         &self,
         parent: &str,
+        call_id: &str,
         input: &Value,
         cancel: &CancellationToken,
     ) -> std::result::Result<plasma_tools::Output, plasma_tools::Error> {
@@ -257,6 +259,7 @@ impl Kernel {
                 }
                 Some(_) => return Err(plasma_tools::Error::Args("model must be a string".into())),
             },
+            call_id: Some(call_id.to_owned()),
         };
         let bg = input.get("run_in_background").and_then(Value::as_bool) == Some(true);
         self.delegate(parent, spec, bg, cancel).await
@@ -464,7 +467,7 @@ impl Kernel {
             result: None,
             error: None,
             log: None,
-            call_id: None,
+            call_id: spec.call_id,
             workflow,
             created: now,
             updated: now,
