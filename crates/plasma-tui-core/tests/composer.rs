@@ -273,6 +273,48 @@ fn a_legacy_paste_placeholder_still_expands_when_a_draft_is_restored() -> Test {
 }
 
 #[test]
+fn movement_and_deletion_step_over_whole_grapheme_clusters() {
+    for cluster in [
+        "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}",
+        "\u{1f1f8}\u{1f1ea}",
+        "e\u{301}",
+        "\u{1f44d}\u{1f3fd}",
+    ] {
+        let len = cluster.chars().count();
+        let text = format!("a{cluster}b");
+        let mut editor = Editor::default();
+        editor.set_text(text.as_str());
+        editor.move_left();
+        assert_eq!(editor.cursor(), 1 + len, "{cluster:?}");
+        editor.move_left();
+        assert_eq!(editor.cursor(), 1, "{cluster:?}");
+        editor.move_right();
+        assert_eq!(editor.cursor(), 1 + len, "{cluster:?}");
+
+        editor.delete_backward();
+        assert_eq!(editor.text(), "ab", "{cluster:?}");
+        assert_eq!(editor.cursor(), 1);
+
+        editor.set_text(text.as_str());
+        editor.set_cursor(1);
+        editor.delete_forward();
+        assert_eq!(editor.text(), "ab", "{cluster:?}");
+
+        editor.set_text(text.as_str());
+        editor.set_cursor(1);
+        editor.select_right();
+        assert_eq!(editor.selection(), Some((1, 1 + len)), "{cluster:?}");
+        editor.select_left();
+        assert_eq!(editor.selection(), None, "{cluster:?}");
+
+        editor.set_text(format!("{cluster}\nab"));
+        editor.set_cursor(len + 2);
+        editor.move_up();
+        assert_eq!(editor.cursor(), 0, "never inside a cluster: {cluster:?}");
+    }
+}
+
+#[test]
 fn a_placeholder_deletes_as_one_unit_and_the_cursor_steps_over_it() {
     let mut composer = Composer::default();
     composer.editor_mut().insert("a");

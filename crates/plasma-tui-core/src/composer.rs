@@ -1,8 +1,9 @@
 //! The multiline prompt editor and its per-session drafts.
 //!
-//! The editor is char-indexed so cursor movement never cuts a grapheme, and it
-//! keeps a selection anchor beside the cursor. History is appended only when a
-//! prompt is submitted, so an abandoned draft never pollutes it.
+//! The editor is char-indexed, and cursor movement and deletion step by
+//! grapheme cluster so they never cut one. It keeps a selection anchor beside
+//! the cursor. History is appended only when a prompt is submitted, so an
+//! abandoned draft never pollutes it.
 //!
 //! Paste cleaning lives here rather than in the renderer: the core owns what a
 //! prompt may contain, and the terminal layer only forwards a bracketed paste.
@@ -11,6 +12,7 @@ use crate::prompt::Outbox;
 use plasma_protocol::{CommandInfo, SkillInfo};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use unicode_segmentation::UnicodeSegmentation;
 
 /// The largest paste the editor accepts, in characters. Longer pastes are cut
 /// instead of being allowed to grow the viewport without bound.
@@ -311,7 +313,7 @@ impl Editor {
             .spans()
             .into_iter()
             .find(|&(_, end)| end == self.cursor)
-            .map_or(self.cursor - 1, |(start, _)| start);
+            .map_or_else(|| self.prev_boundary(self.cursor), |(start, _)| start);
         let start = self.byte_index(from);
         let end = self.byte_index(self.cursor);
         self.text_revision += 1;
@@ -331,7 +333,7 @@ impl Editor {
             .spans()
             .into_iter()
             .find(|&(start, _)| start == self.cursor)
-            .map_or(self.cursor + 1, |(_, end)| end);
+            .map_or_else(|| self.next_boundary(self.cursor), |(_, end)| end);
         let start = self.byte_index(self.cursor);
         let end = self.byte_index(to);
         self.text_revision += 1;
@@ -340,13 +342,13 @@ impl Editor {
 
     pub fn move_left(&mut self) {
         self.anchor = None;
-        self.cursor = self.cursor.saturating_sub(1);
+        self.cursor = self.prev_boundary(self.cursor);
         self.snap(false);
     }
 
     pub fn move_right(&mut self) {
         self.anchor = None;
-        self.cursor = self.cursor.saturating_add(1).min(self.char_len());
+        self.cursor = self.next_boundary(self.cursor);
         self.snap(true);
     }
 
@@ -375,7 +377,7 @@ impl Editor {
             .iter()
             .rposition(|value| *value == '\n')
             .map_or(0, |index| index + 1);
-        self.cursor = (previous_start + column).min(previous_end);
+        self.cursor = self.floor_boundary((previous_start + column).min(previous_end));
         self.snap(false);
     }
 
@@ -392,21 +394,21 @@ impl Editor {
             .iter()
             .position(|value| *value == '\n')
             .map_or(self.char_len(), |index| next_start + index);
-        self.cursor = (next_start + column).min(next_end);
+        self.cursor = self.floor_boundary((next_start + column).min(next_end));
         self.snap(true);
     }
 
     /// Extend the selection one character left.
     pub fn select_left(&mut self) {
         self.start_selection();
-        self.cursor = self.cursor.saturating_sub(1);
+        self.cursor = self.prev_boundary(self.cursor);
         self.snap(false);
     }
 
     /// Extend the selection one character right.
     pub fn select_right(&mut self) {
         self.start_selection();
-        self.cursor = self.cursor.saturating_add(1).min(self.char_len());
+        self.cursor = self.next_boundary(self.cursor);
         self.snap(true);
     }
 
@@ -600,6 +602,41 @@ impl Editor {
 
     fn chars(&self) -> Vec<char> {
         self.text.chars().collect()
+    }
+
+    fn prev_boundary(&self, at: usize) -> usize {
+        let mut start = 0;
+        for cluster in self.text.graphemes(true) {
+            let end = start + cluster.chars().count();
+            if end >= at {
+                return start;
+            }
+            start = end;
+        }
+        start
+    }
+
+    fn next_boundary(&self, at: usize) -> usize {
+        let mut end = 0;
+        for cluster in self.text.graphemes(true) {
+            end += cluster.chars().count();
+            if end > at {
+                return end;
+            }
+        }
+        end
+    }
+
+    fn floor_boundary(&self, at: usize) -> usize {
+        let mut start = 0;
+        for cluster in self.text.graphemes(true) {
+            let end = start + cluster.chars().count();
+            if end > at {
+                return start;
+            }
+            start = end;
+        }
+        start
     }
 
     fn byte_index(&self, index: usize) -> usize {
