@@ -1,13 +1,15 @@
 //! Load test, ignored by default: a parent starts a swarm of background
-//! subagents against a local provider. Run it under a low descriptor limit:
+//! subagents against a local provider that answers them all at once, so their
+//! reads burst together. Run it under a low descriptor limit (the provider
+//! lives in the same process, so it needs about two per child):
 //! `cargo test -p plasma-kernel --test swarm --no-run`, then
-//! `sh -c 'ulimit -n 400 && exec <test binary> --ignored --nocapture'`.
+//! `sh -c 'ulimit -n 700 && exec <test binary> --ignored --nocapture'`.
 //! `PLASMA_SWARM` sets the number of children (default 200).
 
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use plasma_kernel::skill::Skill;
@@ -17,6 +19,7 @@ use plasma_provider::{Auth, Cell, Model, Reasoning, Wire};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Barrier;
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 
@@ -86,12 +89,14 @@ async fn provider(n: usize) -> std::io::Result<String> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("http://{}/v1", listener.local_addr()?);
     let spawned = Arc::new(AtomicBool::new(false));
+    let together = Arc::new(Barrier::new(n));
     tokio::spawn(async move {
         loop {
             let Ok((mut sock, _)) = listener.accept().await else {
                 continue;
             };
             let spawned = Arc::clone(&spawned);
+            let together = Arc::clone(&together);
             tokio::spawn(async move {
                 let Some(body) = request_body(&mut sock).await else {
                     return;
@@ -104,6 +109,7 @@ async fn provider(n: usize) -> std::io::Result<String> {
                 } else if is_parent {
                     text("noted")
                 } else {
+                    let _ = tokio::time::timeout(Duration::from_secs(10), together.wait()).await;
                     text("done")
                 };
                 let _ = sock.write_all(HEAD.as_bytes()).await;
@@ -152,6 +158,20 @@ async fn a_swarm_settles_every_child_under_descriptor_pressure() -> Test {
             ..NewSession::default()
         })
         .await?;
+    let (stop, peak) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicUsize::new(0)),
+    );
+    let sampler = {
+        let (stop, peak) = (Arc::clone(&stop), Arc::clone(&peak));
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                let open = std::fs::read_dir("/dev/fd").map_or(0, Iterator::count);
+                peak.fetch_max(open, Ordering::Relaxed);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        })
+    };
     let started = Instant::now();
     k.prompt(&sid, "r1", "start the swarm").await?;
     let deadline = started + Duration::from_secs(180);
@@ -180,10 +200,13 @@ async fn a_swarm_settles_every_child_under_descriptor_pressure() -> Test {
         .iter()
         .filter(|s| s.parent_id.is_some() && s.status == "running")
         .count();
+    stop.store(true, Ordering::Relaxed);
+    sampler.join().map_err(|_| "sampler panicked")?;
     println!(
-        "children {n}: {} tasks in {:?}, by status {by_status:?}, sessions still running {running}",
+        "children {n}: {} tasks in {:?}, by status {by_status:?}, sessions still running {running}, peak descriptors {}",
         tasks.len(),
-        started.elapsed()
+        started.elapsed(),
+        peak.load(Ordering::Relaxed)
     );
     for (e, c) in &errors {
         println!("  {c} x {e}");
