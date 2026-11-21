@@ -586,3 +586,43 @@ async fn a_child_cancelled_while_it_waits_for_a_place_never_runs() -> Test {
     k.shutdown().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn running_children_add_no_receivers_to_the_event_bus() -> Test {
+    let n = 40;
+    let tmp = tempfile::tempdir()?;
+    let (data, work) = (tmp.path().join("data"), tmp.path().join("work"));
+    std::fs::create_dir_all(&work)?;
+    let (open, gate) = watch::channel(false);
+    let h: Handler = Arc::new(move |b| {
+        if is_parent(b) {
+            return if launched(b) {
+                Reply::Text("noted".into())
+            } else {
+                launch(n)
+            };
+        }
+        let i = index(b, "swarm-task-").unwrap_or(0);
+        Reply::Gated(gate.clone(), done(i))
+    });
+    let (url, seen) = serve(h).await?;
+    let k = Kernel::open(&data, cfg(&data, &url))?;
+    let base = k.bus_receivers();
+    let sid = session(&k, &work).await?;
+    k.prompt(&sid, "r1", "go").await?;
+    until("every child's request", || async {
+        Ok(seen
+            .lock()
+            .map_err(|_| "poisoned")?
+            .iter()
+            .filter(|b| !is_parent(b))
+            .count()
+            == n)
+    })
+    .await?;
+    assert_eq!(k.bus_receivers(), base, "{n} running children");
+    open.send(true)?;
+    until("every result", || delivered(&k, &sid, n)).await?;
+    k.shutdown().await;
+    Ok(())
+}

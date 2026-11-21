@@ -4,7 +4,9 @@
 //! lives in the same process, so it needs about two per child):
 //! `cargo test -p plasma-kernel --test swarm --no-run`, then
 //! `sh -c 'ulimit -n 700 && exec <test binary> --ignored --nocapture'`.
-//! `PLASMA_SWARM` sets the number of children (default 200).
+//! `PLASMA_SWARM` sets the number of children (default 200). The report
+//! includes the process CPU time per child, read from `ps`, so run it at two
+//! sizes to see whether the cost per child grows with the swarm.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -120,6 +122,20 @@ async fn provider(n: usize) -> std::io::Result<String> {
     Ok(url)
 }
 
+fn cpu() -> Duration {
+    let pid = std::process::id().to_string();
+    let out = std::process::Command::new("ps")
+        .args(["-o", "cputime=", "-p", &pid])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        .unwrap_or_default();
+    let secs = out
+        .split(':')
+        .filter_map(|p| p.parse::<f64>().ok())
+        .fold(0.0, |acc, p| acc * 60.0 + p);
+    Duration::from_secs_f64(secs)
+}
+
 fn no_skills(_: &Path) -> Scan {
     Scan::default()
 }
@@ -171,7 +187,7 @@ async fn a_swarm_settles_every_child_under_descriptor_pressure() -> Test {
             }
         })
     };
-    let started = Instant::now();
+    let (started, cpu0) = (Instant::now(), cpu());
     k.prompt(&sid, "r1", "start the swarm").await?;
     let deadline = started + Duration::from_secs(180);
     let tasks = loop {
@@ -199,13 +215,15 @@ async fn a_swarm_settles_every_child_under_descriptor_pressure() -> Test {
         .iter()
         .filter(|s| s.parent_id.is_some() && s.status == "running")
         .count();
+    let cpu = cpu().saturating_sub(cpu0);
     stop.store(true, Ordering::Relaxed);
     sampler.join().map_err(|_| "sampler panicked")?;
     println!(
-        "children {n}: {} tasks in {:?}, by status {by_status:?}, sessions still running {running}, peak descriptors {}",
+        "children {n}: {} tasks in {:?}, by status {by_status:?}, sessions still running {running}, peak descriptors {}, cpu {cpu:?} ({:.1} ms per child)",
         tasks.len(),
         started.elapsed(),
-        peak.load(Ordering::Relaxed)
+        peak.load(Ordering::Relaxed),
+        cpu.as_secs_f64() * 1000.0 / n as f64
     );
     for (e, c) in &errors {
         println!("  {c} x {e}");

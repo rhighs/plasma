@@ -5,7 +5,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::path::Path;
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
@@ -13,13 +12,13 @@ use plasma_provider::{Effort, Usage};
 use plasma_store::{Event, Reader};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::sync::{OwnedSemaphorePermit, broadcast};
+use tokio::sync::OwnedSemaphorePermit;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
+use crate::ends::Wait;
 use crate::notify::Note;
-use crate::turn::unrecorded;
-use crate::{Error, Job, Kernel, NewSession, Result, Signal, agent, ev, id, kind, now};
+use crate::{Error, Job, Kernel, NewSession, Result, agent, ev, id, kind, now};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Task {
@@ -501,10 +500,9 @@ impl Kernel {
         let rid = format!("task:{}:{}", t.id, t.attempt);
         let (sid, prompt) = (t.session_id.clone(), t.prompt.clone());
         let turn = async {
-            let (mut rx, after) = self.watch();
+            let end = self.inner.ends.wait(&sid, Some(&rid));
             self.prompt(&sid, &rid, &prompt).await?;
-            self.wait_turn(&sid, &mut rx, after, Some(&rid), &token)
-                .await
+            self.wait_turn(&sid, end, &token).await
         };
         self.in_slot(t, &token, turn).await
     }
@@ -603,9 +601,9 @@ impl Kernel {
         }
         let sid = t.session_id.clone();
         let turn = async {
-            let (mut rx, after) = self.watch();
+            let end = self.inner.ends.wait(&sid, None);
             self.admit(&sid, Job::default())?;
-            self.wait_turn(&sid, &mut rx, after, None, &token).await
+            self.wait_turn(&sid, end, &token).await
         };
         self.in_slot(t, &token, turn).await
     }
@@ -650,71 +648,35 @@ impl Kernel {
         })
     }
 
-    /// A receiver and the newest durable position, taken before the turn to
-    /// wait for is admitted: its end is the child's first `turn.finished`
-    /// after that position.
-    fn watch(&self) -> (broadcast::Receiver<Signal>, i64) {
-        let after = self.inner.head.load(Ordering::Acquire);
-        (self.subscribe(), after)
-    }
-
-    /// Waits for the child's turn to end and returns its reason. A cancel
-    /// stops the child and still waits for a running turn to record its end.
-    /// The bus is shared by every session, so a receiver that lags may have
-    /// lost the end; the store then says whether it happened. A read that
-    /// fails is logged and the wait goes on, since the child still runs. A
-    /// turn the store could not record fails the wait only when `rid`, the
-    /// request the wait follows, started it.
+    /// Waits for the child's turn to end and returns its reason. `end` was
+    /// registered before the turn was admitted, so it follows the child's
+    /// first turn end after that. A cancel stops the child and still waits for
+    /// a running turn to record its end. A turn the store could not record
+    /// fails the wait only when the request `end` follows started it.
     async fn wait_turn(
         &self,
         child: &str,
-        rx: &mut broadcast::Receiver<Signal>,
-        after: i64,
-        rid: Option<&str>,
+        mut end: Wait,
         token: &CancellationToken,
     ) -> Result<String> {
         let mut stopping = false;
         loop {
-            let sig = tokio::select! {
+            tokio::select! {
                 () = token.cancelled(), if !stopping => {
                     stopping = true;
                     if !self.stop(child) {
                         return Ok("interrupted".into());
                     }
-                    continue;
                 }
-                r = rx.recv() => r,
-            };
-            if let Ok(sig) = &sig
-                && let Some(msg) = unrecorded(sig, child, None, rid)
-            {
-                return Err(Error::Agent(msg));
-            }
-            match sig {
-                Ok(Signal::Durable(e))
-                    if e.aggregate_id == child && e.kind == kind::TURN_FINISHED =>
-                {
-                    return Ok(reason(&e));
+                res = &mut end.rx => {
+                    return match res {
+                        Ok(Ok(reason)) => Ok(reason),
+                        Ok(Err(msg)) => Err(Error::Agent(msg)),
+                        Err(_) => Err(Error::Stopped),
+                    };
                 }
-                Err(broadcast::error::RecvError::Lagged(_)) => {
-                    match self.turn_end(child, after).await {
-                        Ok(Some(e)) => return Ok(reason(&e)),
-                        Ok(None) => {}
-                        Err(e) => log::warn!("could not check whether {child} finished: {e}"),
-                    }
-                }
-                Err(broadcast::error::RecvError::Closed) => return Err(Error::Stopped),
-                _ => {}
             }
         }
-    }
-
-    async fn turn_end(&self, child: &str, after: i64) -> Result<Option<Event>> {
-        let c = child.to_owned();
-        let evs = self
-            .query(move |r| Ok(r.aggregate_of(&c, &[kind::TURN_FINISHED])?))
-            .await?;
-        Ok(evs.into_iter().find(|e| e.stream_seq > after))
     }
 
     /// Drops the child's queue and cancels its turn. True when a turn is

@@ -9,6 +9,7 @@ pub mod cache;
 mod cascade;
 mod compact;
 mod context;
+mod ends;
 mod goal;
 mod history;
 mod hooks;
@@ -303,6 +304,7 @@ struct Inner {
     model_selection: tokio::sync::Mutex<()>,
     bus: broadcast::Sender<Signal>,
     head: Arc<AtomicI64>,
+    ends: Arc<ends::Ends>,
     runs: Mutex<HashMap<String, Run>>,
     asks: Mutex<HashMap<String, Pending>>,
     epoch: String,
@@ -472,12 +474,14 @@ impl Kernel {
         let (bus, _) = broadcast::channel(cfg.bus.max(1));
         let notify = notifiers(&hooks, &cfg, &drops, &bus, &head)?;
         let (tx, rx) = mpsc::channel();
+        let ends = Arc::new(ends::Ends::default());
         let writer = {
             let bus = bus.clone();
             let head = Arc::clone(&head);
+            let ends = Arc::clone(&ends);
             thread::Builder::new()
                 .name("plasma-store".into())
-                .spawn(move || write_loop(store, &rx, &bus, &head))
+                .spawn(move || write_loop(store, &rx, &bus, &head, &ends))
                 .map_err(|e| Error::Store(e.into()))?
         };
         let http = plasma_provider::http_client().map_err(Error::Provider)?;
@@ -514,6 +518,7 @@ impl Kernel {
                 model_selection: tokio::sync::Mutex::new(()),
                 bus,
                 head,
+                ends,
                 runs: Mutex::new(HashMap::new()),
                 asks: Mutex::new(HashMap::new()),
                 epoch: id("epoch"),
@@ -698,6 +703,12 @@ impl Kernel {
 
     pub fn subscribe(&self) -> broadcast::Receiver<Signal> {
         self.inner.bus.subscribe()
+    }
+
+    /// Receivers on the event bus, for tests of what attaches to it.
+    #[doc(hidden)]
+    pub fn bus_receivers(&self) -> usize {
+        self.inner.bus.receiver_count()
     }
 
     /// A read-only connection of its own, for snapshots and SSE tails.
@@ -1480,12 +1491,16 @@ impl Kernel {
     }
 
     fn live(&self, sid: &str, kind: &'static str, data: Value) {
-        let _ = self.inner.bus.send(Signal::Live {
+        let sig = Signal::Live {
             after: self.inner.head.load(Ordering::Acquire),
             session_id: sid.to_owned(),
             kind,
             data,
-        });
+        };
+        if kind == turn::UNRECORDED {
+            self.inner.ends.unrecorded(&sig);
+        }
+        let _ = self.inner.bus.send(sig);
     }
 
     fn runs(&self) -> MutexGuard<'_, HashMap<String, Run>> {
@@ -1806,6 +1821,7 @@ fn write_loop(
     rx: &mpsc::Receiver<Cmd>,
     bus: &broadcast::Sender<Signal>,
     head: &AtomicI64,
+    ends: &ends::Ends,
 ) {
     while let Ok(cmd) = rx.recv() {
         match cmd {
@@ -1816,6 +1832,9 @@ fn write_loop(
                         head.store(last.stream_seq, Ordering::Release);
                     }
                     for e in evs {
+                        if e.kind == kind::TURN_FINISHED {
+                            ends.finished(&e.aggregate_id, &task::reason(e));
+                        }
                         let _ = bus.send(Signal::Durable(e.clone()));
                     }
                 }

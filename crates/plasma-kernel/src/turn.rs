@@ -134,7 +134,7 @@ pub(crate) struct Recorded {
 
 /// Live signal: the end of a turn could not be written, so a waiter stops
 /// waiting for a `turn.finished` that will not come.
-const UNRECORDED: &str = "turn.unrecorded";
+pub(crate) const UNRECORDED: &str = "turn.unrecorded";
 
 /// The failure an [`UNRECORDED`] signal reports to a waiter on `child`. The
 /// signal belongs to the waiter's turn when it names that turn, else when it
