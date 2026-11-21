@@ -35,7 +35,11 @@ fn draw(width: u16, height: u16, agents: u16) -> Res<Vec<String>> {
         agents: (0..agents)
             .map(|i| Line::from(format!("AGENT{i} working")))
             .collect(),
-        rule: Some(layout::rule_line(width, theme)),
+        rule: Some(layout::titled_rule(
+            "Delivery: queue · /delivery steer",
+            width,
+            theme,
+        )),
         notice: layout::border_notice(&notice, width.saturating_sub(4), theme),
         prompt: vec![Line::from("INPUT")],
         status: Line::from("STATUS reconnecting"),
@@ -72,6 +76,30 @@ fn short_viewports_give_each_bottom_region_its_own_rows() -> Res<()> {
             if let Some(agent) = at("AGENT0") {
                 assert!(agent > input + 1 && agent < status, "{msg}");
             }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn queue_strip_stays_on_the_top_border_with_working_and_notice_rows() -> Res<()> {
+    for width in [60, 70] {
+        for height in 8..=30 {
+            let lines = draw(width, height, 3)?;
+            let msg = format!("{width}x{height}\n{}", lines.join("\n"));
+            let at = |needle: &str| lines.iter().position(|l| l.contains(needle));
+            let input = at("INPUT").ok_or(msg.clone())?;
+            let strip = at("queue").ok_or(msg.clone())?;
+            assert_eq!(strip, input - 1, "{msg}");
+            assert!(lines[strip].starts_with('+'), "{msg}");
+            assert!(!lines[input + 1].contains("queue"), "{msg}");
+            assert!(lines[input + 1].contains("not answering"), "{msg}");
+            assert!(!lines[input + 1].contains("STATUS"), "{msg}");
+            assert!(at("LIVE").ok_or(msg.clone())? < strip, "{msg}");
+            assert!(
+                at("TRANSCRIPT").ok_or(msg.clone())? < at("LIVE").ok_or(msg.clone())?,
+                "{msg}"
+            );
         }
     }
     Ok(())
