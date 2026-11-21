@@ -124,22 +124,27 @@ pub fn viewport_with_pending(
 
 /// Expand tabs to four-column stops. Call after sanitising and before wrapping.
 pub fn expand_tabs(input: &str) -> String {
+    expand_tabs_from(input, &mut 0)
+}
+
+/// [`expand_tabs`] for text that continues a line already `column` cells wide;
+/// `column` is left at the end of `input`.
+pub fn expand_tabs_from(input: &str, column: &mut usize) -> String {
     let mut out = String::with_capacity(input.len());
-    let mut column = 0usize;
     for grapheme in input.graphemes(true) {
         if grapheme == "\t" {
-            let stop = 4 - column % 4;
+            let stop = 4 - *column % 4;
             out.extend(std::iter::repeat_n(' ', stop));
-            column += stop;
+            *column += stop;
             continue;
         }
         if grapheme == "\n" {
             out.push('\n');
-            column = 0;
+            *column = 0;
             continue;
         }
         out.push_str(grapheme);
-        column += grapheme_width(grapheme);
+        *column += grapheme_width(grapheme);
     }
     out
 }

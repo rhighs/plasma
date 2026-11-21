@@ -571,6 +571,53 @@ impl Renderer {
         rows
     }
 
+    /// The joined rows one item covers, from renderings [`Self::measure`] made.
+    pub fn span(&self, items: &[Item<'_>], id: &BlockId) -> Option<Range<usize>> {
+        let mut row = 0usize;
+        for (index, item) in items.iter().enumerate() {
+            if index > 0 {
+                row += 1;
+            }
+            let len = self.cache.get(item.id())?.lines.len();
+            if item.id() == id {
+                return Some(row..row + len);
+            }
+            row += len;
+        }
+        None
+    }
+
+    /// The item showing joined `row` and the row inside it. The blank row
+    /// after an item is row `len` of that item.
+    pub fn locate(&self, items: &[Item<'_>], row: usize) -> Option<(BlockId, usize)> {
+        let mut start = 0usize;
+        for item in items {
+            let len = self.cache.get(item.id())?.lines.len();
+            if row <= start + len {
+                return Some((item.id().clone(), row.saturating_sub(start)));
+            }
+            start += len + 1;
+        }
+        None
+    }
+
+    /// Open a tool run and its calls, so a search hit inside them is on screen.
+    /// Every other item keeps its fold.
+    pub fn reveal(&mut self, items: &[Item<'_>], id: &BlockId) {
+        let Some(Item::Block(block) | Item::Spawner(block, _)) =
+            items.iter().find(|item| item.id() == id)
+        else {
+            return;
+        };
+        let BlockKind::ToolRun(run) = &block.kind else {
+            return;
+        };
+        self.open_items.insert(id.clone());
+        self.open_calls
+            .extend(run.calls.iter().map(|call| call.id.clone()));
+        self.folds = self.folds.wrapping_add(1);
+    }
+
     /// The joined rows in `range`, from renderings [`Self::measure`] made.
     pub fn rows(&self, items: &[Item<'_>], range: Range<usize>) -> Vec<Line<'static>> {
         let mut out = Vec::with_capacity(range.len());

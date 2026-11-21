@@ -28,7 +28,9 @@ use plasma_protocol::LocationQuery;
 use plasma_protocol::client::Client;
 use plasma_tui_core::{
     AppState, ApprovalDecision, BlockId, BlockKind, CliConfig, ConnectionStatus, Effect, Msg,
-    Overlay, ScreenMode, WorkflowDialog, prepare_paste, surface_rows, update,
+    Notice, Overlay, ScreenMode, TranscriptScroll, WorkflowDialog, prepare_paste,
+    search::{Back, Jump, Reading},
+    surface_rows, update,
 };
 use ratatui::Frame;
 use ratatui::crossterm::event::{self, KeyEvent, KeyEventKind, MouseButton, MouseEventKind};
@@ -2961,6 +2963,22 @@ pub fn fullscreen_tail(
     } else {
         state.scroll.measure(total, height);
     }
+    let total = match state.jump.take() {
+        Some(jump) => {
+            let geometry = (head.len(), now, width, height);
+            let (total, notice) = apply_jump(
+                renderer,
+                (&mut state.scroll, &mut state.reading),
+                &items,
+                &jump,
+                geometry,
+            );
+            state.notice = Some(notice);
+            state.notice_until = None;
+            total
+        }
+        None => total,
+    };
     let end = total - state.scroll.offset();
     let start = end.saturating_sub(height);
     let shown = start.min(head.len())..end.min(head.len());
@@ -2976,6 +2994,55 @@ pub fn fullscreen_tail(
         targets,
         rows: total,
     }
+}
+
+/// Scroll the fullscreen view to a search hit or back to a remembered place,
+/// and return the new row count. A hit is revealed and the place it left is
+/// remembered; a block that is no longer shown is reported and nothing moves.
+fn apply_jump(
+    renderer: &mut Renderer,
+    (scroll, back): (&mut TranscriptScroll, &mut Back),
+    items: &[transcript::Item<'_>],
+    jump: &Jump,
+    (head, now, width, height): (usize, f64, u16, usize),
+) -> (usize, Notice) {
+    let total = head + renderer.measure(items, now, width);
+    let back_home = "back where the jump started";
+    let (id, within, missing) = match jump {
+        Jump::Return(reading) if reading.follow => {
+            scroll.follow();
+            return (total, Notice::info(back_home));
+        }
+        Jump::Hit(id) => (id, 0, "that match is not in the shown transcript"),
+        Jump::Return(reading) => (
+            &reading.block,
+            reading.row,
+            "that reading position is no longer retained",
+        ),
+    };
+    if renderer.span(items, id).is_none() {
+        return (total, Notice::error(missing));
+    }
+    if matches!(jump, Jump::Hit(_)) {
+        let top = total
+            .saturating_sub(scroll.offset() + height)
+            .saturating_sub(head);
+        if let Some((block, row)) = renderer.locate(items, top) {
+            let follow = scroll.following();
+            back.push(Reading { block, row, follow });
+        }
+        renderer.reveal(items, id);
+    }
+    let total = head + renderer.measure(items, now, width);
+    scroll.measure(total, height);
+    if let Some(span) = renderer.span(items, id) {
+        scroll.jump_to(head + span.start + within.min(span.len()));
+    }
+    let said = match jump {
+        Jump::Hit(_) => "jumped to the match; /return goes back",
+        Jump::Return(_) => back_home,
+    };
+    (total, Notice::info(said))
 }
 
 /// Expand or collapse `fold` in the fullscreen view and keep the rows above

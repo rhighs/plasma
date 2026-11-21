@@ -33,6 +33,12 @@ impl TranscriptScroll {
         self.offset = 0;
     }
 
+    /// Scroll so `row`, counted from the top of the transcript, is the first
+    /// row in view, as far as the rendered height allows.
+    pub fn jump_to(&mut self, row: usize) {
+        self.offset = self.max.saturating_sub(row);
+    }
+
     /// Record the rendered height and the rows the view shows. While scrolled
     /// up, rows added below keep the same rows in view instead of pushing
     /// them away.

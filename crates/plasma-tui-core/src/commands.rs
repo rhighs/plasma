@@ -138,7 +138,13 @@ pub const COMMANDS: &[CommandSpec] = &[
         "search",
         Group::Session,
         "",
-        "search retained history in a read-only view",
+        "search retained history in a read-only view; enter jumps to the match in fullscreen",
+    ),
+    client(
+        "return",
+        Group::Session,
+        "",
+        "scroll back to where the last search jump started",
     ),
     client(
         "settings",

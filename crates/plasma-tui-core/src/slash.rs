@@ -61,6 +61,14 @@ pub fn draft_is_command(state: &AppState) -> bool {
     slash_command(draft).is_some_and(|(name, _)| command_target(state, name).is_some())
 }
 
+/// Whether the draft is `/search` or `/return`, which leave the transcript
+/// where the reader scrolled it: that place is what a jump remembers.
+pub(crate) fn keeps_place(state: &AppState) -> bool {
+    state.composer.mode() == crate::composer::Mode::Prompt
+        && slash_command(state.composer.draft())
+            .is_some_and(|(name, _)| matches!(name, "search" | "return"))
+}
+
 /// Run the slash command in the draft. `None` when the draft is not one.
 pub(crate) fn dispatch(state: &mut AppState) -> Option<Vec<Effect>> {
     let draft = state.composer.expand(state.composer.draft());
@@ -166,6 +174,7 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
         "skills" => push_overlay(state, Overlay::Skills),
         "inspect" => push_overlay(state, Overlay::Inspect),
         "search" => push_overlay(state, Overlay::Search),
+        "return" => crate::update::return_to_reading(state),
         "mcp" => mcp(state, arguments),
         "stem" => stem(state, arguments),
         "aclp" => aclp(state, arguments),
@@ -372,6 +381,8 @@ fn new_session(state: &mut AppState) -> Vec<Effect> {
         }
         state.composer.deselect();
         state.scroll.reset();
+        state.reading.clear();
+        state.jump = None;
         state.workflow.close_view();
         state.overlays.close(Overlay::Agents);
     }

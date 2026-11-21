@@ -176,7 +176,9 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::SubmitPrompt => {
             state.clear_suggestion();
-            follow_transcript(state);
+            if !slash::keeps_place(state) {
+                follow_transcript(state);
+            }
             submit_prompt(state)
         }
         Msg::PromptAdmitted { client_id, item } => {
@@ -1556,6 +1558,8 @@ pub(crate) fn select_session(state: &mut AppState, session_id: &str) -> Vec<Effe
             state.transcript.release(&held);
         }
         state.scroll.reset();
+        state.reading.clear();
+        state.jump = None;
     }
     // The session left keeps its scope until the next switch: going back
     // shows its page at once, and a child's parent may not be known yet.
@@ -1738,7 +1742,38 @@ fn settle(state: &mut AppState, overlay: Overlay) {
     }
 }
 
+/// Close the search and scroll the fullscreen transcript to the selected hit.
+/// Inline scrollback is the terminal's own, so the read-only view stays.
+fn jump_to_match(state: &mut AppState) -> Vec<Effect> {
+    if state.screen != crate::config::ScreenMode::Fullscreen {
+        return Vec::new();
+    }
+    let Some(block) = state
+        .search
+        .as_ref()
+        .and_then(|search| search.current())
+        .map(|anchor| anchor.block.clone())
+    else {
+        return Vec::new();
+    };
+    state.overlays.pop();
+    state.jump = Some(crate::search::Jump::Hit(block));
+    Vec::new()
+}
+
+/// Scroll back to where the last search jump started.
+pub(crate) fn return_to_reading(state: &mut AppState) -> Vec<Effect> {
+    match state.reading.pop() {
+        Some(reading) => state.jump = Some(crate::search::Jump::Return(reading)),
+        None => state.set_notice(Notice::info("no reading position to return to")),
+    }
+    Vec::new()
+}
+
 fn overlay_accept(state: &mut AppState, resume: bool) -> Vec<Effect> {
+    if state.overlays.top() == Some(Overlay::Search) {
+        return jump_to_match(state);
+    }
     let Some(surface) = state.overlays.top_surface() else {
         return Vec::new();
     };

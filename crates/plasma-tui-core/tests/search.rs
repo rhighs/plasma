@@ -97,3 +97,71 @@ fn search_wraps_matches_and_stays_in_the_read_only_view() -> Test {
     assert!(state.composer.draft().is_empty());
     Ok(())
 }
+
+#[test]
+fn a_move_reports_when_it_wraps_and_a_single_hit_never_does() -> Test {
+    let mut state = ready();
+    load_messages(
+        &mut state,
+        "ses_1",
+        vec![
+            user_message("one", "needle one", 1.0)?,
+            user_message("two", "needle two", 2.0)?,
+        ],
+    );
+    update(
+        &mut state,
+        Msg::PushOverlay {
+            overlay: Overlay::Search,
+        },
+    );
+    update(
+        &mut state,
+        Msg::OverlayFilter {
+            filter: "needle".into(),
+        },
+    );
+    let wrapped = |state: &plasma_tui_core::AppState| state.search.as_ref().map(|s| s.wrapped);
+    update(&mut state, Msg::OverlayMove { delta: 1 });
+    assert_eq!(wrapped(&state), Some(false));
+    update(&mut state, Msg::OverlayMove { delta: 1 });
+    assert_eq!(wrapped(&state), Some(true));
+    update(&mut state, Msg::OverlayMove { delta: -1 });
+    assert_eq!(wrapped(&state), Some(true));
+    update(&mut state, Msg::OverlayMove { delta: -1 });
+    assert_eq!(wrapped(&state), Some(false));
+    update(
+        &mut state,
+        Msg::OverlayFilter {
+            filter: "needle one".into(),
+        },
+    );
+    update(&mut state, Msg::OverlayMove { delta: 1 });
+    assert_eq!(wrapped(&state), Some(false));
+    Ok(())
+}
+
+#[test]
+fn the_return_stack_keeps_the_newest_places() -> Test {
+    use plasma_tui_core::{
+        BlockId,
+        search::{BACK_LIMIT, Back, Reading},
+    };
+    let mut back = Back::default();
+    let at = |row: usize| Reading {
+        block: BlockId::new("m", 0),
+        row,
+        follow: false,
+    };
+    for row in 0..BACK_LIMIT + 8 {
+        back.push(at(row));
+    }
+    assert_eq!(back.len(), BACK_LIMIT);
+    assert_eq!(back.pop().map(|r| r.row), Some(BACK_LIMIT + 7));
+    let mut oldest = None;
+    while let Some(reading) = back.pop() {
+        oldest = Some(reading.row);
+    }
+    assert_eq!(oldest, Some(8));
+    Ok(())
+}

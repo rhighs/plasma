@@ -1211,6 +1211,10 @@ pub struct AppState {
     pub suggestion: Option<String>,
     pub transcript: Transcript,
     pub search: Option<crate::search::Search>,
+    /// Where the fullscreen view was before each search jump; `/return` pops.
+    pub reading: crate::search::Back,
+    /// A scroll the next fullscreen draw applies.
+    pub jump: Option<crate::search::Jump>,
     pub composer: Composer,
     pub catalog: Catalog,
     pub inspect_context: Option<(String, Result<plasma_protocol::ContextBreakdown, String>)>,

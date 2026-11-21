@@ -18,10 +18,52 @@ pub struct Anchor {
     pub bytes: Range<usize>,
 }
 
+/// A place in the fullscreen transcript: a block and the row inside it, so a
+/// width change or a fold moves the rows but not the place. A view that
+/// followed the newest output returns to following it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReadingPosition {
-    pub anchor: Anchor,
-    pub scroll: usize,
+pub struct Reading {
+    pub block: BlockId,
+    pub row: usize,
+    pub follow: bool,
+}
+
+/// A scroll the fullscreen view applies on its next draw, once it can measure
+/// the rows of a block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Jump {
+    /// Reveal a search hit and remember where the jump started.
+    Hit(BlockId),
+    Return(Reading),
+}
+
+/// The bounded stack of places a search jump left, newest last.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Back(Vec<Reading>);
+
+impl Back {
+    pub fn push(&mut self, reading: Reading) {
+        if self.0.len() == BACK_LIMIT {
+            self.0.remove(0);
+        }
+        self.0.push(reading);
+    }
+
+    pub fn pop(&mut self) -> Option<Reading> {
+        self.0.pop()
+    }
+
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -29,8 +71,10 @@ pub struct Search {
     pub documents: Vec<Document>,
     pub matches: Vec<Anchor>,
     pub selected: usize,
-    pub scroll: usize,
-    back: Vec<ReadingPosition>,
+    /// Rows the view is moved from the one that shows the selected match.
+    pub scroll: isize,
+    /// The last move went past the first or last match.
+    pub wrapped: bool,
 }
 
 impl Search {
@@ -119,7 +163,7 @@ impl Search {
         self.matches.clear();
         self.selected = 0;
         self.scroll = 0;
-        self.back.clear();
+        self.wrapped = false;
         if query.is_empty() {
             return;
         }
@@ -154,37 +198,27 @@ impl Search {
     }
 
     pub fn navigate(&mut self, delta: isize) {
-        if self.matches.is_empty() {
+        let len = self.matches.len();
+        if len == 0 {
             return;
         }
-        if let Some(anchor) = self.current().cloned() {
-            if self.back.len() == BACK_LIMIT {
-                self.back.remove(0);
+        let (next, wrapped) = if delta < 0 {
+            match self.selected.checked_sub(1) {
+                Some(prev) => (prev, false),
+                None => (len - 1, len > 1),
             }
-            self.back.push(ReadingPosition {
-                anchor,
-                scroll: self.scroll,
-            });
-        }
-        self.selected = if delta < 0 {
-            (self.selected + self.matches.len() - 1) % self.matches.len()
+        } else if self.selected + 1 < len {
+            (self.selected + 1, false)
         } else {
-            (self.selected + 1) % self.matches.len()
+            (0, len > 1)
         };
+        self.selected = next;
+        self.wrapped = wrapped;
         self.scroll = 0;
     }
 
-    pub fn back(&mut self) {
-        if let Some(position) = self.back.pop()
-            && let Some(index) = self.matches.iter().position(|a| *a == position.anchor)
-        {
-            self.selected = index;
-            self.scroll = position.scroll;
-        }
-    }
-
     pub fn scroll(&mut self, delta: isize) {
-        self.scroll = self.scroll.saturating_add_signed(delta);
+        self.scroll = self.scroll.saturating_add(delta);
     }
 }
 

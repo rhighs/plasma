@@ -141,6 +141,8 @@ Sessions, models, agents, tasks, commands, skills, MCP servers, integrations, th
 | `↑` / `↓`, `pgup` / `pgdn` | Move the selection. |
 | typing, `backspace` | Filter the rows. |
 
+The `/search` view takes typed text as the query, `up` / `down` for the next and previous hit (they wrap), `pgup` / `pgdn` to scroll the hit, and `enter` to jump to it in fullscreen; `/return` goes back to where the jump started.
+
 The `/inspect` overlay uses `left` / `right` or `tab` / `shift+tab` to cycle tabs, `up` / `down` to scroll the active tab's rows, and `esc` to close.
 
 ## Workflow surfaces
@@ -195,7 +197,8 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 
 | Command | Key | Source | What it does |
 |---|---|---|---|
-| `/search` |  | client | Search retained history in a read-only view. |
+| `/search` |  | client | Search retained history in a read-only view; enter jumps to the match in fullscreen. |
+| `/return` |  | client | Scroll back to where the last search jump started. |
 | `/new` |  | client | Start a new session with the next prompt, keeping the agent. |
 | `/sessions` | `ctrl+s` | client | Open a session; r opens and retries it; tab limits the list to this directory. |
 | `/rename [title]` |  | client | Rename the session; without a title the server writes one. |
@@ -281,7 +284,6 @@ The TypeScript TUI removed in `5dca86a99f` had these commands. Each is left out 
 | `/codex` | Harness sessions (`/api/harness`) need a harness transcript surface this client does not draw. |
 | `/watch`, `/channel`, `/conversations` | Watches, channels and the mailbox (`/api/watch`, `/api/session/{id}/channel`, `/api/session/{id}/mailbox`) need their own panels; out of scope for v1. |
 | `/share`, `/editor` | Sharing is a removed hosted service; an external editor needs a suspend-and-resume terminal path. |
-| `/search` | Searching the session needs a match index over the cached rows and a highlight pass in the fullscreen view; in inline mode the terminal's own search covers the scrollback. Client work, not server work. |
 | `/copy` | The client can write the clipboard with OSC 52, but nothing selects the message to copy: that needs a message cursor in the fullscreen view. In inline mode the terminal's own selection copies scrollback. |
 | `/restart` | The CLI supervises the server process; this client talks only to the endpoint in its handshake and follows a restarted server through the registration file. |
 | `/debug` | `/api/debug/location` is a diagnostic dump; `/mcp` shows MCP state; `plasma doctor` and `plasma debug` show server diagnostics. |
