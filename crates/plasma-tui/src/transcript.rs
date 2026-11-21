@@ -1447,6 +1447,9 @@ impl Renderer {
         let mut lines = call_line(call, expanded, now, width, self.theme);
         if !running(call) {
             lines.extend(call_body(call, expanded, self.clickable, width, self.theme));
+            if expanded {
+                lines.extend(call_notes(call, width, self.theme));
+            }
         }
         if inset == 0 {
             lines
@@ -1684,11 +1687,20 @@ fn call_line(
     theme: Theme,
 ) -> Vec<Line<'static>> {
     let pending = running(call);
+    // A signal or a timeout has no exit code; the text of an old event does.
     let exit = call
-        .output
-        .as_deref()
-        .and_then(|output| exit_code(output).1)
-        .filter(|code| *code != "0");
+        .facts
+        .exit
+        .map(|code| code.to_string())
+        .or_else(|| {
+            let typed = call.facts.signal.is_some() || call.facts.timed_out == Some(true);
+            call.output
+                .as_deref()
+                .filter(|_| !typed)
+                .and_then(|output| exit_code(output).1)
+                .map(str::to_owned)
+        })
+        .filter(|code| code != "0");
     let (glyph, tone) = match call.status {
         ToolStatus::Error => (theme.cross(), TextRole::Failed),
         ToolStatus::Completed if exit.is_some() => (theme.cross(), TextRole::Failed),
@@ -1762,6 +1774,14 @@ fn call_line(
             theme.style(TextRole::Failed),
         ));
     }
+    if !pending {
+        for (tag, role) in fact_tags(call) {
+            spans.push(Span::styled(
+                format!(" {} {tag}", theme.separator()),
+                theme.style(role),
+            ));
+        }
+    }
     let mut rows = wrap_spans(&body, width.saturating_sub(2));
     if !pending && !expanded && rows.len() > CALL_LINES {
         rows.truncate(CALL_LINES);
@@ -1787,6 +1807,68 @@ fn call_line(
                 out.extend(spans.iter().cloned());
             }
             clip_line(Line::from(out), width, theme)
+        })
+        .collect()
+}
+
+/// What the tool itself reported about how a call ended, as words so no tier
+/// needs colour to read them. Only a reported fact makes a tag: a result that
+/// merely reads like "no matches" does not.
+fn fact_tags(call: &ToolCall) -> Vec<(String, TextRole)> {
+    let facts = &call.facts;
+    let mut tags = Vec::new();
+    if facts.timed_out == Some(true) {
+        tags.push(("timed out".to_string(), TextRole::Failed));
+    }
+    if let Some(signal) = facts.signal {
+        tags.push((format!("signal {signal}"), TextRole::Failed));
+    }
+    if facts.cancelled == Some(true) {
+        tags.push(("cancelled".to_string(), TextRole::Dim));
+    }
+    if facts.no_matches == Some(true) && call.status == ToolStatus::Completed {
+        tags.push(("no matches".to_string(), TextRole::Dim));
+    }
+    if facts.truncated == Some(true) {
+        tags.push(("truncated".to_string(), TextRole::Warning));
+    }
+    if facts.task_id.is_some() && facts.exit.is_none() && is_shell(&call.name) {
+        tags.push(("started in background".to_string(), TextRole::Waiting));
+    }
+    tags
+}
+
+fn is_shell(name: &str) -> bool {
+    matches!(name, "shell" | "bash")
+}
+
+/// The lines an expanded call ends with: where the tool cut its own output,
+/// which the rows above cannot show, and an exit code the row leaves out.
+fn call_notes(call: &ToolCall, width: u16, theme: Theme) -> Vec<Line<'static>> {
+    let facts = &call.facts;
+    let mut notes = Vec::new();
+    if facts.truncated == Some(true) {
+        let omitted = match (facts.omitted_lines, facts.omitted_bytes) {
+            (Some(lines), _) => format!(" ({lines} lines omitted)"),
+            (None, Some(bytes)) => format!(" ({bytes} bytes omitted)"),
+            (None, None) => String::new(),
+        };
+        notes.push((
+            format!("  output truncated by the tool{omitted}"),
+            TextRole::Warning,
+        ));
+    }
+    if is_shell(&call.name) && facts.exit == Some(0) {
+        notes.push(("  exit 0".to_string(), TextRole::Faint));
+    }
+    notes
+        .into_iter()
+        .map(|(text, role)| {
+            clip_line(
+                Line::from(Span::styled(text, theme.style(role))),
+                width,
+                theme,
+            )
         })
         .collect()
 }

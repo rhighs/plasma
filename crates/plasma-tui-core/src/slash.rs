@@ -113,6 +113,43 @@ pub(crate) fn dispatch(state: &mut AppState) -> Option<Vec<Effect>> {
     ))
 }
 
+/// The exact `command` input of the newest shell call in the session.
+fn copy_command(state: &mut AppState) -> Vec<Effect> {
+    let Some(session_id) = session(state, "copy-command") else {
+        return Vec::new();
+    };
+    let command = state
+        .transcript
+        .messages(&session_id)
+        .iter()
+        .rev()
+        .find_map(|message| match &message.kind {
+            crate::MessageKind::Assistant(assistant) => {
+                assistant.content.iter().rev().find_map(|part| match part {
+                    crate::AssistantPart::Tool(tool)
+                        if matches!(tool.name.as_str(), "shell" | "bash") =>
+                    {
+                        match &tool.input {
+                            crate::ToolInput::Ready(input) => {
+                                input.get("command")?.as_str().map(str::to_owned)
+                            }
+                            crate::ToolInput::Streaming(_) => None,
+                        }
+                    }
+                    _ => None,
+                })
+            }
+            _ => None,
+        });
+    match command {
+        Some(text) => vec![Effect::CopyText { text }],
+        None => {
+            tell(state, "no shell command to copy");
+            Vec::new()
+        }
+    }
+}
+
 fn quiet(state: &mut AppState, arguments: &str) -> Vec<Effect> {
     state.quiet = match arguments {
         "" => !state.quiet,
@@ -197,6 +234,7 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
         "search" => push_overlay(state, Overlay::Search),
         "return" => crate::update::return_to_reading(state),
         "quiet" => quiet(state, arguments),
+        "copy-command" => copy_command(state),
         "mcp" => mcp(state, arguments),
         "stem" => stem(state, arguments),
         "aclp" => aclp(state, arguments),

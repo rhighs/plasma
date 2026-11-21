@@ -803,6 +803,7 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
         | Effect::Quit
         | Effect::ClearScreen
         | Effect::PersistSettings(_)
+        | Effect::CopyText { .. }
         | Effect::RecoverDraft => Msg::ActionCompleted,
         Effect::SwitchAgent { session_id, agent } => {
             client.switch_agent(&session_id, &agent).await.map_or_else(
@@ -1358,6 +1359,7 @@ pub fn is_ordered(effect: &Effect) -> bool {
             | Effect::Quit
             | Effect::ClearScreen
             | Effect::PersistSettings(_)
+            | Effect::CopyText { .. }
             | Effect::RecoverDraft
             | Effect::Generate { .. }
             | Effect::ExportSession { .. }

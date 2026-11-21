@@ -15,9 +15,7 @@ pub struct ToolOutputMetadata {
 
 impl ToolOutputMetadata {
     pub fn from_value(value: &Value) -> Self {
-        let number = |key: &str| {
-            value.get(key)?.as_i64().and_then(|n| i32::try_from(n).ok())
-        };
+        let number = |key: &str| value.get(key)?.as_i64().and_then(|n| i32::try_from(n).ok());
         Self {
             exit: number("exit"),
             signal: number("signal"),
@@ -27,7 +25,10 @@ impl ToolOutputMetadata {
             no_matches: value.get("no_matches").and_then(Value::as_bool),
             omitted_lines: value.get("omitted_lines").and_then(Value::as_u64),
             omitted_bytes: value.get("omitted_bytes").and_then(Value::as_u64),
-            task_id: value.get("task_id").and_then(Value::as_str).map(str::to_owned),
+            task_id: value
+                .get("task_id")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
         }
     }
 }
@@ -39,7 +40,10 @@ mod tests {
 
     #[test]
     fn missing_and_invalid_facts_stay_unknown() {
-        assert_eq!(ToolOutputMetadata::from_value(&Value::Null), ToolOutputMetadata::default());
+        assert_eq!(
+            ToolOutputMetadata::from_value(&Value::Null),
+            ToolOutputMetadata::default()
+        );
         let facts = ToolOutputMetadata::from_value(&json!({
             "exit": 0, "signal": 9223372036854775807_i64,
             "truncated": "false", "no_matches": true, "omitted_lines": -1,

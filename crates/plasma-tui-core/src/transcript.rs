@@ -719,6 +719,9 @@ pub struct ToolCall {
     pub endurance_ticket: Option<serde_json::Value>,
     /// The failure message of a call that errored.
     pub error: Option<String>,
+    /// What the tool reported about its result. A fact it did not report, as
+    /// in an old event, stays unknown.
+    pub facts: plasma_protocol::ToolOutputMetadata,
 }
 
 /// Adjacent tool calls, rendered as one line.
@@ -2429,6 +2432,11 @@ fn assistant_blocks(
                             .and_then(|v| v.get("endurance_ticket"))
                             .cloned(),
                         error: tool.error.as_ref().map(|error| error.message.clone()),
+                        facts: tool
+                            .metadata
+                            .as_ref()
+                            .map(plasma_protocol::ToolOutputMetadata::from_value)
+                            .unwrap_or_default(),
                     });
                     index = index.saturating_add(1);
                 }

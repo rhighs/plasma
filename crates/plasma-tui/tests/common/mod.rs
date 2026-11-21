@@ -156,6 +156,49 @@ pub fn tool_completed(
     }
 }
 
+/// A finished call with the typed facts the tool reported; `failed` makes it
+/// an error part, as a timeout or a nonzero shell exit is.
+pub fn tool_with_facts(
+    id: &str,
+    name: &str,
+    input: Value,
+    failed: bool,
+    output: &str,
+    metadata: Value,
+) -> AssistantPart {
+    let content = vec![ToolContent::Text {
+        text: output.to_string(),
+    }];
+    let state = if failed {
+        ToolState::Error {
+            input,
+            error: plasma_protocol::StructuredError {
+                kind: "tool".to_string(),
+                message: output.to_string(),
+                status: None,
+            },
+            content,
+            metadata: Some(metadata),
+        }
+    } else {
+        ToolState::Completed {
+            input,
+            content,
+            metadata: Some(metadata),
+        }
+    };
+    AssistantPart::Tool {
+        id: id.to_string(),
+        name: name.to_string(),
+        executed: Some(true),
+        state,
+        time: MessageTime {
+            created: 10.0,
+            completed: Some(11.0),
+        },
+    }
+}
+
 pub fn tool_running(id: &str, name: &str, input: Value, created: f64) -> AssistantPart {
     AssistantPart::Tool {
         id: id.to_string(),

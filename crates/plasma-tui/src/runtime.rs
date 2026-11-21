@@ -2254,6 +2254,17 @@ impl Runtime {
                     self.clear_screen();
                     continue;
                 }
+                Effect::CopyText { text } => {
+                    let (text, error) = match terminal::copy_to_clipboard(&text) {
+                        Ok(written) => (
+                            format!("command {}", terminal::clipboard_notice(written)),
+                            false,
+                        ),
+                        Err(err) => (format!("copy failed: {err}"), true),
+                    };
+                    self.send(Msg::Notice { text, error });
+                    continue;
+                }
                 Effect::PersistSettings(settings) => {
                     self.apply_settings(&settings);
                     if let Err(error) = crate::state::save_settings(&settings) {

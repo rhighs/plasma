@@ -11,6 +11,7 @@ pub mod incident;
 pub mod input;
 pub mod location;
 pub mod sse;
+pub mod tool_metadata;
 pub mod types;
 
 pub use client::{
@@ -26,4 +27,5 @@ pub use error::{Error, Result};
 pub use input::*;
 pub use location::LocationQuery;
 pub use sse::{EventClient, EventSource, Frame, MAX_FRAME_BYTES, SseDecoder};
+pub use tool_metadata::ToolOutputMetadata;
 pub use types::*;

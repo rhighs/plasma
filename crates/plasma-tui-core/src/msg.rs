@@ -667,6 +667,10 @@ pub enum Effect {
     /// Store the settings in `state.toml` and apply the theme. The runtime
     /// performs it.
     PersistSettings(Settings),
+    /// Write `text` to the clipboard exactly as given. The runtime performs it.
+    CopyText {
+        text: String,
+    },
     RecoverDraft,
     SwitchAgent {
         session_id: String,
