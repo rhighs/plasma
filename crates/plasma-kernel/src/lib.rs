@@ -1878,6 +1878,11 @@ fn recover(store: &mut Store, resumed: &HashSet<String>) -> Result<Vec<(String, 
     for evs in pending.values_mut() {
         evs.sort_by_key(|e| e.stream_seq);
     }
+    let restarted: HashSet<String> = read
+        .events_where(kind::TURN_FINISHED, "$.by", "restart")?
+        .into_iter()
+        .map(|e| e.aggregate_id)
+        .collect();
     for s in read.sessions()?.val {
         let mut carried = carried_inputs(&read, &s, &with_inputs);
         let mut started = false;
@@ -1983,6 +1988,28 @@ fn recover(store: &mut Store, resumed: &HashSet<String>) -> Result<Vec<(String, 
                     && e.data["turn_id"] == turn_id
                     && e.data.get("kind").is_none()
             });
+        } else if restarted.contains(&s.id) {
+            let evs = read.aggregate_of(
+                &s.id,
+                &[kind::TURN_STARTED, kind::TURN_FINISHED, "skill.failed"],
+            )?;
+            if let Some(end) = evs
+                .iter()
+                .rfind(|e| e.kind == kind::TURN_STARTED || e.kind == kind::TURN_FINISHED)
+                .filter(|e| {
+                    e.kind == kind::TURN_FINISHED
+                        && e.data["by"] == "restart"
+                        && e.data["retryable"] == true
+                })
+            {
+                started = evs.iter().any(|e| {
+                    e.kind == kind::TURN_STARTED
+                        && e.data["turn_id"] == end.data["turn_id"]
+                        && e.data.get("kind").is_none()
+                }) && !evs
+                    .iter()
+                    .any(|e| e.kind == "skill.failed" && e.data["turn_id"] == end.data["turn_id"]);
+            }
         }
         if s.parent_id.is_none()
             && !resumed.contains(&s.id)

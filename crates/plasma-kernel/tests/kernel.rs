@@ -872,6 +872,47 @@ async fn a_restart_marks_the_turn_interrupted_and_resumes_it() -> Test {
 }
 
 #[tokio::test]
+async fn a_retry_survives_a_second_restart_before_it_starts() -> Test {
+    let e = env()?;
+    std::fs::write(e.work.join("a.txt"), "a")?;
+    let (url, _) = serve(vec![
+        tool("c1", "read", json!({"path": "a.txt"})),
+        hang(&[]),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    k.prompt(&sid, "r1", "hi").await?;
+    until(&mut rx, kind::STEP_FINISHED).await?;
+    until(&mut rx, kind::STEP_STARTED).await?;
+    k.shutdown().await;
+    drop(k);
+
+    let (url, _) = serve(vec![hang(&[])]).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    k.shutdown().await;
+    drop(k);
+    let store = plasma_store::Reader::open(&e.data)?;
+    assert_eq!(
+        of(&store.aggregate(&sid)?, kind::TURN_STARTED).len(),
+        1,
+        "the retry started before the second restart"
+    );
+    drop(store);
+
+    let (url, _) = serve(vec![text("recovered")]).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let mut rx = k.subscribe();
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    let msgs = k.reader().await?.messages(&sid)?.val;
+    assert_eq!(
+        texts(&msgs).last(),
+        Some(&("assistant".into(), "recovered".into()))
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_restart_does_not_rerun_a_user_shell_or_a_compaction_as_a_model_turn() -> Test {
     for compact in [false, true] {
         let e = env()?;
