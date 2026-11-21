@@ -34,7 +34,7 @@ fn themes() -> Vec<Theme> {
     .flat_map(|color| {
         [GlyphTier::Blocks, GlyphTier::Ascii]
             .into_iter()
-            .map(move |glyph| Theme::new(color, glyph, true))
+            .map(move |glyph| Theme::new(color, glyph))
     })
     .collect()
 }
@@ -196,7 +196,7 @@ fn a_drag_over_a_wrapped_draft_copies_and_highlights_only_the_draft() -> Test {
 
 #[test]
 fn a_drag_stays_inside_the_region_it_started_in() -> Test {
-    let theme = Theme::new(ColorTier::Mono, GlyphTier::Ascii, true);
+    let theme = Theme::new(ColorTier::Mono, GlyphTier::Ascii);
     let f = frame(theme, DRAFT, tail_lines(&["first row"]), Vec::new())?;
     let last = f.prompt_top + u16::try_from(f.screen.prompt.len()).unwrap_or(1) - 1;
     let mut selection = Selection::start(&f.map, 6, last).ok_or("chrome")?;
@@ -215,7 +215,7 @@ fn a_drag_stays_inside_the_region_it_started_in() -> Test {
 
 #[test]
 fn a_popup_over_the_transcript_is_not_selectable() -> Test {
-    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true);
+    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
     let f = frame(
         theme,
         "/",
@@ -231,7 +231,7 @@ fn a_popup_over_the_transcript_is_not_selectable() -> Test {
 
 #[test]
 fn transcript_copy_skips_the_gutter_and_marks_but_keeps_text_and_blank_lines() -> Test {
-    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true);
+    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
     let tail = vec![
         Line::from(vec![
             Span::raw(" "),

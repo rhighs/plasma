@@ -884,7 +884,7 @@ async fn seed_resumed(
         id: "task_resumed".into(),
         parent_id: parent.into(),
         session_id: child.clone(),
-        agent: "build".into(),
+        agent: None,
         slug: None,
         kind: "resumed".into(),
         title: "resumed".into(),
@@ -2179,7 +2179,7 @@ async fn a_foreground_agent_returns_the_child_answer() -> Test {
         .val
         .ok_or("no child")?;
     assert_eq!(child.parent_id.as_deref(), Some(sid.as_str()));
-    assert_eq!((child.agent.as_deref(), t.agent.as_str()), (None, "build"));
+    assert_eq!((child.agent.as_deref(), t.agent.as_deref()), (None, None));
     let b = bodies.lock().map_err(|_| "poisoned")?.clone();
     assert!(tool_names(&b[0]).contains(&"agent".to_owned()));
     assert!(!tool_names(&b[1]).contains(&"agent".to_owned()));
@@ -7469,5 +7469,21 @@ async fn a_prompt_rejected_before_its_turn_started_is_not_replayed_after_a_resta
     );
     assert!(last_user(&seen[0]).contains("again"));
     k.shutdown().await;
+    Ok(())
+}
+
+#[test]
+fn a_stored_task_of_the_build_agent_has_no_agent_type() -> Test {
+    let old = |agent: Value| {
+        serde_json::from_value::<plasma_kernel::Task>(json!({
+            "id": "t", "parent_id": "p", "session_id": "s", "agent": agent, "removed": 1,
+            "title": "t", "prompt": "p", "model": null, "background": false,
+            "status": "completed", "attempt": 1, "result": null, "error": null,
+            "created": 0, "updated": 0, "started": null, "completed": null,
+        }))
+    };
+    assert_eq!(old(json!("build"))?.agent, None);
+    assert_eq!(old(json!(null))?.agent, None);
+    assert_eq!(old(json!("reviewer"))?.agent.as_deref(), Some("reviewer"));
     Ok(())
 }

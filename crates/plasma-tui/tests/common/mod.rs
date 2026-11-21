@@ -98,7 +98,6 @@ pub fn assistant(
             streamed: Some(completed),
             completed: Some(completed),
         },
-        agent: "build".to_string(),
         model: ModelRef {
             id: "claude".to_string(),
             provider_id: "anthropic".to_string(),
@@ -356,8 +355,6 @@ pub fn agent(id: &str) -> plasma_protocol::AgentInfo {
     serde_json::from_value(json!({
         "id": id,
         "name": format!("agent {id}"),
-        "mode": "subagent",
-        "hidden": false,
         "permissions": []
     }))
     .unwrap_or_else(|error| panic!("the agent fixture is valid: {error}"))

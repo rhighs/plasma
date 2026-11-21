@@ -11,7 +11,7 @@ use std::error::Error;
 type Test = Result<(), Box<dyn Error>>;
 
 fn theme() -> Theme {
-    Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true)
+    Theme::new(ColorTier::TrueColor, GlyphTier::Blocks)
 }
 
 fn ready() -> AppState {
@@ -47,7 +47,7 @@ fn an_unfocused_prompt_keeps_the_draft_without_an_editor_cursor() {
         ColorTier::Mono,
     ] {
         for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
-            let theme = Theme::new(color, glyph, true);
+            let theme = Theme::new(color, glyph);
             let mut state = ready();
             for draft in ["", "draft text"] {
                 state.composer.set_draft(draft);
@@ -366,11 +366,9 @@ fn unmatched_slash_input_has_no_completion_and_submits_as_text() {
 #[test]
 fn an_at_popup_completes_agents_and_references() -> Test {
     let mut state = ready();
-    let mut build = fixture::agent("build");
-    build.mode = plasma_protocol::AgentMode::Primary;
     update(
         &mut state,
-        Msg::AgentsLoaded(vec![fixture::agent("explore"), build]),
+        Msg::AgentsLoaded(vec![fixture::agent("explore")]),
     );
     update(
         &mut state,
@@ -391,12 +389,6 @@ fn an_at_popup_completes_agents_and_references() -> Test {
     assert_eq!(
         popup.selected_item().map(|item| item.label.as_str()),
         Some("@guide")
-    );
-
-    state.composer.set_draft("@build");
-    assert!(
-        composer::popup(&state, 0).is_none_or(|p| p.items.iter().all(|i| i.value != "build")),
-        "the primary agent is not an agent type to mention"
     );
     Ok(())
 }
@@ -518,7 +510,7 @@ fn slash_rows_show_the_state_of_the_modes_they_switch() -> Test {
         state.composer.set_draft(draft);
         let popup = composer::popup(&state, 0).ok_or("a slash popup opens")?;
         let item = popup.selected_item().ok_or("an item is selected")?.clone();
-        let mono = Theme::new(ColorTier::Mono, GlyphTier::Ascii, false);
+        let mono = Theme::new(ColorTier::Mono, GlyphTier::Ascii);
         let rows: Vec<String> = composer::popup_lines(&popup, 90, mono)
             .iter()
             .map(line_text)

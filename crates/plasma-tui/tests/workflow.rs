@@ -19,7 +19,7 @@ use ratatui::widgets::Paragraph;
 use serde_json::json;
 
 fn theme() -> Theme {
-    Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true)
+    Theme::new(ColorTier::TrueColor, GlyphTier::Blocks)
 }
 
 fn workflow_state() -> Result<AppState, Box<dyn std::error::Error>> {
@@ -323,7 +323,7 @@ fn the_footer_names_rebound_keys_and_follows_the_glyph_tier() -> Test {
     state
         .keybinds
         .insert("workflow.save".to_string(), String::new());
-    let ascii = Theme::new(ColorTier::TrueColor, GlyphTier::Ascii, false);
+    let ascii = Theme::new(ColorTier::TrueColor, GlyphTier::Ascii);
     let view = plasma_tui::workflow::overlay(&state, 120, ROWS, ascii).ok_or("no overlay")?;
     let footer = progress::plain(&view.footer.ok_or("a footer")?);
     assert_eq!(footer, " ^v select - P pause - f filter - esc back");

@@ -67,11 +67,8 @@ fn tabs_expand_to_four_column_stops() {
 #[test]
 fn code_lines_are_clipped_with_an_overflow_marker() {
     for (theme, marker) in [
-        (
-            Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true),
-            '→',
-        ),
-        (Theme::new(ColorTier::Mono, GlyphTier::Ascii, false), '>'),
+        (Theme::new(ColorTier::TrueColor, GlyphTier::Blocks), '→'),
+        (Theme::new(ColorTier::Mono, GlyphTier::Ascii), '>'),
     ] {
         let clipped = text(&clip_line(Line::from("x".repeat(200)), 40, theme));
         assert_eq!(measure(&clipped), 40);

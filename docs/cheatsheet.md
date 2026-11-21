@@ -212,13 +212,12 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 |---|---|---|---|
 | `/search` |  | client | Search retained history in a read-only view; enter jumps to the match in fullscreen. |
 | `/return` |  | client | Scroll back to where the last search jump started. |
-| `/new` |  | client | Start a new session with the next prompt, keeping the agent. |
+| `/new` |  | client | Start a new session with the next prompt. |
 | `/sessions` | `ctrl+s` | client | Open a session; r opens and retries it; tab limits the list to this directory. |
 | `/rename [title]` |  | client | Rename the session; without a title the server writes one. |
 | `/fork` |  | client | Copy the session into a new one and switch to it. |
 | `/export [md\|json]` |  | client | Write the transcript to a file in the temporary directory. |
 | `/cd <directory>` |  | client | Move the session to another directory; before a session, switch the location. |
-| `/save-agent <id> [--global]` |  | client | Save the session's agent to the project (or global configuration). |
 | `/tasks` | `ctrl+a` | client | Open a child session: a task, subagent or teammate. |
 
 ### Conversation
@@ -247,7 +246,6 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 | `/models [provider/model]` | `ctrl+t` | client | Switch the session's model. |
 | `/effort [level]` |  | client | Pick the reasoning effort for the session's model. |
 | `/fast [on\|off]` |  | client | Use the GPT priority tier for the session: faster, costs more; toggles without an argument. |
-| `/agents [name]` |  | client | Switch the session's primary agent. |
 
 ### Tools and integrations
 
@@ -283,7 +281,6 @@ Notes:
 - `/inspect` shows context; `/diff` shows changed files. `/effort` opens the selected model's effort picker. `/effort <level>` changes effort in this session and remembers it for new sessions. `/models` refreshes the provider catalog and opens model selection without changing other open sessions. `/models varco/gpt-6.2-sol` selects a fully qualified model directly, even when it is absent from the cached catalog.
 - `/export` writes `plasma-<session>.md` or `.json` to the temporary directory and names the path in a notice.
 - `/cd <directory>` moves the open session (`POST /api/session/{id}/move`), which the server resolves against the session's directory and applies at the next step boundary. Before a session exists it switches the location the next session starts in; a relative directory is resolved against the current one. A leading `~` and `$NAME` or `${NAME}` expand from the client's environment, as in a shell (`/cd ~/repos/plasma`, `/cd $HOME/work`); an unset name is an error.
-- `/save-agent <id>` and `/save-agent <id> --global` save the session's agent (`POST /api/agent`) to the project or the global configuration.
 
 ## Commands of the old TUI this client does not have
 

@@ -83,7 +83,6 @@ pub struct ToolPart {
 /// One assistant turn or step, split into ordered parts.
 #[derive(Debug, Clone)]
 pub struct Assistant {
-    pub agent: Option<String>,
     pub model: Option<ModelRef>,
     pub created: f64,
     pub streamed: Option<f64>,
@@ -99,7 +98,6 @@ pub struct Assistant {
 impl Assistant {
     fn new(created: f64) -> Self {
         Self {
-            agent: None,
             model: None,
             created,
             streamed: None,
@@ -497,15 +495,6 @@ impl TranscriptMessage {
                 local: false,
                 revision: 0,
             },
-            SessionMessage::AgentSwitched(message) => Self {
-                id: message.id.clone(),
-                created: message.time.created,
-                kind: MessageKind::Other {
-                    kind: "agent-switched".to_string(),
-                },
-                local: false,
-                revision: 0,
-            },
             SessionMessage::ModelSwitched(message) => Self {
                 id: message.id.clone(),
                 created: message.time.created,
@@ -580,7 +569,6 @@ impl TranscriptMessage {
             id: message.id.clone(),
             created: message.time.created,
             kind: MessageKind::Assistant(Box::new(Assistant {
-                agent: Some(message.agent.clone()),
                 model: Some(message.model.clone()),
                 created: message.time.created,
                 streamed: message.time.streamed,

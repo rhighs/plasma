@@ -51,9 +51,8 @@ fn search_reads_folded_tool_output_without_mutating_the_transcript()
     ] {
         for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
             for width in [12, 40, 80] {
-                let shown =
-                    overlays::view(&state, 5000.0, width, Theme::new(colors, glyphs, false))
-                        .ok_or("search view")?;
+                let shown = overlays::view(&state, 5000.0, width, Theme::new(colors, glyphs))
+                    .ok_or("search view")?;
                 let text = shown
                     .lines
                     .iter()
@@ -118,7 +117,7 @@ fn hits_are_marked_without_colour_and_never_split_a_letter()
         ColorTier::Ansi16,
         ColorTier::Mono,
     ] {
-        let theme = Theme::new(colors, GlyphTier::Ascii, false);
+        let theme = Theme::new(colors, GlyphTier::Ascii);
         let shown = overlays::view(&state, 5000.0, 40, theme).ok_or("search view")?;
         let spans = spans_of(&shown);
         let current = theme.style(TextRole::MatchCurrent);
@@ -163,7 +162,7 @@ fn the_view_shows_the_selected_hit_and_says_when_a_move_wraps()
             filter: "needle".into(),
         },
     );
-    let theme = Theme::new(ColorTier::Mono, GlyphTier::Ascii, false);
+    let theme = Theme::new(ColorTier::Mono, GlyphTier::Ascii);
     let shown = overlays::view(&state, 5000.0, 40, theme).ok_or("search view")?;
     let spans = spans_of(&shown);
     assert!(spans.iter().any(|(text, _)| *text == "needle"));
@@ -193,7 +192,7 @@ fn a_move_past_the_last_hit_says_it_wrapped() -> Result<(), Box<dyn std::error::
             filter: "needle".into(),
         },
     );
-    let theme = Theme::new(ColorTier::Mono, GlyphTier::Ascii, false);
+    let theme = Theme::new(ColorTier::Mono, GlyphTier::Ascii);
     let header = |state: &plasma_tui_core::AppState| -> Result<String, Box<dyn std::error::Error>> {
         Ok(overlays::view(state, 5000.0, 60, theme)
             .ok_or("search view")?

@@ -115,7 +115,7 @@ fn status_count_is_visible_in_all_theme_tiers_and_hidden_at_zero() {
         ] {
             for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
                 for width in [40, 60, 80, 120] {
-                    let line = layout::status_line(&input, width, Theme::new(color, glyph, true));
+                    let line = layout::status_line(&input, width, Theme::new(color, glyph));
                     let text: String = line
                         .spans
                         .iter()
@@ -267,7 +267,7 @@ fn subagent_tokens_follow_live_steps_and_count_each_output_once() {
             None,
             3_000.0,
             80,
-            Theme::new(ColorTier::Mono, GlyphTier::Ascii, true),
+            Theme::new(ColorTier::Mono, GlyphTier::Ascii),
         )[1]
         .to_string()
     };
@@ -373,7 +373,7 @@ fn a_long_subagent_shows_its_newest_prompt_and_all_its_output_under_that_label()
         None,
         3_000.0,
         100,
-        Theme::new(ColorTier::Mono, GlyphTier::Ascii, true),
+        Theme::new(ColorTier::Mono, GlyphTier::Ascii),
     )
     .iter()
     .map(ToString::to_string)
@@ -397,7 +397,7 @@ fn subagent_usage_distinguishes_missing_and_zero_across_live_steps_and_refresh()
             None,
             3_000.0,
             80,
-            Theme::new(ColorTier::Mono, GlyphTier::Ascii, true),
+            Theme::new(ColorTier::Mono, GlyphTier::Ascii),
         )[1]
         .to_string();
         assert!(line.contains(text), "{line}");
@@ -837,7 +837,7 @@ fn subagent_time_stays_at_the_right_edge_beside_token_counts() {
                         None,
                         now,
                         width,
-                        Theme::new(color, glyph, true),
+                        Theme::new(color, glyph),
                     );
                     let line = &lines[1];
                     let text = line.to_string();
@@ -858,7 +858,7 @@ fn subagent_time_stays_at_the_right_edge_beside_token_counts() {
                             None,
                             now,
                             width,
-                            Theme::new(color, glyph, true),
+                            Theme::new(color, glyph),
                         );
                         let changed = changed[1].to_string();
                         let column = |text: &str, word: &str| {
@@ -907,7 +907,7 @@ fn resumed_sessions_show_queued_and_blocked_without_counting_as_running() {
         ColorTier::Mono,
     ] {
         for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
-            let theme = Theme::new(tier, glyph, true);
+            let theme = Theme::new(tier, glyph);
             let lines = agents::panel_lines(&panel, None, None, 200.0, 100, theme);
             let text: Vec<String> = lines
                 .iter()
@@ -956,7 +956,7 @@ fn rows_read_their_task_state_and_stop_only_reaches_unfinished_subagents() {
         .filter_map(agents::AgentRow::stoppable)
         .collect();
     assert_eq!(stoppable, ["asks", "held", "ran"]);
-    let theme = Theme::new(ColorTier::Mono, GlyphTier::Ascii, true);
+    let theme = Theme::new(ColorTier::Mono, GlyphTier::Ascii);
     let text: Vec<String> = agents::panel_lines(&panel, None, None, 200.0, 100, theme)
         .iter()
         .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
@@ -1063,7 +1063,7 @@ fn a_resumed_child_has_one_row_under_its_attachment() {
     );
     assert!(panel.agents[3].resumed && panel.agents[3].current);
     for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
-        let theme = Theme::new(ColorTier::Mono, glyphs, true);
+        let theme = Theme::new(ColorTier::Mono, glyphs);
         let lines = agents::panel_lines(&panel, None, None, 200.0, 100, theme);
         let arrow = format!("{} ", theme.arrow());
         assert_eq!(

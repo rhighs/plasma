@@ -492,7 +492,7 @@ mod tests {
             id: id.into(),
             parent_id: parent.into(),
             session_id: format!("child-{id}"),
-            agent: "general".into(),
+            agent: None,
             slug: None,
             kind: "agent".into(),
             title: id.into(),

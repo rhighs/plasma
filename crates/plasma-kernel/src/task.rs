@@ -25,7 +25,8 @@ pub struct Task {
     pub id: String,
     pub parent_id: String,
     pub session_id: String,
-    pub agent: String,
+    #[serde(default, deserialize_with = "agent_type")]
+    pub agent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slug: Option<String>,
     /// `agent`, `shell` or `resumed`.
@@ -54,8 +55,11 @@ pub struct Task {
     pub completed: Option<i64>,
 }
 
-/// The agent of a plain subagent, as of every top-level session.
-pub(crate) const DEFAULT: &str = "build";
+fn agent_type<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<String>, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.filter(|a| a != "build"))
+}
 
 pub(crate) const FOREGROUND_GRACE: Duration = Duration::from_secs(2);
 
@@ -476,7 +480,7 @@ impl Kernel {
             parent_id: parent.to_owned(),
             slug: self.session(&child)?.slug,
             session_id: child,
-            agent: def.map_or(DEFAULT, |d| &d.name).to_owned(),
+            agent: def.map(|d| d.name.clone()),
             kind: agent_kind(),
             title: spec.description,
             prompt: spec.prompt,
@@ -976,7 +980,7 @@ mod tests {
                 id: format!("task_{i}"),
                 parent_id: sid.clone(),
                 session_id: String::new(),
-                agent: DEFAULT.into(),
+                agent: None,
                 slug: None,
                 kind: agent_kind(),
                 title: "t".into(),

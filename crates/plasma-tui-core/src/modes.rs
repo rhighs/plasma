@@ -49,14 +49,7 @@ impl AppState {
 
     pub fn modes(&self) -> Vec<(&'static str, ModeState)> {
         let footer = self.footer();
-        let model = footer
-            .model
-            .as_deref()
-            .map(|text| text.rsplit(" · ").next().unwrap_or(text).to_string());
-        let agent = self
-            .active_session()
-            .and_then(|id| self.sessions.get(id))
-            .and_then(|summary| summary.agent.clone());
+        let model = footer.model.clone();
         let goal = match &footer.goal {
             Some(goal) if goal.state == GoalState::Active => ModeState {
                 text: goal.text.clone(),
@@ -81,9 +74,6 @@ impl AppState {
         ];
         if let Some(model) = model {
             rows.push(("models", ModeState::value(model)));
-        }
-        if let Some(agent) = agent {
-            rows.push(("agents", ModeState::value(agent)));
         }
         rows
     }

@@ -57,7 +57,7 @@ fn reasoning_policy_and_live_text_hold_across_color_and_glyph_tiers() {
                     Msg::Event(Box::new(fixture::event(id, kind, 100.0, data))),
                 );
             }
-            let mut renderer = Renderer::new(Theme::new(color, glyph, false));
+            let mut renderer = Renderer::new(Theme::new(color, glyph));
             for shown in [false, true] {
                 let visible = rendered(&mut renderer, &state);
                 assert_eq!(
@@ -109,7 +109,7 @@ fn stored_reasoning_has_a_blank_line_before_answer_and_never_changes_user_text()
                 ],
             );
             state.overlays.set_reasoning_visible("ses_1", false);
-            let mut renderer = Renderer::new(Theme::new(color, glyph, false));
+            let mut renderer = Renderer::new(Theme::new(color, glyph));
             let hidden = rendered(&mut renderer, &state);
             assert!(hidden.contains("my reasoning is user content"));
             assert!(hidden.contains("the answer"));

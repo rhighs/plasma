@@ -49,7 +49,7 @@ fn pending_stack_has_two_previews_and_an_overflow_count_in_every_tier() {
         ColorTier::Mono,
     ] {
         for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
-            let theme = Theme::new(color, glyph, true);
+            let theme = Theme::new(color, glyph);
             let lines = composer::pending_lines(&prompts, 90, 3, 0.0, theme);
             assert_eq!(lines.len(), 3);
             let rendered = text(&lines);
@@ -73,12 +73,12 @@ fn pending_stack_has_two_previews_and_an_overflow_count_in_every_tier() {
 #[test]
 fn pending_spinner_moves_without_animating_the_prompt_and_is_static_in_mono() {
     let prompts = vec![pending(PendingPhase::Submitting, "Original prompt")];
-    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Ascii, true);
+    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Ascii);
     let first = composer::pending_lines(&prompts, 90, 1, 0.0, theme);
     let next = composer::pending_lines(&prompts, 90, 1, 200.0, theme);
     assert_ne!(first[0].spans[0].content, next[0].spans[0].content);
     assert_eq!(first[0].spans[1], next[0].spans[1]);
-    let mono = Theme::new(ColorTier::Mono, GlyphTier::Ascii, true);
+    let mono = Theme::new(ColorTier::Mono, GlyphTier::Ascii);
     assert_eq!(
         composer::pending_lines(&prompts, 90, 1, 0.0, mono),
         composer::pending_lines(&prompts, 90, 1, 200.0, mono)
@@ -142,7 +142,7 @@ fn pending_stack_is_above_the_composer_in_the_drawn_screen()
 -> Result<(), Box<dyn std::error::Error>> {
     use plasma_tui::runtime::{Screen, render_screen};
     use ratatui::{Terminal, backend::TestBackend, text::Line};
-    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Ascii, true);
+    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Ascii);
     let prompts = vec![
         pending(PendingPhase::Steer, "Keep API"),
         pending(PendingPhase::Queued, "Update docs"),
@@ -180,7 +180,7 @@ fn pending_stack_is_above_the_composer_in_the_drawn_screen()
 #[test]
 fn a_prompt_renders_without_a_step_label() {
     use plasma_tui::transcript::Renderer;
-    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Ascii, true);
+    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Ascii);
     let mut state = common::ready();
     common::load(
         &mut state,

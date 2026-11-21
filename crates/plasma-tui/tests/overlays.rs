@@ -18,7 +18,7 @@ use std::error::Error;
 type Test = Result<(), Box<dyn Error>>;
 
 fn theme() -> Theme {
-    Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true)
+    Theme::new(ColorTier::TrueColor, GlyphTier::Blocks)
 }
 
 fn text(lines: &[Line<'static>]) -> String {
@@ -385,7 +385,7 @@ fn tiny_forms_keep_the_question_answer_and_hints_before_chrome() -> Test {
         ColorTier::Mono,
     ] {
         for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
-            let theme = Theme::new(color, glyph, true);
+            let theme = Theme::new(color, glyph);
             for child in [false, true] {
                 for multiple in [false, true] {
                     let mut fields = vec![serde_json::json!({
@@ -722,7 +722,7 @@ fn goal_details_wrap_the_text_and_pause_reason_at_every_tier() -> Test {
             state.composer.set_draft("/goal");
             update(&mut state, Msg::SubmitPrompt);
             let details =
-                view(&state, 5_000.0, 40, Theme::new(color, glyph, true)).ok_or("goal details")?;
+                view(&state, 5_000.0, 40, Theme::new(color, glyph)).ok_or("goal details")?;
             let rendered = text(&details.lines);
             assert!(rendered.contains("publishing"), "{rendered}");
             assert!(rendered.contains("budget reached"), "{rendered}");
@@ -766,7 +766,7 @@ fn the_btw_answer_wraps_and_the_settings_cursor_skips_titles() -> Test {
             overlay: Overlay::Settings,
         },
     );
-    let ascii = Theme::new(ColorTier::Mono, GlyphTier::Ascii, true);
+    let ascii = Theme::new(ColorTier::Mono, GlyphTier::Ascii);
     let plain = view(&state, 5_000.0, 100, ascii).ok_or("settings is open")?;
     assert!(text(&plain.lines).is_ascii());
     for _ in 0..4 {

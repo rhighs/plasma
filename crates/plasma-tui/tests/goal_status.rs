@@ -17,7 +17,7 @@ fn goal_badge_and_running_count_survive_long_models_at_every_tier()
         ColorTier::Mono,
     ] {
         for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
-            let theme = Theme::new(color, glyph, true);
+            let theme = Theme::new(color, glyph);
             for (state, label, role) in [
                 (GoalState::Active, "goal active", TextRole::Running),
                 (GoalState::Paused, "goal active", TextRole::Waiting),
@@ -144,7 +144,7 @@ fn persisted_goal_lifecycle_matches_fresh_session_reads() -> Result<(), Box<dyn 
                 ColorTier::Mono,
             ] {
                 for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
-                    let theme = Theme::new(color, glyph, true);
+                    let theme = Theme::new(color, glyph);
                     for width in [20, 40, 80] {
                         let input = StatusInput {
                             goal: footer.goal.as_ref(),
@@ -222,13 +222,9 @@ fn message_text_cannot_complete_a_goal_and_keyboard_details_keep_pause_reason()
     ] {
         for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
             for width in [20, 40, 80] {
-                let details = plasma_tui::overlays::view(
-                    &state,
-                    5_000.0,
-                    width,
-                    Theme::new(color, glyph, true),
-                )
-                .ok_or("goal details")?;
+                let details =
+                    plasma_tui::overlays::view(&state, 5_000.0, width, Theme::new(color, glyph))
+                        .ok_or("goal details")?;
                 let text = details
                     .lines
                     .iter()

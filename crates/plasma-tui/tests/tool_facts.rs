@@ -9,7 +9,7 @@ use plasma_tui_core::AppState;
 use serde_json::{Value, json};
 
 fn theme(colors: ColorTier, glyphs: GlyphTier) -> Theme {
-    Theme::new(colors, glyphs, false)
+    Theme::new(colors, glyphs)
 }
 
 fn rows(call: AssistantPart, expand: bool, width: u16, theme: Theme) -> String {

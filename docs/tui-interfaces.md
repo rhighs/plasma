@@ -82,7 +82,6 @@ Overlays are on a stack. Only the top overlay receives keys, and each overlay fi
 | sessions | `ctrl+s` | Sessions with state, agent, cost and age. |
 | models | `ctrl+t` | Enabled models as `provider/model`. `enter` switches the active session's model on the server. |
 | tasks | `ctrl+a`, `/tasks` | Children of the active session. |
-| agents | `/agents` | Primary agents. `enter` switches the session's agent, or the next session's without one. |
 | commands | `ctrl+p` | The server's slash commands, then the client's. `enter` puts one in the draft. |
 | workflows | `ctrl+w`, `/workflows` | Runs across sessions, then the definitions you can launch. |
 | approvals | `a` in the progress view, `/approvals` | Saved `always` workflow approvals for this project. `x` or `d` revokes one. |

@@ -15,7 +15,7 @@ type Test = Result<(), Box<dyn Error>>;
 const ROWS: usize = 10;
 
 fn theme() -> Theme {
-    Theme::new(ColorTier::Mono, GlyphTier::Ascii, false)
+    Theme::new(ColorTier::Mono, GlyphTier::Ascii)
 }
 
 fn conversation(from: usize, to: usize) -> Vec<SessionMessage> {

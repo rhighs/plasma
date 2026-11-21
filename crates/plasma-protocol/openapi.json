@@ -260,159 +260,6 @@
         },
         "description": "Retrieve currently registered agents.",
         "summary": "List agents"
-      },
-      "post": {
-        "tags": ["agent"],
-        "operationId": "agent.save",
-        "parameters": [
-          {
-            "name": "location",
-            "in": "query",
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "directory": {
-                      "anyOf": [
-                        {
-                          "type": "string"
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    }
-                  },
-                  "additionalProperties": false
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "required": false,
-            "style": "deepObject",
-            "explode": true
-          }
-        ],
-        "security": [],
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "location": {
-                      "$ref": "#/components/schemas/Location.PublicRef"
-                    },
-                    "data": {
-                      "$ref": "#/components/schemas/Agent.Info"
-                    }
-                  },
-                  "required": ["location", "data"],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "InvalidRequestError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
-                    },
-                    {
-                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "UnauthorizedError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "SessionNotFoundError | AgentNotFoundError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
-                    },
-                    {
-                      "$ref": "#/components/schemas/AgentNotFoundErrorEncoded"
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "ConflictError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConflictErrorEncoded"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "ServiceUnavailableError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
-                }
-              }
-            }
-          }
-        },
-        "description": "Save the agent a session runs as a durable agent definition file in project or global scope, recording the session as provenance. Credentials are never written.",
-        "summary": "Save agent",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "sessionID": {
-                    "type": "string",
-                    "pattern": "^(?:pl_|sc_|ses)"
-                  },
-                  "id": {
-                    "type": "string"
-                  },
-                  "scope": {
-                    "type": "string",
-                    "enum": ["project", "global"]
-                  },
-                  "description": {
-                    "type": "string"
-                  }
-                },
-                "required": ["sessionID", "id", "scope"],
-                "additionalProperties": false
-              }
-            }
-          },
-          "required": true
-        }
       }
     },
     "/api/stem": {
@@ -4334,85 +4181,6 @@
                     "additionalProperties": false
                   }
                 },
-                "additionalProperties": false
-              }
-            }
-          },
-          "required": true
-        }
-      }
-    },
-    "/api/session/{sessionID}/agent": {
-      "post": {
-        "tags": ["session"],
-        "operationId": "session.switchAgent",
-        "parameters": [
-          {
-            "name": "sessionID",
-            "in": "path",
-            "schema": {
-              "type": "string",
-              "pattern": "^(?:pl_|sc_|ses)"
-            },
-            "required": true
-          }
-        ],
-        "security": [],
-        "responses": {
-          "204": {
-            "description": "<No Content>"
-          },
-          "400": {
-            "description": "InvalidRequestError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "UnauthorizedError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "SessionNotFoundError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
-                    },
-                    {
-                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
-                    }
-                  ]
-                }
-              }
-            }
-          }
-        },
-        "description": "Switch the agent used by subsequent provider turns.",
-        "summary": "Switch session agent",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "agent": {
-                    "type": "string"
-                  }
-                },
-                "required": ["agent"],
                 "additionalProperties": false
               }
             }
@@ -22678,13 +22446,6 @@
           "description": {
             "type": "string"
           },
-          "mode": {
-            "type": "string",
-            "enum": ["subagent", "primary", "all"]
-          },
-          "hidden": {
-            "type": "boolean"
-          },
           "color": {
             "$ref": "#/components/schemas/Agent.Color"
           },
@@ -22703,7 +22464,7 @@
             "$ref": "#/components/schemas/Agent.Provenance"
           }
         },
-        "required": ["id", "name", "request", "mode", "hidden", "permissions"],
+        "required": ["id", "name", "request", "permissions"],
         "additionalProperties": false
       },
       "Agent.Provenance": {
@@ -23196,13 +22957,6 @@
           },
           "description": {
             "type": "string"
-          },
-          "mode": {
-            "type": "string",
-            "enum": ["subagent", "primary", "all"]
-          },
-          "hidden": {
-            "type": "boolean"
           },
           "color": {
             "type": "string",
@@ -24908,9 +24662,6 @@
               }
             },
             "additionalProperties": false
-          },
-          "default_agent": {
-            "type": "string"
           },
           "update": {
             "type": "string",
@@ -31610,40 +31361,6 @@
         "required": ["id", "projectID", "cost", "tokens", "time", "location"],
         "additionalProperties": false
       },
-      "Session.Message.AgentSelected": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "pattern": "^msg_"
-          },
-          "metadata": {
-            "type": "object"
-          },
-          "time": {
-            "type": "object",
-            "properties": {
-              "created": {
-                "type": "number"
-              }
-            },
-            "required": ["created"],
-            "additionalProperties": false
-          },
-          "type": {
-            "type": "string",
-            "enum": ["agent-switched"]
-          },
-          "agent": {
-            "type": "string"
-          },
-          "previous": {
-            "type": "string"
-          }
-        },
-        "required": ["id", "time", "type", "agent"],
-        "additionalProperties": false
-      },
       "Session.Message.Assistant": {
         "type": "object",
         "properties": {
@@ -31673,9 +31390,6 @@
           "type": {
             "type": "string",
             "enum": ["assistant"]
-          },
-          "agent": {
-            "type": "string"
           },
           "model": {
             "$ref": "#/components/schemas/Model.Ref"
@@ -31740,7 +31454,7 @@
             "$ref": "#/components/schemas/Session.Message.Assistant.Retry"
           }
         },
-        "required": ["id", "time", "type", "agent", "model", "content"],
+        "required": ["id", "time", "type", "model", "content"],
         "additionalProperties": false
       },
       "Session.Message.Assistant.Reasoning": {
@@ -32061,9 +31775,6 @@
       },
       "Session.Message.Info": {
         "anyOf": [
-          {
-            "$ref": "#/components/schemas/Session.Message.AgentSelected"
-          },
           {
             "$ref": "#/components/schemas/Session.Message.ModelSelected"
           },

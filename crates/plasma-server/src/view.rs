@@ -6,8 +6,6 @@ use plasma_kernel::{Message, Part, Session, Task, kind};
 use plasma_store::Event;
 use serde_json::{Value, json};
 
-pub const AGENT: &str = "build";
-
 /// `<cell>/<model>#<effort>`; the effort is the TUI's variant.
 pub fn model_ref(model: &str) -> Value {
     let (model, variant) = model
@@ -145,7 +143,7 @@ pub fn session(s: &Session, t: &Totals) -> Value {
         "id": s.id,
         "parentID": s.parent_id,
         "projectID": project_id(&s.directory),
-        "agent": s.agent.as_deref().unwrap_or(AGENT),
+        "agent": s.agent,
         "model": s.model.as_deref().map(model_ref),
         "cost": t.cost,
         "tokens": t.tokens.json(),
@@ -382,7 +380,6 @@ fn assistant(m: &Message, step: Option<&Event>) -> Value {
         "type": "assistant",
         "id": m.id,
         "time": { "created": m.created, "completed": step.map(|e| e.created) },
-        "agent": AGENT,
         "model": model_ref(model),
         "content": content,
     });

@@ -1,4 +1,4 @@
-//! Colour and glyph tiers, the fixed emoji inventory, and the width rules the
+//! Colour and glyph tiers, and the width rules the
 //! TypeScript `string-width` helper applied by hand.
 
 use plasma_tui::layout::{grapheme_width, measure};
@@ -85,7 +85,6 @@ fn glyph_tiers_follow_the_terminal_and_locale() {
     ] {
         let theme = detect(pairs);
         assert_eq!(theme.glyph_tier(), GlyphTier::Ascii, "{pairs:?}");
-        assert!(!theme.emoji_enabled(), "{pairs:?}");
     }
     for pairs in [
         &[("TERM", "xterm-256color"), ("LANG", "en_US.UTF-8")][..],
@@ -95,32 +94,7 @@ fn glyph_tiers_follow_the_terminal_and_locale() {
     ] {
         let theme = detect(pairs);
         assert_eq!(theme.glyph_tier(), GlyphTier::Blocks, "{pairs:?}");
-        assert!(theme.emoji_enabled(), "{pairs:?}");
     }
-}
-
-#[test]
-fn terminal_emoji_in_config_turns_emoji_off_and_the_env_wins() {
-    let env = |pairs: &'static [(&'static str, &'static str)]| {
-        move |key: &str| {
-            pairs
-                .iter()
-                .find(|(name, _)| *name == key)
-                .map(|(_, value)| (*value).to_string())
-        }
-    };
-    let config =
-        plasma_tui_core::CliConfig::parse("[tui.terminal]\nemoji = false").unwrap_or_default();
-    assert_eq!(config.terminal.emoji, Some(false));
-    let off = Theme::from_config(None, config.terminal.emoji, env(&[("TERM", "xterm")]));
-    assert!(!off.emoji_enabled());
-    assert_eq!(off.glyph_tier(), GlyphTier::Blocks, "only emoji change");
-    let forced = Theme::from_config(
-        None,
-        config.terminal.emoji,
-        env(&[("TERM", "xterm"), ("PLASMA_EMOJI", "on")]),
-    );
-    assert!(forced.emoji_enabled());
 }
 
 #[test]

@@ -1042,7 +1042,7 @@ fn session(r: &Row<'_>) -> rusqlite::Result<Session> {
         title: r.get(2)?,
         directory: r.get(3)?,
         model: r.get(4)?,
-        agent: r.get(5)?,
+        agent: r.get::<_, Option<String>>(5)?.filter(|a| a != "build"),
         status: r.get(6)?,
         created: r.get(7)?,
         updated: r.get(8)?,

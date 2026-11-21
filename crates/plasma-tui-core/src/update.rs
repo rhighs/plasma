@@ -6,7 +6,7 @@
 //! the same state.
 
 use crate::app::{
-    AnswerKind, AppState, Carry, CatalogPart, ConnectionStatus, Notice, RetryClock, StopAsk,
+    AnswerKind, AppState, CatalogPart, ConnectionStatus, Notice, RetryClock, StopAsk,
 };
 use crate::composer::Mode;
 use crate::config::ScreenMode;
@@ -803,7 +803,6 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::AgentsLoaded(agents) => {
             state.catalog.agents.succeed(agents);
-            settle(state, Overlay::AgentPicker);
             Vec::new()
         }
         Msg::CommandsLoaded(commands) => {
@@ -1354,11 +1353,6 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 attempt: attempt.attempt_id,
             }]
         }
-        Msg::AgentSaved { id } => {
-            tell(state, &format!("saved agent {id}"));
-            state.catalog.agents.begin();
-            vec![Effect::FetchAgents]
-        }
         Msg::IntegrationConnected { integration } => {
             // However it connected, a code attempt left open for it is spent.
             if state
@@ -1699,15 +1693,6 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
                 surface.complete();
             }
         }
-        Overlay::AgentPicker => {
-            if !state.catalog.agents.loaded {
-                state.catalog.agents.begin();
-                if let Some(surface) = state.overlays.surface_mut(overlay) {
-                    surface.begin();
-                }
-                effects.push(Effect::FetchAgents);
-            }
-        }
         Overlay::Skills => {
             state.catalog.skills.begin();
             if let Some(surface) = state.overlays.surface_mut(overlay) {
@@ -1881,10 +1866,6 @@ fn overlay_accept(state: &mut AppState, resume: bool) -> Vec<Effect> {
                 state.overlays.pop();
             }
             Vec::new()
-        }
-        Overlay::AgentPicker => {
-            state.overlays.pop();
-            slash::select_agent(state, &row.id)
         }
         Overlay::Skills => {
             state.overlays.pop();
@@ -2728,7 +2709,7 @@ fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
         state.notice = None;
         return vec![Effect::CreateSession {
             text: draft,
-            agent: state.carry.agent.clone(),
+            agent: None,
             model: None,
         }];
     };
@@ -2832,7 +2813,6 @@ fn session_created(state: &mut AppState, info: &SessionInfo, text: String) -> Ve
         .take()
         .unwrap_or_else(|| state.composer.delivery());
     state.notice = None;
-    state.carry = Carry::default();
     // The submitted prompt left the editor when the create was sent, so any
     // session-less draft is text typed while the create was in flight.
     let carried = state
@@ -3960,7 +3940,6 @@ fn step_started(state: &mut AppState, event: &Event, data: &StepStarted) -> Vec<
         &data.assistant_message_id,
         data.started,
         |assistant| {
-            assistant.agent = Some(data.agent.clone());
             assistant.model = Some(data.model.clone());
             assistant.created = data.started;
             assistant.streamed = None;
@@ -4271,7 +4250,6 @@ struct StepStarted {
     session_id: String,
     #[serde(rename = "assistantMessageID")]
     assistant_message_id: String,
-    agent: String,
     model: ModelRef,
     started: f64,
 }

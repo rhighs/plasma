@@ -20,7 +20,7 @@ fn the_stem_overlay_lists_state_schedule_and_next_run_in_every_tier()
         ColorTier::Mono,
     ] {
         for glyphs in [GlyphTier::Ascii, GlyphTier::Blocks] {
-            let theme = Theme::new(tier, glyphs, true);
+            let theme = Theme::new(tier, glyphs);
             let mut state = common::ready();
             update(&mut state, Msg::Tick { now: 1_000_000.0 });
             update(

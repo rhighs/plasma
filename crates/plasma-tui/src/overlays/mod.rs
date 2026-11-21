@@ -89,7 +89,6 @@ pub fn view_in(
                 }
                 plasma_tui_core::Overlay::Inspect
                 | plasma_tui_core::Overlay::Search
-                | plasma_tui_core::Overlay::AgentPicker
                 | plasma_tui_core::Overlay::Skills
                 | plasma_tui_core::Overlay::Mcp
                 | plasma_tui_core::Overlay::Aclp
@@ -165,7 +164,6 @@ pub fn footer(kind: plasma_tui_core::Overlay, theme: Theme) -> Line<'static> {
     let accept = match kind {
         Overlay::Sessions => Some("switch"),
         Overlay::Models => Some("switch model"),
-        Overlay::AgentPicker => Some("switch agent"),
         Overlay::Agents => Some("open"),
         Overlay::Workflows => Some("open"),
         Overlay::Palette => Some("run"),

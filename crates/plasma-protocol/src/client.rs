@@ -560,7 +560,7 @@ operation!(
     Json,
     200,
     SchemaCheck::PropertyItems("data", "Agent.Info"),
-    &["id", "name", "mode", "hidden", "permissions"],
+    &["id", "name", "permissions"],
     QUERY_LOCATION,
     &[]
 );
@@ -806,18 +806,6 @@ operation!(
     &[]
 );
 operation!(
-    SESSION_AGENT,
-    "session.switchAgent",
-    Post,
-    "/api/session/{sessionID}/agent",
-    Empty,
-    204,
-    SchemaCheck::None,
-    &[],
-    QUERY_NONE,
-    &["agent"]
-);
-operation!(
     SESSION_MOVE,
     "session.move",
     Post,
@@ -828,18 +816,6 @@ operation!(
     &[],
     QUERY_NONE,
     &["directory"]
-);
-operation!(
-    AGENT_SAVE,
-    "agent.save",
-    Post,
-    "/api/agent",
-    Json,
-    200,
-    SchemaCheck::PropertyRef("data", "Agent.Info"),
-    &["id"],
-    QUERY_LOCATION,
-    &["sessionID", "id", "scope"]
 );
 operation!(
     SESSION_SYNTHETIC,
@@ -1379,9 +1355,7 @@ pub const OPERATIONS: &[&OperationSpec] = &[
     &VCS_STATUS,
     &FS_FIND,
     &SESSION_UPDATE,
-    &SESSION_AGENT,
     &SESSION_MOVE,
-    &AGENT_SAVE,
     &SESSION_SYNTHETIC,
     &SESSION_FORK,
     &SESSION_COMPACT,
@@ -1428,7 +1402,6 @@ pub const OPERATIONS: &[&OperationSpec] = &[
 /// what only calls these; `tests/unsupported.rs` keeps the list equal to the
 /// server's.
 pub const UNSUPPORTED: &[&str] = &[
-    "agent.save",
     "session.fork",
     "session.generate",
     "session.revert.stage",
@@ -2346,39 +2319,12 @@ impl Client {
         decode_empty(response).await
     }
 
-    /// `POST /api/session/:sessionID/agent`.
-    pub async fn switch_agent(&self, session_id: &str, agent: &str) -> Result<()> {
-        let path = render_path(SESSION_AGENT.path, &[session_id]);
-        self.post_empty(&SESSION_AGENT, &path, &AgentBody { agent })
-            .await
-    }
-
     /// `POST /api/session/:sessionID/move`: move the session to `directory`,
     /// which the server resolves against the session's directory.
     pub async fn move_session(&self, session_id: &str, directory: &str) -> Result<()> {
         let path = render_path(SESSION_MOVE.path, &[session_id]);
         self.post_empty(&SESSION_MOVE, &path, &MoveBody { directory })
             .await
-    }
-
-    /// `POST /api/agent`: save the session's agent as a named agent in the
-    /// project or the global configuration.
-    pub async fn save_agent(
-        &self,
-        location: Option<&LocationQuery>,
-        request: &AgentSaveRequest,
-    ) -> Result<AgentInfo> {
-        let response = self
-            .send(
-                &AGENT_SAVE,
-                AGENT_SAVE.path,
-                location_query(location),
-                Some(request),
-            )
-            .await?;
-        decode_json::<DataEnvelope<AgentInfo>>(response)
-            .await
-            .map(|envelope| envelope.data)
     }
 
     /// `POST /api/session/:sessionID/synthetic`: admit a synthetic message.
@@ -3007,23 +2953,8 @@ pub struct SyntheticRequest {
 }
 
 #[derive(Serialize)]
-struct AgentBody<'a> {
-    agent: &'a str,
-}
-
-#[derive(Serialize)]
 struct MoveBody<'a> {
     directory: &'a str,
-}
-
-/// The body of `agent.save`.
-#[derive(Debug, Clone, Serialize)]
-pub struct AgentSaveRequest {
-    #[serde(rename = "sessionID")]
-    pub session_id: String,
-    pub id: String,
-    /// `project` or `global`.
-    pub scope: String,
 }
 
 #[derive(Serialize)]

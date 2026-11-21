@@ -43,7 +43,7 @@ fn text(line: &ratatui::text::Line<'_>) -> String {
 fn a_note_is_one_row_until_its_fold_is_toggled_in_every_tier() {
     for tier in TIERS {
         for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
-            let theme = Theme::new(tier, glyphs, true);
+            let theme = Theme::new(tier, glyphs);
             let b = block(TaskStatus::Completed);
             let mut r = Renderer::new(theme);
             let lines = rows(&mut r, &b, 80);
@@ -62,7 +62,7 @@ fn a_note_is_one_row_until_its_fold_is_toggled_in_every_tier() {
 
 #[test]
 fn the_glyph_carries_the_state_and_mono_has_no_colour() {
-    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true);
+    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
     let mut r = Renderer::new(theme);
     let done = rows(&mut r, &block(TaskStatus::Completed), 80);
     let mut r = Renderer::new(theme);
@@ -76,7 +76,7 @@ fn the_glyph_carries_the_state_and_mono_has_no_colour() {
     assert_eq!(mark(&done[0]), Some(theme.style(TextRole::Done)));
     assert_eq!(mark(&failed[0]), Some(theme.style(TextRole::Failed)));
 
-    let mono = Theme::new(ColorTier::Mono, GlyphTier::Blocks, true);
+    let mono = Theme::new(ColorTier::Mono, GlyphTier::Blocks);
     let mut r = Renderer::new(mono);
     for line in rows(&mut r, &block(TaskStatus::Failed), 80) {
         for span in &line.spans {

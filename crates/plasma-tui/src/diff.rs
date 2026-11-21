@@ -221,7 +221,7 @@ mod tests {
         assert_eq!(rows[2], DiffLine::Removed("    let x = 1;".to_string()));
         assert_eq!(rows[3], DiffLine::Added("    let x = 42;".to_string()));
         assert_eq!(rows.len(), 7);
-        let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true);
+        let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
         let lines: Vec<String> = render(PATCH, false, 100, false, 80, theme)
             .iter()
             .map(text)
@@ -232,7 +232,7 @@ mod tests {
 
     #[test]
     fn the_compact_preview_keeps_changed_lines_and_highlights_changed_spans() {
-        let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true);
+        let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
         let lines: Vec<String> = render(PATCH, true, 8, false, 80, theme)
             .iter()
             .map(text)
@@ -264,7 +264,7 @@ mod tests {
 
     #[test]
     fn a_long_diff_names_the_omitted_lines_and_offers_a_click() {
-        let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true);
+        let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
         let patch = format!(
             "@@ -1 +1,12 @@\n{}",
             (0..12)

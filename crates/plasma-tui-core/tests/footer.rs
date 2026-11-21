@@ -78,7 +78,7 @@ fn context_is_the_newest_step_against_the_step_models_window() -> Test {
     step(&mut state, "msg_b", 1010.0, 140_000.0, 2_000.0)?;
 
     let footer = state.footer();
-    assert_eq!(footer.model.as_deref(), Some("build · varco/deepseek-v3"));
+    assert_eq!(footer.model.as_deref(), Some("varco/deepseek-v3"));
     assert_eq!(footer.context.window, Some(200_000));
     // The newest step's prompt and output, not the session's cumulative spend.
     assert_eq!(footer.context.used, 142_000);
@@ -92,7 +92,7 @@ fn context_is_the_newest_step_against_the_step_models_window() -> Test {
 }
 
 #[test]
-fn footer_keeps_the_parent_agent_when_viewing_a_child() -> Test {
+fn footer_shows_only_the_model_whatever_the_session_agent() -> Test {
     let mut state = ready();
     let parent = common::session_info("parent", None, "parent", 1.0, 0.0)?;
     let mut child = common::session_info("child", Some("parent"), "child", 2.0, 0.0)?;
@@ -105,7 +105,7 @@ fn footer_keeps_the_parent_agent_when_viewing_a_child() -> Test {
             session_id: "child".to_string(),
         },
     );
-    assert_eq!(state.footer().model.as_deref(), Some("build · p/m"));
+    assert_eq!(state.footer().model.as_deref(), Some("p/m"));
     Ok(())
 }
 

@@ -50,7 +50,7 @@ fn quiet_survives_a_narrow_line_in_every_tier() {
         ColorTier::Mono,
     ] {
         for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
-            let theme = Theme::new(colors, glyphs, false);
+            let theme = Theme::new(colors, glyphs);
             for width in [30u16, 60, 100] {
                 let line = layout::status_line(&narrow, width, theme).to_string();
                 assert!(line.contains("quiet"), "{colors:?} {width}: {line}");
@@ -78,8 +78,7 @@ fn a_missing_server_is_named_instead_of_reconnecting_in_every_tier() {
         ColorTier::Mono,
     ] {
         for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
-            let line =
-                layout::status_line(&gone, 100, Theme::new(colors, glyphs, false)).to_string();
+            let line = layout::status_line(&gone, 100, Theme::new(colors, glyphs)).to_string();
             assert!(line.contains("server not running"), "{line}");
             assert!(!line.contains("reconnecting"), "{line}");
         }

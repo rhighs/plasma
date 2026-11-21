@@ -2091,7 +2091,6 @@ impl Kernel {
         };
         match agent::find(defs, name) {
             Some(d) => Ok(Some(d)),
-            None if name == crate::task::DEFAULT => Ok(None),
             None if self.index(Path::new(&s.directory)).incomplete => {
                 Err(Error::Unavailable(format!(
                     "agent type `{name}` is unavailable: a plugin list could not be read just now; try again"

@@ -33,7 +33,7 @@ fn themes() -> impl Iterator<Item = Theme> {
     .flat_map(|color| {
         [GlyphTier::Blocks, GlyphTier::Ascii]
             .into_iter()
-            .map(move |glyph| Theme::new(color, glyph, true))
+            .map(move |glyph| Theme::new(color, glyph))
     })
 }
 

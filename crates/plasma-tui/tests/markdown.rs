@@ -14,7 +14,7 @@ fn streaming_paragraphs_keep_their_spacing_without_reparsing_the_prefix() {
         ColorTier::Mono,
     ] {
         for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
-            let theme = Theme::new(color, glyph, true);
+            let theme = Theme::new(color, glyph);
             for width in [24, 80] {
                 let mut markdown = Markdown::new();
                 let mut text = String::new();
@@ -51,7 +51,7 @@ fn strong_prose_has_its_own_style_without_recoloring_code() -> Result<(), Box<dy
         ColorTier::Mono,
     ] {
         for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
-            let theme = Theme::new(color, glyph, true);
+            let theme = Theme::new(color, glyph);
             let block = BlockId::new("strong", 0);
             let mut markdown = Markdown::new();
             let text = "plain **bold *nested* `literal` [link](https://example.com)** plain";
@@ -93,7 +93,7 @@ fn tab_indented_code_keeps_its_indentation() {
         ColorTier::Ansi16,
         ColorTier::Mono,
     ] {
-        let theme = Theme::new(color, GlyphTier::Blocks, true);
+        let theme = Theme::new(color, GlyphTier::Blocks);
         let block = BlockId::new("tabs", 0);
         let lines = Markdown::new().render(&block, text, true, 80, theme, true);
         let rows: Vec<String> = lines

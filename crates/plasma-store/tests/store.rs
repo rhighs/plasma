@@ -473,3 +473,29 @@ fn latest_with_skips_deleted_sessions_before_the_limit() -> R {
     assert_eq!(got[0].aggregate_id, "live");
     Ok(())
 }
+
+#[test]
+fn a_session_stored_with_the_build_agent_has_no_agent_type() -> R {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    store.append(vec![
+        ev(
+            "e1",
+            "s1",
+            kind::SESSION_CREATED,
+            json!({ "title": "s1", "directory": "/tmp/p", "agent": "build" }),
+        ),
+        ev(
+            "e2",
+            "s2",
+            kind::SESSION_CREATED,
+            json!({ "title": "s2", "directory": "/tmp/p", "agent": "reviewer" }),
+        ),
+    ])?;
+    let r = store.reader()?;
+    let agent =
+        |id: &str| -> R<Option<String>> { Ok(r.session(id)?.val.ok_or("no session")?.agent) };
+    assert_eq!(agent("s1")?, None);
+    assert_eq!(agent("s2")?.as_deref(), Some("reviewer"));
+    Ok(())
+}

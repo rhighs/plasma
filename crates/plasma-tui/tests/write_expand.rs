@@ -67,7 +67,7 @@ fn render(part: AssistantPart, open: bool, tier: ColorTier, glyphs: GlyphTier) -
     else {
         return "no tool run".to_string();
     };
-    let mut renderer = Renderer::new(Theme::new(tier, glyphs, true));
+    let mut renderer = Renderer::new(Theme::new(tier, glyphs));
     if open {
         renderer.toggle(Fold::Call("call_w".to_string()));
     }
@@ -146,7 +146,7 @@ fn expand_all_opens_every_call_without_a_click() -> Result<(), String> {
         .iter()
         .find(|block| matches!(block.kind, BlockKind::ToolRun(_)))
         .ok_or("tool run")?;
-    let mut renderer = Renderer::new(Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true));
+    let mut renderer = Renderer::new(Theme::new(ColorTier::TrueColor, GlyphTier::Blocks));
     for on in [false, true, false] {
         renderer.set_expand_all(on);
         let out = text_of(&renderer.render_item(transcript::Item::Block(block), 5_000.0, 80));

@@ -71,8 +71,6 @@ pub struct ConfigInfo {
     #[serde(default)]
     pub model_tiers: Option<BTreeMap<String, ModelSelector>>,
     #[serde(default)]
-    pub default_agent: Option<String>,
-    #[serde(default)]
     pub username: Option<String>,
     #[serde(default)]
     pub permissions: Option<Vec<PermissionRule>>,
@@ -257,8 +255,6 @@ pub enum SessionMessage {
     Skill(SkillMessage),
     #[serde(rename = "shell")]
     Shell(ShellMessage),
-    #[serde(rename = "agent-switched")]
-    AgentSwitched(AgentSwitchedMessage),
     #[serde(rename = "model-switched")]
     ModelSwitched(ModelSwitchedMessage),
     #[serde(rename = "location-switched")]
@@ -290,7 +286,6 @@ pub struct UserMessage {
 pub struct AssistantMessage {
     pub id: String,
     pub time: AssistantTime,
-    pub agent: String,
     pub model: ModelRef,
     pub content: Vec<AssistantPart>,
     #[serde(default)]
@@ -502,17 +497,6 @@ pub struct ShellOutput {
     pub cursor: u64,
     pub size: u64,
     pub truncated: bool,
-}
-
-/// A selected-agent record.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentSwitchedMessage {
-    pub id: String,
-    pub time: MessageTime,
-    pub agent: String,
-    #[serde(default)]
-    pub previous: Option<String>,
 }
 
 /// A selected-model record.
@@ -994,8 +978,6 @@ pub struct AgentInfo {
     pub description: Option<String>,
     #[serde(default)]
     pub model: Option<ModelRef>,
-    pub mode: AgentMode,
-    pub hidden: bool,
     #[serde(default)]
     pub color: Option<String>,
     #[serde(default)]
@@ -1003,15 +985,6 @@ pub struct AgentInfo {
     #[serde(default)]
     pub timeout: Option<u64>,
     pub permissions: Vec<PermissionRule>,
-}
-
-/// Where an agent can be selected.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum AgentMode {
-    Subagent,
-    Primary,
-    All,
 }
 
 /// What a task's child session has spent so far.

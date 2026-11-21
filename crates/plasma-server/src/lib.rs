@@ -44,7 +44,6 @@ const ATTACHMENT_CAP: u64 = 256 * 1024;
 /// Protocol operations this build answers with 404. Every other operation
 /// has a handler; a unit test keeps the two sets covering `OPERATIONS`.
 const UNSUPPORTED: &[&str] = &[
-    "agent.save",
     "session.fork",
     "session.generate",
     "session.revert.stage",
@@ -436,25 +435,20 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
             Ok(json!({ "location": { "directory": dir() }, "data": models(app).await }))
         }
         "agent.list" => {
-            let mut data = vec![json!({
-                "id": view::AGENT,
-                "name": view::AGENT,
-                "description": "The default agent",
-                "mode": "primary",
-                "hidden": false,
-                "permissions": [],
-            })];
-            data.extend(app.k.agent_defs(Path::new(&dir())).into_iter().map(|d| {
-                json!({
-                    "id": d.name,
-                    "name": d.name,
-                    "description": d.description,
-                    "model": d.model.as_deref().map(view::model_ref),
-                    "mode": "subagent",
-                    "hidden": false,
-                    "permissions": [],
+            let data: Vec<Value> = app
+                .k
+                .agent_defs(Path::new(&dir()))
+                .into_iter()
+                .map(|d| {
+                    json!({
+                        "id": d.name,
+                        "name": d.name,
+                        "description": d.description,
+                        "model": d.model.as_deref().map(view::model_ref),
+                        "permissions": [],
+                    })
                 })
-            }));
+                .collect();
             Ok(json!({ "location": { "directory": dir() }, "data": data }))
         }
         "task.list" => {
@@ -689,10 +683,6 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
             app.k.set_model(sid(), &m).await?;
             Ok(Value::Null)
         }
-        "session.switchAgent" => match body.get("agent").and_then(Value::as_str) {
-            Some(view::AGENT) => Ok(Value::Null),
-            _ => Err(bad("this build has one agent: build")),
-        },
         "session.update" => {
             if let Some(t) = body.get("title").and_then(Value::as_str) {
                 app.k.set_title(sid(), t).await?;

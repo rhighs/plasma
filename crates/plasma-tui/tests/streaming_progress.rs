@@ -21,7 +21,7 @@ fn streamed_text_and_progress_reach_the_inline_screen_before_completion()
         ColorTier::Mono,
     ] {
         for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
-            let theme = Theme::new(color, glyph, true);
+            let theme = Theme::new(color, glyph);
             let mut state = common::ready();
             common::load(
                 &mut state,

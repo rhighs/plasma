@@ -21,7 +21,7 @@ const WIDTH: u16 = 80;
 const ROWS: usize = 10;
 
 fn theme() -> Theme {
-    Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true)
+    Theme::new(ColorTier::TrueColor, GlyphTier::Blocks)
 }
 
 fn text(line: &Line<'_>) -> String {
@@ -340,7 +340,7 @@ fn opening_children_keeps_main_siblings_and_the_current_session_visible() -> Tes
             ColorTier::Mono,
         ] {
             for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
-                let theme = Theme::new(color, glyph, true);
+                let theme = Theme::new(color, glyph);
                 let lines =
                     plasma_tui::agents::panel_lines(&panel, None, None, 5_000.0, 120, theme);
                 let current = &panel

@@ -1,7 +1,7 @@
-//! Colour tiers, glyph tiers, the emoji inventory and the measured marks.
+//! Colour tiers, glyph tiers and the measured bars.
 
 use plasma_tui::layout::measure;
-use plasma_tui::theme::{ColorTier, GlyphTier, Mark, Role, TextRole, Theme, nearest_256};
+use plasma_tui::theme::{ColorTier, GlyphTier, TextRole, Theme, nearest_256};
 use ratatui::style::{Color, Modifier};
 use std::collections::BTreeMap;
 
@@ -105,7 +105,7 @@ fn mono_and_no_color_emit_no_colour_and_keep_emphasis() {
         assert!(!has(TextRole::Primary, Modifier::DIM));
         assert_eq!(theme.phase_style(2).fg, None);
     }
-    let color = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true);
+    let color = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
     assert!(
         !color
             .style(TextRole::Faint)
@@ -147,44 +147,21 @@ fn the_background_polarity_is_detected_and_overridable() {
 }
 
 #[test]
-fn both_glyph_tiers_keep_marks_at_two_cells() {
+fn both_glyph_tiers_keep_bars_and_marks_aligned() {
     let theme = detect(&[("COLORTERM", "truecolor")]);
-    for (role, text) in [
-        (Role::Planner, "🧭"),
-        (Role::Explore, "🔎"),
-        (Role::Build, "🛠\u{fe0f}"),
-        (Role::Review, "🔍"),
-        (Role::Verify, "🧪"),
-        (Role::Run, "⚙\u{fe0f}"),
-    ] {
-        assert_eq!(theme.mark(role), Mark { text, cells: 2 });
-        assert_eq!(measure(&theme.mark(role).padded()), 2);
-    }
-    assert_eq!(Role::from_agent("explore"), Role::Explore);
-    assert_eq!(Role::from_agent("something-new"), Role::Run);
     let (filled, track) = theme.hbar(3, 10);
     assert_eq!((measure(&filled), measure(&track)), (3, 7));
     assert_eq!(theme.hbar(20, 10).1, "");
 
     let ascii = detect(&[("PLASMA_GLYPHS", "ascii")]);
     assert_eq!(ascii.glyph_tier(), GlyphTier::Ascii);
-    assert!(!ascii.emoji_enabled());
-    for role in [Role::Planner, Role::Build, Role::Run] {
-        let mark = ascii.mark(role);
-        assert!(mark.text.is_ascii());
-        assert_eq!(measure(&mark.padded()), 2);
-    }
     assert_eq!((ascii.check(), ascii.cross()), ("+", "x"));
     assert_eq!(ascii.hbar(2, 5), ("==".to_string(), "---".to_string()));
-
-    let emoji_off = detect(&[("PLASMA_EMOJI", "off")]);
-    assert_eq!(emoji_off.glyph_tier(), GlyphTier::Blocks);
-    assert!(emoji_off.mark(Role::Explore).text.is_ascii());
 }
 
 #[test]
 fn the_phase_ramp_never_borrows_a_state_hue() {
-    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true);
+    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
     for index in 0..6 {
         assert!(theme.fg(TextRole::Phase(index)).is_some());
         for state in [
@@ -245,9 +222,9 @@ fn plain_code_identifiers_use_the_terminal_foreground() -> Result<(), String> {
     use plasma_tui::highlight::{Code, Highlighter};
     let block = plasma_tui_core::BlockId::new("msg_1", 0);
     for theme in [
-        Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true),
-        Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true).with_light_background(true),
-        Theme::new(ColorTier::Ansi256, GlyphTier::Blocks, true),
+        Theme::new(ColorTier::TrueColor, GlyphTier::Blocks),
+        Theme::new(ColorTier::TrueColor, GlyphTier::Blocks).with_light_background(true),
+        Theme::new(ColorTier::Ansi256, GlyphTier::Blocks),
     ] {
         let lines = Highlighter::new().highlight(
             Code {

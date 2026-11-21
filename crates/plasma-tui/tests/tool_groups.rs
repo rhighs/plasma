@@ -78,7 +78,7 @@ fn the_steps_of_one_answer_fold_to_one_summary_in_both_glyph_tiers() {
         .collect();
     assert_eq!(runs, [6], "both steps join into one run");
     for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
-        let theme = Theme::new(ColorTier::TrueColor, glyphs, true);
+        let theme = Theme::new(ColorTier::TrueColor, glyphs);
         let mut renderer = Renderer::new(theme);
         renderer.set_compact(true);
         let shown = rows(&state, &mut renderer);
@@ -89,7 +89,7 @@ fn the_steps_of_one_answer_fold_to_one_summary_in_both_glyph_tiers() {
         assert!(shown.iter().any(|l| l.contains(&summary)), "{shown:#?}");
         assert!(!shown.iter().any(|l| l.contains("pwd")), "{shown:#?}");
     }
-    let mut full = Renderer::new(Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true));
+    let mut full = Renderer::new(Theme::new(ColorTier::TrueColor, GlyphTier::Blocks));
     let shown = rows(&state, &mut full);
     assert!(
         !shown.iter().any(|l| l.contains("ran 2 commands")),
@@ -104,7 +104,7 @@ fn a_running_call_shows_under_the_summary_of_the_finished_ones() {
         &mut state,
         fixture::tool_running("c6", "shell", json!({ "command": "cargo test" }), 1_900.0),
     );
-    let mut renderer = Renderer::new(Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true));
+    let mut renderer = Renderer::new(Theme::new(ColorTier::TrueColor, GlyphTier::Blocks));
     renderer.set_compact(true);
     let shown = rows(&state, &mut renderer);
     assert!(
@@ -129,7 +129,7 @@ fn a_click_on_the_summary_row_opens_and_closes_the_run() -> Result<(), String> {
     answer(&mut state, read_b());
     let blocks = state.blocks();
     let items = transcript::sequence(&blocks, &[]);
-    let mut renderer = Renderer::new(Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true));
+    let mut renderer = Renderer::new(Theme::new(ColorTier::TrueColor, GlyphTier::Blocks));
     renderer.set_compact(true);
     renderer.set_clickable(true);
     let summary = "ran 2 commands, read 2 files, called endurance 2 times";

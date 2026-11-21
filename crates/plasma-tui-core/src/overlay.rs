@@ -9,7 +9,7 @@ use crate::app::{AppState, ConnectionStatus};
 use crate::commands::{self, Group};
 use crate::settings::{Setting, THEMES, screen_label};
 use crate::workflow::{RowState, duration_text, resume_in, token_count};
-use plasma_protocol::{AgentMode, StemInfo, TaskStatus, WorkflowStatus};
+use plasma_protocol::{StemInfo, TaskStatus, WorkflowStatus};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// One summoned surface.
@@ -24,8 +24,6 @@ pub enum Overlay {
     Workflows,
     Approvals,
     Palette,
-    /// The primary agents `/agents` switches between.
-    AgentPicker,
     Skills,
     Mcp,
     Aclp,
@@ -58,7 +56,6 @@ impl Overlay {
             Self::Workflows => "workflows",
             Self::Approvals => "approvals",
             Self::Palette => "commands",
-            Self::AgentPicker => "agents",
             Self::Skills => "skills",
             Self::Mcp => "mcp servers",
             Self::Aclp => "aclp servers",
@@ -91,7 +88,6 @@ impl Overlay {
             Self::Workflows => "no workflows",
             Self::Approvals => "no saved approvals",
             Self::Palette => "no commands",
-            Self::AgentPicker => "no agents",
             Self::Skills => "no skills installed",
             Self::Mcp => "no mcp servers; a adds one, i imports from Codex or opencode",
             Self::Aclp => "no aclp servers; a adds one",
@@ -121,7 +117,6 @@ impl Overlay {
             Self::Workflows => "no matching workflows",
             Self::Approvals => "no matching approvals",
             Self::Palette => "no matching commands",
-            Self::AgentPicker => "no matching agents",
             Self::Skills => "no matching skills",
             Self::Mcp => "no matching mcp servers",
             Self::Aclp => "no matching aclp servers",
@@ -478,7 +473,6 @@ pub fn rows(state: &AppState, overlay: Overlay, filter: &str) -> Rows {
         Overlay::Approvals => approval_rows(state),
         Overlay::Palette => command_rows(state),
         Overlay::Help => help_rows(state),
-        Overlay::AgentPicker => agent_picker_rows(state),
         Overlay::Skills => skill_rows(state),
         Overlay::Mcp => mcp_rows(state),
         Overlay::Aclp => aclp_rows(state),
@@ -1019,37 +1013,6 @@ pub const KEYS: &[(Option<&str>, &str, &str)] = &[
         "dismiss the popup, request, overlay or child session",
     ),
 ];
-
-/// The primary agents the session can switch to; the session's own agent is
-/// marked running.
-pub fn agent_picker_rows(state: &AppState) -> Vec<Row> {
-    let current = state
-        .active_session()
-        .and_then(|session_id| state.sessions.get(session_id))
-        .and_then(|summary| summary.agent.clone())
-        .or_else(|| state.carry.agent.clone());
-    state
-        .catalog
-        .agents
-        .items
-        .iter()
-        .filter(|agent| !agent.hidden && agent.mode != AgentMode::Subagent)
-        .map(|agent| {
-            Row::new(agent.id.clone(), agent.id.clone())
-                .detail(
-                    agent
-                        .description
-                        .clone()
-                        .unwrap_or_else(|| agent.name.clone()),
-                )
-                .state(if current.as_deref() == Some(agent.id.as_str()) {
-                    RowState::Running
-                } else {
-                    RowState::Ready
-                })
-        })
-        .collect()
-}
 
 /// Every installed skill with its scope.
 pub fn skill_rows(state: &AppState) -> Vec<Row> {

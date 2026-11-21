@@ -203,7 +203,6 @@ impl Translator {
                 json!({
                     "sessionID": sid,
                     "assistantMessageID": mid,
-                    "agent": view::AGENT,
                     "model": view::model_ref(d.get("model").and_then(Value::as_str).unwrap_or("")),
                     "started": e.created,
                 }),

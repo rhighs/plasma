@@ -55,16 +55,6 @@ fn with_metadata(
     Ok(serde_json::from_value(info)?)
 }
 
-fn agent(id: &str, mode: &str, hidden: bool) -> Result<AgentInfo, Box<dyn std::error::Error>> {
-    Ok(serde_json::from_value(json!({
-        "id": id,
-        "name": id,
-        "mode": mode,
-        "hidden": hidden,
-        "permissions": []
-    }))?)
-}
-
 #[test]
 fn every_name_is_unique() {
     let mut seen = BTreeSet::new();
@@ -319,7 +309,7 @@ fn help_opens_the_grouped_sheet_generated_from_the_manifest() {
 }
 
 #[test]
-fn new_leaves_the_session_and_the_next_prompt_carries_its_agent() -> Test {
+fn new_leaves_the_session_and_the_next_prompt_starts_a_plain_one() -> Test {
     let mut state = ready();
     update(
         &mut state,
@@ -332,7 +322,7 @@ fn new_leaves_the_session_and_the_next_prompt_carries_its_agent() -> Test {
         effects,
         vec![Effect::CreateSession {
             text: "next task".to_string(),
-            agent: Some("build".to_string()),
+            agent: None,
             model: None,
         }]
     );
@@ -434,35 +424,6 @@ fn a_model_picked_before_a_session_exists_starts_the_next_session() -> Test {
         })]
     );
     assert_eq!(state.overlays.top(), None);
-    Ok(())
-}
-
-#[test]
-fn agents_switches_the_primary_agent() -> Test {
-    let mut state = ready();
-    assert_eq!(submitted(&mut state, "/agents"), vec![Effect::FetchAgents]);
-    assert_eq!(state.overlays.top(), Some(Overlay::AgentPicker));
-    update(
-        &mut state,
-        Msg::AgentsLoaded(vec![
-            agent("build", "primary", false)?,
-            agent("plan", "primary", false)?,
-            agent("explore", "subagent", false)?,
-        ]),
-    );
-    let surface = state.overlays.top_surface().ok_or("picker is open")?;
-    let rows = plasma_tui_core::surface_rows(&state, surface);
-    let ids: Vec<&str> = rows.items().iter().map(|row| row.id.as_str()).collect();
-    assert_eq!(ids, vec!["build", "plan"], "subagents are not primary");
-    update(&mut state, Msg::OverlayMove { delta: 1 });
-    let effects = update(&mut state, Msg::OverlayAccept);
-    assert_eq!(
-        effects,
-        vec![Effect::SwitchAgent {
-            session_id: "ses_1".to_string(),
-            agent: "plan".to_string(),
-        }]
-    );
     Ok(())
 }
 

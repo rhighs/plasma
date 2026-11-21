@@ -5,7 +5,7 @@
 //! server lists runs on the server. A discovered workflow asks for approval;
 //! anything else stays a prompt.
 
-use crate::app::{AppState, Carry, Notice};
+use crate::app::{AppState, Notice};
 use crate::commands::{self, CommandSpec, Scope};
 use crate::composer::{is_known_command, is_known_skill, slash_command};
 use crate::config::ScreenMode;
@@ -228,7 +228,6 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
             .map(|session_id| vec![Effect::RetryNow { session_id }])
             .unwrap_or_default(),
         "models" => models(state, arguments),
-        "agents" => agents(state, arguments),
         "skills" => push_overlay(state, Overlay::Skills),
         "inspect" => push_overlay(state, Overlay::Inspect),
         "search" => push_overlay(state, Overlay::Search),
@@ -247,7 +246,6 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
         "approvals" => push_overlay(state, Overlay::Approvals),
         "fast" => fast(state, arguments),
         "cd" => change_directory(state, arguments),
-        "save-agent" => save_agent(state, arguments),
         _ => Vec::new(),
     }
 }
@@ -283,7 +281,7 @@ fn server_command(state: &mut AppState, name: String, text: String) -> Vec<Effec
     state.creating = Some(line.clone());
     vec![Effect::CreateSession {
         text: line,
-        agent: state.carry.agent.clone(),
+        agent: None,
         model: None,
     }]
 }
@@ -428,16 +426,11 @@ fn pending(state: &mut AppState) -> Vec<Effect> {
 
 fn new_session(state: &mut AppState) -> Vec<Effect> {
     state.retry_notice = None;
-    if let Some(session_id) = state.active_session.take() {
+    if state.active_session.take().is_some() {
         state.input_notice = None;
         state.saved_input_notice = None;
         for (_, _, foreground) in state.input_fetches.values_mut() {
             *foreground = false;
-        }
-        if let Some(summary) = state.sessions.get(&session_id) {
-            state.carry = Carry {
-                agent: summary.agent.clone(),
-            };
         }
         state.composer.deselect();
         state.scroll.reset();
@@ -646,56 +639,6 @@ fn models(state: &mut AppState, query: &str) -> Vec<Effect> {
         tell(state, &format!("model {provider}/{model}"));
     }
     switch_model(state, &provider, &model, None)
-}
-
-fn agents(state: &mut AppState, name: &str) -> Vec<Effect> {
-    if name.is_empty() || !state.catalog.agents.loaded {
-        let effects = push_overlay(state, Overlay::AgentPicker);
-        if let Some(surface) = state.overlays.surface_mut(Overlay::AgentPicker) {
-            surface.set_filter(name.to_string());
-        }
-        return effects;
-    }
-    let known = state
-        .catalog
-        .agents
-        .items
-        .iter()
-        .any(|agent| agent.id == name && !agent.hidden);
-    if !known {
-        let ids: Vec<&str> = state
-            .catalog
-            .agents
-            .items
-            .iter()
-            .filter(|agent| !agent.hidden)
-            .map(|agent| agent.id.as_str())
-            .collect();
-        let text = match commands::suggest(name, ids) {
-            Some(hint) => format!("no agent {name}; did you mean {hint}?"),
-            None => format!("no agent {name}"),
-        };
-        tell(state, &text);
-        return Vec::new();
-    }
-    select_agent(state, name)
-}
-
-/// Switch the active session's agent, or carry it to the next session.
-pub(crate) fn select_agent(state: &mut AppState, agent: &str) -> Vec<Effect> {
-    let Some(session_id) = state.active_session.clone() else {
-        state.carry.agent = Some(agent.to_string());
-        state.set_notice(Notice::info(format!(
-            "the next session starts with {agent}"
-        )));
-        return Vec::new();
-    };
-    state.sessions.set_agent(&session_id, agent.to_string());
-    tell(state, &format!("agent {agent}"));
-    vec![Effect::SwitchAgent {
-        session_id,
-        agent: agent.to_string(),
-    }]
 }
 
 fn connect(state: &mut AppState, arguments: &str) -> Vec<Effect> {
@@ -953,26 +896,6 @@ fn resolve_directory(base: Option<&str>, directory: &str) -> String {
             resolved
         });
     resolved.to_string_lossy().into_owned()
-}
-
-fn save_agent(state: &mut AppState, arguments: &str) -> Vec<Effect> {
-    let words: Vec<_> = arguments.split_whitespace().collect();
-    let (id, global) = match words.as_slice() {
-        [id] if !id.starts_with('-') => (*id, false),
-        [id, "--global"] if !id.starts_with('-') => (*id, true),
-        _ => {
-            warn(state, "usage: /save-agent <id> [--global]");
-            return Vec::new();
-        }
-    };
-    let Some(session_id) = session(state, "save-agent") else {
-        return Vec::new();
-    };
-    vec![Effect::SaveAgent {
-        session_id,
-        id: id.to_string(),
-        global,
-    }]
 }
 
 fn mcp(state: &mut AppState, arguments: &str) -> Vec<Effect> {

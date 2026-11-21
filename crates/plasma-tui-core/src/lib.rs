@@ -32,7 +32,7 @@ pub mod update;
 pub mod workflow;
 
 pub use app::{
-    AnswerKind, AppState, Carry, Catalog, CatalogPart, Connection, ConnectionStatus, FileMatches,
+    AnswerKind, AppState, Catalog, CatalogPart, Connection, ConnectionStatus, FileMatches,
     FormInput, Loaded, LocationState, Notice, QueuedItem, Requests, RetryClock, StopAsk,
     Unsupported, field_choices, field_hidden, field_label, field_options, typable, visible_fields,
 };

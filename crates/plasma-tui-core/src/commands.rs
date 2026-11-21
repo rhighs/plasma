@@ -41,7 +41,7 @@ impl Group {
             Self::App => "app",
             Self::Session => "session",
             Self::Conversation => "conversation",
-            Self::Model => "model and agent",
+            Self::Model => "model",
             Self::Tools => "tools and integrations",
             Self::Workflow => "workflows",
         }
@@ -180,7 +180,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         "new",
         Group::Session,
         "",
-        "start a new session with the next prompt, keeping the agent",
+        "start a new session with the next prompt",
     ),
     bound(
         client(
@@ -215,12 +215,6 @@ pub const COMMANDS: &[CommandSpec] = &[
         Group::Session,
         "<directory>",
         "move the session to another directory; before a session, switch the location",
-    ),
-    client(
-        "save-agent",
-        Group::Session,
-        "<id> [--global]",
-        "save the session's agent to the project (or global configuration)",
     ),
     bound(
         client(
@@ -315,12 +309,6 @@ pub const COMMANDS: &[CommandSpec] = &[
         "use the GPT priority tier for the session: faster, costs more; toggles without an argument",
     ),
     client(
-        "agents",
-        Group::Model,
-        "[name]",
-        "switch the session's primary agent",
-    ),
-    client(
         "skills",
         Group::Tools,
         "",
@@ -408,7 +396,6 @@ pub fn available(unsupported: Unsupported, name: &str) -> bool {
         "aclp" => &[&client::ACLP_LIST],
         "stem" => &[&client::STEM_LIST],
         "connect" => &[&client::INTEGRATION_LIST],
-        "save-agent" => &[&client::AGENT_SAVE],
         "review" | "init" => &[&client::SESSION_COMMAND],
         _ => &[],
     };

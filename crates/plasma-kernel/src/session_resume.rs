@@ -112,8 +112,10 @@ impl Kernel {
             let slug = match child.slug {
                 Some(slug) => slug,
                 None => {
-                    let name = child.agent.as_deref().filter(|name| *name != "build");
-                    let slug = crate::agent::slug(name.unwrap_or(&child.title), &child.id);
+                    let slug = crate::agent::slug(
+                        child.agent.as_deref().unwrap_or(&child.title),
+                        &child.id,
+                    );
                     self.append(vec![crate::ev(
                         &child.id,
                         kind::SESSION_UPDATED,
@@ -129,7 +131,7 @@ impl Kernel {
                 id: id("task"),
                 parent_id: parent.into(),
                 session_id: child.id,
-                agent: child.agent.unwrap_or_else(|| "build".into()),
+                agent: child.agent,
                 kind: "resumed".into(),
                 slug: Some(slug),
                 title: child.title,

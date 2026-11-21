@@ -1,9 +1,8 @@
-//! The Console palette, colour tiers, glyph tiers and the fixed mark set.
+//! The Console palette, colour tiers and glyph tiers.
 //!
 //! Colour carries state only: running, waiting, done, failed, queued. The one
 //! identity hue is the user's own prompt, painted warm so it is findable when
-//! scrolling back. Role identity is otherwise an emoji from a fixed inventory,
-//! always reserved two cells, with an ASCII fallback. A tier never changes
+//! scrolling back. A tier never changes
 //! layout: it only changes how the same semantic role is painted.
 
 use ratatui::style::{Color, Modifier, Style};
@@ -394,80 +393,10 @@ impl TextRole {
     }
 }
 
-/// A role mark from the fixed inventory.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Role {
-    Planner,
-    Explore,
-    Build,
-    Review,
-    Verify,
-    Run,
-}
-
-impl Role {
-    /// Map an agent name onto the fixed inventory. Unknown names use the run
-    /// mark rather than introducing a new emoji.
-    pub fn from_agent(name: &str) -> Self {
-        match name.to_ascii_lowercase().as_str() {
-            "plan" | "planner" => Self::Planner,
-            "explore" | "explorer" | "explore-code" => Self::Explore,
-            "build" | "builder" | "general" | "code" => Self::Build,
-            "review" | "reviewer" => Self::Review,
-            "verify" | "verifier" | "test" | "tester" => Self::Verify,
-            _ => Self::Run,
-        }
-    }
-
-    fn emoji(self) -> &'static str {
-        match self {
-            Self::Planner => "🧭",
-            Self::Explore => "🔎",
-            Self::Build => "🛠\u{fe0f}",
-            Self::Review => "🔍",
-            Self::Verify => "🧪",
-            Self::Run => "⚙\u{fe0f}",
-        }
-    }
-
-    fn ascii(self) -> &'static str {
-        match self {
-            Self::Planner => "pl",
-            Self::Explore => "ex",
-            Self::Build => "bu",
-            Self::Review => "re",
-            Self::Verify => "ve",
-            Self::Run => "ru",
-        }
-    }
-}
-
-/// One reserved mark. The cell count is fixed so every tier keeps its columns.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Mark {
-    pub text: &'static str,
-    pub cells: u16,
-}
-
-impl Mark {
-    /// The mark padded to its reserved width.
-    pub fn padded(self) -> String {
-        let width = usize::from(self.cells);
-        let measured = UnicodeWidthStr::width(self.text);
-        let padding = width.saturating_sub(measured);
-        let mut out = String::with_capacity(self.text.len().saturating_add(padding));
-        out.push_str(self.text);
-        out.extend(std::iter::repeat_n(' ', padding));
-        out
-    }
-}
-
-/// Whether role emoji are allowed. Turning them off keeps the two-cell layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Theme {
     color: ColorTier,
     glyph: GlyphTier,
-    emoji: bool,
     /// The terminal draws OSC 8 hyperlinks.
     links: bool,
     /// The terminal background is light, so state colours take their
@@ -481,7 +410,6 @@ impl Default for Theme {
         Self {
             color: ColorTier::TrueColor,
             glyph: GlyphTier::Blocks,
-            emoji: true,
             links: false,
             light: false,
             opaque: false,
@@ -523,11 +451,10 @@ pub fn light_background(get: &impl Fn(&str) -> Option<String>) -> bool {
 }
 
 impl Theme {
-    pub fn new(color: ColorTier, glyph: GlyphTier, emoji: bool) -> Self {
+    pub fn new(color: ColorTier, glyph: GlyphTier) -> Self {
         Self {
             color,
             glyph,
-            emoji,
             links: false,
             light: false,
             opaque: false,
@@ -554,36 +481,17 @@ impl Theme {
 
     /// The palette `[tui]` selects. v1 ships one semantic palette, so every
     /// theme name resolves to Console; the name is accepted, not rejected.
-    /// `terminal.emoji` decides emoji when `PLASMA_EMOJI` does not.
-    pub fn from_config(
-        name: Option<&str>,
-        emoji: Option<bool>,
-        get: impl Fn(&str) -> Option<String>,
-    ) -> Self {
+    pub fn from_config(name: Option<&str>, get: impl Fn(&str) -> Option<String>) -> Self {
         // Only the tiers vary; the palette itself is always Console.
         let _ = name;
-        Self::resolve(emoji, get)
+        Self::detect(get)
     }
 
     /// Detect tiers from the environment, honouring every documented override.
     pub fn detect(get: impl Fn(&str) -> Option<String>) -> Self {
-        Self::resolve(None, get)
-    }
-
-    fn resolve(configured: Option<bool>, get: impl Fn(&str) -> Option<String>) -> Self {
-        let glyph = GlyphTier::detect(&get);
-        let requested = match get("PLASMA_EMOJI").as_deref() {
-            Some("off" | "0") => Some(false),
-            Some("on" | "1") => Some(true),
-            _ => configured,
-        };
-        // Emoji need a terminal trusted with wide glyphs; the ascii tier never
-        // gets them, whatever was asked.
-        let emoji = glyph == GlyphTier::Blocks && requested.unwrap_or(true);
         Self {
             color: ColorTier::detect(&get),
-            glyph,
-            emoji,
+            glyph: GlyphTier::detect(&get),
             links: hyperlinks(&get),
             light: light_background(&get),
             opaque: get("PLASMA_THEME_BACKGROUND").as_deref() == Some("opaque"),
@@ -623,10 +531,6 @@ impl Theme {
 
     pub fn glyph_tier(self) -> GlyphTier {
         self.glyph
-    }
-
-    pub fn emoji_enabled(self) -> bool {
-        self.emoji
     }
 
     /// The foreground for a semantic role, or `None` in mono.
@@ -762,18 +666,6 @@ impl Theme {
     /// Reasoning is dim italic and never carries a glyph.
     pub fn reasoning_style(self) -> Style {
         self.style(TextRole::Dim).add_modifier(Modifier::ITALIC)
-    }
-
-    pub fn mark(self, role: Role) -> Mark {
-        self.mark_text(if self.emoji {
-            role.emoji()
-        } else {
-            role.ascii()
-        })
-    }
-
-    fn mark_text(self, text: &'static str) -> Mark {
-        Mark { text, cells: 2 }
     }
 
     pub fn check(self) -> &'static str {

@@ -13,7 +13,6 @@ use std::collections::BTreeMap;
 pub struct Config {
     /// Whether a read has completed at least once.
     pub loaded: bool,
-    pub default_agent: Option<String>,
     pub model: Option<String>,
     pub compaction: Option<CompactionInfo>,
 }
@@ -27,9 +26,6 @@ impl Config {
             let ConfigEntry::Document { info, .. } = entry else {
                 continue;
             };
-            if let Some(agent) = &info.default_agent {
-                self.default_agent = Some(agent.clone());
-            }
             if let Some(model) = &info.model {
                 self.model = Some(selector_slug(model));
             }
@@ -118,8 +114,6 @@ pub struct TerminalPreferences {
     pub copy: Option<CopyMode>,
     /// `terminal.kitty_keyboard`: request the Kitty keyboard protocol.
     pub kitty_keyboard: Option<bool>,
-    /// `terminal.emoji`: show role emoji. Unset leaves it to detection.
-    pub emoji: Option<bool>,
     /// `terminal.screen`: the alternate screen or the inline viewport.
     pub screen: Option<ScreenMode>,
 }
@@ -296,7 +290,6 @@ fn parse_terminal(value: Option<&serde_json::Value>) -> TerminalPreferences {
         kitty_keyboard: terminal
             .get("kitty_keyboard")
             .and_then(serde_json::Value::as_bool),
-        emoji: terminal.get("emoji").and_then(serde_json::Value::as_bool),
         screen: terminal
             .get("screen")
             .and_then(serde_json::Value::as_str)

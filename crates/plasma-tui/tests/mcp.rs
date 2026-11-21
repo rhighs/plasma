@@ -24,7 +24,7 @@ fn the_mcp_overlay_lists_state_transport_tools_and_the_failure()
         },
     );
     update(&mut state, Msg::McpLoaded(Vec::new()));
-    let theme = Theme::new(ColorTier::Mono, GlyphTier::Ascii, true);
+    let theme = Theme::new(ColorTier::Mono, GlyphTier::Ascii);
     let shown = view(&state, 5_000.0, 160, theme).ok_or("the overlay is drawn")?;
     let body: String = shown.lines.iter().map(text).collect::<Vec<_>>().join("\n");
     assert!(
@@ -58,7 +58,7 @@ fn the_mcp_overlay_lists_state_transport_tools_and_the_failure()
 
 #[test]
 fn a_failed_server_line_shows_the_reason_as_a_failure_and_wraps() {
-    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true);
+    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
     let block = Arc::new(Block {
         id: BlockId::new("mcpfail_1", 0),
         kind: BlockKind::McpFailed {

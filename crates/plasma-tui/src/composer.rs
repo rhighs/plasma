@@ -242,10 +242,7 @@ fn mention_items(state: &AppState, query: &str) -> Vec<PopupItem> {
     let mut seen = BTreeSet::new();
     let mut named: Vec<PopupItem> = Vec::new();
     for agent in &state.catalog.agents.items {
-        if agent.hidden
-            || agent.mode == plasma_protocol::AgentMode::Primary
-            || !seen.insert(agent.id.clone())
-        {
+        if !seen.insert(agent.id.clone()) {
             continue;
         }
         named.push(PopupItem {
@@ -860,7 +857,7 @@ mod completion_tests {
         use plasma_protocol::InputIntent;
 
         let mut state = AppState::default();
-        let theme = Theme::new(ColorTier::Mono, GlyphTier::Ascii, false);
+        let theme = Theme::new(ColorTier::Mono, GlyphTier::Ascii);
         state.composer.set_delivery(InputIntent::Steer);
         for width in [0, 10, 20, 63, 80] {
             let line = delivery_rule(&state, width, theme, true, None);

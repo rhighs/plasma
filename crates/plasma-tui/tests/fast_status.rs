@@ -1,6 +1,8 @@
+mod common;
+
 use plasma_tui::layout::{self, SegmentKind, StatusInput};
 use plasma_tui::theme::{ColorTier, GlyphTier, TextRole, Theme};
-use plasma_tui_core::ContextUsage;
+use plasma_tui_core::{ContextUsage, Msg, update};
 
 #[test]
 fn context_usage_shows_percent_and_tokens_without_a_bar() {
@@ -59,7 +61,7 @@ fn model_effort_fast_and_a_missing_model_render_at_every_tier() {
         ColorTier::Mono,
     ] {
         for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
-            let theme = Theme::new(color, glyph, true);
+            let theme = Theme::new(color, glyph);
             let text = |input: &StatusInput<'_>| -> String {
                 layout::status_line(input, 80, theme)
                     .spans
@@ -72,4 +74,28 @@ fn model_effort_fast_and_a_missing_model_render_at_every_tier() {
             assert!(text(&none).contains("no model"));
         }
     }
+}
+
+#[test]
+fn the_status_line_shows_the_model_and_never_an_agent() {
+    let mut state = common::ready();
+    update(
+        &mut state,
+        Msg::SessionLoaded(Box::new(common::session("ses_1", None, 1.0))),
+    );
+    let footer = state.footer();
+    assert_eq!(footer.model.as_deref(), Some("anthropic/claude"));
+    let input = StatusInput {
+        model: footer.model.as_deref(),
+        focused: true,
+        ..StatusInput::default()
+    };
+    let text: String =
+        layout::status_line(&input, 80, Theme::new(ColorTier::Mono, GlyphTier::Ascii))
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+    assert!(text.contains("anthropic/claude"), "{text}");
+    assert!(!text.contains("explore") && !text.contains('·'), "{text}");
 }

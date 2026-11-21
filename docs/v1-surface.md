@@ -71,7 +71,6 @@ Guidelines applied: `general/rust` (`GEN-RS-001`–`GEN-RS-020`),
 | `event.subscribe` | GET | `/api/event` |
 | `session.update` | PATCH | `/api/session/{sessionID}` |
 | `session.synthetic` | POST | `/api/session/{sessionID}/synthetic` |
-| `session.switchAgent` | POST | `/api/session/{sessionID}/agent` |
 | `session.move` | POST | `/api/session/{sessionID}/move` |
 | `session.retry` | POST | `/api/session/{sessionID}/retry` |
 | `session.inbox.cancel` | DELETE | `/api/session/{sessionID}/inbox/{inboxID}` |
@@ -110,7 +109,7 @@ Guidelines applied: `general/rust` (`GEN-RS-001`–`GEN-RS-020`),
 | `skill.settings.get` | GET | `/api/skill/settings` |
 | `skill.settings.set` | POST | `/api/skill/settings` |
 
-Kept: 86 of 94 operations.
+Kept: 85 of 92 operations.
 
 `command.list` carries one entry per name a user can run, aliases included. `skill.list` entries add `args` (the argument hint), `plugin`, `userInvocable` and the `plugin` scope.
 
@@ -157,7 +156,6 @@ MCP imports support Codex, opencode and Endurance.
 
 | Operation | Method | Path |
 | --- | --- | --- |
-| `agent.save` | POST | `/api/agent` |
 | `session.fork` | POST | `/api/session/{sessionID}/fork` |
 | `session.generate` | POST | `/api/session/{sessionID}/generate` |
 | `session.revert.stage` | POST | `/api/session/{sessionID}/revert/stage` |
@@ -166,7 +164,7 @@ MCP imports support Codex, opencode and Endurance.
 | `integration.command.connect` | POST | `/api/integration/{integrationID}/connect/command` |
 | `integration.command.status` | GET | `/api/integration/{integrationID}/connect/command/{attemptID}` |
 
-Deferred: 8 of 94 operations.
+Deferred: 7 of 92 operations.
 
 ## Kept events
 
@@ -327,8 +325,6 @@ None. A deferred surface emits no events because its emitters are deleted with i
 | `models` | client |
 | `effort` | client |
 | `fast` | client |
-| `agents` | client |
-| `save-agent` | client |
 | `connect` | client |
 | `aclp` | client |
 | `mcp` | client |
@@ -341,7 +337,7 @@ None. A deferred surface emits no events because its emitters are deleted with i
 | `init` | server skill |
 | `skills` | client |
 
-Kept: 36 fixed commands.
+Kept: 34 fixed commands.
 
 `/<workflow-name> [input]` launches a discovered workflow for the active session
 through the same script approval as `/workflows`. Extra text becomes the string

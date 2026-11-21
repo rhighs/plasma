@@ -477,10 +477,6 @@ pub enum Msg {
     IntegrationConnected {
         integration: String,
     },
-    /// `agent.save` stored the session's agent; reread the agent list.
-    AgentSaved {
-        id: String,
-    },
     /// An OAuth connect started: the operator opens its URL.
     OAuthStarted {
         integration: String,
@@ -514,7 +510,7 @@ pub enum Msg {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
     /// Create a session for the first prompt in a fresh workspace, with the
-    /// agent and model carried over from the session `/new` left.
+    /// model carried over from the session `/new` left.
     CreateSession {
         text: String,
         agent: Option<String>,
@@ -685,10 +681,6 @@ pub enum Effect {
         text: String,
     },
     RecoverDraft,
-    SwitchAgent {
-        session_id: String,
-        agent: String,
-    },
     /// `session.update`; a field left `None` is not changed.
     UpdateSession {
         session_id: String,
@@ -837,11 +829,5 @@ pub enum Effect {
     /// Switch to the location at `directory` before a session exists.
     ChangeLocation {
         directory: String,
-    },
-    /// Save the session's agent as `id`, in the project or globally.
-    SaveAgent {
-        session_id: String,
-        id: String,
-        global: bool,
     },
 }

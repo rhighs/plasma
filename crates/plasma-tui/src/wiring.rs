@@ -6,10 +6,10 @@
 //! is picked up without a restart of the UI.
 
 use plasma_protocol::client::{
-    ACLP_LIST, AgentSaveRequest, COMMAND_LIST, Client, CommandRequest, INTEGRATION_LIST,
-    MCP_IMPORT_LIST, MCP_LIST, MERMAID_RENDER, MessageListQuery, Order, PromptFile, PromptRequest,
-    SKILL_LIST, STEM_LIST, SessionCreateRequest, SessionListQuery, SessionUpdate,
-    WorkflowRecentQuery, WorkflowSaveRequest, WorkflowStartRequest,
+    ACLP_LIST, COMMAND_LIST, Client, CommandRequest, INTEGRATION_LIST, MCP_IMPORT_LIST, MCP_LIST,
+    MERMAID_RENDER, MessageListQuery, Order, PromptFile, PromptRequest, SKILL_LIST, STEM_LIST,
+    SessionCreateRequest, SessionListQuery, SessionUpdate, WorkflowRecentQuery,
+    WorkflowSaveRequest, WorkflowStartRequest,
 };
 use plasma_protocol::sse::{EventClient, EventSource};
 use plasma_protocol::{AttemptStatus, Endpoint, LocationQuery, USERNAME, supported};
@@ -814,12 +814,6 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
         | Effect::PersistSettings(_)
         | Effect::CopyText { .. }
         | Effect::RecoverDraft => Msg::ActionCompleted,
-        Effect::SwitchAgent { session_id, agent } => {
-            client.switch_agent(&session_id, &agent).await.map_or_else(
-                |error| failed(error.to_string()),
-                |()| Msg::SessionPatched { session_id },
-            )
-        }
         Effect::UpdateSession {
             session_id,
             title,
@@ -1226,24 +1220,6 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 Err(error) => failed(error),
             }
         }
-        Effect::SaveAgent {
-            session_id,
-            id,
-            global,
-        } => client
-            .save_agent(
-                location,
-                &AgentSaveRequest {
-                    session_id,
-                    id,
-                    scope: if global { "global" } else { "project" }.to_string(),
-                },
-            )
-            .await
-            .map_or_else(
-                |error| failed(error.to_string()),
-                |agent| Msg::AgentSaved { id: agent.id },
-            ),
     }
 }
 

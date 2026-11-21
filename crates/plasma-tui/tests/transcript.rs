@@ -17,7 +17,7 @@ use std::error::Error;
 type Test = Result<(), Box<dyn Error>>;
 
 fn theme() -> Theme {
-    Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true)
+    Theme::new(ColorTier::TrueColor, GlyphTier::Blocks)
 }
 
 fn line_text(line: &ratatui::text::Line<'_>) -> String {
@@ -77,7 +77,7 @@ fn a_finished_answer_commits_the_preceding_tool_run_once() -> Test {
         ColorTier::Mono,
     ] {
         for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
-            let mut renderer = Renderer::new(Theme::new(color, glyph, true));
+            let mut renderer = Renderer::new(Theme::new(color, glyph));
             let mut blocks = state.blocks();
             let plan = renderer.plan(&blocks, &[], false, 5_000.0, 80);
             let committed = all_text(&transcript::commit_lines(&plan));
@@ -855,7 +855,7 @@ fn a_held_tool_stays_named_and_private_in_inline_and_fullscreen() {
 
     for (theme, interrupted) in [
         (theme(), true),
-        (Theme::new(ColorTier::Mono, GlyphTier::Ascii, true), false),
+        (Theme::new(ColorTier::Mono, GlyphTier::Ascii), false),
     ] {
         let mut state = fixture::ready();
         let mut message = fixture::assistant(
@@ -1459,7 +1459,7 @@ fn reasoning_keeps_blank_rows_between_tools_and_transcript_text() -> Test {
         ColorTier::Mono,
     ] {
         for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
-            let mut renderer = Renderer::new(Theme::new(color, glyph, true));
+            let mut renderer = Renderer::new(Theme::new(color, glyph));
             let plan = renderer.plan(&state.blocks(), &[], false, 5_000.0, 100);
             let mut lines = transcript::commit_lines(&plan);
             lines.extend(transcript::tail_lines(&plan));
@@ -1763,7 +1763,7 @@ fn the_working_line_names_the_phase_in_every_tier_and_never_the_tool() -> Test {
         (ColorTier::Ansi16, GlyphTier::Ascii),
         (ColorTier::Mono, GlyphTier::Ascii),
     ] {
-        let theme = Theme::new(colors, glyphs, true);
+        let theme = Theme::new(colors, glyphs);
         let label = |parts: Vec<plasma_protocol::AssistantPart>| -> Result<String, Box<dyn Error>> {
             let mut state = fixture::ready();
             fixture::load(&mut state, vec![open(parts)]);
@@ -1809,7 +1809,7 @@ fn the_working_line_counts_down_a_provider_retry_in_every_tier() -> Test {
         (ColorTier::Ansi16, GlyphTier::Ascii),
         (ColorTier::Mono, GlyphTier::Ascii),
     ] {
-        let theme = Theme::new(colors, glyphs, true);
+        let theme = Theme::new(colors, glyphs);
         let mut state = fixture::ready();
         update(&mut state, Msg::Tick { now: 1_000.0 });
         update(
@@ -2424,7 +2424,7 @@ fn ui_cards_render_after_close_and_keep_source_for_unsupported_blocks() -> Test 
     let source = r#"```ui
 {"type":"key-value","title":"Build","items":[{"key":"Checks","value":3},{"key":"Clean","value":true},{"key":"Note","value":"\u001b[31m安全\u202e"}]}
 {"type":"table","caption":"Plans","columns":["Plan","Contributors"],"rows":[["Free",120],["Team",40]]}"#;
-    let mut renderer = Renderer::new(Theme::new(ColorTier::Mono, GlyphTier::Ascii, false));
+    let mut renderer = Renderer::new(Theme::new(ColorTier::Mono, GlyphTier::Ascii));
     let mut state = fixture::ready();
     fixture::load(&mut state, vec![fixture::user("msg_u", "test", 1.0)]);
     let id = state
@@ -2434,7 +2434,7 @@ fn ui_cards_render_after_close_and_keep_source_for_unsupported_blocks() -> Test 
         .id
         .clone();
     let md = renderer.markdown_mut();
-    let ascii = Theme::new(ColorTier::Mono, GlyphTier::Ascii, false);
+    let ascii = Theme::new(ColorTier::Mono, GlyphTier::Ascii);
     let partial = all_text(&md.render(&id, source, false, 80, ascii, true));
     assert!(!partial.contains("Checks: 3"));
     let pending_close = format!("{source}\n```");
@@ -2483,7 +2483,7 @@ fn a_maximum_table_keeps_whole_rows_when_narrow() -> Test {
     fixture::load(&mut state, vec![fixture::user("msg_u", "test", 1.0)]);
     let id = state.blocks().first().ok_or("missing block")?.id.clone();
     for glyphs in [GlyphTier::Ascii, GlyphTier::Blocks] {
-        let theme = Theme::new(ColorTier::Mono, glyphs, false);
+        let theme = Theme::new(ColorTier::Mono, glyphs);
         let mut renderer = Renderer::new(theme);
         let md = renderer.markdown_mut();
         let wide = all_text(&md.render(&id, &source, true, 100, theme, true));

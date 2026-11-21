@@ -161,7 +161,7 @@ impl Kernel {
             id: tid,
             parent_id: sid.to_owned(),
             session_id: String::new(),
-            agent: "shell".into(),
+            agent: None,
             slug: None,
             kind: "shell".into(),
             title: title(cmd),

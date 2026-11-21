@@ -19,7 +19,7 @@ fn steer(text: &str) -> PendingPrompt {
 }
 
 fn draw(width: u16, height: u16, agents: u16) -> Res<Vec<String>> {
-    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Ascii, true);
+    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Ascii);
     let view = layout::viewport_with_pending(Rect::new(0, 0, width, height), 1, 0, true, agents, 1);
     let hint = [steer(
         "tighten the error handling in the parser and add tests for it",

@@ -20,7 +20,7 @@ fn questions_survive_the_real_composer_height_and_selection_changes()
         ColorTier::Mono,
     ] {
         for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
-            let theme = Theme::new(color, glyph, true);
+            let theme = Theme::new(color, glyph);
             for height in [6, 8, 10, 24] {
                 for width in [40, 80] {
                     let mut state = common::ready();

@@ -170,15 +170,6 @@ impl Sessions {
         entry.title = Some(title);
     }
 
-    /// Show an optimistic agent switch until the next session read.
-    pub fn set_agent(&mut self, session_id: &str, agent: String) {
-        let entry = self
-            .entries
-            .entry(session_id.to_string())
-            .or_insert_with(|| SessionSummary::new(session_id));
-        entry.agent = Some(agent);
-    }
-
     /// Insert or refresh a summary without dropping the local running state.
     pub fn insert(&mut self, info: &SessionInfo) {
         let mut summary = SessionSummary::from_info(info);

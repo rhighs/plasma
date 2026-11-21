@@ -17,7 +17,7 @@ fn latest_rule_and_hit_area_fit_tiny_layouts_in_every_tier() {
         ColorTier::Mono,
     ] {
         for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
-            let theme = Theme::new(color, glyph, false);
+            let theme = Theme::new(color, glyph);
             for width in 0..=100 {
                 for height in 0..=10 {
                     let area = Rect::new(7, 11, width, height);
@@ -46,7 +46,7 @@ fn latest_rule_and_hit_area_fit_tiny_layouts_in_every_tier() {
 fn palette_latest_preserves_draft_selection_and_does_not_reemit_inline_history()
 -> Result<(), Box<dyn std::error::Error>> {
     use plasma_tui_core::transcript::{MessageKind, TranscriptMessage};
-    let theme = Theme::new(ColorTier::Mono, GlyphTier::Ascii, false);
+    let theme = Theme::new(ColorTier::Mono, GlyphTier::Ascii);
     let mut state = AppState::default();
     update(
         &mut state,

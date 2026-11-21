@@ -62,7 +62,7 @@ fn context(lines: &[&str], bytes: u64) -> HookEffect {
 fn a_context_decision_shows_a_header_and_exactly_what_was_injected() {
     for tier in TIERS {
         for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
-            let theme = Theme::new(tier, glyphs, true);
+            let theme = Theme::new(tier, glyphs);
             let rows = render(theme, context(&["use tabs", "be brief"], 16), 80);
             let all: Vec<String> = rows.iter().map(text).collect();
             let head = format!(
@@ -91,7 +91,7 @@ fn a_context_decision_shows_a_header_and_exactly_what_was_injected() {
         }
     }
     let narrow = render(
-        Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true),
+        Theme::new(ColorTier::TrueColor, GlyphTier::Blocks),
         context(&["a long line of injected context that must wrap"], 46),
         24,
     );
@@ -100,7 +100,7 @@ fn a_context_decision_shows_a_header_and_exactly_what_was_injected() {
 
 #[test]
 fn a_rewrite_shows_the_arguments_before_and_after_as_a_diff() {
-    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true);
+    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
     let lines = render(
         theme,
         HookEffect::Rewrite {
@@ -145,7 +145,7 @@ fn a_rewrite_shows_the_arguments_before_and_after_as_a_diff() {
 
 #[test]
 fn a_long_context_is_cut_to_a_bounded_body_with_a_pointer_to_the_rest() {
-    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true);
+    let theme = Theme::new(ColorTier::TrueColor, GlyphTier::Blocks);
     let many: Vec<String> = (0..30).map(|i| format!("rule {i}")).collect();
     let refs: Vec<&str> = many.iter().map(String::as_str).collect();
     let lines = render(theme, context(&refs, 300), 80);
@@ -160,7 +160,7 @@ fn a_long_context_is_cut_to_a_bounded_body_with_a_pointer_to_the_rest() {
 #[test]
 fn a_context_the_kernel_cut_says_the_rest_was_never_sent_even_when_rows_are_hidden() {
     for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
-        let theme = Theme::new(ColorTier::TrueColor, glyphs, true);
+        let theme = Theme::new(ColorTier::TrueColor, glyphs);
         let many: Vec<String> = (0..30).map(|i| format!("rule {i}")).collect();
         let effect = HookEffect::Context {
             lines: many,
@@ -182,7 +182,7 @@ mod common;
 #[test]
 fn the_aclp_overlay_lists_servers_with_state_stats_and_a_hint()
 -> Result<(), Box<dyn std::error::Error>> {
-    let theme = Theme::new(ColorTier::Ansi16, GlyphTier::Ascii, true);
+    let theme = Theme::new(ColorTier::Ansi16, GlyphTier::Ascii);
     let mut state = common::ready();
     update(
         &mut state,
@@ -234,7 +234,7 @@ fn strip(kind: BlockKind, width: u16) -> Result<(Vec<String>, Vec<String>), Stri
     });
     let blocks = [block];
     let items = sequence(&blocks, &[]);
-    let mut renderer = Renderer::new(Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true));
+    let mut renderer = Renderer::new(Theme::new(ColorTier::TrueColor, GlyphTier::Blocks));
     renderer.set_clickable(true);
     let view = |renderer: &mut Renderer| {
         let total = renderer.measure(&items, 1000.0, width);
@@ -323,7 +323,7 @@ fn a_skill_expansion_is_a_strip_that_opens_to_its_text_in_every_tier() {
     };
     for tier in TIERS {
         for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
-            let theme = Theme::new(tier, glyphs, true);
+            let theme = Theme::new(tier, glyphs);
             let shut: Vec<String> = lines(theme, kind(), false, 80).iter().map(text).collect();
             let head = format!("{} skill(review) 2 lines", theme.flow());
             assert_eq!(shut.len(), 1, "{shut:?}");
@@ -363,7 +363,7 @@ fn a_long_injection_or_skill_counts_the_rows_it_leaves_out() {
         },
     ] {
         for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
-            let theme = Theme::new(ColorTier::TrueColor, glyphs, true);
+            let theme = Theme::new(ColorTier::TrueColor, glyphs);
             let all: Vec<String> = lines(theme, kind.clone(), true, 80)
                 .iter()
                 .map(text)

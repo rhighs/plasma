@@ -1141,14 +1141,12 @@ impl CatalogPart {
         match self {
             Self::Sessions => crate::overlay::Overlay::Sessions,
             Self::Models => crate::overlay::Overlay::Models,
-            Self::Agents => crate::overlay::Overlay::AgentPicker,
             Self::Skills => crate::overlay::Overlay::Skills,
             Self::Mcp => crate::overlay::Overlay::Mcp,
             Self::Aclp => crate::overlay::Overlay::Aclp,
             Self::Stems => crate::overlay::Overlay::Stems,
             Self::Integrations => crate::overlay::Overlay::Connect,
-            Self::Commands => crate::overlay::Overlay::Palette,
-            Self::References => crate::overlay::Overlay::Palette,
+            Self::Commands | Self::Agents | Self::References => crate::overlay::Overlay::Palette,
             Self::Workflows => crate::overlay::Overlay::Workflows,
         }
     }
@@ -1286,8 +1284,6 @@ pub struct AppState {
     /// The newest `/btw` question and its answer, `None` while it is asked.
     pub btw: Option<(String, Option<String>)>,
     pub pending_details: Option<String>,
-    /// The agent carried from the session `/new` or `/clear` left.
-    pub carry: Carry,
     pub model_selection: Option<plasma_protocol::ModelSelection>,
     /// The rejected prompt to resend once a model is picked.
     pub model_retry: Option<String>,
@@ -1328,12 +1324,6 @@ pub struct OAuthCode {
     pub attempt: String,
     /// Epoch milliseconds after which the server no longer accepts the code.
     pub expires: f64,
-}
-
-/// What a session created by the next prompt inherits.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Carry {
-    pub agent: Option<String>,
 }
 
 /// When a retry's backoff ends, and the rest of its notice after the clock.

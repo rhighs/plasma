@@ -6,7 +6,7 @@ Two independent tiers adapt Console to the terminal: a **colour tier** and a **g
 
 ## Semantic roles
 
-Colour carries state only. Role identity, for example planner or reviewer, is an emoji from a fixed set, never a colour. The one identity hue is the user's own prompt, so it stays findable when scrolling back.
+Colour carries state only. The one identity hue is the user's own prompt, so it stays findable when scrolling back.
 
 | Role (`TextRole`) | Truecolor | 16-colour | Used for |
 |---|---|---|---|
@@ -40,8 +40,6 @@ Colour carries state only. Role identity, for example planner or reviewer, is an
 | `Phase(n)` | 6-step ramp | blue, cyan, magenta, … | Workflow phases only. Tells adjacent phases apart; never encodes state |
 
 The 16-colour fallback is chosen per role, not by RGB distance, because the muted Console colours are closer to grey than to their own hue. The 256-colour tier uses the nearest xterm-256 index (`nearest_256`).
-
-Role marks reserve two cells: 🧭 planner, 🔎 explore, 🛠️ build, 🔍 review, 🧪 verify, ⚙️ any other agent. With emoji off, the ASCII marks are `pl`, `ex`, `bu`, `re`, `ve` and `ru`.
 
 ## Colour tier
 
@@ -77,8 +75,6 @@ The command-line outputs (`plasma doctor`, `sessions`, `trace`, `insights`, `acl
 Assistant text wraps at 80 columns; code blocks and tables use the full width. `#` and `##` headings sit centred between rules, `> [!NOTE]` and `> **Note**` quotes draw as callout boxes (Note, Tip, Important, Warning, Caution), inline code sits on a background (none in mono), and task lists draw `☐`/`☑` (`[ ]`/`[x]` in `ascii`).
 
 Links are clickable OSC 8 hyperlinks, with the host shown beside the text so a link never hides where it goes. `PLASMA_HYPERLINKS=on` or `off` wins; under tmux, an unset `PLASMA_HYPERLINKS` turns links on when tmux's client features include `hyperlinks`; otherwise Terminal.app, tmux, screen, `TERM=dumb` and `TERM=linux` show the full URL instead.
-
-Role emoji are on only in the `blocks` tier. `emoji = false` under `[tui.terminal]`, or `PLASMA_EMOJI=off` (or `0`), turns them off and keeps the two-cell slot, so the columns do not move. `PLASMA_EMOJI=on` (or `1`) wins over `[tui.terminal]`.
 
 ![ASCII tier](screenshots/ascii.png)
 

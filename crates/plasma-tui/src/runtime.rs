@@ -762,11 +762,7 @@ impl Runtime {
             eprintln!("plasma-tui: {warning}; using defaults");
             logger.event(&format!("config warning: {warning}"));
         }
-        let theme = Theme::from_config(
-            loaded.config.theme.as_deref(),
-            loaded.config.terminal.emoji,
-            terminal::environment,
-        );
+        let theme = Theme::from_config(loaded.config.theme.as_deref(), terminal::environment);
         let handshake = wiring::read_handshake()?;
         let handshake_at = std::time::Instant::now();
         // Version and endpoint problems are reported before the terminal is
@@ -3574,7 +3570,7 @@ mod dialog_tests {
                 ColorTier::Mono,
             ] {
                 for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
-                    let theme = Theme::new(color, glyph, false);
+                    let theme = Theme::new(color, glyph);
                     for height in [6, 7, layout::inline_height(24), 9, 10, 24] {
                         for live in [false, true] {
                             for agents in [0, 2] {
@@ -3637,7 +3633,7 @@ mod dialog_tests {
 
     #[test]
     fn picker_chrome_fits_even_without_room_for_gaps_or_hints() {
-        let theme = Theme::new(ColorTier::Mono, GlyphTier::Ascii, false);
+        let theme = Theme::new(ColorTier::Mono, GlyphTier::Ascii);
         let view = OverlayView {
             title: "picker".into(),
             lines: (0..12).map(|i| Line::from(format!("item {i}"))).collect(),
@@ -3681,7 +3677,7 @@ mod mouse_tests {
                 crate::theme::GlyphTier::Blocks,
                 crate::theme::GlyphTier::Ascii,
             ] {
-                let theme = Theme::new(color, glyph, false);
+                let theme = Theme::new(color, glyph);
                 for width in [0, 1, 5, 6, 10, 20, 40, 80] {
                     let area = Rect::new(0, 0, width, 8);
                     let view = layout::viewport_layout(area, 1, 0, false, 0);
@@ -3743,7 +3739,6 @@ mod mouse_tests {
         let theme = Theme::new(
             crate::theme::ColorTier::Mono,
             crate::theme::GlyphTier::Ascii,
-            false,
         );
         let mut renderer = Renderer::new(theme);
         let page = state.emission().ok_or("missing emission page")?;
@@ -3834,7 +3829,7 @@ mod mouse_tests {
             ColorTier::Mono,
         ] {
             for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
-                let theme = Theme::new(color, glyph, false);
+                let theme = Theme::new(color, glyph);
                 let mut buffer = ratatui::buffer::Buffer::empty(Rect::new(0, 0, 8, 2));
                 buffer[(1, 1)]
                     .set_symbol("x")
@@ -4035,7 +4030,6 @@ mod mouse_tests {
         let theme = Theme::new(
             crate::theme::ColorTier::Mono,
             crate::theme::GlyphTier::Ascii,
-            false,
         );
         let picker = overlays::view(&state, 3.0, 80, theme).ok_or("missing Tasks picker render")?;
         let row = &picker.lines[0];
@@ -4084,7 +4078,6 @@ mod mouse_tests {
         let theme = Theme::new(
             crate::theme::ColorTier::Mono,
             crate::theme::GlyphTier::Ascii,
-            false,
         );
         let panel = agents::panel(&state);
         view.focus_agent(&panel, Some(1));

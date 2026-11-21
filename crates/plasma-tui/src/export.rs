@@ -46,7 +46,7 @@ pub fn markdown(export: &SessionExport) -> String {
                 out.push_str(&format!("\n## User\n\n{}\n", user.text));
             }
             SessionMessage::Assistant(assistant) => {
-                out.push_str(&format!("\n## Assistant ({})\n", assistant.agent));
+                out.push_str("\n## Assistant\n");
                 for part in assistant.content {
                     match part {
                         AssistantPart::Text { text } => out.push_str(&format!("\n{text}\n")),

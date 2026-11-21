@@ -19,7 +19,7 @@ use ratatui::{Terminal, TerminalOptions, Viewport};
 type Test = Result<(), Box<dyn std::error::Error>>;
 
 fn theme() -> Theme {
-    Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true)
+    Theme::new(ColorTier::TrueColor, GlyphTier::Blocks)
 }
 
 fn text(line: &Line<'_>) -> String {
@@ -327,7 +327,7 @@ fn narrow_inline_footer_shares_one_row_between_session_and_device() -> Test {
         ColorTier::Mono,
     ] {
         for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
-            let theme = Theme::new(color, glyph, true);
+            let theme = Theme::new(color, glyph);
             let mut input = status_input("provider/sonnet");
             input.context = Some(plasma_tui_core::ContextUsage {
                 used: 2500,
@@ -403,7 +403,7 @@ fn live_phases_stay_above_the_inline_composer_in_every_theme() -> Test {
         ColorTier::Mono,
     ] {
         for glyph in [GlyphTier::Blocks, GlyphTier::Ascii] {
-            let theme = Theme::new(color, glyph, true);
+            let theme = Theme::new(color, glyph);
             for (phase, parts) in [
                 ("thinking", vec![common::reasoning("hmm", 1001.0, 1002.0)]),
                 ("writing", vec![common::text("answer")]),

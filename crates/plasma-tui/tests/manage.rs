@@ -17,7 +17,7 @@ const FAKE: &str = "fake-secret-88";
 type R = Result<(), Box<dyn std::error::Error>>;
 
 fn theme() -> Theme {
-    Theme::new(ColorTier::TrueColor, GlyphTier::Blocks, true)
+    Theme::new(ColorTier::TrueColor, GlyphTier::Blocks)
 }
 
 fn body(state: &AppState, theme: Theme) -> Result<String, Box<dyn std::error::Error>> {
@@ -55,7 +55,7 @@ fn the_form_masks_a_typed_secret_in_every_tier_and_shows_a_refusal() -> R {
         ColorTier::Mono,
     ] {
         for glyph in [GlyphTier::Ascii, GlyphTier::Blocks] {
-            let theme = Theme::new(color, glyph, true);
+            let theme = Theme::new(color, glyph);
             let mut state = opened();
             update(&mut state, Msg::OverlayKey { key: 'a' });
             for value in "end".chars() {
@@ -245,7 +245,7 @@ fn context_partitions_are_proportional_and_use_theme_styles_in_every_tier() -> R
         ColorTier::Mono,
     ] {
         for glyph in [GlyphTier::Ascii, GlyphTier::Blocks] {
-            let theme = Theme::new(color, glyph, true);
+            let theme = Theme::new(color, glyph);
             let mut state = context_state();
             load_context(&mut state, context_fixture()?);
             let view = rendered(&state, 80, theme)?;
@@ -339,7 +339,7 @@ fn context_skewed_partitions_use_proportional_bars_not_inflated_rectangles() -> 
         ColorTier::Mono,
     ] {
         for glyph in [GlyphTier::Ascii, GlyphTier::Blocks] {
-            let theme = Theme::new(color, glyph, true);
+            let theme = Theme::new(color, glyph);
             for tokens in [vec![9_900, 100], vec![5_000, 4_900, 100]] {
                 let mut state = context_state();
                 let mut context = context_fixture()?;
@@ -407,7 +407,7 @@ fn context_no_color_keeps_selection_without_coloring_partitions() -> R {
             _ => None,
         });
         assert_eq!(detected.color_tier(), ColorTier::Mono);
-        let theme = Theme::new(detected.color_tier(), glyph, true);
+        let theme = Theme::new(detected.color_tier(), glyph);
         let mut state = context_state();
         load_context(&mut state, context_fixture()?);
         let view = rendered(&state, 80, theme)?;
@@ -539,7 +539,7 @@ fn context_short_views_reserve_selected_summary_and_item_details() -> R {
     let mut state = context_state();
     load_context(&mut state, context_fixture()?);
     for glyph in [GlyphTier::Ascii, GlyphTier::Blocks] {
-        let theme = Theme::new(ColorTier::Mono, glyph, true);
+        let theme = Theme::new(ColorTier::Mono, glyph);
         for rows in [6, 7, 8, 11, 12, 14, 15] {
             for width in [16, 40, 80] {
                 let view = view_in(&state, 5_000.0, width, rows, theme).ok_or("inspect")?;
@@ -630,7 +630,7 @@ fn context_scrolls_items_and_keeps_the_last_partial_page() -> R {
 #[test]
 fn context_narrow_views_clip_and_keep_the_selected_category_visible() -> R {
     for glyph in [GlyphTier::Ascii, GlyphTier::Blocks] {
-        let theme = Theme::new(ColorTier::TrueColor, glyph, true);
+        let theme = Theme::new(ColorTier::TrueColor, glyph);
         for width in [0, 1, 8, 16, 23, 24] {
             let mut state = context_state();
             load_context(&mut state, context_fixture()?);
