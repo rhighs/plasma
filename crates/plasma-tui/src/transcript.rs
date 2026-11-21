@@ -1091,17 +1091,9 @@ impl Renderer {
             HookEffect::Context { lines, .. } if lines.is_empty() => {
                 body.push(note_row("the server returned no context"));
             }
-            HookEffect::Context {
-                lines, truncated, ..
-            } => {
+            HookEffect::Context { lines, .. } => {
                 for text in lines {
                     body.extend(wrap_text(text, inner, theme.style(TextRole::Dim)));
-                }
-                if *truncated {
-                    body.push(Line::from(Span::styled(
-                        "… cut at 16 KiB",
-                        theme.style(TextRole::Faint),
-                    )));
                 }
             }
             HookEffect::Rewrite { before, after, .. } => {
@@ -1130,9 +1122,24 @@ impl Renderer {
             && let Some(last) = body.last_mut()
         {
             last.spans.push(Span::styled(
-                "; /aclp recent lists them whole",
+                "; /aclp recent prints the latest 12 loaded decisions whole",
                 theme.style(TextRole::Faint),
             ));
+        }
+        if matches!(
+            &note.effect,
+            HookEffect::Context {
+                truncated: true,
+                ..
+            }
+        ) {
+            body.push(Line::from(Span::styled(
+                format!(
+                    "{} the kernel cut the rest (16 KiB, 64 items); it was never sent to the model",
+                    theme.ellipsis()
+                ),
+                theme.style(TextRole::Faint),
+            )));
         }
         let head = vec![
             Span::styled(

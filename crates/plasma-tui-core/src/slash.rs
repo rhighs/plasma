@@ -981,17 +981,17 @@ fn aclp(state: &mut AppState, arguments: &str) -> Vec<Effect> {
 /// The newest decisions of this session, of one server or of all, under
 /// `head` when it is not empty.
 pub(crate) fn aclp_recent(state: &mut AppState, only: Option<&str>, head: &str) {
-    let lines: Vec<String> = state
+    let notes: Vec<_> = state
         .active_session
         .as_deref()
         .map(|sid| state.transcript.hooks(sid))
         .unwrap_or_default()
-        .iter()
+        .into_iter()
         .rev()
         .filter(|note| only.is_none_or(|n| note.actor == n))
-        .take(12)
-        .map(|note| hook_line(note))
         .collect();
+    let lines: Vec<String> = notes.iter().take(12).map(|note| hook_line(note)).collect();
+    let skipped = notes.len().saturating_sub(12);
     let older = state
         .active_session
         .as_deref()
@@ -1004,6 +1004,11 @@ pub(crate) fn aclp_recent(state: &mut AppState, only: Option<&str>, head: &str) 
             "{}\nolder messages are not loaded; scroll up to load them",
             lines.join("\n")
         ),
+    };
+    let body = if skipped > 0 {
+        format!("{body}\n{skipped} older loaded decisions not shown (latest 12 only)")
+    } else {
+        body
     };
     let text = if head.is_empty() {
         body
@@ -1029,12 +1034,21 @@ pub(crate) fn hook_line(note: &crate::transcript::HookNote) -> String {
             "rewrote {} arguments",
             tool.as_deref().unwrap_or("the tool")
         ),
-        HookEffect::Context { lines, bytes, .. } => format!(
-            "injected {} line{} ({bytes} bytes) at {}: {}",
+        HookEffect::Context {
+            lines,
+            bytes,
+            truncated,
+        } => format!(
+            "injected {} line{} ({bytes} bytes) at {}: {}{}",
             lines.len(),
             if lines.len() == 1 { "" } else { "s" },
             note.method,
-            lines.join(" / ")
+            lines.join(" / "),
+            if *truncated {
+                " [the kernel cut the rest; it was never sent]"
+            } else {
+                ""
+            }
         ),
         HookEffect::Failed { reason, count } => {
             format!("{count} failed deliveries at {}: {reason}", note.method)

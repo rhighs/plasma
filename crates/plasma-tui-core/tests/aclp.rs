@@ -330,3 +330,42 @@ fn slash_aclp_recent_says_older_history_is_not_loaded() -> Test {
     assert!(text.contains("older messages are not loaded"), "{text}");
     Ok(())
 }
+
+#[test]
+fn slash_aclp_recent_counts_decisions_past_its_limit_and_flags_a_kernel_cut() -> Test {
+    let mut state = ready();
+    for i in 0..14 {
+        let mut effect = json!({ "type": "context", "context": [format!("rule {i}")], "bytes": 6 });
+        if i == 13 {
+            effect["truncated"] = json!(true);
+            effect["offered_bytes"] = json!(99_999);
+        }
+        send_json(
+            &mut state,
+            &format!("e{i}"),
+            "session.hook.decided",
+            1500.0 + f64::from(i),
+            decided(effect, &format!("msg_aclp_{i}")),
+        )?;
+    }
+    assert!(submitted(&mut state, "/aclp recent").is_empty());
+    let text = state
+        .transcript
+        .messages("ses_1")
+        .iter()
+        .find_map(|m| match &m.kind {
+            MessageKind::Notice { text } => Some(text.clone()),
+            _ => None,
+        })
+        .ok_or("no notice")?;
+    assert!(
+        text.contains("2 older loaded decisions not shown (latest 12 only)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("rule 13 [the kernel cut the rest; it was never sent]"),
+        "{text}"
+    );
+    assert!(!text.contains("rule 12 ["), "{text}");
+    Ok(())
+}

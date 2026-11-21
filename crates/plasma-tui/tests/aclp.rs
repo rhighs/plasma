@@ -153,8 +153,28 @@ fn a_long_context_is_cut_to_a_bounded_body_with_a_pointer_to_the_rest() {
     assert_eq!(all.len(), 1 + 6 + 1, "{all:?}");
     assert!(
         all.last()
-            .is_some_and(|l| l.contains("+24 more rows") && l.contains("/aclp recent"))
+            .is_some_and(|l| l.contains("+24 more rows") && l.contains("latest 12 loaded"))
     );
+}
+
+#[test]
+fn a_context_the_kernel_cut_says_the_rest_was_never_sent_even_when_rows_are_hidden() {
+    for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
+        let theme = Theme::new(ColorTier::TrueColor, glyphs, true);
+        let many: Vec<String> = (0..30).map(|i| format!("rule {i}")).collect();
+        let effect = HookEffect::Context {
+            lines: many,
+            bytes: 300,
+            truncated: true,
+        };
+        let all: Vec<String> = render(theme, effect, 80).iter().map(text).collect();
+        assert_eq!(all.len(), 1 + 6 + 1 + 1, "{all:?}");
+        assert!(all[7].contains("+24 more rows"), "{all:?}");
+        assert!(
+            all[8].contains("the kernel cut the rest") && all[8].contains("never sent"),
+            "{all:?}"
+        );
+    }
 }
 
 mod common;
