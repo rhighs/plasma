@@ -669,31 +669,24 @@ fn login_stores_a_provider_key_through_the_server_and_logout_removes_it() -> R {
 }
 
 #[test]
-fn skill_approval_is_local_and_enables_project_commands() -> R {
+fn plasma_and_claude_skill_folders_load_without_approval_and_a_bundle_adds_its_commands() -> R {
     let env = Env::new()?;
     let work = env.root.join("w");
-    for (folder, text) in [
-        (env.root.join("home/.plasma/skills/hello"), "Say hi."),
-        (work.join(".plasma/skills/ship"), "Ship it."),
-        (work.join(".plasma/skills/draft"), "Draft it."),
+    for (file, text) in [
+        ("home/.plasma/skills/hello/SKILL.md", "Say hi."),
+        ("home/.plasma/skills/kit/SKILL.md", "Kit."),
+        ("home/.plasma/skills/kit/commands/go.md", "Go."),
+        ("home/.claude/skills/apte/SKILL.md", "Write plainly."),
+        ("w/.plasma/skills/ship/SKILL.md", "Ship it."),
+        (
+            "w/.claude/skills/draft/SKILL.md",
+            "---\nuser-invocable: false\n---\nDraft it.",
+        ),
     ] {
-        std::fs::create_dir_all(&folder)?;
-        std::fs::write(folder.join("SKILL.md"), text)?;
+        let file = env.root.join(file);
+        std::fs::create_dir_all(file.parent().ok_or("no parent")?)?;
+        std::fs::write(file, text)?;
     }
-    let bin = Path::new(env!("CARGO_BIN_EXE_plasma"));
-    let approve = |name| -> R<Output> {
-        Ok(env
-            .cmd(bin, &work, "approve", &["skill", "approve", name])?
-            .output()?)
-    };
-    assert!(!approve("missing")?.status.success());
-    let out = approve("ship")?;
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert!(!env.registration().exists());
 
     env.launch_and_leave(&work, "a")?;
     let r = env.reg()?;
@@ -703,18 +696,23 @@ fn skill_approval_is_local_and_enables_project_commands() -> R {
     let json: Value = serde_json::from_str(body)?;
     let data = json["data"].as_array().ok_or("no command list")?;
     let names: Vec<_> = data.iter().filter_map(|c| c["name"].as_str()).collect();
-    assert_eq!(names, ["review", "init", "hello", "ship"]);
+    assert_eq!(
+        names,
+        [
+            "review", "init", "hello", "kit", "apte", "ship", "kit:go", "go"
+        ]
+    );
 
     let (status, _) = http(
         &r.url,
         &r.password,
         "POST",
         "/api/skill/settings",
-        r#"{"model":true}"#,
+        r#"{"model":false}"#,
     )?;
     assert_eq!(status, 200);
     let cfg = std::fs::read_to_string(env.root.join("home/.plasma/config.toml"))?;
-    assert!(cfg.contains("[skills]\nmodel = true\n"), "{cfg}");
+    assert!(cfg.contains("[skills]\nmodel = false\n"), "{cfg}");
     env.run(&["stop"])?;
     Ok(())
 }

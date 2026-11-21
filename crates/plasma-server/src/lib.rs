@@ -405,21 +405,17 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
                 "hidden": false,
                 "permissions": [],
             })];
-            data.extend(
-                plasma_kernel::agent::defs(Path::new(&dir()))
-                    .into_iter()
-                    .map(|d| {
-                        json!({
-                            "id": d.name,
-                            "name": d.name,
-                            "description": d.description,
-                            "model": d.model.as_deref().map(view::model_ref),
-                            "mode": "subagent",
-                            "hidden": false,
-                            "permissions": [],
-                        })
-                    }),
-            );
+            data.extend(app.k.agent_defs(Path::new(&dir())).into_iter().map(|d| {
+                json!({
+                    "id": d.name,
+                    "name": d.name,
+                    "description": d.description,
+                    "model": d.model.as_deref().map(view::model_ref),
+                    "mode": "subagent",
+                    "hidden": false,
+                    "permissions": [],
+                })
+            }));
             Ok(json!({ "location": { "directory": dir() }, "data": data }))
         }
         "task.list" => {

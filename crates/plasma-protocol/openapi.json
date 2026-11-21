@@ -33366,9 +33366,21 @@
           "autoinvoke": {
             "type": "boolean"
           },
+          "userInvocable": {
+            "type": "boolean",
+            "description": "False for a skill only the model may load: its slash command does not run it."
+          },
+          "args": {
+            "type": "string",
+            "description": "The argument hint shown in completion."
+          },
+          "plugin": {
+            "type": "string",
+            "description": "The plugin the skill belongs to; its name is namespaced as plugin:name."
+          },
           "scope": {
             "type": "string",
-            "enum": ["bundled", "user", "project"]
+            "enum": ["bundled", "user", "project", "plugin"]
           },
           "path": {
             "type": "string"

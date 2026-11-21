@@ -12,19 +12,22 @@ pub(crate) async fn handle(app: &App, op: &str, p: &[String], dir: &str, body: &
     let located = |data: Value| json!({ "location": { "directory": dir }, "data": data });
     match op {
         "command.list" => {
-            let data: Vec<Value> = index(app, dir)
-                .await
+            let idx = index(app, dir).await;
+            let data: Vec<Value> = idx
                 .skills
                 .iter()
-                .map(|s| {
-                    let mut v = json!({ "name": s.name });
-                    if !s.description.is_empty() {
-                        v["description"] = json!(s.description);
-                    }
-                    if let Some(a) = &s.args {
-                        v["args"] = json!(a);
-                    }
-                    v
+                .filter(|s| s.user)
+                .flat_map(|s| {
+                    std::iter::once(&s.name).chain(&s.aliases).map(|name| {
+                        let mut v = json!({ "name": name });
+                        if !s.description.is_empty() {
+                            v["description"] = json!(s.description);
+                        }
+                        if let Some(a) = &s.args {
+                            v["args"] = json!(a);
+                        }
+                        v
+                    })
                 })
                 .collect();
             Ok(located(json!(data)))
@@ -37,15 +40,23 @@ pub(crate) async fn handle(app: &App, op: &str, p: &[String], dir: &str, body: &
                 .iter()
                 .zip(&idx.origins)
                 .map(|(s, o)| {
-                    json!({
+                    let mut v = json!({
                         "id": s.name,
                         "name": s.name,
                         "description": s.description,
                         "autoinvoke": model && s.model,
+                        "userInvocable": s.user,
                         "scope": o.scope(),
                         "path": s.dir,
                         "usage": { "loads": 0 },
-                    })
+                    });
+                    if let Some(a) = &s.args {
+                        v["args"] = json!(a);
+                    }
+                    if let Some(p) = &s.plugin {
+                        v["plugin"] = json!(p.name);
+                    }
+                    v
                 })
                 .collect();
             Ok(located(json!(data)))

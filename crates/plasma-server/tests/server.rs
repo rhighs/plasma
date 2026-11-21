@@ -345,17 +345,10 @@ impl Harness {
     }
 }
 
-/// Skills the test wrote to `<location>/.skills`, never the user's installed skills.
-fn skill_dir(
-    cwd: &std::path::Path,
-    _: &[&str],
-) -> (
-    Vec<(plasma_kernel::skills::Scope, plasma_kernel::skill::Skill)>,
-    Vec<String>,
-) {
-    let found = plasma_kernel::skill::load(&cwd.join(".skills"));
-    let scope = plasma_kernel::skills::Scope::Project;
-    (found.into_iter().map(|s| (scope, s)).collect(), Vec::new())
+/// Skills the test wrote under `<location>`, with a home directory of its own
+/// in place of the user's.
+fn skill_dir(cwd: &std::path::Path) -> plasma_kernel::skills::Scan {
+    plasma_kernel::skills::scan(&cwd.join("home"), cwd)
 }
 
 /// Collects events until one of type `until` arrives.
@@ -2514,18 +2507,53 @@ async fn mcp_servers_list_log_in_and_toggle_over_http_without_secrets() -> Test 
 #[tokio::test]
 async fn skills_list_run_by_slash_and_turn_off_over_http() -> Test {
     let h = Harness::start(vec![text(&["reviewed"])]).await?;
-    std::fs::create_dir_all(h.work.join(".skills"))?;
+    std::fs::create_dir_all(h.work.join(".plasma/commands"))?;
     std::fs::write(
-        h.work.join(".skills/ship.md"),
-        "---\ndescription: Ship it\nargs: \"[version]\"\n---\nShip $1.",
+        h.work.join(".plasma/commands/ship.md"),
+        "---\ndescription: Ship it\nargs: \"[version]\"\n---\nShip $0.",
     )?;
+    for (file, text) in [
+        (".plasma/skills/kit/SKILL.md", "Kit."),
+        (
+            ".plasma/skills/kit/commands/go.md",
+            "---\nargument-hint: \"[where]\"\n---\nGo.",
+        ),
+        (
+            ".plasma/skills/agent-only/SKILL.md",
+            "---\nuser-invocable: false\n---\nOnly the model.",
+        ),
+    ] {
+        let file = h.work.join(file);
+        std::fs::create_dir_all(file.parent().ok_or("no parent")?)?;
+        std::fs::write(file, text)?;
+    }
     let commands = h.client.commands(None).await?;
     let names: Vec<&str> = commands.iter().map(|c| c.name.as_str()).collect();
-    assert_eq!(names, ["review", "init", "ship"]);
+    assert_eq!(names, ["review", "init", "kit", "ship", "kit:go", "go"]);
     assert_eq!(commands[0].args.as_deref(), Some("[commit|branch|pr]"));
+    assert_eq!(commands[5].args.as_deref(), Some("[where]"));
     let skills = h.client.skills(None).await?;
     let scopes: Vec<Option<&str>> = skills.iter().map(|s| s.scope.as_deref()).collect();
-    assert_eq!(scopes, [Some("bundled"), Some("bundled"), Some("project")]);
+    assert_eq!(
+        scopes,
+        [
+            Some("bundled"),
+            Some("bundled"),
+            Some("project"),
+            Some("project"),
+            Some("project"),
+            Some("plugin")
+        ]
+    );
+    let agent = &skills[2];
+    assert_eq!(
+        (agent.name.as_str(), agent.user_invocable),
+        ("agent-only", false)
+    );
+    assert!(agent.autoinvoke);
+    assert_eq!(skills[5].plugin.as_deref(), Some("kit"));
+    assert_eq!(skills[5].args.as_deref(), Some("[where]"));
+    assert!(skills[0].user_invocable && !skills[0].autoinvoke);
 
     let mut ev = h.events().await?;
     let sid = h.session().await?;
@@ -2565,7 +2593,7 @@ async fn skills_list_run_by_slash_and_turn_off_over_http() -> Test {
         model: None,
     };
     let now = h.client.set_skill_settings(&off).await?;
-    assert!(!now.enabled && !now.model);
+    assert!(!now.enabled && now.model);
     assert_eq!(h.client.skill_settings().await?, now);
     assert!(h.client.commands(None).await?.is_empty());
     let file = std::fs::read_to_string(h.tmp.path().join("config.toml"))?;

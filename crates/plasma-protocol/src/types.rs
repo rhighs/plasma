@@ -1641,14 +1641,32 @@ pub struct DurableEvent {
 
 /// One `Skill.ListEntry` from `skill.list`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SkillInfo {
     pub id: String,
     pub name: String,
     #[serde(default)]
     pub description: Option<String>,
+    /// `bundled`, `user`, `project` or `plugin`.
     #[serde(default)]
     pub scope: Option<String>,
     pub path: String,
+    /// The argument hint.
+    #[serde(default)]
+    pub args: Option<String>,
+    /// The plugin a skill belongs to.
+    #[serde(default)]
+    pub plugin: Option<String>,
+    /// Whether the model may load it.
+    #[serde(default)]
+    pub autoinvoke: bool,
+    /// False for a skill only the model may load: `/name` does not run it.
+    #[serde(default = "yes")]
+    pub user_invocable: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// `Skill.Settings`: `[skills]` as the server runs it.
