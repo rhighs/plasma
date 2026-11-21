@@ -1,6 +1,6 @@
 //! Built-in skills and the skills, commands and plugins found on disk.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -73,8 +73,8 @@ fn stamp(p: &Path) -> Stamp {
 pub struct Found {
     pub skill: Skill,
     pub origin: Origin,
-    /// Bare names a plugin's component also answers to unless another
-    /// command or skill owns, or shares, the name.
+    /// Bare names a plugin's part also answers to, unless a skill or an
+    /// earlier part has the name.
     pub bare: Vec<String>,
     /// The `Scan::found` position of the skill whose folder holds this one;
     /// it is dropped with its owner.
@@ -143,8 +143,8 @@ fn builtins() -> Vec<Skill> {
 }
 
 /// Built-in skills first, then what `load` found in precedence order. A name
-/// an earlier skill owns skips the later skill; aliases and bare plugin names
-/// go only to names nothing else uses.
+/// an earlier skill owns skips the later skill; aliases, and the bare names of
+/// plugin parts, go to the first skill that asks for a name no skill is called.
 pub fn build(dir: &Path, load: Load) -> Index {
     index(load(dir))
 }
@@ -165,7 +165,6 @@ pub fn index(scan: Scan) -> Index {
     let first = idx.skills.len();
     let agents = scan.agents;
     let mut skipped: HashSet<usize> = HashSet::new();
-    let mut bare: Vec<(usize, String)> = Vec::new();
     for (i, f) in scan.found.into_iter().enumerate() {
         if f.owner.is_some_and(|o| skipped.contains(&o)) {
             skipped.insert(i);
@@ -180,8 +179,9 @@ pub fn index(scan: Scan) -> Index {
             skipped.insert(i);
             continue;
         }
-        bare.extend(f.bare.into_iter().map(|b| (idx.skills.len(), b)));
-        idx.skills.push(f.skill);
+        let mut s = f.skill;
+        s.aliases.extend(f.bare);
+        idx.skills.push(s);
         idx.origins.push(f.origin);
     }
     for (owner, d) in agents {
@@ -193,22 +193,6 @@ pub fn index(scan: Scan) -> Index {
     }
     for s in &mut idx.skills[first..] {
         s.aliases.retain(|a| taken.insert(a.to_lowercase()));
-    }
-    let mut claims: HashMap<String, Vec<usize>> = HashMap::new();
-    for (at, b) in bare {
-        let owners = claims.entry(b.to_lowercase()).or_default();
-        if !owners.contains(&at) {
-            owners.push(at);
-        }
-    }
-    let mut claims: Vec<_> = claims.into_iter().collect();
-    claims.sort();
-    for (name, owners) in claims {
-        if let [at] = owners[..]
-            && taken.insert(name.clone())
-        {
-            idx.skills[at].aliases.push(name);
-        }
     }
     idx
 }

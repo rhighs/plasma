@@ -398,7 +398,7 @@ fn installed_claude_code_plugins_are_read_from_installed_plugins_json() -> Test 
 }
 
 #[test]
-fn a_bare_plugin_name_is_left_out_when_another_skill_or_plugin_owns_it() -> Test {
+fn a_bare_plugin_name_goes_to_the_first_plugin_unless_a_skill_has_the_name() -> Test {
     let t = Tree::new()?;
     let path = sf(&t)?;
     installed(
@@ -407,11 +407,11 @@ fn a_bare_plugin_name_is_left_out_when_another_skill_or_plugin_owns_it() -> Test
     )?;
     superflow(&t, "home/.plasma/skills/superflow")?;
     let idx = t.index(&t.root);
-    assert!(
-        idx.find("plan").is_none(),
-        "plan is ambiguous between two plugins"
+    assert_eq!(
+        idx.find("plan").map(|s| s.name.as_str()),
+        Some("superflow:plan")
     );
-    assert!(idx.find("sf:plan").is_some() && idx.find("superflow:plan").is_some());
+    assert!(idx.find("sf:plan").is_some());
     assert_eq!(idx.find("debug").map(|s| s.name.as_str()), Some("sf:debug"));
     assert_eq!(
         idx.find("brainstorm").map(|s| s.name.as_str()),
