@@ -374,7 +374,16 @@ impl Kernel {
     pub async fn stem_tick(&self, now_ms: i64) -> Vec<(String, String)> {
         let (now, off) = (now_ms / 1000, self.offset());
         let mut fired = Vec::new();
-        for l in self.stem_load() {
+        let loaded = self.stem_load();
+        let mut active = loaded
+            .iter()
+            .filter(|l| {
+                self.stem_runs(&l.name, 1)
+                    .is_ok_and(|r| r.first().is_some_and(|r| r.running))
+            })
+            .count();
+        let cap = self.inner.cfg.max_agents.unwrap_or(usize::MAX);
+        for l in loaded {
             let Ok(d) = l.def else { continue };
             if !d.enabled {
                 continue;
@@ -383,6 +392,9 @@ impl Kernel {
                 continue;
             };
             let running = runs.first().is_some_and(|r| r.running);
+            if !running && active >= cap {
+                continue;
+            }
             let born = std::fs::metadata(&d.file)
                 .and_then(|m| m.modified())
                 .ok()
@@ -402,6 +414,7 @@ impl Kernel {
                 continue;
             };
             if let Ok(sid) = self.stem_start(&d.name, trigger, &detail).await {
+                active += 1;
                 fired.push((d.name, sid));
             }
         }
@@ -505,8 +518,16 @@ impl Kernel {
     fn stem_set(&self, name: &str, key: &str, val: &str) -> Result<()> {
         let d = self.stem_def(name)?;
         let src = std::fs::read_to_string(&d.file).map_err(|e| Error::Config(e.to_string()))?;
+        let born = std::fs::metadata(&d.file).and_then(|m| m.modified());
         std::fs::write(&d.file, stem::set_key(&src, key, val))
-            .map_err(|e| Error::Config(e.to_string()))
+            .map_err(|e| Error::Config(e.to_string()))?;
+        if let Ok(t) = born {
+            let _ = std::fs::File::options()
+                .write(true)
+                .open(&d.file)
+                .and_then(|f| f.set_modified(t));
+        }
+        Ok(())
     }
 
     pub fn stem_remove(&self, name: &str) -> Result<()> {

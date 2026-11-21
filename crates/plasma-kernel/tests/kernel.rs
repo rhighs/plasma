@@ -5866,6 +5866,48 @@ async fn a_trusted_projects_stems_load_and_the_users_win_a_name_clash() -> Test 
 }
 
 #[tokio::test]
+async fn editing_a_stem_keeps_an_overdue_run() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![text("a")]).await?;
+    let k = Kernel::open(&e.data, stem_cfg(&e, &url)?)?;
+    stem_file(&e, "tidy", "schedule: * * * * *\n", 300)?;
+    k.stem_set_model("tidy", "fake/m2#low")?;
+    k.stem_set_enabled("tidy", false)?;
+    k.stem_set_enabled("tidy", true)?;
+    assert_eq!(k.stem_tick(now_ms()).await.len(), 1);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn stem_runs_wait_for_the_agent_cap_and_still_run() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![hang(&["working"]), text("b")]).await?;
+    let mut c = stem_cfg(&e, &url)?;
+    c.max_agents = Some(1);
+    let k = Kernel::open(&e.data, c)?;
+    stem_file(&e, "aa", "schedule: * * * * *\n", 300)?;
+    stem_file(&e, "bb", "schedule: * * * * *\n", 300)?;
+    let now = now_ms();
+    let fired = k.stem_tick(now).await;
+    assert_eq!(fired.len(), 1, "{fired:?}");
+    assert!(k.stem_tick(now).await.is_empty(), "the cap holds");
+    assert!(k.interrupt(&fired[0].1));
+    let mut next = Vec::new();
+    for _ in 0..100 {
+        next = k.stem_tick(now).await;
+        if !next.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(next.len(), 1, "the waiting stem runs once a slot frees");
+    assert_ne!(next[0].0, fired[0].0);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_model_the_server_cannot_resolve_is_refused_before_it_is_written() -> Test {
     let e = env()?;
     let (url, _) = serve(vec![text("a")]).await?;

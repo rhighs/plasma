@@ -243,7 +243,7 @@ Frontmatter keys (an unknown key makes the file an error that names it):
 
 The body is the stem's instructions. Next to the file the server keeps `<name>.memory.md`; its path is in the stem's system prompt, and the stem reads and appends to it with the normal file tools. A run that is overdue when the server starts (its last scheduled time passed with no run since) fires once, a stem that is still running is skipped, and edits to the files apply within seconds without a restart.
 
-A stem run is a top-level session, so `[agents] max_concurrent` does not hold it back; its subagents count toward that cap. A run in flight when the server restarts resumes like any interrupted turn. Editing a stem file, including `plasma stem pause` and `resume`, counts as a fresh start for the schedule: a run that was overdue before the edit is not fired.
+Scheduled and triggered stem runs respect `[agents] max_concurrent` too: while that many stem runs are in flight, a due stem waits and starts on a later 15 s tick, still counting as overdue. Its subagents count toward the cap as well. A run in flight when the server restarts resumes like any interrupted turn. `plasma stem pause`, `resume` and `m` keep the file's age, so a run that was overdue before them still fires; saving the file in an editor counts as a fresh start for the schedule.
 
 A stem run is autonomous: it and every subagent under it run in yolo mode whatever the server's setting, so nothing waits for an answer, and they have no `question` tool. Deny rules still apply. The stem tools of a creation session never ask either.
 
