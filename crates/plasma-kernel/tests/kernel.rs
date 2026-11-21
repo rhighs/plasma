@@ -1375,6 +1375,39 @@ async fn a_dead_endpoint_fails_open_on_a_prompt_and_closed_only_where_configured
 }
 
 #[tokio::test]
+async fn a_slow_aclp_prompt_hook_misses_its_deadline_and_the_prompt_goes_on() -> Test {
+    let e = env()?;
+    let (url, bodies) = serve(vec![text("ok")]).await?;
+    let schema = result_schema()?;
+    let cbs = Callbacks::new().request(&schema, |_: InputSubmittedParams| async {
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        Ok::<_, std::convert::Infallible>(json!({ "context": ["late memory"] }))
+    });
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}/events", listener.local_addr()?);
+    tokio::spawn(Server::new(cbs, ServerOptions::new())?.serve(listener, std::future::pending()));
+    let mut c = cfg(&e.data, &url);
+    c.aclp.push(Binding {
+        deadline_ms: 200,
+        ..Binding::new("memory", &["input.submitted"], &endpoint, Delivery::Request)
+    });
+    let (k, sid, mut rx) = open(&e, c).await?;
+    let t0 = std::time::Instant::now();
+    turn(&k, &mut rx, &sid, "r1", "hello").await?;
+    assert!(t0.elapsed() < Duration::from_secs(2), "{:?}", t0.elapsed());
+
+    let evs = events(&k, &sid).await?;
+    assert_eq!(of(&evs, kind::TURN_FINISHED)[0].data["reason"], "stop");
+    assert!(!bodies_of(&bodies)?[0].to_string().contains("late memory"));
+    let stats = k.aclp_stats();
+    let (_, s) = stats.first().ok_or("no stats")?;
+    assert_eq!((s.contexts, s.denies), (0, 0));
+    assert_eq!(s.failures + s.timeouts, 1, "{s:?}");
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_aclp_context_decision_records_its_text_and_counts() -> Test {
     let e = env()?;
     let (url, _) = serve(vec![text("ok")]).await?;
