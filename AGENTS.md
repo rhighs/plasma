@@ -15,6 +15,7 @@ Plasma is an all-Rust, TUI-first coding agent. Keep it fast, lightweight and min
 
 - For development and verification, do not build with `--release` or run `./install.sh`. When checks need the binaries, build with `cargo build -p plasma-cli -p plasma-tui` in the worktree's target directory.
 - Do not connect to, stop, restart, or signal the user's live `plasma serve` or other live services. Use only isolated test instances with temporary homes.
+- To reproduce or verify TUI behaviour end to end, drive the real TUI in an isolated session with `script/tui-drive/drive.py` (see its README).
 - See `docs/settings.md` for configuration and state locations.
 - Use semantic `TextRole` styles and `Theme` glyph helpers, not literal colors or glyphs in TUI components. State colors represent state, not agent identity. Add a role when needed rather than repurposing one.
 - For theme changes, verify all color tiers (including `NO_COLOR`) and both glyph tiers; run `cargo test -p plasma-tui`. See `docs/themes.md`.
