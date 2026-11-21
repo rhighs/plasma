@@ -351,6 +351,17 @@ struct Run {
     wake: Option<Arc<tokio::sync::Notify>>,
 }
 
+impl Run {
+    fn idle(&self) -> bool {
+        self.queue.is_empty()
+            && self.task.is_none()
+            && !self.deleting
+            && self.warm.is_none()
+            && self.suggestion.is_none()
+            && self.wake.is_none()
+    }
+}
+
 /// An open permission or question request, answered through `reply`.
 struct Pending {
     sid: String,
@@ -761,6 +772,7 @@ impl Kernel {
             .append(vec![ev(sid, kind::SESSION_DELETED, json!({}))])
             .await;
         self.runs().remove(sid);
+        self.forget(sid, true);
         deleted?;
         self.emit(
             sid,
@@ -772,6 +784,38 @@ impl Kernel {
             }),
         );
         Ok(())
+    }
+
+    /// Drops what a subagent session keeps in memory once its queue is empty:
+    /// its run slot, MCP baseline and notification state. Top-level sessions
+    /// stay, and a later turn of a subagent starts them again.
+    fn release(&self, sid: &str) {
+        if self.session(sid).is_ok_and(|s| s.parent_id.is_none()) {
+            return;
+        }
+        {
+            let mut runs = self.runs();
+            if let Some(run) = runs.get_mut(sid) {
+                run.stop_suggestion();
+                if !run.idle() {
+                    return;
+                }
+            }
+            runs.remove(sid);
+        }
+        self.forget(sid, false);
+    }
+
+    fn forget(&self, sid: &str, deleted: bool) {
+        self.inner
+            .mcp_seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(sid);
+        let mut notes = self.notes();
+        if deleted || notes.get(sid).is_some_and(notify::Notes::idle) {
+            notes.remove(sid);
+        }
     }
 
     /// Admits a prompt. A request id already admitted for this session is a

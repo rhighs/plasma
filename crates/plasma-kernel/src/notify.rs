@@ -41,6 +41,12 @@ pub(crate) struct Notes {
     active: bool,
 }
 
+impl Notes {
+    pub(crate) fn idle(&self) -> bool {
+        self.pending.is_empty() && self.inflight.is_none() && !self.active
+    }
+}
+
 pub(crate) fn note_of(t: &Task) -> Note {
     let body = if t.kind == "shell" || t.status == "completed" {
         t.result.clone()
@@ -291,7 +297,9 @@ impl Kernel {
         Ok(true)
     }
 
-    fn notes(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, Notes>> {
+    pub(crate) fn notes(
+        &self,
+    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, Notes>> {
         self.inner
             .notes
             .lock()

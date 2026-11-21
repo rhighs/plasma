@@ -57,6 +57,8 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
             };
             let Some(job) = run.queue.pop_front() else {
                 run.task = None;
+                drop(runs);
+                k.release(&sid);
                 return;
             };
             let cancel = CancellationToken::new();
@@ -2343,6 +2345,69 @@ mod tests {
         );
         assert!(unrecorded(&unnamed, "child", None, None).is_some());
         assert!(unrecorded(&unnamed, "child", None, Some("r1")).is_none());
+    }
+
+    fn mcp_seen(
+        k: &Kernel,
+    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, plasma_mcp::Catalog>> {
+        k.inner
+            .mcp_seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    async fn leftovers(k: &Kernel, sid: &str) -> (bool, bool, bool) {
+        let seen = mcp_seen(k).contains_key(sid);
+        (
+            k.runs().contains_key(sid),
+            seen,
+            k.notes().contains_key(sid),
+        )
+    }
+
+    #[tokio::test]
+    async fn a_subagent_leaves_no_per_session_state_after_its_turn_or_deletion()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let k = Kernel::open(
+            dir.path(),
+            crate::Config::new(Vec::new(), dir.path().join("creds")),
+        )?;
+        let new = |parent_id| crate::NewSession {
+            directory: dir.path().display().to_string(),
+            parent_id,
+            ..Default::default()
+        };
+        let parent = k.create(new(None)).await?;
+        let child = k.create(new(Some(parent.clone()))).await?;
+        let seed = |sid: &str| {
+            mcp_seen(&k).insert(sid.to_owned(), plasma_mcp::Catalog::new());
+            k.notes().entry(sid.to_owned()).or_default();
+        };
+        seed(&parent);
+        seed(&child);
+        k.shell(&parent, "printf parent").await?;
+        k.shell(&child, "printf child").await?;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while k.runs().contains_key(&child) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await?;
+        assert_eq!(leftovers(&k, &child).await, (false, false, false));
+        assert_eq!(
+            leftovers(&k, &parent).await,
+            (true, true, true),
+            "a top-level session keeps its state between turns"
+        );
+
+        seed(&child);
+        k.delete(&child).await?;
+        assert_eq!(leftovers(&k, &child).await, (false, false, false));
+        k.delete(&parent).await?;
+        assert_eq!(leftovers(&k, &parent).await, (false, false, false));
+        k.shutdown().await;
+        Ok(())
     }
 
     #[test]
