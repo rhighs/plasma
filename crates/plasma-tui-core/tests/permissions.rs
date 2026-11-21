@@ -3,6 +3,7 @@
 mod common;
 
 use common::{Test, fixture_events, ready, send};
+use plasma_protocol::PermissionReply;
 use plasma_tui_core::{Effect, Msg, update};
 
 #[test]
@@ -204,5 +205,89 @@ fn current_empty_forms_remove_a_pending_form() -> Test {
     assert!(effects.is_empty());
     assert!(state.requests.forms().is_empty());
     assert!(state.requests.form_head().is_none());
+    Ok(())
+}
+
+#[test]
+fn failed_answers_can_restore_requests_through_a_fresh_snapshot() -> Test {
+    let events = fixture_events("permissions.jsonl")?;
+    let mut state = ready();
+    send(&mut state, events[0].clone());
+    send(&mut state, events[2].clone());
+    let request = state.requests.permissions()[0].clone();
+    let form = state.requests.forms()[0].clone();
+
+    let effects = update(
+        &mut state,
+        Msg::ReplyPermission {
+            request_id: request.id.clone(),
+            decision: PermissionReply::Once,
+        },
+    );
+    assert!(effects.contains(&Effect::ReplyPermission {
+        session_id: "ses_1".into(),
+        request_id: "per_1".into(),
+        decision: PermissionReply::Once,
+    }));
+    let effects = update(
+        &mut state,
+        Msg::CancelForm {
+            form_id: form.id.clone(),
+        },
+    );
+    assert!(effects.contains(&Effect::CancelForm {
+        session_id: "ses_1".into(),
+        form_id: "frm_1".into(),
+    }));
+    assert!(state.requests.permissions().is_empty());
+    assert!(state.requests.forms().is_empty());
+
+    let effects = update(
+        &mut state,
+        Msg::ActionFailed {
+            message: "reply failed".into(),
+        },
+    );
+    let generation = state.requests.generation();
+    assert!(effects.contains(&Effect::FetchPermissions {
+        session_id: "ses_1".into(),
+        generation,
+    }));
+    assert!(effects.contains(&Effect::FetchForms {
+        session_id: "ses_1".into(),
+        generation,
+    }));
+    assert!(state.requests.permissions().is_empty());
+    assert!(state.requests.forms().is_empty());
+
+    let effects = update(
+        &mut state,
+        Msg::PermissionsLoaded {
+            session_id: "ses_1".into(),
+            generation,
+            requests: vec![request],
+        },
+    );
+    assert!(effects.is_empty());
+    let effects = update(
+        &mut state,
+        Msg::FormsLoaded {
+            session_id: "ses_1".into(),
+            generation,
+            forms: vec![form],
+        },
+    );
+    assert!(effects.is_empty());
+    assert_eq!(
+        state
+            .requests
+            .permission_head()
+            .map(|request| request.id.as_str()),
+        Some("per_1")
+    );
+    assert_eq!(
+        state.requests.form_head().map(|form| form.id.as_str()),
+        Some("frm_1")
+    );
     Ok(())
 }
