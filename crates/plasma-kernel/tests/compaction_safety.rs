@@ -314,3 +314,33 @@ async fn retained_response_and_tool_results_trigger_compaction_without_double_co
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn a_read_after_a_summary_does_not_point_at_a_read_the_summary_replaced() -> Test {
+    let tmp = tempfile::tempdir()?;
+    std::fs::write(tmp.path().join("0.txt"), "source history marker")?;
+    let (url, _) = serve(vec![
+        read(190_000, 0, 1),
+        text("complete summary", Some("stop")),
+        read(10, 0, 1),
+        text("done", Some("stop")),
+    ])
+    .await?;
+    let (k, sid) = open(&tmp, &url).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "p1", "read the file twice").await?;
+    finished(&mut rx).await?;
+    let msgs = k.reader().await?.messages(&sid)?.val;
+    assert!(msgs.iter().any(|m| m.role == "compaction"));
+    let outs: Vec<&str> = msgs
+        .iter()
+        .flat_map(|m| &m.parts)
+        .filter(|p| p.kind == "tool")
+        .map(|p| p.data["output"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(outs.len(), 2);
+    assert!(outs[0].contains("source history marker"), "{outs:?}");
+    assert_eq!(outs[1], outs[0]);
+    k.shutdown().await;
+    Ok(())
+}

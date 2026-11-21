@@ -1895,10 +1895,10 @@ async fn a_background_agent_settles_once_despite_cleanup_and_summary_errors() ->
     // Fail the two reads in this fixture without preventing terminal writes.
     let db = rusqlite::Connection::open(e.data.join("kernel.db"))?;
     let receipt = db.execute(
-        "UPDATE events SET data = '{' WHERE aggregate_id = ?1 AND type = 'prompt.queued'",
+        "UPDATE events SET data = '{' WHERE aggregate_id = ?1 AND type = 'input.updated'",
         [&t.session_id],
     )?;
-    assert_eq!(receipt, 1);
+    assert!(receipt >= 1);
     let message = db.execute(
         "UPDATE messages SET data = '{' WHERE session_id = ?1 AND role = 'assistant'",
         [&t.session_id],

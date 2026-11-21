@@ -80,12 +80,17 @@ pub(crate) fn clear(m: &Resolved) -> Option<Clear> {
 }
 
 impl Kernel {
-    pub(crate) async fn history(&self, sid: &str, m: &Resolved) -> Result<Vec<Message>> {
+    /// The request history, and the stream position it was read at, past which
+    /// `compact_after` finds what the step added.
+    pub(crate) async fn history(&self, sid: &str, m: &Resolved) -> Result<(Vec<Message>, i64)> {
         let sid = sid.to_owned();
         let local = clear(m).is_none();
         let model = m.full.clone();
-        self.query(move |r| Ok(history::request(&r.messages(&sid)?.val, local, &model)))
-            .await
+        self.query(move |r| {
+            let s = r.messages(&sid)?;
+            Ok((history::request(&s.val, local, &model), s.at))
+        })
+        .await
     }
 
     /// Compacts after a step whose retained history comes within the configured buffer of
@@ -99,27 +104,16 @@ impl Kernel {
         step: u32,
         m: &Resolved,
         req: &ModelRequest,
+        at: i64,
         u: &Usage,
         cancel: &CancellationToken,
     ) -> Result<()> {
-        let retained = |messages: &[Message]| -> u64 {
-            messages
-                .iter()
-                .flat_map(|m| &m.parts)
-                .map(|part| match part {
-                    Part::Text(text) | Part::ToolResult { output: text, .. } => {
-                        crate::prompt::estimate(text) as u64
-                    }
-                    Part::ToolCall { name, input, .. } => {
-                        crate::prompt::estimate(name) as u64
-                            + crate::prompt::estimate(&input.to_string()) as u64
-                    }
-                    Part::Reasoning { .. } | Part::Redacted(_) => 0,
-                })
-                .sum()
+        let new = {
+            let sid = sid.to_owned();
+            self.query(move |r| Ok(r.messages_after(&sid, at)?.val))
+                .await?
         };
-        let history = self.history(sid, m).await?;
-        let growth = retained(&history).saturating_sub(retained(&req.messages));
+        let growth = history::growth(&req.messages, &new, clear(m).is_none(), &m.full);
         let used = u
             .input
             .saturating_add(u.cache_read)
@@ -205,7 +199,7 @@ impl Kernel {
         reason: &str,
         cancel: &CancellationToken,
     ) -> Result<()> {
-        let mut messages = self.history(sid, m).await?;
+        let (mut messages, _) = self.history(sid, m).await?;
         if messages.is_empty() {
             return Ok(());
         }
@@ -300,7 +294,13 @@ impl Kernel {
         };
         let (sid, path, text) = (sid.to_owned(), path.to_owned(), o.text.clone());
         let step = self
-            .query(move |r| Ok(history::read_before(&r.messages(&sid)?.val, &path, &text)))
+            .query(move |r| {
+                let tail = r.recent_tools(&sid, KEEP)?;
+                history::read_before(&tail, &path, &text)
+                    .map(|ord| r.steps_through(&sid, ord))
+                    .transpose()
+                    .map_err(Into::into)
+            })
             .await;
         match step {
             Ok(Some(n)) => Ok(Output {

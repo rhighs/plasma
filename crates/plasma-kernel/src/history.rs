@@ -20,17 +20,38 @@ pub(crate) const UNCHANGED: &str = "File unchanged since your read at step";
 /// Reasoning goes only to the model that wrote it: another model cannot read
 /// a provider's signed or encrypted thinking.
 pub(crate) fn request(msgs: &[plasma_store::Message], clear: bool, model: &str) -> Vec<Message> {
+    let mut out = render(msgs, clear, model);
+    if out.first().is_some_and(|m| m.role == Role::Assistant) {
+        out.insert(
+            0,
+            Message {
+                role: Role::User,
+                parts: vec![Part::Text("I ran a shell command.".to_owned())],
+            },
+        );
+    }
+    out
+}
+
+fn cut(n: usize) -> usize {
+    n.saturating_sub(KEEP) / BATCH * BATCH
+}
+
+fn note(name: &str, input: &Value) -> String {
+    format!(
+        "[output cleared: {name} {}; re-run if needed]",
+        subject(input)
+    )
+}
+
+fn render(msgs: &[plasma_store::Message], clear: bool, model: &str) -> Vec<Message> {
     let (summary, msgs) = since_summary(msgs);
     let n = msgs
         .iter()
         .flat_map(|m| &m.parts)
         .filter(|p| clearable(p))
         .count();
-    let cut = if clear {
-        n.saturating_sub(KEEP) / BATCH * BATCH
-    } else {
-        0
-    };
+    let cut = if clear { cut(n) } else { 0 };
     let mut seen = 0;
     let mut out = Vec::new();
     if let Some(s) = summary {
@@ -70,10 +91,7 @@ pub(crate) fn request(msgs: &[plasma_store::Message], clear: bool, model: &str) 
                     let name = s("name").unwrap_or_default();
                     let mut output = s("output").unwrap_or_else(|| "interrupted".to_owned());
                     if clearable(p) {
-                        let note = format!(
-                            "[output cleared: {name} {}; re-run if needed]",
-                            subject(&p.data["input"])
-                        );
+                        let note = note(&name, &p.data["input"]);
                         if seen < cut && output.len() > note.len() {
                             output = note;
                         }
@@ -106,16 +124,69 @@ pub(crate) fn request(msgs: &[plasma_store::Message], clear: bool, model: &str) 
         push(&mut out, role, parts);
         push(&mut out, Role::User, results);
     }
-    if out.first().is_some_and(|m| m.role == Role::Assistant) {
-        out.insert(
-            0,
-            Message {
-                role: Role::User,
-                parts: vec![Part::Text("I ran a shell command.".to_owned())],
-            },
-        );
-    }
     out
+}
+
+/// The estimated tokens a request carries; reasoning is not counted.
+pub(crate) fn retained(msgs: &[Message]) -> u64 {
+    msgs.iter()
+        .flat_map(|m| &m.parts)
+        .map(|part| match part {
+            Part::Text(text) | Part::ToolResult { output: text, .. } => {
+                crate::prompt::estimate(text) as u64
+            }
+            Part::ToolCall { name, input, .. } => {
+                crate::prompt::estimate(name) as u64
+                    + crate::prompt::estimate(&input.to_string()) as u64
+            }
+            Part::Reasoning { .. } | Part::Redacted(_) => 0,
+        })
+        .sum()
+}
+
+/// The clearable tool calls of a request with their outputs, oldest first.
+fn tools(msgs: &[Message]) -> Vec<(&str, &Value, &str)> {
+    let parts = || msgs.iter().flat_map(|m| &m.parts);
+    let calls = parts().filter_map(|p| match p {
+        Part::ToolCall { name, input, .. } => Some((name.as_str(), input)),
+        _ => None,
+    });
+    let outs = parts().filter_map(|p| match p {
+        Part::ToolResult { output, .. } => Some(output.as_str()),
+        _ => None,
+    });
+    calls
+        .zip(outs)
+        .filter(|((name, _), _)| !KEPT_TOOLS.contains(name))
+        .map(|((name, input), out)| (name, input, out))
+        .collect()
+}
+
+/// By how much `retained(request(..))` grows when `new`, the messages created
+/// after `sent` was built from the rest of the history, join it: their own
+/// parts, less the older tool results that the larger count of results then
+/// clears. It equals the difference of two full builds without reading the
+/// history again.
+pub(crate) fn growth(
+    sent: &[Message],
+    new: &[plasma_store::Message],
+    clear: bool,
+    model: &str,
+) -> u64 {
+    let added = render(new, false, model);
+    let mut grown = retained(&added);
+    if clear {
+        let old = tools(sent);
+        let all: Vec<_> = old.iter().copied().chain(tools(&added)).collect();
+        for (name, input, out) in &all[cut(old.len())..cut(all.len())] {
+            let note = note(name, input);
+            if out.len() > note.len() {
+                let saved = crate::prompt::estimate(out) - crate::prompt::estimate(&note);
+                grown = grown.saturating_sub(saved as u64);
+            }
+        }
+    }
+    grown
 }
 
 /// The latest compaction summary and the messages after it.
@@ -132,29 +203,12 @@ pub(crate) fn since_summary(
     (summary, &msgs[i + 1..])
 }
 
-/// The step of the newest full read of `path`, when its output was `text`,
-/// nothing wrote `path` since, and it is among the newest `KEEP` tool results,
-/// so neither clearing path has hidden it from the model. Steps count every
-/// model call of the session from 1.
-pub(crate) fn read_before(msgs: &[plasma_store::Message], path: &str, text: &str) -> Option<usize> {
-    let start = msgs.len() - since_summary(msgs).1.len();
-    let mut step = 0;
-    let mut calls = Vec::new();
-    for (i, m) in msgs.iter().enumerate() {
-        if m.role == "assistant" {
-            step += 1;
-        }
-        if i >= start {
-            calls.extend(
-                m.parts
-                    .iter()
-                    .filter(|p| p.kind == "tool")
-                    .map(|p| (step, &p.data)),
-            );
-        }
-    }
-    let n = calls.len();
-    for (i, (step, d)) in calls.iter().enumerate().rev() {
+/// The stream position of the message holding the newest full read of `path`
+/// in `tail`, when its output was `text` and nothing wrote `path` since. `tail`
+/// is the newest `KEEP` tool parts since the latest compaction, oldest first,
+/// so a read it holds is one neither clearing path has hidden from the model.
+pub(crate) fn read_before(tail: &[(i64, Value)], path: &str, text: &str) -> Option<i64> {
+    for (ord, d) in tail.iter().rev() {
         if d["input"]["path"] != path {
             continue;
         }
@@ -167,7 +221,7 @@ pub(crate) fn read_before(msgs: &[plasma_store::Message], path: &str, text: &str
                     && d["input"].get("limit").is_none()
                     && !out.starts_with(UNCHANGED) =>
             {
-                return (out == text && i + KEEP >= n).then_some(*step);
+                return (out == text).then_some(*ord);
             }
             _ => {}
         }
@@ -247,5 +301,128 @@ mod tests {
             })
             .collect();
         assert_eq!(kept, ["sig"]);
+    }
+
+    fn turn(role: &str, i: usize, tools: usize) -> plasma_store::Message {
+        let names = ["read", "shell", "agent", "grep", "question"];
+        let mut parts = vec![plasma_store::Part {
+            id: "text".into(),
+            kind: "text".into(),
+            data: json!({ "text": format!("step {i} {}", "t".repeat(i % 7 * 9)) }),
+        }];
+        parts.extend((0..tools).map(|j| {
+            let name = names[(i + j) % names.len()];
+            plasma_store::Part {
+                id: format!("tool:{i}-{j}"),
+                kind: "tool".into(),
+                data: json!({
+                    "call_id": format!("c{i}-{j}"),
+                    "name": name,
+                    "input": { "path": format!("src/file-{i}-{j}.rs"), "pattern": "p" },
+                    "status": "completed",
+                    "output": "o".repeat(30 + (i * 53 + j * 17) % 900),
+                }),
+            }
+        }));
+        plasma_store::Message {
+            id: format!("m{i}"),
+            session_id: "s".into(),
+            role: role.into(),
+            data: json!({}),
+            created: 0,
+            parts,
+        }
+    }
+
+    #[test]
+    fn growth_is_the_difference_between_two_full_builds() {
+        for clear in [false, true] {
+            for old in [0, 1, 5, 11, 12, 13, 19, 20, 21, 27, 28, 29, 40] {
+                for new in [1, 2, 3, 8, 9, 15, 25] {
+                    let mut msgs = vec![turn("user", 0, 0)];
+                    msgs.extend((1..=old).map(|i| turn("assistant", i, i % 4)));
+                    let sent = request(&msgs, clear, "m");
+                    let added: Vec<_> = (old + 1..=old + new)
+                        .map(|i| turn("assistant", i, i % 5))
+                        .chain([turn("user", 99, 0)])
+                        .collect();
+                    msgs.extend(added.iter().cloned());
+                    let want =
+                        retained(&request(&msgs, clear, "m")).saturating_sub(retained(&sent));
+                    assert_eq!(
+                        growth(&sent, &added, clear, "m"),
+                        want,
+                        "clear={clear} old={old} new={new}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn growth_of_a_session_that_starts_from_a_summary_ignores_the_summary() {
+        let mut msgs = vec![
+            turn("user", 0, 0),
+            plasma_store::Message {
+                role: "compaction".into(),
+                parts: vec![plasma_store::Part {
+                    id: "summary".into(),
+                    kind: "summary".into(),
+                    data: json!({ "text": "so far" }),
+                }],
+                ..turn("user", 1, 0)
+            },
+        ];
+        msgs.extend((2..30).map(|i| turn("assistant", i, 2)));
+        let sent = request(&msgs, true, "m");
+        for k in 1..=6 {
+            let added: Vec<_> = (30..30 + k).map(|i| turn("assistant", i, 3)).collect();
+            let all = [msgs.as_slice(), added.as_slice()].concat();
+            let want = retained(&request(&all, true, "m")).saturating_sub(retained(&sent));
+            assert_eq!(growth(&sent, &added, true, "m"), want, "k={k}");
+        }
+    }
+
+    fn tool(name: &str, path: &str, range: Option<(&str, i64)>, output: &str) -> Value {
+        let mut input = json!({ "path": path });
+        if let Some((k, v)) = range {
+            input[k] = json!(v);
+        }
+        json!({ "name": name, "input": input, "status": "completed", "output": output })
+    }
+
+    #[test]
+    fn a_read_points_back_at_the_newest_full_read_of_the_same_output() {
+        let found = |tail: Vec<Value>| {
+            let tail: Vec<_> = tail
+                .into_iter()
+                .enumerate()
+                .map(|(i, d)| (i as i64, d))
+                .collect();
+            read_before(&tail, "a.rs", "body")
+        };
+        let read = || tool("read", "a.rs", None, "body");
+        assert_eq!(
+            found(vec![read(), tool("grep", "b.rs", None, "x")]),
+            Some(0)
+        );
+        assert_eq!(found(vec![read(), read()]), Some(1));
+        let ranged = |k| tool("read", "a.rs", Some((k, 1)), "body");
+        assert_eq!(found(vec![read(), ranged("offset")]), Some(0));
+        assert_eq!(found(vec![read(), ranged("limit")]), Some(0));
+        assert_eq!(found(vec![read(), tool("edit", "a.rs", None, "ok")]), None);
+        assert_eq!(found(vec![read(), tool("write", "a.rs", None, "ok")]), None);
+        assert_eq!(found(vec![tool("read", "a.rs", None, "other")]), None);
+        assert_eq!(found(vec![tool("read", "b.rs", None, "body")]), None);
+        let pointer = format!("{UNCHANGED} 1; refer to that output.");
+        assert_eq!(found(vec![tool("read", "a.rs", None, &pointer)]), None);
+        assert_eq!(
+            found(vec![read(), tool("read", "a.rs", None, &pointer)]),
+            Some(0)
+        );
+        let mut failed = read();
+        failed["status"] = json!("error");
+        assert_eq!(found(vec![failed]), None);
+        assert_eq!(found(vec![]), None);
     }
 }

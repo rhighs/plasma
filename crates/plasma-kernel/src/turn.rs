@@ -766,11 +766,12 @@ impl Kernel {
                     return Err(e);
                 }
             };
+            let (messages, at) = self.history(sid, &m).await?;
             let mut req = ModelRequest {
                 fast: self.fast(&s) && m.cell.takes_fast(&m.id),
                 model: m.id.clone(),
                 system: Some(system.clone()),
-                messages: self.history(sid, &m).await?,
+                messages,
                 tools: tools.clone(),
                 max_tokens: None,
                 effort: None,
@@ -1104,7 +1105,7 @@ impl Kernel {
                     .and_then(|u| crate::warm::Warm::of(&req, &m, turn_id, u));
             }
             if let Some(u) = u {
-                self.compact_after(sid, turn_id, step, &m, &req, &u, cancel)
+                self.compact_after(sid, turn_id, step, &m, &req, at, &u, cancel)
                     .await?;
             }
             if cancel.is_cancelled() {

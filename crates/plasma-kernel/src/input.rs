@@ -47,16 +47,7 @@ impl Kernel {
     async fn settle_inputs(&self, sid: &str, turn_id: &str, step_id: Option<&str>) -> Result<()> {
         let s = sid.to_owned();
         let turn = turn_id.to_owned();
-        let pending = self
-            .query(move |r| {
-                Ok(r.inputs_at(&s, i64::MAX)?
-                    .val
-                    .into_iter()
-                    .filter(|(_, input)| input["state"] == "delivered" && input["turnID"] == turn)
-                    .map(|(rid, _)| rid)
-                    .collect::<Vec<_>>())
-            })
-            .await?;
+        let pending = self.query(move |r| Ok(r.delivered(&s, &turn)?)).await?;
         let events = pending
             .into_iter()
             .map(|rid| {
