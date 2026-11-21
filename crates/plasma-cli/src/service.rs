@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -67,43 +68,55 @@ struct Ctx {
     xdg: Vec<(&'static str, String)>,
 }
 
+/// The directory an XDG variable selects: unset or empty means `home/default`,
+/// and a relative value is taken from where the service was installed.
+fn xdg_dir(var: Option<OsString>, default: &str, home: &Path, cwd: &Path) -> PathBuf {
+    let dir = var
+        .filter(|v| !v.is_empty())
+        .map_or_else(|| home.join(default), PathBuf::from);
+    if dir.is_absolute() {
+        dir
+    } else {
+        cwd.join(dir)
+    }
+}
+
 impl Ctx {
     fn get() -> Result<Self, String> {
-        let home = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .ok_or("set HOME")?;
-        let data = plasma_store::default_dir().ok_or("set HOME or XDG_DATA_HOME")?;
+        Self::resolve(|k| std::env::var_os(k), std::env::current_dir().ok())
+    }
+
+    fn resolve(
+        env: impl Fn(&str) -> Option<OsString>,
+        cwd: Option<PathBuf>,
+    ) -> Result<Self, String> {
+        let home = env("HOME").map(PathBuf::from).ok_or("set HOME")?;
+        let cwd = cwd.unwrap_or_else(|| home.clone());
+        let config = xdg_dir(env("XDG_CONFIG_HOME"), ".config", &home, &cwd);
+        let data = xdg_dir(env("XDG_DATA_HOME"), ".local/share", &home, &cwd);
+        let text = |p: &Path| p.to_string_lossy().into_owned();
         Ok(Self {
-            exe: std::env::current_exe()
-                .map_err(|e| e.to_string())?
-                .to_string_lossy()
-                .into_owned(),
-            user: std::env::var("USER").map_err(|_| "set USER")?,
-            path: std::env::var("PATH").unwrap_or_default(),
-            log: data.join("log/service.log"),
-            xdg: ["XDG_CONFIG_HOME", "XDG_DATA_HOME"]
-                .into_iter()
-                .map(|key| {
-                    let default = if key == "XDG_CONFIG_HOME" {
-                        ".config"
-                    } else {
-                        ".local/share"
-                    };
-                    let value = std::env::var_os(key)
-                        .filter(|value| !value.is_empty())
-                        .map_or_else(|| home.join(default), PathBuf::from);
-                    let value = if value.is_absolute() {
-                        value
-                    } else {
-                        std::env::current_dir()
-                            .unwrap_or_else(|_| home.clone())
-                            .join(value)
-                    };
-                    (key, value.to_string_lossy().into_owned())
-                })
-                .collect(),
+            exe: text(&std::env::current_exe().map_err(|e| e.to_string())?),
+            user: env("USER")
+                .map(|u| u.to_string_lossy().into_owned())
+                .ok_or("set USER")?,
+            path: env("PATH")
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            log: data.join("plasma/log/service.log"),
+            xdg: vec![
+                ("XDG_CONFIG_HOME", text(&config)),
+                ("XDG_DATA_HOME", text(&data)),
+            ],
             home,
         })
+    }
+
+    fn xdg(&self, key: &str) -> &str {
+        self.xdg
+            .iter()
+            .find_map(|(k, v)| (*k == key).then_some(v.as_str()))
+            .unwrap_or_default()
     }
 
     fn plist_path(&self) -> PathBuf {
@@ -111,9 +124,7 @@ impl Ctx {
     }
 
     fn unit_path(&self) -> PathBuf {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .filter(|v| !v.is_empty())
-            .map_or_else(|| self.home.join(".config"), PathBuf::from)
+        Path::new(self.xdg("XDG_CONFIG_HOME"))
             .join("systemd/user")
             .join(UNIT)
     }
@@ -302,7 +313,7 @@ fn unload() -> Result<(), String> {
 #[cfg(unix)]
 pub fn active_for_store() -> Option<PathBuf> {
     let c = Ctx::get().ok()?;
-    let data = &c.xdg.iter().find(|(key, _)| *key == "XDG_DATA_HOME")?.1;
+    let data = c.xdg("XDG_DATA_HOME");
     if cfg!(target_os = "macos") {
         let text = std::fs::read_to_string(c.plist_path()).ok()?;
         (text.contains(&format!(
@@ -671,6 +682,50 @@ mod tests {
             std::fs::read_to_string(&old).map_err(|e| e.to_string())?,
             "kept"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn xdg_dirs_default_to_home_and_resolve_empty_and_relative_values() {
+        let (home, cwd) = (Path::new("/home/u"), Path::new("/work/here"));
+        let dir = |var: Option<&str>, default| xdg_dir(var.map(OsString::from), default, home, cwd);
+        assert_eq!(dir(None, ".config"), Path::new("/home/u/.config"));
+        assert_eq!(
+            dir(Some(""), ".local/share"),
+            Path::new("/home/u/.local/share")
+        );
+        assert_eq!(dir(Some("rel/x"), ".config"), Path::new("/work/here/rel/x"));
+        assert_eq!(dir(Some("/a b/c"), ".config"), Path::new("/a b/c"));
+    }
+
+    #[test]
+    fn the_service_keeps_the_resolved_xdg_dirs_and_logs_under_the_data_dir() -> Result<(), String> {
+        let env = |k: &str| {
+            let v = match k {
+                "HOME" => "/home/u",
+                "USER" => "u",
+                "XDG_DATA_HOME" => "data dir",
+                "XDG_CONFIG_HOME" => "",
+                _ => return None,
+            };
+            Some(OsString::from(v))
+        };
+        let c = Ctx::resolve(env, Some(PathBuf::from("/work")))?;
+        assert_eq!(c.xdg("XDG_DATA_HOME"), "/work/data dir");
+        assert_eq!(c.xdg("XDG_CONFIG_HOME"), "/home/u/.config");
+        assert_eq!(c.log, Path::new("/work/data dir/plasma/log/service.log"));
+        assert_eq!(
+            c.unit_path(),
+            Path::new("/home/u/.config/systemd/user/plasma.service")
+        );
+        let (plist, unit) = (c.plist_text(), c.unit_text());
+        assert!(plist.contains("<key>XDG_DATA_HOME</key><string>/work/data dir</string>"));
+        assert!(plist.contains("<key>XDG_CONFIG_HOME</key><string>/home/u/.config</string>"));
+        assert!(plist.contains(
+            "<key>StandardOutPath</key><string>/work/data dir/plasma/log/service.log</string>"
+        ));
+        assert!(unit.contains("Environment=\"XDG_DATA_HOME=/work/data dir\"\n"));
+        assert!(unit.contains("Environment=\"XDG_CONFIG_HOME=/home/u/.config\"\n"));
         Ok(())
     }
 }
