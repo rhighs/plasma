@@ -1076,6 +1076,23 @@ impl Transcript {
         }
     }
 
+    /// Move a delivered prompt in front of the message it was delivered to, so
+    /// a steer that arrives after its answer began still reads before it.
+    pub fn place_before(&mut self, session_id: &str, message_id: &str, anchor: &str) {
+        let Some(session) = self.sessions.get_mut(session_id) else {
+            return;
+        };
+        let find = |id: &str| session.messages.iter().position(|m| m.id == id);
+        let (Some(from), Some(to)) = (find(message_id), find(anchor)) else {
+            return;
+        };
+        if from < to {
+            return;
+        }
+        let message = session.messages.remove(from);
+        session.messages.insert(to, message);
+    }
+
     /// Stop keeping an admitted prompt that will never be delivered.
     pub fn forget_admitted(&mut self, session_id: &str, message_id: &str) {
         if let Some(session) = self.sessions.get_mut(session_id) {

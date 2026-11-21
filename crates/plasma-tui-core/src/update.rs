@@ -824,16 +824,6 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.transcript.append_notice(&session_id, now, &detail);
             Vec::new()
         }
-        Msg::ShellSubmitted {
-            session_id,
-            command,
-        } => {
-            let now = state.connection.now();
-            state
-                .transcript
-                .append_notice(&session_id, now, &format!("$ {command}"));
-            Vec::new()
-        }
         Msg::ActionCompleted => Vec::new(),
         Msg::ModelSelectionLoaded(selection) => {
             apply_model_selection(state, selection);
@@ -2665,6 +2655,10 @@ fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
         if command.is_empty() {
             return Vec::new();
         }
+        let now = state.connection.now();
+        state
+            .transcript
+            .append_notice(&session_id, now, &format!("$ {command}"));
         return vec![Effect::RunShell {
             session_id,
             command: command.to_owned(),
@@ -3020,6 +3014,11 @@ fn finish_receipt(state: &mut AppState, receipt: plasma_protocol::InputReceipt) 
                 );
             }
             state.transcript.delivered(&entry.session_id, message_id);
+            if let Some(step) = &receipt.first_step_id {
+                state
+                    .transcript
+                    .place_before(&entry.session_id, message_id, step);
+            }
         } else {
             let label = if receipt.state == InputState::Cancelled {
                 "withdrawn"
@@ -3050,6 +3049,11 @@ fn finish_receipt(state: &mut AppState, receipt: plasma_protocol::InputReceipt) 
                 );
             }
             state.transcript.delivered(&item.session_id, message_id);
+            if let Some(step) = &receipt.first_step_id {
+                state
+                    .transcript
+                    .place_before(&item.session_id, message_id, step);
+            }
         }
     } else {
         let text = queued.map(|item| item.text).or_else(|| {

@@ -1584,3 +1584,65 @@ fn a_direct_prompt_confirmed_queued_does_not_show_starting_after_idle() -> Test 
     assert!(state.starting_turn().is_none());
     Ok(())
 }
+
+fn step(
+    state: &mut plasma_tui_core::AppState,
+    id: &str,
+    started: f64,
+) -> Result<(), Box<dyn std::error::Error>> {
+    send_json(
+        state,
+        &format!("evt_{id}"),
+        "session.step.started",
+        started,
+        serde_json::json!({
+            "sessionID": "ses_1", "assistantMessageID": id,
+            "agent": "build", "model": { "id": "m", "providerID": "p" },
+            "started": started
+        }),
+    )?;
+    Ok(())
+}
+
+fn message_ids(state: &plasma_tui_core::AppState) -> Vec<String> {
+    state
+        .transcript
+        .messages("ses_1")
+        .iter()
+        .map(|message| message.id.clone())
+        .collect()
+}
+
+#[test]
+fn a_consumed_steer_sits_before_the_step_that_answers_it() -> Test {
+    for local in [true, false] {
+        let mut state = busy()?;
+        step(&mut state, "first", 1100.0)?;
+        let id = if local {
+            let effects = submitted(&mut state, "steer me");
+            let [Effect::AdmitPrompt { prompt_id, .. }] = effects.as_slice() else {
+                return Err("missing admission".into());
+            };
+            prompt_id.clone()
+        } else {
+            send_json(
+                &mut state,
+                "remote",
+                "session.inbox.enqueued",
+                1150.0,
+                serde_json::json!({
+                    "sessionID": "ses_1", "inboxID": "remote_steer",
+                    "item": { "type": "user", "payload": { "text": "steer me" }, "delivery": "steer" }
+                }),
+            )?;
+            "remote_steer".to_string()
+        };
+        step(&mut state, "answer", 1200.0)?;
+        update(&mut state, Msg::Tick { now: 1300.0 });
+        let mut consumed = receipt(&id, InputState::Consumed, 3);
+        consumed.first_step_id = Some("answer".into());
+        update(&mut state, Msg::InputReceiptLoaded(consumed));
+        assert_eq!(message_ids(&state), ["first", id.as_str(), "answer"]);
+    }
+    Ok(())
+}

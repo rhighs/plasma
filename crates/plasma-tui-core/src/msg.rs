@@ -310,11 +310,6 @@ pub enum Msg {
         name: String,
         text: String,
     },
-    /// A shell command reached the server.
-    ShellSubmitted {
-        session_id: String,
-        command: String,
-    },
     /// An effect completed without changing state.
     ActionCompleted,
     /// An effect failed; the reason is appended beside the transcript.

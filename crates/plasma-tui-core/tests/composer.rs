@@ -149,6 +149,34 @@ fn shell_mode_submits_a_shell_command_instead_of_a_prompt() -> Test {
 }
 
 #[test]
+fn a_shell_command_echo_precedes_the_step_that_runs_it() -> Test {
+    use plasma_tui_core::transcript::MessageKind;
+
+    let mut state = ready();
+    state.composer.editor_mut().set_mode(Mode::Shell);
+    state.composer.set_draft("cargo test");
+    update(&mut state, Msg::SubmitPrompt);
+    common::send_json(
+        &mut state,
+        "evt_shell",
+        "session.step.started",
+        1100.0,
+        json!({
+            "sessionID": "ses_1", "assistantMessageID": "shell_step",
+            "agent": "build", "model": { "id": "m", "providerID": "p" },
+            "started": 1100.0
+        }),
+    )?;
+    let messages = state.transcript.messages("ses_1");
+    let [echo, step] = messages else {
+        return Err("expected the echo and the shell step".into());
+    };
+    assert!(matches!(&echo.kind, MessageKind::Notice { text } if text == "$ cargo test"));
+    assert_eq!(step.id, "shell_step");
+    Ok(())
+}
+
+#[test]
 fn a_known_slash_command_runs() -> Test {
     let mut state = ready();
     update(&mut state, Msg::CommandsLoaded(vec![command("deploy")?]));

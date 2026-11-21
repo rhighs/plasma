@@ -752,13 +752,7 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
         } => client
             .user_shell(&session_id, &command, background)
             .await
-            .map_or_else(
-                |error| failed(error.to_string()),
-                |()| Msg::ShellSubmitted {
-                    session_id,
-                    command,
-                },
-            ),
+            .map_or_else(|error| failed(error.to_string()), |()| Msg::ActionCompleted),
         Effect::Interrupt { session_id } => client
             .interrupt(&session_id)
             .await
