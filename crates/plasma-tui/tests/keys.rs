@@ -362,6 +362,35 @@ fn escape_leaves_a_focused_agent_panel_instead_of_interrupting_the_run() {
 }
 
 #[test]
+fn escape_in_a_running_child_goes_back_and_never_interrupts() {
+    for draft_empty in [false, true] {
+        let ctx = KeyContext {
+            running: true,
+            child: true,
+            draft_empty,
+            ..KeyContext::default()
+        };
+        expect(&ctx, &[(key(KeyCode::Esc), Some(Action::Back))]);
+    }
+}
+
+#[test]
+fn a_rebound_interrupt_still_stops_a_running_child() -> Result<(), Box<dyn std::error::Error>> {
+    let cfg = plasma_tui_core::CliConfig::parse("[tui.keybinds]\n\"session.interrupt\" = \"f12\"")?;
+    let ctx = KeyContext {
+        running: true,
+        child: true,
+        ..drafting()
+    };
+    let mut keys = KeyState::default();
+    assert_eq!(
+        keys.dispatch(key(KeyCode::F(12)), &KeyMap::from_config(&cfg)?, &ctx),
+        Some(Action::Interrupt)
+    );
+    Ok(())
+}
+
+#[test]
 fn interrupt_can_be_rebound_or_disabled() -> Result<(), Box<dyn std::error::Error>> {
     let ctx = KeyContext {
         running: true,

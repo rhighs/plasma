@@ -155,6 +155,9 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
             tell(state, "compacting the session");
             vec![Effect::Compact { session_id }]
         }
+        "interrupt" => session(state, "interrupt")
+            .map(|session_id| vec![Effect::Interrupt { session_id }])
+            .unwrap_or_default(),
         "retry" => session(state, "retry")
             .map(|session_id| vec![Effect::RetryNow { session_id }])
             .unwrap_or_default(),

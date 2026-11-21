@@ -177,6 +177,7 @@ pub fn key_context(state: &AppState, popup: bool, workflow: WorkflowInput) -> Ke
         guard: false,
         running: active.is_some_and(|session_id| state.sessions.is_running(session_id)),
         agents: false,
+        child: false,
         draft_empty: state.composer.draft().is_empty(),
         shell: state.composer.mode() == plasma_tui_core::Mode::Shell,
         workflow,
@@ -562,6 +563,7 @@ enum AgentFocus {
 impl View {
     fn key_context(&self, state: &AppState, workflow: WorkflowInput) -> KeyContext {
         let mut context = key_context(state, self.popup.is_some(), workflow);
+        context.child = !self.trail.is_empty();
         context.slash_popup = context.popup
             && self
                 .popup
@@ -2618,20 +2620,16 @@ impl Runtime {
     ) -> (Screen, crate::select::Prompt) {
         let now = self.state.connection.now();
         let pending_requests = pending(&self.state);
+        let mut interrupt = self.keymap.interrupt.label();
+        if interrupt == "esc" && !self.view.trail.is_empty() {
+            interrupt = "/interrupt".to_string();
+        }
         let live = self
             .state
             .workflow
             .live()
             .map(|line| crate::workflow::line::line(line, now, self.theme))
-            .or_else(|| {
-                agents::working(
-                    &self.state,
-                    now,
-                    &self.keymap.interrupt.label(),
-                    width,
-                    self.theme,
-                )
-            });
+            .or_else(|| agents::working(&self.state, now, &interrupt, width, self.theme));
         let panel = agents::panel(&self.state);
         let agent_index = self.view.agent_index(&panel);
         let agents = agents::panel_lines(

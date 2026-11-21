@@ -605,7 +605,14 @@ fn session_commands_without_a_session_say_so() {
         unsupported: Unsupported(&[]),
         ..AppState::default()
     };
-    for name in ["/fork", "/compact", "/undo", "/btw hi", "/export"] {
+    for name in [
+        "/fork",
+        "/compact",
+        "/interrupt",
+        "/undo",
+        "/btw hi",
+        "/export",
+    ] {
         assert!(submitted(&mut state, name).is_empty(), "{name}");
         assert!(
             state
@@ -617,6 +624,17 @@ fn session_commands_without_a_session_say_so() {
             state.notice
         );
     }
+}
+
+#[test]
+fn interrupt_stops_the_active_session_on_request() {
+    let mut state = full();
+    assert_eq!(
+        submitted(&mut state, "/interrupt"),
+        vec![Effect::Interrupt {
+            session_id: "ses_1".to_string()
+        }]
+    );
 }
 
 #[test]

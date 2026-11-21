@@ -251,6 +251,12 @@ pub const COMMANDS: &[CommandSpec] = &[
         "summarise the history to free context",
     ),
     client(
+        "interrupt",
+        Group::Conversation,
+        "",
+        "interrupt the running turn of this session",
+    ),
+    client(
         "retry",
         Group::Conversation,
         "",

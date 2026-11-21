@@ -67,7 +67,7 @@ These keys are fixed. They apply when no popup, request, workflow surface or ove
 | `ctrl+u` | Clear the draft. |
 | `ctrl+a` | With text in the draft, select all of it; `backspace` or `delete` then erases it and typing replaces it. On an empty draft it opens the tasks overlay. |
 | `ctrl+l` | Write the transcript again at the current width. |
-| `esc` | Interrupt a running turn by default. When idle, leave shell mode if the draft is empty, otherwise return to the parent session. Popups and overlays close first. |
+| `esc` | Interrupt a running turn by default. When idle, leave shell mode if the draft is empty, otherwise return to the parent session. In a child session opened from its parent, `esc` returns to the parent even while the child runs; `/interrupt` stops it. Popups and overlays close first. |
 | `!` (empty draft) | Toggle shell mode. Submit a command normally, or start it directly as a background task with `& command` in shell mode. |
 | `?` (empty draft), `f1` | Help sheet. |
 | `↑` `↓` `←` `→` `home` `end` | Move the cursor. `↑` on the first line and `↓` on the last line step through submitted prompts instead. |
@@ -218,6 +218,7 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 | `/redo` |  | client | Drop the staged undo and restore the history. |
 | `/diff` |  | client | List the files the session changed. |
 | `/compact` |  | client | Summarise the history to free context. |
+| `/interrupt` |  | client | Interrupt the running turn of this session. |
 | `/retry` |  | client | Retry a step that is waiting out its backoff now. |
 | `/review [commit\|branch\|pr]` |  | server | Review changes; defaults to uncommitted changes. |
 | `/init` |  | server | Guided AGENTS.md setup. |

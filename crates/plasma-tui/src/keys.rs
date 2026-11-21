@@ -275,6 +275,8 @@ pub struct KeyContext {
     pub running: bool,
     /// The agent panel has keyboard focus, so escape leaves it.
     pub agents: bool,
+    /// The active session was opened from a parent, so escape returns to it.
+    pub child: bool,
     pub draft_empty: bool,
     /// The editor is in shell mode.
     pub shell: bool,
@@ -679,8 +681,8 @@ fn global_key(key: KeyEvent, map: &KeyMap, context: &KeyContext) -> Option<Actio
     if is_ctrl(key, KeyCode::Char('c')) {
         return Some(Action::ClearDraft);
     }
-    let leaves_panel = context.agents && key.code == KeyCode::Esc;
-    if context.running && !leaves_panel && map.interrupt.completes(key) {
+    let backs_out = (context.agents || context.child) && key.code == KeyCode::Esc;
+    if context.running && !backs_out && map.interrupt.completes(key) {
         return Some(Action::Interrupt);
     }
     if key.code == KeyCode::Esc {
