@@ -16,9 +16,8 @@ pub async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) 
                 Some(sid) => app.k.workflows(sid).await?,
                 None => {
                     let ids: Vec<String> = app
-                        .read()
-                        .sessions()?
-                        .val
+                        .blocking(|r| Ok(r.sessions()?.val))
+                        .await?
                         .into_iter()
                         .map(|s| s.id)
                         .collect();
@@ -182,10 +181,10 @@ pub fn updates(e: &Event, d: &Detail) -> Vec<(&'static str, Value)> {
 }
 
 async fn defs(app: &App, sid: &str) -> Result<Vec<Def>, ApiErr> {
+    let sid = sid.to_owned();
     let dir = app
-        .read()
-        .session(sid)?
-        .val
+        .blocking(move |r| Ok(r.session(&sid)?.val))
+        .await?
         .map_or_else(|| app.opts.dir.clone(), |s| s.directory);
     tokio::task::spawn_blocking(move || Kernel::workflow_defs(Path::new(&dir)).0)
         .await

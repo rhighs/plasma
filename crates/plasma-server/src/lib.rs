@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -76,7 +76,6 @@ type Body = BoxBody<Bytes, Infallible>;
 struct App {
     k: Kernel,
     opts: Opts,
-    read: Mutex<Reader>,
     /// Idle readers; each blocking read takes one or opens another.
     readers: Mutex<Vec<Reader>>,
     /// Blocking reads in flight, so readers stay under [`READERS`]. A permit
@@ -128,7 +127,6 @@ pub async fn serve(
     stop: CancellationToken,
 ) -> Result<(), plasma_kernel::Error> {
     log::info!(target: "plasma_server::diagnostics", "{}", json!({"event": "server.start"}));
-    let read = k.reader().await?;
     let url = listener
         .local_addr()
         .map(|a| format!("http://{a}/"))
@@ -137,7 +135,6 @@ pub async fn serve(
         auth: plasma_protocol::basic_authorization(USERNAME, &opts.password),
         k,
         opts,
-        read: Mutex::new(read),
         readers: Mutex::new(Vec::new()),
         slots: Arc::new(Semaphore::new(READERS)),
         url,
@@ -839,10 +836,6 @@ fn reply_or_missing(ok: bool, rid: &str) -> Res {
 }
 
 impl App {
-    fn read(&self) -> MutexGuard<'_, Reader> {
-        self.read.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
     /// Runs a store read on the blocking pool with a reader of its own, so a
     /// long history never stalls the runtime or another request's read.
     async fn blocking<T: Send + 'static>(
@@ -1000,27 +993,25 @@ fn asc(q: &Query) -> Result<bool, ApiErr> {
 /// and the client refetches.
 async fn events(app: Arc<App>, after: Option<i64>) -> Response<Body> {
     let mut rx = app.k.subscribe();
-    let mut reader = match app.k.reader().await {
-        Ok(r) => r,
-        Err(e) => return error(503, &e.to_string()),
-    };
-    let mut last = match after {
+    let last = match after {
         Some(a) => a,
-        None => match reader.head() {
+        None => match app.blocking(|r| Ok(r.head()?)).await {
             Ok(h) => h,
-            Err(e) => return error(503, &e.to_string()),
+            Err(e) => return error(503, &e.1),
         },
     };
     let (tx, out) = mpsc::channel::<Bytes>(256);
     let guard = Subscriber::new(&app.opts.clients);
     tokio::spawn(async move {
-        let mut tr = Translator::default();
-        let mut runs = Runs::new();
+        let mut st = Stream {
+            last,
+            ..Stream::default()
+        };
         let connected = events::envelope("connected", "server.connected", 0, json!({}), None);
         if tx.send(line(None, &connected)).await.is_err() {
             return;
         }
-        if after.is_some() && !backlog(&mut reader, &mut tr, &mut runs, &tx, &mut last).await {
+        if after.is_some() && !st.catch_up(&app, &tx).await {
             return;
         }
         loop {
@@ -1036,43 +1027,39 @@ async fn events(app: Arc<App>, after: Option<i64>) -> Response<Body> {
             let sig = match sig {
                 Ok(s) => s,
                 Err(broadcast::error::RecvError::Lagged(_)) => {
-                    let head = last;
-                    if !backlog(&mut reader, &mut tr, &mut runs, &tx, &mut last).await
-                        || !reset(&tx, head, last).await
-                    {
+                    let head = st.last;
+                    if !st.catch_up(&app, &tx).await || !reset(&tx, head, st.last).await {
                         return;
                     }
                     continue;
                 }
                 Err(broadcast::error::RecvError::Closed) => return,
             };
-            if let Signal::Durable(e) = &sig {
-                if e.stream_seq <= last {
-                    continue;
-                }
-                last = e.stream_seq;
-            }
-            let frames = match &sig {
-                Signal::Durable(e) => tr.with_input(&reader, e),
-                _ => Ok(tr.signal(&sig)),
-            };
-            let frames = match frames {
-                Ok(frames) => frames,
-                Err(_) => {
-                    let _ = reset(&tx, last, last).await;
-                    return;
-                }
-            };
-            for o in frames {
-                if tx.send(line(o.seq, &o.json)).await.is_err() {
-                    return;
-                }
-            }
-            if let Signal::Durable(e) = &sig {
-                for b in workflow_frames(&reader, &mut runs, e) {
-                    if tx.send(b).await.is_err() {
-                        return;
+            let frames = match sig {
+                Signal::Durable(e) => {
+                    if e.stream_seq <= st.last {
+                        continue;
                     }
+                    st.last = e.stream_seq;
+                    match st.read(&app, move |st, r| st.durable(r, &e)).await {
+                        Some(Some(frames)) => frames,
+                        Some(None) => {
+                            let _ = reset(&tx, st.last, st.last).await;
+                            return;
+                        }
+                        None => return,
+                    }
+                }
+                live => st
+                    .tr
+                    .signal(&live)
+                    .iter()
+                    .map(|o| line(o.seq, &o.json))
+                    .collect(),
+            };
+            for b in frames {
+                if tx.send(b).await.is_err() {
+                    return;
                 }
             }
         }
@@ -1090,7 +1077,7 @@ async fn events(app: Arc<App>, after: Option<i64>) -> Response<Body> {
         .unwrap_or_else(|_| error(500, "could not build the event stream"))
 }
 
-async fn reset(tx: &mpsc::Sender<Bytes>, floor: i64, head: i64) -> bool {
+fn reset_frame(floor: i64, head: i64) -> Bytes {
     let v = events::envelope(
         &events::unique("reset"),
         "stream.reset",
@@ -1098,54 +1085,104 @@ async fn reset(tx: &mpsc::Sender<Bytes>, floor: i64, head: i64) -> bool {
         json!({ "floor": floor, "head": head }),
         None,
     );
-    tx.send(line(None, &v)).await.is_ok()
+    line(None, &v)
 }
 
-/// Sends every durable event after `last`; a cursor the store no longer
-/// holds, or a failed read, becomes an explicit `stream.reset`.
-async fn backlog(
-    r: &mut Reader,
-    tr: &mut Translator,
-    runs: &mut Runs,
-    tx: &mpsc::Sender<Bytes>,
-    last: &mut i64,
-) -> bool {
-    loop {
-        let evs = match r.events_after(*last, BACKLOG_PAGE) {
-            Ok(Tail::Events(evs)) => evs,
-            Ok(Tail::Reset { floor, head }) => {
-                *last = head;
-                runs.clear();
-                return reset(tx, floor, head).await;
-            }
-            Err(_) => {
-                let head = r.head().unwrap_or(*last);
-                let floor = *last;
-                *last = head.max(*last);
-                runs.clear();
-                return reset(tx, floor, head).await;
-            }
-        };
-        if evs.is_empty() {
-            return true;
-        }
-        for e in &evs {
-            *last = e.stream_seq;
-            let frames = match tr.with_input(r, e) {
-                Ok(frames) => frames,
-                Err(_) => return reset(tx, *last, *last).await,
+async fn reset(tx: &mpsc::Sender<Bytes>, floor: i64, head: i64) -> bool {
+    tx.send(reset_frame(floor, head)).await.is_ok()
+}
+
+/// What one event stream carries between reads: how events become frames,
+/// the workflow runs it has folded and the newest cursor it sent.
+#[derive(Default)]
+struct Stream {
+    tr: Translator,
+    runs: Runs,
+    last: i64,
+}
+
+impl Stream {
+    /// Runs a store read on the blocking pool with the stream's state. `None`
+    /// when the pool failed, which leaves the state empty: end the stream.
+    async fn read<T: Send + 'static>(
+        &mut self,
+        app: &App,
+        f: impl FnOnce(&mut Stream, &Reader) -> T + Send + 'static,
+    ) -> Option<T> {
+        let mut st = std::mem::take(self);
+        let (st, out) = app
+            .blocking(move |r| {
+                let out = f(&mut st, r);
+                Ok((st, out))
+            })
+            .await
+            .ok()?;
+        *self = st;
+        Some(out)
+    }
+
+    /// Sends every durable event after `last`; a cursor the store no longer
+    /// holds, or a failed read, becomes an explicit `stream.reset`. False when
+    /// the stream should end.
+    async fn catch_up(&mut self, app: &App, tx: &mpsc::Sender<Bytes>) -> bool {
+        loop {
+            let Some((frames, more)) = self.read(app, |st, r| st.pull(r)).await else {
+                return false;
             };
-            for o in frames {
-                if tx.send(line(o.seq, &o.json)).await.is_err() {
-                    return false;
-                }
-            }
-            for b in workflow_frames(r, runs, e) {
+            for b in frames {
                 if tx.send(b).await.is_err() {
                     return false;
                 }
             }
+            if !more {
+                return true;
+            }
         }
+    }
+
+    /// The frames of the next page of durable events, and whether a page
+    /// after it may hold more.
+    fn pull(&mut self, r: &Reader) -> (Vec<Bytes>, bool) {
+        let evs = match r.events_after(self.last, BACKLOG_PAGE) {
+            Ok(Tail::Events(evs)) => evs,
+            Ok(Tail::Reset { floor, head }) => {
+                self.last = head;
+                self.runs.clear();
+                return (vec![reset_frame(floor, head)], false);
+            }
+            Err(_) => {
+                let head = r.head().unwrap_or(self.last);
+                let floor = self.last;
+                self.last = head.max(self.last);
+                self.runs.clear();
+                return (vec![reset_frame(floor, head)], false);
+            }
+        };
+        let mut frames = Vec::new();
+        for e in &evs {
+            self.last = e.stream_seq;
+            match self.durable(r, e) {
+                Some(f) => frames.extend(f),
+                None => {
+                    frames.push(reset_frame(self.last, self.last));
+                    return (frames, false);
+                }
+            }
+        }
+        (frames, !evs.is_empty())
+    }
+
+    /// The frames of one durable event; `None` when a read it needed failed.
+    fn durable(&mut self, r: &Reader, e: &plasma_store::Event) -> Option<Vec<Bytes>> {
+        let mut frames: Vec<Bytes> = self
+            .tr
+            .with_input(r, e)
+            .ok()?
+            .iter()
+            .map(|o| line(o.seq, &o.json))
+            .collect();
+        frames.extend(workflow_frames(r, &mut self.runs, e));
+        Some(frames)
     }
 }
 
@@ -1508,7 +1545,6 @@ mod tests {
         let (clients, _) = tokio::sync::watch::channel(0);
         let app = Arc::new(App {
             auth: String::new(),
-            read: Mutex::new(k.reader().await.unwrap()),
             k: k.clone(),
             opts: Opts {
                 dir: String::new(),
