@@ -163,6 +163,14 @@ Plasma keeps its native kernel agent loop and supports Anthropic API-compatible
 endpoints through configured providers; a Claude consumer subscription is not API
 billing. No Claude Code subprocess backend is being enabled.
 
+## Resource warnings (Rust)
+
+`crates/plasma-kernel/src/resources.rs` keeps agents from running a host out of disk or memory. The server calls `Kernel::resources_tick` every `[resources] interval` (30 s) off the async runtime: `statvfs` on the data dir and on each distinct volume (by device id) of a session with a running turn, and available memory. Each resource is a level with hysteresis (low below its threshold, clear above 1.2 times it) and an episode number that grows when it enters low and when its free amount halves since the last warning.
+
+- Injection reuses the per-step synthetic message of change reminders and MCP notes (`turn.rs`): before each model call a session reads the low resources whose episode it has not read yet, as one user message (part id `resources:0`) in its own log. The log carries it, so replay and a restart's rebuilt history include it, and it costs nothing while nothing is low. The read-once state is in memory per session; a restart that finds a resource still low warns again.
+- The low set also goes out as the live `resources.updated` kernel signal, sent as the SSE event `server.resources` and repeated after `server.connected` to a client that attaches while a resource is low. The TUI keeps the texts in `AppState::resources` for the status line.
+- Debug builds read `PLASMA_TEST_RESOURCES_FILE` (JSON `{"disk": {"free", "total", "place"}, "memory": {"available", "total"}}`, either part optional) in place of the real readings and `PLASMA_TEST_RESOURCES_INTERVAL_MS` for the interval.
+
 ## Context window (Rust)
 
 `crates/plasma-kernel/src/compact.rs` and `history.rs` keep long sessions inside the window and cheap per step.

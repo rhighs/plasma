@@ -2922,6 +2922,7 @@ impl Runtime {
             quiet: self.state.quiet_hidden(),
             connection,
             server_gone: self.state.connection.error() == Some(SERVER_GONE),
+            resources: &self.state.resources,
             attention: self.attention,
             focused: self.focused,
             expanded: self.renderer.expand_all(),

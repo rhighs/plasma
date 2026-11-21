@@ -20,6 +20,7 @@ mod notify;
 pub mod permission;
 pub mod prompt;
 mod readers;
+pub mod resources;
 mod session_errors;
 mod session_inspect;
 mod session_resume;
@@ -108,6 +109,7 @@ pub mod kind {
     pub const HOOK_DECISION: &str = "hook.decision";
     pub const HOOK_SKIPPED: &str = "hook.skipped";
     pub const MCP_FAILED: &str = "mcp.failed";
+    pub const RESOURCES: &str = "resources.updated";
     pub const TASK_UPDATED: &str = "task.updated";
     pub const WORKFLOW_LINKED: &str = "session.workflow.linked";
 }
@@ -214,6 +216,9 @@ pub struct Config {
     /// Child sessions that run at once across every session; the rest wait
     /// their turn. `None` is unlimited.
     pub max_agents: Option<usize>,
+    /// `[resources]`; off here so an embedded kernel never samples the host
+    /// unless asked, while `plasma` turns it on by default.
+    pub resources: resources::Settings,
 }
 
 impl Config {
@@ -246,6 +251,10 @@ impl Config {
             skills: skills::Settings::default(),
             skill_load: skills::discover,
             max_agents: None,
+            resources: resources::Settings {
+                enabled: false,
+                ..resources::Settings::default()
+            },
         }
     }
 }
@@ -325,6 +334,7 @@ struct Inner {
     resume: tokio::sync::Mutex<()>,
     snap: tokio::sync::Mutex<()>,
     notes: Mutex<HashMap<String, notify::Notes>>,
+    resources: Mutex<resources::State>,
     workflows: Mutex<HashMap<String, plasma_workflow::Control>>,
     stem_seen: Mutex<HashMap<String, stems::Seen>>,
     skill_cfg: std::sync::RwLock<skills::Settings>,
@@ -532,6 +542,7 @@ impl Kernel {
                 resume: tokio::sync::Mutex::new(()),
                 snap: tokio::sync::Mutex::new(()),
                 notes: Mutex::new(HashMap::new()),
+                resources: Mutex::default(),
                 workflows: Mutex::new(HashMap::new()),
                 stem_seen: Mutex::new(HashMap::new()),
             }),
@@ -837,6 +848,7 @@ impl Kernel {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(sid);
+        self.resource_state().forget(sid);
         let mut notes = self.notes();
         if deleted || notes.get(sid).is_some_and(notify::Notes::idle) {
             notes.remove(sid);

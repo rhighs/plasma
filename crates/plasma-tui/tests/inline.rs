@@ -170,6 +170,7 @@ fn status_input(model: &str) -> StatusInput<'_> {
         quiet: None,
         connection: None,
         server_gone: false,
+        resources: &[],
         attention: false,
         focused: true,
         expanded: false,

@@ -153,6 +153,18 @@ pub async fn serve(
             k.stem_tick(ms).await;
         }
     });
+    if let Some(every) = app.k.resources_interval() {
+        let (k, halt) = (app.k.clone(), stop.clone());
+        tokio::spawn(async move {
+            loop {
+                k.resources_tick().await;
+                tokio::select! {
+                    () = halt.cancelled() => return,
+                    () = tokio::time::sleep(every) => {}
+                }
+            }
+        });
+    }
     let mut wait: Option<Duration> = None;
     let mut failures = 0u32;
     loop {
@@ -1014,6 +1026,19 @@ async fn events(app: Arc<App>, after: Option<i64>, kill: CancellationToken) -> R
         let connected = events::envelope("connected", "server.connected", 0, json!({}), None);
         if !sink.send(line(None, &connected)).await {
             return;
+        }
+        let low = app.k.resources_low();
+        if low["low"].as_array().is_some_and(|l| !l.is_empty()) {
+            let frame = events::envelope(
+                &events::unique("live"),
+                "server.resources",
+                events::now(),
+                low,
+                None,
+            );
+            if !sink.send(line(None, &frame)).await {
+                return;
+            }
         }
         if after.is_some() && !st.catch_up(&app, &sink).await {
             return;

@@ -36,6 +36,11 @@ buffer = 33000                          # context kept free before compacting: t
 [agents]
 max_concurrent = 16                     # subagents running at once across all sessions; default unlimited
 
+[resources]
+enabled = true                          # false turns the low disk and memory warnings off
+disk_min_free = "10GiB"                 # a size or a percentage; default 10GiB or 5% of the volume, whichever is smaller
+memory_min_available = "10%"            # default 10% of physical memory
+
 [[rule]]
 tool = "shell"
 pattern = "cargo test*"
@@ -99,6 +104,10 @@ url = "http://localhost:8080"   # required for searxng; overrides the endpoint o
 `[cache] warm = true` keeps an idle session's prompt cache alive. After a turn whose last request hit the Anthropic cache, the server replays that exact request every `interval` (`auto` is the 5-minute cache's TTL minus a minute, so 4 minutes) until `duration` of idle time has passed, reading only until the provider reports its cached input and then dropping the stream. A ping is a step of its own marked `warming`: its cost counts in the session totals and `plasma insights`, but it never reaches the transcript or the history, and a new prompt, deleting the session or shutting the server down cancels it. It applies only to the Anthropic wire (other wires cache automatically), never to a request that did not use the cache, and is off when the cache outlasts `duration`. Each ping bills the cached prefix at the cache-read rate, so leave it off unless idle gaps are shorter than the TTL and the prefix is large. Layers merge key by key; the innermost wins.
 
 `[agents] max_concurrent` caps the child sessions (subagents and workflow `agent()` calls) that run at once across every session; the default is no limit. A positive integer; the innermost layer wins, `0` fails at startup naming the file, and it applies when the server starts. A child past the cap waits in order of start, its task reads `pending`, and it begins as soon as another child ends. It never fails, and cancelling it ends it without a turn. Foreground, detached and `run_in_background` children all count. `plasma config` shows the active limit.
+
+`[resources]` warns the agent and you when disk space or memory runs low. The server samples every 30 seconds: free space on the volume of its data dir and on each distinct volume of a running session's directory, and available memory (`MemAvailable` on Linux; free, inactive and speculative pages from `vm_stat` on macOS; other systems report none). A reading that fails is skipped. A resource is low when it falls below its threshold and stays low until it recovers above the threshold times 1.2. `disk_min_free` and `memory_min_available` take a byte size (`"5GiB"`, `"500MB"`, or a bare byte count; `KB`, `MB`, `GB`, `TB` are powers of 1000 and `KiB`, `MiB`, `GiB`, `TiB` powers of 1024) or a percentage of the volume or of physical memory (`"5%"`). Layers merge key by key, the innermost wins, and a bad value fails at startup naming the file and the key. Settings apply when the server starts.
+
+When a resource enters low, every session before its next model call, and every turn that starts while it is low, reads one short synthetic message: what is low with its numbers, then the instruction to stop parallel builds and spawning agents, delete regenerable artifacts it created, and ask you before deleting anything else. A session reads it once per episode: it is told again only if the free amount falls to half of what it was at the last warning, or after the resource recovers and drops again. Subagents get it too. The message is recorded in the session log like any other synthetic message, so history and replay keep it, and the transcript shows it as a `plasma injected` strip. The base system prompt does not change. The status line shows `disk low: 3.1 GiB free` or `memory low: 0.8 GiB available` in the warning colour while any resource is low and clears it on recovery (the server sends the live `server.resources` event, and repeats it to a client that connects while a resource is low).
 
 `[compaction] buffer` is the context that must stay free below the model's window: a step whose input would leave less than that compacts. It is a token count (`30000`) or a percentage of the window (`"20%"`, 1% to 90%), so one setting fits small and large windows. The default is 33,000 tokens (a 20,000-token output reserve plus a 13,000 margin). A value that is neither a count nor a percentage fails at startup naming the file.
 

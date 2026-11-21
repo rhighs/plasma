@@ -146,6 +146,7 @@ struct FileCfg {
     cache: Option<CacheCfg>,
     compaction: Option<CompactionCfg>,
     agents: Option<AgentsCfg>,
+    resources: Option<ResourcesCfg>,
     #[serde(default)]
     rule: Vec<RuleCfg>,
     web: Option<WebCfg>,
@@ -175,6 +176,30 @@ struct CacheCfg {
 #[serde(deny_unknown_fields)]
 struct AgentsCfg {
     max_concurrent: Option<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResourcesCfg {
+    enabled: Option<bool>,
+    disk_min_free: Option<SizeCfg>,
+    memory_min_available: Option<SizeCfg>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum SizeCfg {
+    Bytes(u64),
+    Text(String),
+}
+
+impl SizeCfg {
+    fn parse(&self) -> Result<plasma_kernel::resources::Min, plasma_kernel::Error> {
+        match self {
+            Self::Bytes(n) => n.to_string().parse(),
+            Self::Text(s) => s.parse(),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -267,6 +292,7 @@ struct Loaded {
     cache: Cache,
     buffer: Buffer,
     max_agents: Option<usize>,
+    resources: plasma_kernel::resources::Settings,
     yolo: bool,
     suggestion_preferences: Option<PathBuf>,
     skills: plasma_kernel::skills::Settings,
@@ -307,6 +333,7 @@ fn load() -> Result<Loaded, String> {
     let mut cache = Cache::default();
     let mut buffer = Buffer::default();
     let mut max_agents = None;
+    let mut resources = plasma_kernel::resources::Settings::default();
     let mut yolo = false;
     let mut suggestion_preferences = None;
     let mut skills = plasma_kernel::skills::Settings::default();
@@ -377,6 +404,18 @@ fn load() -> Result<Loaded, String> {
                 }
                 max_agents = Some(n);
             }
+            if let Some(r) = cfg.resources {
+                let key = |k: &str, e: plasma_kernel::Error| {
+                    format!("{}: resources.{k}: {e}", file.display())
+                };
+                resources.enabled = r.enabled.unwrap_or(resources.enabled);
+                if let Some(d) = r.disk_min_free {
+                    resources.disk = Some(d.parse().map_err(|e| key("disk_min_free", e))?);
+                }
+                if let Some(m) = r.memory_min_available {
+                    resources.memory = Some(m.parse().map_err(|e| key("memory_min_available", e))?);
+                }
+            }
             if global.as_ref() == Some(&dir) {
                 yolo = cfg.yolo.unwrap_or(false);
                 suggestion_preferences = cfg
@@ -430,6 +469,7 @@ fn load() -> Result<Loaded, String> {
         cache,
         buffer,
         max_agents,
+        resources,
         yolo,
         suggestion_preferences,
         skills,
@@ -583,6 +623,10 @@ const INIT: &str = r#"# Settings for plasma in this directory and below. Every .
 # buffer = "20%"                      # context kept free before compacting: tokens or a percentage; default 33000
 # [agents]
 # max_concurrent = 16                 # subagents running at once across all sessions; the rest wait; default unlimited
+# [resources]                         # warn the agent and the status line when disk or memory runs low
+# enabled = true
+# disk_min_free = "10GiB"             # a size or a percentage; default 10GiB or 5% of the volume, the smaller
+# memory_min_available = "10%"        # default 10% of physical memory
 
 # [[rule]]
 # tool = "shell"
@@ -763,6 +807,16 @@ async fn start(l: &Loaded, port: u16, yolo: bool) -> Result<Option<Running>, Str
     cfg.suggestion_preferences = l.suggestion_preferences.clone();
     cfg.buffer = l.buffer;
     cfg.max_agents = l.max_agents;
+    cfg.resources = l.resources.clone();
+    if cfg!(debug_assertions) {
+        cfg.resources.fake = std::env::var_os("PLASMA_TEST_RESOURCES_FILE").map(PathBuf::from);
+        if let Some(ms) = std::env::var("PLASMA_TEST_RESOURCES_INTERVAL_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+        {
+            cfg.resources.interval = Duration::from_millis(ms);
+        }
+    }
     cfg.skills = l.skills;
     cfg.stems = plasma_kernel::prompt::global().map(|g| g.join("stems"));
     cfg.rules = l.rules.clone();

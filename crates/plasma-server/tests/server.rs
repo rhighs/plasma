@@ -3999,3 +3999,50 @@ async fn session_tree_keeps_ancestors_outside_the_result_limit()
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_low_resource_reaches_a_new_stream_and_clears_on_recovery() -> Test {
+    use plasma_kernel::resources::{Min, Settings};
+
+    let fake = tempfile::tempdir()?;
+    let file = fake.path().join("fake.json");
+    let put = |free: u64| {
+        std::fs::write(
+            &file,
+            json!({
+                "disk": { "free": free << 20, "total": 100u64 << 30, "place": "/vol" },
+                "memory": { "available": 8u64 << 30, "total": 16u64 << 30 },
+            })
+            .to_string(),
+        )
+    };
+    put(900)?;
+    let h = Harness::start_with(Vec::new(), |c| {
+        c.resources = Settings {
+            enabled: true,
+            disk: Some(Min::Bytes(1000 << 20)),
+            memory: Some(Min::Percent(10.0)),
+            interval: Duration::from_millis(50),
+            fake: Some(file.clone()),
+        };
+    })
+    .await?;
+    tokio::time::timeout(WAIT, async {
+        while h.kernel.resources_low()["low"] == json!([]) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?;
+    let mut ev = h.events().await?;
+    let e = tokio::time::timeout(WAIT, ev.next()).await??;
+    assert_eq!(e.event_type, "server.resources");
+    assert_eq!(e.data["low"][0]["text"], "disk low: 0.9 GiB free");
+    put(5000)?;
+    loop {
+        let e = tokio::time::timeout(WAIT, ev.next()).await??;
+        if e.event_type == "server.resources" && e.data["low"] == json!([]) {
+            break;
+        }
+    }
+    Ok(())
+}

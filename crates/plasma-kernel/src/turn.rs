@@ -818,6 +818,31 @@ impl Kernel {
         Ok(())
     }
 
+    /// Warns the model that disk or memory is low, once per episode, as a
+    /// synthetic message ahead of the next request.
+    async fn resource_note(&self, sid: &str, turn_id: &str, dir: &str) -> Result<()> {
+        let Some(text) = self.resource_note_for(sid, dir) else {
+            return Ok(());
+        };
+        let mid = id("msg");
+        self.append(vec![
+            ev(
+                sid,
+                kind::MESSAGE_CREATED,
+                json!({ "id": mid, "role": "user", "turn_id": turn_id }),
+            ),
+            part(
+                sid,
+                &mid,
+                "resources:0",
+                "text",
+                json!({ "text": text, "synthetic": true }),
+            ),
+        ])
+        .await?;
+        Ok(())
+    }
+
     /// Characters the skill listing may take: 1% of the model's context
     /// window in tokens, four characters each.
     fn skill_budget(&self, s: &Session) -> usize {
@@ -941,6 +966,7 @@ impl Kernel {
             step += 1;
             self.remind(sid, turn_id, &shown).await?;
             let s = self.session(sid)?;
+            self.resource_note(sid, turn_id, &s.directory).await?;
             let m = match self.model_for(&s).await {
                 Ok(m) => m,
                 Err(e) => {

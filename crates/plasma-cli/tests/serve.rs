@@ -1673,3 +1673,47 @@ fn the_server_log_says_why_and_when_the_server_stopped() -> R {
     );
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn a_low_disk_reaches_the_event_stream_of_the_real_server() -> R {
+    let env = Env::new()?;
+    let fake = env.root.join("fake.json");
+    std::fs::write(
+        &fake,
+        r#"{"disk":{"free":1048576,"total":107374182400,"place":"/vol"}}"#,
+    )?;
+    env.quit("a")?;
+    let mut c = env.cmd(
+        Path::new(env!("CARGO_BIN_EXE_plasma")),
+        &env.root.join("w"),
+        "a",
+        &[],
+    )?;
+    let mut p = Proc(
+        c.env("PLASMA_TEST_RESOURCES_FILE", &fake)
+            .env("PLASMA_TEST_RESOURCES_INTERVAL_MS", "100")
+            .spawn()?,
+    );
+    wait(&mut p)?;
+    let r = env.reg()?;
+    let addr = r.url.trim_start_matches("http://").trim_end_matches('/');
+    let mut s = TcpStream::connect(addr)?;
+    s.set_read_timeout(Some(Duration::from_secs(10)))?;
+    write!(
+        s,
+        "GET /api/event HTTP/1.1\r\nhost: x\r\nauthorization: {}\r\n\r\n",
+        plasma_protocol::basic_authorization("plasma", &r.password)
+    )?;
+    let mut seen = String::new();
+    let mut buf = [0u8; 4096];
+    while !seen.contains("disk low: 1 MiB free") {
+        let n = s.read(&mut buf)?;
+        if n == 0 {
+            return Err(format!("the stream ended: {seen}").into());
+        }
+        seen.push_str(&String::from_utf8_lossy(&buf[..n]));
+    }
+    assert!(seen.contains("server.resources"), "{seen}");
+    Ok(())
+}

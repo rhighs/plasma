@@ -177,6 +177,7 @@ Deferred: 7 of 92 operations.
 | `permission.replied` | SSE live or durable |
 | `model.selected` | Durable notification to reload the remembered selection for new sessions |
 | `server.connected` | SSE live or durable |
+| `server.resources` | Live only; `data.low` lists `{kind, text}` for each low resource, empty once all recovered; sent after `server.connected` while any is low |
 | `session.execution.failed` | SSE live or durable |
 | `session.execution.interrupted` | SSE live or durable |
 | `session.execution.started` | SSE live or durable |

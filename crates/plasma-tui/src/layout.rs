@@ -382,6 +382,7 @@ pub enum SegmentKind {
     Quiet,
     Keyword,
     Connection,
+    Resources,
     SystemCpu,
     SystemRam,
     SystemDisk,
@@ -399,6 +400,7 @@ impl SegmentKind {
                 | Self::Subagents
                 | Self::Quiet
                 | Self::Connection
+                | Self::Resources
         )
     }
 
@@ -418,7 +420,8 @@ impl SegmentKind {
             | Self::Waiting
             | Self::Subagents
             | Self::Quiet
-            | Self::Connection => 6,
+            | Self::Connection
+            | Self::Resources => 6,
         }
     }
 }
@@ -442,6 +445,8 @@ pub struct StatusInput<'a> {
     pub connection: Option<plasma_tui_core::ConnectionStatus>,
     /// The stream cannot reconnect because no server is registered.
     pub server_gone: bool,
+    /// The server's low disk or memory warnings, such as `disk low: 3.1 GiB free`.
+    pub resources: &'a [String],
     /// The footer's `new output` marker: output arrived while the view was
     /// scrolled away from the tail or the terminal was unfocused, and the
     /// view has not caught up yet.
@@ -626,6 +631,13 @@ fn status_segments_for_width(input: &StatusInput<'_>, narrow: bool) -> Vec<Segme
             SegmentKind::Connection,
             "new output",
             TextRole::Attention,
+        ));
+    }
+    if !input.resources.is_empty() {
+        segments.push(Segment::plain(
+            SegmentKind::Resources,
+            sanitise(&input.resources.join(", ")),
+            TextRole::Warning,
         ));
     }
     if input.expanded {

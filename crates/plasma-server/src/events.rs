@@ -417,6 +417,12 @@ impl Translator {
                 json: envelope(&unique("live"), "session.hook.skipped", now(), data, None),
             }];
         }
+        if k == kind::RESOURCES {
+            return vec![Out {
+                seq: None,
+                json: envelope(&unique("live"), "server.resources", now(), d.clone(), None),
+            }];
+        }
         if k == kind::MCP_FAILED {
             let data = json!({
                 "sessionID": sid,

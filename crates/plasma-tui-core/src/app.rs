@@ -1203,6 +1203,8 @@ pub struct AppState {
     pub unsupported: Unsupported,
     pub location: LocationState,
     pub system_stats: Option<(String, crate::footer::SystemStats, f64)>,
+    /// What the server reports as low, such as `disk low: 3.1 GiB free`.
+    pub resources: Vec<String>,
     pub sessions: Sessions,
     pub active_session: Option<String>,
     pub suggestion_turn: Option<(String, u64)>,
