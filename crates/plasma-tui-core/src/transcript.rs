@@ -1314,6 +1314,37 @@ impl Transcript {
         );
     }
 
+    /// An idle session loads no skill: a row still `Loading` lost its end
+    /// event (a restart or a dropped stream) and shows as failed.
+    pub(crate) fn settle_skill_loads(&mut self, session_id: &str) {
+        let stale: Vec<(String, f64, String)> = self
+            .messages(session_id)
+            .iter()
+            .filter_map(|m| match &m.kind {
+                MessageKind::SkillLoad {
+                    name,
+                    status: SkillLoadStatus::Loading,
+                } => Some((m.id.clone(), m.created, name.clone())),
+                _ => None,
+            })
+            .collect();
+        for (id, created, name) in stale {
+            self.upsert(
+                session_id,
+                TranscriptMessage {
+                    id,
+                    created,
+                    kind: MessageKind::SkillLoad {
+                        name,
+                        status: SkillLoadStatus::Failed,
+                    },
+                    local: true,
+                    revision: 0,
+                },
+            );
+        }
+    }
+
     /// Append a client notice and return its stable local ID.
     pub fn append_notice(&mut self, session_id: &str, created: f64, text: &str) -> String {
         let id = self.local_id("notice");

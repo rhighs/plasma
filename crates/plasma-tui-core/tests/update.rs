@@ -1520,6 +1520,47 @@ fn skill_load_outcomes_replace_the_loading_line() -> Test {
 }
 
 #[test]
+fn an_idle_snapshot_settles_a_skill_row_whose_end_event_was_lost() -> Test {
+    let mut state = ready();
+    let loading = serde_json::from_value(serde_json::json!({
+        "id": "load", "type": "skill.loading", "created": 1001.0,
+        "data": { "name": "slow" },
+        "durable": { "aggregateID": "ses_1", "seq": 1, "version": 1 }
+    }))?;
+    send(&mut state, loading);
+    let running = state.blocks();
+    assert!(
+        matches!(&running[0].kind, BlockKind::Notice { text } if text == "Loading skill /slow…")
+    );
+    update(
+        &mut state,
+        Msg::ActiveLoaded {
+            sessions: vec!["ses_1".to_string()],
+            generation: 1_000,
+        },
+    );
+    assert!(
+        !state.blocks()[0].complete,
+        "a running session is still loading"
+    );
+    update(
+        &mut state,
+        Msg::ActiveLoaded {
+            sessions: Vec::new(),
+            generation: 1_001,
+        },
+    );
+    let blocks = state.blocks();
+    assert!(
+        matches!(&blocks[0].kind, BlockKind::Failed { text } if text == "Failed to load skill /slow"),
+        "{:?}",
+        blocks[0].kind
+    );
+    assert!(blocks[0].complete);
+    Ok(())
+}
+
+#[test]
 fn a_skill_expansion_follows_the_typed_command_as_a_skill_block() -> Test {
     let mut state = common::ready();
     let typed: plasma_protocol::SessionMessage = serde_json::from_value(serde_json::json!({

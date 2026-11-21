@@ -2439,6 +2439,7 @@ fn apply_active(state: &mut AppState, sessions: &[String], generation: u64) {
             SessionStatus::Running
         } else {
             state.clear_retry(session_id);
+            state.transcript.settle_skill_loads(session_id);
             SessionStatus::Idle
         };
         state.sessions.set_status(session_id, status);
