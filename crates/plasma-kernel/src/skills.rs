@@ -369,6 +369,10 @@ impl Walk {
     /// a device, a folder) is skipped without being opened.
     fn read(&mut self, file: &Path) -> Option<String> {
         self.stamps.push((file.to_owned(), stamp(file)));
+        if std::fs::symlink_metadata(file).ok()?.is_symlink() {
+            self.warn(format!("{}: symlink; skipped", file.display()));
+            return None;
+        }
         let m = std::fs::metadata(file).ok()?;
         if !m.is_file() {
             self.warn(format!("{}: not a regular file; skipped", file.display()));

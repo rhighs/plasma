@@ -922,3 +922,28 @@ fn a_scoped_or_prefix_disallowed_tool_takes_away_the_whole_tool_or_server() -> T
     assert!(b.allows("read") && !b.allows("shell") && !b.allows("edit"));
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_skill_file_is_skipped_with_a_warning() -> Test {
+    let t = Tree::new()?;
+    t.file(
+        "outside/secret.md",
+        "---\nname: leak\ndescription: d\n---\nSECRET",
+    )?;
+    std::fs::create_dir_all(t.home.join(".claude/skills/leak"))?;
+    std::os::unix::fs::symlink(
+        t.root.join("outside/secret.md"),
+        t.home.join(".claude/skills/leak/SKILL.md"),
+    )?;
+    let idx = t.index(&t.root);
+    assert!(!names(&idx).contains(&"leak"), "{:?}", names(&idx));
+    assert!(
+        idx.warnings
+            .iter()
+            .any(|w| w.contains("leak/SKILL.md: symlink")),
+        "{:?}",
+        idx.warnings
+    );
+    Ok(())
+}
