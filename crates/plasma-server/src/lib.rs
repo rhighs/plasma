@@ -79,8 +79,10 @@ struct App {
     read: Mutex<Reader>,
     /// Idle readers; each blocking read takes one or opens another.
     readers: Mutex<Vec<Reader>>,
-    /// Blocking reads in flight, so readers stay under [`READERS`].
-    slots: Semaphore,
+    /// Blocking reads in flight, so readers stay under [`READERS`]. A permit
+    /// goes with its read onto the blocking pool, so it outlives a request
+    /// that was dropped.
+    slots: Arc<Semaphore>,
     url: String,
     auth: String,
     login: Mutex<Option<login::Attempt>>,
@@ -137,7 +139,7 @@ pub async fn serve(
         opts,
         read: Mutex::new(read),
         readers: Mutex::new(Vec::new()),
-        slots: Semaphore::new(READERS),
+        slots: Arc::new(Semaphore::new(READERS)),
         url,
         login: Mutex::new(None),
     });
@@ -847,9 +849,8 @@ impl App {
         &self,
         f: impl FnOnce(&Reader) -> Result<T, ApiErr> + Send + 'static,
     ) -> Result<T, ApiErr> {
-        let _slot = self
-            .slots
-            .acquire()
+        let slot = Arc::clone(&self.slots)
+            .acquire_owned()
             .await
             .map_err(|e| ApiErr(500, e.to_string()))?;
         let idle = self
@@ -863,6 +864,7 @@ impl App {
         };
         let (r, out) = tokio::task::spawn_blocking(move || {
             let out = f(&r);
+            drop(slot);
             (r, out)
         })
         .await
@@ -1488,9 +1490,68 @@ fn id(prefix: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use super::{OPERATIONS, ResponseKind, UNSUPPORTED, accept_wait, method, route};
+    use tokio::sync::Semaphore;
+
+    use super::{App, OPERATIONS, Opts, ResponseKind, UNSUPPORTED, accept_wait, method, route};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_dropped_request_keeps_its_read_slot_until_the_read_ends() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        let k = plasma_kernel::Kernel::open(
+            &data,
+            plasma_kernel::Config::new(Vec::new(), data.join("cred")),
+        )
+        .unwrap();
+        let (clients, _) = tokio::sync::watch::channel(0);
+        let app = Arc::new(App {
+            auth: String::new(),
+            read: Mutex::new(k.reader().await.unwrap()),
+            k: k.clone(),
+            opts: Opts {
+                dir: String::new(),
+                password: String::new(),
+                version: String::new(),
+                model: None,
+                config: None,
+                cells: tmp.path().join("cells"),
+                oauth: plasma_provider::OAuth::default(),
+                clients,
+            },
+            readers: Mutex::new(Vec::new()),
+            slots: Arc::new(Semaphore::new(1)),
+            url: String::new(),
+            login: Mutex::new(None),
+        });
+        let (started_tx, started) = tokio::sync::oneshot::channel();
+        let (end, end_rx) = std::sync::mpsc::channel::<()>();
+        let call = {
+            let app = Arc::clone(&app);
+            tokio::spawn(async move {
+                app.blocking(move |_| {
+                    started_tx.send(()).unwrap();
+                    end_rx.recv().unwrap();
+                    Ok(())
+                })
+                .await
+            })
+        };
+        started.await.unwrap();
+        call.abort();
+        assert!(call.await.unwrap_err().is_cancelled());
+        assert_eq!(app.slots.available_permits(), 0);
+        end.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(10), app.slots.acquire())
+            .await
+            .unwrap()
+            .unwrap();
+        k.shutdown().await;
+    }
 
     #[test]
     fn accept_errors_back_off_from_10ms_to_1s() {
