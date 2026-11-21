@@ -3574,6 +3574,34 @@ async fn a_duplicate_prompt_reads_only_queued_prompts() -> Test {
     Ok(())
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn held_tool_output_reaches_the_client_before_the_tool_ends() -> Test {
+    let h = Harness::start_with(
+        vec![
+            tool(
+                "s1",
+                "shell",
+                json!({"command": "printf a; sleep 0.02; printf b; sleep 1"}),
+            ),
+            text(&["done"]),
+        ],
+        |cfg| cfg.rules.set_yolo(true),
+    )
+    .await?;
+    let mut ev = h.events().await?;
+    let sid = h.session().await?;
+    h.prompt(&sid, "p1", "go").await?;
+    let seen = until(&mut ev, "session.tool.success").await?;
+    let outputs: Vec<&str> = seen
+        .iter()
+        .filter(|e| e.event_type == "session.tool.progress")
+        .filter_map(|e| e.data["metadata"]["output"].as_str())
+        .collect();
+    assert_eq!(outputs.last().copied(), Some("ab"), "{outputs:?}");
+    h.shutdown().await;
+    Ok(())
+}
+
 fn events_of(sid: &str, evs: Vec<(&str, &str, Value)>) -> Vec<plasma_store::NewEvent> {
     evs.into_iter()
         .map(|(id, kind, data)| plasma_store::NewEvent {

@@ -242,6 +242,10 @@ handles belongs to the conversation loop or orchestration. The skill lifecycle
 events (`skill.loading`, `skill.loaded`, `skill.failed`, `skill.canceled`)
 update the [skill status line](tui-interfaces.md#skill-invocations).
 
+`session.tool.progress` carries the running tool's output so far (the last 64 KiB)
+and replaces the previous one; the server sends it at most every 100 ms per call
+and always sends the latest output before it goes quiet.
+
 Failure events `session.step.failed` and `session.execution.failed` may include
 `cause` (`type`: `provider` or `execution`, `message`, `retryable`, optional HTTP
 `status`) and `recoverable`, which equals `cause.retryable`. Provider messages

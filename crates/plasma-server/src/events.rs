@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use plasma_kernel::{Signal, kind};
 use plasma_store::Event;
@@ -16,11 +17,40 @@ mod tests;
 
 const OUTPUT_CAP: usize = 64 * 1024;
 
+/// A running tool's output is sent in full, at most this often: a command
+/// that prints fast would otherwise resend the whole tail with every chunk.
+const PROGRESS_EVERY: Duration = Duration::from_millis(100);
+
 #[derive(Default)]
 pub struct Translator {
     users: HashSet<String>,
     started: HashSet<(String, &'static str, u64)>,
-    output: HashMap<String, String>,
+    output: HashMap<String, Progress>,
+}
+
+/// The output of one running tool call as far as this stream has seen it.
+#[derive(Default)]
+struct Progress {
+    sid: String,
+    mid: String,
+    out: String,
+    sent: Option<Instant>,
+    held: bool,
+}
+
+impl Progress {
+    fn frame(&self, call: &str) -> Out {
+        let data = json!({
+            "sessionID": self.sid,
+            "assistantMessageID": self.mid,
+            "id": call,
+            "metadata": { "output": self.out },
+        });
+        Out {
+            seq: None,
+            json: envelope(&unique("live"), "session.tool.progress", now(), data, None),
+        }
+    }
 }
 
 /// Live ids are unique for the process: a client remembers recent ids across
@@ -443,19 +473,25 @@ impl Translator {
                 let Some(call) = pid.strip_prefix("tool:") else {
                     return Vec::new();
                 };
-                let acc = self.output.entry(call.to_owned()).or_default();
-                acc.push_str(delta);
-                if acc.len() > OUTPUT_CAP {
-                    let mut cut = acc.len() - OUTPUT_CAP;
-                    while !acc.is_char_boundary(cut) {
+                let p = self.output.entry(call.to_owned()).or_default();
+                sid.clone_into(&mut p.sid);
+                mid.clone_into(&mut p.mid);
+                p.out.push_str(delta);
+                if p.out.len() > OUTPUT_CAP {
+                    let mut cut = p.out.len() - OUTPUT_CAP;
+                    while !p.out.is_char_boundary(cut) {
                         cut += 1;
                     }
-                    acc.drain(..cut);
+                    p.out.drain(..cut);
                 }
-                out.push((
-                    "session.tool.progress",
-                    with(json!({ "id": call, "metadata": { "output": acc } })),
-                ));
+                let at = Instant::now();
+                if p.sent.is_some_and(|t| at < t + PROGRESS_EVERY) {
+                    p.held = true;
+                } else {
+                    p.sent = Some(at);
+                    p.held = false;
+                    return vec![p.frame(call)];
+                }
             }
         }
         out.into_iter()
@@ -464,6 +500,28 @@ impl Translator {
                 json: envelope(&unique("live"), t, now(), data, None),
             })
             .collect()
+    }
+
+    /// When the earliest held tool output falls due, if any is held.
+    pub fn next_flush(&self) -> Option<Instant> {
+        self.output
+            .values()
+            .filter(|p| p.held)
+            .filter_map(|p| Some(p.sent? + PROGRESS_EVERY))
+            .min()
+    }
+
+    /// The held tool output that is due at `at`.
+    pub fn flush(&mut self, at: Instant) -> Vec<Out> {
+        let mut out = Vec::new();
+        for (call, p) in &mut self.output {
+            if p.held && p.sent.is_none_or(|t| at >= t + PROGRESS_EVERY) {
+                p.held = false;
+                p.sent = Some(at);
+                out.push(p.frame(call));
+            }
+        }
+        out
     }
 }
 

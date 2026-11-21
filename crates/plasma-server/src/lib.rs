@@ -1013,11 +1013,25 @@ async fn events(app: Arc<App>, after: Option<i64>) -> Response<Body> {
             return;
         }
         loop {
+            let due = st.tr.next_flush();
             let sig = tokio::select! {
                 r = rx.recv() => r,
                 () = tokio::time::sleep(HEARTBEAT) => {
                     if tx.send(Bytes::from_static(b": ping\n\n")).await.is_err() {
                         return;
+                    }
+                    continue;
+                }
+                () = async {
+                    match due {
+                        Some(at) => tokio::time::sleep_until(at.into()).await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    for o in st.tr.flush(std::time::Instant::now()) {
+                        if tx.send(line(o.seq, &o.json)).await.is_err() {
+                            return;
+                        }
                     }
                     continue;
                 }

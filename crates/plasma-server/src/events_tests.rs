@@ -1,8 +1,50 @@
-use super::Translator;
+use super::{PROGRESS_EVERY, Translator};
 use crate::view;
-use plasma_kernel::kind;
+use plasma_kernel::{Signal, kind};
 use plasma_store::Event;
 use serde_json::json;
+
+fn chunk(call: &str, delta: &str) -> Signal {
+    Signal::Live {
+        after: 0,
+        session_id: "s".into(),
+        kind: kind::PART_DELTA,
+        data: json!({ "message_id": "m", "part_id": format!("tool:{call}"), "delta": delta }),
+    }
+}
+
+#[test]
+fn tool_progress_is_coalesced_and_the_tail_is_flushed() -> Result<(), &'static str> {
+    let mut tr = Translator::default();
+    let text = "x".repeat(8 * 1024);
+    let mut sent = 0;
+    let mut frames = 0;
+    for _ in 0..1024 {
+        for o in tr.signal(&chunk("c1", &text)) {
+            assert_eq!(o.json["type"], "session.tool.progress");
+            sent += o.json.to_string().len();
+            frames += 1;
+        }
+    }
+    assert!(frames >= 1);
+    assert!(
+        sent < 1024 * 1024,
+        "{sent} bytes of progress for 8 MiB of output"
+    );
+    let due = tr.next_flush().ok_or("the last chunks are not held")?;
+    assert!(tr.flush(due - PROGRESS_EVERY / 2).is_empty());
+    let tail = tr.flush(due);
+    assert_eq!(tail.len(), 1);
+    assert_eq!(tail[0].json["data"]["id"], "c1");
+    assert_eq!(tail[0].json["data"]["assistantMessageID"], "m");
+    assert_eq!(
+        tail[0].json["data"]["metadata"]["output"],
+        json!("x".repeat(64 * 1024))
+    );
+    assert!(tr.next_flush().is_none());
+    assert!(tr.flush(due + PROGRESS_EVERY * 2).is_empty());
+    Ok(())
+}
 
 #[test]
 fn failed_step_and_execution_keep_sanitized_cause_and_retryability() {
