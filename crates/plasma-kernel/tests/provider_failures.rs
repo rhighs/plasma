@@ -612,3 +612,74 @@ async fn cancellation_during_provider_retry_stays_interrupted() -> Test {
     k.shutdown().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn usage_spent_by_a_failed_attempt_counts_toward_the_retried_step() -> Test {
+    let tmp = tempfile::tempdir()?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}/v1", listener.local_addr()?);
+    let server = tokio::spawn(async move {
+        for index in 0..2 {
+            let (mut socket, _) = listener.accept().await?;
+            let mut bytes = Vec::new();
+            loop {
+                let mut buf = [0; 8192];
+                let n = socket.read(&mut buf).await?;
+                if n == 0 {
+                    return Err(std::io::Error::other("closed request"));
+                }
+                bytes.extend_from_slice(&buf[..n]);
+                if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
+                    let length = String::from_utf8_lossy(&bytes[..end])
+                        .lines()
+                        .find_map(|line| {
+                            line.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .and_then(|n| n.trim().parse::<usize>().ok())
+                        })
+                        .unwrap_or(0);
+                    if bytes.len() >= end + 4 + length {
+                        break;
+                    }
+                }
+            }
+            let frames: Vec<Value> = if index == 0 {
+                vec![
+                    json!({"type":"message_start","message":{"usage":{"input_tokens":100,"output_tokens":1}}}),
+                    json!({"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}),
+                ]
+            } else {
+                vec![
+                    json!({"type":"message_start","message":{"usage":{"input_tokens":100,"output_tokens":1}}}),
+                    json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}),
+                    json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":5}}),
+                    json!({"type":"message_stop"}),
+                ]
+            };
+            socket.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n").await?;
+            for f in &frames {
+                socket
+                    .write_all(format!("data: {f}\n\n").as_bytes())
+                    .await?;
+                socket.flush().await?;
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            socket.shutdown().await?;
+        }
+        Ok::<_, std::io::Error>(())
+    });
+    let (k, sid, _) = open_wire(&tmp, &url, Wire::Anthropic).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "request", "go").await?;
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    server.await??;
+    let events = k.reader().await?.aggregate(&sid)?;
+    let step = events
+        .iter()
+        .find(|e| e.kind == kind::STEP_FINISHED)
+        .ok_or("no step.finished")?;
+    assert_eq!(step.data["usage"]["input"], 200);
+    assert_eq!(step.data["usage"]["output"], 6);
+    k.shutdown().await;
+    Ok(())
+}

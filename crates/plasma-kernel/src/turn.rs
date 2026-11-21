@@ -1012,7 +1012,8 @@ impl Kernel {
             }
             self.consume_inputs(sid, turn_id, &mid).await?;
             let mut tries = 0;
-            let (acc, end) = loop {
+            let mut spent: Option<Usage> = None;
+            let (mut acc, end) = loop {
                 self.append(vec![ev(
                     sid,
                     "step.provider.started",
@@ -1041,6 +1042,7 @@ impl Kernel {
                     break (acc, end);
                 };
                 tries += 1;
+                spent = acc.usage.map(|u| add_usage(spent, u));
                 log::info!(target: "plasma_kernel::diagnostics", "{}", json!({"event": "step.retry", "turn_id": turn_id, "step": step, "attempt": tries, "wait_ms": wait.as_millis()}));
                 let wait_ms = i64::try_from(wait.as_millis()).unwrap_or(i64::MAX);
                 self.append(vec![ev(
@@ -1072,6 +1074,9 @@ impl Kernel {
                     break (acc, End::Cancelled);
                 }
             };
+            if let Some(p) = spent {
+                acc.usage = Some(add_usage(Some(p), acc.usage.unwrap_or_default()));
+            }
             let outcome = match &end {
                 End::Done(_) => "completed",
                 End::Failed(_) => "failed",
@@ -2297,6 +2302,17 @@ fn finish_str(f: &Finish) -> &str {
         Finish::Length => "length",
         Finish::ToolUse => "tool_use",
         Finish::Other(s) => s,
+    }
+}
+
+fn add_usage(a: Option<Usage>, b: Usage) -> Usage {
+    let a = a.unwrap_or_default();
+    Usage {
+        input: a.input + b.input,
+        output: a.output + b.output,
+        cache_read: a.cache_read + b.cache_read,
+        cache_write: a.cache_write + b.cache_write,
+        reasoning: a.reasoning + b.reasoning,
     }
 }
 
