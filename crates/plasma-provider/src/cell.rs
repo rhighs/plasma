@@ -211,16 +211,20 @@ impl fmt::Debug for Key {
 }
 
 impl Cell {
-    /// The env var wins; otherwise `<cred_dir>/<cell name>` holds the key.
-    /// The ChatGPT subscription resolves through `crate::key`.
+    /// A non-empty env var wins; otherwise `<cred_dir>/<cell name>` holds the
+    /// key. The ChatGPT subscription resolves through `crate::key`.
     pub(crate) fn api_key(&self, cred_dir: &Path) -> Result<Option<Key>, Error> {
+        let secret = |s: String| Some(s.trim().to_owned()).filter(|s| !s.is_empty());
         match &self.auth {
             Auth::None | Auth::ChatGpt => Ok(None),
             Auth::Key { env, .. } => std::env::var(env)
                 .ok()
-                .or_else(|| std::fs::read_to_string(cred_dir.join(&self.name)).ok())
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty())
+                .and_then(secret)
+                .or_else(|| {
+                    std::fs::read_to_string(cred_dir.join(&self.name))
+                        .ok()
+                        .and_then(secret)
+                })
                 .map(|s| Some(Key::new(s)))
                 .ok_or_else(|| Error::MissingKey {
                     cell: self.name.clone(),

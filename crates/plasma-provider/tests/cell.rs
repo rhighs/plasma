@@ -106,6 +106,41 @@ async fn key_resolution() -> Test {
 }
 
 #[tokio::test]
+async fn an_empty_env_var_leaves_the_saved_key_in_use() -> Test {
+    const NAME: &str = "an_empty_env_var_leaves_the_saved_key_in_use";
+    const VAR: &str = "PLASMA_TEST_EMPTY_KEY";
+    if std::env::var_os(VAR).is_none() {
+        for empty in ["", "  "] {
+            let out = std::process::Command::new(std::env::current_exe()?)
+                .args(["--exact", NAME])
+                .env(VAR, empty)
+                .output()?;
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stdout)
+            );
+        }
+        return Ok(());
+    }
+    let dir = tmp("empty-env")?;
+    std::fs::write(dir.join("openai"), "sk-saved\n")?;
+    let mut cell = builtins()
+        .into_iter()
+        .find(|c| c.name == "openai")
+        .ok_or("openai")?;
+    cell.auth = Auth::Key {
+        env: VAR.into(),
+        header: None,
+    };
+    assert_eq!(
+        key(&http_client()?, &cell, &dir).await?,
+        Some(Key::new("sk-saved"))
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_custom_cell_reads_its_saved_key_and_lists_models() -> Test {
     let dir = tmp("custom")?;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
