@@ -114,7 +114,7 @@ Only the fullscreen screen reports the mouse. Inline mode leaves the wheel, sele
 
 ## Popups
 
-`/` at the start of a word opens the slash-command popup, also in the middle of a draft; a recognized command is drawn in its own colour, but only a draft that starts with it runs. `@` at the start of a word opens the mention popup: agents, configured references and files in the location. A picked file is attached to the prompt while its `@path` stays in the text.
+`/` at the start of a word opens the slash-command popup, also in the middle of a draft; a recognized command is drawn in its own colour, but only a draft that starts with it runs. Names match by letters in order (`/mdl` finds `/models`) and tolerate a typo, one edit up to four characters and two beyond (`/sesions` finds `/sessions`), ranked after the in-order matches. After `/<command> ` the same popup completes that command's argument from state the client already holds, capped at 50: provider/model ids for `/models`, the model's levels for `/effort`, session titles for `/sessions`, skill names for `/skills`, and the fixed values of `/theme`, `/delivery`, `/stem`, `/mode`, `/export`, `/quiet`, `/fast`, `/review`, `/goal`, `/mcp` and `/aclp`. `@` at the start of a word opens the mention popup: agents, configured references and files in the location. A picked file is attached to the prompt while its `@path` stays in the text.
 
 | Key | Action |
 |---|---|

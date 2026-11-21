@@ -10,6 +10,10 @@
 //! contiguous one later in the text, so every contiguous occurrence is scored
 //! too and the best alignment wins. A query of letters then digits (or digits
 //! then letters) that does not match is retried swapped, with a small penalty.
+//!
+//! [`filter`] also keeps typos of three or more characters: within one edit
+//! (two above four characters) of the whole text or its same-length prefix.
+//! They rank after every in-order match.
 
 /// The score of an exact, case-insensitive match.
 const EXACT: f64 = -1_000.0;
@@ -70,18 +74,81 @@ pub fn candidates_query(query: &str) -> String {
         .join(" ")
 }
 
-/// Keep the items `query` matches, best first. Ties keep their input order,
-/// and an empty query returns every item unchanged.
+/// Keep the items `query` matches, best first: an exact prefix, then letters
+/// in order by score, then typos by edit distance. Ties keep their input
+/// order, and an empty query returns every item unchanged.
 pub fn filter<T>(items: Vec<T>, query: &str, key: impl Fn(&T) -> &str) -> Vec<T> {
-    if query.trim().is_empty() {
+    let query = query.trim();
+    if query.is_empty() {
         return items;
     }
-    let mut scored: Vec<(f64, T)> = items
+    let lower: Vec<char> = query.to_lowercase().chars().collect();
+    let single = !query.contains(|value: char| value.is_whitespace() || value == '/');
+    let mut scored: Vec<(u8, f64, T)> = items
         .into_iter()
-        .filter_map(|item| rank(query, key(&item)).map(|score| (score, item)))
+        .filter_map(|item| {
+            let text = key(&item);
+            if let Some(found) = rank(query, text) {
+                let tier = u8::from(!has_prefix(&lower, text));
+                return Some((tier, found, item));
+            }
+            let edits = if single { typo(&lower, text) } else { None }?;
+            Some((2, edits as f64, item))
+        })
         .collect();
-    scored.sort_by(|left, right| left.0.total_cmp(&right.0));
-    scored.into_iter().map(|(_, item)| item).collect()
+    scored.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.total_cmp(&right.1)));
+    scored.into_iter().map(|(_, _, item)| item).collect()
+}
+
+fn has_prefix(query: &[char], text: &str) -> bool {
+    let mut chars = text.chars().flat_map(char::to_lowercase);
+    query.iter().all(|value| chars.next() == Some(*value))
+}
+
+/// The edits a typo of `query` is from `text`, compared against the whole
+/// text and its same-length prefix. Queries under three characters never
+/// match this way.
+fn typo(query: &[char], text: &str) -> Option<usize> {
+    let max = if query.len() <= 4 { 1 } else { 2 };
+    if query.len() < 3 {
+        return None;
+    }
+    let head: Vec<char> = text
+        .chars()
+        .flat_map(char::to_lowercase)
+        .take(query.len() + max + 1)
+        .collect();
+    let prefix = &head[..head.len().min(query.len())];
+    let whole = (head.len() <= query.len() + max).then_some(&head[..]);
+    [Some(prefix), whole]
+        .into_iter()
+        .flatten()
+        .filter_map(|other| edits(query, other, max))
+        .min()
+}
+
+/// Optimal string alignment distance, `None` above `max`.
+fn edits(a: &[char], b: &[char], max: usize) -> Option<usize> {
+    if a.len().abs_diff(b.len()) > max {
+        return None;
+    }
+    let mut older = vec![0usize; b.len() + 1];
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut cur = vec![0usize; b.len() + 1];
+    for i in 1..=a.len() {
+        cur[0] = i;
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            let mut best = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                best = best.min(older[j - 2] + 1);
+            }
+            cur[j] = best;
+        }
+        std::mem::swap(&mut older, &mut prev);
+        std::mem::swap(&mut prev, &mut cur);
+    }
+    Some(prev[b.len()]).filter(|found| *found <= max)
 }
 
 fn align(query: &[char], text: &[char]) -> Option<f64> {
@@ -268,6 +335,40 @@ mod tests {
         assert_eq!(order(&["12abc", "abc12"], "abc12"), vec!["abc12", "12abc"]);
         // Mixed shapes are not swapped.
         assert!(score("a1b2", "b2a1").is_none());
+    }
+
+    #[test]
+    fn typos_match_after_in_order_matches() {
+        let names = [
+            "sessions",
+            "models",
+            "settings",
+            "theme",
+            "mcp",
+            "xylophone",
+        ];
+        assert_eq!(order(&names, "sesions"), vec!["sessions"]);
+        assert_eq!(order(&names, "modles"), vec!["models"]);
+        assert_eq!(order(&names, "sttings"), vec!["settings"]);
+        assert_eq!(order(&names, "thmee"), vec!["theme"]);
+        assert!(order(&names, "xq").is_empty());
+        assert!(order(&names, "qzv").is_empty());
+        assert_eq!(
+            order(&["rename", "reanme-it", "remain"], "rename"),
+            vec!["rename", "reanme-it"]
+        );
+    }
+
+    #[test]
+    fn a_prefix_beats_letters_in_order_beats_a_typo() {
+        assert_eq!(
+            order(&["sesions", "x-s-e-s-s", "sessions"], "sess"),
+            vec!["sessions", "x-s-e-s-s", "sesions"]
+        );
+        assert_eq!(
+            order(&["setings", "settx", "settings"], "settin"),
+            vec!["settings", "setings", "settx"]
+        );
     }
 
     #[test]

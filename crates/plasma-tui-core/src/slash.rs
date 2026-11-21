@@ -201,7 +201,7 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
         "theme" => theme(state, arguments),
         "mode" => screen(state, arguments),
         "new" => new_session(state),
-        "sessions" => push_overlay(state, Overlay::Sessions),
+        "sessions" => open_filtered(state, Overlay::Sessions, arguments),
         "rename" => rename(state, arguments),
         "fork" => session(state, "fork")
             .map(|session_id| vec![Effect::ForkSession { session_id }])
@@ -228,7 +228,7 @@ fn run(state: &mut AppState, spec: &CommandSpec, arguments: &str) -> Vec<Effect>
             .map(|session_id| vec![Effect::RetryNow { session_id }])
             .unwrap_or_default(),
         "models" => models(state, arguments),
-        "skills" => push_overlay(state, Overlay::Skills),
+        "skills" => open_filtered(state, Overlay::Skills, arguments),
         "inspect" => push_overlay(state, Overlay::Inspect),
         "search" => push_overlay(state, Overlay::Search),
         "return" => crate::update::return_to_reading(state),
@@ -599,6 +599,88 @@ fn undo(state: &mut AppState) -> Vec<Effect> {
         message_id,
         text,
     }]
+}
+
+/// The values `/name <arg>` can complete, as value and detail, from state the
+/// client already holds. Empty for a command without a fixed value set.
+pub fn arg_candidates(state: &AppState, name: &str) -> Vec<(String, Option<String>)> {
+    let fixed = |vals: &[(&str, &str)]| {
+        vals.iter()
+            .map(|(v, d)| (v.to_string(), Some(d.to_string())))
+            .collect()
+    };
+    match name {
+        "models" => state
+            .catalog
+            .models
+            .items
+            .iter()
+            .filter(|m| m.enabled)
+            .map(|m| (format!("{}/{}", m.provider_id, m.model_id), None))
+            .collect(),
+        "effort" => current_model(state)
+            .map(|m| efforts(state, &m))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|v| (v, None))
+            .collect(),
+        "sessions" => {
+            let mut seen = std::collections::BTreeSet::new();
+            state
+                .sessions
+                .summaries()
+                .into_iter()
+                .filter_map(|s| s.title.as_deref().filter(|t| !t.is_empty()))
+                .filter(|t| seen.insert(*t))
+                .map(|t| (t.to_string(), None))
+                .collect()
+        }
+        "skills" => state
+            .catalog
+            .skills
+            .items
+            .iter()
+            .map(|s| (s.name.clone(), s.description.clone()))
+            .collect(),
+        "theme" => THEMES
+            .iter()
+            .map(|(v, d)| (v.to_string(), Some(d.to_string())))
+            .collect(),
+        "delivery" => fixed(&[
+            ("steer", "steer the next step when running"),
+            ("queue", "queue for the next turn"),
+        ]),
+        "stem" => fixed(&[("new", "germinate a stem")]),
+        "quiet" | "fast" => fixed(&[("on", ""), ("off", "")]),
+        "mode" => fixed(&[("fullscreen", ""), ("inline", "")]),
+        "export" => fixed(&[("md", "markdown"), ("json", "")]),
+        "review" => fixed(&[("commit", ""), ("branch", ""), ("pr", "")]),
+        "goal" => fixed(&[("status", ""), ("clear", ""), ("pause", ""), ("resume", "")]),
+        "mcp" => fixed(&[
+            ("add", ""),
+            ("import", ""),
+            ("remove", ""),
+            ("login", ""),
+            ("logout", ""),
+        ]),
+        "aclp" => fixed(&[
+            ("add", ""),
+            ("remove", ""),
+            ("enable", ""),
+            ("disable", ""),
+            ("test", ""),
+            ("recent", ""),
+        ]),
+        _ => Vec::new(),
+    }
+}
+
+fn open_filtered(state: &mut AppState, overlay: Overlay, query: &str) -> Vec<Effect> {
+    let effects = push_overlay(state, overlay);
+    if let Some(surface) = state.overlays.surface_mut(overlay) {
+        surface.set_filter(query.to_string());
+    }
+    effects
 }
 
 fn models(state: &mut AppState, query: &str) -> Vec<Effect> {

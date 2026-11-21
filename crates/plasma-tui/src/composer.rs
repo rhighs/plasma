@@ -17,11 +17,15 @@ use unicode_segmentation::UnicodeSegmentation;
 /// The most rows a completion popup occupies.
 pub const POPUP_ROWS: usize = 6;
 
+/// The most argument candidates a popup lists.
+pub const ARG_CAP: usize = 50;
+
 /// Which trigger opened the popup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PopupKind {
     Slash,
     Mention,
+    Arg,
 }
 
 impl PopupKind {
@@ -29,6 +33,7 @@ impl PopupKind {
         match self {
             Self::Slash => '/',
             Self::Mention => '@',
+            Self::Arg => ' ',
         }
     }
 }
@@ -87,6 +92,7 @@ pub fn popup(state: &AppState, selected: usize) -> Option<Popup> {
     let items = match kind {
         PopupKind::Slash => slash_items(state, &query),
         PopupKind::Mention => mention_items(state, &query),
+        PopupKind::Arg => arg_items(state, &query),
     };
     if items.is_empty() {
         return None;
@@ -114,6 +120,9 @@ fn trigger(state: &AppState) -> Option<(PopupKind, usize, usize, String)> {
     let editor = state.composer.editor();
     let chars: Vec<char> = editor.text().chars().collect();
     let cursor = editor.cursor().min(chars.len());
+    if let Some((start, query)) = arg_trigger(state, &chars, cursor) {
+        return Some((PopupKind::Arg, start, cursor, query));
+    }
     // The trigger is the first character of the token under the cursor, so a
     // `/` inside an `@src/main.rs` path stays part of the mention.
     let start = chars[..cursor]
@@ -134,6 +143,26 @@ fn trigger(state: &AppState) -> Option<(PopupKind, usize, usize, String)> {
         cursor,
         chars[start + 1..cursor].iter().collect(),
     ))
+}
+
+/// The argument being typed after a leading `/<command> `: where it starts and
+/// its text. `None` unless the command has candidates.
+fn arg_trigger(state: &AppState, chars: &[char], cursor: usize) -> Option<(usize, String)> {
+    if chars.first() != Some(&'/') {
+        return None;
+    }
+    let gap = chars.iter().position(|value| value.is_whitespace())?;
+    if gap >= cursor || chars[gap] != ' ' {
+        return None;
+    }
+    let name: String = chars[1..gap].iter().collect();
+    let spec = commands::find(&name)?;
+    if !commands::available(state.unsupported, spec.name) {
+        return None;
+    }
+    let start = gap + 1;
+    let query: String = chars[start..cursor].iter().collect();
+    (!query.contains('\n') && !query.starts_with(['/', '@'])).then_some((start, query))
 }
 
 /// A slash candidate before it becomes a popup row: names are scored first,
@@ -238,6 +267,31 @@ fn slash_items(state: &AppState, query: &str) -> Vec<PopupItem> {
     items
 }
 
+fn arg_items(state: &AppState, query: &str) -> Vec<PopupItem> {
+    let name: String = state
+        .composer
+        .editor()
+        .text()
+        .chars()
+        .skip(1)
+        .take_while(|value| !value.is_whitespace())
+        .collect();
+    let cands = plasma_tui_core::slash::arg_candidates(state, &name);
+    let mut items: Vec<PopupItem> = fuzzy::filter(cands, query.trim_start(), |c| c.0.as_str())
+        .into_iter()
+        .map(|(value, detail)| PopupItem {
+            label: value.clone(),
+            value,
+            detail,
+            known: true,
+            file: None,
+            mode: None,
+        })
+        .collect();
+    items.truncate(ARG_CAP);
+    items
+}
+
 fn mention_items(state: &AppState, query: &str) -> Vec<PopupItem> {
     let mut seen = BTreeSet::new();
     let mut named: Vec<PopupItem> = Vec::new();
@@ -316,6 +370,7 @@ pub fn accept(state: &mut AppState, popup: &Popup) -> bool {
     let insertion = match popup.kind {
         PopupKind::Slash => format!("/{}", item.value),
         PopupKind::Mention => format!("@{} ", item.value),
+        PopupKind::Arg => item.value.clone(),
     };
     let next = format!("{before}{insertion}{after}");
     editor.set_text(next);
@@ -329,7 +384,16 @@ pub fn accept(state: &mut AppState, popup: &Popup) -> bool {
 }
 
 pub(crate) fn complete_for_submit(state: &mut AppState, popup: &Popup) {
-    if popup.kind != PopupKind::Slash || state.composer.mode() != Mode::Prompt {
+    if state.composer.mode() != Mode::Prompt {
+        return;
+    }
+    if popup.kind == PopupKind::Arg {
+        if !popup.query.trim().is_empty() {
+            accept(state, popup);
+        }
+        return;
+    }
+    if popup.kind != PopupKind::Slash {
         return;
     }
     let draft = state.composer.draft();

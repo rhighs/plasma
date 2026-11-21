@@ -571,7 +571,7 @@ impl View {
             && self
                 .popup
                 .as_ref()
-                .is_some_and(|popup| popup.kind == composer::PopupKind::Slash);
+                .is_some_and(|popup| popup.kind != composer::PopupKind::Mention);
         context.agents = self.agent_focus.is_some() && context.draft_empty;
         context
     }
@@ -1466,7 +1466,7 @@ impl Runtime {
                 let accepted = popup
                     .as_ref()
                     .is_some_and(|popup| composer::accept(&mut self.state, popup));
-                let slash = popup.is_some_and(|popup| popup.kind == composer::PopupKind::Slash);
+                let slash = popup.is_some_and(|popup| popup.kind != composer::PopupKind::Mention);
                 if accepted && !slash {
                     self.view.popup_dismissed = false;
                     self.refresh_popup();

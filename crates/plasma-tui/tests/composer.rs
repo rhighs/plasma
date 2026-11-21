@@ -80,7 +80,7 @@ fn an_unfocused_prompt_keeps_the_draft_without_an_editor_cursor() {
 fn a_slash_popup_completes_known_commands_without_submitting() -> Test {
     let mut state = fixture::ready();
     state.composer.set_draft("/fork");
-    assert!(composer::popup(&state, 0).is_none());
+    assert!(!values(&state).contains(&"fork".to_string()));
 
     let mut state = ready();
     update(
@@ -554,4 +554,96 @@ fn removed_ultracode_command_stays_plain_text() {
     assert!(
         matches!(effects.as_slice(), [Effect::AdmitPrompt { text, .. }] if text == "/ultracode off")
     );
+}
+
+fn values(state: &AppState) -> Vec<String> {
+    composer::popup(state, 0)
+        .map(|popup| popup.items.into_iter().map(|item| item.value).collect())
+        .unwrap_or_default()
+}
+
+fn effort_model() -> Result<plasma_protocol::ModelInfo, serde_json::Error> {
+    let mut model = fixture::model("claude");
+    model.provider_id = "anthropic".into();
+    model.variants = serde_json::from_value(serde_json::json!([
+        { "id": "low" }, { "id": "high" }, { "id": "max" }
+    ]))?;
+    Ok(model)
+}
+
+#[test]
+fn model_arguments_complete_fuzzily_and_tab_accepts() -> Test {
+    let mut state = ready();
+    update(
+        &mut state,
+        Msg::ModelsLoaded(vec![fixture::model("alpha"), fixture::model("beta")]),
+    );
+    state.composer.set_draft("/models ");
+    assert_eq!(values(&state), vec!["p/alpha", "p/beta"]);
+    state.composer.set_draft("/models pbt");
+    let popup = composer::popup(&state, 0).ok_or("an argument popup opens")?;
+    assert_eq!(popup.kind, PopupKind::Arg);
+    assert_eq!(values(&state), vec!["p/beta"]);
+    assert!(composer::accept(&mut state, &popup));
+    assert_eq!(state.composer.draft(), "/models p/beta");
+    assert_eq!(state.composer.outbox_len(), 0);
+    Ok(())
+}
+
+#[test]
+fn effort_arguments_list_the_model_levels() -> Test {
+    let mut state = ready();
+    update(&mut state, Msg::ModelsLoaded(vec![effort_model()?]));
+    update(
+        &mut state,
+        Msg::SessionsLoaded(vec![fixture::session("ses_1", None, 1.0)]),
+    );
+    state.composer.set_draft("/effort ");
+    assert_eq!(values(&state), vec!["low", "high", "max"]);
+    state.composer.set_draft("/effort mx");
+    assert_eq!(values(&state), vec!["max"]);
+    Ok(())
+}
+
+#[test]
+fn fixed_value_commands_complete_and_others_do_not() {
+    let mut state = ready();
+    state.composer.set_draft("/delivery ");
+    assert_eq!(values(&state), vec!["steer", "queue"]);
+    state.composer.set_draft("/delivery qeue");
+    assert_eq!(values(&state), vec!["queue"]);
+    state.composer.set_draft("/theme 2");
+    assert_eq!(values(&state), vec!["256"]);
+    for draft in ["/help ", "/rename ", "/models /x", "text /delivery "] {
+        state.composer.set_draft(draft);
+        assert!(composer::popup(&state, 0).is_none_or(|p| p.kind != PopupKind::Arg));
+    }
+}
+
+#[test]
+fn argument_lists_are_capped() {
+    let mut state = ready();
+    let models = (0..80).map(|i| fixture::model(&format!("m{i}"))).collect();
+    update(&mut state, Msg::ModelsLoaded(models));
+    state.composer.set_draft("/models ");
+    assert_eq!(values(&state).len(), composer::ARG_CAP);
+}
+
+#[test]
+fn command_typos_find_the_command_and_unrelated_queries_do_not() {
+    let mut state = ready();
+    for (draft, want) in [
+        ("/sesions", "sessions"),
+        ("/modles", "models"),
+        ("/sttings", "settings"),
+    ] {
+        state.composer.set_draft(draft);
+        assert_eq!(
+            values(&state).first().map(String::as_str),
+            Some(want),
+            "{draft}"
+        );
+    }
+    state.composer.set_draft("/xq");
+    assert!(composer::popup(&state, 0).is_none());
 }
