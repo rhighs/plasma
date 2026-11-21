@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::future::Future;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -23,6 +24,13 @@ enum Reply {
     Hang,
     After(Duration, String),
     Gated(watch::Receiver<bool>, String),
+    Held(Arc<Gauge>, String),
+}
+
+#[derive(Default)]
+struct Gauge {
+    open: AtomicUsize,
+    peak: AtomicUsize,
 }
 
 type Handler = Arc<dyn Fn(&Value) -> Reply + Send + Sync>;
@@ -96,6 +104,13 @@ async fn answer(mut sock: TcpStream, h: Handler, seen: Seen) -> std::io::Result<
         }
         Reply::Gated(mut rx, t) => {
             let _ = rx.wait_for(|open| *open).await;
+            text_chunks(&t)
+        }
+        Reply::Held(g, t) => {
+            let open = g.open.fetch_add(1, Ordering::SeqCst) + 1;
+            g.peak.fetch_max(open, Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            g.open.fetch_sub(1, Ordering::SeqCst);
             text_chunks(&t)
         }
         Reply::Hang => {
@@ -459,6 +474,115 @@ async fn a_lone_completion_reaches_the_parent_within_the_coalescing_window() -> 
     let (ended, told) = tokio::time::timeout(Duration::from_secs(10), wait).await??;
     let lag = told.zip(ended).map(|(t, e)| t.duration_since(e));
     assert!(lag.is_some_and(|l| l < Duration::from_secs(1)), "{lag:?}");
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cap_runs_at_most_that_many_children_and_every_one_completes() -> Test {
+    let (cap, n) = (3, 14);
+    let tmp = tempfile::tempdir()?;
+    let (data, work) = (tmp.path().join("data"), tmp.path().join("work"));
+    std::fs::create_dir_all(&work)?;
+    let gauge = Arc::new(Gauge::default());
+    let g = Arc::clone(&gauge);
+    let h: Handler = Arc::new(move |b| {
+        if is_parent(b) {
+            return if launched(b) {
+                Reply::Text("noted".into())
+            } else {
+                launch(n)
+            };
+        }
+        let i = index(b, "swarm-task-").unwrap_or(0);
+        Reply::Held(Arc::clone(&g), done(i))
+    });
+    let (url, _) = serve(h).await?;
+    let mut c = cfg(&data, &url);
+    c.max_agents = Some(cap);
+    let k = Kernel::open(&data, c)?;
+    let sid = session(&k, &work).await?;
+    k.prompt(&sid, "r1", "go").await?;
+    let (running, waiting) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    until("every result", || async {
+        let tasks = k.tasks(&sid).await?;
+        let count = |s: &str| tasks.iter().filter(|t| t.status == s).count();
+        running.fetch_max(count("running"), Ordering::SeqCst);
+        waiting.fetch_max(count("pending"), Ordering::SeqCst);
+        delivered(&k, &sid, n).await
+    })
+    .await?;
+    assert_eq!(
+        running.load(Ordering::SeqCst),
+        cap,
+        "children running at once"
+    );
+    assert!(waiting.load(Ordering::SeqCst) > 0, "no child read pending");
+    assert_eq!(
+        gauge.peak.load(Ordering::SeqCst),
+        cap,
+        "model calls at once"
+    );
+    let tasks = k.tasks(&sid).await?;
+    assert_eq!(tasks.len(), n);
+    assert!(tasks.iter().all(|t| t.status == "completed"), "{tasks:?}");
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_child_cancelled_while_it_waits_for_a_place_never_runs() -> Test {
+    let tmp = tempfile::tempdir()?;
+    let (data, work) = (tmp.path().join("data"), tmp.path().join("work"));
+    std::fs::create_dir_all(&work)?;
+    let (open, gate) = watch::channel(false);
+    let h: Handler = Arc::new(move |b| {
+        if is_parent(b) {
+            return if launched(b) {
+                Reply::Text("noted".into())
+            } else {
+                launch(2)
+            };
+        }
+        let i = index(b, "swarm-task-").unwrap_or(0);
+        Reply::Gated(gate.clone(), done(i))
+    });
+    let (url, seen) = serve(h).await?;
+    let mut c = cfg(&data, &url);
+    c.max_agents = Some(1);
+    let k = Kernel::open(&data, c)?;
+    let sid = session(&k, &work).await?;
+    k.prompt(&sid, "r1", "go").await?;
+    until("one child running and one waiting", || async {
+        let tasks = k.tasks(&sid).await?;
+        let count = |s: &str| tasks.iter().filter(|t| t.status == s).count();
+        Ok(count("running") == 1 && count("pending") == 1)
+    })
+    .await?;
+    let tasks = k.tasks(&sid).await?;
+    let waiting = tasks
+        .iter()
+        .find(|t| t.status == "pending")
+        .ok_or("no waiting task")?;
+    assert!(k.cancel_task(&waiting.id));
+    until("the waiting task cancelled", || async {
+        Ok(k.task(&waiting.id)
+            .await?
+            .is_some_and(|t| t.status == "cancelled"))
+    })
+    .await?;
+    open.send(true)?;
+    until("the other task completed", || async {
+        Ok(k.tasks(&sid).await?.iter().any(|t| t.status == "completed"))
+    })
+    .await?;
+    let children = seen
+        .lock()
+        .map_err(|_| "poisoned")?
+        .iter()
+        .filter(|b| !is_parent(b))
+        .count();
+    assert_eq!(children, 1, "the cancelled child sent a request");
     k.shutdown().await;
     Ok(())
 }

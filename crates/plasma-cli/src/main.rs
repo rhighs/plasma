@@ -129,6 +129,7 @@ struct FileCfg {
     prompt_suggestions: Option<bool>,
     cache: Option<CacheCfg>,
     compaction: Option<CompactionCfg>,
+    agents: Option<AgentsCfg>,
     #[serde(default)]
     rule: Vec<RuleCfg>,
     web: Option<WebCfg>,
@@ -152,6 +153,12 @@ struct CacheCfg {
     warm: Option<bool>,
     interval: Option<String>,
     duration: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AgentsCfg {
+    max_concurrent: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -243,6 +250,7 @@ struct Loaded {
     fast: bool,
     cache: Cache,
     buffer: Buffer,
+    max_agents: Option<usize>,
     yolo: bool,
     suggestion_preferences: Option<PathBuf>,
     skills: plasma_kernel::skills::Settings,
@@ -282,6 +290,7 @@ fn load() -> Result<Loaded, String> {
     let mut fast = false;
     let mut cache = Cache::default();
     let mut buffer = Buffer::default();
+    let mut max_agents = None;
     let mut yolo = false;
     let mut suggestion_preferences = None;
     let mut skills = plasma_kernel::skills::Settings::default();
@@ -343,6 +352,15 @@ fn load() -> Result<Loaded, String> {
             if let Some(b) = cfg.compaction.and_then(|c| c.buffer) {
                 buffer = b.parse().map_err(at)?;
             }
+            if let Some(n) = cfg.agents.and_then(|a| a.max_concurrent) {
+                if n == 0 {
+                    return Err(format!(
+                        "{}: agents.max_concurrent must be at least 1",
+                        file.display()
+                    ));
+                }
+                max_agents = Some(n);
+            }
             if global.as_ref() == Some(&dir) {
                 yolo = cfg.yolo.unwrap_or(false);
                 suggestion_preferences = cfg
@@ -395,6 +413,7 @@ fn load() -> Result<Loaded, String> {
         fast,
         cache,
         buffer,
+        max_agents,
         yolo,
         suggestion_preferences,
         skills,
@@ -407,6 +426,13 @@ fn load() -> Result<Loaded, String> {
         dir: cwd.to_string_lossy().into_owned(),
         layers,
     })
+}
+
+fn agents_text(l: &Loaded) -> String {
+    l.max_agents.map_or_else(
+        || "unlimited".to_owned(),
+        |n| format!("at most {n} subagents at once"),
+    )
 }
 
 fn web_text(l: &Loaded) -> String {
@@ -539,6 +565,8 @@ const INIT: &str = r#"# Settings for plasma in this directory and below. Every .
 # duration = "30m"                    # stop warming after this much idle time
 # [compaction]
 # buffer = "20%"                      # context kept free before compacting: tokens or a percentage; default 33000
+# [agents]
+# max_concurrent = 16                 # subagents running at once across all sessions; the rest wait; default unlimited
 
 # [[rule]]
 # tool = "shell"
@@ -610,6 +638,7 @@ fn config(arg: Option<&str>) -> Result<u8, String> {
         println!("mcp        {}", names.join(", "));
     }
     println!("web        {}", web_text(&l));
+    println!("agents     {}", agents_text(&l));
     println!(
         "system     {}",
         env.base
@@ -714,6 +743,7 @@ async fn start(l: &Loaded, port: u16, yolo: bool) -> Result<Option<Running>, Str
     cfg.cache = l.cache;
     cfg.suggestion_preferences = l.suggestion_preferences.clone();
     cfg.buffer = l.buffer;
+    cfg.max_agents = l.max_agents;
     cfg.skills = l.skills;
     cfg.stems = plasma_kernel::prompt::global().map(|g| g.join("stems"));
     cfg.rules = l.rules.clone();
@@ -1296,6 +1326,7 @@ async fn doctor() -> Result<u8, String> {
         format!("{} configured, {applied} apply", l.aclp.len()),
     );
     row("web", web_text(&l));
+    row("agents", agents_text(&l));
     let env = plasma_kernel::prompt::Env::detect(Path::new(&l.dir))?;
     let system = plasma_kernel::prompt::build(&env);
     row("wording", env.wording.label());

@@ -183,7 +183,7 @@ Pause drains in-flight host effects and stops before the next uncached effect; c
 
 ## Tasks
 
-A task is a subagent run in a child session: from the `agent` tool, from a workflow's `agent()` call, or restarted by you. Its status is `running`, `waiting`, `completed`, `failed` or `cancelled`.
+A task is a subagent run in a child session: from the `agent` tool, from a workflow's `agent()` call, or restarted by you. Its status is `pending` (queued behind `[agents] max_concurrent`, see `settings.md`), `running`, `waiting`, `completed`, `failed` or `cancelled`.
 
 - **Foreground.** The `agent` tool waits for the child and returns its answer. Interrupting the parent cancels the child.
 - **Background.** `run_in_background: true` returns at once; when the task finishes, the parent session is notified as for any background task (see Task notifications in `architecture.md`); a workflow run notifies when it completes, fails or is cancelled.

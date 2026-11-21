@@ -5,15 +5,15 @@
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::path::Path;
-use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use plasma_provider::{Effort, Usage};
 use plasma_store::{Event, Reader};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::sync::broadcast;
+use tokio::sync::{OwnedSemaphorePermit, broadcast};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
@@ -36,7 +36,7 @@ pub struct Task {
     pub prompt: String,
     pub model: Option<String>,
     pub background: bool,
-    /// `running`, `waiting`, `completed`, `failed` or `cancelled`.
+    /// `pending`, `running`, `waiting`, `completed`, `failed` or `cancelled`.
     pub status: String,
     pub attempt: u32,
     pub result: Option<String>,
@@ -463,6 +463,7 @@ impl Kernel {
             })
             .await?;
         let now = now();
+        let queued = self.inner.cfg.max_agents.is_some();
         let t = Task {
             id: id("task"),
             parent_id: parent.to_owned(),
@@ -474,7 +475,7 @@ impl Kernel {
             prompt: spec.prompt,
             model,
             background,
-            status: "running".into(),
+            status: if queued { "pending" } else { "running" }.into(),
             attempt: 1,
             result: None,
             error: None,
@@ -483,7 +484,7 @@ impl Kernel {
             workflow,
             created: now,
             updated: now,
-            started: Some(now),
+            started: (!queued).then_some(now),
             completed: None,
         };
         let token = scope.map_or_else(CancellationToken::new, CancellationToken::child_token);
@@ -497,16 +498,74 @@ impl Kernel {
         t: Task,
         token: CancellationToken,
     ) -> Result<AgentResult> {
-        let (mut rx, after) = self.watch();
         let rid = format!("task:{}:{}", t.id, t.attempt);
-        let res = match self.prompt(&t.session_id, &rid, &t.prompt).await {
-            Ok(_) => {
-                self.wait_turn(&t.session_id, &mut rx, after, Some(&rid), &token)
-                    .await
-            }
-            Err(e) => Err(e),
+        let (sid, prompt) = (t.session_id.clone(), t.prompt.clone());
+        let turn = async {
+            let (mut rx, after) = self.watch();
+            self.prompt(&sid, &rid, &prompt).await?;
+            self.wait_turn(&sid, &mut rx, after, Some(&rid), &token)
+                .await
+        };
+        self.in_slot(t, &token, turn).await
+    }
+
+    /// Runs `turn`, the child's turn, once a place is free, and settles the
+    /// task before the place is given up.
+    async fn in_slot(
+        &self,
+        t: Task,
+        token: &CancellationToken,
+        turn: impl Future<Output = Result<String>>,
+    ) -> Result<AgentResult> {
+        let (_slot, res) = match self.slot(&t.id, token).await {
+            Ok(Some(slot)) => (Some(slot), turn.await),
+            Ok(None) => (None, Ok("interrupted".to_owned())),
+            Err(e) => (None, Err(e)),
         };
         self.settle(t, res).await
+    }
+
+    /// A place among the children that run at once, `None` when `token` is
+    /// cancelled first. The task reads `pending` until it has one.
+    async fn slot(
+        &self,
+        task_id: &str,
+        token: &CancellationToken,
+    ) -> Result<Option<OwnedSemaphorePermit>> {
+        let slots = Arc::clone(&self.inner.slots);
+        let slot = match Arc::clone(&slots).try_acquire_owned() {
+            Ok(slot) => slot,
+            Err(_) => {
+                self.mark(task_id, "pending").await?;
+                tokio::select! {
+                    biased;
+                    () = token.cancelled() => return Ok(None),
+                    slot = slots.acquire_owned() => slot.map_err(|_| Error::Stopped)?,
+                }
+            }
+        };
+        self.mark(task_id, "running").await?;
+        Ok(Some(slot))
+    }
+
+    /// Records `status` on the live task, keeping what the parent's call set
+    /// on it meanwhile. Nothing is written when it already reads so.
+    async fn mark(&self, task_id: &str, status: &str) -> Result<()> {
+        let snap = self
+            .live_tasks()
+            .get_mut(task_id)
+            .filter(|l| l.task.status != status)
+            .map(|l| {
+                let now = now();
+                l.task.status = status.into();
+                l.task.started = (status == "running").then_some(now);
+                l.task.updated = now;
+                snapshot(&l.task)
+            });
+        if let Some(snap) = snap {
+            self.append(vec![snap]).await?;
+        }
+        Ok(())
     }
 
     /// Carries on, in the background, a task a restart interrupted: its child
@@ -542,12 +601,13 @@ impl Kernel {
         if last.kind == kind::TURN_FINISHED && last.data["by"] != "restart" {
             return self.settle(t, Ok(reason(last))).await;
         }
-        let (mut rx, after) = self.watch();
-        self.admit(&t.session_id, Job::default())?;
-        let res = self
-            .wait_turn(&t.session_id, &mut rx, after, None, &token)
-            .await;
-        self.settle(t, res).await
+        let sid = t.session_id.clone();
+        let turn = async {
+            let (mut rx, after) = self.watch();
+            self.admit(&sid, Job::default())?;
+            self.wait_turn(&sid, &mut rx, after, None, &token).await
+        };
+        self.in_slot(t, &token, turn).await
     }
 
     async fn settle(&self, t: Task, res: Result<String>) -> Result<AgentResult> {

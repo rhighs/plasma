@@ -33,6 +33,9 @@ duration = "30m"                        # stop pinging after this much idle time
 [compaction]
 buffer = 33000                          # context kept free before compacting: tokens, or "20%" of the window
 
+[agents]
+max_concurrent = 16                     # subagents running at once across all sessions; default unlimited
+
 [[rule]]
 tool = "shell"
 pattern = "cargo test*"
@@ -94,6 +97,8 @@ url = "http://localhost:8080"   # required for searxng; overrides the endpoint o
 `[web]` is read only from `~/.plasma` and trusted layers, so a cloned repository cannot point search at its own server or open the private network. The innermost layer's `allow_private` and `[web.search]` win. A missing key (brave, tavily), an unknown provider or a searxng without `url` is an error at startup. `plasma config` and `plasma doctor` print a `web` line with the active search.
 
 `[cache] warm = true` keeps an idle session's prompt cache alive. After a turn whose last request hit the Anthropic cache, the server replays that exact request every `interval` (`auto` is the 5-minute cache's TTL minus a minute, so 4 minutes) until `duration` of idle time has passed, reading only until the provider reports its cached input and then dropping the stream. A ping is a step of its own marked `warming`: its cost counts in the session totals and `plasma insights`, but it never reaches the transcript or the history, and a new prompt, deleting the session or shutting the server down cancels it. It applies only to the Anthropic wire (other wires cache automatically), never to a request that did not use the cache, and is off when the cache outlasts `duration`. Each ping bills the cached prefix at the cache-read rate, so leave it off unless idle gaps are shorter than the TTL and the prefix is large. Layers merge key by key; the innermost wins.
+
+`[agents] max_concurrent` caps the child sessions (subagents and workflow `agent()` calls) that run at once across every session; the default is no limit. A positive integer; the innermost layer wins, `0` fails at startup naming the file, and it applies when the server starts. A child past the cap waits in order of start, its task reads `pending`, and it begins as soon as another child ends. It never fails, and cancelling it ends it without a turn. Foreground, detached and `run_in_background` children all count. `plasma config` shows the active limit.
 
 `[compaction] buffer` is the context that must stay free below the model's window: a step whose input would leave less than that compacts. It is a token count (`30000`) or a percentage of the window (`"20%"`, 1% to 90%), so one setting fits small and large windows. The default is 33,000 tokens (a 20,000-token output reserve plus a 13,000 margin). A value that is neither a count nor a percentage fails at startup naming the file.
 

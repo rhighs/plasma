@@ -51,7 +51,7 @@ pub use context::{ContextBreakdown, ContextCategory, ContextItem, ContextLimit};
 use plasma_provider::{Cell, Effort, Key};
 use plasma_store::{Event, NewEvent, Reader, Store};
 use serde_json::{Value, json};
-use tokio::sync::{broadcast, mpsc as queue, oneshot};
+use tokio::sync::{Semaphore, broadcast, mpsc as queue, oneshot};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
@@ -210,6 +210,9 @@ pub struct Config {
     pub skills: skills::Settings,
     /// Where skills come from; `skills::discover` outside tests.
     pub skill_load: skills::Load,
+    /// Child sessions that run at once across every session; the rest wait
+    /// their turn. `None` is unlimited.
+    pub max_agents: Option<usize>,
 }
 
 impl Config {
@@ -241,6 +244,7 @@ impl Config {
             utc_offset: None,
             skills: skills::Settings::default(),
             skill_load: skills::discover,
+            max_agents: None,
         }
     }
 }
@@ -313,6 +317,9 @@ struct Inner {
     /// Set by `shutdown`; nothing is admitted after it.
     stopping: AtomicBool,
     tasks: Mutex<HashMap<String, task::Live>>,
+    /// A child holds one for its whole turn and children never wait on other
+    /// children, so a full cap cannot deadlock. Waiters are served in order.
+    slots: Arc<Semaphore>,
     resume: tokio::sync::Mutex<()>,
     notes: Mutex<HashMap<String, notify::Notes>>,
     workflows: Mutex<HashMap<String, plasma_workflow::Control>>,
@@ -495,6 +502,11 @@ impl Kernel {
                 cells: std::sync::RwLock::new(cfg.cells.clone()),
                 skill_cfg: std::sync::RwLock::new(cfg.skills),
                 skill_index: Mutex::default(),
+                slots: Arc::new(Semaphore::new(
+                    cfg.max_agents.map_or(Semaphore::MAX_PERMITS, |n| {
+                        n.clamp(1, Semaphore::MAX_PERMITS)
+                    }),
+                )),
                 cfg,
                 dir: dir.to_owned(),
                 tx,
