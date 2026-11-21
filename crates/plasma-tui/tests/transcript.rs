@@ -1138,6 +1138,87 @@ fn a_late_sub_completion_does_not_append_below_committed_conversation() -> Test 
 }
 
 #[test]
+fn a_late_cancelled_or_failed_sub_is_one_ordinary_row_in_retained_order() -> Test {
+    for status in [
+        TaskStatus::Cancelled,
+        TaskStatus::Failed,
+        TaskStatus::TimedOut,
+    ] {
+        let mut state = fixture::ready();
+        fixture::load(
+            &mut state,
+            vec![
+                fixture::assistant(
+                    "msg_a",
+                    100.0,
+                    300.0,
+                    vec![
+                        fixture::tool_completed(
+                            "spawn",
+                            "subagent",
+                            json!({}),
+                            "started",
+                            10.0,
+                            40.0,
+                        ),
+                        fixture::text("The parent answer is already complete."),
+                    ],
+                ),
+                fixture::user("msg_next", "Next question", 350.0),
+            ],
+        );
+        let make = |status, updated| {
+            fixture::task(
+                "task_late",
+                "ses_1",
+                "ses_child",
+                "old background work",
+                status,
+                50.0,
+                updated,
+            )
+        };
+        update(
+            &mut state,
+            Msg::TasksLoaded {
+                session_id: "ses_1".into(),
+                tasks: vec![make(TaskStatus::Running, 50.0)],
+            },
+        );
+        let mut renderer = Renderer::new(theme());
+        let subs = transcript::subagents(&state.workflow, state.active_session());
+        let first = renderer.plan(&state.blocks(), &subs, false, 400.0, 80);
+        renderer.mark_committed(&first.commit_ids());
+        update(
+            &mut state,
+            Msg::TasksLoaded {
+                session_id: "ses_1".into(),
+                tasks: vec![make(status, 500.0)],
+            },
+        );
+        let subs = transcript::subagents(&state.workflow, state.active_session());
+        let blocks = state.blocks();
+        let late = renderer.plan(&blocks, &subs, false, 600.0, 80);
+        assert!(late.commit.is_empty() && late.tail.is_empty(), "{status:?}");
+        let items = transcript::sequence(&blocks, &subs);
+        renderer.measure(&items, 600.0, 80);
+        let history = all_text(&renderer.rows(&items, 0..100));
+        assert_eq!(
+            history.matches("old background work").count(),
+            1,
+            "{history}"
+        );
+        let at = |needle: &'static str| history.find(needle).ok_or(needle);
+        assert!(
+            at("old background work")? < at("The parent answer")?,
+            "{history}"
+        );
+        assert!(at("The parent answer")? < at("Next question")?, "{history}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_late_resume_failure_is_reported_once_without_switching_sessions() -> Test {
     let mut state = fixture::ready();
     fixture::load(
