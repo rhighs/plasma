@@ -611,6 +611,7 @@ fn session_status_marks_a_running_turn() -> Test {
         serde_json::json!({ "sessionID": "ses_1", "status": { "type": "busy" } }),
     )?;
     assert!(state.sessions.is_running("ses_1"));
+    update(&mut state, Msg::Tick { now: 1001.0 });
     send_json(
         &mut state,
         "evt_retry",
@@ -618,12 +619,12 @@ fn session_status_marks_a_running_turn() -> Test {
         1001.0,
         serde_json::json!({
             "sessionID": "ses_1",
-            "status": { "type": "retry", "attempt": 8, "of": 8, "message": "limited", "next": 2000, "wait": 3500 }
+            "status": { "type": "retry", "attempt": 8, "of": 8, "message": "limited", "next": 4501, "wait": 3500 }
         }),
     )?;
     assert!(state.sessions.is_running("ses_1"));
     assert_eq!(
-        state.retry_notice.as_ref().map(|(_, n)| n.text.as_str()),
+        state.retry_notice.as_ref().map(|(_, n, _)| n.text.as_str()),
         Some("retrying in 4s · attempt 8 of 8: limited")
     );
     assert!(state.notice.is_none());
@@ -645,6 +646,37 @@ fn session_status_marks_a_running_turn() -> Test {
     )?;
     assert!(!state.sessions.is_running("ses_1"));
     assert!(state.notice.is_none());
+    Ok(())
+}
+
+#[test]
+fn the_retry_notice_counts_down_to_the_next_attempt() -> Test {
+    let reason = "provider returned HTTP 503 Service Unavailable with a long explanation";
+    let notice =
+        |state: &plasma_tui_core::AppState| state.retry_notice().map(|notice| notice.text.clone());
+    for next in [10_000, 1_000_000] {
+        let mut state = ready();
+        update(&mut state, Msg::Tick { now: 1000.0 });
+        send_json(
+            &mut state,
+            "evt_retry",
+            "session.status",
+            1000.0,
+            serde_json::json!({
+                "sessionID": "ses_1",
+                "status": { "type": "retry", "attempt": 2, "of": 8, "message": reason, "next": next, "wait": 9000 }
+            }),
+        )?;
+        let tail = format!(" · attempt 2 of 8: {reason}");
+        assert_eq!(notice(&state), Some(format!("retrying in 9s{tail}")));
+        update(&mut state, Msg::Tick { now: 4500.0 });
+        assert_eq!(notice(&state), Some(format!("retrying in 6s{tail}")));
+        update(&mut state, Msg::Tick { now: 9999.0 });
+        assert_eq!(notice(&state), Some(format!("retrying in 1s{tail}")));
+        update(&mut state, Msg::Tick { now: 10_000.0 });
+        assert_eq!(notice(&state), Some(format!("retrying{tail}")));
+        assert!(state.retry_notice().is_some_and(|notice| notice.error));
+    }
     Ok(())
 }
 
@@ -747,7 +779,7 @@ fn a_retry_clears_when_the_step_recovers_or_the_turn_ends() -> Test {
             state
                 .retry_notice
                 .as_ref()
-                .map(|(_, n)| (n.text.as_str(), n.error)),
+                .map(|(_, n, _)| (n.text.as_str(), n.error)),
             Some(("retrying: rate limited", true))
         );
         send_json(&mut state, "evt_resolved", kind, 1300.0, data)?;

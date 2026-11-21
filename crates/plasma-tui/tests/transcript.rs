@@ -1675,6 +1675,50 @@ fn the_working_line_names_the_phase_in_every_tier_and_never_the_tool() -> Test {
     Ok(())
 }
 
+#[test]
+fn the_working_line_counts_down_a_provider_retry_in_every_tier() -> Test {
+    for (colors, glyphs) in [
+        (ColorTier::TrueColor, GlyphTier::Blocks),
+        (ColorTier::Ansi256, GlyphTier::Blocks),
+        (ColorTier::Ansi16, GlyphTier::Ascii),
+        (ColorTier::Mono, GlyphTier::Ascii),
+    ] {
+        let theme = Theme::new(colors, glyphs, true);
+        let mut state = fixture::ready();
+        update(&mut state, Msg::Tick { now: 1_000.0 });
+        update(
+            &mut state,
+            Msg::Event(Box::new(fixture::event(
+                "evt_retry",
+                "session.status",
+                1_000.0,
+                json!({
+                    "sessionID": "ses_1",
+                    "status": {
+                        "type": "retry", "attempt": 2, "of": 8, "wait": 9_000,
+                        "next": 10_000, "message": "provider returned HTTP 503"
+                    }
+                }),
+            ))),
+        );
+        let row = |state: &plasma_tui_core::AppState, now: f64| -> Result<String, Box<dyn Error>> {
+            let line = plasma_tui::agents::working(state, now, "ctrl+c", 100, theme)
+                .ok_or("a working line")?;
+            Ok(line_text(&line))
+        };
+        let first = row(&state, 1_000.0)?;
+        assert!(
+            first.contains("retrying in 9s · attempt 2 of 8: provider returned HTTP 503"),
+            "{first}"
+        );
+        assert!(!first.contains("thinking"), "{first}");
+        update(&mut state, Msg::Tick { now: 7_000.0 });
+        let later = row(&state, 7_000.0)?;
+        assert!(later.contains("retrying in 3s · attempt 2 of 8"), "{later}");
+    }
+    Ok(())
+}
+
 fn spawn_part(id: &str) -> plasma_protocol::AssistantPart {
     plasma_protocol::AssistantPart::Tool {
         id: id.to_string(),

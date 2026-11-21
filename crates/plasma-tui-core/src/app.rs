@@ -1232,7 +1232,7 @@ pub struct AppState {
     pub notice_until: Option<f64>,
     /// The active session's pending retry, shown above the prompt and keyed
     /// by its assistant message when known.
-    pub retry_notice: Option<(Option<String>, Notice)>,
+    pub retry_notice: Option<(Option<String>, Notice, RetryClock)>,
     pub retry_feedback: Option<(String, Notice, f64)>,
     /// The newest message-page request per session. A response tagged with an
     /// older generation is stale and dropped.
@@ -1306,6 +1306,24 @@ pub struct OAuthCode {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Carry {
     pub agent: Option<String>,
+}
+
+/// When a retry's backoff ends, and the rest of its notice after the clock.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RetryClock {
+    pub deadline: Option<f64>,
+    pub tail: String,
+}
+
+impl RetryClock {
+    pub fn text(&self, now: f64) -> String {
+        match self.deadline.map(|deadline| deadline - now) {
+            Some(left) if left > 0.0 => {
+                format!("retrying in {}s{}", (left / 1000.0).ceil(), self.tail)
+            }
+            _ => format!("retrying{}", self.tail),
+        }
+    }
 }
 
 /// A one-line notice and whether it reports a failure.
@@ -1433,7 +1451,7 @@ impl AppState {
             .as_ref()
             .filter(|(session, _, until)| session == active && self.connection.now() < *until)
             .map(|(_, notice, _)| notice)
-            .or_else(|| self.retry_notice.as_ref().map(|(_, notice)| notice))
+            .or_else(|| self.retry_notice.as_ref().map(|(_, notice, _)| notice))
     }
 
     pub(crate) fn clear_retry(&mut self, session: &str) {

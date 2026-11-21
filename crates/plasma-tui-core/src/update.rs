@@ -5,7 +5,7 @@
 //! touches a file or emits a random value, so replaying a fixture twice yields
 //! the same state.
 
-use crate::app::{AnswerKind, AppState, Carry, CatalogPart, ConnectionStatus, Notice};
+use crate::app::{AnswerKind, AppState, Carry, CatalogPart, ConnectionStatus, Notice, RetryClock};
 use crate::composer::Mode;
 use crate::config::ScreenMode;
 use crate::msg::{Effect, Msg};
@@ -102,6 +102,12 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         } => apply_connection(state, status, attempt, error),
         Msg::Tick { now } => {
             state.connection.tick(now);
+            if let Some((_, notice, clock)) = &mut state.retry_notice {
+                let text = clock.text(now);
+                if notice.text != text {
+                    notice.text = text;
+                }
+            }
             if state.notice.as_ref().is_some_and(|notice| !notice.error)
                 && now >= *state.notice_until.get_or_insert(now + 3_000.0)
             {
@@ -3520,8 +3526,8 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
                         });
                 }
                 if state.active_session() == Some(data.session_id.as_str()) {
-                    if let Some(notice) = data.status.retry_notice() {
-                        state.retry_notice = Some((data.status.message_id.clone(), notice));
+                    if let Some((notice, clock)) = data.status.retry(state.connection.now()) {
+                        state.retry_notice = Some((data.status.message_id.clone(), notice, clock));
                     } else {
                         clear_retry_notice(
                             state,
@@ -3817,7 +3823,7 @@ fn reduce_event(state: &mut AppState, event: &Event) -> Vec<Effect> {
 
 fn clear_retry_notice(state: &mut AppState, session_id: &str, message_id: Option<&str>) {
     if state.active_session() == Some(session_id)
-        && state.retry_notice.as_ref().is_none_or(|(retry_id, _)| {
+        && state.retry_notice.as_ref().is_none_or(|(retry_id, _, _)| {
             message_id.is_none()
                 || retry_id.as_deref().is_none()
                 || retry_id.as_deref() == message_id
@@ -4043,7 +4049,8 @@ struct SessionStatusBody {
     attempt: Option<u32>,
     of: Option<u32>,
     message: Option<String>,
-    wait: Option<u64>,
+    next: Option<f64>,
+    wait: Option<f64>,
 }
 
 impl SessionStatusBody {
@@ -4051,28 +4058,36 @@ impl SessionStatusBody {
         matches!(self.kind.as_str(), "busy" | "retry")
     }
 
-    fn retry_notice(&self) -> Option<Notice> {
+    fn retry(&self, now: f64) -> Option<(Notice, RetryClock)> {
         if self.kind != "retry" {
             return None;
         }
-        let clock = self
-            .wait
-            .map_or_else(String::new, |ms| format!(" in {}s", ms.div_ceil(1000)));
         let why = self
             .message
             .as_deref()
             .filter(|message| !message.is_empty());
-        let mut text = format!("retrying{clock}");
+        let mut tail = String::new();
         if let Some(attempt) = self.attempt {
-            text.push_str(&format!(" · attempt {attempt}"));
+            tail.push_str(&format!(" · attempt {attempt}"));
             if let Some(total) = self.of {
-                text.push_str(&format!(" of {total}"));
+                tail.push_str(&format!(" of {total}"));
             }
         }
-        Some(match why {
-            Some(why) => Notice::error(format!("{text}: {why}")),
-            None => Notice::info(text),
-        })
+        if let Some(why) = why {
+            tail.push_str(&format!(": {why}"));
+        }
+        let deadline = self.wait.map(|wait| {
+            let end = now + wait;
+            self.next.map_or(end, |next| next.min(end))
+        });
+        let clock = RetryClock { deadline, tail };
+        let text = clock.text(now);
+        let notice = if why.is_some() {
+            Notice::error(text)
+        } else {
+            Notice::info(text)
+        };
+        Some((notice, clock))
     }
 }
 

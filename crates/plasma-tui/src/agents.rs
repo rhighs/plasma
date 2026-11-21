@@ -597,10 +597,11 @@ pub fn working(
             .find(|message| matches!(message.kind, MessageKind::User { .. }))
             .or_else(|| messages.last())
             .map_or(now, |message| message.created);
-        let (text, role) = match turn_phase(state, session_id) {
-            Phase::Working => ("working", TextRole::Running),
-            Phase::Writing => ("writing", TextRole::Primary),
-            Phase::Thinking => ("thinking", TextRole::Thinking),
+        let (text, role) = match (&state.retry_notice, turn_phase(state, session_id)) {
+            (Some((_, notice, _)), _) => (notice.text.as_str(), TextRole::Waiting),
+            (None, Phase::Working) => ("working", TextRole::Running),
+            (None, Phase::Writing) => ("writing", TextRole::Primary),
+            (None, Phase::Thinking) => ("thinking", TextRole::Thinking),
         };
         (
             text,
