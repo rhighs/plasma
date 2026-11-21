@@ -115,6 +115,7 @@ impl Connection {
         if !was_connected {
             self.resync_pending = false;
             self.invalid_known_payload = false;
+            self.seen.forget_live();
         }
         !was_connected
     }
@@ -147,8 +148,8 @@ impl Connection {
     }
 
     /// Remember an event ID. Returns false for a duplicate that must be ignored.
-    pub(crate) fn record_event(&mut self, event_id: &str) -> bool {
-        self.seen.insert(event_id)
+    pub(crate) fn record_event(&mut self, event_id: &str, durable: bool) -> bool {
+        self.seen.insert(event_id, durable)
     }
 
     /// Note that an event was lost, so retained history needs a resync.
@@ -186,25 +187,37 @@ impl Connection {
 
 const RESYNC_INTERVAL_MS: f64 = 1000.0;
 
+/// Durable IDs are persisted and never repeat. Live IDs count from 1 in every
+/// server process, so a new connection forgets them.
 #[derive(Debug, Clone, Default)]
 struct SeenEvents {
-    order: VecDeque<String>,
+    order: VecDeque<(String, bool)>,
     ids: BTreeSet<String>,
 }
 
 impl SeenEvents {
-    fn insert(&mut self, event_id: &str) -> bool {
+    fn insert(&mut self, event_id: &str, durable: bool) -> bool {
         if !self.ids.insert(event_id.to_string()) {
             return false;
         }
-        self.order.push_back(event_id.to_string());
+        self.order.push_back((event_id.to_string(), durable));
         if self.order.len() <= SEEN_EVENT_LIMIT {
             return true;
         }
-        if let Some(expired) = self.order.pop_front() {
+        if let Some((expired, _)) = self.order.pop_front() {
             self.ids.remove(&expired);
         }
         true
+    }
+
+    fn forget_live(&mut self) {
+        let ids = &mut self.ids;
+        self.order.retain(|(id, durable)| {
+            if !durable {
+                ids.remove(id);
+            }
+            *durable
+        });
     }
 }
 

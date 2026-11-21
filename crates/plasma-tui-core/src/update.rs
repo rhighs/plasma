@@ -83,7 +83,10 @@ fn hold_while_scrolled(state: &mut AppState) {
 fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
     match msg {
         Msg::Event(event) => {
-            if !state.connection.record_event(&event.id) {
+            if !state
+                .connection
+                .record_event(&event.id, event.durable.is_some())
+            {
                 return Vec::new();
             }
             let mut effects = reduce_event(state, &event);

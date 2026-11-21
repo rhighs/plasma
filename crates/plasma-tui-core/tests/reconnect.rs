@@ -5,7 +5,7 @@ mod common;
 use common::{Test, event, fixture_events, form, permission, ready, send, session_info};
 use plasma_protocol::{TaskInfo, TaskStatus};
 use plasma_tui_core::{
-    AppState, CONNECTION_LOST, ConnectionStatus, Effect, MessageKind, Msg, update,
+    AppState, BlockKind, CONNECTION_LOST, ConnectionStatus, Effect, MessageKind, Msg, update,
 };
 use serde_json::json;
 
@@ -1064,5 +1064,79 @@ fn lost_events_resync_history_at_a_bounded_rate() -> Test {
         0,
         "nothing left to resync"
     );
+    Ok(())
+}
+
+fn streaming(state: &mut AppState) -> Test {
+    for (id, kind, data) in [
+        (
+            "evt_step",
+            "session.step.started",
+            json!({
+                "sessionID": "ses_1", "assistantMessageID": "msg_a", "agent": "build",
+                "model": { "id": "m", "providerID": "p" }, "started": 1000.0
+            }),
+        ),
+        (
+            "evt_text",
+            "session.text.started",
+            json!({ "sessionID": "ses_1", "assistantMessageID": "msg_a", "ordinal": 0 }),
+        ),
+    ] {
+        send(state, event(id, kind, 1000.0, data)?);
+    }
+    Ok(())
+}
+
+fn delta(id: &str, text: &str, durable: bool) -> Result<plasma_protocol::Event, serde_json::Error> {
+    let mut frame = json!({
+        "id": id, "type": "session.text.delta", "created": 1001.0,
+        "data": {
+            "sessionID": "ses_1", "assistantMessageID": "msg_a", "ordinal": 0, "delta": text
+        }
+    });
+    if durable {
+        frame["durable"] = json!({ "aggregateID": "ses_1", "seq": 7, "version": 1 });
+    }
+    serde_json::from_value(frame)
+}
+
+fn streamed(state: &AppState) -> String {
+    state
+        .blocks()
+        .iter()
+        .find_map(|block| match &block.kind {
+            BlockKind::Text { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_restarted_server_reusing_live_ids_is_not_dropped() -> Test {
+    let mut state = ready();
+    streaming(&mut state)?;
+    send(&mut state, delta("live:1", "Hello", false)?);
+    send(&mut state, delta("live:1", "Hello", false)?);
+    assert_eq!(
+        streamed(&state),
+        "Hello",
+        "a repeat on one connection is ignored"
+    );
+
+    reconnect(&mut state);
+    send(&mut state, delta("live:1", " again", false)?);
+    assert_eq!(streamed(&state), "Hello again");
+    Ok(())
+}
+
+#[test]
+fn durable_events_stay_deduplicated_across_a_reconnect() -> Test {
+    let mut state = ready();
+    streaming(&mut state)?;
+    send(&mut state, delta("evt_d:0", "Hello", true)?);
+    reconnect(&mut state);
+    send(&mut state, delta("evt_d:0", "Hello", true)?);
+    assert_eq!(streamed(&state), "Hello");
     Ok(())
 }
