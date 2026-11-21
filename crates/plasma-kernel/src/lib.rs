@@ -1686,7 +1686,8 @@ fn write_loop(
 /// requeue undelivered top-level prompts, including those admitted while idle.
 /// An input a restart left `delivered` is in history but never reached the
 /// model: its top-level session runs again to send it, whatever its status,
-/// and a child nothing resumes rejects it.
+/// and a child nothing resumes rejects it. A session a task resumes is run
+/// again by that task, so it is never queued twice.
 fn recover(store: &mut Store, resumed: &HashSet<String>) -> Result<Vec<(String, Job)>> {
     let read = store.reader()?;
     let with_inputs: HashSet<String> = read
@@ -1712,11 +1713,7 @@ fn recover(store: &mut Store, resumed: &HashSet<String>) -> Result<Vec<(String, 
         evs.sort_by_key(|e| e.stream_seq);
     }
     for s in read.sessions()?.val {
-        let carried = if with_inputs.contains(&s.id) {
-            read.delivered(&s.id)?
-        } else {
-            Vec::new()
-        };
+        let carried = carried_inputs(&read, &s, &with_inputs);
         let mut started = false;
         let evs = if s.status == "running" {
             read.aggregate_of(
@@ -1790,7 +1787,7 @@ fn recover(store: &mut Store, resumed: &HashSet<String>) -> Result<Vec<(String, 
                 .iter()
                 .any(|e| e.kind == kind::TURN_STARTED && e.data["turn_id"] == turn_id);
         }
-        if s.parent_id.is_none() && (started || !carried.is_empty()) {
+        if s.parent_id.is_none() && !resumed.contains(&s.id) && (started || !carried.is_empty()) {
             queued.push((s.id.clone(), Job::default()));
         }
         if s.parent_id.is_some() {
@@ -1873,6 +1870,32 @@ fn recover(store: &mut Store, resumed: &HashSet<String>) -> Result<Vec<(String, 
         }
     }
     Ok(queued)
+}
+
+/// The inputs a restart left `delivered` in `s`: those of a session running
+/// now, or of an idle one whose last turn a restart ended. An older `delivered`
+/// receipt in an idle session is left alone. An unreadable session has none, so
+/// one corrupt row cannot stop the server from opening.
+fn carried_inputs(read: &Reader, s: &Session, with_inputs: &HashSet<String>) -> Vec<String> {
+    if !with_inputs.contains(&s.id) {
+        return Vec::new();
+    }
+    let carried = || -> Result<Vec<String>> {
+        let ids = read.delivered(&s.id)?;
+        if ids.is_empty() || s.status == "running" {
+            return Ok(ids);
+        }
+        let last = read
+            .aggregate_of(&s.id, &[kind::TURN_STARTED, kind::TURN_FINISHED])?
+            .pop();
+        let restarted =
+            last.is_some_and(|e| e.kind == kind::TURN_FINISHED && e.data["by"] == "restart");
+        Ok(if restarted { ids } else { Vec::new() })
+    };
+    carried().unwrap_or_else(|e| {
+        log::warn!("could not read the inputs of session {}: {e}", s.id);
+        Vec::new()
+    })
 }
 
 fn hooks(cfg: &Config) -> Result<Vec<Arc<dyn Hook>>> {

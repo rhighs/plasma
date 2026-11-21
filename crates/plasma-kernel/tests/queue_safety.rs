@@ -931,22 +931,34 @@ async fn seed_undispatched(
         new("delivery", plasma_store::input::UPDATED, json!({"request_id":"interrupted","state":"delivered","messageID":"m","turnID":"t","actualDelivery":"nextTurn"})),
         new("text", kind::MESSAGE_PART_UPDATED, json!({"message_id":"m","id":"text","kind":"text","data":{"text":UNDISPATCHED}})),
     ]).unwrap();
-    if status == "running" {
-        store
+    let turn = new(
+        "turn",
+        kind::TURN_STARTED,
+        json!({"turn_id":"t","request_id":"interrupted"}),
+    );
+    let end = |data: Value| new("turn-end", kind::TURN_FINISHED, data);
+    match status {
+        "running" => store
             .append(vec![
-                new(
-                    "turn",
-                    kind::TURN_STARTED,
-                    json!({"turn_id":"t","request_id":"interrupted"}),
-                ),
+                turn,
                 new(
                     "claim",
                     kind::SESSION_UPDATED,
                     json!({"status":"running","claim":{"turn_id":"t"}}),
                 ),
             ])
-            .unwrap();
-    }
+            .unwrap(),
+        "restarted" => store
+            .append(vec![
+                turn,
+                end(json!({"turn_id":"t","reason":"interrupted","by":"restart","retryable":true})),
+            ])
+            .unwrap(),
+        "stale" => store
+            .append(vec![turn, end(json!({"turn_id":"t","reason":"stop"}))])
+            .unwrap(),
+        _ => Vec::new(),
+    };
     (db, sid)
 }
 
@@ -1164,7 +1176,7 @@ async fn a_carried_input_survives_a_second_restart_before_its_rerun_starts() {
 
 #[tokio::test]
 async fn a_child_nothing_resumes_rejects_its_delivered_input_out_of_history() {
-    for status in ["running", "idle"] {
+    for status in ["running", "restarted"] {
         let replay = Replay::new().await;
         let dir = TempDir::new().unwrap();
         let (db, sid) = seed_undispatched(&replay, &dir, true, status).await;
@@ -1188,6 +1200,111 @@ async fn a_child_nothing_resumes_rejects_its_delivered_input_out_of_history() {
         recovered.shutdown().await;
         assert!(replay.requests.lock().unwrap().is_empty());
     }
+}
+
+#[tokio::test]
+async fn a_stale_delivered_receipt_in_an_idle_session_is_left_alone() {
+    let replay = Replay::new().await;
+    let dir = TempDir::new().unwrap();
+    let (db, sid) = seed_undispatched(&replay, &dir, false, "stale").await;
+    let recovered = Kernel::open(&db, replay.config(&dir)).unwrap();
+    assert!(!recovered.running(&sid));
+    recovered.shutdown().await;
+    assert_eq!(
+        recovered.input(&sid, "interrupted").await.unwrap().unwrap()["state"],
+        "delivered"
+    );
+    assert!(replay.requests.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_corrupt_input_row_in_one_session_does_not_stop_the_others_recovering() {
+    let replay = Replay::new().await;
+    let dir = TempDir::new().unwrap();
+    let (db, sid) = seed_undispatched(&replay, &dir, false, "running").await;
+    let k = Kernel::open(&db, replay.config(&dir)).unwrap();
+    let broken = session(&k, &dir).await;
+    k.shutdown().await;
+    drop(k);
+    let mut store = plasma_store::Store::open(&db).unwrap();
+    store
+        .append(vec![plasma_store::NewEvent {
+            id: "broken-input".into(),
+            aggregate_id: broken.clone(),
+            kind: plasma_store::input::UPDATED.into(),
+            version: 1,
+            data: json!({"request_id":"x","admission":"queued"}),
+        }])
+        .unwrap();
+    drop(store);
+    let conn = rusqlite::Connection::open(db.join("kernel.db")).unwrap();
+    assert_eq!(
+        conn.execute("UPDATE events SET data = '{' WHERE id = 'broken-input'", [])
+            .unwrap(),
+        1
+    );
+    drop(conn);
+
+    let recovered = Kernel::open(&db, replay.config(&dir)).unwrap();
+    replay.received(1).await;
+    replay.gate.add_permits(2);
+    idle(&recovered, &sid).await;
+    let receipt = recovered.input(&sid, "interrupted").await.unwrap().unwrap();
+    assert_consumed(&recovered, &sid, &receipt, "nextTurn").await;
+    assert_eq!(sent(&replay, UNDISPATCHED), vec![1]);
+    assert!(
+        recovered
+            .reader()
+            .await
+            .unwrap()
+            .delivered(&broken)
+            .is_err()
+    );
+    recovered.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_session_a_task_resumes_runs_its_carried_input_again_only_once() {
+    let replay = Replay::new().await;
+    let dir = TempDir::new().unwrap();
+    let db = dir.path().join("store");
+    let k = Kernel::open(&db, replay.config(&dir)).unwrap();
+    let parent = session(&k, &dir).await;
+    k.shutdown().await;
+    drop(k);
+    let (db, sid) = seed_undispatched(&replay, &dir, false, "running").await;
+    let mut store = plasma_store::Store::open(&db).unwrap();
+    store
+        .append(vec![plasma_store::NewEvent {
+            id: "resumed-task".into(),
+            aggregate_id: parent.clone(),
+            kind: kind::TASK_UPDATED.into(),
+            version: 1,
+            data: json!({"task": {
+                "id": "task-1", "parent_id": parent, "session_id": sid, "agent": "build",
+                "kind": "resumed", "title": "resumed", "prompt": "carry on", "model": null,
+                "background": true, "status": "running", "attempt": 1, "result": null,
+                "error": null, "created": 1, "updated": 1, "started": 1, "completed": null,
+            }}),
+        }])
+        .unwrap();
+    drop(store);
+
+    let recovered = Kernel::open(&db, replay.config(&dir)).unwrap();
+    replay.received(1).await;
+    replay.gate.add_permits(4);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while recovered.tasks(&parent).await.unwrap()[0].status == "running" {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    idle(&recovered, &sid).await;
+    assert_eq!(sent(&replay, UNDISPATCHED), vec![1]);
+    let receipt = recovered.input(&sid, "interrupted").await.unwrap().unwrap();
+    assert_consumed(&recovered, &sid, &receipt, "nextTurn").await;
+    recovered.shutdown().await;
 }
 
 #[derive(Debug, Default)]
