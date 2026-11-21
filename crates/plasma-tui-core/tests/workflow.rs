@@ -83,6 +83,83 @@ fn stale_task_snapshot_does_not_restore_a_completed_agent() -> Test {
     Ok(())
 }
 
+#[test]
+fn a_terminal_step_wins_a_same_millisecond_running_task() -> Test {
+    let events = fixture_events("workflow.jsonl")?;
+    let step = |state: &str| {
+        serde_json::json!({
+            "step": {
+                "runID": "wfr_1", "id": "step_2", "parentID": "step_1", "kind": "task",
+                "title": "Implement", "state": state, "attempt": 2, "taskID": "tsk_1",
+                "time": { "created": 2000.0, "updated": 4000.0, "started": 2100.0, "completed": 4000.0 }
+            }
+        })
+    };
+    let task = serde_json::json!({
+        "task": {
+            "id": "tsk_1", "title": "Implement", "parentID": "ses_1",
+            "sessionID": "ses_child", "status": "running", "dependencies": [],
+            "background": true, "workflow": { "runID": "wfr_1", "stepID": "step_2" },
+            "time": { "created": 2000.0, "updated": 4000.0, "started": 2100.0 }
+        }
+    });
+    for (terminal, expected) in [
+        ("completed", RowState::Completed),
+        ("failed", RowState::Failed),
+        ("cancelled", RowState::Cancelled),
+    ] {
+        for step_first in [true, false] {
+            let mut state = ready();
+            apply_type(&mut state, &events, "workflow.run.updated")?;
+            let writes = [
+                ("evt_step", "workflow.step.updated", step(terminal)),
+                ("evt_task", "task.updated", task.clone()),
+            ];
+            for (id, kind, data) in if step_first {
+                [writes[0].clone(), writes[1].clone()]
+            } else {
+                [writes[1].clone(), writes[0].clone()]
+            } {
+                common::send_json(&mut state, id, kind, 4000.0, data)?;
+            }
+            assert_eq!(
+                state.workflow.projection().agents[0].state,
+                expected,
+                "{terminal}, step first: {step_first}"
+            );
+        }
+    }
+    let mut state = ready();
+    apply_type(&mut state, &events, "workflow.run.updated")?;
+    common::send_json(
+        &mut state,
+        "evt_step",
+        "workflow.step.updated",
+        4000.0,
+        step("running"),
+    )?;
+    common::send_json(
+        &mut state,
+        "evt_task",
+        "task.updated",
+        4000.0,
+        serde_json::json!({
+            "task": {
+                "id": "tsk_1", "title": "Implement", "parentID": "ses_1",
+                "sessionID": "ses_child", "status": "waiting", "dependencies": [],
+                "background": true, "workflow": { "runID": "wfr_1", "stepID": "step_2" },
+                "time": { "created": 2000.0, "updated": 4000.0, "started": 2100.0 }
+            }
+        }),
+    )?;
+    assert_eq!(
+        state.workflow.projection().agents[0].state,
+        RowState::Waiting,
+        "a running step still shows its task's finer state on a tie"
+    );
+    Ok(())
+}
+
 fn task(
     id: &str,
     parent: &str,

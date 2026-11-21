@@ -2167,8 +2167,10 @@ fn row_state(step: &WorkflowStep, task: Option<&TaskInfo>) -> RowState {
     };
     // Both writes are authoritative for their entity: the newest one describes
     // the row while the step waits on the task, and the step's verdict wins once
-    // it settles.
-    if task.time.updated >= step.time.updated {
+    // it settles, also when both carry the same millisecond.
+    if task.time.updated > step.time.updated
+        || task.time.updated == step.time.updated && !step_finished(step.state)
+    {
         return task_state(task.status);
     }
     from_step
