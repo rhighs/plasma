@@ -1251,3 +1251,24 @@ async fn chat_tool_calls_sharing_an_index_stay_apart() -> Test {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn usage_in_the_chunk_of_an_error_frame_is_still_yielded() -> Test {
+    let body = "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3}}\n\ndata: {\"error\":{\"message\":\"boom\",\"code\":\"server_error\"}}\n\n";
+    let (out, _) = replay(Wire::OpenaiChat, vec![body.as_bytes().to_vec()], &request()).await?;
+    assert!(
+        matches!(
+            out.as_slice(),
+            [
+                Ok(Delta::Usage(Usage {
+                    input: 7,
+                    output: 3,
+                    ..
+                })),
+                Err(_)
+            ]
+        ),
+        "{out:?}"
+    );
+    Ok(())
+}

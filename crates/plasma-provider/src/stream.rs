@@ -100,6 +100,7 @@ pub async fn stream(
         sse: Decoder::default(),
         wire: wire::State::new(cell.wire),
         out: VecDeque::new(),
+        err: None,
         idle,
         done: false,
         started,
@@ -142,6 +143,7 @@ struct Run {
     sse: Decoder,
     wire: wire::State,
     out: VecDeque<Delta>,
+    err: Option<Error>,
     idle: Duration,
     done: bool,
     started: Instant,
@@ -151,6 +153,9 @@ async fn next(mut run: Run) -> Option<(Result<Delta, Error>, Run)> {
     loop {
         if let Some(d) = run.out.pop_front() {
             return Some((Ok(d), run));
+        }
+        if let Some(err) = run.err.take() {
+            return Some((Err(err), run));
         }
         if run.done {
             log::debug!(target: "plasma_provider::diagnostics", "{}", json!({"event": "provider.stream_finished", "elapsed_ms": run.started.elapsed().as_millis()}));
@@ -169,7 +174,7 @@ async fn next(mut run: Run) -> Option<(Result<Delta, Error>, Run)> {
             };
             log::warn!(target: "plasma_provider::diagnostics", "{}", json!({"event": "provider.stream_failed", "kind": kind, "elapsed_ms": run.started.elapsed().as_millis()}));
             run.done = true;
-            return Some((Err(err), run));
+            run.err = Some(err);
         }
     }
 }
