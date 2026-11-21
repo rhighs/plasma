@@ -2352,6 +2352,7 @@ fn connected(state: &mut AppState) -> Vec<Effect> {
     if !state.connection.connect() {
         return Vec::new();
     }
+    state.transcript.remove_notices(CONNECTION_LOST);
     resync(state)
 }
 

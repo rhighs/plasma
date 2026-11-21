@@ -798,6 +798,11 @@ fn reconnect_freezes_timers_clears_live_and_refetches() -> Test {
             Effect::FetchModelSelection,
         ]
     );
+    assert_eq!(
+        notices(&state),
+        0,
+        "the line is gone once the stream is back"
+    );
     // Resume: the clock advances again.
     update(&mut state, Msg::Tick { now: 10000.0 });
     assert_eq!(state.elapsed_ms(1000.0), 9000.0);

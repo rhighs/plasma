@@ -1266,6 +1266,14 @@ impl Transcript {
         );
     }
 
+    pub fn remove_notices(&mut self, text: &str) {
+        for session in self.sessions.values_mut() {
+            session.messages.retain(
+                |message| !matches!(&message.kind, MessageKind::Notice { text: found } if found == text),
+            );
+        }
+    }
+
     pub fn remove(&mut self, session_id: &str, message_id: &str) -> Option<TranscriptMessage> {
         let session = self.sessions.get_mut(session_id)?;
         session.hidden.remove(message_id);
