@@ -136,6 +136,16 @@ An `[[aclp]]` entry binds one [ACLP](https://github.com/superaligned-to/aclp) se
 | `token_env` | Name of an environment variable holding the bearer token. ACLP forbids keeping credentials in configuration, so there is no token key. A missing variable is a startup error: a request hook that silently went away would stop guarding. |
 | `token_file` | Path of a mode 0600 file holding the bearer token (`~/` is your home), instead of `token_env`. The file holds the token; the config holds only its path. |
 
+One entry has one `delivery`, so a server that answers some events as requests and takes others as notifications, such as a local memory server on loopback (no token needed), is registered twice:
+
+```sh
+plasma aclp add memory http://127.0.0.1:8788/aclp --event input.submitted --delivery request --global
+plasma aclp add memory-observe http://127.0.0.1:8788/aclp --event session.started --event session.ended --event tool.finished --delivery notification --global
+plasma aclp test memory
+```
+
+`memory` is a request entry: the kernel waits for its reply to `input.submitted`, and the context it returns reaches the model for that prompt. `memory-observe` is a notification entry for events the server only takes as notifications; asking for `--delivery request` on one of those (for example `session.started`) is refused with `request delivery needs a blocking boundary`. Notifications are acknowledged on admission only (HTTP 202), which does not say the server stored anything. `plasma aclp test <name>` reads `/.well-known/aclp` and runs the handshake against the running server.
+
 A malformed entry is an error naming the file. `plasma aclp` edits the file without touching other text, and `/aclp enable|disable` applies changes to a running server; other edits apply after `plasma stop` and `plasma`. See [extensions](extensions.md#aclp-servers) and the [CLI reference](cli.md).
 
 ## MCP servers
