@@ -1541,16 +1541,16 @@ impl AppState {
             return Vec::new();
         };
         let visible = self.overlays.reasoning_visible(session_id);
+        // Inline mode has already written earlier rows to scrollback, so
+        // only fullscreen can fold later calls into them.
+        if self.settings.compact_tools() && self.screen == crate::config::ScreenMode::Fullscreen {
+            return self.transcript.grouped_blocks(session_id, visible);
+        }
         let mut blocks = self.transcript.blocks(session_id, visible);
         if self.screen == crate::config::ScreenMode::Inline && self.awaiting_input(session_id) {
             for block in &mut blocks {
                 std::sync::Arc::make_mut(block).complete = false;
             }
-        }
-        // Inline mode has already written earlier rows to scrollback, so
-        // only fullscreen can fold later calls into them.
-        if self.settings.compact_tools() && self.screen == crate::config::ScreenMode::Fullscreen {
-            return crate::transcript::group_tools(blocks);
         }
         blocks
     }

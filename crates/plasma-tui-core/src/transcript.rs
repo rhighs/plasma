@@ -890,9 +890,20 @@ pub struct Transcript {
 /// at. Every frame reads the blocks; only changed messages are projected
 /// again, so tool output is not joined and parsed per frame.
 #[derive(Default)]
-struct BlockCache(std::sync::Mutex<BlockMap>);
+struct BlockCache(
+    std::sync::Mutex<BlockMap>,
+    std::sync::Mutex<Option<Grouped>>,
+);
 
 type BlockMap = HashMap<String, [HashMap<String, (u64, Vec<Arc<Block>>)>; 2]>;
+
+/// The last merged tool runs and the blocks they were merged from.
+struct Grouped {
+    session_id: String,
+    reasoning_visible: bool,
+    input: Vec<Arc<Block>>,
+    output: Vec<Arc<Block>>,
+}
 
 impl Clone for BlockCache {
     fn clone(&self) -> Self {
@@ -1679,6 +1690,37 @@ impl Transcript {
         blocks
     }
 
+    /// [`Self::blocks`] with the tool runs of each answer joined. The merged
+    /// runs are rebuilt only when a block changes, so a frame does not clone
+    /// every tool output again.
+    pub fn grouped_blocks(&self, session_id: &str, reasoning_visible: bool) -> Vec<Arc<Block>> {
+        let blocks = self.blocks(session_id, reasoning_visible);
+        let mut cache = match self.blocks.1.lock() {
+            Ok(cache) => cache,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if let Some(last) = cache.as_ref()
+            && last.session_id == session_id
+            && last.reasoning_visible == reasoning_visible
+            && last.input.len() == blocks.len()
+            && last
+                .input
+                .iter()
+                .zip(&blocks)
+                .all(|(a, b)| Arc::ptr_eq(a, b))
+        {
+            return last.output.clone();
+        }
+        let output = group_tools(blocks.clone());
+        *cache = Some(Grouped {
+            session_id: session_id.to_string(),
+            reasoning_visible,
+            input: blocks,
+            output: output.clone(),
+        });
+        output
+    }
+
     /// The startup/session-switch page: the newest 50 messages plus the whole
     /// current turn, with an omission count when older history exists.
     pub fn emit_recent(&self, session_id: &str, reasoning_visible: bool) -> Emission {
@@ -1738,38 +1780,47 @@ impl Transcript {
 /// with nothing shown between them, into one run under the first one's id.
 pub fn group_tools(blocks: Vec<Arc<Block>>) -> Vec<Arc<Block>> {
     let mut out: Vec<Arc<Block>> = Vec::with_capacity(blocks.len());
+    let mut run: Option<Block> = None;
     for block in blocks {
-        let joined = match (out.last().map(|last| &last.kind), &block.kind) {
-            (Some(BlockKind::ToolRun(prev)), BlockKind::ToolRun(next)) => {
-                let mut calls = prev.calls.clone();
-                calls.extend(next.calls.iter().cloned());
-                out.last().map(|last| Block {
-                    id: last.id.clone(),
-                    kind: BlockKind::ToolRun(ToolRunBlock {
-                        calls,
-                        live: prev.live || next.live,
-                        complete: prev.complete && next.complete,
-                        started: prev.started.or(next.started),
-                        completed: next.completed,
-                    }),
-                    complete: last.complete && block.complete,
-                    version: last
-                        .version
-                        .wrapping_mul(1_000_003)
-                        .wrapping_add(block.version),
-                })
-            }
-            _ => None,
+        if let (Some(run), BlockKind::ToolRun(next)) = (run.as_mut(), &block.kind) {
+            join(run, &block, next);
+            continue;
+        }
+        out.extend(run.take().map(Arc::new));
+        let BlockKind::ToolRun(next) = &block.kind else {
+            out.push(block);
+            continue;
         };
-        match joined {
-            Some(joined) => {
-                out.pop();
-                out.push(Arc::new(joined));
+        match out.pop() {
+            Some(prev) if matches!(prev.kind, BlockKind::ToolRun(_)) => {
+                let mut first = Arc::unwrap_or_clone(prev);
+                join(&mut first, &block, next);
+                run = Some(first);
+            }
+            Some(prev) => {
+                out.push(prev);
+                out.push(block);
             }
             None => out.push(block),
         }
     }
+    out.extend(run.map(Arc::new));
     out
+}
+
+fn join(run: &mut Block, block: &Block, next: &ToolRunBlock) {
+    if let BlockKind::ToolRun(prev) = &mut run.kind {
+        prev.calls.extend(next.calls.iter().cloned());
+        prev.live |= next.live;
+        prev.complete &= next.complete;
+        prev.started = prev.started.or(next.started);
+        prev.completed = next.completed;
+    }
+    run.complete &= block.complete;
+    run.version = run
+        .version
+        .wrapping_mul(1_000_003)
+        .wrapping_add(block.version);
 }
 
 fn message_blocks(message: &TranscriptMessage, reasoning_visible: bool) -> Vec<Block> {

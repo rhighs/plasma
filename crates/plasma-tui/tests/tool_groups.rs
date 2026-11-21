@@ -6,8 +6,9 @@ mod common;
 use common as fixture;
 use plasma_tui::theme::{ColorTier, GlyphTier, Theme};
 use plasma_tui::transcript::{self, Renderer};
-use plasma_tui_core::{AppState, BlockKind};
+use plasma_tui_core::{AppState, Block, BlockKind};
 use serde_json::json;
+use std::sync::Arc;
 
 fn rows(state: &AppState, renderer: &mut Renderer) -> Vec<String> {
     let plan = renderer.plan(&state.blocks(), &[], false, 5_000.0, 100);
@@ -168,5 +169,55 @@ fn a_click_on_the_summary_row_opens_and_closes_the_run() -> Result<(), String> {
     let closed = click(&mut renderer)?;
     assert!(!closed.iter().any(|l| l.contains("pwd")), "{closed:#?}");
     assert!(closed.iter().any(|l| l.contains(summary)), "{closed:#?}");
+    Ok(())
+}
+
+fn steps(count: usize) -> Vec<plasma_protocol::SessionMessage> {
+    let mut messages = vec![fixture::user("u1", "go", 900.0)];
+    for step in 0..count {
+        let at = 1_000.0 + step as f64 * 10.0;
+        let calls = (0..3).map(|k| {
+            let id = format!("c{step}_{k}");
+            fixture::tool_completed(&id, "shell", json!({ "command": "ls" }), "x", at, at + 1.0)
+        });
+        messages.push(fixture::assistant(
+            &format!("a{step}"),
+            at,
+            at + 5.0,
+            calls.collect(),
+        ));
+    }
+    messages
+}
+
+fn joined_run(state: &AppState) -> Result<(Arc<Block>, usize), String> {
+    let blocks = state.blocks();
+    let runs: Vec<&Arc<Block>> = blocks
+        .iter()
+        .filter(|block| matches!(block.kind, BlockKind::ToolRun(_)))
+        .collect();
+    match runs.as_slice() {
+        [run] => match &run.kind {
+            BlockKind::ToolRun(joined) => Ok((Arc::clone(run), joined.calls.len())),
+            _ => Err("not a run".to_string()),
+        },
+        other => Err(format!("{} runs", other.len())),
+    }
+}
+
+#[test]
+fn joined_runs_are_built_once_per_change_not_once_per_frame() -> Result<(), String> {
+    let mut state = fixture::ready();
+    fixture::load(&mut state, steps(150));
+    let (first, calls) = joined_run(&state)?;
+    assert_eq!(calls, 450);
+    for _ in 0..3 {
+        let (frame, _) = joined_run(&state)?;
+        assert!(Arc::ptr_eq(&first, &frame), "a frame rebuilt the run");
+    }
+    fixture::load(&mut state, steps(151));
+    let (grown, calls) = joined_run(&state)?;
+    assert_eq!(calls, 453);
+    assert!(!Arc::ptr_eq(&first, &grown));
     Ok(())
 }
