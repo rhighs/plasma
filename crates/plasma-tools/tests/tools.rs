@@ -1122,56 +1122,6 @@ async fn grep_stops_walking_once_the_result_cap_is_reached() -> R {
     Ok(())
 }
 
-/// The walk blocks in `open()` on `z/.gitignore`. A search that waits for the
-/// walk never returns; one with a deadline returns what it found and says so.
-#[cfg(unix)]
-#[tokio::test]
-async fn glob_and_grep_return_partial_results_when_the_walk_blocks() -> R {
-    plasma_tools::set_walk_wait(Duration::from_millis(500));
-    let dir = tempfile::tempdir()?;
-    std::fs::write(dir.path().join("a.txt"), "marker\n")?;
-    std::fs::create_dir(dir.path().join("z"))?;
-    let pipe = dir.path().join("z/.gitignore");
-    assert!(
-        std::process::Command::new("mkfifo")
-            .arg(&pipe)
-            .status()?
-            .success()
-    );
-    let c = ctx(dir.path(), Rules::default(), answer(Reply::Deny(None)).0);
-    for (tool, args) in [
-        ("glob", json!({ "pattern": "*.txt" })),
-        ("grep", json!({ "pattern": "marker" })),
-    ] {
-        let start = Instant::now();
-        let res = tokio::time::timeout(Duration::from_secs(10), run(tool, args, &c)).await;
-        let took = start.elapsed();
-        let output = match res {
-            Ok(res) => res?,
-            Err(_) => {
-                drop(
-                    std::fs::OpenOptions::new()
-                        .read(true)
-                        .write(true)
-                        .open(&pipe)?,
-                );
-                return Err(format!("{tool} never returned").into());
-            }
-        };
-        assert!(took < Duration::from_secs(5), "{tool} took {took:?}");
-        assert!(output.text.contains("a.txt"), "{}", output.text);
-        assert!(output.text.contains("walk timed out at"), "{}", output.text);
-        assert_eq!(output.metadata["timed_out"], true);
-    }
-    drop(
-        std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&pipe)?,
-    );
-    Ok(())
-}
-
 #[tokio::test]
 async fn shell_streams_output_and_reports_exits_signals_and_timeouts() -> R {
     let dir = tempfile::tempdir()?;

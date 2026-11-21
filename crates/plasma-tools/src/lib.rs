@@ -29,7 +29,6 @@ use tokio_util::sync::CancellationToken;
 pub use fs::{Change, restore};
 pub use permission::{Action, Rule, Rules, default_action};
 #[doc(hidden)]
-pub use search::set_walk_wait;
 pub use web::Web;
 pub use websearch::{Provider, Search};
 

@@ -1,5 +1,4 @@
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -16,17 +15,7 @@ const MAX_HITS: usize = 100;
 const MAX_FILE: u64 = 5 * 1024 * 1024;
 const LINE_CHARS: usize = 200;
 
-static WALK_WAIT_MS: AtomicU64 = AtomicU64::new(20_000);
-
-#[doc(hidden)]
-pub fn set_walk_wait(wait: Duration) {
-    let ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
-    WALK_WAIT_MS.store(ms, Ordering::Relaxed);
-}
-
-fn walk_wait() -> Duration {
-    Duration::from_millis(WALK_WAIT_MS.load(Ordering::Relaxed))
-}
+const WALK_WAIT: Duration = Duration::from_secs(20);
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -47,6 +36,10 @@ pub(crate) struct GlobArgs {
 }
 
 pub(crate) async fn glob(args: GlobArgs, ctx: &Ctx) -> Result<Output, Error> {
+    glob_within(args, ctx, WALK_WAIT).await
+}
+
+async fn glob_within(args: GlobArgs, ctx: &Ctx, wait: Duration) -> Result<Output, Error> {
     let t = resolve(ctx, args.path.as_deref().unwrap_or("."));
     check(ctx, "glob", &t.subject, t.outside).await?;
     let matcher = matcher(&args.pattern, true)?;
@@ -54,7 +47,7 @@ pub(crate) async fn glob(args: GlobArgs, ctx: &Ctx) -> Result<Output, Error> {
     let (dir, subject) = (t.path, t.subject);
     log::debug!("glob walk root {}", dir.display());
     let found = Arc::new(Mutex::new((Vec::new(), String::new())));
-    let stuck = bounded(&ctx.cancel, found.clone(), move |found| {
+    let stuck = bounded(&ctx.cancel, wait, found.clone(), move |found| {
         for entry in walk(&dir) {
             if cancel.is_cancelled() {
                 return Err(Error::Cancelled);
@@ -95,6 +88,10 @@ pub(crate) struct GrepArgs {
 }
 
 pub(crate) async fn grep(args: GrepArgs, ctx: &Ctx) -> Result<Output, Error> {
+    grep_within(args, ctx, WALK_WAIT).await
+}
+
+async fn grep_within(args: GrepArgs, ctx: &Ctx, wait: Duration) -> Result<Output, Error> {
     let t = resolve(ctx, args.path.as_deref().unwrap_or("."));
     check(ctx, "grep", &t.subject, t.outside).await?;
     let re = RegexBuilder::new(&args.pattern)
@@ -149,7 +146,7 @@ pub(crate) async fn grep(args: GrepArgs, ctx: &Ctx) -> Result<Output, Error> {
     'files: loop {
         let next = tokio::select! {
             () = ctx.cancel.cancelled() => return Err(Error::Cancelled),
-            next = tokio::time::timeout(walk_wait(), rx.recv()) => next,
+            next = tokio::time::timeout(wait, rx.recv()) => next,
         };
         let Ok(next) = next else {
             stuck = true;
@@ -287,6 +284,7 @@ fn spawn(f: impl FnOnce() + Send + 'static) -> Result<(), Error> {
 /// what it had found. True when the deadline passed.
 async fn bounded<S: Send + 'static>(
     cancel: &tokio_util::sync::CancellationToken,
+    wait: Duration,
     state: Arc<Mutex<S>>,
     work: impl FnOnce(&Mutex<S>) -> Result<(), Error> + Send + 'static,
 ) -> Result<bool, Error> {
@@ -296,10 +294,80 @@ async fn bounded<S: Send + 'static>(
     })?;
     tokio::select! {
         () = cancel.cancelled() => Err(Error::Cancelled),
-        res = tokio::time::timeout(walk_wait(), rx) => match res {
+        res = tokio::time::timeout(wait, rx) => match res {
             Ok(Ok(res)) => res.map(|()| false),
             Ok(Err(err)) => Err(Error::Failed(err.to_string())),
             Err(_) => Ok(true),
         },
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::time::Instant;
+
+    use super::*;
+    use crate::Reply;
+
+    type R = Result<(), Box<dyn std::error::Error>>;
+
+    #[tokio::test]
+    async fn glob_and_grep_return_partial_results_when_the_walk_blocks() -> R {
+        let dir = tempfile::tempdir()?;
+        std::fs::write(dir.path().join("a.txt"), "marker\n")?;
+        std::fs::create_dir(dir.path().join("z"))?;
+        let pipe = dir.path().join("z/.gitignore");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&pipe)
+                .status()?
+                .success()
+        );
+        let ctx = Ctx {
+            root: dir.path().to_path_buf(),
+            cwd: dir.path().to_path_buf(),
+            rules: Rules::default(),
+            cancel: tokio_util::sync::CancellationToken::new(),
+            ask: Arc::new(|_| Box::pin(async { Reply::Deny(None) })),
+            out: None,
+            read: None,
+            web: Arc::default(),
+        };
+        let wait = Duration::from_millis(500);
+        let limit = Duration::from_secs(10);
+        let start = Instant::now();
+        let globbed = tokio::time::timeout(
+            limit,
+            glob_within(
+                serde_json::from_value(json!({ "pattern": "*.txt" }))?,
+                &ctx,
+                wait,
+            ),
+        )
+        .await;
+        let grepped = tokio::time::timeout(
+            limit,
+            grep_within(
+                serde_json::from_value(json!({ "pattern": "marker" }))?,
+                &ctx,
+                wait,
+            ),
+        )
+        .await;
+        let took = start.elapsed();
+        drop(
+            std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&pipe)?,
+        );
+        for (tool, res) in [("glob", globbed), ("grep", grepped)] {
+            let output = res.map_err(|_| format!("{tool} never returned"))??;
+            assert!(output.text.contains("a.txt"), "{}", output.text);
+            assert!(output.text.contains("walk timed out at"), "{}", output.text);
+            assert_eq!(output.metadata["timed_out"], true);
+        }
+        assert!(took < Duration::from_secs(5), "took {took:?}");
+        Ok(())
     }
 }
