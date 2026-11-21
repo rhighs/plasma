@@ -3,7 +3,7 @@ use std::time::Duration;
 use futures_util::StreamExt;
 use plasma_provider::{
     Auth, Cell, Clear, Delta, Effort, Error, Finish, Key, Message, ModelRequest, Part, Reasoning,
-    Role, Tool, Usage, Wire, http_client, parse_cell, stream,
+    Role, Style, Tool, Usage, Wire, http_client, parse_cell, stream,
 };
 use serde_json::{Value, json};
 mod common;
@@ -57,6 +57,7 @@ fn request() -> ModelRequest {
                         id: "c0".into(),
                         name: "read".into(),
                         input: json!({ "path": "b" }),
+                        extra: None,
                     },
                 ],
             },
@@ -101,16 +102,20 @@ async fn replay(
     chunks: Vec<Vec<u8>>,
     req: &ModelRequest,
 ) -> Result<Sent, Box<dyn std::error::Error>> {
+    replay_styled(wire, Style::Default, chunks, req).await
+}
+
+async fn replay_styled(
+    wire: Wire,
+    style: Style,
+    chunks: Vec<Vec<u8>>,
+    req: &ModelRequest,
+) -> Result<Sent, Box<dyn std::error::Error>> {
     let (url, server) = serve(SSE_HEAD, chunks, Duration::ZERO).await?;
     let key = Key::new("sk-test");
-    let s = stream(
-        &http_client()?,
-        &cell(wire, &format!("{url}/v1")),
-        Some(&key),
-        req,
-        IDLE,
-    )
-    .await?;
+    let mut cell = cell(wire, &format!("{url}/v1"));
+    cell.reasoning.style = style;
+    let s = stream(&http_client()?, &cell, Some(&key), req, IDLE).await?;
     let out = s.collect().await;
     Ok((out, server.await??))
 }
@@ -889,6 +894,7 @@ fn step(thought: &str, signature: Option<&str>, id: &str) -> [Message; 2] {
                     id: id.into(),
                     name: "read".into(),
                     input: json!({ "path": "b" }),
+                    extra: None,
                 },
             ],
         },
@@ -1121,6 +1127,45 @@ async fn chat_done_without_a_finish_reason_is_a_truncated_stream() -> Test {
             .any(|d| matches!(d, Ok(Delta::ToolEnd { .. } | Delta::Finish(_)))),
         "{out:?}"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn chat_tool_call_extra_content_comes_back_verbatim_on_the_next_request() -> Test {
+    let extra = json!({ "google": { "thought_signature": "c2lnLTE=" } });
+    let call = json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c0","type":"function","extra_content":extra,"function":{"name":"read","arguments":"{\"path\":\"b\"}"}}]}}]});
+    let data = format!(
+        "data: {call}\n\ndata: {{\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"tool_calls\"}}]}}\n\ndata: [DONE]\n\n"
+    );
+    let (out, _) = replay(Wire::OpenaiChat, vec![data.into_bytes()], &request()).await?;
+    let got = ok(out)?.into_iter().find_map(|d| match d {
+        Delta::ToolExtra { idx, extra } => Some((idx, extra)),
+        _ => None,
+    });
+    assert_eq!(got, Some((0, extra.clone())));
+
+    let mut req = request();
+    for part in req.messages.iter_mut().flat_map(|m| &mut m.parts) {
+        if let Part::ToolCall { extra: e, .. } = part {
+            *e = Some(extra.clone());
+        }
+    }
+    let body = sent(Wire::OpenaiChat, &req).await?;
+    let calls: Vec<_> = body["messages"]
+        .as_array()
+        .ok_or("no messages")?
+        .iter()
+        .flat_map(|m| m["tool_calls"].as_array().into_iter().flatten())
+        .collect();
+    assert_eq!(calls.len(), 1, "{body}");
+    assert_eq!(calls[0]["extra_content"], extra, "{body}");
+    for wire in [Wire::Anthropic, Wire::OpenaiResponses] {
+        let body = sent(wire, &req).await?;
+        assert!(
+            !body.to_string().contains("thought_signature"),
+            "{wire:?}: {body}"
+        );
+    }
     Ok(())
 }
 

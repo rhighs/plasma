@@ -102,7 +102,9 @@ fn part(p: &Part) -> Option<Value> {
             json!({ "type": "thinking", "thinking": text, "signature": signature.as_ref()? })
         }
         Part::Redacted(data) => json!({ "type": "redacted_thinking", "data": data }),
-        Part::ToolCall { id, name, input } => {
+        Part::ToolCall {
+            id, name, input, ..
+        } => {
             json!({ "type": "tool_use", "id": id, "name": name, "input": input })
         }
         Part::ToolResult {

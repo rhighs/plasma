@@ -106,6 +106,7 @@ fn render(msgs: &[plasma_store::Message], clear: bool, model: &str) -> Vec<Messa
                             .filter(|v| v.is_object())
                             .cloned()
                             .unwrap_or_else(|| json!({})),
+                        extra: p.data.get("extra").filter(|_| own).cloned(),
                     });
                     results.push(Part::ToolResult {
                         id,

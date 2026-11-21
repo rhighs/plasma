@@ -17,7 +17,9 @@ pub(super) fn body(req: &ModelRequest) -> Value {
     for (i, m) in req.messages.iter().enumerate() {
         let text = joined_text(&m.parts);
         let items = m.parts.iter().filter_map(|p| match p {
-            Part::ToolCall { id, name, input } => Some(json!({
+            Part::ToolCall {
+                id, name, input, ..
+            } => Some(json!({
                 "type": "function_call",
                 "call_id": id,
                 "name": name,

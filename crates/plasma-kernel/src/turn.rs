@@ -1685,6 +1685,7 @@ impl Kernel {
             id: id("shell"),
             name: "shell".into(),
             args: String::new(),
+            extra: None,
         };
         let mut input = json!({ "command": command });
         if background {
@@ -1802,6 +1803,7 @@ impl Kernel {
             id: id("call"),
             name: agent::NAME.into(),
             args: String::new(),
+            extra: None,
         };
         let input = json!({ "description": agent, "prompt": text });
         self.append(vec![
@@ -1986,6 +1988,7 @@ impl Kernel {
             id: id("call"),
             name: "shell".to_owned(),
             args: json!({ "command": cmd }).to_string(),
+            extra: None,
         };
         let mut input = json!({ "command": cmd });
         let d = self
@@ -2299,13 +2302,11 @@ fn tool_part(
     status: &str,
     output: Option<&str>,
 ) -> NewEvent {
-    part(
-        sid,
-        mid,
-        &format!("tool:{}", c.id),
-        "tool",
-        json!({ "call_id": c.id, "name": c.name, "input": input, "status": status, "output": output }),
-    )
+    let mut data = json!({ "call_id": c.id, "name": c.name, "input": input, "status": status, "output": output });
+    if let Some(extra) = &c.extra {
+        data["extra"] = extra.clone();
+    }
+    part(sid, mid, &format!("tool:{}", c.id), "tool", data)
 }
 
 #[cfg(test)]

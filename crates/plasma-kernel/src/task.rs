@@ -846,21 +846,20 @@ fn answer_pending_calls(store: &mut plasma_store::Store, resume: &[Task]) -> Res
             let Some((mid, p)) = at.map(|i| pending.remove(i)) else {
                 continue;
             };
+            let mut data = json!({
+                "call_id": call_of(p),
+                "name": "agent",
+                "input": p.data["input"],
+                "status": "completed",
+                "output": t.background_note(),
+            });
+            if let Some(extra) = p.data.get("extra") {
+                data["extra"] = extra.clone();
+            }
             evs.push(ev(
                 parent,
                 kind::MESSAGE_PART_UPDATED,
-                json!({
-                    "message_id": mid,
-                    "id": p.id,
-                    "kind": "tool",
-                    "data": {
-                        "call_id": call_of(p),
-                        "name": "agent",
-                        "input": p.data["input"],
-                        "status": "completed",
-                        "output": t.background_note(),
-                    },
-                }),
+                json!({ "message_id": mid, "id": p.id, "kind": "tool", "data": data }),
             ));
         }
     }

@@ -28,6 +28,8 @@ pub struct Call {
     pub id: String,
     pub name: String,
     pub args: String,
+    /// What the provider attached to the call; see [`Part::ToolCall`].
+    pub extra: Option<Value>,
 }
 
 impl Call {
@@ -90,7 +92,16 @@ impl Step {
                 id,
                 name,
                 args: String::new(),
+                extra: None,
             }),
+            Delta::ToolExtra { idx, extra } => {
+                if let Some(c) = usize::try_from(idx)
+                    .ok()
+                    .and_then(|i| self.calls.get_mut(i))
+                {
+                    c.extra = Some(extra);
+                }
+            }
             Delta::ToolArgs { idx, fragment } => {
                 if let Some(c) = usize::try_from(idx)
                     .ok()
@@ -116,6 +127,7 @@ impl Step {
             id: c.id.clone(),
             name: c.name.clone(),
             input: c.input(),
+            extra: c.extra.clone(),
         }));
         Message {
             role: Role::Assistant,

@@ -71,6 +71,9 @@ pub enum Part {
         id: String,
         name: String,
         input: Value,
+        /// What a chat provider attached to the call, sent back as it came:
+        /// Gemini's `extra_content` with the call's `thought_signature`.
+        extra: Option<Value>,
     },
     ToolResult {
         id: String,
@@ -181,6 +184,7 @@ pub enum Delta {
     Redacted(String),
     ToolStart { idx: u32, id: String, name: String },
     ToolArgs { idx: u32, fragment: String },
+    ToolExtra { idx: u32, extra: Value },
     ToolEnd { idx: u32 },
     Usage(Usage),
     Finish(Finish),

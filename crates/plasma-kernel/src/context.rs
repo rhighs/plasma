@@ -89,7 +89,9 @@ impl Kernel {
             .iter()
             .flat_map(|m| &m.parts)
             .filter_map(|p| match p {
-                Part::ToolCall { id, name, input } => Some((id.as_str(), (name.as_str(), input))),
+                Part::ToolCall {
+                    id, name, input, ..
+                } => Some((id.as_str(), (name.as_str(), input))),
                 _ => None,
             })
             .collect();

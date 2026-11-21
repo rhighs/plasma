@@ -3889,6 +3889,46 @@ async fn interleaved_thinking_blocks_replay_in_order_across_tool_results_and_res
 }
 
 #[tokio::test]
+async fn a_chat_tool_calls_extra_content_replays_across_steps_and_restart() -> Test {
+    let e = env()?;
+    let extra = json!({ "google": { "thought_signature": "c2lnLTE=" } });
+    let mut first = tool("call_1", "shell", json!({ "command": "true" }));
+    first.chunks[0] = chunk(
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","extra_content":extra,"function":{"name":"shell","arguments":"{\"command\":\"true\"}"}}]}}]}),
+    );
+    let replayed = |body: &Value| -> Vec<Value> {
+        body["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|m| m["tool_calls"].as_array().into_iter().flatten())
+            .map(|c| c["extra_content"].clone())
+            .collect()
+    };
+    let allow = |mut c: Config| -> Result<Config, Box<dyn std::error::Error>> {
+        c.rules = Rules::new(vec![Rule::new("*", "*", Action::Allow)?]);
+        Ok(c)
+    };
+
+    let (url, bodies) = serve(vec![first, text("ok")]).await?;
+    let (k, sid, mut rx) = open(&e, allow(cfg(&e.data, &url))?).await?;
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
+    let b = bodies_of(&bodies)?;
+    assert_eq!(b.len(), 2);
+    assert_eq!(replayed(&b[1]), vec![extra.clone()]);
+    k.shutdown().await;
+    drop(k);
+
+    let (url, bodies) = serve(vec![text("again")]).await?;
+    let k = Kernel::open(&e.data, allow(cfg(&e.data, &url))?)?;
+    let mut rx = k.subscribe();
+    turn(&k, &mut rx, &sid, "r2", "more").await?;
+    assert_eq!(replayed(&bodies_of(&bodies)?[0]), [extra]);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn cache_marks_and_the_system_prompt_stay_stable_across_a_four_step_turn() -> Test {
     let e = env()?;
     workspace(&e)?;

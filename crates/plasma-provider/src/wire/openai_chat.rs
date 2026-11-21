@@ -56,11 +56,22 @@ pub(super) fn body(req: &ModelRequest, style: Style) -> Value {
                     .parts
                     .iter()
                     .filter_map(|p| match p {
-                        Part::ToolCall { id, name, input } => Some(json!({
-                            "id": id,
-                            "type": "function",
-                            "function": { "name": name, "arguments": input.to_string() },
-                        })),
+                        Part::ToolCall {
+                            id,
+                            name,
+                            input,
+                            extra,
+                        } => {
+                            let mut call = json!({
+                                "id": id,
+                                "type": "function",
+                                "function": { "name": name, "arguments": input.to_string() },
+                            });
+                            if let Some(x) = extra {
+                                call["extra_content"] = x.clone();
+                            }
+                            Some(call)
+                        }
                         _ => None,
                     })
                     .collect();
@@ -276,10 +287,17 @@ impl State {
                     name: text(tc, "/function/name").to_owned(),
                 });
             }
+            let Some((_, idx, _)) = self.open.iter().rfind(|(i, ..)| *i == provider_idx) else {
+                continue;
+            };
+            if let Some(extra) = tc.get("extra_content").filter(|x| x.is_object()) {
+                out.push_back(Delta::ToolExtra {
+                    idx: *idx,
+                    extra: extra.clone(),
+                });
+            }
             let frag = text(tc, "/function/arguments");
-            if let Some((_, idx, _)) = self.open.iter().rfind(|(i, ..)| *i == provider_idx)
-                && !frag.is_empty()
-            {
+            if !frag.is_empty() {
                 out.push_back(Delta::ToolArgs {
                     idx: *idx,
                     fragment: frag.to_owned(),
