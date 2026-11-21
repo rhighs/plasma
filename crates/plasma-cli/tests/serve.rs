@@ -995,6 +995,32 @@ fn a_gone_server_is_replaced_while_the_tui_runs() -> R {
     Ok(())
 }
 
+/// A stopping server removes its registration before it lets go of the store.
+/// A server started in between exits with nothing to serve, and the launcher
+/// has to start another once the store is free.
+#[test]
+fn a_launch_during_a_shutdown_ends_with_a_live_server() -> R {
+    let env = Env::new()?;
+    std::fs::create_dir_all(env.data())?;
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(env.data().join("kernel.lock"))?;
+    lock.lock()?;
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(3500));
+        drop(lock);
+    });
+    let (handshake, err) = env.launch_and_leave(&env.root.join("w"), "a")?;
+    release.join().map_err(|_| "the lock holder panicked")?;
+    assert!(!err.contains("did not start"), "{err}");
+    let r = env.reg()?;
+    assert!(alive(r.pid) && answers(&r));
+    assert_eq!(handshake["endpoint"]["url"], r.url);
+    Ok(())
+}
+
 #[test]
 fn force_stop_refuses_a_pid_reused_after_the_registration() -> R {
     let env = Env::new()?;

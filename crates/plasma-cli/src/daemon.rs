@@ -212,22 +212,22 @@ async fn spawn(l: &Loaded, yolo: bool) -> Result<Reg, String> {
     {
         out = open_log().map_err(|e| format!("{}: {e}", log.display()))?;
     }
-    let err = out.try_clone().map_err(|e| e.to_string())?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let mut cmd = std::process::Command::new(exe);
-    cmd.args(["serve", "--detached"]);
-    if yolo {
-        cmd.arg("--yolo");
-    }
-    let mut child = cmd
-        .stdin(Stdio::null())
-        .stdout(out)
-        .stderr(err)
-        .spawn()
-        .map_err(|e| format!("cannot start the server: {e}"))?;
-    let deadline = Instant::now() + READY;
+    let launch = || {
+        let mut cmd = std::process::Command::new(&exe);
+        cmd.args(["serve", "--detached"]);
+        if yolo {
+            cmd.arg("--yolo");
+        }
+        cmd.stdin(Stdio::null())
+            .stdout(out.try_clone().map_err(|e| e.to_string())?)
+            .stderr(out.try_clone().map_err(|e| e.to_string())?)
+            .spawn()
+            .map_err(|e| format!("cannot start the server: {e}"))
+    };
+    let mut child = launch()?;
+    let mut deadline = Instant::now() + READY;
     let mut exited = false;
-    let mut deadline = deadline;
     loop {
         if let Some(r) = live(&reg).await {
             std::thread::spawn(move || {
@@ -236,9 +236,15 @@ async fn spawn(l: &Loaded, yolo: bool) -> Result<Reg, String> {
             return Ok(r);
         }
         if !exited && let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-            exited = true;
-            if !status.success() {
-                deadline = deadline.min(Instant::now() + Duration::from_secs(3));
+            if status.success() && Instant::now() < deadline {
+                // Exit 0 means another process held the store. Its registration
+                // is not there yet, or is already gone while it shuts down.
+                child = launch()?;
+            } else {
+                exited = true;
+                if !status.success() {
+                    deadline = deadline.min(Instant::now() + Duration::from_secs(3));
+                }
             }
         }
         if Instant::now() >= deadline {
