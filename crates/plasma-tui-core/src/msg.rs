@@ -149,12 +149,17 @@ pub enum Msg {
         session_id: String,
         forms: Vec<FormInfo>,
     },
-    /// A permission or form read failed without a snapshot.
+    /// A permission or form read failed without a snapshot. `retryable`
+    /// failed on the transport, so the active session is read again soon.
     QueueReadFailed {
         generation: u64,
         session_id: String,
         forms: bool,
+        retryable: bool,
     },
+    /// A session, message, task or active-set read failed on the transport:
+    /// the active session is read again after a delay, a few times.
+    ReadRetry,
     /// A task list response.
     TasksLoaded {
         session_id: String,

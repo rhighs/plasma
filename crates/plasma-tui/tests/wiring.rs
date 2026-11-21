@@ -1018,59 +1018,125 @@ async fn inspect_context_decode_failure_is_scoped_to_the_session() -> Test {
     Ok(())
 }
 
-#[tokio::test]
-async fn background_reads_against_an_unreachable_server_report_nothing() -> Test {
-    let url = {
-        let listener = TcpListener::bind("127.0.0.1:0")?;
-        format!("http://{}", listener.local_addr()?)
-    };
-    let client = Client::new(Endpoint::parse(&url)?)?;
-    let sid = || "ses_1".to_string();
-    let reads = vec![
-        Effect::FetchSession { session_id: sid() },
-        Effect::FetchMessages {
-            session_id: sid(),
-            limit: 10,
-            cursor: None,
-            generation: 0,
-        },
-        Effect::FetchPermissions {
-            generation: 0,
-            session_id: sid(),
-        },
-        Effect::FetchForms {
-            session_id: sid(),
-            generation: 0,
-        },
-        Effect::FetchTasks { session_id: sid() },
-        Effect::FetchWorkflow {
-            run_id: "run_1".to_string(),
-        },
-        Effect::FetchLocation,
-        Effect::FetchConfig,
-        Effect::FetchSkillSettings,
-    ];
-    for effect in reads {
+enum Want {
+    Reread,
+    Quiet,
+    Failed,
+    Queue { forms: bool, retryable: bool },
+}
+
+async fn settles(client: &Client, reads: Vec<(Effect, Want)>) -> Test {
+    for (effect, want) in reads {
         let name = format!("{effect:?}");
-        let forms = match effect {
-            Effect::FetchPermissions { .. } => Some(false),
-            Effect::FetchForms { .. } => Some(true),
-            _ => None,
-        };
-        let msg = execute(&client, None, effect).await;
-        let silent = match (&msg, forms) {
-            (Msg::ActionCompleted, None) => true,
+        let msg = execute(client, None, effect).await;
+        let settled = match (&msg, &want) {
+            (Msg::ReadRetry, Want::Reread)
+            | (Msg::ActionCompleted, Want::Quiet)
+            | (Msg::ActionFailed { .. }, Want::Failed) => true,
             (
                 Msg::QueueReadFailed {
                     session_id,
                     generation: 0,
                     forms,
+                    retryable,
                 },
-                Some(expected),
-            ) => session_id == "ses_1" && *forms == expected,
+                Want::Queue {
+                    forms: want_forms,
+                    retryable: want_retryable,
+                },
+            ) => session_id == "ses_1" && forms == want_forms && retryable == want_retryable,
             _ => false,
         };
-        assert!(silent, "{name} produced {msg:?}");
+        assert!(settled, "{name} produced {msg:?}");
     }
+    Ok(())
+}
+
+fn rereads(retryable: bool) -> Vec<(Effect, Want)> {
+    let sid = || "ses_1".to_string();
+    let read = || {
+        if retryable {
+            Want::Reread
+        } else {
+            Want::Failed
+        }
+    };
+    let queue = |forms| Want::Queue { forms, retryable };
+    vec![
+        (Effect::FetchSession { session_id: sid() }, read()),
+        (
+            Effect::FetchMessages {
+                session_id: sid(),
+                limit: 10,
+                cursor: None,
+                generation: 0,
+            },
+            read(),
+        ),
+        (
+            Effect::FetchPermissions {
+                generation: 0,
+                session_id: sid(),
+            },
+            queue(false),
+        ),
+        (
+            Effect::FetchForms {
+                session_id: sid(),
+                generation: 0,
+            },
+            queue(true),
+        ),
+        (Effect::FetchTasks { session_id: sid() }, read()),
+        (
+            Effect::FetchActive { generation: 0 },
+            if retryable { Want::Reread } else { Want::Quiet },
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn transport_failures_of_background_reads_ask_for_a_reread() -> Test {
+    let url = {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        format!("http://{}", listener.local_addr()?)
+    };
+    let client = Client::new(Endpoint::parse(&url)?)?;
+    let mut reads = rereads(true);
+    reads.extend([
+        (
+            Effect::FetchWorkflow {
+                run_id: "run_1".to_string(),
+            },
+            Want::Quiet,
+        ),
+        (Effect::FetchLocation, Want::Quiet),
+        (Effect::FetchConfig, Want::Quiet),
+        (Effect::FetchSkillSettings, Want::Quiet),
+    ]);
+    settles(&client, reads).await
+}
+
+#[tokio::test]
+async fn server_errors_of_background_reads_ask_for_a_reread() -> Test {
+    let (url, handle) = serve_responses(vec![
+        (
+            "503 Service Unavailable",
+            json!({ "message": "restarting" })
+        );
+        6
+    ])?;
+    let client = Client::new(Endpoint::parse(&url)?)?;
+    settles(&client, rereads(true)).await?;
+    assert_eq!(recorded(handle)?.len(), 6);
+    Ok(())
+}
+
+#[tokio::test]
+async fn rejected_background_reads_are_not_reread() -> Test {
+    let (url, handle) = serve_responses(vec![("400 Bad Request", json!({ "message": "no" })); 6])?;
+    let client = Client::new(Endpoint::parse(&url)?)?;
+    settles(&client, rereads(false)).await?;
+    assert_eq!(recorded(handle)?.len(), 6);
     Ok(())
 }

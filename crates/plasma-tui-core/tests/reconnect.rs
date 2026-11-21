@@ -493,6 +493,7 @@ fn tree_and_task_responses_share_pending_queue_reads_until_they_settle() -> Test
                 session_id: "ses_leaf".into(),
                 generation,
                 forms,
+                retryable: false,
             },
         );
     }

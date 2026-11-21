@@ -46,6 +46,9 @@ pub struct Connection {
     resync_pending: bool,
     invalid_known_payload: bool,
     resynced_at: Option<f64>,
+    read_retries: u32,
+    read_failed_at: f64,
+    reread_at: Option<f64>,
 }
 
 impl Default for Connection {
@@ -61,6 +64,9 @@ impl Default for Connection {
             resync_pending: false,
             invalid_known_payload: false,
             resynced_at: None,
+            read_retries: 0,
+            read_failed_at: 0.0,
+            reread_at: None,
         }
     }
 }
@@ -115,6 +121,8 @@ impl Connection {
         if !was_connected {
             self.resync_pending = false;
             self.invalid_known_payload = false;
+            self.read_retries = 0;
+            self.reread_at = None;
             self.seen.forget_live();
         }
         !was_connected
@@ -181,11 +189,44 @@ impl Connection {
         }
         self.resync_pending = false;
         self.resynced_at = Some(self.now);
+        self.reread_at = None;
+        true
+    }
+
+    /// Note that a background read failed on the transport. One reread is
+    /// scheduled after a delay that doubles with each failure in a row, at
+    /// most `READ_RETRY_LIMIT` times; a failure `READ_RETRY_RESET_MS` after
+    /// the last starts over. A dropped stream rereads on reconnect instead.
+    pub(crate) fn lose_read(&mut self) {
+        if self.status != ConnectionStatus::Connected || self.reread_at.is_some() {
+            return;
+        }
+        if self.now - self.read_failed_at >= READ_RETRY_RESET_MS {
+            self.read_retries = 0;
+        }
+        if self.read_retries >= READ_RETRY_LIMIT {
+            return;
+        }
+        self.reread_at = Some(self.now + READ_RETRY_BASE_MS * f64::from(1u32 << self.read_retries));
+        self.read_retries += 1;
+        self.read_failed_at = self.now;
+    }
+
+    pub(crate) fn take_reread(&mut self) -> bool {
+        if self.status != ConnectionStatus::Connected
+            || self.reread_at.is_none_or(|at| self.now < at)
+        {
+            return false;
+        }
+        self.reread_at = None;
         true
     }
 }
 
 const RESYNC_INTERVAL_MS: f64 = 1000.0;
+const READ_RETRY_LIMIT: u32 = 5;
+const READ_RETRY_BASE_MS: f64 = 1000.0;
+const READ_RETRY_RESET_MS: f64 = 60_000.0;
 
 /// Durable IDs are persisted and never repeat. Live IDs count from 1 in every
 /// server process, so a new connection forgets them.

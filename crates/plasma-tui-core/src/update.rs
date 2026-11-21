@@ -127,6 +127,9 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             if state.connection.take_resync() {
                 effects.extend(resync(state));
             } else {
+                if state.connection.take_reread() {
+                    effects.extend(reread(state));
+                }
                 effects.extend(reconcile_inputs(state, false));
             }
             effects
@@ -459,6 +462,7 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             session_id,
             generation,
             forms,
+            retryable,
         } => {
             let pending = if forms {
                 &mut state.requests.pending_forms
@@ -466,6 +470,13 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 &mut state.requests.pending_permissions
             };
             finish_queue_read(pending, &session_id, generation);
+            if retryable {
+                state.connection.lose_read();
+            }
+            Vec::new()
+        }
+        Msg::ReadRetry => {
+            state.connection.lose_read();
             Vec::new()
         }
         Msg::TasksLoaded { session_id, tasks } => {
@@ -2348,23 +2359,34 @@ fn resync(state: &mut AppState) -> Vec<Effect> {
     let mut effects = refetch_active(state);
     effects.push(Effect::FetchModelSelection);
     effects.extend(reconcile_inputs(state, true));
-    // A request in another session may have been answered while the stream
-    // was down; its reply event is lost, so re-read every queue still held.
-    let active = state.active_session.clone();
-    let others: Vec<String> = state
-        .requests
-        .sessions()
-        .into_iter()
-        .filter(|session_id| Some(*session_id) != active.as_deref())
-        .map(str::to_string)
-        .collect();
-    for session_id in others {
+    effects.extend(refetch_held_queues(state));
+    effects
+}
+
+/// A background read failed: read what the active session shows again, without
+/// the resets a lost event warrants.
+fn reread(state: &mut AppState) -> Vec<Effect> {
+    state.requests.invalidate_reads();
+    let mut effects = refetch_active(state);
+    effects.extend(refetch_held_queues(state));
+    effects
+}
+
+/// A request in another session may have been answered while the stream was
+/// down; its reply event is lost, so re-read every queue still held.
+fn refetch_held_queues(state: &AppState) -> Vec<Effect> {
+    let active = state.active_session.as_deref();
+    let mut effects = Vec::new();
+    for session_id in state.requests.sessions() {
+        if Some(session_id) == active {
+            continue;
+        }
         effects.push(Effect::FetchPermissions {
             generation: state.requests.generation(),
-            session_id: session_id.clone(),
+            session_id: session_id.to_string(),
         });
         effects.push(Effect::FetchForms {
-            session_id,
+            session_id: session_id.to_string(),
             generation: state.requests.generation(),
         });
     }

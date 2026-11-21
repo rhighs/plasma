@@ -379,7 +379,7 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
         Effect::FetchSession { session_id } => client
             .session(&session_id)
             .await
-            .map_or_else(read_failed, |info| Msg::SessionLoaded(Box::new(info))),
+            .map_or_else(reread_failed, |info| Msg::SessionLoaded(Box::new(info))),
         // A best-effort state read: an older server without the route keeps
         // the event-driven state and is not reported as a failed action.
         // A failed lookup leaves the popup on agents and references; it is
@@ -396,15 +396,18 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 directory: list.location.directory,
                 entries: list.data,
             }),
-        Effect::FetchActive { generation } => {
-            client
-                .active_sessions()
-                .await
-                .map_or(Msg::ActionCompleted, |sessions| Msg::ActiveLoaded {
-                    sessions,
-                    generation,
-                })
-        }
+        Effect::FetchActive { generation } => client.active_sessions().await.map_or_else(
+            |error| {
+                if error.is_retryable() {
+                    return Msg::ReadRetry;
+                }
+                Msg::ActionCompleted
+            },
+            |sessions| Msg::ActiveLoaded {
+                sessions,
+                generation,
+            },
+        ),
         Effect::FetchMessages {
             session_id,
             limit,
@@ -430,7 +433,7 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                         message: error.to_string(),
                     };
                 }
-                Err(error) => return read_failed(error),
+                Err(error) => return reread_failed(error),
             };
             let mut messages = page.data;
             messages.reverse();
@@ -459,10 +462,11 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 requests,
                 generation,
             },
-            Err(_) => Msg::QueueReadFailed {
+            Err(error) => Msg::QueueReadFailed {
                 session_id,
                 generation,
                 forms: false,
+                retryable: error.is_retryable(),
             },
         },
         Effect::FetchForms {
@@ -474,16 +478,22 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
                 forms,
                 generation,
             },
-            Err(_) => Msg::QueueReadFailed {
+            Err(error) => Msg::QueueReadFailed {
                 session_id,
                 generation,
                 forms: true,
+                retryable: error.is_retryable(),
             },
         },
-        Effect::FetchTasks { session_id } => client
-            .tasks(&session_id)
-            .await
-            .map_or_else(read_failed, |tasks| Msg::TasksLoaded { session_id, tasks }),
+        Effect::FetchTasks { session_id } => {
+            client
+                .tasks(&session_id)
+                .await
+                .map_or_else(reread_failed, |tasks| Msg::TasksLoaded {
+                    session_id,
+                    tasks,
+                })
+        }
         Effect::FetchWorkflows { session_id } => client.workflows(&session_id).await.map_or_else(
             |error| Msg::CatalogFailed {
                 part: CatalogPart::Workflows,
@@ -1418,6 +1428,13 @@ fn failed(message: String) -> Msg {
 fn read_failed(error: plasma_protocol::Error) -> Msg {
     if error.is_retryable() {
         return Msg::ActionCompleted;
+    }
+    failed(error.to_string())
+}
+
+fn reread_failed(error: plasma_protocol::Error) -> Msg {
+    if error.is_retryable() {
+        return Msg::ReadRetry;
     }
     failed(error.to_string())
 }
