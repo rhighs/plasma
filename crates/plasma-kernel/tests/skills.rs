@@ -845,7 +845,11 @@ fn what_you_own_is_read_before_a_repository_can_use_up_the_scan_limits() -> Test
     let idx = t.index(&t.root.join("repo"));
     let n = names(&idx);
     assert!(n.contains(&"mine") && n.contains(&"own"), "{n:?}");
-    let kept: Vec<&str> = n.iter().copied().filter(|n| n.starts_with('c')).collect();
+    let kept: Vec<&str> = n
+        .iter()
+        .copied()
+        .filter(|n| n.starts_with('c') && *n != "cascade")
+        .collect();
     assert_eq!(kept.len(), 3_998);
     let first: Vec<String> = (0..kept.len()).map(|i| format!("c{i:04}")).collect();
     assert_eq!(kept, first, "the cut keeps the first names, in order");

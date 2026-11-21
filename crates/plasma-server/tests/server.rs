@@ -2555,20 +2555,21 @@ async fn skills_list_run_by_slash_and_turn_off_over_http() -> Test {
         [
             Some("bundled"),
             Some("bundled"),
+            Some("bundled"),
             Some("project"),
             Some("project"),
             Some("project"),
             Some("plugin")
         ]
     );
-    let agent = &skills[2];
+    let agent = &skills[3];
     assert_eq!(
         (agent.name.as_str(), agent.user_invocable),
         ("agent-only", false)
     );
     assert!(agent.autoinvoke);
-    assert_eq!(skills[5].plugin.as_deref(), Some("kit"));
-    assert_eq!(skills[5].args.as_deref(), Some("[where]"));
+    assert_eq!(skills[6].plugin.as_deref(), Some("kit"));
+    assert_eq!(skills[6].args.as_deref(), Some("[where]"));
     assert!(skills[0].user_invocable && !skills[0].autoinvoke);
 
     let mut ev = h.events().await?;

@@ -7575,16 +7575,14 @@ async fn a_background_agent_fails_when_its_turn_cannot_open_a_reader() -> Test {
     Ok(())
 }
 
-/// Corrupts the session's own creation record as its prompt is queued, so
-/// the turn that prompt starts cannot read the session before `turn.started`.
-/// `scope` is a further condition on the new row.
+/// Makes the store refuse the first message of a turn, so the turn fails
+/// before `turn.started`. `scope` is a further condition on the new row.
 fn corrupt_on_prompt(scope: &str) -> String {
     format!(
-        "CREATE TRIGGER corrupt_session AFTER INSERT ON events
-         WHEN NEW.type = 'prompt.queued' {scope}
+        "CREATE TRIGGER corrupt_session BEFORE INSERT ON events
+         WHEN NEW.type = 'message.created' AND json_extract(NEW.data, '$.role') = 'user' {scope}
          BEGIN
-             UPDATE events SET data = '{{'
-             WHERE aggregate_id = NEW.aggregate_id AND type = 'session.created';
+             SELECT RAISE(ABORT, 'disk I/O error');
          END;"
     )
 }
@@ -7837,11 +7835,6 @@ async fn a_prompt_rejected_before_its_turn_started_is_not_replayed_after_a_resta
     let (url, bodies) = serve(vec![text("replayed"), text("answer")]).await?;
     let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
     let db = store_sql(&e, "")?;
-    let created: String = db.query_row(
-        "SELECT data FROM events WHERE type = 'session.created' AND aggregate_id = ?1",
-        [&sid],
-        |r| r.get(0),
-    )?;
     db.execute_batch(&corrupt_on_prompt(""))?;
     turn(&k, &mut rx, &sid, "r1", "lost").await?;
     let receipt = k.input(&sid, "r1").await?.ok_or("no receipt")?;
@@ -7849,10 +7842,6 @@ async fn a_prompt_rejected_before_its_turn_started_is_not_replayed_after_a_resta
     k.shutdown().await;
     drop(k);
     db.execute_batch("DROP TRIGGER corrupt_session")?;
-    db.execute(
-        "UPDATE events SET data = ?1 WHERE type = 'session.created' AND aggregate_id = ?2",
-        [&created, &sid],
-    )?;
 
     let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
     k.prompt(&sid, "r2", "again").await?;
