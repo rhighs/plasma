@@ -11,6 +11,7 @@ use plasma_workflow as wf;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::workflow::Mode;
 use crate::{Kernel, id};
 
 pub(crate) const NAME: &str = "workflow";
@@ -170,7 +171,7 @@ impl Kernel {
                 None,
                 inp.args,
                 replay,
-                true,
+                Mode::Cascade,
             )
             .await
             .map_err(fail)?;

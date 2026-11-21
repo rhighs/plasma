@@ -354,6 +354,12 @@ enum Cmd {
     Stop,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Forget {
+    Deleted,
+    Released,
+}
+
 #[derive(Default)]
 struct Run {
     queue: VecDeque<Job>,
@@ -813,7 +819,7 @@ impl Kernel {
             .append(vec![ev(sid, kind::SESSION_DELETED, json!({}))])
             .await;
         self.runs().remove(sid);
-        self.forget(sid, true);
+        self.forget(sid, Forget::Deleted);
         deleted?;
         self.emit(
             sid,
@@ -844,10 +850,10 @@ impl Kernel {
             }
             runs.remove(sid);
         }
-        self.forget(sid, false);
+        self.forget(sid, Forget::Released);
     }
 
-    fn forget(&self, sid: &str, deleted: bool) {
+    fn forget(&self, sid: &str, why: Forget) {
         self.inner
             .mcp_seen
             .lock()
@@ -855,7 +861,7 @@ impl Kernel {
             .remove(sid);
         self.resource_state().forget(sid);
         let mut notes = self.notes();
-        if deleted || notes.get(sid).is_some_and(notify::Notes::idle) {
+        if why == Forget::Deleted || notes.get(sid).is_some_and(notify::Notes::idle) {
             notes.remove(sid);
         }
     }

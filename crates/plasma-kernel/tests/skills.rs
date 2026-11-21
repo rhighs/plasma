@@ -674,7 +674,13 @@ fn frontmatter_flags_decide_who_may_invoke_a_skill() -> Test {
         "---\nname: \"oops\ndisable-model-invocation: true\n---\nBody wins.",
     )?;
     let idx = t.index(&t.root);
-    let model: Vec<&str> = idx.loadable(true, false).map(|s| s.name.as_str()).collect();
+    let model: Vec<&str> = idx
+        .loadable(skills::Listing {
+            models: true,
+            cascade: false,
+        })
+        .map(|s| s.name.as_str())
+        .collect();
     assert_eq!(model, ["broken", "model-only", "open"]);
     let user: Vec<&str> = idx
         .skills
@@ -744,7 +750,13 @@ fn the_listing_keeps_every_name_and_drops_descriptions_from_the_end_over_budget(
         "---\ndescription: gamma text\n---\nX",
     )?;
     let idx = t.index(&t.root);
-    let (d, _) = skills::spec(idx.loadable(true, false), 10_000);
+    let (d, _) = skills::spec(
+        idx.loadable(skills::Listing {
+            models: true,
+            cascade: false,
+        }),
+        10_000,
+    );
     assert!(
         d.contains("\n- a: alpha text when alpha\n- b: beta text\n- c: gamma text"),
         "{d}"
@@ -752,17 +764,29 @@ fn the_listing_keeps_every_name_and_drops_descriptions_from_the_end_over_budget(
     let head = "Load a skill: instructions for a task. Use one when the task matches its description. Skills:";
     let names_only = head.len() + "\n- a\n- b\n- c".len();
     let (tight, _) = skills::spec(
-        idx.loadable(true, false),
+        idx.loadable(skills::Listing {
+            models: true,
+            cascade: false,
+        }),
         names_only + ": alpha text when alpha".len(),
     );
     assert_eq!(
         tight,
         format!("{head}\n- a: alpha text when alpha\n- b\n- c")
     );
-    let (none, _) = skills::spec(idx.loadable(true, false), 0);
+    let (none, _) = skills::spec(
+        idx.loadable(skills::Listing {
+            models: true,
+            cascade: false,
+        }),
+        0,
+    );
     assert_eq!(none, format!("{head}\n…and 3 more"));
     let (names, _) = skills::spec(
-        idx.loadable(true, false),
+        idx.loadable(skills::Listing {
+            models: true,
+            cascade: false,
+        }),
         head.len() + "\n- a\n- b\n- c".len(),
     );
     assert_eq!(names, format!("{head}\n- a\n- b\n- c"));
@@ -780,7 +804,13 @@ fn names_count_against_the_listing_budget_and_the_rest_is_counted() -> Test {
     }
     let idx = t.index(&t.root);
     for budget in [130, 150, 400, 5_000] {
-        let (d, _) = skills::spec(idx.loadable(true, false), budget);
+        let (d, _) = skills::spec(
+            idx.loadable(skills::Listing {
+                models: true,
+                cascade: false,
+            }),
+            budget,
+        );
         assert!(d.len() <= budget, "{} chars over {budget}", d.len());
         let shown = d.matches("\n- n").count();
         match d.rsplit_once("\n…and ") {
@@ -791,7 +821,13 @@ fn names_count_against_the_listing_budget_and_the_rest_is_counted() -> Test {
             None => assert_eq!(shown, 10, "{d}"),
         }
     }
-    let (all, _) = skills::spec(idx.loadable(true, false), 5_000);
+    let (all, _) = skills::spec(
+        idx.loadable(skills::Listing {
+            models: true,
+            cascade: false,
+        }),
+        5_000,
+    );
     assert!(!all.contains("more") && all.contains("\n- n9: d"));
     Ok(())
 }
@@ -804,7 +840,13 @@ fn hidden_characters_never_reach_the_listing() -> Test {
         "---\ndescription: \"red\u{1b}[31m \u{200b}text\u{202e}\u{e0041}\"\nwhen_to_use: \"then\\u0007 now\"\n---\nX",
     )?;
     let idx = t.index(&t.root);
-    let (d, _) = skills::spec(idx.loadable(true, false), 5_000);
+    let (d, _) = skills::spec(
+        idx.loadable(skills::Listing {
+            models: true,
+            cascade: false,
+        }),
+        5_000,
+    );
     assert!(d.ends_with("\n- a: red[31m text then now"), "{d:?}");
     let mut s = idx.find("a").ok_or("no a")?.clone();
     s.description = "x\u{1b}[2Jy\u{0}z".into();
@@ -822,7 +864,13 @@ fn a_long_description_is_capped_at_1536_characters() -> Test {
         &format!("---\ndescription: {long}\n---\nX"),
     )?;
     let idx = t.index(&t.root);
-    let (d, _) = skills::spec(idx.loadable(true, false), 1_000_000);
+    let (d, _) = skills::spec(
+        idx.loadable(skills::Listing {
+            models: true,
+            cascade: false,
+        }),
+        1_000_000,
+    );
     let line = d.lines().last().ok_or("no line")?;
     assert_eq!(line.chars().count(), "- a: ".len() + 1536);
     Ok(())
@@ -967,7 +1015,7 @@ fn the_cascade_reference_is_listed_only_for_an_opted_in_turn() -> Test {
     let t = Tree::new()?;
     let idx = t.index(&t.root);
     let listed = |models, cascade| -> Vec<&str> {
-        idx.loadable(models, cascade)
+        idx.loadable(skills::Listing { models, cascade })
             .map(|s| s.name.as_str())
             .collect()
     };

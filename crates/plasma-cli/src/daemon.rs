@@ -279,7 +279,13 @@ async fn spawn(l: &Loaded, yolo: bool) -> Result<Reg, String> {
     Err(format!("the server did not start; see {}", log.display()))
 }
 
-pub async fn stop(l: &Loaded, force: bool) -> Result<u8, String> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Stop {
+    Graceful,
+    Force,
+}
+
+pub async fn stop(l: &Loaded, mode: Stop) -> Result<u8, String> {
     let reg = l.paths.registration();
     let file = read(&reg);
     let found = file
@@ -289,15 +295,15 @@ pub async fn stop(l: &Loaded, force: bool) -> Result<u8, String> {
         if file.is_some() {
             let _ = std::fs::remove_file(&reg);
         }
-        return stop_unregistered(l, force).await;
+        return stop_unregistered(l, mode).await;
     };
-    if !force && probe(&r.url, &r.password).await.is_err() {
+    if mode == Stop::Graceful && probe(&r.url, &r.password).await.is_err() {
         return Err(format!(
             "pid {pid} is alive but does not answer at {}; plasma stop --force kills it",
             r.url
         ));
     }
-    if force {
+    if mode == Stop::Force {
         use std::os::unix::fs::MetadataExt;
         let meta = std::fs::metadata(&reg).map_err(|e| format!("{}: {e}", reg.display()))?;
         if !owned(pid, r.started, meta.uid(), r.exe.as_deref()) {
@@ -307,7 +313,7 @@ pub async fn stop(l: &Loaded, force: bool) -> Result<u8, String> {
             ));
         }
     }
-    end(pid, force).await?;
+    end(pid, mode).await?;
     if read(&reg).is_some_and(|x| x.pid == Some(pid)) {
         let _ = std::fs::remove_file(&reg);
     }
@@ -315,16 +321,16 @@ pub async fn stop(l: &Loaded, force: bool) -> Result<u8, String> {
     Ok(0)
 }
 
-async fn end(pid: u32, force: bool) -> Result<(), String> {
+async fn end(pid: u32, mode: Stop) -> Result<(), String> {
     signal(
         pid,
-        if force {
+        if mode == Stop::Force {
             Signal::SIGKILL
         } else {
             Signal::SIGTERM
         },
     )?;
-    let deadline = Instant::now() + Duration::from_secs(if force { 5 } else { 15 });
+    let deadline = Instant::now() + Duration::from_secs(if mode == Stop::Force { 5 } else { 15 });
     while alive(pid) {
         if Instant::now() >= deadline {
             return Err(format!(
@@ -340,7 +346,7 @@ async fn end(pid: u32, force: bool) -> Result<(), String> {
 /// first) still holds the store and its lock names it, so it can be stopped
 /// and the next one can start. Only a program of the same name run by the same
 /// user is signalled.
-async fn stop_unregistered(l: &Loaded, force: bool) -> Result<u8, String> {
+async fn stop_unregistered(l: &Loaded, mode: Stop) -> Result<u8, String> {
     use std::os::unix::fs::MetadataExt;
     let Some(pid) = plasma_store::lock_holder(&l.paths.data).filter(|p| alive(*p)) else {
         println!("plasma: no server running");
@@ -358,7 +364,7 @@ async fn stop_unregistered(l: &Loaded, force: bool) -> Result<u8, String> {
             "pid {pid} holds the store but cannot be confirmed as a plasma of yours; not signalling it"
         ));
     }
-    end(pid, force).await?;
+    end(pid, mode).await?;
     println!("plasma: server stopped (pid {pid}, registration was gone)");
     Ok(0)
 }

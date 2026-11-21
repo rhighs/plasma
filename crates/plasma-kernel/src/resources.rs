@@ -85,13 +85,16 @@ impl FromStr for Min {
     }
 }
 
+/// Resource monitor configuration.
 #[derive(Debug, Clone)]
 pub struct Settings {
+    /// Whether the monitor runs.
     pub enabled: bool,
     /// Free space that makes a volume low; 10 GiB or 5% of it, whichever is smaller.
     pub disk: Option<Min>,
     /// Available memory that makes it low; 10% of physical memory.
     pub memory: Option<Min>,
+    /// How often the readings are taken.
     pub interval: Duration,
     /// Debug builds only: a JSON file of readings used in place of the real ones.
     pub fake: Option<PathBuf>,
@@ -326,7 +329,10 @@ fn dev_of(_: &Path) -> Option<u64> {
 
 /// The statvfs field widths differ between platforms.
 #[cfg(unix)]
-#[allow(clippy::useless_conversion)]
+#[expect(
+    clippy::useless_conversion,
+    reason = "statvfs field widths differ by platform"
+)]
 fn disk(p: &Path) -> Option<(u64, u64)> {
     let s = nix::sys::statvfs::statvfs(p).ok()?;
     let unit = u64::from(s.fragment_size());

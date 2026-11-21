@@ -44,15 +44,21 @@ const VERSION: &str = env!("PLASMA_VERSION");
 /// The version the server reports. Debug builds read it from the file named
 /// by `PLASMA_TEST_VERSION_FILE`, so a test can restart a server as another
 /// build.
-fn served_version() -> String {
-    if cfg!(debug_assertions)
-        && let Some(f) = std::env::var_os("PLASMA_TEST_VERSION_FILE")
-        && let Ok(v) = std::fs::read_to_string(f)
-        && !v.trim().is_empty()
-    {
-        return v.trim().to_owned();
+#[cfg(debug_assertions)]
+fn served_version() -> Result<String, String> {
+    let Some(f) = std::env::var_os("PLASMA_TEST_VERSION_FILE") else {
+        return Ok(VERSION.to_owned());
+    };
+    let v = std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.to_string_lossy()))?;
+    match v.trim() {
+        "" => Err(format!("{}: empty version", f.to_string_lossy())),
+        v => Ok(v.to_owned()),
     }
-    VERSION.to_owned()
+}
+
+#[cfg(not(debug_assertions))]
+fn served_version() -> Result<String, String> {
+    Ok(VERSION.to_owned())
 }
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -796,12 +802,13 @@ async fn start(l: &Loaded, port: u16, yolo: bool) -> Result<Option<Running>, Str
     cfg.buffer = l.buffer;
     cfg.max_agents = l.max_agents;
     cfg.resources = l.resources.clone();
-    if cfg!(debug_assertions) {
+    #[cfg(debug_assertions)]
+    {
         cfg.resources.fake = std::env::var_os("PLASMA_TEST_RESOURCES_FILE").map(PathBuf::from);
-        if let Some(ms) = std::env::var("PLASMA_TEST_RESOURCES_INTERVAL_MS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-        {
+        if let Ok(v) = std::env::var("PLASMA_TEST_RESOURCES_INTERVAL_MS") {
+            let ms = v
+                .parse()
+                .map_err(|e| format!("PLASMA_TEST_RESOURCES_INTERVAL_MS: {e}"))?;
             cfg.resources.interval = Duration::from_millis(ms);
         }
     }
@@ -831,7 +838,7 @@ async fn start(l: &Loaded, port: u16, yolo: bool) -> Result<Option<Running>, Str
     write_private(
         &registration,
         &toml::to_string(&RegFile {
-            version: &served_version(),
+            version: &served_version()?,
             url: &url,
             pid: std::process::id(),
             password: &password,
@@ -849,7 +856,7 @@ async fn start(l: &Loaded, port: u16, yolo: bool) -> Result<Option<Running>, Str
     let opts = Opts {
         dir: l.dir.clone(),
         password: password.clone(),
-        version: served_version(),
+        version: served_version()?,
         model: l.model.clone(),
         config: Some(l.paths.file()),
         cells: l.paths.cells(),
@@ -1229,12 +1236,12 @@ async fn serve(args: &[String]) -> Result<u8, String> {
 
 #[cfg(unix)]
 async fn stop(args: &[String]) -> Result<u8, String> {
-    let force = match args {
-        [] => false,
-        [f] if f == "--force" => true,
+    let mode = match args {
+        [] => daemon::Stop::Graceful,
+        [f] if f == "--force" => daemon::Stop::Force,
         _ => return Err("usage: plasma stop [--force]".into()),
     };
-    daemon::stop(&load()?, force).await
+    daemon::stop(&load()?, mode).await
 }
 
 #[cfg(not(unix))]

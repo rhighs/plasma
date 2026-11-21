@@ -45,7 +45,7 @@ async fn an_interrupted_call_reuses_its_worktree() -> Test {
     assert_eq!(first, again);
     assert!(again.path.join("half.txt").exists());
     assert_eq!(git(&work, &["worktree", "list"])?.lines().count(), 2);
-    assert!(settle(&again).await?);
+    assert_eq!(settle(&again).await?, Settled::Kept);
     assert!(again.path.exists());
     remove_run(&root, "wfr_1").await;
     assert!(!root.join("wfr_1").exists());
@@ -65,7 +65,7 @@ async fn a_commit_alone_keeps_the_worktree() -> Test {
     std::fs::write(wt.path.join("g.txt"), "g")?;
     git(&wt.path, &["add", "."])?;
     git(&wt.path, &["commit", "-q", "-m", "g"])?;
-    assert!(settle(&wt).await?);
+    assert_eq!(settle(&wt).await?, Settled::Kept);
     Ok(())
 }
 
@@ -80,7 +80,7 @@ async fn a_subdirectory_session_works_in_the_same_subdirectory_of_the_worktree()
     let wt = create(&root, &work.join("sub"), "wfr_3", "k:0").await?;
     assert_eq!(wt.dir, wt.path.join("sub"));
     assert!(wt.dir.join("x.txt").exists());
-    assert!(!settle(&wt).await?);
+    assert_eq!(settle(&wt).await?, Settled::Retired);
     assert!(!wt.path.exists());
     Ok(())
 }
@@ -111,7 +111,7 @@ async fn a_branch_left_without_its_worktree_is_reused_with_its_commits() -> Test
     let again = create(&root, &work, "wfr_5", "k:0").await?;
     assert_eq!(again, wt);
     assert_eq!(std::fs::read_to_string(wt.path.join("kept.txt"))?, "kept");
-    assert!(settle(&again).await?);
+    assert_eq!(settle(&again).await?, Settled::Kept);
     Ok(())
 }
 

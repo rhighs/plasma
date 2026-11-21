@@ -82,7 +82,7 @@ fn build_and_install(dir: &Path) -> Result<(), String> {
 async fn restart() -> Result<(), String> {
     let managed = crate::service::active_for_store().is_some();
     let l = crate::load()?;
-    crate::daemon::stop(&l, false).await?;
+    crate::daemon::stop(&l, crate::daemon::Stop::Graceful).await?;
     if managed {
         println!("plasma: the service is restarting the server on the new build");
     } else {

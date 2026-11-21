@@ -11,19 +11,24 @@ use tokio::sync::Mutex;
 /// Serializes git calls that write the shared repository: parallel agents add and remove worktrees at once.
 static LOCK: Mutex<()> = Mutex::const_new(());
 
+/// A git worktree and branch made for one agent call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Worktree {
+    /// The worktree root.
     pub path: PathBuf,
+    /// The branch checked out in it.
     pub branch: String,
     /// Where the agent works: the worktree path plus the session directory's offset in its repository.
     pub dir: PathBuf,
 }
 
 impl Worktree {
+    /// The `{ path, branch }` payload returned in the agent result.
     pub fn json(&self) -> Value {
         json!({ "path": self.path.display().to_string(), "branch": self.branch })
     }
 
+    /// The line naming the worktree, appended to the agent prompt.
     pub fn note(&self) -> String {
         format!("Worktree: {} (branch {})", self.path.display(), self.branch)
     }
@@ -140,16 +145,23 @@ async fn add(root: &Path, top: &Path, run: &str, wt: &Worktree) -> Result<(), St
     Ok(())
 }
 
-/// Retires the worktree when the agent changed nothing and committed nothing; true when it stays.
-pub async fn settle(wt: &Worktree) -> Result<bool, String> {
+/// Whether `settle` kept the worktree or retired it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Settled {
+    Kept,
+    Retired,
+}
+
+/// Retires the worktree when the agent changed nothing and committed nothing.
+pub async fn settle(wt: &Worktree) -> Result<Settled, String> {
     let status = git(&wt.path, &["status", "--porcelain"]).await?;
     let head = git(&wt.path, &["rev-parse", "HEAD"]).await?;
     let base = git(&wt.path, &["config", &base_key(&wt.branch)]).await?;
     if !status.is_empty() || head != base {
-        return Ok(true);
+        return Ok(Settled::Kept);
     }
     retire(&wt.path, &wt.branch, "").await;
-    Ok(false)
+    Ok(Settled::Retired)
 }
 
 /// Retires every worktree `run` kept: uncommitted work is committed to its branch, the worktree directory is

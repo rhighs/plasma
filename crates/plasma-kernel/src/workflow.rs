@@ -98,9 +98,7 @@ impl wf::Runner for Flow {
             };
             let r = run.await.map_err(|e| e.to_string());
             let kept = match &wt {
-                Some(w) => wf::worktree::settle(w)
-                    .await
-                    .unwrap_or(true)
+                Some(w) => (wf::worktree::settle(w).await != Ok(wf::worktree::Settled::Retired))
                     .then(|| w.clone()),
                 None => None,
             };
@@ -203,6 +201,12 @@ pub(crate) fn run_note(history: &[Event]) -> Option<Note> {
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mode {
+    Plain,
+    Cascade,
+}
+
 impl Kernel {
     /// Built-ins, then `workflows/` in every `.plasma` layer, outermost
     /// first, plus one error per file that does not parse.
@@ -238,7 +242,7 @@ impl Kernel {
         input: Option<String>,
         args: Option<Value>,
     ) -> Result<Detail> {
-        self.launch_workflow(sid, def, input, args, Vec::new(), false)
+        self.launch_workflow(sid, def, input, args, Vec::new(), Mode::Plain)
             .await
     }
 
@@ -251,7 +255,7 @@ impl Kernel {
         input: Option<String>,
         args: Option<Value>,
         replay: Vec<(String, Value)>,
-        cascade: bool,
+        mode: Mode,
     ) -> Result<Detail> {
         self.session(sid)?;
         let start = wf::Start {
@@ -270,7 +274,7 @@ impl Kernel {
             json!({ "run_id": start.run_id }),
         );
         let mut started = wf::started(&start);
-        if cascade {
+        if mode == Mode::Cascade {
             started.data["cascade"] = json!(true);
         }
         let mut evs = vec![link, started];

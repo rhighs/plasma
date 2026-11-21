@@ -73,7 +73,7 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::panic)]
+    #[expect(clippy::panic, reason = "the test raises a panic to check the report")]
     fn a_panic_report_names_the_thread_the_place_the_message_and_a_backtrace() {
         static SEEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
         let prev = std::panic::take_hook();

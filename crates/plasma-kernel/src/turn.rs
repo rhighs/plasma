@@ -657,7 +657,13 @@ impl Kernel {
         let idx = self.skills(Path::new(&s.directory));
         let (models, opted) = (self.skill_settings().model, self.opted(sid));
         idx.find(name)
-            .filter(|k| idx.loadable(models, opted).any(|l| l.name == k.name))
+            .filter(|k| {
+                idx.loadable(skills::Listing {
+                    models,
+                    cascade: opted,
+                })
+                .any(|l| l.name == k.name)
+            })
             .ok_or_else(|| fail(format!("no skill named {name} for the model")))?;
         self.apply_for_turn(sid, &skill::with_uses(&idx.skills, name));
         let rules = self
@@ -921,7 +927,12 @@ impl Kernel {
         let models = self.skill_settings().model;
         if (models || opted) && allows(skills::TOOL) {
             let idx = self.skills(Path::new(&s0.directory));
-            let mut listed = idx.loadable(models, opted).peekable();
+            let mut listed = idx
+                .loadable(skills::Listing {
+                    models,
+                    cascade: opted,
+                })
+                .peekable();
             if listed.peek().is_some() {
                 let (description, schema) = skills::spec(listed, self.skill_budget(s0));
                 tools.push(Tool {

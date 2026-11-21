@@ -147,6 +147,13 @@ pub struct Index {
     stamps: Vec<(PathBuf, Stamp)>,
 }
 
+/// Which kinds of skill the model may load.
+#[derive(Clone, Copy)]
+pub struct Listing {
+    pub models: bool,
+    pub cascade: bool,
+}
+
 impl Index {
     /// The skill `name` invokes, by its name or an alias, ignoring case.
     pub fn find(&self, name: &str) -> Option<&Skill> {
@@ -154,11 +161,11 @@ impl Index {
     }
 
     /// The skills the model may load: those it may load by itself when
-    /// `models`, and the cascade reference when `cascade`.
-    pub fn loadable(&self, models: bool, cascade: bool) -> impl Iterator<Item = &Skill> {
+    /// `load.models`, and the cascade reference when `load.cascade`.
+    pub fn loadable(&self, load: Listing) -> impl Iterator<Item = &Skill> {
         self.skills
             .iter()
-            .filter(move |s| (models && s.model) || (cascade && s.name == CASCADE))
+            .filter(move |s| (load.models && s.model) || (load.cascade && s.name == CASCADE))
     }
 
     /// Whether nothing the scan read has changed since.

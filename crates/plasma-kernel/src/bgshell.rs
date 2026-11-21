@@ -25,6 +25,12 @@ fn title(cmd: &str) -> String {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Launch {
+    Detached,
+    Handoff,
+}
+
 impl Kernel {
     pub(crate) fn shell_guard(&self, sid: &str, input: &Value) -> Option<ToolError> {
         let cmd = input.get("command")?.as_str()?;
@@ -33,7 +39,7 @@ impl Kernel {
     }
 
     pub(crate) async fn shell_bg(&self, sid: &str, input: Value, ctx: &Ctx) -> ToolResult {
-        self.start_shell_bg(sid, input, ctx, false).await
+        self.start_shell_bg(sid, input, ctx, Launch::Detached).await
     }
 
     pub(crate) async fn operator_shell_bg(&self, sid: &str, input: Value, ctx: &Ctx) -> ToolResult {
@@ -45,7 +51,7 @@ impl Kernel {
                 "This session cannot detach a shell command".into(),
             ));
         }
-        self.start_shell_bg(sid, input, ctx, true).await
+        self.start_shell_bg(sid, input, ctx, Launch::Handoff).await
     }
 
     /// Registers the task, then launches under the runs lock, so a delete or
@@ -56,7 +62,7 @@ impl Kernel {
         sid: &str,
         input: Value,
         ctx: &Ctx,
-        handoff: bool,
+        mode: Launch,
     ) -> ToolResult {
         let token = CancellationToken::new();
         let mut task = self.shell_task(sid, &input);
@@ -74,7 +80,7 @@ impl Kernel {
             let _ = tokio::fs::remove_file(&path).await;
             return Err(ToolError::Failed(e.to_string()));
         }
-        let bg = self.detach_shell(sid, handoff, || {
+        let bg = self.detach_shell(sid, mode, || {
             if token.is_cancelled() {
                 return Err(ToolError::Cancelled);
             }
@@ -105,7 +111,7 @@ impl Kernel {
     fn detach_shell<T>(
         &self,
         sid: &str,
-        handoff: bool,
+        mode: Launch,
         launch: impl FnOnce() -> Result<T, ToolError>,
     ) -> Result<T, ToolError> {
         // Interrupt and delete take this same lock to remove the turn token.
@@ -115,7 +121,7 @@ impl Kernel {
             return Err(ToolError::Cancelled);
         }
         let bg = launch()?;
-        if handoff {
+        if mode == Launch::Handoff {
             run.cancel = None;
         }
         Ok(bg)

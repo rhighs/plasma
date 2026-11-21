@@ -60,7 +60,6 @@ impl Ends {
         }
     }
 
-    /// A turn of `child` ended with `reason`.
     pub(crate) fn finished(&self, child: &str, reason: &str) {
         let Some(ws) = self.waiters().remove(child) else {
             return;
