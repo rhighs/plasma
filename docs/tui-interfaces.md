@@ -15,7 +15,7 @@ Both screens use the same fixed stack, top to bottom (`layout::viewport_layout`)
 
 | Region | Contents | Size |
 |---|---|---|
-| Agents | The main session and its live agent tree. An arrow marks the session being viewed. A running agent spins here and at its spawning call in the transcript; finished results stay in the transcript, not in the pinned list. Narrow rows hide token counts before elapsed time. | Up to 10 rows. |
+| Agents | The main session and its live agent tree. An arrow marks the session being viewed. A running agent spins here and at its spawning call in the transcript; finished results stay in the transcript, not in the pinned list. Each row shows `in`, the prompt of the agent's newest finished step with its cached part (the context it sent last, not a running sum), and `out`, its output across every step; `-` means the provider reported no usage. Narrow rows hide token counts before elapsed time. Workflow rows show `tok total`, which sums every step. | Up to 10 rows. |
 | Transcript | Fullscreen: the scrolled transcript. Inline: blocks that are not yet committed (the open turn, the newest tool run, and blocks held behind a pending request). | The rows that remain. |
 | Request zone | A pending permission or form, drawn inside the composer box with numbered choices. Permission keys: `1`/`a` allow once, `2`/`s` allow always, `3`/`d` or `esc` reject; form choices take their number, `0` dismisses. | Up to 10 rows, then it scrolls (`↑` `↓` `pgup` `pgdn`). |
 | Live line | One workflow line for the active session's run. See [workflows](workflows.md#the-live-line). | 1 row, only while a run is live and the viewport has more than 10 rows. |

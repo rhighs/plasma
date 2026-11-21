@@ -324,6 +324,67 @@ fn shown_usage(state: &plasma_tui_core::AppState) -> (Option<u64>, Option<u64>) 
 }
 
 #[test]
+fn a_long_subagent_shows_its_newest_prompt_and_all_its_output_under_that_label() {
+    let mut state = fixture::ready();
+    let mut task = fixture::task(
+        "task_a",
+        "ses_1",
+        "ses_a",
+        "explore",
+        TaskStatus::Running,
+        1_000.0,
+        2_000.0,
+    );
+    task.usage = Some(TaskUsage {
+        cost: 4.0,
+        tokens: TokenUsage {
+            input: 10_000_000.0,
+            output: 40_000.0,
+            reasoning: 0.0,
+            cache: TokenCache {
+                read: 0.0,
+                write: 0.0,
+            },
+        },
+        last_step_tokens: Some(TokenUsage {
+            input: 20_000.0,
+            output: 500.0,
+            reasoning: 0.0,
+            cache: TokenCache {
+                read: 100_000.0,
+                write: 0.0,
+            },
+        }),
+        last_step_seq: Some(400),
+    });
+    update(
+        &mut state,
+        Msg::TasksLoaded {
+            session_id: "ses_1".into(),
+            tasks: vec![task],
+        },
+    );
+    let panel = agents::panel(&state);
+    assert_eq!(panel.agents[1].input, Some(120_000));
+    assert_eq!(panel.agents[1].output, Some(40_000));
+    let text = agents::panel_lines(
+        &panel,
+        None,
+        None,
+        3_000.0,
+        100,
+        Theme::new(ColorTier::Mono, GlyphTier::Ascii, true),
+    )
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    assert!(text.contains("120k in"), "{text}");
+    assert!(text.contains("40k out"), "{text}");
+    assert!(text.contains("in: latest step, out: all steps"), "{text}");
+}
+
+#[test]
 fn subagent_usage_distinguishes_missing_and_zero_across_live_steps_and_refresh() {
     let mut state = fixture::ready();
     let mut task = usage_task();

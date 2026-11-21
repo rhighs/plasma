@@ -403,7 +403,7 @@ pub fn panel_lines(
         summary.push(format!("+{hidden} more"));
     }
     if width >= 40 {
-        summary.push("in/out: latest step".to_string());
+        summary.push("in: latest step, out: all steps".to_string());
     }
     if let Some(idx) = focus {
         summary.push(format!("{}{} move", theme.up(), theme.down()));
