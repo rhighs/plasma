@@ -46,6 +46,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0004_event_type.sql"),
     include_str!("../migrations/0005_agent_slug.sql"),
     include_str!("../migrations/0006_files.sql"),
+    include_str!("../migrations/0007_denied_inputs.sql"),
 ];
 const EVENT_SELECT: &str =
     "SELECT stream_seq, id, aggregate_id, aggregate_seq, type, version, data, created FROM events";
@@ -855,10 +856,12 @@ impl Reader {
         collect(stmt.query(params![kind, path, val])?)
     }
 
-    /// The newest `limit` events of `kind`, newest first.
+    /// The newest `limit` events of `kind` on live sessions, newest first.
     pub fn latest_with(&self, kind: &str, limit: usize) -> Result<Vec<Event>> {
         let mut stmt = self.conn.prepare_cached(&format!(
-            "{EVENT_SELECT} WHERE type = ?1 ORDER BY stream_seq DESC LIMIT ?2"
+            "{EVENT_SELECT} WHERE type = ?1
+             AND aggregate_id IN (SELECT id FROM sessions)
+             ORDER BY stream_seq DESC LIMIT ?2"
         ))?;
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         collect(stmt.query(params![kind, limit])?)

@@ -241,3 +241,42 @@ fn rejected_input_projects_its_message_out_of_model_history() -> R {
     assert_eq!(denied(&store)?, expected);
     Ok(())
 }
+
+#[test]
+fn migration_hides_inputs_rejected_before_the_denied_flag() -> R {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    let created = |id: &str, rid: &str| json!({"id":id,"role":"user","request_id":rid});
+    store.append(vec![
+        event(
+            "s",
+            kind::SESSION_CREATED,
+            json!({"title":"s","directory":"/tmp"}),
+        ),
+        event("m1", kind::MESSAGE_CREATED, created("m1", "r")),
+        event("m2", kind::MESSAGE_CREATED, created("m2", "kept")),
+        event(
+            "u",
+            input::UPDATED,
+            json!({"request_id":"r","state":"rejected"}),
+        ),
+    ])?;
+    drop(store);
+    let conn = rusqlite::Connection::open(dir.path().join("kernel.db"))?;
+    conn.execute(
+        "UPDATE messages SET data = json_remove(data, '$.denied')",
+        [],
+    )?;
+    conn.pragma_update(None, "user_version", 6)?;
+    drop(conn);
+    let store = Store::open(dir.path())?;
+    let got: Vec<_> = store
+        .reader()?
+        .messages("s")?
+        .val
+        .into_iter()
+        .map(|m| (m.id, m.data["denied"] == true))
+        .collect();
+    assert_eq!(got, [("m1".to_owned(), true), ("m2".to_owned(), false)]);
+    Ok(())
+}

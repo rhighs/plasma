@@ -456,3 +456,20 @@ fn incident_limits_durable_metadata_and_omits_payloads() -> R {
     assert!(reader.incident("unknown")?.val.is_none());
     Ok(())
 }
+
+#[test]
+fn latest_with_skips_deleted_sessions_before_the_limit() -> R {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    store.append(vec![
+        created("c1", "live"),
+        ev("l1", "live", "x.linked", json!({})),
+        created("c2", "gone"),
+        ev("l2", "gone", "x.linked", json!({})),
+        ev("d2", "gone", kind::SESSION_DELETED, json!({})),
+    ])?;
+    let got = store.reader()?.latest_with("x.linked", 1)?;
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].aggregate_id, "live");
+    Ok(())
+}
