@@ -611,6 +611,41 @@ async fn atomic_writes_preserve_modes_symlinks_and_read_first() -> R {
     Ok(())
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn an_overwrite_replaces_the_file_so_other_hard_links_keep_the_old_content() -> R {
+    use std::os::unix::fs::MetadataExt;
+
+    let dir = tempfile::tempdir()?;
+    let (path, alias) = (dir.path().join("target"), dir.path().join("alias"));
+    let c = ctx(dir.path(), Rules::default(), answer(Reply::Allow).0);
+    for (tool, args, after) in [
+        (
+            "write",
+            json!({ "path": "target", "content": "two" }),
+            "two",
+        ),
+        (
+            "edit",
+            json!({ "path": "target", "old": "one", "new": "three" }),
+            "three",
+        ),
+    ] {
+        std::fs::write(&path, "one")?;
+        std::fs::remove_file(&alias).ok();
+        std::fs::hard_link(&path, &alias)?;
+        let linked = std::fs::metadata(&path)?;
+        assert_eq!(linked.nlink(), 2);
+        run(tool, args, &c).await?;
+        assert_eq!(std::fs::read_to_string(&path)?, after, "{tool}");
+        assert_eq!(std::fs::read_to_string(&alias)?, "one", "{tool}");
+        let (written, kept) = (std::fs::metadata(&path)?, std::fs::metadata(&alias)?);
+        assert_ne!(written.ino(), kept.ino(), "{tool}");
+        assert_eq!((written.nlink(), kept.nlink()), (1, 1), "{tool}");
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn edit_rejects_ambiguous_and_missing_matches() -> R {
     let dir = tempfile::tempdir()?;
