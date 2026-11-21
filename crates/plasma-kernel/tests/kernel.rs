@@ -1725,6 +1725,58 @@ async fn a_foreground_agent_returns_the_child_answer() -> Test {
 }
 
 #[tokio::test]
+async fn a_task_waiter_that_lags_past_the_turn_end_still_settles() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![
+        agent_call(false),
+        text("child answer"),
+        text("parent done"),
+        text("again"),
+        text("noted"),
+    ])
+    .await?;
+    let (k, sid, rx) = open(&e, cfg(&e.data, &url)).await?;
+    drop(rx);
+    k.prompt(&sid, "r1", "delegate").await?;
+    let first = task_status(&k, &sid, "completed").await?;
+    until_idle(&k, &sid).await?;
+    k.shutdown().await;
+    drop(k);
+    let mut c = cfg(&e.data, &url);
+    c.bus = 1;
+    let k = Kernel::open(&e.data, c)?;
+    k.restart_task(&first.id).await?;
+    let done = task_status(&k, &sid, "completed").await?;
+    assert_eq!((done.attempt, done.result.as_deref()), (2, Some("again")));
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lagging_restart_does_not_take_the_failed_attempt_s_turn_end() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![
+        agent_call(false),
+        hang(&[]),
+        text("parent done"),
+        text("again"),
+    ])
+    .await?;
+    let mut c = cfg(&e.data, &url);
+    c.bus = 1;
+    c.idle = Duration::from_millis(500);
+    let (k, sid, rx) = open(&e, c).await?;
+    drop(rx);
+    k.prompt(&sid, "r1", "delegate").await?;
+    let failed = task_status(&k, &sid, "failed").await?;
+    k.restart_task(&failed.id).await?;
+    let done = task_status(&k, &sid, "completed").await?;
+    assert_eq!((done.attempt, done.result.as_deref()), (2, Some("again")));
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_restarted_agent_keeps_the_call_that_spawned_it() -> Test {
     let e = env()?;
     let (url, _) = serve(vec![

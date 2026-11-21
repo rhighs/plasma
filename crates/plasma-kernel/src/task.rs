@@ -5,6 +5,7 @@
 use std::future::Future;
 use std::path::Path;
 use std::sync::PoisonError;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use plasma_provider::{Effort, Usage};
@@ -485,10 +486,10 @@ impl Kernel {
         t: Task,
         token: CancellationToken,
     ) -> Result<AgentResult> {
-        let mut rx = self.subscribe();
+        let (mut rx, after) = self.watch();
         let rid = format!("task:{}:{}", t.id, t.attempt);
         let res = match self.prompt(&t.session_id, &rid, &t.prompt).await {
-            Ok(_) => self.wait_turn(&t.session_id, &mut rx, &token).await,
+            Ok(_) => self.wait_turn(&t.session_id, &mut rx, after, &token).await,
             Err(e) => Err(e),
         };
         self.settle(t, res).await
@@ -527,9 +528,9 @@ impl Kernel {
         if last.kind == kind::TURN_FINISHED && last.data["by"] != "restart" {
             return self.settle(t, Ok(reason(&last))).await;
         }
-        let mut rx = self.subscribe();
+        let (mut rx, after) = self.watch();
         self.admit(&t.session_id, Job::default())?;
-        let res = self.wait_turn(&t.session_id, &mut rx, &token).await;
+        let res = self.wait_turn(&t.session_id, &mut rx, after, &token).await;
         self.settle(t, res).await
     }
 
@@ -573,12 +574,23 @@ impl Kernel {
         })
     }
 
+    /// A receiver and the newest durable position, taken before the turn to
+    /// wait for is admitted: its end is the child's first `turn.finished`
+    /// after that position.
+    fn watch(&self) -> (broadcast::Receiver<Signal>, i64) {
+        let after = self.inner.head.load(Ordering::Acquire);
+        (self.subscribe(), after)
+    }
+
     /// Waits for the child's turn to end and returns its reason. A cancel
     /// stops the child and still waits for a running turn to record its end.
+    /// The bus is shared by every session, so a receiver that lags may have
+    /// lost the end; the store then says whether it happened.
     async fn wait_turn(
         &self,
         child: &str,
         rx: &mut broadcast::Receiver<Signal>,
+        after: i64,
         token: &CancellationToken,
     ) -> Result<String> {
         let mut stopping = false;
@@ -600,20 +612,22 @@ impl Kernel {
                     return Ok(reason(&e));
                 }
                 Err(broadcast::error::RecvError::Lagged(_)) => {
-                    if self.runs().get(child).is_none_or(|r| r.task.is_none()) {
-                        let c = child.to_owned();
-                        let evs = self
-                            .query(move |r| Ok(r.aggregate_of(&c, &[kind::TURN_FINISHED])?))
-                            .await?;
-                        if let Some(e) = evs.last() {
-                            return Ok(reason(e));
-                        }
+                    if let Some(e) = self.turn_end(child, after).await? {
+                        return Ok(reason(&e));
                     }
                 }
                 Err(broadcast::error::RecvError::Closed) => return Err(Error::Stopped),
                 _ => {}
             }
         }
+    }
+
+    async fn turn_end(&self, child: &str, after: i64) -> Result<Option<Event>> {
+        let c = child.to_owned();
+        let evs = self
+            .query(move |r| Ok(r.aggregate_of(&c, &[kind::TURN_FINISHED])?))
+            .await?;
+        Ok(evs.into_iter().find(|e| e.stream_seq > after))
     }
 
     /// Drops the child's queue and cancels its turn. True when a turn is
