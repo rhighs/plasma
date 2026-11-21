@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use aclp::events::{InputSubmittedParams, ToolRequestedParams};
+use aclp::events::{InputSubmittedParams, ModelRequestedParams, ToolRequestedParams};
 use aclp::{Callbacks, Server, ServerOptions};
 use futures_util::future::BoxFuture;
 use plasma_kernel::skills::Scan;
@@ -1499,6 +1499,126 @@ async fn aclp_context_over_the_cap_is_cut_once_and_injected_as_recorded() -> Tes
     assert_eq!(second.data["outcome"]["omitted_items"], 1);
     assert_eq!(second.data["outcome"]["bytes"], cut.len());
     k.shutdown().await;
+    Ok(())
+}
+
+async fn bounded_context<P: aclp::Event>(
+    event: &str,
+    replies: [Value; 2],
+) -> Result<(Vec<String>, Vec<String>, String, Vec<Value>), Box<dyn std::error::Error>> {
+    let e = env()?;
+    let (url, bodies) = serve(vec![text("ok")]).await?;
+    let schema = result_schema()?;
+    let mut c = cfg(&e.data, &url);
+    for (i, reply) in replies.into_iter().enumerate() {
+        let cbs = Callbacks::new().request(&schema, move |_: P| {
+            let reply = reply.clone();
+            async move { Ok::<_, std::convert::Infallible>(reply) }
+        });
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let endpoint = format!("http://{}/events", listener.local_addr()?);
+        tokio::spawn(
+            Server::new(cbs, ServerOptions::new())?.serve(listener, std::future::pending()),
+        );
+        c.aclp.push(Binding::new(
+            &format!("mem{i}"),
+            &[event],
+            &endpoint,
+            Delivery::Request,
+        ));
+    }
+    let (k, sid, mut rx) = open(&e, c).await?;
+    turn(&k, &mut rx, &sid, "r1", "hello").await?;
+    let evs = events(&k, &sid).await?;
+    k.shutdown().await;
+    let strs = |v: Vec<Value>| -> Vec<String> {
+        v.iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect()
+    };
+    let recorded = strs(
+        of(&evs, kind::HOOK_DECISION)
+            .iter()
+            .flat_map(|d| {
+                d.data["outcome"]["context"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default()
+            })
+            .collect(),
+    );
+    let persisted = strs(
+        of(&evs, kind::MESSAGE_PART_UPDATED)
+            .iter()
+            .filter(|p| p.data["data"]["synthetic"] == true)
+            .map(|p| p.data["data"]["text"].clone())
+            .collect(),
+    );
+    let decisions = of(&evs, kind::HOOK_DECISION)
+        .iter()
+        .map(|d| d.data["outcome"].clone())
+        .collect();
+    let sent = bodies_of(&bodies)?[0].to_string();
+    Ok((recorded, persisted, sent, decisions))
+}
+
+#[tokio::test]
+async fn aclp_input_context_of_65_items_keeps_64_across_hooks() -> Test {
+    let items: Vec<String> = (0..65).map(|i| format!("item{i:02}")).collect();
+    let (rec, per, sent, dec) = bounded_context::<InputSubmittedParams>(
+        "input.submitted",
+        [json!({ "context": items }), json!({ "context": ["late"] })],
+    )
+    .await?;
+    assert_eq!(rec.len(), 64);
+    assert_eq!(rec, per);
+    assert_eq!(rec, items[..64]);
+    assert!(sent.contains("item63") && !sent.contains("item64") && !sent.contains("late"));
+    assert_eq!(dec[0]["truncated"], true);
+    assert_eq!(dec[0]["omitted_items"], 1);
+    assert_eq!(dec[0]["bytes"], 64 * 6);
+    assert_eq!(dec[1]["context"], json!([]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn aclp_input_context_cut_inside_a_multibyte_char_stays_valid_utf8() -> Test {
+    let (rec, per, sent, dec) = bounded_context::<InputSubmittedParams>(
+        "input.submitted",
+        [
+            json!({ "context": ["xx"] }),
+            json!({ "context": ["€".repeat(6000)] }),
+        ],
+    )
+    .await?;
+    assert_eq!(rec.len(), 2);
+    assert_eq!(rec, per);
+    let cut = &rec[1];
+    assert_eq!(cut.len(), 16380);
+    assert!(cut.chars().all(|ch| ch == '€'));
+    assert!(sent.contains(cut.as_str()));
+    assert_eq!(dec[1]["bytes"], cut.len());
+    assert_eq!(dec[1]["offered_bytes"], 18_000);
+    Ok(())
+}
+
+#[tokio::test]
+async fn aclp_model_context_is_bounded_and_sent_as_recorded() -> Test {
+    let items: Vec<String> = (0..65).map(|i| format!("item{i:02}")).collect();
+    let (rec, _, sent, dec) = bounded_context::<ModelRequestedParams>(
+        "model.requested",
+        [
+            json!({ "context": items }),
+            json!({ "context": ["€".repeat(6000)] }),
+        ],
+    )
+    .await?;
+    assert_eq!(rec.len(), 64);
+    assert_eq!(rec, items[..64]);
+    assert!(sent.contains("item63") && !sent.contains("item64"));
+    assert_eq!(dec[0]["omitted_items"], 1);
+    assert_eq!(dec[1]["context"], json!([]));
     Ok(())
 }
 
