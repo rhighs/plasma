@@ -285,6 +285,104 @@ fn live_decision_survives_old_messages_without_duplicate_rows() -> Test {
 }
 
 #[test]
+fn a_fresh_fetch_dispatched_after_the_decision_may_omit_it() -> Test {
+    use common::user_message;
+    use plasma_tui_core::{Effect, Msg, update};
+
+    let mut state = ready();
+    let fetch = |state: &mut plasma_tui_core::AppState| {
+        update(
+            state,
+            Msg::SelectSession {
+                session_id: "ses_1".into(),
+            },
+        )
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::FetchMessages { generation, .. } => Some(*generation),
+            _ => None,
+        })
+    };
+    let stale = fetch(&mut state).ok_or("missing message fetch")?;
+    send_json(
+        &mut state,
+        "live-hook",
+        "session.hook.decided",
+        1500.0,
+        decided(json!({"type":"deny", "reason":"blocked"}), "msg_live_hook"),
+    )?;
+    let fresh = fetch(&mut state).ok_or("missing second fetch")?;
+    update(
+        &mut state,
+        Msg::MessagesLoaded {
+            session_id: "ses_1".into(),
+            generation: fresh,
+            messages: vec![user_message("old", "old", 1000.0)?],
+            cursor: None,
+        },
+    );
+    assert!(
+        hooks(&state).is_empty(),
+        "a snapshot read after the decision is authoritative and may drop it"
+    );
+    update(
+        &mut state,
+        Msg::MessagesLoaded {
+            session_id: "ses_1".into(),
+            generation: stale,
+            messages: vec![user_message("older", "older", 900.0)?],
+            cursor: None,
+        },
+    );
+    assert_eq!(
+        state
+            .transcript
+            .messages("ses_1")
+            .iter()
+            .map(|message| message.id.as_str())
+            .collect::<Vec<_>>(),
+        ["old"],
+        "a superseded read is ignored"
+    );
+    Ok(())
+}
+
+#[test]
+fn live_and_history_decode_every_decision_alike() -> Test {
+    let outcomes = [
+        json!({ "type": "deny", "reason": "blocked" }),
+        json!({ "type": "allow" }),
+        json!({ "type": "rewrite", "before": {"path": "a"}, "arguments": {"path": "b"} }),
+        json!({ "type": "context", "context": ["use tabs", "be brief"], "bytes": 16, "truncated": true }),
+    ];
+    for (i, outcome) in outcomes.into_iter().enumerate() {
+        let decision = decided(outcome, &format!("msg_aclp_{i}"));
+        let mut live = ready();
+        send_json(
+            &mut live,
+            "live",
+            "session.hook.decided",
+            1500.0,
+            decision.clone(),
+        )?;
+        let mut history = ready();
+        load_messages(
+            &mut history,
+            "ses_1",
+            vec![serde_json::from_value(decision["message"].clone())?],
+        );
+        assert_eq!(hooks(&live).len(), 1, "{decision}");
+        assert_eq!(hooks(&live), hooks(&history), "{decision}");
+        assert_eq!(
+            format!("{:?}", live.blocks()),
+            format!("{:?}", history.blocks()),
+            "{decision}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn slash_aclp_recent_says_older_history_is_not_loaded() -> Test {
     use common::user_message;
     use plasma_tui_core::{Effect, Msg, update};
