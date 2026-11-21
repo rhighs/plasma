@@ -526,6 +526,15 @@ impl Flow {
                     .find(|(n, _)| n == k)
                     .map(|(_, v)| v.into_owned())
             };
+            if q("state").as_deref() != Some(self.state.as_str()) {
+                answer(
+                    &mut sock,
+                    "400 Bad Request",
+                    "Login failed. Return to Plasma.",
+                )
+                .await;
+                continue;
+            }
             if let Some(e) = q("error") {
                 answer(
                     &mut sock,
@@ -534,15 +543,6 @@ impl Flow {
                 )
                 .await;
                 return Err(q("error_description").unwrap_or(e));
-            }
-            if q("state").as_deref() != Some(self.state.as_str()) {
-                answer(
-                    &mut sock,
-                    "400 Bad Request",
-                    "Login failed. Return to Plasma.",
-                )
-                .await;
-                return Err("the login callback carried the wrong state".into());
             }
             let Some(code) = q("code") else {
                 answer(

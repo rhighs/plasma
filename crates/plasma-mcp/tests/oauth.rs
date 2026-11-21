@@ -309,6 +309,28 @@ async fn a_silent_connection_to_the_login_redirect_does_not_block_the_login() ->
 }
 
 #[tokio::test]
+async fn a_callback_with_the_wrong_state_does_not_abort_the_login() -> R {
+    let o = serve().await?;
+    let dir = tempfile::tempdir()?;
+    let s = start(&o, dir.path()).await?;
+    let url = s.login("remote").await?;
+    let redirect = url::Url::parse(&url)?
+        .query_pairs()
+        .find(|(k, _)| k == "redirect_uri")
+        .map(|(_, v)| v.into_owned())
+        .ok_or("no redirect_uri")?;
+    let http = plasma_provider::http_client()?;
+    for q in ["error=access_denied&state=forged", "code=x&state=forged"] {
+        let res = http.get(format!("{redirect}?{q}")).send().await?;
+        assert_eq!(res.status().as_u16(), 400);
+    }
+    browse(&o, &url).await?;
+    until("the server to connect", || s.status()[0].state == "ready").await?;
+    assert_eq!(echo(&s, "hi").await?, "echo:hi");
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_saved_login_is_not_sent_to_a_new_endpoint_with_the_same_name() -> R {
     for reload in [false, true] {
         let a = serve().await?;
