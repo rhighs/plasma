@@ -741,7 +741,7 @@ pub fn goal_area(status: Rect, goal: Option<&GoalFooter>) -> Rect {
 
 /// `text` cut at a grapheme boundary to `room` cells, ending in `overflow`
 /// when it had to be cut.
-fn fit_end(text: &str, room: usize, overflow: &str) -> String {
+pub(crate) fn fit_end(text: &str, room: usize, overflow: &str) -> String {
     if measure(text) <= room {
         return text.to_string();
     }

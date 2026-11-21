@@ -545,9 +545,15 @@ pub fn pending_lines(
         } else {
             format!(" · {} attached", item.attachments)
         };
+        let head = format!("{mark} {label}{attachments}: ");
+        let text = crate::layout::fit_end(
+            &text,
+            usize::from(width).saturating_sub(crate::layout::measure(&head)),
+            theme.ellipsis(),
+        );
         lines.push(clip_line(
             Line::from(vec![
-                Span::styled(format!("{mark} {label}{attachments}: "), theme.style(role)),
+                Span::styled(head, theme.style(role)),
                 Span::styled(
                     text,
                     theme.style(TextRole::Prompt).add_modifier(Modifier::BOLD),

@@ -61,6 +61,10 @@ fn short_viewports_give_each_bottom_region_its_own_rows() -> Res<()> {
             let steer = at("steer next step").ok_or(msg.clone())?;
             let live = at("LIVE").ok_or(msg.clone())?;
             assert!(live < steer && steer < input - 1, "{msg}");
+            assert!(
+                lines[steer].trim_end().ends_with('~') || lines[steer].contains("tests for it"),
+                "{msg}"
+            );
             assert!(lines[input - 1].starts_with('+'), "{msg}");
             assert!(lines[input + 1].starts_with('+'), "{msg}");
             assert!(lines[input + 1].contains("not answering"), "{msg}");
