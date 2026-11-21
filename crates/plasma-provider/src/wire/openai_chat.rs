@@ -217,7 +217,7 @@ pub(super) fn stream_error(e: &Value) -> Error {
 impl State {
     pub fn frame(&mut self, f: &Frame, out: &mut VecDeque<Delta>) -> Result<bool, Error> {
         if f.data == "[DONE]" {
-            self.end(out);
+            self.eof(out)?;
             return Ok(true);
         }
         let v = json(&f.data)?;

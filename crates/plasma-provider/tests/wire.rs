@@ -250,7 +250,7 @@ async fn missing_usage_is_not_a_reported_zero() -> Test {
     for (wire, missing, zero) in [
         (
             Wire::OpenaiChat,
-            "data: [DONE]\n\n",
+            "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
             r#"data: {"choices":[],"usage":{"prompt_tokens":0,"completion_tokens":0}}"#,
         ),
         (
@@ -1066,6 +1066,26 @@ async fn chat_interleaved_tool_calls_keep_their_arguments() -> Test {
             (0, "1".into()),
             (1, "2".into())
         ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn chat_done_without_a_finish_reason_is_a_truncated_stream() -> Test {
+    let data = concat!(
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"a\",\"function\":{\"name\":\"write\",\"arguments\":\"{\\\"path\\\":\\\"x\"}}]}}]}\n\n",
+        "data: [DONE]\n\n"
+    );
+    let (out, _) = replay(Wire::OpenaiChat, vec![data.as_bytes().to_vec()], &request()).await?;
+    assert!(
+        out.iter()
+            .any(|d| matches!(d, Err(e @ Error::Truncated) if e.retryable())),
+        "{out:?}"
+    );
+    assert!(
+        !out.iter()
+            .any(|d| matches!(d, Ok(Delta::ToolEnd { .. } | Delta::Finish(_)))),
+        "{out:?}"
     );
     Ok(())
 }
