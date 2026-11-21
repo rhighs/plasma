@@ -871,6 +871,119 @@ async fn a_restart_marks_the_turn_interrupted_and_resumes_it() -> Test {
     Ok(())
 }
 
+async fn seed_resumed(
+    k: &Kernel,
+    e: &Env,
+    parent: &str,
+    queued: bool,
+) -> Result<plasma_kernel::Task, Box<dyn std::error::Error>> {
+    let child = session(k, e).await?;
+    let mut rx = k.subscribe();
+    turn(k, &mut rx, &child, "old", "earlier").await?;
+    let t = plasma_kernel::Task {
+        id: "task_resumed".into(),
+        parent_id: parent.into(),
+        session_id: child.clone(),
+        agent: "build".into(),
+        slug: None,
+        kind: "resumed".into(),
+        title: "resumed".into(),
+        prompt: "carry on".into(),
+        model: None,
+        background: true,
+        status: "running".into(),
+        attempt: 1,
+        result: None,
+        error: None,
+        log: None,
+        call_id: None,
+        workflow: false,
+        created: 1,
+        updated: 1,
+        started: Some(1),
+        completed: None,
+    };
+    k.shutdown().await;
+    let mut seed = vec![plasma_store::NewEvent {
+        id: "resumed-task".into(),
+        aggregate_id: parent.into(),
+        kind: kind::TASK_UPDATED.into(),
+        version: 1,
+        data: json!({ "task": t }),
+    }];
+    if queued {
+        seed.push(plasma_store::NewEvent {
+            id: format!("prompt:{child}:resume:{}", t.id),
+            aggregate_id: child,
+            kind: kind::PROMPT_QUEUED.into(),
+            version: 1,
+            data: json!({
+                "request_id": format!("resume:{}", t.id), "text": t.prompt,
+                "files": [], "steer": false, "agent": null, "intent": "queue",
+            }),
+        });
+    }
+    plasma_store::Store::open(&e.data)?.append(seed)?;
+    Ok(t)
+}
+
+#[tokio::test]
+async fn a_resumed_task_restarted_before_its_prompt_ran_waits_for_it() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![text("old answer")]).await?;
+    let (k, parent, _) = open(&e, cfg(&e.data, &url)).await?;
+    let t = seed_resumed(&k, &e, &parent, true).await?;
+    drop(k);
+
+    let (url, _) = serve(vec![text("new answer")]).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let done = task_status(&k, &parent, "completed").await?;
+    assert_eq!(
+        (done.id, done.result.as_deref()),
+        (t.id, Some("new answer"))
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_resumed_task_after_a_restart_takes_no_slot() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![text("old answer")]).await?;
+    let (k, parent, _) = open(&e, cfg(&e.data, &url)).await?;
+    seed_resumed(&k, &e, &parent, true).await?;
+    drop(k);
+
+    let (url, _) = serve(vec![
+        hang(&[]),
+        agent_call(false),
+        text("sub answer"),
+        text("parent done"),
+    ])
+    .await?;
+    let mut c = cfg(&e.data, &url);
+    c.max_agents = Some(1);
+    let k = Kernel::open(&e.data, c)?;
+    let mut rx = k.subscribe();
+    turn(&k, &mut rx, &parent, "r2", "delegate").await?;
+    let wait = async {
+        loop {
+            let tasks = k.tasks(&parent).await?;
+            if let Some(t) = tasks
+                .into_iter()
+                .find(|t| t.kind != "resumed" && t.status == "completed")
+            {
+                return Ok::<_, Error>(t);
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    let done = tokio::time::timeout(Duration::from_secs(10), wait).await??;
+    assert_eq!(done.result.as_deref(), Some("sub answer"));
+    k.shutdown().await;
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_retry_survives_a_second_restart_before_it_starts() -> Test {
     let e = env()?;

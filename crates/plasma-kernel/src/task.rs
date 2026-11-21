@@ -497,7 +497,11 @@ impl Kernel {
         t: Task,
         token: CancellationToken,
     ) -> Result<AgentResult> {
-        let rid = format!("task:{}:{}", t.id, t.attempt);
+        let rid = if t.kind == "resumed" {
+            format!("resume:{}", t.id)
+        } else {
+            format!("task:{}:{}", t.id, t.attempt)
+        };
         let (sid, prompt) = (t.session_id.clone(), t.prompt.clone());
         let turn = async {
             let end = self.inner.ends.wait(&sid, Some(&rid));
@@ -515,10 +519,14 @@ impl Kernel {
         token: &CancellationToken,
         turn: impl Future<Output = Result<String>>,
     ) -> Result<AgentResult> {
-        let (_slot, res) = match self.slot(&t.id, token).await {
-            Ok(Some(slot)) => (Some(slot), turn.await),
-            Ok(None) => (None, Ok("interrupted".to_owned())),
-            Err(e) => (None, Err(e)),
+        let (_slot, res) = if t.kind == "resumed" {
+            (None, turn.await)
+        } else {
+            match self.slot(&t.id, token).await {
+                Ok(Some(slot)) => (Some(slot), turn.await),
+                Ok(None) => (None, Ok("interrupted".to_owned())),
+                Err(e) => (None, Err(e)),
+            }
         };
         self.settle(t, res).await
     }
@@ -588,13 +596,19 @@ impl Kernel {
         let turns = self
             .query(move |r| Ok(r.aggregate_of(&c, &[kind::TURN_STARTED, kind::TURN_FINISHED])?))
             .await?;
-        let rid = format!("task:{}:{}", t.id, t.attempt);
-        let ran = t.kind != "agent"
-            || turns
-                .iter()
-                .any(|e| e.kind == kind::TURN_STARTED && e.data["request_id"] == rid.as_str());
+        let resumed = t.kind == "resumed";
+        let rid = if resumed {
+            format!("resume:{}", t.id)
+        } else {
+            format!("task:{}:{}", t.id, t.attempt)
+        };
+        let ran = turns
+            .iter()
+            .any(|e| e.kind == kind::TURN_STARTED && e.data["request_id"] == rid.as_str());
         let Some(last) = turns.last().filter(|_| ran) else {
-            t.attempt += 1;
+            if !resumed {
+                t.attempt += 1;
+            }
             self.save(&t).await?;
             return self.finish_task(t, token).await;
         };
@@ -713,6 +727,9 @@ impl Kernel {
         let id = t.id.clone();
         let h = tokio::spawn(async move {
             let res = run.await;
+            if t.kind == "resumed" {
+                return;
+            }
             let (status, body) = match res {
                 Ok(r) if r.status == "completed" => (r.status, r.text),
                 Ok(r) => (r.status, r.error.unwrap_or(r.text)),
