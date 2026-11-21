@@ -318,6 +318,24 @@ fn final_text_leaves_out_the_narration_before_tool_calls() -> Test {
 }
 
 #[test]
+fn final_text_keeps_earlier_narration_out_of_a_continuation_after_a_textless_cut() -> Test {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    let mut evs = vec![session()];
+    evs.extend(prompt("u", "r1", "look"));
+    evs.extend(answer("a1", "Let me look.", true));
+    evs.extend(answer("a2", "", false));
+    evs.extend(continuation("c1"));
+    evs.extend(answer("a3", "{\"n\":1}", false));
+    store.append(evs)?;
+    assert_eq!(
+        store.reader()?.final_text("s")?.as_deref(),
+        Some("{\"n\":1}")
+    );
+    Ok(())
+}
+
+#[test]
 fn final_text_stays_within_the_last_prompt() -> Test {
     let dir = tempfile::tempdir()?;
     let mut store = Store::open(dir.path())?;

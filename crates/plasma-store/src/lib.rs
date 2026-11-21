@@ -50,33 +50,31 @@ const MIGRATIONS: &[&str] = &[
 const EVENT_SELECT: &str =
     "SELECT stream_seq, id, aggregate_id, aggregate_seq, type, version, data, created FROM events";
 
-/// The newest message a person (or a task's prompt) sent: a user message that
-/// carries a request id and is not synthetic.
-const LAST_PROMPT: &str = "SELECT m.ord FROM messages m
-     WHERE m.session_id = ?1 AND m.role = 'user'
-         AND json_type(m.data, '$.request_id') = 'text'
-         AND json_extract(m.data, '$.synthetic') IS NOT 1
-     ORDER BY m.ord DESC LIMIT 1";
-
-/// The messages after `?2` that make up a final answer: every assistant
-/// message with its first text part, and the continuation prompts the kernel
-/// writes after an output cut, which have no request id and a synthetic
+/// The rows `Reader::final_text` reads, newest first: assistant messages with
+/// their first text part, the real prompts that bound a turn (a user message
+/// with a request id that is not synthetic), and the continuation prompts the
+/// kernel writes after an output cut, which have no request id and a synthetic
 /// `text` part. Reminders and notices use other part ids.
-const ANSWER_MESSAGES: &str = "SELECT m.role,
-         (SELECT json_extract(p.data, '$.text') FROM message_parts p
-          WHERE p.message_id = m.id AND p.kind = 'text'
-              AND json_type(p.data, '$.text') = 'text'
-          ORDER BY p.ord LIMIT 1)
+const FINAL_ROWS: &str = "SELECT
+         CASE WHEN m.role = 'assistant' THEN 'answer'
+              WHEN json_type(m.data, '$.request_id') = 'text' THEN 'prompt'
+              ELSE 'continue' END,
+         CASE WHEN m.role = 'assistant' THEN
+             (SELECT json_extract(p.data, '$.text') FROM message_parts p
+              WHERE p.message_id = m.id AND p.kind = 'text'
+                  AND json_type(p.data, '$.text') = 'text'
+              ORDER BY p.ord LIMIT 1)
+         END
      FROM messages m
-     WHERE m.session_id = ?1 AND m.ord > ?2
+     WHERE m.session_id = ?1
          AND (m.role = 'assistant'
               OR (m.role = 'user'
-                  AND json_type(m.data, '$.request_id') IS NOT 'text'
                   AND json_extract(m.data, '$.synthetic') IS NOT 1
-                  AND EXISTS (SELECT 1 FROM message_parts p
-                              WHERE p.message_id = m.id AND p.id = 'text'
-                                  AND json_extract(p.data, '$.synthetic') = 1)))
-     ORDER BY m.ord";
+                  AND (json_type(m.data, '$.request_id') = 'text'
+                       OR EXISTS (SELECT 1 FROM message_parts p
+                                  WHERE p.message_id = m.id AND p.id = 'text'
+                                      AND json_extract(p.data, '$.synthetic') = 1))))
+     ORDER BY m.ord DESC";
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -730,49 +728,46 @@ impl Reader {
 
     /// The answer of the turn that ends the session: the first text part of
     /// the newest assistant message with text, joined to the messages it
-    /// continues after an output cut, in order. Only messages after the last
-    /// prompt count, so an earlier turn's text is never returned; a final
-    /// step with no text leaves the turn's last text, and `None` means the
-    /// turn wrote none. Tool-call narration before the answer is not part of
-    /// it. Read from the projection instead of the whole transcript.
+    /// continues after an output cut, in order. A message continues another
+    /// only when the other had text and a continuation prompt sits between
+    /// them. Only messages after the last prompt count, so an earlier turn's
+    /// text is never returned; a final step with no text leaves the turn's
+    /// last text, and `None` means the turn wrote none. Tool-call narration
+    /// before the answer is not part of it. The scan runs newest first and
+    /// stops at the end of the answer, so it reads the turn's tail, not the
+    /// transcript.
     pub fn final_text(&self, session: &str) -> Result<Option<String>> {
-        let from = self
-            .conn
-            .prepare_cached(LAST_PROMPT)?
-            .query_row([session], |r| r.get::<_, i64>(0))
-            .optional()?
-            .unwrap_or(0);
-        let mut stmt = self.conn.prepare_cached(ANSWER_MESSAGES)?;
-        let mut rows = stmt.query(params![session, from])?;
-        let mut text: Option<String> = None;
-        let mut cut = false;
+        let mut stmt = self.conn.prepare_cached(FINAL_ROWS)?;
+        let mut rows = stmt.query([session])?;
+        let mut chunks: Vec<String> = Vec::new();
+        let mut linked = false;
         while let Some(row) = rows.next()? {
-            if row.get::<_, String>(0)? == "user" {
-                cut = true;
-                continue;
-            }
-            let part = row.get::<_, Option<String>>(1)?;
-            match (part, std::mem::take(&mut cut)) {
-                (Some(part), true) => text.get_or_insert_with(String::new).push_str(&part),
-                (Some(part), false) => text = Some(part),
-                (None, _) => {}
+            let text = row.get::<_, Option<String>>(1)?;
+            match (row.get::<_, String>(0)?.as_str(), text) {
+                ("prompt", _) => break,
+                ("continue", _) if chunks.is_empty() => {}
+                ("continue", _) if !linked => linked = true,
+                ("answer", Some(text)) if chunks.is_empty() || linked => {
+                    chunks.push(text);
+                    linked = false;
+                }
+                ("answer", None) if chunks.is_empty() => {}
+                _ => break,
             }
         }
-        Ok(text)
+        chunks.reverse();
+        Ok((!chunks.is_empty()).then(|| chunks.concat()))
     }
 
-    /// The read plans of `final_text`, so a test can hold the line against a
+    /// The read plan of `final_text`, so a test can hold the line against a
     /// full scan.
     #[cfg(test)]
     pub(crate) fn final_text_plan(&self) -> Result<Vec<String>> {
-        let plan = |sql: &str, args: &[&dyn rusqlite::ToSql]| -> Result<Vec<String>> {
-            let mut stmt = self.conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
-            let rows = stmt.query_map(args, |r| r.get::<_, String>(3))?;
-            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-        };
-        let mut out = plan(LAST_PROMPT, &[&"s"])?;
-        out.extend(plan(ANSWER_MESSAGES, &[&"s", &0i64])?);
-        Ok(out)
+        let mut stmt = self
+            .conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {FINAL_ROWS}"))?;
+        let rows = stmt.query_map(["s"], |r| r.get::<_, String>(3))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     /// `(tool, pattern)` allow grants kept for any of `scopes`.
@@ -1006,7 +1001,13 @@ mod tests {
     fn the_final_text_read_plan_walks_an_index_instead_of_scanning() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let store = Store::open(dir.path())?;
-        for detail in store.reader()?.final_text_plan()? {
+        let plan = store.reader()?.final_text_plan()?;
+        assert!(
+            plan.first()
+                .is_some_and(|d| d.starts_with("SEARCH m USING INDEX messages_session")),
+            "{plan:?}"
+        );
+        for detail in plan {
             assert!(!detail.starts_with("SCAN"), "{detail}");
         }
         Ok(())
