@@ -61,6 +61,13 @@ async fn http_pages_match_the_full_transcript_without_providers() -> Test {
             json!({"source":"other","outcome":{"type":outcome}}),
         ));
     }
+    for i in 0..3 {
+        events.push(event(
+            format!("failure{i}"),
+            "step.failed",
+            json!({"turn_id":"t","step":1,"message_id":null,"error":format!("failed {i}")}),
+        ));
+    }
     // Seed a separate session so the ordinary transcript remains a control.
     let collision_events = [
         (
@@ -112,7 +119,7 @@ async fn http_pages_match_the_full_transcript_without_providers() -> Test {
     store.append(events)?;
     let reader = store.reader()?;
     let expected = view::messages(&reader.messages("s")?.val, &reader.aggregate("s")?);
-    assert_eq!(expected.len(), 244);
+    assert_eq!(expected.len(), 247);
     let hooks: Vec<_> = expected
         .iter()
         .filter_map(|m| m["id"].as_str()?.strip_prefix("msg_aclp_"))

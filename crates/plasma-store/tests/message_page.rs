@@ -196,10 +196,46 @@ fn page_selects_before_hydrating_and_keeps_a_snapshot_head() -> Test {
     Ok(())
 }
 
+fn walk(reader: &plasma_store::Reader, asc: bool, limit: usize) -> Vec<Vec<String>> {
+    let mut cursor = None;
+    let mut out = Vec::new();
+    loop {
+        let page = reader
+            .message_page("s", asc, cursor.as_deref(), limit)
+            .unwrap()
+            .val
+            .unwrap();
+        let mut ids: Vec<String> = page
+            .messages
+            .iter()
+            .map(|m| m.id.clone())
+            .chain(
+                page.events
+                    .iter()
+                    .filter(|e| e.kind == "step.failed" && e.data["message_id"].is_null())
+                    .map(|e| e.id.clone()),
+            )
+            .collect();
+        ids.sort();
+        out.push(ids);
+        cursor = page.next;
+        if cursor.is_none() {
+            return out;
+        }
+    }
+}
+
 #[test]
-fn a_turn_failure_without_a_message_rides_the_page_that_reaches_it() -> Test {
+fn a_turn_failure_without_a_message_is_one_row_of_exactly_one_page() -> Test {
     let dir = tempfile::tempdir()?;
     let mut store = Store::open(dir.path())?;
+    let failed = |id: &str, extra: Value| {
+        let mut data = json!({"turn_id":"t","step":1,"message_id":null,"error":id});
+        data.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        event(id, "step.failed", data)
+    };
     store.append(vec![
         event(
             "session",
@@ -211,63 +247,57 @@ fn a_turn_failure_without_a_message_rides_the_page_that_reaches_it() -> Test {
             kind::MESSAGE_CREATED,
             json!({"id":"m0","role":"user","request_id":"r0"}),
         ),
-        event(
-            "f0",
-            "step.failed",
-            json!({"turn_id":"t0","step":1,"message_id":null,"error":"old failure"}),
-        ),
+        failed("f0", json!({})),
         event(
             "a1",
             kind::MESSAGE_CREATED,
             json!({"id":"m1","role":"assistant"}),
         ),
+        failed("f1", json!({"retryable":true})),
+        failed("f2", json!({"aborted":true,"by":"restart"})),
         event(
-            "f1",
-            "step.failed",
-            json!({"turn_id":"t1","step":1,"message_id":null,"error":"provider login failed","retryable":true}),
+            "u2",
+            kind::MESSAGE_CREATED,
+            json!({"id":"m2","role":"user","request_id":"r2"}),
         ),
-        event(
-            "f2",
-            "step.failed",
-            json!({"turn_id":"t2","step":1,"message_id":null,"error":"Step interrupted","aborted":true,"by":"restart"}),
-        ),
+        failed("f3", json!({})),
     ])?;
     let db = rusqlite::Connection::open(dir.path().join("kernel.db"))?;
     db.execute(
-        "UPDATE messages SET created = CASE id WHEN 'm0' THEN 10 ELSE 20 END",
+        "UPDATE messages SET created = CASE id WHEN 'm0' THEN 10 WHEN 'm1' THEN 20 ELSE 40 END",
         [],
     )?;
-    db.execute("UPDATE events SET created = 15 WHERE id = 'f0'", [])?;
-    db.execute("UPDATE events SET created = 30 WHERE id IN ('f1','f2')", [])?;
+    db.execute(
+        "UPDATE events SET created = CASE id WHEN 'f0' THEN 15 WHEN 'f3' THEN 50 ELSE 30 END WHERE id LIKE 'f%'",
+        [],
+    )?;
     let reader = store.reader()?;
 
-    let page = reader.message_page("s", false, None, 1)?.val.unwrap();
-    assert_eq!(
-        page.messages
-            .iter()
-            .map(|m| m.id.as_str())
-            .collect::<Vec<_>>(),
-        ["m1"]
-    );
-    let failed: Vec<_> = page
-        .events
-        .iter()
-        .filter(|e| e.kind == "step.failed")
-        .map(|e| e.data["error"].clone())
-        .collect();
-    assert_eq!(
-        failed,
-        [json!("provider login failed")],
-        "the newest failure rides the newest page; the interrupt a restart recorded stays quiet"
-    );
-
-    let page = reader.message_page("s", false, None, 20)?.val.unwrap();
-    let older = page
-        .events
-        .iter()
-        .filter(|e| e.kind == "step.failed" && e.id == "f0")
-        .count();
-    assert_eq!(older, 1, "an older failure rides the page covering it");
+    let newest_first = ["f3", "m2", "f1", "m1", "f0", "m0"];
+    for asc in [false, true] {
+        let mut order = newest_first.to_vec();
+        if asc {
+            order.reverse();
+        }
+        for limit in 1..=7 {
+            let got = walk(&reader, asc, limit);
+            let expected: Vec<Vec<String>> = order
+                .chunks(limit)
+                .map(|c| {
+                    let mut ids: Vec<String> = c.iter().map(|s| (*s).to_owned()).collect();
+                    ids.sort();
+                    ids
+                })
+                .collect();
+            assert_eq!(got, expected, "asc={asc} limit={limit}");
+        }
+    }
+    let page = reader
+        .message_page("s", false, Some("msg_err_f1"), 1)?
+        .val
+        .unwrap();
+    assert_eq!(page.messages[0].id, "m1");
+    assert!(page.events.is_empty());
     Ok(())
 }
 

@@ -187,6 +187,7 @@ pub fn messages(msgs: &[Message], evs: &[Event]) -> Vec<Value> {
     );
     all.extend(
         evs.iter()
+            .rev()
             .filter(|e| e.kind == kind::STEP_FAILED)
             .filter(|e| e.data.get("message_id").and_then(Value::as_str).is_none())
             .map(|e| (e.created, turn_failure(e))),

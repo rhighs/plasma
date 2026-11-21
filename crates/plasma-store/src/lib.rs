@@ -586,6 +586,11 @@ impl Reader {
                     FROM events INDEXED BY events_type WHERE aggregate_id = ?1 AND type = 'hook.decision'
                         AND json_extract(data, '$.source') = 'aclp'
                         AND json_extract(data, '$.outcome.type') IN ('allow', 'deny', 'rewrite', 'context')
+                    UNION ALL
+                    SELECT id, 'failure', created, 2, -aggregate_seq, 'msg_err_' || id
+                    FROM events INDEXED BY events_type WHERE aggregate_id = ?1 AND type = 'step.failed'
+                        AND json_extract(data, '$.message_id') IS NULL
+                        AND json_extract(data, '$.aborted') IS NOT 1
                 ), ordered AS (
                     SELECT *, row_number() OVER (ORDER BY created DESC, synthetic, tie) AS pos,
                         count(*) OVER (PARTITION BY public_id) AS public_count
@@ -653,7 +658,11 @@ impl Reader {
                     created: row.get(3)?, parts: selected_parts,
                 });
             }
-            let hooks: Vec<&str> = refs.iter().filter(|(_, kind, _)| kind == "hook")
+            // A turn that failed before its first message has no message to pin
+            // its step to, so it is a row of its own; without it a reloaded
+            // transcript hides why no answer arrived. The interrupt a restart
+            // recorded is quiet: the resumed turn reports its own outcome.
+            let extras: Vec<&str> = refs.iter().filter(|(_, kind, _)| kind != "message")
                 .map(|(id, _, _)| id.as_str()).collect();
             let mut stmt = tx.prepare_cached(&format!(
                 "{EVENT_SELECT} WHERE aggregate_id = ?1 AND (
@@ -661,24 +670,7 @@ impl Reader {
                     (type IN ('step.finished', 'step.failed') AND json_extract(data, '$.message_id') IN
                         (SELECT value FROM json_each(?3)))) ORDER BY aggregate_seq"
             ))?;
-            let mut events = collect(stmt.query(params![session, serde_json::to_string(&hooks)?, ids])?)?;
-            // A turn that failed before its first message has no message id to
-            // pin its step to, so it rides the page whose window reaches it;
-            // without it a reloaded transcript hides why no answer arrived.
-            // The interrupt a restart recorded is quiet: the resumed turn
-            // reports its own outcome.
-            let lo = match (messages.iter().map(|m| m.created).min(), refs.is_empty()) {
-                (Some(lo), _) => lo,
-                (None, true) => 0,
-                (None, false) => i64::MAX,
-            };
-            let mut stmt = tx.prepare_cached(&format!(
-                "{EVENT_SELECT} WHERE aggregate_id = ?1 AND type = 'step.failed'
-                    AND json_extract(data, '$.message_id') IS NULL
-                    AND json_extract(data, '$.aborted') IS NOT 1
-                    AND created >= ?2 ORDER BY aggregate_seq"
-            ))?;
-            events.extend(collect(stmt.query(params![session, lo])?)?);
+            let events = collect(stmt.query(params![session, serde_json::to_string(&extras)?, ids])?)?;
             Ok(Some(MessagePage { messages, events, next }))
         })
     }
