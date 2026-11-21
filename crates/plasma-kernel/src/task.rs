@@ -516,22 +516,22 @@ impl Kernel {
 
     async fn continue_task(&self, mut t: Task, token: CancellationToken) -> Result<AgentResult> {
         let c = t.session_id.clone();
-        let last = self
-            .query(move |r| {
-                Ok(
-                    r.aggregate_of(&c, &[kind::TURN_STARTED, kind::TURN_FINISHED])?
-                        .pop(),
-                )
-            })
+        let turns = self
+            .query(move |r| Ok(r.aggregate_of(&c, &[kind::TURN_STARTED, kind::TURN_FINISHED])?))
             .await?;
-        let Some(last) = last else {
+        let rid = format!("task:{}:{}", t.id, t.attempt);
+        let ran = t.kind != "agent"
+            || turns
+                .iter()
+                .any(|e| e.kind == kind::TURN_STARTED && e.data["request_id"] == rid.as_str());
+        let Some(last) = turns.last().filter(|_| ran) else {
             t.attempt += 1;
             self.save(&t).await?;
             return self.finish_task(t, token).await;
         };
         self.save(&t).await?;
         if last.kind == kind::TURN_FINISHED && last.data["by"] != "restart" {
-            return self.settle(t, Ok(reason(&last))).await;
+            return self.settle(t, Ok(reason(last))).await;
         }
         let (mut rx, after) = self.watch();
         self.admit(&t.session_id, Job::default())?;

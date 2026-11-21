@@ -2166,6 +2166,66 @@ async fn a_restarted_agent_keeps_the_call_that_spawned_it() -> Test {
 }
 
 #[tokio::test]
+async fn a_crash_after_restart_task_reruns_the_child_instead_of_settling_with_the_old_answer()
+-> Test {
+    for queued in [false, true] {
+        let e = env()?;
+        let (url, _) = serve(vec![
+            agent_call(false),
+            text("first answer"),
+            text("parent done"),
+        ])
+        .await?;
+        let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+        turn(&k, &mut rx, &sid, "r1", "delegate").await?;
+        let mut t = k.tasks(&sid).await?.remove(0);
+        assert_eq!(t.result.as_deref(), Some("first answer"));
+        k.shutdown().await;
+        drop(k);
+
+        t.attempt = 2;
+        t.status = "running".into();
+        t.result = None;
+        t.completed = None;
+        let mut seed = vec![plasma_store::NewEvent {
+            id: "restart-task".into(),
+            aggregate_id: sid.clone(),
+            kind: kind::TASK_UPDATED.into(),
+            version: 1,
+            data: json!({ "task": t }),
+        }];
+        if queued {
+            seed.push(plasma_store::NewEvent {
+                id: format!("prompt:{}:task:{}:2", t.session_id, t.id),
+                aggregate_id: t.session_id.clone(),
+                kind: kind::PROMPT_QUEUED.into(),
+                version: 1,
+                data: json!({
+                    "request_id": format!("task:{}:2", t.id), "text": t.prompt,
+                    "files": [], "steer": false, "agent": null, "intent": "queue",
+                }),
+            });
+        }
+        let mut store = plasma_store::Store::open(&e.data)?;
+        store.append(seed)?;
+        drop(store);
+
+        let (url, bodies) = serve(vec![text("second answer"), text("noted")]).await?;
+        let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+        let done = task_status(&k, &sid, "completed").await?;
+        assert_eq!(
+            done.result.as_deref(),
+            Some("second answer"),
+            "queued: {queued}"
+        );
+        assert!(done.attempt > 2, "queued: {queued}");
+        assert!(is_child_request(&bodies_of(&bodies)?[0]));
+        k.shutdown().await;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_background_agent_notifies_the_parent() -> Test {
     let e = env()?;
     let (url, bodies) = serve(vec![
