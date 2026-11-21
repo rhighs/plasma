@@ -1,7 +1,8 @@
 //! Literal search of retained transcript content, independent of display folding.
 
-use crate::{BlockId, BlockKind, ToolInput, Transcript};
+use crate::{Block, BlockId, BlockKind, ToolInput, Transcript};
 use std::ops::Range;
+use std::sync::Arc;
 
 pub const BACK_LIMIT: usize = 32;
 
@@ -78,9 +79,8 @@ pub struct Search {
 }
 
 impl Search {
-    pub fn retained(transcript: &Transcript, session: &str) -> Self {
-        let documents = transcript
-            .blocks(session, true)
+    pub fn retained(transcript: &Transcript, session: &str, blocks: &[Arc<Block>]) -> Self {
+        let documents = blocks
             .iter()
             .map(|block| {
                 let (title, text) = match &block.kind {
@@ -92,24 +92,24 @@ impl Search {
                         for call in &run.calls {
                             text.push_str(&call.name);
                             text.push('\n');
-                            if let Some(tool) = transcript.messages(session).iter().find_map(|m| {
-                                if m.id != block.id.message_id {
-                                    return None;
-                                }
-                                match &m.kind {
-                                    crate::MessageKind::Assistant(a) => {
-                                        a.content.iter().find_map(|part| match part {
-                                            crate::AssistantPart::Tool(tool)
-                                                if tool.id == call.id =>
-                                            {
-                                                Some(tool)
-                                            }
-                                            _ => None,
-                                        })
-                                    }
-                                    _ => None,
-                                }
-                            }) {
+                            if let Some(tool) =
+                                transcript
+                                    .messages(session)
+                                    .iter()
+                                    .find_map(|m| match &m.kind {
+                                        crate::MessageKind::Assistant(a) => {
+                                            a.content.iter().find_map(|part| match part {
+                                                crate::AssistantPart::Tool(tool)
+                                                    if tool.id == call.id =>
+                                                {
+                                                    Some(tool)
+                                                }
+                                                _ => None,
+                                            })
+                                        }
+                                        _ => None,
+                                    })
+                            {
                                 match &tool.input {
                                     ToolInput::Streaming(input) => text.push_str(input),
                                     ToolInput::Ready(input) => text.push_str(&input.to_string()),

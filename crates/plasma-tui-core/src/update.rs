@@ -1652,6 +1652,7 @@ pub(crate) fn push_overlay(state: &mut AppState, overlay: Overlay) -> Vec<Effect
             state.search = Some(crate::search::Search::retained(
                 &state.transcript,
                 state.active_session().unwrap_or_default(),
+                &state.shaped(),
             ));
         }
         Overlay::Agents => {

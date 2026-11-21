@@ -170,3 +170,33 @@ fn inline_keeps_the_read_only_view_and_a_session_switch_clears_the_stack() -> Te
     assert!(state.reading.is_empty());
     Ok(())
 }
+
+#[test]
+fn a_hit_inside_a_grouped_tool_run_jumps_to_the_group() -> Test {
+    let mut state = fixture::ready();
+    let call = |id: &str, out: &str, at: f64| {
+        fixture::tool_completed(id, "shell", serde_json::json!({}), out, at, at + 1.0)
+    };
+    let mut msgs = conversation(0, 30);
+    msgs.push(fixture::assistant(
+        "msg_t1",
+        2_000.0,
+        2_005.0,
+        vec![call("c1", "first output", 2_000.0)],
+    ));
+    msgs.push(fixture::assistant(
+        "msg_t2",
+        2_010.0,
+        2_015.0,
+        vec![call("c2", "second zebra output", 2_010.0)],
+    ));
+    fixture::load(&mut state, msgs);
+    let mut renderer = Renderer::new(theme());
+    rows(&mut renderer, &mut state, 80);
+    search_and_accept(&mut state, "zebra");
+    rows(&mut renderer, &mut state, 80);
+    let notice = state.notice.as_ref().ok_or("notice")?;
+    assert!(!notice.error, "{notice:?}");
+    assert_eq!(state.reading.len(), 1);
+    Ok(())
+}

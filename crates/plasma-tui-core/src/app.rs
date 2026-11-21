@@ -1565,15 +1565,22 @@ impl AppState {
 
     /// Blocks for the active session with the current reasoning preference.
     pub fn blocks(&self) -> Vec<std::sync::Arc<Block>> {
+        let mut blocks = self.shaped();
+        if self.quiet {
+            blocks.retain(|block| !is_quiet_note(block));
+        }
+        blocks
+    }
+
+    /// [`Self::blocks`] before quiet mode drops its notes.
+    pub fn shaped(&self) -> Vec<std::sync::Arc<Block>> {
         let Some(session_id) = self.active_session() else {
             return Vec::new();
         };
         let visible = self.overlays.reasoning_visible(session_id);
         // Inline mode has already written earlier rows to scrollback, so
         // only fullscreen can fold later calls into them.
-        let mut blocks = if self.settings.compact_tools()
-            && self.screen == crate::config::ScreenMode::Fullscreen
-        {
+        if self.settings.compact_tools() && self.screen == crate::config::ScreenMode::Fullscreen {
             self.transcript
                 .shaped_blocks(session_id, visible, Shape::Grouped)
         } else if self.screen == crate::config::ScreenMode::Inline
@@ -1583,11 +1590,7 @@ impl AppState {
                 .shaped_blocks(session_id, visible, Shape::Held)
         } else {
             self.transcript.blocks(session_id, visible)
-        };
-        if self.quiet {
-            blocks.retain(|block| !is_quiet_note(block));
         }
-        blocks
     }
 
     /// How many notes quiet mode hides in the active session, `None` while it
