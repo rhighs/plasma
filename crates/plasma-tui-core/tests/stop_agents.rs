@@ -70,6 +70,24 @@ fn nothing_to_stop_asks_no_question() {
 }
 
 #[test]
+fn a_permission_request_drops_a_pending_stop_question() -> Result<(), Box<dyn std::error::Error>> {
+    let mut state = ready();
+    ask(&mut state, &["tsk_1"], "scout");
+    common::send_json(
+        &mut state,
+        "evt_perm",
+        "permission.asked",
+        2.0,
+        serde_json::json!({
+            "id": "per_1", "sessionID": "ses_1",
+            "action": "shell", "resources": ["ls"]
+        }),
+    )?;
+    assert!(state.stop_ask.is_none());
+    Ok(())
+}
+
+#[test]
 fn switching_session_drops_a_pending_stop_question() {
     let mut state = ready();
     ask(&mut state, &["tsk_1"], "scout");

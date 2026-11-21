@@ -59,6 +59,14 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         true
     });
     hold_while_scrolled(state);
+    if state.stop_ask.is_some()
+        && state
+            .requests
+            .permission_in(&state.request_scope())
+            .is_some()
+    {
+        state.stop_ask = None;
+    }
     effects
 }
 
