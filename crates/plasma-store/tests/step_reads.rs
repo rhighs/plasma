@@ -134,6 +134,54 @@ fn recent_tools_are_the_newest_parts_since_the_latest_compaction() -> R {
 }
 
 #[test]
+fn messages_since_compaction_read_only_the_latest_checkpoint_and_its_tail() -> R {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    let compact = |id: &str| {
+        event(
+            &format!("e-{id}"),
+            kind::SESSION_COMPACTED,
+            json!({"id":id,"summary":"so far","reason":"auto"}),
+        )
+    };
+    store.append(vec![
+        session(),
+        message("u", "user"),
+        message("a1", "assistant"),
+        tool("a1", "t1"),
+    ])?;
+    let reader = store.reader()?;
+    let ids = |v: &[plasma_store::Message]| v.iter().map(|m| m.id.clone()).collect::<Vec<_>>();
+    let whole = reader.messages("s")?;
+    let since = reader.messages_since_compaction("s")?;
+    assert_eq!(since.at, whole.at);
+    assert_eq!(ids(&since.val), ids(&whole.val));
+
+    store.append(vec![
+        compact("c1"),
+        message("a2", "assistant"),
+        tool("a2", "t2"),
+        compact("c2"),
+        message("a3", "assistant"),
+        tool("a3", "t3"),
+    ])?;
+    let whole = reader.messages("s")?;
+    let since = reader.messages_since_compaction("s")?;
+    assert_eq!(whole.val.len(), 6);
+    assert_eq!(ids(&since.val), ["c2", "a3"]);
+    assert_eq!(since.val[0].role, "compaction");
+    assert_eq!(since.val[0].parts[0].data["text"], "so far");
+    assert_eq!(since.val[1].parts, whole.val[5].parts);
+    assert!(
+        reader
+            .messages_since_compaction("elsewhere")?
+            .val
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[test]
 fn steps_through_counts_the_assistant_messages_up_to_a_position() -> R {
     let dir = tempfile::tempdir()?;
     let mut store = Store::open(dir.path())?;

@@ -426,43 +426,23 @@ impl Reader {
     /// The messages created past stream position `after` (a snapshot's `at`),
     /// with their parts.
     pub fn messages_after(&self, session_id: &str, after: i64) -> Result<Snapshot<Vec<Message>>> {
+        self.snapshot(|tx| load_messages(tx, session_id, after))
+    }
+
+    /// The newest compaction message and everything after it, or the whole
+    /// session when it was never compacted: all that model history reads.
+    /// The boundary is found in the same snapshot as the messages, walking
+    /// the `(session, ord)` index from the newest message.
+    pub fn messages_since_compaction(&self, session_id: &str) -> Result<Snapshot<Vec<Message>>> {
         self.snapshot(|tx| {
-            let mut msgs = Vec::new();
-            let mut idx = HashMap::new();
-            let mut stmt = tx.prepare_cached(
-                "SELECT id, role, data, created FROM messages
-                 WHERE session_id = ?1 AND ord > ?2 ORDER BY ord",
-            )?;
-            let mut rows = stmt.query(params![session_id, after])?;
-            while let Some(row) = rows.next()? {
-                let id: String = row.get(0)?;
-                idx.insert(id.clone(), msgs.len());
-                msgs.push(Message {
-                    id,
-                    session_id: session_id.to_owned(),
-                    role: row.get(1)?,
-                    data: serde_json::from_str(&row.get::<_, String>(2)?)?,
-                    created: row.get(3)?,
-                    parts: Vec::new(),
-                });
-            }
-            let mut stmt = tx.prepare_cached(
-                "SELECT p.message_id, p.id, p.kind, p.data FROM message_parts p
-                 JOIN messages m ON m.id = p.message_id
-                 WHERE m.session_id = ?1 AND m.ord > ?2 ORDER BY p.ord",
-            )?;
-            let mut rows = stmt.query(params![session_id, after])?;
-            while let Some(row) = rows.next()? {
-                let mid: String = row.get(0)?;
-                if let Some(m) = idx.get(&mid).and_then(|&i| msgs.get_mut(i)) {
-                    m.parts.push(Part {
-                        id: row.get(1)?,
-                        kind: row.get(2)?,
-                        data: serde_json::from_str(&row.get::<_, String>(3)?)?,
-                    });
-                }
-            }
-            Ok(msgs)
+            let from: Option<i64> = tx
+                .prepare_cached(
+                    "SELECT ord FROM messages WHERE session_id = ?1 AND role = 'compaction'
+                     ORDER BY ord DESC LIMIT 1",
+                )?
+                .query_row([session_id], |r| r.get(0))
+                .optional()?;
+            load_messages(tx, session_id, from.map_or(-1, |ord| ord - 1))
         })
     }
 
@@ -916,6 +896,45 @@ fn migrate(conn: &mut Connection) -> Result<()> {
     tx.pragma_update(None, "user_version", MIGRATIONS.len() as u32)?;
     tx.commit()?;
     Ok(())
+}
+
+fn load_messages(tx: &Transaction<'_>, session_id: &str, after: i64) -> Result<Vec<Message>> {
+    let mut msgs = Vec::new();
+    let mut idx = HashMap::new();
+    let mut stmt = tx.prepare_cached(
+        "SELECT id, role, data, created FROM messages
+         WHERE session_id = ?1 AND ord > ?2 ORDER BY ord",
+    )?;
+    let mut rows = stmt.query(params![session_id, after])?;
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        idx.insert(id.clone(), msgs.len());
+        msgs.push(Message {
+            id,
+            session_id: session_id.to_owned(),
+            role: row.get(1)?,
+            data: serde_json::from_str(&row.get::<_, String>(2)?)?,
+            created: row.get(3)?,
+            parts: Vec::new(),
+        });
+    }
+    let mut stmt = tx.prepare_cached(
+        "SELECT p.message_id, p.id, p.kind, p.data FROM message_parts p
+         JOIN messages m ON m.id = p.message_id
+         WHERE m.session_id = ?1 AND m.ord > ?2 ORDER BY p.ord",
+    )?;
+    let mut rows = stmt.query(params![session_id, after])?;
+    while let Some(row) = rows.next()? {
+        let mid: String = row.get(0)?;
+        if let Some(m) = idx.get(&mid).and_then(|&i| msgs.get_mut(i)) {
+            m.parts.push(Part {
+                id: row.get(1)?,
+                kind: row.get(2)?,
+                data: serde_json::from_str(&row.get::<_, String>(3)?)?,
+            });
+        }
+    }
+    Ok(msgs)
 }
 
 // sqlite_sequence keeps the highest stream_seq ever issued, even after pruning.

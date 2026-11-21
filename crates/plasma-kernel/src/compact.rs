@@ -87,7 +87,7 @@ impl Kernel {
         let local = clear(m).is_none();
         let model = m.full.clone();
         self.query(move |r| {
-            let s = r.messages(&sid)?;
+            let s = r.messages_since_compaction(&sid)?;
             Ok((history::request(&s.val, local, &model), s.at))
         })
         .await
