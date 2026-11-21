@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use serde_json::{Value, json};
 
 use super::{emit, joined_text, json, num, obj, text};
-use crate::error::Error;
+use crate::error::{Error, retryable_status};
 use crate::sse::Frame;
 use crate::types::{Delta, Finish, ModelRequest, Part, Role, Style, Usage};
 
@@ -172,7 +172,8 @@ fn details(choice: &Value) -> String {
 }
 
 /// An error frame in an open stream. A gateway that already answered 200
-/// reports an upstream rate limit or overload here, so those stay retryable.
+/// reports an upstream rate limit, overload or server error here, so those
+/// stay retryable.
 pub(super) fn stream_error(e: &Value) -> Error {
     let msg = e
         .get("message")
@@ -195,13 +196,17 @@ pub(super) fn stream_error(e: &Value) -> Error {
     } else {
         format!("{msg} ({detail})")
     };
-    let busy = matches!(
-        code.as_str(),
-        "429" | "500" | "502" | "503" | "529" | "rate_limit_exceeded" | "server_error"
-    ) || matches!(
-        kind,
-        "rate_limit_error" | "throttling_error" | "overloaded_error"
-    );
+    let busy = code.parse().is_ok_and(retryable_status)
+        || matches!(code.as_str(), "rate_limit_exceeded" | "server_error")
+        || matches!(
+            kind,
+            "rate_limit_error"
+                | "throttling_error"
+                | "overloaded_error"
+                | "api_error"
+                | "timeout_error"
+                | "server_error"
+        );
     if busy {
         Error::Overloaded(msg)
     } else {

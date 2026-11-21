@@ -212,6 +212,7 @@ impl From<&ProviderError> for FailureCause {
                 (format!("provider returned HTTP {status}"), Some(*status))
             }
             ProviderError::Transport(_) => ("provider transport failed".into(), None),
+            ProviderError::Request(_) => ("provider request is invalid".into(), None),
             ProviderError::Auth(_) => ("provider login failed".into(), None),
             ProviderError::Cell { .. } => ("invalid provider configuration".into(), None),
             ProviderError::Decode(_) => ("malformed provider stream".into(), None),

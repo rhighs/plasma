@@ -408,6 +408,55 @@ async fn http_errors_retry_only_when_the_status_says_so() -> Test {
     assert!(
         matches!(e, Error::Http { status: 429, retry_after: Some(d), .. } if d == Duration::from_secs(7))
     );
+    for (status, retry) in [
+        (400, false),
+        (404, false),
+        (408, true),
+        (409, true),
+        (500, true),
+        (501, false),
+        (504, true),
+        (505, false),
+        (520, true),
+        (521, true),
+        (522, true),
+        (523, true),
+        (524, true),
+        (525, false),
+        (529, true),
+    ] {
+        let e = refused(&format!(
+            "HTTP/1.1 {status} X\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+        ))
+        .await?;
+        assert!(
+            matches!(e, Error::Http { status: s, .. } if s == status),
+            "{e}"
+        );
+        assert_eq!(e.retryable(), retry, "{status}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_request_that_cannot_be_built_is_not_retried() -> Test {
+    let (url, server) = serve("", Vec::new(), Duration::ZERO).await?;
+    for wire in [Wire::Anthropic, Wire::OpenaiChat, Wire::OpenaiResponses] {
+        let res = stream(
+            &http_client()?,
+            &cell(wire, &url),
+            Some(&Key::new("bad\nkey")),
+            &request(),
+            IDLE,
+        )
+        .await;
+        let Err(e) = res else {
+            return Err("expected the request to fail".into());
+        };
+        assert!(matches!(e, Error::Request(_)), "{e:?}");
+        assert!(!e.retryable(), "{e}");
+    }
+    server.abort();
     Ok(())
 }
 
@@ -439,6 +488,42 @@ async fn error_frames_and_truncation_are_classified() -> Test {
         matches!(out.last(), Some(Err(e @ Error::Truncated)) if e.retryable()),
         "{out:?}"
     );
+
+    for (kind, retry) in [
+        ("api_error", true),
+        ("timeout_error", true),
+        ("server_error", true),
+        ("overloaded_error", true),
+        ("invalid_request_error", false),
+        ("authentication_error", false),
+    ] {
+        let frame = format!(
+            "event: error\ndata: {{\"type\":\"error\",\"error\":{{\"type\":\"{kind}\",\"message\":\"Internal\"}}}}\n\n"
+        );
+        let (out, _) = replay(Wire::Anthropic, vec![frame.into_bytes()], &request()).await?;
+        assert!(
+            matches!(out.as_slice(), [Err(e)] if e.retryable() == retry),
+            "{kind}: {out:?}"
+        );
+    }
+
+    for (code, retry) in [
+        ("408", true),
+        ("409", true),
+        ("504", true),
+        ("522", true),
+        ("501", false),
+        ("400", false),
+    ] {
+        let frame = format!(
+            "data: {{\"error\": {{\"message\": \"upstream\", \"code\": {code}}}}}\n\ndata: [DONE]\n\n"
+        );
+        let (out, _) = replay(Wire::OpenaiChat, vec![frame.into_bytes()], &request()).await?;
+        assert!(
+            matches!(out.as_slice(), [Err(e)] if e.retryable() == retry),
+            "{code}: {out:?}"
+        );
+    }
 
     for (kind, code, retry) in [
         ("rate_limit_error", "429", true),

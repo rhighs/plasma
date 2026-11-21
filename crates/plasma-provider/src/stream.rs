@@ -160,6 +160,7 @@ async fn next(mut run: Run) -> Option<(Result<Delta, Error>, Run)> {
             let kind = match &err {
                 Error::Timeout(_) => "timeout",
                 Error::Transport(_) => "transport",
+                Error::Request(_) => "request",
                 Error::Decode(_) => "decode",
                 Error::Provider(_) => "provider",
                 Error::Overloaded(_) => "overloaded",

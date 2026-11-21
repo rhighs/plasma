@@ -14,6 +14,9 @@ pub enum Error {
     },
     Auth(String),
     Transport(String),
+    /// A request that could not be built, such as a header value that is not
+    /// valid. Sending it again cannot help.
+    Request(String),
     Http {
         status: u16,
         body: String,
@@ -22,7 +25,7 @@ pub enum Error {
     Timeout(Duration),
     Decode(String),
     Provider(String),
-    /// A mid-stream overload or rate-limit error.
+    /// A mid-stream overload, rate-limit or transient server error.
     Overloaded(String),
     Truncated,
 }
@@ -32,11 +35,20 @@ impl Error {
     /// overload or a transient server error.
     pub fn retryable(&self) -> bool {
         match self {
-            Self::Http { status, .. } => matches!(status, 429 | 500 | 502 | 503 | 529),
+            Self::Http { status, .. } => retryable_status(*status),
             Self::Overloaded(_) | Self::Truncated | Self::Transport(_) => true,
             _ => false,
         }
     }
+}
+
+/// Statuses worth a retry: request and lock timeouts, rate limits, server
+/// errors and the Cloudflare 52x origin failures.
+pub(crate) fn retryable_status(status: u16) -> bool {
+    matches!(
+        status,
+        408 | 409 | 429 | 500 | 502 | 503 | 504 | 520..=524 | 529
+    )
 }
 
 impl fmt::Display for Error {
@@ -51,6 +63,7 @@ impl fmt::Display for Error {
             }
             Self::Auth(msg) => write!(f, "login failed: {msg}"),
             Self::Transport(msg) => write!(f, "transport error: {msg}"),
+            Self::Request(msg) => write!(f, "invalid request: {msg}"),
             Self::Http { status, body, .. } => write!(f, "provider returned HTTP {status}: {body}"),
             Self::Timeout(d) => write!(f, "provider sent nothing for {}s", d.as_secs()),
             Self::Decode(msg) => write!(f, "malformed provider stream: {msg}"),
@@ -65,6 +78,10 @@ impl std::error::Error for Error {}
 
 impl From<reqwest::Error> for Error {
     fn from(err: reqwest::Error) -> Self {
-        Self::Transport(err.to_string())
+        if err.is_builder() {
+            Self::Request(err.to_string())
+        } else {
+            Self::Transport(err.to_string())
+        }
     }
 }
