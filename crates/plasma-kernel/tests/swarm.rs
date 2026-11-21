@@ -12,8 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use plasma_kernel::skill::Skill;
-use plasma_kernel::skills::Scope;
+use plasma_kernel::skills::Scan;
 use plasma_kernel::{Config, Kernel, NewSession};
 use plasma_provider::{Auth, Cell, Model, Reasoning, Wire};
 use serde_json::{Value, json};
@@ -121,8 +120,8 @@ async fn provider(n: usize) -> std::io::Result<String> {
     Ok(url)
 }
 
-fn no_skills(_: &Path, _: &[&str]) -> (Vec<(Scope, Skill)>, Vec<String>) {
-    (Vec::new(), Vec::new())
+fn no_skills(_: &Path) -> Scan {
+    Scan::default()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
