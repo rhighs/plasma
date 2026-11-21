@@ -85,7 +85,7 @@ pub fn open_url(url: &str) {
 pub use plasma_store::{Message, Part, Session, Snapshot, Tail};
 pub use plasma_tools::{Action, Provider, Reply, Rule, Rules, Search, Web};
 pub use stems::{Info as StemInfo, Run as StemRun};
-pub use task::{AgentResult, AgentSpec, Task, fold as fold_tasks};
+pub use task::{AgentResult, AgentSpec, Task, attached as attached_tasks};
 
 pub mod kind {
     pub use plasma_store::kind::{

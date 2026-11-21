@@ -78,20 +78,7 @@ impl Kernel {
         // Include original ancestry as well as attached edges in the cycle check.
         let mut ancestors = vec![parent.to_owned()];
         let mut visited = HashSet::new();
-        let edges: Vec<_> = self
-            .query(|r| {
-                let mut edges = Vec::new();
-                for p in r.aggregates_with(kind::TASK_UPDATED)? {
-                    edges.extend(
-                        task::fold(&r.aggregate_of(&p, &[kind::TASK_UPDATED])?)
-                            .into_iter()
-                            .filter(|t| t.kind == "resumed" && !t.done()),
-                    );
-                }
-                Ok(edges)
-            })
-            .await
-            .map_err(fail)?;
+        let edges: Vec<_> = self.query(|r| Ok(task::attached(r)?)).await.map_err(fail)?;
         while let Some(sid) = ancestors.pop() {
             if !visited.insert(sid.clone()) {
                 continue;

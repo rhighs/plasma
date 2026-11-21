@@ -2,7 +2,7 @@
 //! a full `task.updated` snapshot on the parent's log, so replay and a
 //! reconnecting client never need earlier events to render a task.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::path::Path;
 use std::sync::PoisonError;
@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use plasma_provider::{Effort, Usage};
-use plasma_store::Event;
+use plasma_store::{Event, Reader};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
@@ -110,17 +110,28 @@ pub(crate) struct Live {
 /// The newest snapshot of each task in `evs`, oldest task first.
 pub fn fold(evs: &[Event]) -> Vec<Task> {
     let mut out: Vec<Task> = Vec::new();
+    let mut at: HashMap<String, usize> = HashMap::new();
     for t in evs
         .iter()
         .filter(|e| e.kind == kind::TASK_UPDATED)
         .filter_map(|e| Task::deserialize(e.data.get("task")?).ok())
     {
-        match out.iter_mut().find(|x| x.id == t.id) {
-            Some(x) => *x = t,
-            None => out.push(t),
+        match at.get(&t.id) {
+            Some(&i) => out[i] = t,
+            None => {
+                at.insert(t.id.clone(), out.len());
+                out.push(t);
+            }
         }
     }
     out
+}
+
+/// The resumed tasks not yet done, across every parent. Only the snapshots of
+/// resumed tasks are decoded.
+pub fn attached(r: &Reader) -> plasma_store::Result<Vec<Task>> {
+    let evs = r.events_where(kind::TASK_UPDATED, "$.task.kind", "resumed")?;
+    Ok(fold(&evs).into_iter().filter(|t| !t.done()).collect())
 }
 
 pub(crate) fn snapshot(t: &Task) -> plasma_store::NewEvent {
@@ -163,10 +174,8 @@ impl Kernel {
         }
         let task_id = task_id.to_owned();
         self.query(move |r| {
-            let mut evs = r.events_with(kind::TASK_UPDATED)?;
-            evs.sort_by_key(|e| (e.aggregate_seq, e.stream_seq));
-            let found = fold(&evs).into_iter().find(|t| t.id == task_id);
-            Ok(found)
+            let evs = r.events_where(kind::TASK_UPDATED, "$.task.id", &task_id)?;
+            Ok(fold(&evs).into_iter().next())
         })
         .await
     }

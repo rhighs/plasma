@@ -3647,6 +3647,49 @@ async fn the_open_permission_list_reads_only_running_sessions() -> Test {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_session_tree_decodes_no_task_but_resumed_ones() -> Test {
+    let h = Harness::start_seeded(
+        Vec::new(),
+        |_| {},
+        |data, _| {
+            let mut store = plasma_store::Store::open(data)?;
+            for i in 0..30 {
+                let sid = format!("p{i}");
+                store.append(events_of(
+                    &sid,
+                    vec![
+                        (
+                            "created",
+                            plasma_store::kind::SESSION_CREATED,
+                            json!({"title": "p", "directory": "/tmp"}),
+                        ),
+                        (
+                            "task",
+                            plasma_kernel::kind::TASK_UPDATED,
+                            json!({"task": {
+                                "id": format!("t{i}"), "parent_id": sid, "session_id": "",
+                                "agent": "build", "kind": "agent", "title": "t", "prompt": "p",
+                                "model": null, "background": false, "status": "completed",
+                                "attempt": 1, "result": null, "error": null, "created": 0,
+                                "updated": 0, "started": null, "completed": null,
+                            }}),
+                        ),
+                    ],
+                ))?;
+            }
+            Ok(())
+        },
+    )
+    .await?;
+    poison(&h, "type = 'task.updated'")?;
+    let (code, body) = status(&h, Method::GET, "api/session?tree=true", None).await?;
+    assert_eq!(code, 200, "{body}");
+    assert_eq!(body["data"].as_array().ok_or("no data")?.len(), 30);
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn recent_workflows_read_only_the_newest_runs() -> Test {
     let h = Harness::start_seeded(
         Vec::new(),

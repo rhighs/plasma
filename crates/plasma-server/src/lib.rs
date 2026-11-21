@@ -25,7 +25,6 @@ use http_body_util::{BodyExt, Full, StreamBody};
 use hyper::body::{Frame, Incoming};
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
-use plasma_kernel::kind::TASK_UPDATED;
 use plasma_kernel::{Admission, Attachment, Kernel, NewSession, Reply, Signal, Tail};
 use plasma_protocol::{Method, OPERATIONS, OperationSpec, ResponseKind, USERNAME};
 use plasma_provider::{Cell, Listed};
@@ -511,14 +510,8 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
                 let limit = limit.unwrap_or(all.len());
                 let mut resumed = HashMap::new();
                 if tree {
-                    for parent in r.aggregates_with(TASK_UPDATED)? {
-                        for task in
-                            plasma_kernel::fold_tasks(&r.aggregate_of(&parent, &[TASK_UPDATED])?)
-                        {
-                            if task.kind == "resumed" && !task.done() {
-                                resumed.insert(task.session_id, task.parent_id);
-                            }
-                        }
+                    for task in plasma_kernel::attached_tasks(r)? {
+                        resumed.insert(task.session_id, task.parent_id);
                     }
                 }
                 let data: Vec<Value> = if tree {

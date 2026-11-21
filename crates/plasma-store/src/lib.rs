@@ -836,6 +836,18 @@ impl Reader {
         collect(stmt.query([kind])?)
     }
 
+    /// Events of `kind` whose JSON `path` holds the string `val`, oldest
+    /// first. The match runs in SQLite: other rows are never decoded, and a
+    /// row that is not valid JSON never matches.
+    pub fn events_where(&self, kind: &str, path: &str, val: &str) -> Result<Vec<Event>> {
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "{EVENT_SELECT} INDEXED BY events_type WHERE type = ?1
+             AND CASE WHEN json_valid(data) THEN json_extract(data, ?2) END = ?3
+             ORDER BY stream_seq"
+        ))?;
+        collect(stmt.query(params![kind, path, val])?)
+    }
+
     /// The newest `limit` events of `kind`, newest first.
     pub fn latest_with(&self, kind: &str, limit: usize) -> Result<Vec<Event>> {
         let mut stmt = self.conn.prepare_cached(&format!(
