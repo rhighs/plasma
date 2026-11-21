@@ -239,7 +239,7 @@ The tables below are generated from the command manifest in `crates/plasma-tui-c
 | `/review [commit\|branch\|pr]` |  | server | Review changes; defaults to uncommitted changes. |
 | `/init` |  | server | Guided AGENTS.md setup. |
 
-### Model and agent
+### Model
 
 | Command | Key | Source | What it does |
 |---|---|---|---|

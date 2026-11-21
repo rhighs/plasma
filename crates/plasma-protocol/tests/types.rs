@@ -13,8 +13,8 @@ fn decode<T: serde::de::DeserializeOwned>(name: &str) -> Result<T, Box<dyn Error
 #[test]
 fn every_session_message_variant_decodes() -> Test {
     let page: MessagePage = decode("messages.json")?;
-    assert_eq!(page.data.len(), 13);
-    assert!(matches!(page.data[12], SessionMessage::Idle(_)));
+    assert_eq!(page.data.len(), 12);
+    assert!(matches!(page.data[11], SessionMessage::Idle(_)));
     assert_eq!(page.cursor.next.as_deref(), Some("cursor_2"));
     let SessionMessage::Assistant(assistant) = &page.data[1] else {
         return Err("expected an assistant message".into());
@@ -27,7 +27,7 @@ fn every_session_message_variant_decodes() -> Test {
             ..
         }
     ));
-    let SessionMessage::Compaction(compaction) = &page.data[11] else {
+    let SessionMessage::Compaction(compaction) = &page.data[10] else {
         return Err("expected a compaction".into());
     };
     assert_eq!(compaction.status, CompactionState::Failed);

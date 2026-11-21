@@ -770,7 +770,7 @@ async fn session_effects_reach_their_routes_and_answer() -> Test {
             "info": { "id": "ses_1", "title": "Release prep" },
             "messages": [
                 { "id": "msg_1", "type": "user", "time": { "created": 1.0 }, "text": "ship it" },
-                { "id": "msg_2", "type": "assistant", "time": { "created": 2.0 }, "agent": "build",
+                { "id": "msg_2", "type": "assistant", "time": { "created": 2.0 },
                   "model": { "id": "m", "providerID": "p" }, "content": [{ "type": "text", "text": "shipped" }] }
             ]
         } }),
@@ -836,10 +836,7 @@ async fn session_effects_reach_their_routes_and_answer() -> Test {
     let written = std::fs::read_to_string(path)?;
     std::fs::remove_file(path)?;
     assert!(written.starts_with("# Release prep\n"), "{written}");
-    assert!(
-        written.contains("## Assistant (build)\n\nshipped"),
-        "{written}"
-    );
+    assert!(written.contains("## Assistant\n\nshipped"), "{written}");
     let requests = recorded(handle)?;
     let lines: Vec<&str> = requests.iter().map(|r| r.line.as_str()).collect();
     assert_eq!(

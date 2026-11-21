@@ -263,7 +263,7 @@ fn help_opens_the_grouped_sheet_generated_from_the_manifest() {
             "app",
             "session",
             "conversation",
-            "model and agent",
+            "model",
             "tools and integrations",
             "workflows",
             "keys"
