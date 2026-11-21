@@ -320,9 +320,11 @@ impl EventClient {
         if let Some(authorization) = endpoint.authorization() {
             request = request.header(AUTHORIZATION, authorization);
         }
-        let response = request
-            .send()
+        let response = tokio::time::timeout(self.idle_timeout, request.send())
             .await
+            .map_err(|_| {
+                Error::Retryable(format!("{SILENT} for {}s", self.idle_timeout.as_secs()))
+            })?
             .map_err(|error| Error::Retryable(format!("{REQUEST_FAILED}: {error}")))?;
         let status = response.status().as_u16();
         if status != crate::client::EVENT_SUBSCRIBE.success {

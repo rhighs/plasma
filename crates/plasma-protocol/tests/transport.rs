@@ -353,6 +353,22 @@ async fn silent_streams_and_requests_fail_retryably() -> Test {
 }
 
 #[tokio::test]
+async fn an_event_stream_that_never_answers_fails_retryably() -> Test {
+    let (url, handle) = silent_server(String::new()).await?;
+    let mut events = EventClient::new(EventSource::Endpoint(Endpoint::parse(&url)?))?
+        .with_idle_timeout(Duration::from_millis(100));
+    let res = tokio::time::timeout(Duration::from_secs(5), events.subscribe())
+        .await
+        .map_err(|_| "subscribe waited past the idle timeout for response headers")?;
+    let Err(error) = res else {
+        return Err("a silent server opened a stream".into());
+    };
+    assert!(error.is_retryable(), "{error}");
+    handle.abort();
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_shell_command_outlives_the_request_deadline() -> Test {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?;
