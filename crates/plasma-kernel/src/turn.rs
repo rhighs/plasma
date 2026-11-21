@@ -242,6 +242,7 @@ struct Owner {
     sid: String,
     turn_id: String,
     call: ProposedToolCall,
+    extra: Option<Value>,
 }
 
 impl Kernel {
@@ -1175,6 +1176,7 @@ impl Kernel {
                                     name: c.name.clone(),
                                     arguments: input.clone(),
                                 },
+                                extra: c.extra.clone(),
                             };
                             if c.name == agent::NAME {
                                 self.agent_tool(sid, &c.id, &input, cancel).await
@@ -1515,6 +1517,7 @@ impl Kernel {
                 id: id.clone(),
                 name: o.call.name.clone(),
                 args: String::new(),
+                extra: o.extra.clone(),
             };
             let running = tool_part(&o.sid, mid, &call, &o.call.arguments, "running", None);
             let _ = self.append(vec![running]).await;
@@ -1539,6 +1542,7 @@ impl Kernel {
                 name: "question".into(),
                 arguments: req.clone(),
             },
+            extra: None,
         };
         self.clone()
             .ask_until(Arc::new(owner), Request::Question(req), Some(cancel))
@@ -1749,6 +1753,7 @@ impl Kernel {
                 name: call.name.clone(),
                 arguments: input.clone(),
             },
+            extra: None,
         };
         let rules = Rules::new(vec![
             Rule::new("shell", "*", Action::Allow).map_err(|e| Error::Config(e.to_string()))?,
