@@ -1,3 +1,4 @@
+use plasma_store::NewEvent;
 use serde_json::{Value, json};
 
 use crate::{Admission, Kernel, Result, ev};
@@ -49,15 +50,13 @@ impl Kernel {
         let pending = self.query(move |r| Ok(r.delivered(&s)?)).await?;
         let events = pending
             .into_iter()
-            .map(|rid| {
-                let delta = if let Some(step) = step_id {
-                    json!({"request_id":rid,"state":"consumed","firstStepID":step,"turnID":turn_id})
-                } else {
-                    json!({"request_id":rid,"state":"rejected","reason":{
-                        "type":"turnEnded", "message":"Turn ended before provider dispatch."
-                    }})
-                };
-                ev(sid, plasma_store::input::UPDATED, delta)
+            .map(|rid| match step_id {
+                Some(step) => ev(
+                    sid,
+                    plasma_store::input::UPDATED,
+                    json!({"request_id":rid,"state":"consumed","firstStepID":step,"turnID":turn_id}),
+                ),
+                None => rejected(sid, &rid),
             })
             .collect::<Vec<_>>();
         if !events.is_empty() {
@@ -65,4 +64,14 @@ impl Kernel {
         }
         Ok(())
     }
+}
+
+pub(crate) fn rejected(sid: &str, rid: &str) -> NewEvent {
+    ev(
+        sid,
+        plasma_store::input::UPDATED,
+        json!({"request_id":rid,"state":"rejected","reason":{
+            "type":"turnEnded", "message":"Turn ended before provider dispatch."
+        }}),
+    )
 }

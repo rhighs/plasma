@@ -265,9 +265,11 @@ not proof the remote provider received a request. Rejection may include a
 sanitized `reason` with `type` and `message`. A rejected input is kept for the
 client's draft recovery but is excluded from model input, so retrying it sends
 it once; an interrupt, failure or denial that ends a turn before dispatch
-rejects its undispatched inputs this way. A turn a restart interrupted runs
-again with its undispatched inputs still `delivered`; the rerun consumes them
-and `turnID` then names the rerun. Unknown historical turn/step
+rejects its undispatched inputs this way, except a synthetic input, which only
+the model reads and so stays in model input. A restart does not reject an
+undispatched input: its top-level session runs again, however many restarts
+come first, the rerun consumes it, and `turnID` then names the rerun. A child
+session nothing resumes rejects it. Unknown historical turn/step
 facts stay absent. `session.input.updated` carries the same receipt directly,
 projected at that event's durable cursor so replay cannot expose later state.
 

@@ -118,13 +118,20 @@ pub(crate) fn apply(tx: &Transaction<'_>, ev: &Event) -> Result<()> {
                 ev.created
             ])?;
         }
-        crate::input::UPDATED if ev.data["state"] == "rejected" => {
+        // A synthetic input is for the model, not a draft the user can resend,
+        // so it stays in history. Restart recovery once rejected inputs that
+        // its rerun then answered, with the reason `restart`; a rebuild must
+        // not hide those.
+        crate::input::UPDATED
+            if ev.data["state"] == "rejected" && ev.data["reason"]["type"] != "restart" =>
+        {
             if let Some(rid) = ev.data["request_id"].as_str() {
                 tx.prepare_cached(
                     "UPDATE messages SET data = json_set(data, '$.denied', json('true'))
                      WHERE session_id = ?1 AND role = 'user'
                        AND json_extract(data, '$.request_id') = ?2
-                       AND json_extract(data, '$.denied') IS NOT 1",
+                       AND json_extract(data, '$.denied') IS NOT 1
+                       AND json_extract(data, '$.synthetic') IS NOT 1",
                 )?
                 .execute(params![sid, rid])?;
             }

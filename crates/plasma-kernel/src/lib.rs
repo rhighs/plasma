@@ -433,7 +433,8 @@ impl Kernel {
         // Resumed subagents answer their parent's agent call before recover
         // settles the tool calls no task will finish.
         let resume = task::recover(&mut store)?;
-        let mut queued = recover(&mut store)?;
+        let resumed: HashSet<String> = resume.iter().map(|t| t.session_id.clone()).collect();
+        let mut queued = recover(&mut store, &resumed)?;
         workflow::recover(&mut store)?;
         queued.extend(notify::recover(&mut store)?);
         let read = store.reader()?;
@@ -1683,8 +1684,15 @@ fn write_loop(
 
 /// Interrupt running turns, retry the top-level ones that started, and
 /// requeue undelivered top-level prompts, including those admitted while idle.
-fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
+/// An input a restart left `delivered` is in history but never reached the
+/// model: its top-level session runs again to send it, whatever its status,
+/// and a child nothing resumes rejects it.
+fn recover(store: &mut Store, resumed: &HashSet<String>) -> Result<Vec<(String, Job)>> {
     let read = store.reader()?;
+    let with_inputs: HashSet<String> = read
+        .aggregates_with(plasma_store::input::UPDATED)?
+        .into_iter()
+        .collect();
     let mut queued = Vec::new();
     let mut pending: HashMap<String, Vec<Event>> = HashMap::new();
     let mut delivered: HashMap<String, HashSet<String>> = HashMap::new();
@@ -1704,9 +1712,12 @@ fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
         evs.sort_by_key(|e| e.stream_seq);
     }
     for s in read.sessions()?.val {
-        if s.parent_id.is_some() && s.status != "running" {
-            continue;
-        }
+        let carried = if with_inputs.contains(&s.id) {
+            read.delivered(&s.id)?
+        } else {
+            Vec::new()
+        };
+        let mut started = false;
         let evs = if s.status == "running" {
             read.aggregate_of(
                 &s.id,
@@ -1775,14 +1786,23 @@ fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
                 json!({ "status": "idle" }),
             ));
             store.append(out)?;
-            let started = evs
+            started = evs
                 .iter()
                 .any(|e| e.kind == kind::TURN_STARTED && e.data["turn_id"] == turn_id);
-            if s.parent_id.is_none() && started {
-                queued.push((s.id.clone(), Job::default()));
-            }
+        }
+        if s.parent_id.is_none() && (started || !carried.is_empty()) {
+            queued.push((s.id.clone(), Job::default()));
         }
         if s.parent_id.is_some() {
+            if !resumed.contains(&s.id) {
+                let rejects: Vec<_> = carried
+                    .iter()
+                    .map(|rid| input::rejected(&s.id, rid))
+                    .collect();
+                if !rejects.is_empty() {
+                    store.append(rejects)?;
+                }
+            }
             continue;
         }
         let evs = pending.remove(&s.id).unwrap_or_default();

@@ -2283,6 +2283,76 @@ async fn a_resumed_task_settles_when_its_waiter_lags() -> Test {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn a_resumed_child_sends_its_delivered_input_through_the_task_rerun() -> Test {
+    const RID: &str = "child-delivered-at-restart";
+    const TEXT: &str = "child delivered marker";
+
+    let e = env()?;
+    let (url, _) = serve(vec![agent_call(true), hang(&[]), hang(&[])]).await?;
+    let (k, parent, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    k.prompt(&parent, "delegate", "delegate").await?;
+    let task = task_status(&k, &parent, "running").await?;
+    let child = task.session_id.clone();
+    until_in(&mut rx, &child, kind::STEP_STARTED).await?;
+    let turn = of(&events(&k, &child).await?, kind::TURN_STARTED)[0].data["turn_id"].clone();
+    k.shutdown().await;
+    drop(k);
+
+    let mut store = plasma_store::Store::open(&e.data)?;
+    let new = |id: &str, event_kind: &str, data: Value| plasma_store::NewEvent {
+        id: id.into(),
+        aggregate_id: child.clone(),
+        kind: event_kind.into(),
+        version: 1,
+        data,
+    };
+    store.append(vec![
+        new(
+            &format!("prompt:{child}:{RID}"),
+            kind::PROMPT_QUEUED,
+            json!({"request_id": RID, "text": TEXT, "steer": false}),
+        ),
+        new(
+            "child-message",
+            kind::MESSAGE_CREATED,
+            json!({"id": "child-message", "role": "user", "request_id": RID}),
+        ),
+        new(
+            "child-delivered",
+            plasma_store::input::UPDATED,
+            json!({
+                "request_id": RID, "state": "delivered", "messageID": "child-message",
+                "turnID": turn, "actualDelivery": "nextTurn",
+            }),
+        ),
+        new(
+            "child-text",
+            kind::MESSAGE_PART_UPDATED,
+            json!({
+                "message_id": "child-message", "id": "text", "kind": "text",
+                "data": {"text": TEXT},
+            }),
+        ),
+    ])?;
+    drop(store);
+
+    let (url, bodies) = serve((0..6).map(|_| text("carried on")).collect()).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    task_status(&k, &parent, "completed").await?;
+    let receipt = k.input(&child, RID).await?.ok_or("no child receipt")?;
+    assert_eq!(receipt["state"], "consumed");
+    assert!(receipt["firstStepID"].is_string());
+    assert_ne!(receipt["turnID"], turn);
+    let carrying = bodies_of(&bodies)?
+        .iter()
+        .filter(|b| b.to_string().contains(TEXT))
+        .count();
+    assert_eq!(carrying, 1);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn restart_resumes_detached_task_without_replaying_its_child_queue() -> Test {
     const CHILD_RID: &str = "child-queued-at-restart";
     const CHILD_TEXT: &str = "detached child queue marker";

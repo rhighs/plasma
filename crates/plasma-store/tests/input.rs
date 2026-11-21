@@ -188,6 +188,22 @@ fn rejected_input_projects_its_message_out_of_model_history() -> R {
         event("m2", kind::MESSAGE_CREATED, created("m2", "kept")),
         other("m3", kind::MESSAGE_CREATED, created("m3", "r")),
         event(
+            "m4",
+            kind::MESSAGE_CREATED,
+            json!({"id":"m4","role":"user","request_id":"note","synthetic":true}),
+        ),
+        event("m5", kind::MESSAGE_CREATED, created("m5", "answered")),
+        event(
+            "synthetic",
+            input::UPDATED,
+            json!({"request_id":"note","state":"rejected"}),
+        ),
+        event(
+            "restart",
+            input::UPDATED,
+            json!({"request_id":"answered","state":"rejected","reason":{"type":"restart"}}),
+        ),
+        event(
             "u",
             input::UPDATED,
             json!({"request_id":"r","state":"rejected"}),
@@ -216,6 +232,8 @@ fn rejected_input_projects_its_message_out_of_model_history() -> R {
     let expected = vec![
         ("m1".to_owned(), true),
         ("m2".to_owned(), false),
+        ("m4".to_owned(), false),
+        ("m5".to_owned(), false),
         ("m3".to_owned(), false),
     ];
     assert_eq!(denied(&store)?, expected);
