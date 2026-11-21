@@ -551,6 +551,7 @@ pub fn form(sid: &str, d: &Value) -> Value {
         "id": d.get("request_id"),
         "sessionID": sid,
         "title": "Question",
+        "metadata": { "kind": "question" },
         "fields": fields,
     })
 }
@@ -608,6 +609,15 @@ pub fn task(t: &Task, usage: Option<&Totals>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_question_form_is_marked_so_the_client_adds_no_answer_notice() {
+        let f = form(
+            "ses_1",
+            &json!({ "request_id": "r", "questions": [{ "question": "Which?" }] }),
+        );
+        assert_eq!(f["metadata"]["kind"], "question");
+    }
 
     #[test]
     fn the_latest_step_distinguishes_missing_usage_from_zero() {

@@ -190,6 +190,20 @@ fn a_tall_form_keeps_the_focused_field_in_view() -> Test {
 }
 
 #[test]
+fn a_multi_question_form_names_each_question_once() -> Test {
+    let question = |key: &str, title: &str| serde_json::json!({ "type": "string", "key": key, "title": title, "custom": true });
+    let mut requests = plasma_tui_core::Requests::default();
+    requests.queue_form(serde_json::from_value(serde_json::json!({
+        "id": "frm_two", "sessionID": "ses_1", "title": "Question",
+        "fields": [question("q0", "Which color?"), question("q1", "What label?")]
+    }))?);
+    let scope = ["ses_1".to_string()];
+    let rendered = text(&request_zone(&requests, &scope, 80, theme()));
+    assert_eq!(rendered.matches("Which color?").count(), 1, "{rendered}");
+    Ok(())
+}
+
+#[test]
 fn a_request_takes_the_keys_from_a_popup_but_not_from_an_open_overlay() {
     let map = KeyMap::default();
     let mut keys = KeyState::default();

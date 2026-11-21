@@ -177,7 +177,11 @@ fn tabs(
                 theme.style(TextRole::Done),
             ));
         }
-        let label = one_line(&field_label(field));
+        let label = if field_description(field).is_some() {
+            one_line(&field_label(field))
+        } else {
+            (index + 1).to_string()
+        };
         spans.push(if index == focus {
             Span::styled(
                 label,
