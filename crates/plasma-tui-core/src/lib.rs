@@ -66,7 +66,7 @@ pub use transcript::{
     SkillLoadStatus, TextPart, ToolCall, ToolInput, ToolPart, ToolRunBlock, ToolStatus, Transcript,
     TranscriptMessage,
 };
-pub use update::{CONNECTION_LOST, update};
+pub use update::{CONNECTION_LOST, SERVER_GONE, update};
 pub use workflow::{
     AgentCall, AgentDetail, AgentRow, AgentStatus, AgentTask, ApprovalDecision, ApprovalDialog,
     ApprovalEntry, Approvals, CallStatus, IDLE_MS, LARGE_RUN_AGENTS, LARGE_RUN_TOKENS,

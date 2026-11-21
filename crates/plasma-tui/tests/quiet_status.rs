@@ -64,3 +64,24 @@ fn quiet_survives_a_narrow_line_in_every_tier() {
         }
     }
 }
+
+#[test]
+fn a_missing_server_is_named_instead_of_reconnecting_in_every_tier() {
+    let gone = StatusInput {
+        server_gone: true,
+        ..input(None)
+    };
+    for colors in [
+        ColorTier::TrueColor,
+        ColorTier::Ansi256,
+        ColorTier::Ansi16,
+        ColorTier::Mono,
+    ] {
+        for glyphs in [GlyphTier::Blocks, GlyphTier::Ascii] {
+            let line =
+                layout::status_line(&gone, 100, Theme::new(colors, glyphs, false)).to_string();
+            assert!(line.contains("server not running"), "{line}");
+            assert!(!line.contains("reconnecting"), "{line}");
+        }
+    }
+}

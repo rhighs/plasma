@@ -33,6 +33,11 @@ use std::collections::HashSet;
 /// One line appended when a live stream drops.
 pub const CONNECTION_LOST: &str = "connection lost; reconnecting";
 
+/// The connection error, and the notice that replaces `CONNECTION_LOST`, when
+/// there is no server registration to follow: it comes back when a server
+/// starts, so this is not a wait to ride out silently.
+pub const SERVER_GONE: &str = "server not running; run plasma";
+
 /// Apply one message and return the work the I/O edge must perform.
 pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
     let mut effects = reduce(state, msg);
@@ -2403,19 +2408,27 @@ fn apply_connection(
         return connected(state);
     }
     state.clear_suggestion();
+    let gone = error.as_deref() == Some(SERVER_GONE);
+    let changed = gone != (state.connection.error() == Some(SERVER_GONE));
     let lost = state.connection.disconnect(status, attempt, error);
     state.obsolete_input_lookup_through = state.input_lookup_token;
     state.workflow.clear_live();
-    if !lost {
+    if !lost && !changed {
         return Vec::new();
     }
     let Some(session_id) = state.active_session.clone() else {
         return Vec::new();
     };
     let now = state.connection.now();
-    state
-        .transcript
-        .append_notice(&session_id, now, CONNECTION_LOST);
+    if changed {
+        state.transcript.remove_notices(CONNECTION_LOST);
+        state.transcript.remove_notices(SERVER_GONE);
+    }
+    state.transcript.append_notice(
+        &session_id,
+        now,
+        if gone { SERVER_GONE } else { CONNECTION_LOST },
+    );
     Vec::new()
 }
 
@@ -2427,6 +2440,7 @@ fn connected(state: &mut AppState) -> Vec<Effect> {
         return Vec::new();
     }
     state.transcript.remove_notices(CONNECTION_LOST);
+    state.transcript.remove_notices(SERVER_GONE);
     resync(state)
 }
 

@@ -5,7 +5,8 @@ mod common;
 use common::{Test, event, fixture_events, form, permission, ready, send, session_info};
 use plasma_protocol::{TaskInfo, TaskStatus};
 use plasma_tui_core::{
-    AppState, BlockKind, CONNECTION_LOST, ConnectionStatus, Effect, MessageKind, Msg, update,
+    AppState, BlockKind, CONNECTION_LOST, ConnectionStatus, Effect, MessageKind, Msg, SERVER_GONE,
+    update,
 };
 use serde_json::json;
 
@@ -972,6 +973,53 @@ fn a_snapshot_read_before_execution_started_does_not_idle_the_turn() -> Test {
         !state.sessions.is_running("ses_1"),
         "a snapshot requested after the event applies"
     );
+    Ok(())
+}
+
+fn notice_texts(state: &AppState) -> Vec<String> {
+    state
+        .transcript
+        .messages("ses_1")
+        .iter()
+        .filter_map(|message| match &message.kind {
+            MessageKind::Notice { text } => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn reconnecting(state: &mut AppState, attempt: u32, error: &str) {
+    update(
+        state,
+        Msg::Connection {
+            status: ConnectionStatus::Reconnecting,
+            attempt,
+            error: Some(error.to_owned()),
+        },
+    );
+}
+
+#[test]
+fn a_gone_server_replaces_the_reconnecting_notice_until_the_stream_is_back() -> Test {
+    let mut state = ready();
+    reconnecting(&mut state, 1, "event stream closed");
+    assert_eq!(notice_texts(&state), [CONNECTION_LOST]);
+    reconnecting(&mut state, 4, SERVER_GONE);
+    reconnecting(&mut state, 5, SERVER_GONE);
+    assert_eq!(notice_texts(&state), [SERVER_GONE]);
+    assert_eq!(state.connection.error(), Some(SERVER_GONE));
+    reconnecting(&mut state, 6, "event stream request failed");
+    assert_eq!(notice_texts(&state), [CONNECTION_LOST]);
+    reconnecting(&mut state, 7, SERVER_GONE);
+    update(
+        &mut state,
+        Msg::Connection {
+            status: ConnectionStatus::Connected,
+            attempt: 0,
+            error: None,
+        },
+    );
+    assert!(notice_texts(&state).is_empty());
     Ok(())
 }
 

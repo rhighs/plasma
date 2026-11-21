@@ -28,7 +28,7 @@ use plasma_protocol::LocationQuery;
 use plasma_protocol::client::Client;
 use plasma_tui_core::{
     AppState, ApprovalDecision, BlockId, BlockKind, CliConfig, ConnectionStatus, Effect, Msg,
-    Notice, Overlay, ScreenMode, TranscriptScroll, WorkflowDialog, prepare_paste,
+    Notice, Overlay, SERVER_GONE, ScreenMode, TranscriptScroll, WorkflowDialog, prepare_paste,
     search::{Back, Jump, Reading},
     surface_rows, update,
 };
@@ -2871,6 +2871,7 @@ impl Runtime {
             subagents: agents::panel(&self.state).running_subs(),
             quiet: self.state.quiet_hidden(),
             connection,
+            server_gone: self.state.connection.error() == Some(SERVER_GONE),
             attention: self.attention,
             focused: self.focused,
             expanded: self.renderer.expand_all(),
@@ -3283,6 +3284,17 @@ fn spawn_input(tx: UnboundedSender<Input>) {
     });
 }
 
+/// Failed subscribes with no registration before the TUI says the server is
+/// not running: a restart leaves the file missing for a moment.
+const GONE_AFTER: u32 = 3;
+
+fn stream_error(error: &plasma_protocol::Error, failures: u32) -> String {
+    match error {
+        plasma_protocol::Error::Registration(_) if failures >= GONE_AFTER => SERVER_GONE.to_owned(),
+        other => other.to_string(),
+    }
+}
+
 fn spawn_events(
     mut events: plasma_protocol::sse::EventClient,
     tx: UnboundedSender<Msg>,
@@ -3353,7 +3365,7 @@ fn spawn_events(
                         attempt.saturating_add(1),
                         Some(&plasma_protocol::sse::cause(&error)),
                     ));
-                    let error = error.to_string();
+                    let error = stream_error(&error, attempt);
                     let _ = tx.send(Msg::Connection {
                         status: ConnectionStatus::Reconnecting,
                         attempt: attempt.saturating_add(1),
@@ -4187,5 +4199,19 @@ mod mouse_tests {
             agent_hits(&panel, Some(0), None, Rect::new(0, 10, 80, 2), 10),
             vec![(10, "0".into()), (11, "1".into())]
         );
+    }
+}
+
+#[cfg(test)]
+mod stream_error_tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_registration_is_the_server_not_running_after_a_few_failures() {
+        let missing = plasma_protocol::Error::Registration("server.toml: not found".into());
+        assert!(stream_error(&missing, GONE_AFTER - 1).starts_with("registration: "));
+        assert_eq!(stream_error(&missing, GONE_AFTER), SERVER_GONE);
+        let refused = plasma_protocol::Error::Retryable("event stream request failed".into());
+        assert_eq!(stream_error(&refused, 50), refused.to_string());
     }
 }

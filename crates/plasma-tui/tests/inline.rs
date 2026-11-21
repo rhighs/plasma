@@ -169,6 +169,7 @@ fn status_input(model: &str) -> StatusInput<'_> {
         subagents: 0,
         quiet: None,
         connection: None,
+        server_gone: false,
         attention: false,
         focused: true,
         expanded: false,
