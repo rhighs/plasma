@@ -13,7 +13,9 @@ use std::collections::BTreeMap;
 #[serde(rename_all = "camelCase")]
 pub struct ServerInfo {
     pub version: String,
+    #[serde(default)]
     pub pid: u32,
+    #[serde(default)]
     pub urls: Vec<String>,
     pub paths: ServerPaths,
 }
@@ -141,8 +143,11 @@ pub struct ModelSelectionUpdate {
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct TokenUsage {
+    #[serde(default)]
     pub input: f64,
+    #[serde(default)]
     pub output: f64,
+    #[serde(default)]
     pub reasoning: f64,
     pub cache: TokenCache,
 }
@@ -151,7 +156,9 @@ pub struct TokenUsage {
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct TokenCache {
+    #[serde(default)]
     pub read: f64,
+    #[serde(default)]
     pub write: f64,
 }
 
@@ -161,6 +168,7 @@ pub type Cost = f64;
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionPage {
+    #[serde(default)]
     pub data: Vec<SessionInfo>,
     pub cursor: Cursor,
 }
@@ -222,7 +230,9 @@ pub enum SessionOutcome {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionTime {
+    #[serde(default)]
     pub created: f64,
+    #[serde(default)]
     pub updated: f64,
     #[serde(default)]
     pub idle: Option<f64>,
@@ -235,6 +245,7 @@ pub struct SessionTime {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MessagePage {
+    #[serde(default)]
     pub data: Vec<SessionMessage>,
     pub cursor: Cursor,
 }
@@ -287,6 +298,7 @@ pub struct AssistantMessage {
     pub id: String,
     pub time: AssistantTime,
     pub model: ModelRef,
+    #[serde(default)]
     pub content: Vec<AssistantPart>,
     #[serde(default)]
     pub finish: Option<FinishReason>,
@@ -400,6 +412,7 @@ pub struct FailureCause {
     #[serde(rename = "type")]
     pub kind: FailureKind,
     pub message: String,
+    #[serde(default)]
     pub retryable: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<u16>,
@@ -416,7 +429,9 @@ pub enum FailureKind {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RetryInfo {
+    #[serde(default)]
     pub attempt: u32,
+    #[serde(default)]
     pub at: f64,
     pub error: StructuredError,
 }
@@ -494,8 +509,11 @@ pub enum ShellStatus {
 #[serde(rename_all = "camelCase")]
 pub struct ShellOutput {
     pub output: String,
+    #[serde(default)]
     pub cursor: u64,
+    #[serde(default)]
     pub size: u64,
+    #[serde(default)]
     pub truncated: bool,
 }
 
@@ -575,6 +593,7 @@ pub struct IdleMessage {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageTime {
+    #[serde(default)]
     pub created: f64,
     #[serde(default)]
     pub completed: Option<f64>,
@@ -584,6 +603,7 @@ pub struct MessageTime {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AssistantTime {
+    #[serde(default)]
     pub created: f64,
     #[serde(default)]
     pub streamed: Option<f64>,
@@ -595,6 +615,7 @@ pub struct AssistantTime {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReasoningTime {
+    #[serde(default)]
     pub created: f64,
     #[serde(default)]
     pub completed: Option<f64>,
@@ -604,6 +625,7 @@ pub struct ReasoningTime {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShellTime {
+    #[serde(default)]
     pub created: f64,
     #[serde(default)]
     pub completed: Option<f64>,
@@ -643,6 +665,7 @@ pub struct PermissionRequest {
     #[serde(rename = "sessionID")]
     pub session_id: String,
     pub action: String,
+    #[serde(default)]
     pub resources: Vec<String>,
     #[serde(default)]
     pub save: Vec<String>,
@@ -688,6 +711,7 @@ pub struct FormInfo {
     pub title: String,
     #[serde(default)]
     pub metadata: Option<BTreeMap<String, Value>>,
+    #[serde(default)]
     pub fields: Vec<FormField>,
 }
 
@@ -899,8 +923,10 @@ pub struct ModelInfo {
     #[serde(default)]
     pub variants: Vec<ModelVariant>,
     pub time: ModelTime,
+    #[serde(default)]
     pub cost: Vec<ModelCost>,
     pub status: ModelStatus,
+    #[serde(default)]
     pub enabled: bool,
     pub limit: ModelLimit,
 }
@@ -909,8 +935,11 @@ pub struct ModelInfo {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelCapabilities {
+    #[serde(default)]
     pub tools: bool,
+    #[serde(default)]
     pub input: Vec<String>,
+    #[serde(default)]
     pub output: Vec<String>,
 }
 
@@ -928,6 +957,7 @@ pub struct ModelVariant {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelTime {
+    #[serde(default)]
     pub released: f64,
 }
 
@@ -935,7 +965,9 @@ pub struct ModelTime {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelCost {
+    #[serde(default)]
     pub input: f64,
+    #[serde(default)]
     pub output: f64,
     pub cache: ModelCacheCost,
 }
@@ -944,7 +976,9 @@ pub struct ModelCost {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelCacheCost {
+    #[serde(default)]
     pub read: f64,
+    #[serde(default)]
     pub write: f64,
 }
 
@@ -962,9 +996,11 @@ pub enum ModelStatus {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelLimit {
+    #[serde(default)]
     pub context: u64,
     #[serde(default)]
     pub input: Option<u64>,
+    #[serde(default)]
     pub output: u64,
 }
 
@@ -984,6 +1020,7 @@ pub struct AgentInfo {
     pub steps: Option<u32>,
     #[serde(default)]
     pub timeout: Option<u64>,
+    #[serde(default)]
     pub permissions: Vec<PermissionRule>,
 }
 
@@ -991,6 +1028,7 @@ pub struct AgentInfo {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskUsage {
+    #[serde(default)]
     pub cost: f64,
     pub tokens: TokenUsage,
     #[serde(default)]
@@ -1015,6 +1053,7 @@ pub struct TaskInfo {
     #[serde(default)]
     pub owner: Option<String>,
     pub status: TaskStatus,
+    #[serde(default)]
     pub dependencies: Vec<String>,
     #[serde(default)]
     pub agent: Option<String>,
@@ -1022,6 +1061,7 @@ pub struct TaskInfo {
     pub slug: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
+    #[serde(default)]
     pub background: bool,
     /// `agent`, `shell` or `resumed`; absent from older servers.
     #[serde(default)]
@@ -1108,7 +1148,9 @@ pub struct TaskWorkflowRef {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskTime {
+    #[serde(default)]
     pub created: f64,
+    #[serde(default)]
     pub updated: f64,
     #[serde(default)]
     pub started: Option<f64>,
@@ -1120,8 +1162,11 @@ pub struct TaskTime {
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowProjectionInfo {
+    #[serde(default)]
     pub agents: u32,
+    #[serde(default)]
     pub tokens: u64,
+    #[serde(default)]
     pub projected_tokens: u64,
 }
 
@@ -1186,7 +1231,9 @@ pub enum WorkflowStatus {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowTime {
+    #[serde(default)]
     pub created: f64,
+    #[serde(default)]
     pub updated: f64,
     #[serde(default)]
     pub completed: Option<f64>,
@@ -1203,6 +1250,7 @@ pub struct WorkflowStep {
     pub kind: WorkflowStepKind,
     pub title: String,
     pub state: WorkflowStepState,
+    #[serde(default)]
     pub attempt: f64,
     #[serde(default)]
     pub input: Option<Value>,
@@ -1282,6 +1330,7 @@ pub enum WorkflowStepState {
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowDetail {
     pub run: WorkflowRun,
+    #[serde(default)]
     pub steps: Vec<WorkflowStep>,
 }
 
@@ -1320,7 +1369,9 @@ pub struct WorkflowScript {
 #[serde(rename_all = "camelCase")]
 pub struct VcsFileStatus {
     pub file: String,
+    #[serde(default)]
     pub additions: u64,
+    #[serde(default)]
     pub deletions: u64,
     pub status: VcsFileState,
 }
@@ -1339,6 +1390,7 @@ pub enum VcsFileState {
 pub struct AclpInfo {
     pub name: String,
     pub url: String,
+    #[serde(default)]
     pub events: Vec<String>,
     pub delivery: String,
     /// `enabled`, `disabled`, or `untrusted` for a project layer
@@ -1352,12 +1404,19 @@ pub struct AclpInfo {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AclpStats {
+    #[serde(default)]
     pub allows: u64,
+    #[serde(default)]
     pub denies: u64,
+    #[serde(default)]
     pub contexts: u64,
+    #[serde(default)]
     pub rewrites: u64,
+    #[serde(default)]
     pub delivered: u64,
+    #[serde(default)]
     pub failures: u64,
+    #[serde(default)]
     pub timeouts: u64,
     pub last_ms: Option<u64>,
     pub last: Option<String>,
@@ -1367,7 +1426,9 @@ pub struct AclpStats {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct AclpProbe {
     pub name: Option<String>,
+    #[serde(default)]
     pub ms: u64,
+    #[serde(default)]
     pub missing: Vec<String>,
     pub discovery: Option<String>,
     pub handshake: Option<String>,
@@ -1466,6 +1527,7 @@ pub struct McpCandidate {
     pub name: String,
     #[serde(default)]
     pub note: Option<String>,
+    #[serde(default)]
     pub skip: bool,
 }
 
@@ -1570,6 +1632,7 @@ pub enum InboxDelivery {
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InterruptResponse {
+    #[serde(default)]
     pub interrupted: bool,
 }
 
@@ -1645,7 +1708,9 @@ fn yes() -> bool {
 /// `Skill.Settings`: `[skills]` as the server runs it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub struct SkillSettings {
+    #[serde(default)]
     pub enabled: bool,
+    #[serde(default)]
     pub model: bool,
 }
 
@@ -1692,7 +1757,9 @@ pub struct McpStatus {
 pub struct IntegrationInfo {
     pub id: String,
     pub name: String,
+    #[serde(default)]
     pub methods: Vec<IntegrationMethod>,
+    #[serde(default)]
     pub connections: Vec<Value>,
 }
 
@@ -1726,7 +1793,9 @@ pub struct OAuthAttempt {
 /// epoch milliseconds.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 pub struct AttemptTime {
+    #[serde(default)]
     pub created: f64,
+    #[serde(default)]
     pub expires: f64,
 }
 
@@ -1750,14 +1819,18 @@ pub struct AttemptStatus {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ContextBreakdown {
     pub limit: ContextLimit,
+    #[serde(default)]
     pub total: u64,
+    #[serde(default)]
     pub estimated: bool,
+    #[serde(default)]
     pub categories: Vec<ContextCategory>,
 }
 
 /// A model's context limits; zero means unknown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub struct ContextLimit {
+    #[serde(default)]
     pub context: u64,
 }
 
@@ -1765,6 +1838,7 @@ pub struct ContextLimit {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ContextCategory {
     pub category: String,
+    #[serde(default)]
     pub tokens: u64,
     #[serde(default)]
     pub items: Vec<ContextItem>,
@@ -1773,12 +1847,14 @@ pub struct ContextCategory {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ContextItem {
     pub label: String,
+    #[serde(default)]
     pub tokens: u64,
 }
 
 /// `SessionTools.Info`: what the Tools tab of the `/inspect` dashboard shows.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ToolsInfo {
+    #[serde(default)]
     pub tools: Vec<ToolInfo>,
 }
 
@@ -1796,7 +1872,9 @@ pub struct ToolInfo {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct FileDiff {
     pub file: String,
+    #[serde(default)]
     pub additions: u64,
+    #[serde(default)]
     pub deletions: u64,
     /// `added`, `deleted` or `modified`.
     pub status: String,
@@ -1811,6 +1889,7 @@ pub struct GenerateAnswer {
 /// The answer of `session.retry`.
 #[derive(Debug, Clone, Copy, Deserialize)]
 pub struct RetryResponse {
+    #[serde(default)]
     pub retried: bool,
 }
 
@@ -1819,6 +1898,7 @@ pub struct RetryResponse {
 #[derive(Debug, Clone, Deserialize)]
 pub struct SessionExport {
     pub info: Value,
+    #[serde(default)]
     pub messages: Vec<Value>,
 }
 
@@ -1826,6 +1906,7 @@ pub struct SessionExport {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct MermaidDiagram {
     pub kind: String,
+    #[serde(default)]
     pub lines: Vec<Vec<MermaidRun>>,
 }
 
@@ -1876,6 +1957,7 @@ pub struct StemInfo {
     pub schedule: Option<String>,
     #[serde(default)]
     pub next: Option<i64>,
+    #[serde(default)]
     pub enabled: bool,
     #[serde(default)]
     pub dir: String,

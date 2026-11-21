@@ -59,6 +59,10 @@ pub struct Handshake {
     pub client_version: Option<String>,
     #[serde(default)]
     pub registration_file: Option<String>,
+    /// The client binary the CLI launched; a re-exec after a server upgrade
+    /// runs it again, since the file may have been replaced.
+    #[serde(default)]
+    pub tui_bin: Option<String>,
     #[serde(default)]
     pub args: HandshakeArgs,
     /// The state the previous client left before an installed replacement
@@ -228,6 +232,57 @@ pub struct Session {
     pub events: EventClient,
 }
 
+static RAW_HANDSHAKE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// The environment variable naming the server version a re-exec already
+/// tried, so an upgrade re-execs at most once per server version.
+pub const UPGRADED_ENV: &str = "PLASMA_TUI_UPGRADED";
+
+#[cfg(unix)]
+/// Replace this process with the installed client for a server running
+/// `server_version`, handing it the same handshake on a fresh stdin plus the
+/// state that reopens `state`. Returns only when the exec failed.
+pub fn reexec(
+    handshake: &Handshake,
+    server_version: &str,
+    state: Option<&ReloadState>,
+) -> Result<std::convert::Infallible, String> {
+    use std::os::unix::process::CommandExt;
+    let raw = RAW_HANDSHAKE.get().ok_or("no handshake to hand over")?;
+    let mut hs: serde_json::Value =
+        serde_json::from_str(raw).map_err(|err| format!("invalid handshake: {err}"))?;
+    if let Some(obj) = hs.as_object_mut() {
+        obj.remove("clientVersion");
+        if let Some(state) = state {
+            obj.insert(
+                "initialState".into(),
+                serde_json::to_value(state).map_err(|err| err.to_string())?,
+            );
+        }
+    }
+    let bin = match &handshake.tui_bin {
+        Some(bin) => std::path::PathBuf::from(bin),
+        None => std::env::var_os("PLASMA_TUI_BIN")
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from)
+            .map_or_else(
+                || std::env::current_exe().map_err(|err| err.to_string()),
+                Ok,
+            )?,
+    };
+    if !bin.is_file() {
+        return Err(format!("{} is not a file", bin.display()));
+    }
+    let (rd, mut wr) = io::pipe().map_err(|err| err.to_string())?;
+    io::Write::write_all(&mut wr, format!("{hs}\n").as_bytes()).map_err(|err| err.to_string())?;
+    drop(wr);
+    let err = std::process::Command::new(&bin)
+        .stdin(rd)
+        .env(UPGRADED_ENV, server_version)
+        .exec();
+    Err(format!("cannot start {}: {err}", bin.display()))
+}
+
 /// Read and decode the handshake from stdin.
 pub fn read_handshake() -> Result<Handshake, String> {
     let mut line = String::new();
@@ -240,6 +295,7 @@ pub fn read_handshake() -> Result<Handshake, String> {
             "plasma-tui is launched by `plasma`; it expects a JSON handshake on stdin".to_string(),
         );
     }
+    let _ = RAW_HANDSHAKE.set(line.trim().to_string());
     serde_json::from_str(line.trim()).map_err(|error| format!("invalid handshake: {error}"))
 }
 

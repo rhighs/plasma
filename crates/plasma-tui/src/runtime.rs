@@ -748,6 +748,9 @@ pub struct Runtime {
     /// `PLASMA_TUI_RELOAD_STATE`: where the active session is recorded for
     /// the CLI's relaunch after an installed replacement.
     reload_file: Option<std::path::PathBuf>,
+    handshake: Handshake,
+    upgrade_tx: UnboundedSender<String>,
+    upgrade_rx: UnboundedReceiver<String>,
 }
 
 impl Runtime {
@@ -829,6 +832,7 @@ impl Runtime {
         spawn_events(events, inbox_tx.clone(), log.clone());
 
         let ordered_tx = spawn_ordered(Arc::clone(&client), inbox_tx.clone());
+        let (upgrade_tx, upgrade_rx) = tokio::sync::mpsc::unbounded_channel();
         let mut state = AppState::default();
         state.composer.set_process(wiring::process_tag());
         state.workflow.set_thresholds(config.workflow.thresholds());
@@ -919,11 +923,56 @@ impl Runtime {
             handshake_at: Some(handshake_at),
             launch: handshake.args.clone(),
             reload_file: std::env::var_os(wiring::RELOAD_STATE_ENV).map(std::path::PathBuf::from),
+            handshake,
+            upgrade_tx,
+            upgrade_rx,
         };
         // The launch session is recorded before any switch: the CLI may stop
         // this client before the operator does anything.
         runtime.record_reload_state();
         Ok(runtime)
+    }
+
+    fn check_server_version(&self) {
+        let client = Arc::clone(&self.client);
+        let tx = self.upgrade_tx.clone();
+        tokio::spawn(async move {
+            if let Ok(info) = client.server_info().await
+                && info.version != wiring::CLIENT_VERSION
+            {
+                let _ = tx.send(info.version);
+            }
+        });
+    }
+
+    fn on_server_upgrade(&mut self, version: &str) {
+        let notice = format!("server upgraded to {version}; restart plasma");
+        self.log
+            .event(&format!("server version {version} differs from client"));
+        let tried = std::env::var(wiring::UPGRADED_ENV).is_ok_and(|v| v == version);
+        #[cfg(unix)]
+        let state = reload_state(&self.state, &self.view.trail);
+        #[cfg(not(unix))]
+        let _ = tried;
+        #[cfg(unix)]
+        if !tried {
+            if let Some(drafts) = &mut self.drafts {
+                drafts.flush(&mut self.state);
+            }
+            self.record_reload_state();
+            self.terminal.restore();
+            let err = wiring::reexec(&self.handshake, version, state.as_ref()).err();
+            self.log.event(&format!(
+                "re-exec failed: {}",
+                err.as_deref().unwrap_or("unknown")
+            ));
+            eprintln!("plasma-tui: {notice}");
+            self.quit = true;
+            return;
+        }
+        self.state.notice = Some(plasma_tui_core::Notice::error(notice));
+        self.state.notice_until = None;
+        self.dirty = true;
     }
 
     fn record_reload_state(&self) {
@@ -954,6 +1003,10 @@ impl Runtime {
                         self.dirty = true;
                     }
                     self.caret = (true, tokio::time::Instant::now());
+                    (true, None)
+                }
+                Some(version) = self.upgrade_rx.recv() => {
+                    self.on_server_upgrade(&version);
                     (true, None)
                 }
                 Some(msg) = self.inbox.recv() => {
@@ -2152,6 +2205,7 @@ impl Runtime {
             } else {
                 self.start_catalog();
             }
+            self.check_server_version();
             let args = self.launch.clone();
             self.launch.continue_session = false;
             if args.continue_session && self.state.active_session().is_none() {

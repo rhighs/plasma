@@ -39,6 +39,20 @@ mod stem;
 mod update;
 
 const VERSION: &str = env!("PLASMA_VERSION");
+
+/// The version the server reports. Debug builds read it from the file named
+/// by `PLASMA_TEST_VERSION_FILE`, so a test can restart a server as another
+/// build.
+fn served_version() -> String {
+    if cfg!(debug_assertions)
+        && let Some(f) = std::env::var_os("PLASMA_TEST_VERSION_FILE")
+        && let Ok(v) = std::fs::read_to_string(f)
+        && !v.trim().is_empty()
+    {
+        return v.trim().to_owned();
+    }
+    VERSION.to_owned()
+}
 const HELP: &str = "plasma {v}
   plasma [-c|--continue] [-s|--session <id>] [--inline] [--yolo]
   plasma run|ask [--model <cell>/<model>] <prompt>
@@ -775,7 +789,7 @@ async fn start(l: &Loaded, port: u16, yolo: bool) -> Result<Option<Running>, Str
     write_private(
         &registration,
         &toml::to_string(&RegFile {
-            version: VERSION,
+            version: &served_version(),
             url: &url,
             pid: std::process::id(),
             password: &password,
@@ -793,7 +807,7 @@ async fn start(l: &Loaded, port: u16, yolo: bool) -> Result<Option<Running>, Str
     let opts = Opts {
         dir: l.dir.clone(),
         password: password.clone(),
-        version: VERSION.to_owned(),
+        version: served_version(),
         model: l.model.clone(),
         config: Some(l.paths.file()),
         cells: l.paths.cells(),
@@ -856,6 +870,7 @@ async fn run(args: &[String]) -> Result<u8, String> {
         "version": 1,
         "endpoint": { "url": url, "auth": { "username": "plasma", "password": password } },
         "clientVersion": VERSION,
+        "tuiBin": tui,
         "registrationFile": cfg!(unix).then(|| l.paths.registration()),
         "args": launch,
     });
