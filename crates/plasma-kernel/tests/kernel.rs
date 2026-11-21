@@ -1776,6 +1776,92 @@ async fn a_lagging_restart_does_not_take_the_failed_attempt_s_turn_end() -> Test
     Ok(())
 }
 
+fn narrate(t: &str, id: &str, name: &str, args: Value) -> Script {
+    let mut s = tool(id, name, args);
+    s.chunks.insert(
+        0,
+        chunk(json!({"choices":[{"index":0,"delta":{"content":t}}]})),
+    );
+    s
+}
+
+#[tokio::test]
+async fn a_task_result_joins_the_chunks_an_output_limit_split() -> Test {
+    let e = env()?;
+    std::fs::write(e.work.join("a.txt"), "hello\n")?;
+    let (url, _) = serve(vec![
+        agent_call(false),
+        narrate("Let me look.", "call_r", "read", json!({"path": "a.txt"})),
+        length("{\"n\": ", None),
+        text("1}"),
+        text("parent done"),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    turn(&k, &mut rx, &sid, "r1", "delegate").await?;
+    let tool = tool_data(&k, &sid).await?;
+    assert_eq!(tool["output"], "{\"n\": 1}");
+    let t = &k.tasks(&sid).await?[0];
+    assert_eq!(t.result.as_deref(), Some("{\"n\": 1}"));
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_task_result_is_the_last_text_of_its_own_turn() -> Test {
+    let e = env()?;
+    std::fs::write(e.work.join("a.txt"), "hello\n")?;
+    let (url, _) = serve(vec![
+        agent_call(false),
+        text("first answer"),
+        text("parent done"),
+        narrate(
+            "Here is the summary.",
+            "call_r",
+            "read",
+            json!({"path": "a.txt"}),
+        ),
+        text(""),
+        text("noted"),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    turn(&k, &mut rx, &sid, "r1", "delegate").await?;
+    let first = k.tasks(&sid).await?.remove(0);
+    assert_eq!(first.result.as_deref(), Some("first answer"));
+    k.restart_task(&first.id).await?;
+    let done = task_status(&k, &sid, "completed").await?;
+    assert_eq!(
+        (done.attempt, done.result.as_deref()),
+        (2, Some("Here is the summary.")),
+        "a final step with no text leaves the turn's last text, not the earlier turn's"
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_restarted_task_with_no_text_does_not_return_the_previous_answer() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![
+        agent_call(false),
+        text("first answer"),
+        text("parent done"),
+        text(""),
+        text("noted"),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    turn(&k, &mut rx, &sid, "r1", "delegate").await?;
+    let first = k.tasks(&sid).await?.remove(0);
+    assert_eq!(first.result.as_deref(), Some("first answer"));
+    k.restart_task(&first.id).await?;
+    let done = task_status(&k, &sid, "completed").await?;
+    assert_eq!((done.attempt, done.result.as_deref()), (2, Some("")));
+    k.shutdown().await;
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_restarted_agent_keeps_the_call_that_spawned_it() -> Test {
     let e = env()?;

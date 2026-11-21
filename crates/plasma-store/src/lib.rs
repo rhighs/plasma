@@ -50,6 +50,34 @@ const MIGRATIONS: &[&str] = &[
 const EVENT_SELECT: &str =
     "SELECT stream_seq, id, aggregate_id, aggregate_seq, type, version, data, created FROM events";
 
+/// The newest message a person (or a task's prompt) sent: a user message that
+/// carries a request id and is not synthetic.
+const LAST_PROMPT: &str = "SELECT m.ord FROM messages m
+     WHERE m.session_id = ?1 AND m.role = 'user'
+         AND json_type(m.data, '$.request_id') = 'text'
+         AND json_extract(m.data, '$.synthetic') IS NOT 1
+     ORDER BY m.ord DESC LIMIT 1";
+
+/// The messages after `?2` that make up a final answer: every assistant
+/// message with its first text part, and the continuation prompts the kernel
+/// writes after an output cut, which have no request id and a synthetic
+/// `text` part. Reminders and notices use other part ids.
+const ANSWER_MESSAGES: &str = "SELECT m.role,
+         (SELECT json_extract(p.data, '$.text') FROM message_parts p
+          WHERE p.message_id = m.id AND p.kind = 'text'
+              AND json_type(p.data, '$.text') = 'text'
+          ORDER BY p.ord LIMIT 1)
+     FROM messages m
+     WHERE m.session_id = ?1 AND m.ord > ?2
+         AND (m.role = 'assistant'
+              OR (m.role = 'user'
+                  AND json_type(m.data, '$.request_id') IS NOT 'text'
+                  AND json_extract(m.data, '$.synthetic') IS NOT 1
+                  AND EXISTS (SELECT 1 FROM message_parts p
+                              WHERE p.message_id = m.id AND p.id = 'text'
+                                  AND json_extract(p.data, '$.synthetic') = 1)))
+     ORDER BY m.ord";
+
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// The statement behind `Reader::aggregate_of`, exported for
@@ -700,36 +728,51 @@ impl Reader {
         Ok(usize::try_from(n).unwrap_or(usize::MAX))
     }
 
-    /// The newest assistant message's first text part, read from the
-    /// projection instead of the whole transcript.
+    /// The answer of the turn that ends the session: the first text part of
+    /// the newest assistant message with text, joined to the messages it
+    /// continues after an output cut, in order. Only messages after the last
+    /// prompt count, so an earlier turn's text is never returned; a final
+    /// step with no text leaves the turn's last text, and `None` means the
+    /// turn wrote none. Tool-call narration before the answer is not part of
+    /// it. Read from the projection instead of the whole transcript.
     pub fn final_text(&self, session: &str) -> Result<Option<String>> {
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT json_extract(p.data, '$.text') FROM message_parts p
-             JOIN messages m ON m.id = p.message_id
-             WHERE m.session_id = ?1 AND m.role = 'assistant' AND p.kind = 'text'
-                 AND json_type(p.data, '$.text') = 'text'
-             ORDER BY m.ord DESC, p.ord LIMIT 1",
-        )?;
-        let text = stmt
-            .query_row([session], |r| r.get::<_, Option<String>>(0))
-            .optional()?;
-        Ok(text.flatten())
+        let from = self
+            .conn
+            .prepare_cached(LAST_PROMPT)?
+            .query_row([session], |r| r.get::<_, i64>(0))
+            .optional()?
+            .unwrap_or(0);
+        let mut stmt = self.conn.prepare_cached(ANSWER_MESSAGES)?;
+        let mut rows = stmt.query(params![session, from])?;
+        let mut text: Option<String> = None;
+        let mut cut = false;
+        while let Some(row) = rows.next()? {
+            if row.get::<_, String>(0)? == "user" {
+                cut = true;
+                continue;
+            }
+            let part = row.get::<_, Option<String>>(1)?;
+            match (part, std::mem::take(&mut cut)) {
+                (Some(part), true) => text.get_or_insert_with(String::new).push_str(&part),
+                (Some(part), false) => text = Some(part),
+                (None, _) => {}
+            }
+        }
+        Ok(text)
     }
 
-    /// The read plan of `final_text`, so a test can hold the line against a
+    /// The read plans of `final_text`, so a test can hold the line against a
     /// full scan.
     #[cfg(test)]
     pub(crate) fn final_text_plan(&self) -> Result<Vec<String>> {
-        let mut stmt = self.conn.prepare(&format!(
-            "EXPLAIN QUERY PLAN {}",
-            "SELECT json_extract(p.data, '$.text') FROM message_parts p
-             JOIN messages m ON m.id = p.message_id
-             WHERE m.session_id = ?1 AND m.role = 'assistant' AND p.kind = 'text'
-                 AND json_type(p.data, '$.text') = 'text'
-             ORDER BY m.ord DESC, p.ord LIMIT 1"
-        ))?;
-        let rows = stmt.query_map(["s"], |r| r.get::<_, String>(3))?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        let plan = |sql: &str, args: &[&dyn rusqlite::ToSql]| -> Result<Vec<String>> {
+            let mut stmt = self.conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+            let rows = stmt.query_map(args, |r| r.get::<_, String>(3))?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        };
+        let mut out = plan(LAST_PROMPT, &[&"s"])?;
+        out.extend(plan(ANSWER_MESSAGES, &[&"s", &0i64])?);
+        Ok(out)
     }
 
     /// `(tool, pattern)` allow grants kept for any of `scopes`.
@@ -964,10 +1007,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let store = Store::open(dir.path())?;
         for detail in store.reader()?.final_text_plan()? {
-            assert!(
-                !detail.starts_with("SCAN messages") && !detail.starts_with("SCAN p"),
-                "{detail}"
-            );
+            assert!(!detail.starts_with("SCAN"), "{detail}");
         }
         Ok(())
     }

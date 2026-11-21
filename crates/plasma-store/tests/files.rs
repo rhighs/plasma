@@ -204,6 +204,162 @@ fn final_text_reads_the_newest_assistant_text() -> Test {
     Ok(())
 }
 
+fn message(id: &str, role: &str, extra: Value) -> NewEvent {
+    let mut data = json!({ "id": id, "role": role });
+    if let (Some(d), Some(x)) = (data.as_object_mut(), extra.as_object()) {
+        d.extend(x.clone());
+    }
+    event("s", id, kind::MESSAGE_CREATED, data)
+}
+
+fn text_part(mid: &str, id: &str, text: &str, synthetic: bool) -> NewEvent {
+    let mut data = json!({ "text": text });
+    if synthetic {
+        data["synthetic"] = json!(true);
+    }
+    event(
+        "s",
+        format!("e-{mid}-{id}"),
+        kind::MESSAGE_PART_UPDATED,
+        json!({ "message_id": mid, "id": id, "kind": "text", "data": data }),
+    )
+}
+
+fn tool_part(mid: &str) -> NewEvent {
+    event(
+        "s",
+        format!("e-{mid}-tool"),
+        kind::MESSAGE_PART_UPDATED,
+        json!({ "message_id": mid, "id": "tool:c", "kind": "tool",
+            "data": { "call_id": "c", "name": "grep", "status": "completed", "output": "x" } }),
+    )
+}
+
+fn prompt(id: &str, rid: &str, text: &str) -> Vec<NewEvent> {
+    vec![
+        message(id, "user", json!({ "request_id": rid })),
+        text_part(id, "text", text, false),
+    ]
+}
+
+fn answer(id: &str, text: &str, tool: bool) -> Vec<NewEvent> {
+    let mut evs = vec![message(id, "assistant", json!({}))];
+    if !text.is_empty() {
+        evs.push(text_part(id, "text", text, false));
+    }
+    if tool {
+        evs.push(tool_part(id));
+    }
+    evs
+}
+
+fn continuation(id: &str) -> Vec<NewEvent> {
+    vec![
+        message(id, "user", json!({ "turn_id": "t" })),
+        text_part(id, "text", "Output limit reached.", true),
+    ]
+}
+
+fn session() -> NewEvent {
+    event(
+        "s",
+        "created",
+        kind::SESSION_CREATED,
+        json!({"title":"t","directory":"/tmp"}),
+    )
+}
+
+#[test]
+fn final_text_joins_the_chunks_an_output_limit_split() -> Test {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    let mut evs = vec![session()];
+    evs.extend(prompt("u", "r1", "write it"));
+    evs.extend(answer("a1", "one ", false));
+    evs.extend(continuation("c1"));
+    evs.extend(answer("a2", "two ", false));
+    evs.extend(continuation("c2"));
+    evs.extend(answer("a3", "three", false));
+    store.append(evs)?;
+    assert_eq!(
+        store.reader()?.final_text("s")?.as_deref(),
+        Some("one two three")
+    );
+    Ok(())
+}
+
+#[test]
+fn final_text_leaves_out_the_narration_before_tool_calls() -> Test {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    let mut evs = vec![session()];
+    evs.extend(prompt("u", "r1", "look"));
+    evs.extend(answer("a1", "Let me look.", true));
+    evs.extend(answer("a2", "{\"n\":", false));
+    evs.extend(continuation("c1"));
+    evs.extend(answer("a3", "1}", false));
+    store.append(evs)?;
+    assert_eq!(
+        store.reader()?.final_text("s")?.as_deref(),
+        Some("{\"n\":1}")
+    );
+
+    store.append(vec![
+        message("r", "user", json!({ "turn_id": "t" })),
+        text_part("r", "reminder:0", "Files changed on disk.", true),
+    ])?;
+    store.append(answer("a4", "again", false))?;
+    assert_eq!(
+        store.reader()?.final_text("s")?.as_deref(),
+        Some("again"),
+        "a reminder is not a continuation"
+    );
+    Ok(())
+}
+
+#[test]
+fn final_text_stays_within_the_last_prompt() -> Test {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    let mut evs = vec![session()];
+    evs.extend(prompt("u1", "r1", "first"));
+    evs.extend(answer("a1", "old answer", false));
+    evs.extend(prompt("u2", "r2", "second"));
+    evs.extend(answer("a2", "", true));
+    store.append(evs)?;
+    assert_eq!(
+        store.reader()?.final_text("s")?,
+        None,
+        "the earlier prompt's answer is not this turn's"
+    );
+
+    let mut evs = answer("a3", "Here is the summary.", true);
+    evs.extend(answer("a4", "", false));
+    store.append(evs)?;
+    assert_eq!(
+        store.reader()?.final_text("s")?.as_deref(),
+        Some("Here is the summary."),
+        "a final step with no text leaves the turn's last text"
+    );
+
+    let mut evs = vec![
+        message(
+            "n",
+            "user",
+            json!({ "request_id": "r3", "synthetic": true, "metadata": { "source": "task" } }),
+        ),
+        text_part("n", "text", "<task-notification>", true),
+    ];
+    evs.extend(answer("a5", "noted", false));
+    store.append(evs)?;
+    assert_eq!(
+        store.reader()?.final_text("s")?.as_deref(),
+        Some("noted"),
+        "a notification is no prompt and no continuation"
+    );
+    Ok(())
+}
+
 #[test]
 fn the_files_table_backfills_the_file_parts_an_older_store_holds() -> Test {
     let dir = tempfile::tempdir()?;
