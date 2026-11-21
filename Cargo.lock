@@ -2060,6 +2060,7 @@ version = "0.2.0"
 dependencies = [
  "globset",
  "ignore",
+ "log",
  "nix 0.31.3",
  "regex",
  "reqwest",

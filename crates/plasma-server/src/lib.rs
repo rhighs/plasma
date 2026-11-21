@@ -428,9 +428,7 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
             let query = q.get("query").unwrap_or("").to_owned();
             let limit = limit(q)?.unwrap_or(50);
             let root = d.clone();
-            let data = tokio::task::spawn_blocking(move || find(Path::new(&root), &query, limit))
-                .await
-                .unwrap_or_default();
+            let data = find(root.into(), query, limit).await;
             Ok(json!({ "location": { "directory": d }, "data": data }))
         }
         "reference.list" => Ok(json!({ "location": { "directory": dir() }, "data": [] })),
@@ -1495,29 +1493,59 @@ async fn vcs_status(dir: &str) -> Vec<Value> {
 }
 
 /// Paths under `root` whose characters contain `query` in order, shortest
-/// first. Ignore files are respected.
-fn find(root: &Path, query: &str, limit: usize) -> Vec<Value> {
-    let q: Vec<char> = query
-        .to_lowercase()
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect();
-    let mut hits: Vec<(String, bool)> = ignore::WalkBuilder::new(root)
-        .build()
-        .flatten()
-        .take(50_000)
-        .filter_map(|e| {
-            let rel = e.path().strip_prefix(root).ok()?.to_str()?.to_owned();
-            if rel.is_empty() {
-                return None;
+/// first. Ignore files are respected. The walk runs on a thread of its own: a
+/// directory whose `open()` never returns costs that thread, and the paths
+/// found by then are what the caller gets.
+async fn find(root: PathBuf, query: String, limit: usize) -> Vec<Value> {
+    log::debug!("fs.find walk root {}", root.display());
+    let wait = Duration::from_secs(5);
+    let found = Arc::new(Mutex::new((Vec::<(String, bool)>::new(), String::new())));
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let (walk_found, walk_root) = (found.clone(), root.clone());
+    let spawned = std::thread::Builder::new()
+        .name("walk".into())
+        .spawn(move || {
+            let q: Vec<char> = query
+                .to_lowercase()
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect();
+            for e in ignore::WalkBuilder::new(&walk_root)
+                .build()
+                .flatten()
+                .take(50_000)
+            {
+                let Some(rel) = e
+                    .path()
+                    .strip_prefix(&walk_root)
+                    .ok()
+                    .and_then(Path::to_str)
+                else {
+                    continue;
+                };
+                let mut f = walk_found.lock().unwrap_or_else(PoisonError::into_inner);
+                f.1.clear();
+                f.1.push_str(rel);
+                if rel.is_empty() {
+                    continue;
+                }
+                let lower = rel.to_lowercase();
+                let mut it = lower.chars();
+                if q.iter().all(|c| it.any(|x| x == *c)) {
+                    f.0.push((rel.to_owned(), e.file_type().is_some_and(|t| t.is_dir())));
+                }
             }
-            let lower = rel.to_lowercase();
-            let mut it = lower.chars();
-            q.iter()
-                .all(|c| it.any(|x| x == *c))
-                .then(|| (rel, e.file_type().is_some_and(|t| t.is_dir())))
-        })
-        .collect();
+            let _ = tx.send(());
+        });
+    if spawned.is_ok() && tokio::time::timeout(wait, rx).await.is_err() {
+        let at = found
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .1
+            .clone();
+        log::warn!("fs.find walk of {} timed out near {at}", root.display());
+    }
+    let mut hits = std::mem::take(&mut found.lock().unwrap_or_else(PoisonError::into_inner).0);
     hits.sort_by_key(|(p, _)| p.len());
     hits.into_iter()
         .take(limit)

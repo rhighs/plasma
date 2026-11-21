@@ -508,6 +508,44 @@ fn the_data_dir_database_and_task_logs_are_private() -> R {
     Ok(())
 }
 
+/// A walk blocks in `open()` on `w/z/.gitignore`, a pipe nobody writes to.
+#[cfg(unix)]
+#[test]
+fn stop_is_not_held_up_by_a_walk_stuck_in_open() -> R {
+    let env = Env::new()?;
+    env.launch_and_leave(&env.root.join("w"), "a")?;
+    let r = env.reg()?;
+    let w = env.root.join("w");
+    std::fs::create_dir_all(w.join("z"))?;
+    assert!(
+        Command::new("mkfifo")
+            .arg(w.join("z/.gitignore"))
+            .status()?
+            .success()
+    );
+    let (url, pw, dir) = (r.url.clone(), r.password.clone(), w.display().to_string());
+    std::thread::spawn(move || {
+        let path = format!("/api/fs/find?query=a&location[directory]={dir}");
+        let _ = http(&url, &pw, "GET", &path, "");
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    let start = Instant::now();
+    let out = env.run(&["stop"])?;
+    let took = start.elapsed();
+    let _ = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(w.join("z/.gitignore"));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!alive(r.pid));
+    assert!(took < Duration::from_secs(8), "stop took {took:?}");
+    Ok(())
+}
+
 #[test]
 fn stop_ends_the_server_and_a_second_stop_says_so() -> R {
     let env = Env::new()?;

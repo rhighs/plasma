@@ -10,6 +10,7 @@ description = "Built-in file, shell and search tools for the Plasma coding agent
 [dependencies]
 globset = { version = "0.4", default-features = false }
 ignore = "0.4"
+log = "0.4"
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

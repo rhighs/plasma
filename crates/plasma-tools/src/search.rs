@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, SystemTime};
 
 use globset::{GlobBuilder, GlobMatcher};
 use regex::RegexBuilder;
@@ -14,6 +16,30 @@ const MAX_HITS: usize = 100;
 const MAX_FILE: u64 = 5 * 1024 * 1024;
 const LINE_CHARS: usize = 200;
 
+static WALK_WAIT_MS: AtomicU64 = AtomicU64::new(20_000);
+
+#[doc(hidden)]
+pub fn set_walk_wait(wait: Duration) {
+    let ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
+    WALK_WAIT_MS.store(ms, Ordering::Relaxed);
+}
+
+fn walk_wait() -> Duration {
+    Duration::from_millis(WALK_WAIT_MS.load(Ordering::Relaxed))
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn timed_out(out: &mut Output, at: &str) {
+    out.text
+        .push_str(&format!("\n(walk timed out at {at}; results are partial)"));
+    if let Some(m) = out.metadata.as_object_mut() {
+        m.insert("timed_out".into(), json!(true));
+    }
+}
+
 #[derive(Deserialize)]
 pub(crate) struct GlobArgs {
     pattern: String,
@@ -26,29 +52,37 @@ pub(crate) async fn glob(args: GlobArgs, ctx: &Ctx) -> Result<Output, Error> {
     let matcher = matcher(&args.pattern, true)?;
     let (cancel, rules) = (ctx.cancel.clone(), ctx.rules.clone());
     let (dir, subject) = (t.path, t.subject);
-    let mut hits = blocking(move || {
-        let mut hits: Vec<(Option<SystemTime>, String)> = Vec::new();
+    log::debug!("glob walk root {}", dir.display());
+    let found = Arc::new(Mutex::new((Vec::new(), String::new())));
+    let stuck = bounded(&ctx.cancel, found.clone(), move |found| {
         for entry in walk(&dir) {
             if cancel.is_cancelled() {
                 return Err(Error::Cancelled);
             }
             let Ok(entry) = entry else { continue };
+            let rel = entry.path().strip_prefix(&dir).unwrap_or(entry.path());
+            let shown = show(&subject, rel);
+            lock(found).1.clone_from(&shown);
             if !entry.file_type().is_some_and(|f| f.is_file()) {
                 continue;
             }
-            let rel = entry.path().strip_prefix(&dir).unwrap_or(entry.path());
-            let shown = show(&subject, rel);
             if matcher.is_match(rel) && !denied(&rules, &shown) {
                 let mtime = entry.metadata().ok().and_then(|m| m.modified().ok());
-                hits.push((mtime, shown));
+                lock(found).0.push((mtime, shown));
             }
         }
-        Ok(hits)
+        Ok(())
     })
     .await?;
+    let (mut hits, at): (Vec<(Option<SystemTime>, String)>, String) =
+        std::mem::take(&mut *lock(&found));
     hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
     let lines: Vec<String> = hits.iter().take(MAX_HITS).map(|h| h.1.clone()).collect();
-    Ok(listing(lines, hits.len() > MAX_HITS, "no files match"))
+    let mut out = listing(lines, hits.len() > MAX_HITS, "no files match");
+    if stuck {
+        timed_out(&mut out, &at);
+    }
+    Ok(out)
 }
 
 #[derive(Deserialize)]
@@ -76,7 +110,10 @@ pub(crate) async fn grep(args: GrepArgs, ctx: &Ctx) -> Result<Output, Error> {
     let outside = t.outside;
     let (dir, subject) = (t.path, t.subject);
     let (tx, mut rx) = tokio::sync::mpsc::channel(64);
-    let walker = tokio::task::spawn_blocking(move || {
+    log::debug!("grep walk root {}", dir.display());
+    let at = Arc::new(Mutex::new(String::new()));
+    let walker_at = at.clone();
+    spawn(move || {
         for entry in walk(&dir) {
             if tx.is_closed() || cancel.is_cancelled() {
                 return;
@@ -88,6 +125,7 @@ pub(crate) async fn grep(args: GrepArgs, ctx: &Ctx) -> Result<Output, Error> {
             let rel = entry.path().strip_prefix(&dir).unwrap_or(entry.path());
             let name = Path::new(entry.file_name());
             let shown = show(&subject, rel);
+            lock(&walker_at).clone_from(&shown);
             if filter
                 .as_ref()
                 .is_some_and(|f| !f.is_match(rel) && !f.is_match(name))
@@ -102,12 +140,22 @@ pub(crate) async fn grep(args: GrepArgs, ctx: &Ctx) -> Result<Output, Error> {
                 return;
             }
         }
-    });
+    })?;
     let mut lines = Vec::new();
     let mut hits = 0;
     let mut clipped = false;
     let mut capped = false;
-    'files: while let Some((path, shown)) = rx.recv().await {
+    let mut stuck = false;
+    'files: loop {
+        let next = tokio::select! {
+            () = ctx.cancel.cancelled() => return Err(Error::Cancelled),
+            next = tokio::time::timeout(walk_wait(), rx.recv()) => next,
+        };
+        let Ok(next) = next else {
+            stuck = true;
+            break;
+        };
+        let Some((path, shown)) = next else { break };
         if ctx.cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
@@ -163,10 +211,10 @@ pub(crate) async fn grep(args: GrepArgs, ctx: &Ctx) -> Result<Output, Error> {
     if ctx.cancel.is_cancelled() {
         return Err(Error::Cancelled);
     }
-    if !capped {
-        walker.await.map_err(|err| Error::Failed(err.to_string()))?;
-    }
     let mut output = listing(lines, capped, "no matches");
+    if stuck {
+        timed_out(&mut output, &lock(&at));
+    }
     if clipped {
         output
             .metadata
@@ -226,10 +274,32 @@ fn listing(mut lines: Vec<String>, more: bool, empty: &str) -> Output {
     }
 }
 
-async fn blocking<T: Send + 'static>(
-    f: impl FnOnce() -> Result<T, Error> + Send + 'static,
-) -> Result<T, Error> {
-    tokio::task::spawn_blocking(f)
-        .await
-        .map_err(|err| Error::Failed(err.to_string()))?
+fn spawn(f: impl FnOnce() + Send + 'static) -> Result<(), Error> {
+    std::thread::Builder::new()
+        .name("walk".into())
+        .spawn(f)
+        .map(drop)
+        .map_err(|err| Error::Failed(err.to_string()))
+}
+
+/// Runs `work` on a thread of its own, which a stuck `open()` can hold
+/// forever: after the deadline the thread is left behind and `state` holds
+/// what it had found. True when the deadline passed.
+async fn bounded<S: Send + 'static>(
+    cancel: &tokio_util::sync::CancellationToken,
+    state: Arc<Mutex<S>>,
+    work: impl FnOnce(&Mutex<S>) -> Result<(), Error> + Send + 'static,
+) -> Result<bool, Error> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    spawn(move || {
+        let _ = tx.send(work(&state));
+    })?;
+    tokio::select! {
+        () = cancel.cancelled() => Err(Error::Cancelled),
+        res = tokio::time::timeout(walk_wait(), rx) => match res {
+            Ok(Ok(res)) => res.map(|()| false),
+            Ok(Err(err)) => Err(Error::Failed(err.to_string())),
+            Err(_) => Ok(true),
+        },
+    }
 }
