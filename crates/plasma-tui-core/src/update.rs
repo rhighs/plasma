@@ -180,9 +180,13 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.creating = None;
             state.creating_intent = None;
             state.creating_since = None;
-            if state.composer.draft().trim().is_empty() {
-                state.composer.editor_mut().set_text(text);
-            }
+            let typed = state.composer.draft().to_owned();
+            let restored = if typed.trim().is_empty() {
+                text
+            } else {
+                format!("{text}\n{typed}")
+            };
+            state.composer.editor_mut().set_text(restored);
             state.set_notice(Notice::error(format!(
                 "could not create a session: {message}"
             )));

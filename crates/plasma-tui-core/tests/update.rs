@@ -1052,6 +1052,25 @@ fn a_failed_create_restores_the_prompt_and_surfaces_the_error() -> Test {
 }
 
 #[test]
+fn a_failed_create_keeps_the_prompt_next_to_text_typed_meanwhile() -> Test {
+    let mut state = fresh();
+    submitted(&mut state, "Start the refactor");
+    state.composer.set_draft("and then the tests");
+    update(
+        &mut state,
+        Msg::SessionCreateFailed {
+            text: "Start the refactor".to_string(),
+            message: "server unreachable".to_string(),
+        },
+    );
+    assert_eq!(
+        state.composer.draft(),
+        "Start the refactor\nand then the tests"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_prompt_from_another_client_shows_when_it_is_delivered() -> Test {
     let mut state = ready();
     common::send_json(
