@@ -1697,7 +1697,7 @@ impl Kernel {
             .or_else(|| self.inner.cfg.model.clone())
             .unwrap_or_default();
         self.append(vec![
-            ev(sid, kind::TURN_STARTED, json!({ "turn_id": turn_id })),
+            ev(sid, kind::TURN_STARTED, json!({ "turn_id": turn_id, "kind": "shell" })),
             ev(
                 sid,
                 kind::SESSION_UPDATED,

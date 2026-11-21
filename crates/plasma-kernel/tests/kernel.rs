@@ -829,6 +829,54 @@ async fn a_restart_marks_the_turn_interrupted_and_resumes_it() -> Test {
 }
 
 #[tokio::test]
+async fn a_restart_does_not_rerun_a_user_shell_or_a_compaction_as_a_model_turn() -> Test {
+    for compact in [false, true] {
+        let e = env()?;
+        let (url, bodies) = serve(vec![text("hi"), hang(&[])]).await?;
+        let (k, sid, mut rx) = open(&e, shell_cfg(&e, &url, Action::Allow)?).await?;
+        turn(&k, &mut rx, &sid, "r1", "hello").await?;
+        if compact {
+            k.compact(&sid).await?;
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while bodies_of(&bodies).map_or(0, |b| b.len()) < 2 {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await?;
+        } else {
+            let (shell, id) = (k.clone(), sid.clone());
+            tokio::spawn(async move {
+                let _ = shell
+                    .shell(&id, "while test ! -f release; do sleep 0.1; done")
+                    .await;
+            });
+            until_in(&mut rx, &sid, kind::TURN_STARTED).await?;
+        }
+        k.shutdown().await;
+        drop(k);
+        std::fs::write(e.work.join("release"), "")?;
+
+        let (url, bodies) = serve(vec![text("blank")]).await?;
+        let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while k.running(&sid) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await?;
+        assert!(bodies_of(&bodies)?.is_empty(), "compact: {compact}");
+        let evs = events(&k, &sid).await?;
+        assert_eq!(of(&evs, kind::TURN_STARTED).len(), 2, "compact: {compact}");
+        let done = of(&evs, kind::TURN_FINISHED);
+        assert_eq!(done.len(), 2, "compact: {compact}");
+        assert_eq!(done[1].data["reason"], "interrupted");
+        assert_eq!(done[1].data["by"], "restart");
+        k.shutdown().await;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_restart_ends_unfinished_tool_parts_as_interrupted() -> Test {
     let e = env()?;
     let cfg = Config::new(Vec::new(), e.data.join("credentials"));

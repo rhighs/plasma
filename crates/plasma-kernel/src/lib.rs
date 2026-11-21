@@ -1903,9 +1903,11 @@ fn recover(store: &mut Store, resumed: &HashSet<String>) -> Result<Vec<(String, 
                 json!({ "status": "idle" }),
             ));
             store.append(out)?;
-            started = evs
-                .iter()
-                .any(|e| e.kind == kind::TURN_STARTED && e.data["turn_id"] == turn_id);
+            started = evs.iter().any(|e| {
+                e.kind == kind::TURN_STARTED
+                    && e.data["turn_id"] == turn_id
+                    && e.data.get("kind").is_none()
+            });
         }
         if s.parent_id.is_none()
             && !resumed.contains(&s.id)

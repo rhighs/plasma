@@ -136,7 +136,11 @@ impl Kernel {
     ) -> Result<()> {
         let turn_id = id("turn");
         self.append(vec![
-            ev(sid, kind::TURN_STARTED, json!({ "turn_id": turn_id })),
+            ev(
+                sid,
+                kind::TURN_STARTED,
+                json!({ "turn_id": turn_id, "kind": "compact" }),
+            ),
             ev(
                 sid,
                 kind::SESSION_UPDATED,
