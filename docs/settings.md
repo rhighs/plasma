@@ -261,14 +261,14 @@ A cell's key comes from its environment variable, else from `~/.local/share/plas
 
 ## Skills
 
-Plasma reads skills the way Claude Code does, from both tools' folders, so one install serves both. A skill is a folder holding `SKILL.md` and any supporting files, exactly one level below a root. A symlinked folder is followed, and a real folder loads once however many links reach it. A folder named `synced` (any case) is skipped. Edits, additions and removals are picked up on the next use; nothing needs a restart.
+Plasma reads skills the way Claude Code does, from both tools' folders, so one install serves both. A skill is a folder holding `SKILL.md` and any supporting files, exactly one level below a root. A symlinked folder is followed, and a real folder loads once however many links reach it. A folder named `synced` (any case) is skipped. Edits, additions and removals are picked up on the next use; nothing needs a restart. A scan reads only regular files of at most 1 MiB (a pipe, a device or a larger file is skipped with a warning) and stops, with a warning, after 20,000 folder entries, 4,000 files or 16 MiB.
 
 | Source | Where |
 |---|---|
 | Personal skills | `~/.plasma/skills/<name>/`, then `~/.claude/skills/<name>/` |
 | Project skills | `.plasma/skills/<name>/`, then `.claude/skills/<name>/`, in the session directory and every parent up to the repository root, nearest first; the home directory never counts as a project |
 | Commands | `commands/<name>.md` under the same personal and project roots; a subfolder becomes a prefix (`commands/deploy/prod.md` is `/deploy:prod`). A command takes the same frontmatter as a skill except `name` |
-| Plugins | `~/.plasma/plugins/<plugin>/` and the plugins Claude Code installed, found through `~/.claude/plugins/installed_plugins.json`, which is only read |
+| Plugins | `~/.plasma/plugins/<plugin>/` and the plugins Claude Code installed, found through `~/.claude/plugins/installed_plugins.json`, which is only read; a plugin that `enabledPlugins` in `~/.claude/settings.json` turns off is left out |
 
 When two sources use one name, the earlier row wins, and within a row the earlier root, so a personal skill beats a project one and `~/.plasma` beats `~/.claude`. A same-named skill beats a command. The built-in `/review` and `/init` beat everything. A skipped duplicate is logged as a warning, as is an unreadable skill or an unreadable `installed_plugins.json`.
 
@@ -284,7 +284,7 @@ A skill runs as `/name args` at the start of a message. The command is the front
 | `arguments` | Names for the positional arguments (a list or a space-separated string) |
 | `disable-model-invocation` | `true` keeps the skill out of the model's listing and the `skill` tool |
 | `user-invocable` | `false` hides it from `/` completion and `/name` does not run it; the model can still load it |
-| `allowed-tools` | Pre-approves matching calls (`Bash(git add *)`, `Read`) for the turn that loads the skill |
+| `allowed-tools` | Pre-approves matching calls (`Bash(git add *)`, `Read`) for the turn that loads the skill, including those of the skills it `uses` |
 | `model`, `effort` | The model (`<cell>/<model>`; any other value keeps the session's) and reasoning effort for the turn that loads the skill |
 | `uses` | Plasma only: skills expanded before this one |
 
@@ -296,9 +296,9 @@ The body is expanded once, from the file's own text, so an argument can never be
 - `${CLAUDE_SKILL_DIR}` (also `${PLASMA_SKILL_DIR}`), `${CLAUDE_SESSION_ID}`, `${CLAUDE_PROJECT_DIR}` (the session directory) and, in a plugin, `${CLAUDE_PLUGIN_ROOT}`.
 - When no placeholder took the arguments, `ARGUMENTS: <text>` is appended.
 - `@./file` inlines a file inside the skill's folder and `@other-skill` another skill.
-- `` !`cmd` `` and a fenced block opened by ```` ```! ```` run in the session directory with stderr merged and a two-minute limit; the output replaces them. `!` must start a line or follow a blank. Inside a command the argument values are shell-quoted. A command that fails stops the skill with `Shell command failed for pattern ...`; exit 1 is accepted for `grep`, `find`, `diff` and `git diff`.
+- `` !`cmd` `` and a fenced block opened by ```` ```! ```` run in the session directory with stderr merged and a two-minute limit; the output replaces them. `!` must start a line or follow a blank. Each argument value is quoted for the quotes it sits in (bare, `'…'` or `"…"`), so it reaches the command as one literal word. A command that uses `$(…)`, backticks or a here-document takes only plain words (letters, digits and `_-.:/@%+=,~`) and any other value stops the skill. A command that fails stops the skill with `Shell command failed for pattern ...`; exit 1 is accepted for `grep`, `find`, `diff` and `git diff`.
 
-Inline commands follow your permission rules and never prompt. A deny rule stops the skill. Under `--yolo` everything else runs. Otherwise a command runs only when a rule allows it or the skill's `allowed-tools` does, and anything else stops the skill. The same applies to project skills.
+Inline commands follow your permission rules and never prompt. Each one goes through the same request hooks and start and finish events as a model's shell call, so a hook can deny, change or watch it. A deny rule stops the skill. Under `--yolo` everything else runs. Otherwise a command runs only when a rule allows it or the skill's `allowed-tools` does, and anything else stops the skill. The same applies to project skills. If the server restarts while a skill is still expanding, its commands may already have run: the load ends as failed (`skill.failed`, reason `restart`) instead of running them again, the model does not see the raw `/name args`, and the input is marked rejected (reason `restart`) so the command can be sent again.
 
 ```toml
 [skills]
@@ -306,13 +306,13 @@ enabled = true    # off: no skill commands, nothing loaded
 model = true      # on: the model may load skills itself with the `skill` tool
 ```
 
-Change both settings in `/settings`; they apply at once. With `model` on, the `skill` tool lists every skill the model may load, one `- name: description` line each (description plus `when_to_use`, at most 1,536 characters). The listing spends about 1% of the session model's context window, four characters per token. When it does not fit, descriptions drop from the last skill backward and names always stay. The built-in `/review` and `/init` are not listed. With no skill to list, the tool is absent and the request prefix is unchanged. See [the transcript display](tui-interfaces.md#skill-invocations).
+Change both settings in `/settings`; they apply at once. With `model` on, the `skill` tool lists every skill the model may load, one `- name: description` line each (description plus `when_to_use`, at most 1,536 characters). The listing spends about 1% of the session model's context window, four characters per token. Names count against that budget: when they do not all fit, the listing ends with `…and N more`; when only descriptions do not fit, they drop from the last skill backward. A skill named but not listed can still be loaded by name. The built-in `/review` and `/init` are not listed. With no skill to list, the tool is absent and the request prefix is unchanged. See [the transcript display](tui-interfaces.md#skill-invocations).
 
 A skill folder nested below the session directory (a monorepo package's own `.claude/skills`) is not read.
 
 ## Agents and workflows
 
-Agent definitions are markdown with frontmatter (`name`, `description`, `tools`, `model`) in `agents/` of every `.plasma` layer. The `agents/*.md` of a [plugin](#skills) are agent types too, named `<plugin>:<agent>`, with Claude Code tool names (`Bash`, `WebFetch`) read as Plasma's. Only you run one, by mentioning `@name` in a prompt or naming it in a workflow script; subagents the model starts are plain copies of the session's `build` agent. Workflow scripts are `.js` files in `workflows/` of every `.plasma` layer. See [workflows](workflows.md).
+Agent definitions are markdown with frontmatter (`name`, `description`, `tools`, `model`) in `agents/` of every `.plasma` layer. The `agents/*.md` of a [plugin](#skills) are agent types too, named `<plugin>:<agent>`, with Claude Code tool names (`Bash`, `WebFetch`) read as Plasma's and `disallowedTools` taken away from `tools` (or from every tool when `tools` is absent). A running agent whose type is no longer defined stops with an error instead of running with every tool. Only you run one, by mentioning `@name` in a prompt or naming it in a workflow script; subagents the model starts are plain copies of the session's `build` agent. Workflow scripts are `.js` files in `workflows/` of every `.plasma` layer. See [workflows](workflows.md).
 
 ## `[tui]`
 
