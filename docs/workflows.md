@@ -185,7 +185,7 @@ Pause drains in-flight host effects and stops before the next uncached effect; c
 
 A task is a subagent run in a child session: from the `agent` tool, from a workflow's `agent()` call, or restarted by you. Its status is `pending` (queued behind `[agents] max_concurrent`, see `settings.md`), `running`, `waiting`, `completed`, `failed` or `cancelled`.
 
-- **Foreground.** The `agent` tool waits for the child and returns its answer. Interrupting the parent cancels the child.
+- **Foreground.** The `agent` tool waits up to 2 s for the child and returns its answer; interrupting the parent within that time cancels the child. A child still running after 2 s detaches and runs as a background task: the call returns at once, the parent is notified when it finishes, and an interrupt no longer cancels it (stop it with `x` in the agents panel or by deleting the parent). A workflow's `agent()` call never detaches: it waits for its child, and stopping the run cancels it.
 - **Background.** `run_in_background: true` returns at once; when the task finishes, the parent session is notified as for any background task (see Task notifications in `architecture.md`); a workflow run notifies when it completes, fails or is cancelled.
 - **Agent types.** The built-in `harness-optimizer`, plus markdown definitions in `agents/` of every `.plasma` layer. A definition's `tools` limits what the child may call. Without `subagent_type` an `agent()` call runs a plain subagent; the model's `agent` tool always does.
 - **Permissions.** A child's permission request opens in the child session; its task shows `waiting` until you answer there.
