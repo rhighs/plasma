@@ -2574,3 +2574,29 @@ fn a_resume_batch_shows_blocked_children_alongside_attached_children() -> Test {
     }
     Ok(())
 }
+
+#[test]
+fn a_block_that_flips_between_held_and_complete_is_not_drawn_from_the_old_cache() {
+    let text = "intro\n\n| left | right |\n|---|---|\n| 1111 | 2222 |";
+    let block = |complete: bool| {
+        std::sync::Arc::new(plasma_tui_core::Block {
+            id: plasma_tui_core::BlockId::new("msg_a", 0),
+            kind: BlockKind::Text {
+                text: text.to_string(),
+                streaming: !complete,
+            },
+            complete,
+            version: 7,
+        })
+    };
+    let mut renderer = Renderer::new(theme());
+    let mut drawn = |complete: bool| {
+        let blocks = [block(complete)];
+        let items = transcript::sequence(&blocks, &[]);
+        renderer.measure(&items, 5_000.0, 80);
+        all_text(&renderer.rows(&items, 0..100))
+    };
+    assert!(!drawn(false).contains("2222"));
+    assert!(drawn(true).contains("2222"));
+    assert!(!drawn(false).contains("2222"));
+}

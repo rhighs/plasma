@@ -375,10 +375,10 @@ pub(crate) fn anchor(blocks: &[Arc<Block>], subagent: &SubagentBlock<'_>) -> Opt
 /// same width and the same key.
 #[derive(Debug, Clone, PartialEq)]
 enum CacheKey {
-    /// A block at one message revision.
-    Block(u64),
+    /// A block at one message revision, held or complete.
+    Block(u64, bool),
     /// A tool run at one revision drawn without its subagent calls.
-    Spawner(u64, Vec<String>),
+    Spawner(u64, bool, Vec<String>),
     /// A finished subagent, by a fingerprint of what its rows show: it is
     /// projected from tasks and carries no revision of its own, and a
     /// finished task's text does not change.
@@ -660,9 +660,10 @@ impl Renderer {
                 _ => match item {
                     Item::Spawner(_, ids) => CacheKey::Spawner(
                         block.version,
+                        block.complete,
                         ids.iter().map(|id| (*id).to_owned()).collect(),
                     ),
-                    _ => CacheKey::Block(block.version),
+                    _ => CacheKey::Block(block.version, block.complete),
                 },
             },
             Item::Subagent(block) if block.complete() => CacheKey::Subagent {
