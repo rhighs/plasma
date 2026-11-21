@@ -60,6 +60,16 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
     effects
 }
 
+/// Jump to the newest output and let go of the older pages the view held.
+fn follow_transcript(state: &mut AppState) {
+    state.older_fetches.clear();
+    state.history_prepended = false;
+    for session_id in std::mem::take(&mut state.history_holds) {
+        state.transcript.release(&session_id);
+    }
+    state.scroll.follow();
+}
+
 /// Hold the active session's transcript while the view is scrolled up, and
 /// release it once the view follows again or another session is shown.
 /// [`crate::TranscriptScroll::measure`] keeps rows in view only when rows are
@@ -166,7 +176,7 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::SubmitPrompt => {
             state.clear_suggestion();
-            state.scroll.follow();
+            follow_transcript(state);
             submit_prompt(state)
         }
         Msg::PromptAdmitted { client_id, item } => {
@@ -1066,12 +1076,7 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             Vec::new()
         }
         Msg::FollowTranscript => {
-            state.older_fetches.clear();
-            state.history_prepended = false;
-            for session_id in std::mem::take(&mut state.history_holds) {
-                state.transcript.release(&session_id);
-            }
-            state.scroll.follow();
+            follow_transcript(state);
             Vec::new()
         }
         Msg::SettingsLoaded(settings) => {

@@ -69,6 +69,28 @@ fn paging_is_single_flight_and_holds_the_loaded_range_until_follow()
 }
 
 #[test]
+fn submitting_a_prompt_releases_the_history_holds() -> Result<(), Box<dyn std::error::Error>> {
+    let mut state = loaded()?;
+    update(&mut state, Msg::LoadOlder);
+    update(
+        &mut state,
+        Msg::OlderMessagesLoaded {
+            session_id: "s1".into(),
+            messages: vec![user_message("m2", "two", 2.0)?],
+            cursor: Some("m2".into()),
+        },
+    );
+    assert!(state.transcript.holds("s1") > 0);
+    state.composer.set_draft("next");
+    update(&mut state, Msg::SubmitPrompt);
+    assert!(state.history_holds.is_empty());
+    assert!(state.older_fetches.is_empty());
+    assert!(!state.history_prepended);
+    assert_eq!(state.transcript.holds("s1"), 0);
+    Ok(())
+}
+
+#[test]
 fn failed_history_can_be_retried_and_late_pages_after_switch_are_ignored()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut state = loaded()?;
