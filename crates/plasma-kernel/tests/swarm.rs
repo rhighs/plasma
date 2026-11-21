@@ -1,0 +1,197 @@
+//! Load test, ignored by default: a parent starts a swarm of background
+//! subagents against a local provider. Run it under a low descriptor limit:
+//! `cargo test -p plasma-kernel --test swarm --no-run`, then
+//! `sh -c 'ulimit -n 400 && exec <test binary> --ignored --nocapture'`.
+//! `PLASMA_SWARM` sets the number of children (default 200).
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use plasma_kernel::skill::Skill;
+use plasma_kernel::skills::Scope;
+use plasma_kernel::{Config, Kernel, NewSession};
+use plasma_provider::{Auth, Cell, Model, Reasoning, Wire};
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+type Test = Result<(), Box<dyn std::error::Error>>;
+
+const HEAD: &str =
+    "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
+
+fn frame(v: &Value) -> String {
+    format!("data: {v}\n\n")
+}
+
+fn text(t: &str) -> String {
+    [
+        frame(&json!({"choices":[{"index":0,"delta":{"content":t}}]})),
+        frame(&json!({"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]})),
+        "data: [DONE]\n\n".into(),
+    ]
+    .concat()
+}
+
+fn spawn_calls(n: usize) -> String {
+    let calls: Vec<Value> = (0..n)
+        .map(|i| {
+            let args = json!({
+                "description": format!("child {i}"),
+                "prompt": format!("work {i}"),
+                "run_in_background": true,
+            });
+            json!({"index": i, "id": format!("call_{i}"), "type": "function",
+                "function": {"name": "agent", "arguments": args.to_string()}})
+        })
+        .collect();
+    [
+        frame(&json!({"choices":[{"index":0,"delta":{"tool_calls":calls}}]})),
+        frame(&json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]})),
+        "data: [DONE]\n\n".into(),
+    ]
+    .concat()
+}
+
+async fn request_body(sock: &mut TcpStream) -> Option<Value> {
+    let mut buf = Vec::new();
+    let mut tmp = [0u8; 8192];
+    loop {
+        let n = sock.read(&mut tmp).await.ok()?;
+        buf.extend_from_slice(&tmp[..n]);
+        let head = String::from_utf8_lossy(&buf).to_string();
+        if let Some(end) = head.find("\r\n\r\n") {
+            let len = head[..end]
+                .lines()
+                .find_map(|l| {
+                    l.to_ascii_lowercase()
+                        .strip_prefix("content-length:")
+                        .and_then(|v| v.trim().parse::<usize>().ok())
+                })
+                .unwrap_or(0);
+            if buf.len() >= end + 4 + len {
+                return serde_json::from_slice(&buf[end + 4..end + 4 + len]).ok();
+            }
+        }
+        if n == 0 {
+            return None;
+        }
+    }
+}
+
+async fn provider(n: usize) -> std::io::Result<String> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}/v1", listener.local_addr()?);
+    let spawned = Arc::new(AtomicBool::new(false));
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                continue;
+            };
+            let spawned = Arc::clone(&spawned);
+            tokio::spawn(async move {
+                let Some(body) = request_body(&mut sock).await else {
+                    return;
+                };
+                let is_parent = body["tools"]
+                    .as_array()
+                    .is_some_and(|ts| ts.iter().any(|t| t["function"]["name"] == "agent"));
+                let reply = if is_parent && !spawned.swap(true, Ordering::SeqCst) {
+                    spawn_calls(n)
+                } else if is_parent {
+                    text("noted")
+                } else {
+                    text("done")
+                };
+                let _ = sock.write_all(HEAD.as_bytes()).await;
+                let _ = sock.write_all(reply.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            });
+        }
+    });
+    Ok(url)
+}
+
+fn no_skills(_: &Path, _: &[&str]) -> (Vec<(Scope, Skill)>, Vec<String>) {
+    (Vec::new(), Vec::new())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "load test; run under a low `ulimit -n`"]
+async fn a_swarm_settles_every_child_under_descriptor_pressure() -> Test {
+    let n: usize = std::env::var("PLASMA_SWARM")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(200);
+    let tmp = tempfile::tempdir()?;
+    let (data, work) = (tmp.path().join("data"), tmp.path().join("work"));
+    std::fs::create_dir_all(&work)?;
+    let cell = Cell {
+        name: "fake".into(),
+        wire: Wire::OpenaiChat,
+        base_url: provider(n).await?,
+        auth: Auth::None,
+        headers: Vec::new(),
+        models: vec![Model {
+            id: "m1".into(),
+            ..Model::default()
+        }],
+        reasoning: Reasoning::default(),
+    };
+    let mut cfg = Config::new(vec![cell], data.join("cred"));
+    cfg.model = Some("fake/m1".into());
+    cfg.skill_load = no_skills;
+    let k = Kernel::open(&data, cfg)?;
+    let sid = k
+        .create(NewSession {
+            title: "swarm".into(),
+            directory: work.display().to_string(),
+            ..NewSession::default()
+        })
+        .await?;
+    let started = Instant::now();
+    k.prompt(&sid, "r1", "start the swarm").await?;
+    let deadline = started + Duration::from_secs(180);
+    let tasks = loop {
+        let tasks = k.tasks(&sid).await?;
+        if (tasks.len() == n && tasks.iter().all(plasma_kernel::Task::done))
+            || Instant::now() > deadline
+        {
+            break tasks;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    let mut by_status: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut errors: BTreeMap<String, usize> = BTreeMap::new();
+    for t in &tasks {
+        *by_status.entry(t.status.as_str()).or_default() += 1;
+        if let Some(e) = &t.error {
+            *errors.entry(e.chars().take(80).collect()).or_default() += 1;
+        }
+    }
+    let running = k
+        .reader()
+        .await?
+        .sessions()?
+        .val
+        .iter()
+        .filter(|s| s.parent_id.is_some() && s.status == "running")
+        .count();
+    println!(
+        "children {n}: {} tasks in {:?}, by status {by_status:?}, sessions still running {running}",
+        tasks.len(),
+        started.elapsed()
+    );
+    for (e, c) in &errors {
+        println!("  {c} x {e}");
+    }
+    k.shutdown().await;
+    assert!(
+        tasks.iter().all(plasma_kernel::Task::done) && running == 0,
+        "tasks left running"
+    );
+    Ok(())
+}
