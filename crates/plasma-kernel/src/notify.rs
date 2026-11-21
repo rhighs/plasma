@@ -323,7 +323,7 @@ pub(crate) fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
         let seen = notified(&log);
         let notes: Vec<Note> = task::fold(&log)
             .iter()
-            .filter(|t| t.done() && t.background)
+            .filter(|t| t.done() && t.background && !t.workflow)
             .map(|t| clipped(note_of(t)))
             .filter(|n| !seen.contains(&(n.id.clone(), n.attempt)))
             .collect();
@@ -484,6 +484,57 @@ mod tests {
         assert_eq!(rows(&k, &sid).await?.len(), 2);
         assert_eq!(k.notes().get(&sid).map(|e| e.pending.len()), Some(1));
         k.shutdown().await;
+        Ok(())
+    }
+
+    fn done_task(id: &str, parent: &str, workflow: bool) -> crate::task::Task {
+        crate::task::Task {
+            id: id.into(),
+            parent_id: parent.into(),
+            session_id: format!("child-{id}"),
+            agent: "general".into(),
+            slug: None,
+            kind: "agent".into(),
+            title: id.into(),
+            prompt: "p".into(),
+            model: None,
+            background: true,
+            status: "cancelled".into(),
+            attempt: 1,
+            result: None,
+            error: Some("The server restarted while the task ran".into()),
+            log: None,
+            call_id: None,
+            workflow,
+            created: 1,
+            updated: 2,
+            started: Some(1),
+            completed: Some(2),
+        }
+    }
+
+    #[tokio::test]
+    async fn recovery_does_not_renotify_a_workflow_task() -> Test {
+        let (dir, k, sid) = open().await?;
+        k.runs().remove(&sid);
+        k.shutdown().await;
+        drop(k);
+        let mut store = Store::open(dir.path())?;
+        store.append(vec![
+            crate::task::snapshot(&done_task("wf", &sid, true)),
+            crate::task::snapshot(&done_task("plain", &sid, false)),
+        ])?;
+        let jobs = recover(&mut store)?;
+        let read = store.reader()?;
+        let ids: Vec<String> = read
+            .aggregate(&sid)?
+            .iter()
+            .filter(|e| e.kind == kind::PROMPT_QUEUED)
+            .filter_map(|e| e.data.pointer("/metadata/tasks")?.as_array().cloned())
+            .flatten()
+            .filter_map(|t| t["id"].as_str().map(str::to_owned))
+            .collect();
+        assert!(ids.iter().all(|i| i != "wf"), "{ids:?} {}", jobs.len());
         Ok(())
     }
 

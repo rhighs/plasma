@@ -191,4 +191,4 @@ A task is a subagent run in a child session: from the `agent` tool, from a workf
 - **Background.** `run_in_background: true` returns at once; when the task finishes, the parent session is notified as for any background task (see Task notifications in `architecture.md`); a workflow run notifies when it completes, fails or is cancelled.
 - **Agent types.** The built-in `harness-optimizer`, plus markdown definitions in `agents/` of every `.plasma` layer. A definition's `tools` limits what the child may call. Without `subagent_type` an `agent()` call runs a plain subagent; the model's `agent` tool always does.
 - **Permissions.** A child's permission request opens in the child session; its task shows `waiting` until you answer there.
-- **Restart.** Tasks running when `plasma` stopped are marked cancelled; restart one from the task list.
+- **Restart.** Subagents running when the server stopped carry on after it starts again. Shell tasks are marked cancelled, and a workflow run's calls run again when the run resumes; restart a cancelled task from the task list.
