@@ -35,7 +35,9 @@ impl Error {
     /// overload or a transient server error.
     pub fn retryable(&self) -> bool {
         match self {
-            Self::Http { status, .. } => retryable_status(*status),
+            Self::Http { status, body, .. } => {
+                retryable_status(*status) && !body.contains("insufficient_quota")
+            }
             Self::Overloaded(_) | Self::Truncated | Self::Transport(_) => true,
             _ => false,
         }

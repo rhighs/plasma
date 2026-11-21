@@ -396,6 +396,19 @@ async fn idle_stream_times_out() -> Test {
 }
 
 #[tokio::test]
+async fn a_429_for_an_exhausted_quota_is_not_retried() -> Test {
+    let body = "{\"error\":{\"code\":\"insufficient_quota\"}}";
+    let e = refused(&format!(
+        "HTTP/1.1 429 Too Many Requests\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    ))
+    .await?;
+    assert!(matches!(e, Error::Http { status: 429, .. }), "{e}");
+    assert!(!e.retryable());
+    Ok(())
+}
+
+#[tokio::test]
 async fn http_errors_retry_only_when_the_status_says_so() -> Test {
     let body = "{\"error\":{\"message\":\"bad key\"}}";
     let e = refused(&format!(
