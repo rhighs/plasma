@@ -545,10 +545,11 @@ fn plugin_name(raw: &str) -> Option<String> {
 /// The skill named `<plugin>:<name>`, `name: <plugin>:x` kept as is, and the
 /// bare names it also answers to.
 fn namespaced(mut s: Skill, plugin: &str) -> (Skill, Vec<String>) {
-    let prefix = format!("{}:", plugin.to_lowercase());
-    let local = |n: &str| match n.to_lowercase().starts_with(&prefix) {
-        true => n[prefix.len()..].to_owned(),
-        false => n.to_owned(),
+    let local = |n: &str| match n.get(..plugin.len() + 1) {
+        Some(h) if h.ends_with(':') && h[..plugin.len()].eq_ignore_ascii_case(plugin) => {
+            n[plugin.len() + 1..].to_owned()
+        }
+        _ => n.to_owned(),
     };
     let full = |n: &str| format!("{plugin}:{}", local(n));
     let mut bare = vec![local(&s.name)];
