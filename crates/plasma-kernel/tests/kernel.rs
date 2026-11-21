@@ -6860,6 +6860,45 @@ async fn prompt_suggestion_replays_with_preferences_and_real_cross_session_promp
     Ok(())
 }
 
+#[tokio::test]
+async fn prompt_suggestion_emits_nothing_for_null_or_unusable_model_output() -> Test {
+    let (url, bodies) = serve(vec![
+        text("First reply"),
+        text("null"),
+        text("Second reply"),
+        text(r#""/compact""#),
+        text("Third reply"),
+        text("Check the reconnect case next."),
+        text("Fourth reply"),
+        text(r#""""#),
+    ])
+    .await?;
+    let e = env()?;
+    let preferences = e.work.join("APPEND.md");
+    std::fs::write(&preferences, "Use short concrete prompts.")?;
+    let mut config = cfg(&e.data, &url);
+    config.suggestion_preferences = Some(preferences);
+    let (k, sid, mut rx) = open(&e, config).await?;
+    for (n, rid) in ["a", "b", "c", "d"].into_iter().enumerate() {
+        turn(&k, &mut rx, &sid, rid, "Do the next thing.").await?;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while bodies.lock().map_or(0, |b| b.len()) < 2 * (n + 1) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        while let Ok(signal) = rx.try_recv() {
+            if let Signal::Live { kind, .. } = signal {
+                assert_ne!(kind, plasma_kernel::PROMPT_SUGGESTED, "request {rid}");
+            }
+        }
+    }
+    assert_eq!(bodies.lock().map_err(|_| "poisoned")?.len(), 8);
+    k.shutdown().await;
+    Ok(())
+}
+
 const CASCADE_PLAN: &str = r#"{"steps":[{"label":"Read the module","prompt":"Review the caching module and cite file and line numbers."}]}"#;
 
 #[tokio::test]
