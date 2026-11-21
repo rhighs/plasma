@@ -80,8 +80,9 @@ impl Rules {
         self.0.push(rule);
     }
 
-    /// A shell command is also denied when a deny rule matches one of its
-    /// chained parts; only a deny looks inside the command.
+    /// A shell command also takes the deny or ask of a rule that matches one
+    /// of its chained parts; only those two look inside the command, since an
+    /// allow for one part says nothing about the rest.
     pub fn evaluate(&self, tool: &str, subject: &str) -> Option<Action> {
         let action = self
             .0
@@ -89,33 +90,37 @@ impl Rules {
             .filter(|r| r.matches(tool, subject))
             .map(|r| r.action)
             .max();
-        if tool == "shell" && action != Some(Action::Deny) && self.denies_part(tool, subject) {
-            return Some(Action::Deny);
+        if tool != "shell" || action == Some(Action::Deny) {
+            return action;
         }
-        action
+        action.max(self.part_action(tool, subject))
     }
 
-    fn denies(&self, tool: &str, subject: &str) -> bool {
+    fn restricts(&self, tool: &str, subject: &str) -> Option<Action> {
         self.0
             .iter()
-            .any(|r| r.action == Action::Deny && r.matches(tool, subject))
+            .filter(|r| r.action != Action::Allow && r.matches(tool, subject))
+            .map(|r| r.action)
+            .max()
     }
 
-    fn denies_part(&self, tool: &str, cmd: &str) -> bool {
-        cmd.split([';', '&', '|', '\n', '(', ')', '`']).any(|part| {
+    fn part_action(&self, tool: &str, cmd: &str) -> Option<Action> {
+        let mut found = None;
+        for part in cmd.split([';', '&', '|', '\n', '(', ')', '`']) {
             let mut part = part.trim();
             while !part.is_empty() {
-                if self.denies(tool, part) {
-                    return true;
+                found = found.max(self.restricts(tool, part));
+                if found == Some(Action::Deny) {
+                    return found;
                 }
                 let (word, rest) = split_word(part);
                 if !(is_assign(word) || PREFIXES.contains(&word)) {
-                    return false;
+                    break;
                 }
                 part = rest.trim_start();
             }
-            false
-        })
+        }
+        found
     }
 
     /// The action a call with `subject` would take: `Allow` runs, `Deny`

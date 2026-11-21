@@ -101,7 +101,7 @@ async fn yolo_bypasses_prompts_but_not_denies() -> R {
     Ok(())
 }
 
-const HIDDEN_DENIED: [&str; 18] = [
+const HIDDEN: [&str; 18] = [
     "ls; touch f",
     "ls && touch f",
     "false || touch f",
@@ -122,7 +122,7 @@ const HIDDEN_DENIED: [&str; 18] = [
     "  touch f",
 ];
 
-const NOT_DENIED: [&str; 6] = [
+const PLAIN: [&str; 6] = [
     "ls; echo hi",
     "echo a && echo b | cat",
     "echo $(echo hi)",
@@ -138,7 +138,7 @@ fn a_deny_rule_matches_each_part_of_a_chained_shell_command() -> R {
         Rule::new("shell", "touch *", Action::Deny)?,
         Rule::new("shell", "git push*", Action::Deny)?,
     ]);
-    for cmd in HIDDEN_DENIED {
+    for cmd in HIDDEN {
         assert_eq!(rules.evaluate("shell", cmd), Some(Action::Deny), "{cmd:?}");
     }
     for cmd in [
@@ -149,7 +149,7 @@ fn a_deny_rule_matches_each_part_of_a_chained_shell_command() -> R {
     ] {
         assert_eq!(rules.evaluate("shell", cmd), Some(Action::Deny), "{cmd:?}");
     }
-    for cmd in NOT_DENIED {
+    for cmd in PLAIN {
         assert_eq!(rules.evaluate("shell", cmd), Some(Action::Allow), "{cmd:?}");
     }
     assert_eq!(rules.evaluate("read", "touch f; touch g"), None);
@@ -167,16 +167,85 @@ async fn a_chained_command_cannot_dodge_a_deny_rule_even_under_yolo() -> R {
         rules.set_yolo(yolo);
         let (ask, log) = answer(Reply::Allow);
         let c = ctx(dir.path(), rules, ask);
-        for cmd in HIDDEN_DENIED {
+        for cmd in HIDDEN {
             let res = run("shell", json!({ "command": cmd }), &c).await;
             assert!(matches!(res, Err(Error::Denied(_))), "{cmd:?}: {res:?}");
             assert!(!dir.path().join("f").exists(), "{cmd:?} ran");
         }
-        for cmd in NOT_DENIED {
+        for cmd in PLAIN {
             let res = run("shell", json!({ "command": cmd }), &c).await;
             assert!(res.is_ok(), "{cmd:?}: {res:?}");
         }
         assert!(asked(&log).is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn an_ask_rule_matches_each_part_of_a_chained_shell_command() -> R {
+    let rules = Rules::new(vec![
+        Rule::new("shell", "*", Action::Allow)?,
+        Rule::new("shell", "touch *", Action::Ask)?,
+        Rule::new("shell", "git push*", Action::Ask)?,
+        Rule::new("shell", "git push --force*", Action::Deny)?,
+    ]);
+    for cmd in HIDDEN {
+        assert_eq!(rules.evaluate("shell", cmd), Some(Action::Ask), "{cmd:?}");
+    }
+    for cmd in [
+        "git add . && git push",
+        "git add .\ngit push origin main",
+        "ls; GIT_SSH=x git push",
+        "echo $(git push)",
+    ] {
+        assert_eq!(rules.evaluate("shell", cmd), Some(Action::Ask), "{cmd:?}");
+    }
+    for cmd in PLAIN {
+        assert_eq!(rules.evaluate("shell", cmd), Some(Action::Allow), "{cmd:?}");
+    }
+    for cmd in [
+        "git push --force",
+        "git add . && git push --force",
+        "touch a; git push -f; git push --force",
+    ] {
+        assert_eq!(rules.evaluate("shell", cmd), Some(Action::Deny), "{cmd:?}");
+    }
+    let rules = Rules::new(vec![Rule::new("shell", "touch *", Action::Ask)?]);
+    assert_eq!(rules.evaluate("shell", "ls; touch f"), Some(Action::Ask));
+    assert_eq!(rules.evaluate("shell", "ls; echo"), None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_chained_command_cannot_dodge_an_ask_rule_but_yolo_skips_it() -> R {
+    for yolo in [false, true] {
+        let dir = tempfile::tempdir()?;
+        let mut rules = Rules::new(vec![
+            Rule::new("shell", "*", Action::Allow)?,
+            Rule::new("shell", "touch *", Action::Ask)?,
+        ]);
+        rules.set_yolo(yolo);
+        let (ask, log) = answer(Reply::Deny(None));
+        let c = ctx(dir.path(), rules, ask);
+        for cmd in HIDDEN {
+            let res = run("shell", json!({ "command": cmd }), &c).await;
+            if yolo {
+                assert!(res.is_ok(), "{cmd:?}: {res:?}");
+            } else {
+                assert!(matches!(res, Err(Error::Denied(_))), "{cmd:?}: {res:?}");
+            }
+        }
+        for cmd in PLAIN {
+            let res = run("shell", json!({ "command": cmd }), &c).await;
+            assert!(res.is_ok(), "{cmd:?}: {res:?}");
+        }
+        if yolo {
+            assert!(asked(&log).is_empty());
+            assert!(dir.path().join("f").exists());
+        } else {
+            assert_eq!(asked(&log).len(), HIDDEN.len());
+            assert!(!dir.path().join("f").exists());
+        }
     }
     Ok(())
 }
