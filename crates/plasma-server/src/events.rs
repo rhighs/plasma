@@ -374,6 +374,7 @@ impl Translator {
                             base(json!({
                                 "id": id,
                                 "error": view::error("tool", p.get("output")),
+                                "metadata": view::tool_metadata(p),
                                 "executed": true,
                             })),
                         )]

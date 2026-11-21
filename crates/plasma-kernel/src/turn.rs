@@ -1224,13 +1224,13 @@ impl Kernel {
                     let (input, res) = out?;
                     self.close_asks(sid, &c.id).await?;
                     if cancel.is_cancelled() {
-                        self.append(vec![tool_part(
+                        self.append(vec![tool_error_part(
                             sid,
                             &mid,
                             c,
                             &input,
-                            "error",
-                            Some("interrupted"),
+                            "interrupted",
+                            &plasma_tools::Error::Cancelled,
                         )])
                         .await?;
                         self.emit(
@@ -1247,7 +1247,7 @@ impl Kernel {
                     }
                     let mut done = match &res {
                         Ok(o) => tool_output_part(sid, &mid, c, &input, o),
-                        Err(e) => tool_part(sid, &mid, c, &input, "error", Some(&e.to_string())),
+                        Err(e) => tool_error_part(sid, &mid, c, &input, &e.to_string(), e),
                     };
                     done.data["data"]["elapsed_ms"] = json!(took.as_millis());
                     self.append(vec![done]).await?;
@@ -1775,10 +1775,8 @@ impl Kernel {
         };
         let done = match &res {
             Ok(o) => tool_output_part(sid, &mid, &call, &input, o),
-            Err(_) if interrupted => {
-                tool_part(sid, &mid, &call, &input, "error", Some("interrupted"))
-            }
-            Err(e) => tool_part(sid, &mid, &call, &input, "error", Some(&e.to_string())),
+            Err(e) if interrupted => tool_error_part(sid, &mid, &call, &input, "interrupted", e),
+            Err(e) => tool_error_part(sid, &mid, &call, &input, &e.to_string(), e),
         };
         let step = if interrupted {
             json!({ "turn_id": turn_id, "step": 1, "message_id": mid, "error": "Step interrupted", "aborted": true, "retryable": false })
@@ -1862,10 +1860,8 @@ impl Kernel {
         let interrupted = cancel.is_cancelled();
         let done = match &res {
             Ok(o) => tool_part(sid, &mid, &call, &input, "completed", Some(&o.text)),
-            Err(_) if interrupted => {
-                tool_part(sid, &mid, &call, &input, "error", Some("interrupted"))
-            }
-            Err(e) => tool_part(sid, &mid, &call, &input, "error", Some(&e.to_string())),
+            Err(e) if interrupted => tool_error_part(sid, &mid, &call, &input, "interrupted", e),
+            Err(e) => tool_error_part(sid, &mid, &call, &input, &e.to_string(), e),
         };
         let step = if interrupted {
             ev(
@@ -2332,6 +2328,24 @@ fn tool_output_part(sid: &str, mid: &str, c: &Call, input: &Value, o: &Output) -
     done.data["data"]["patch"] = json!(o.change.as_ref().map(Change::patch));
     if let Some((p, t)) = &o.file {
         done.data["data"]["file"] = json!({ "path": p.to_string_lossy(), "mtime": t });
+    }
+    done
+}
+
+/// A failed call. The tool's own typed facts, a timeout or a cancel, ride in
+/// `metadata` so no client has to read them from the message text.
+fn tool_error_part(
+    sid: &str,
+    mid: &str,
+    c: &Call,
+    input: &Value,
+    text: &str,
+    e: &plasma_tools::Error,
+) -> NewEvent {
+    let mut done = tool_part(sid, mid, c, input, "error", Some(text));
+    let metadata = e.metadata();
+    if !metadata.is_null() {
+        done.data["data"]["metadata"] = metadata;
     }
     done
 }

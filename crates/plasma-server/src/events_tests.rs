@@ -319,3 +319,40 @@ fn legacy_reasoning_replay_skips_redacted_part() -> plasma_store::Result<()> {
     assert_end(&hidden[0], 0, "")?;
     Ok(())
 }
+
+#[test]
+fn a_failed_tool_event_carries_its_typed_facts_like_a_successful_one() {
+    let mut translator = Translator::default();
+    let event = Event {
+        stream_seq: 1,
+        id: "event-tool".into(),
+        aggregate_id: "session".into(),
+        aggregate_seq: 1,
+        kind: kind::MESSAGE_PART_UPDATED.into(),
+        version: 1,
+        created: 1,
+        data: json!({
+            "message_id": "message",
+            "id": "tool:call",
+            "kind": "tool",
+            "data": {
+                "call_id": "call",
+                "name": "shell",
+                "input": {"command": "sleep 5"},
+                "status": "error",
+                "output": "timed out after 300ms",
+                "metadata": {"timed_out": true},
+                "exit": null
+            }
+        }),
+    };
+    let frames = translator.durable(&event);
+    let failed = frames
+        .iter()
+        .find(|frame| frame.json["type"] == "session.tool.failed")
+        .map(|frame| &frame.json["data"]);
+    assert_eq!(
+        failed.map(|data| &data["metadata"]["timed_out"]),
+        Some(&json!(true))
+    );
+}

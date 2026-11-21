@@ -1,7 +1,7 @@
 use std::future::Future;
 
 use plasma_tools::{Ctx, Error as ToolError, Output};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::notify::note_of;
@@ -229,6 +229,7 @@ impl Kernel {
         self.track_waiter(&tid, h);
         Output {
             text: format!("started task {tid}; you will be notified when it exits"),
+            metadata: json!({ "task_id": tid }),
             ..Output::default()
         }
     }

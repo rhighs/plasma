@@ -4475,6 +4475,43 @@ async fn model_shell_calls_report_exit_and_signal_without_losing_output() -> Tes
 }
 
 #[tokio::test]
+async fn a_shell_timeout_and_a_background_launch_carry_typed_facts() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![
+        tool(
+            "c1",
+            "shell",
+            json!({"command": "echo before; sleep 5", "timeout": 300}),
+        ),
+        tool(
+            "c2",
+            "shell",
+            json!({"command": "sleep 30", "run_in_background": true}),
+        ),
+        text("done"),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, allow_all(&e.data, &url)?).await?;
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
+
+    let parts = tool_parts(&k, &sid).await?;
+    assert_eq!(parts[0]["status"], "error");
+    assert_eq!(parts[0]["metadata"]["timed_out"], true);
+    assert_eq!(parts[0]["exit"], Value::Null);
+    assert!(
+        parts[0]["output"]
+            .as_str()
+            .ok_or("no output")?
+            .contains("before")
+    );
+    assert_eq!(parts[1]["status"], "completed");
+    assert_eq!(parts[1]["exit"], Value::Null);
+    assert!(parts[1]["metadata"]["task_id"].is_string());
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn session_errors_obey_permission_denials() -> Test {
     let e = env()?;
     let (url, _) = serve(vec![tool("c1", "session_errors", json!({})), text("done")]).await?;
