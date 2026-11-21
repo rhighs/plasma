@@ -101,14 +101,10 @@ pub fn parse(
     parse_with(name, f, env, true)
 }
 
-/// `parse`, where `files` false leaves `${file:PATH}` references unread so an
-/// untrusted layer or a check at write time touches no file.
-pub fn parse_with(
-    name: &str,
-    f: File,
-    env: &dyn Fn(&str) -> Option<String>,
-    files: bool,
-) -> Result<Option<Server>, String> {
+/// What a server may be called. Its tools are named `mcp__<server>__<tool>`,
+/// so a `__` or a trailing `_` in the server name would let another server's
+/// tool end up with the same name (`a_` + `b` and `a` + `_b`).
+pub fn check_name(name: &str) -> Result<(), String> {
     let at = |msg: &str| format!("mcp.{name}: {msg}");
     if name.is_empty()
         || name.len() > NAME_MAX
@@ -125,6 +121,24 @@ pub fn parse_with(
             "`__` is reserved for tool names; rename the server using single underscores",
         ));
     }
+    if name.ends_with('_') {
+        return Err(at(
+            "a trailing `_` is reserved for tool names; rename the server without it",
+        ));
+    }
+    Ok(())
+}
+
+/// `parse`, where `files` false leaves `${file:PATH}` references unread so an
+/// untrusted layer or a check at write time touches no file.
+pub fn parse_with(
+    name: &str,
+    f: File,
+    env: &dyn Fn(&str) -> Option<String>,
+    files: bool,
+) -> Result<Option<Server>, String> {
+    check_name(name)?;
+    let at = |msg: &str| format!("mcp.{name}: {msg}");
     if f.enabled == Some(false) {
         return Ok(None);
     }
@@ -294,6 +308,26 @@ mod tests {
         }
         for name in ["ab", "a_b", "a-b"] {
             assert!(parse(name, http(&[]), &env)?.is_some());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_trailing_underscore_is_reserved_even_for_disabled_servers() -> Result<(), String> {
+        for name in ["a_", "ab_", "-_"] {
+            for enabled in [true, false] {
+                let f = File {
+                    enabled: Some(enabled),
+                    ..http(&[])
+                };
+                let err = parse(name, f, &env).err().unwrap_or_default();
+                assert!(err.starts_with(&format!("mcp.{name}: ")), "{err}");
+                assert!(err.contains("a trailing `_` is reserved"), "{err}");
+            }
+            assert!(check_name(name).is_err());
+        }
+        for name in ["_a", "a_b", "a-", "A1"] {
+            check_name(name)?;
         }
         Ok(())
     }

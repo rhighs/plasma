@@ -502,6 +502,52 @@ async fn tool_name_separators_round_trip_without_changing_the_upstream_name() ->
     Ok(())
 }
 
+/// `a_` + `b` and `a` + `_b` are both `mcp__a___b`. A config that skips
+/// `parse` still cannot start the server whose name allows it.
+#[tokio::test]
+async fn a_trailing_underscore_cannot_give_two_servers_one_tool_name() -> R {
+    let plain = serve(Mode {
+        tool_name: Some("_b".into()),
+        ..Mode::default()
+    })
+    .await?;
+    let trailing = serve(Mode {
+        tool_name: Some("b".into()),
+        ..Mode::default()
+    })
+    .await?;
+    let cfg = |name: &str, h: &Http| {
+        let mut c = http_cfg(&h.url, None);
+        c.name = name.to_owned();
+        c
+    };
+    let s = start(vec![cfg("a", &plain), cfg("a_", &trailing)]).await?;
+    let st = s.status();
+    assert_eq!((st[0].name.as_str(), st[0].state), ("a", "ready"));
+    assert_eq!((st[1].name.as_str(), st[1].state), ("a_", "failed"));
+    assert!(
+        st[1]
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("a trailing `_` is reserved")),
+        "{:?}",
+        st[1].error
+    );
+    assert!(trailing.all().is_empty());
+    assert_eq!(s.take_failures().len(), 1);
+    assert_eq!(call(&s, "mcp__a___b", json!({"text":"x"})).await?, "echo:x");
+    assert_eq!(plain.posts("tools/call")[0].body["params"]["name"], "_b");
+    assert!(trailing.posts("tools/call").is_empty());
+
+    s.apply(vec![cfg("a", &plain), cfg("b_", &trailing)]).await;
+    s.settled(Duration::from_secs(30)).await;
+    let st = s.status();
+    assert_eq!((st[0].name.as_str(), st[0].state), ("a", "ready"));
+    assert_eq!((st[1].name.as_str(), st[1].state), ("b_", "failed"));
+    assert!(trailing.all().is_empty());
+    Ok(())
+}
+
 #[tokio::test]
 async fn disconnect_closes_each_http_reader_with_and_without_a_session() -> R {
     for sessionless in [false, true] {

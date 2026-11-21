@@ -33,7 +33,9 @@ use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-pub use config::{File, Server as ServerCfg, Transport, parse, parse_with, read_secret};
+pub use config::{
+    File, Server as ServerCfg, Transport, check_name, parse, parse_with, read_secret,
+};
 pub use rpc::Fail;
 
 /// Deletes the saved login of `name` under `dir`.
@@ -313,6 +315,10 @@ impl Servers {
     }
 
     fn spawn(&self, e: &Arc<Entry>) {
+        if let Err(err) = check_name(&e.cfg.name) {
+            *e.state() = State::Failed(err);
+            return;
+        }
         let Ok(rt) = tokio::runtime::Handle::try_current() else {
             *e.state() = State::Failed("there is no async runtime".into());
             return;
