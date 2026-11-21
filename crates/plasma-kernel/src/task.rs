@@ -585,7 +585,8 @@ impl Kernel {
     /// Waits for the child's turn to end and returns its reason. A cancel
     /// stops the child and still waits for a running turn to record its end.
     /// The bus is shared by every session, so a receiver that lags may have
-    /// lost the end; the store then says whether it happened.
+    /// lost the end; the store then says whether it happened. A read that
+    /// fails is logged and the wait goes on, since the child still runs.
     async fn wait_turn(
         &self,
         child: &str,
@@ -612,8 +613,10 @@ impl Kernel {
                     return Ok(reason(&e));
                 }
                 Err(broadcast::error::RecvError::Lagged(_)) => {
-                    if let Some(e) = self.turn_end(child, after).await? {
-                        return Ok(reason(&e));
+                    match self.turn_end(child, after).await {
+                        Ok(Some(e)) => return Ok(reason(&e)),
+                        Ok(None) => {}
+                        Err(e) => log::warn!("could not check whether {child} finished: {e}"),
                     }
                 }
                 Err(broadcast::error::RecvError::Closed) => return Err(Error::Stopped),

@@ -2223,7 +2223,7 @@ async fn interrupting_the_parent_cancels_its_foreground_child() -> Test {
     Ok(())
 }
 
-async fn restart_resumes_subagent(background: bool) -> Test {
+async fn restart_resumes_subagent(background: bool, bus: Option<usize>) -> Test {
     let e = env()?;
     let (url, _) = serve(vec![agent_call(background), hang(&[]), hang(&[])]).await?;
     let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
@@ -2234,7 +2234,11 @@ async fn restart_resumes_subagent(background: bool) -> Test {
     drop(k);
 
     let (url, _) = serve((0..6).map(|_| text("carried on")).collect()).await?;
-    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let mut c = cfg(&e.data, &url);
+    if let Some(bus) = bus {
+        c.bus = bus;
+    }
+    let k = Kernel::open(&e.data, c)?;
     let done = task_status(&k, &sid, "completed").await?;
     assert_eq!(
         (
@@ -2269,7 +2273,12 @@ async fn restart_resumes_subagent(background: bool) -> Test {
 
 #[tokio::test]
 async fn a_restart_resumes_a_running_background_subagent() -> Test {
-    restart_resumes_subagent(true).await
+    restart_resumes_subagent(true, None).await
+}
+
+#[tokio::test]
+async fn a_resumed_task_settles_when_its_waiter_lags() -> Test {
+    restart_resumes_subagent(true, Some(1)).await
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -2594,7 +2603,7 @@ async fn directly_cancelling_a_detached_subagent_leaves_its_sibling_running() ->
 
 #[tokio::test]
 async fn a_restart_resumes_a_running_foreground_subagent() -> Test {
-    restart_resumes_subagent(false).await
+    restart_resumes_subagent(false, None).await
 }
 
 #[tokio::test]
