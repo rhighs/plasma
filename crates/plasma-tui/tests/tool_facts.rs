@@ -7,9 +7,6 @@ use plasma_tui::theme::{ColorTier, GlyphTier, Theme};
 use plasma_tui::transcript::Renderer;
 use plasma_tui_core::AppState;
 use serde_json::{Value, json};
-use std::error::Error;
-
-type Test = Result<(), Box<dyn Error>>;
 
 fn theme(colors: ColorTier, glyphs: GlyphTier) -> Theme {
     Theme::new(colors, glyphs, false)
