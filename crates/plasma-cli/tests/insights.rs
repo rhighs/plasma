@@ -149,3 +149,49 @@ fn sessions_trace_and_insights_read_a_held_store() -> R {
     assert_eq!(ins["cache_hit"], 0.9);
     Ok(())
 }
+
+#[test]
+fn trace_shows_the_measured_time_of_parallel_calls_and_unknown_for_old_records() -> R {
+    let home = tempfile::tempdir()?;
+    let mut s = Store::open(&home.path().join(".local/share/plasma"))?;
+    let call = |id: &str, ms: Option<u64>| {
+        let mut d = json!({ "call_id": id, "name": "read", "input": {}, "status": "completed", "output": "x", "exit": 0 });
+        if let Some(ms) = ms {
+            d["elapsed_ms"] = json!(ms);
+        }
+        part("ses_p_m0", &format!("tool:{id}"), "tool", d)
+    };
+    let pending = |id: &str| {
+        part(
+            "ses_p_m0",
+            &format!("tool:{id}"),
+            "tool",
+            json!({ "call_id": id, "name": "read", "input": {}, "status": "pending", "output": null }),
+        )
+    };
+    let evs = vec![
+        (
+            "session.created".into(),
+            json!({ "title": "p", "directory": "/work/app" }),
+        ),
+        ("turn.started".into(), json!({ "turn_id": "ses_p_t" })),
+        (
+            "step.started".into(),
+            json!({ "turn_id": "ses_p_t", "step": 1, "message_id": "ses_p_m0", "model": "mock/m" }),
+        ),
+        pending("slow"),
+        pending("fast"),
+        pending("old"),
+        call("fast", Some(7)),
+        call("slow", Some(4_200)),
+        call("old", None),
+    ];
+    append(&mut s, "ses_p", evs)?;
+    let t = plasma(home.path(), &["trace", "ses_p", "--json"])?;
+    let calls = &t["turns"][0]["steps"][0]["calls"];
+    assert_eq!(calls[0]["id"], "slow");
+    assert_eq!(calls[0]["ms"], 4_200);
+    assert_eq!(calls[1]["ms"], 7);
+    assert_eq!(calls[2]["ms"], Value::Null);
+    Ok(())
+}

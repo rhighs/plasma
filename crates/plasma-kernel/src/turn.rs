@@ -1207,11 +1207,15 @@ impl Kernel {
                     .map(|(c, input)| {
                         let c = *c;
                         let out = exec(c, input);
-                        async move { (c, out.await) }
+                        async move {
+                            let t = Instant::now();
+                            let out = out.await;
+                            (c, out, t.elapsed())
+                        }
                     })
                     .collect();
                 let mut outs = stream::iter(futs).buffer_unordered(PARALLEL);
-                while let Some((c, out)) = outs.next().await {
+                while let Some((c, out, took)) = outs.next().await {
                     let (input, res) = out?;
                     self.close_asks(sid, &c.id).await?;
                     if cancel.is_cancelled() {
@@ -1236,10 +1240,11 @@ impl Kernel {
                         );
                         continue;
                     }
-                    let done = match &res {
+                    let mut done = match &res {
                         Ok(o) => tool_output_part(sid, &mid, c, &input, o),
                         Err(e) => tool_part(sid, &mid, c, &input, "error", Some(&e.to_string())),
                     };
+                    done.data["data"]["elapsed_ms"] = json!(took.as_millis());
                     self.append(vec![done]).await?;
                     self.emit(sid, tool_finished(sid, turn_id, c, &input, &res));
                 }

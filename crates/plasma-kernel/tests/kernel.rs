@@ -600,6 +600,34 @@ async fn tool_calls_loop_until_the_model_stops() -> Test {
 }
 
 #[tokio::test]
+async fn parallel_tool_results_record_their_own_elapsed_time() -> Test {
+    let e = env()?;
+    std::fs::write(e.work.join("a.txt"), "hello file\n")?;
+    let (url, _) = serve(vec![
+        calls(&[
+            ("call_1", "read", json!({"path": "a.txt"})),
+            ("call_2", "read", json!({"path": "a.txt"})),
+        ]),
+        text("done"),
+    ])
+    .await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    turn(&k, &mut rx, &sid, "r1", "go").await?;
+    let msgs = k.reader().await?.messages(&sid)?.val;
+    let tools: Vec<_> = msgs
+        .iter()
+        .flat_map(|m| &m.parts)
+        .filter(|p| p.kind == "tool")
+        .collect();
+    assert_eq!(tools.len(), 2);
+    for p in tools {
+        assert!(p.data["elapsed_ms"].is_u64(), "{}", p.data);
+    }
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_allowed_permission_runs_the_write() -> Test {
     let e = env()?;
     let (url, _) = serve(vec![

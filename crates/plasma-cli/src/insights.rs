@@ -76,8 +76,6 @@ struct Step {
     error: Option<String>,
     text: String,
     calls: Vec<Call>,
-    #[serde(skip)]
-    tool_from: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -255,7 +253,7 @@ fn fold(evs: &[Event]) -> Vec<Turn> {
                 st.model_ms.get_or_insert(e.created - st.started);
                 match d["kind"].as_str() {
                     Some("text") => st.text = d["data"]["text"].as_str().unwrap_or("").to_owned(),
-                    Some("tool") => tool(st, &d["data"], e.created),
+                    Some("tool") => tool(st, &d["data"]),
                     _ => {}
                 }
             }
@@ -289,7 +287,6 @@ fn fold(evs: &[Event]) -> Vec<Turn> {
                         error: None,
                         text: String::new(),
                         calls: Vec::new(),
-                        tool_from: e.created,
                     });
                 }
             }
@@ -357,15 +354,14 @@ fn step<'a>(turns: &'a mut [Turn], mid: &str) -> Option<&'a mut Step> {
         .find(|s| s.message_id == mid)
 }
 
-// Calls of one step run one after another once the model stream ends, so a
-// call's time runs from the previous call's end.
-fn tool(st: &mut Step, d: &Value, at: i64) {
+// A call's time is the `elapsed_ms` the kernel measured around it; records
+// without it have an unknown time.
+fn tool(st: &mut Step, d: &Value) {
     let id = d["call_id"].as_str().unwrap_or_default();
     let status = d["status"].as_str().unwrap_or_default().to_owned();
     let idx = match st.calls.iter().position(|c| c.id == id) {
         Some(i) => i,
         None => {
-            st.tool_from = at;
             st.calls.push(Call {
                 id: id.to_owned(),
                 name: d["name"].as_str().unwrap_or_default().to_owned(),
@@ -381,7 +377,6 @@ fn tool(st: &mut Step, d: &Value, at: i64) {
             st.calls.len() - 1
         }
     };
-    let from = st.tool_from;
     let Some(c) = st.calls.get_mut(idx) else {
         return;
     };
@@ -389,8 +384,7 @@ fn tool(st: &mut Step, d: &Value, at: i64) {
         c.out = d["output"].as_str().unwrap_or_default().to_owned();
         c.out_bytes = c.out.len();
         c.exit = d["exit"].as_i64();
-        c.ms = Some(at - from);
-        st.tool_from = at;
+        c.ms = d["elapsed_ms"].as_i64();
     }
     c.status = status;
 }
