@@ -1477,3 +1477,20 @@ async fn metadata_copy_failure_preserves_original_and_cleans_up() -> R {
     );
     Ok(())
 }
+
+#[test]
+fn ansi_c_quoting_and_macos_case_do_not_bypass_a_deny_rule() -> R {
+    let deny = Rules::new(vec![
+        Rule::new("shell", "*", Action::Allow)?,
+        Rule::new("shell", "rm *", Action::Deny)?,
+    ]);
+    for cmd in ["$'rm' -rf x", "bash -c $'rm -rf x'", "$\"rm\" -rf x"] {
+        assert_eq!(deny.evaluate("shell", cmd), Some(Action::Deny), "{cmd:?}");
+    }
+    #[cfg(target_os = "macos")]
+    for cmd in ["RM -rf x", "/bin/Rm -rf x", "sh -c 'RM -rf x'"] {
+        assert_eq!(deny.evaluate("shell", cmd), Some(Action::Deny), "{cmd:?}");
+    }
+    assert_eq!(deny.evaluate("shell", "echo $'a'"), Some(Action::Allow));
+    Ok(())
+}

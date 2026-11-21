@@ -260,6 +260,7 @@ fn dequote(word: &str) -> String {
                 }
                 None => out.push('\\'),
             },
+            ('$', None) if matches!(it.clone().next(), Some('\'' | '"')) => {}
             ('\'' | '"', None) => quote = Some(c),
             (_, Some(q)) if c == q => quote = None,
             _ => out.push(c),
@@ -270,12 +271,16 @@ fn dequote(word: &str) -> String {
 
 /// The command name `word` spells, without quotes, escapes or directory.
 fn name_of(word: &str) -> Cow<'_, str> {
-    if !word.contains(['/', '\'', '"', '\\']) {
+    let fold = cfg!(target_os = "macos") && word.contains(|c: char| c.is_ascii_uppercase());
+    if !fold && !word.contains(['/', '\'', '"', '\\']) {
         return Cow::Borrowed(word);
     }
     let mut name = dequote(word);
     if let Some(i) = name.rfind('/') {
         name.drain(..=i);
+    }
+    if cfg!(target_os = "macos") {
+        name.make_ascii_lowercase();
     }
     Cow::Owned(name)
 }
