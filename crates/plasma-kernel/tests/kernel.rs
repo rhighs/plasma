@@ -5720,7 +5720,7 @@ async fn a_skills_model_and_effort_apply_to_its_turn_only() -> Test {
 }
 
 #[tokio::test]
-async fn a_restart_during_expansion_fails_the_skill_visibly_and_never_sends_the_raw_command() -> Test
+async fn a_restart_during_expansion_fails_the_skill_once_rejects_its_input_and_never_reruns() -> Test
 {
     let e = env()?;
     write_skills(&e, &[("slow", "Wait !`sleep 20`.")])?;
@@ -5757,11 +5757,36 @@ async fn a_restart_during_expansion_fails_the_skill_visibly_and_never_sends_the_
         bodies_of(&bodies)?.is_empty(),
         "the model must not see the raw command"
     );
+    let receipt = k.input(&sid, "r1").await?.ok_or("no receipt")?;
+    assert_eq!(receipt["state"], "rejected", "{receipt}");
+    assert_eq!(receipt["reason"]["type"], "restart");
     let user: Vec<String> = texts(&k.reader().await?.messages(&sid)?.val)
         .into_iter()
         .map(|(_, t)| t)
         .collect();
     assert_eq!(user, ["/slow x"]);
+    k.shutdown().await;
+    drop(k);
+
+    let (url, bodies) = serve(vec![text("must not be asked")]).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let again = events(&k, &sid).await?;
+    assert_eq!(
+        of(&again, "skill.failed").len(),
+        1,
+        "failed once, not once per restart"
+    );
+    assert_eq!(of(&again, kind::TURN_STARTED).len(), 1, "no rerun");
+    assert_eq!(of(&again, kind::TURN_FINISHED).len(), 1);
+    assert!(
+        bodies_of(&bodies)?.is_empty(),
+        "a second restart sends nothing"
+    );
+    assert_eq!(
+        k.input(&sid, "r1").await?.ok_or("no receipt")?["state"],
+        "rejected"
+    );
     k.shutdown().await;
     Ok(())
 }
