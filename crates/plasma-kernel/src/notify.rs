@@ -12,7 +12,7 @@ use plasma_store::{Event, NewEvent, Store};
 use serde_json::{Value, json};
 
 use crate::task::{self, Task};
-use crate::{Job, Kernel, Result, Synthetic, ev, id, kind};
+use crate::{Error, Job, Kernel, Result, Synthetic, ev, id, kind};
 
 const WINDOW: Duration = Duration::from_millis(150);
 const MINUTE: Duration = Duration::from_secs(60);
@@ -28,11 +28,15 @@ pub(crate) struct Note {
     pub title: String,
     pub status: String,
     pub body: String,
+    /// A workflow run: no restart derives its note again, so it leaves
+    /// without waiting for the parent to read an earlier one.
+    pub run: bool,
 }
 
 #[derive(Default)]
 pub(crate) struct Notes {
     pending: Vec<Note>,
+    inflight: Option<(String, Vec<Note>)>,
     last: Option<Instant>,
     active: bool,
 }
@@ -49,7 +53,13 @@ pub(crate) fn note_of(t: &Task) -> Note {
         title: t.title.clone(),
         status: t.status.clone(),
         body: body.unwrap_or_default(),
+        run: false,
     }
+}
+
+fn clipped(mut n: Note) -> Note {
+    n.body = clip(&n.body);
+    n
 }
 
 fn clip(s: &str) -> String {
@@ -74,10 +84,7 @@ fn verb(status: &str) -> &str {
 fn block(n: &Note) -> String {
     format!(
         "<task-notification>task {} \"{}\" {}\n{}</task-notification>",
-        n.id,
-        n.title,
-        n.status,
-        clip(&n.body)
+        n.id, n.title, n.status, n.body
     )
 }
 
@@ -179,6 +186,7 @@ impl Kernel {
     /// `LIMIT` bytes, one per `GAP`. A flush the session cannot queue yet,
     /// such as one whose model does not resolve, is retried until it lands.
     pub(crate) fn notify(&self, sid: &str, n: Note) {
+        let n = clipped(n);
         let start = {
             let mut m = self.notes();
             let e = m.entry(sid.to_owned()).or_default();
@@ -195,8 +203,8 @@ impl Kernel {
             loop {
                 tokio::time::sleep(wait).await;
                 match k.flush_notes(&sid).await {
-                    Ok(None) => break,
-                    Ok(Some(next)) => wait = next,
+                    Ok(false) => break,
+                    Ok(true) => wait = WINDOW,
                     Err(e) => {
                         if !said {
                             said = true;
@@ -209,35 +217,46 @@ impl Kernel {
         });
     }
 
-    /// Sends the oldest notes that fit one message. Returns how long to wait
-    /// before the next flush, or `None` once nothing is pending.
-    async fn flush_notes(&self, sid: &str) -> Result<Option<Duration>> {
-        if self
+    /// Sends the oldest notes that fit one message, once the parent has read
+    /// the last one and `GAP` has passed; notes of a workflow run go at
+    /// once. A batch that failed is sent again under its own request id, so
+    /// a row it already wrote is the one that counts. Returns whether notes
+    /// remain.
+    async fn flush_notes(&self, sid: &str) -> Result<bool> {
+        let held = self
             .runs()
             .get(sid)
-            .is_some_and(|r| r.queue.iter().any(is_note))
-        {
-            return Ok(Some(WINDOW));
-        }
-        let gone = self.session(sid).is_err();
-        let batch = {
+            .is_some_and(|r| r.queue.iter().any(is_note));
+        let gone = matches!(self.session(sid), Err(Error::UnknownSession(_)));
+        let (rid, batch) = {
             let mut m = self.notes();
             if gone {
                 m.remove(sid);
-                return Ok(None);
+                return Ok(false);
             }
             let Some(e) = m.get_mut(sid) else {
-                return Ok(None);
+                return Ok(false);
             };
-            if e.pending.is_empty() {
+            if let Some(b) = e.inflight.take() {
+                b
+            } else if e.pending.is_empty() {
                 e.active = false;
-                return Ok(None);
+                return Ok(false);
+            } else if !held && e.last.is_none_or(|t| t.elapsed() >= GAP) {
+                let n = fit(&e.pending);
+                (id("inbox"), e.pending.drain(..n).collect())
+            } else {
+                let (mut run, rest): (Vec<Note>, Vec<Note>) = std::mem::take(&mut e.pending)
+                    .into_iter()
+                    .partition(|n| n.run);
+                e.pending = rest;
+                let n = fit(&run);
+                e.pending.splice(0..0, run.drain(n..));
+                if run.is_empty() {
+                    return Ok(true);
+                }
+                (id("inbox"), run)
             }
-            if let Some(left) = e.last.and_then(|t| GAP.checked_sub(t.elapsed())) {
-                return Ok(Some(left));
-            }
-            let n = fit(&e.pending);
-            e.pending.drain(..n).collect::<Vec<_>>()
         };
         let (text, desc, meta) = compose(&batch);
         let running = self.runs().get(sid).is_some_and(|r| r.task.is_some());
@@ -254,24 +273,22 @@ impl Kernel {
                 }),
                 ..Job::default()
             };
-            self.enqueue(sid, &id("inbox"), &text, job, false)
-                .await
-                .map(|_| ())
+            self.enqueue(sid, &rid, &text, job, false).await.map(|_| ())
         };
         let mut m = self.notes();
         let Some(e) = m.get_mut(sid) else {
-            return out.map(|()| None);
+            return out.map(|()| false);
         };
         if let Err(err) = out {
-            e.pending.splice(0..0, batch);
+            e.inflight = Some((rid, batch));
             return Err(err);
         }
         e.last = Some(Instant::now());
         if e.pending.is_empty() {
             e.active = false;
-            return Ok(None);
+            return Ok(false);
         }
-        Ok(Some(GAP))
+        Ok(true)
     }
 
     fn notes(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, Notes>> {
@@ -299,7 +316,7 @@ pub(crate) fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
         let notes: Vec<Note> = task::fold(&log)
             .iter()
             .filter(|t| t.done() && t.background)
-            .map(note_of)
+            .map(|t| clipped(note_of(t)))
             .filter(|n| !seen.contains(&(n.id.clone(), n.attempt)))
             .collect();
         let mut rest = notes.as_slice();
@@ -336,4 +353,148 @@ pub(crate) fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
         store.append(evs)?;
     }
     Ok(jobs)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::Ordering;
+
+    use plasma_provider::{Auth, Cell, Model, Reasoning, Wire};
+
+    use super::*;
+    use crate::{Config, NewSession, Run};
+
+    type Test = std::result::Result<(), Box<dyn std::error::Error>>;
+
+    fn note(id: &str, run: bool) -> Note {
+        Note {
+            id: id.into(),
+            attempt: 1,
+            title: id.into(),
+            status: "completed".into(),
+            body: format!("result {id}"),
+            run,
+        }
+    }
+
+    async fn open()
+    -> std::result::Result<(tempfile::TempDir, Kernel, String), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let cell = Cell {
+            name: "fake".into(),
+            wire: Wire::OpenaiChat,
+            base_url: "http://127.0.0.1:9/v1".into(),
+            auth: Auth::None,
+            headers: Vec::new(),
+            models: vec![Model {
+                id: "m1".into(),
+                ..Model::default()
+            }],
+            reasoning: Reasoning::default(),
+        };
+        let mut cfg = Config::new(vec![cell], dir.path().join("cred"));
+        cfg.model = Some("fake/m1".into());
+        let k = Kernel::open(dir.path(), cfg)?;
+        let sid = k
+            .create(NewSession {
+                directory: dir.path().display().to_string(),
+                ..NewSession::default()
+            })
+            .await?;
+        k.runs().insert(
+            sid.clone(),
+            Run {
+                task: Some(tokio::spawn(std::future::pending())),
+                ..Run::default()
+            },
+        );
+        Ok((dir, k, sid))
+    }
+
+    fn push(k: &Kernel, sid: &str, n: Note) {
+        k.notes()
+            .entry(sid.to_owned())
+            .or_default()
+            .pending
+            .push(clipped(n));
+    }
+
+    async fn rows(
+        k: &Kernel,
+        sid: &str,
+    ) -> std::result::Result<Vec<Vec<String>>, Box<dyn std::error::Error>> {
+        Ok(k.reader()
+            .await?
+            .aggregate(sid)?
+            .iter()
+            .filter(|e| e.kind == kind::PROMPT_QUEUED)
+            .filter_map(|e| e.data.pointer("/metadata/tasks")?.as_array())
+            .map(|ts| {
+                ts.iter()
+                    .filter_map(|t| t["id"].as_str().map(str::to_owned))
+                    .collect()
+            })
+            .collect())
+    }
+
+    #[tokio::test]
+    async fn a_flush_that_fails_after_the_append_does_not_queue_twice() -> Test {
+        let (_dir, k, sid) = open().await?;
+        push(&k, &sid, note("t1", false));
+        k.inner.stopping.store(true, Ordering::Release);
+        assert!(matches!(k.flush_notes(&sid).await, Err(Error::Stopped)));
+        assert_eq!(rows(&k, &sid).await?, [["t1"]]);
+        k.inner.stopping.store(false, Ordering::Release);
+        assert!(!k.flush_notes(&sid).await?);
+        assert_eq!(rows(&k, &sid).await?, [["t1"]]);
+        k.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_deleted_session_drops_its_backlog_and_ends_the_flusher() -> Test {
+        let (_dir, k, sid) = open().await?;
+        k.runs().remove(&sid);
+        k.delete(&sid).await?;
+        push(&k, &sid, note("t1", false));
+        assert!(!k.flush_notes(&sid).await?);
+        assert!(k.notes().get(&sid).is_none());
+        k.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn only_a_workflow_run_leaves_while_the_parent_has_an_unread_note() -> Test {
+        let (_dir, k, sid) = open().await?;
+        push(&k, &sid, note("t1", false));
+        assert!(!k.flush_notes(&sid).await?);
+        push(&k, &sid, note("t2", false));
+        push(&k, &sid, note("w1", true));
+        assert!(k.flush_notes(&sid).await?);
+        assert_eq!(rows(&k, &sid).await?, [vec!["t1"], vec!["w1"]]);
+        assert!(k.flush_notes(&sid).await?);
+        assert_eq!(rows(&k, &sid).await?.len(), 2);
+        assert_eq!(k.notes().get(&sid).map(|e| e.pending.len()), Some(1));
+        k.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_note_is_clipped_when_it_is_queued() -> Test {
+        let (_dir, k, sid) = open().await?;
+        k.notify(
+            &sid,
+            Note {
+                body: "x".repeat(10 * CAP),
+                ..note("t1", false)
+            },
+        );
+        let len = k
+            .notes()
+            .get(&sid)
+            .and_then(|e| e.pending.first().map(|n| n.body.len()));
+        assert!(len.is_some_and(|n| n < CAP + 100), "{len:?}");
+        k.shutdown().await;
+        Ok(())
+    }
 }

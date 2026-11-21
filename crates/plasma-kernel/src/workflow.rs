@@ -464,6 +464,7 @@ impl Kernel {
                     title,
                     status: status.into(),
                     body,
+                    run: true,
                 },
             );
         });

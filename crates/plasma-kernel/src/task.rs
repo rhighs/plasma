@@ -678,6 +678,7 @@ impl Kernel {
                     title: t.title.clone(),
                     status,
                     body,
+                    run: false,
                 },
             );
         });

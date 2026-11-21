@@ -2,9 +2,9 @@ use std::collections::HashSet;
 use std::future::Future;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use plasma_kernel::{Config, Kernel, NewSession, kind};
+use plasma_kernel::{Config, Kernel, NewSession, Signal, kind};
 use plasma_provider::{Auth, Cell, Model, Reasoning, Wire};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -424,6 +424,41 @@ async fn a_restart_mid_burst_neither_repeats_nor_drops_a_result() -> Test {
     exactly_once(&k, &sid, &seen, 60).await?;
     let calls = parents(&seen)?.len();
     assert!(calls <= 6, "{calls} parent model calls");
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lone_completion_reaches_the_parent_within_the_coalescing_window() -> Test {
+    let tmp = tempfile::tempdir()?;
+    let (data, work) = (tmp.path().join("data"), tmp.path().join("work"));
+    std::fs::create_dir_all(&work)?;
+    let (url, _) = serve(swarm_handler(1, |_| Duration::from_millis(300))).await?;
+    let k = Kernel::open(&data, cfg(&data, &url))?;
+    let sid = session(&k, &work).await?;
+    let mut rx = k.subscribe();
+    k.prompt(&sid, "r1", "go").await?;
+    let wait = async {
+        let (mut ended, mut told) = (None, None);
+        while told.is_none() {
+            let Signal::Durable(e) = rx.recv().await? else {
+                continue;
+            };
+            if e.aggregate_id != sid {
+                continue;
+            }
+            if e.kind == kind::TASK_UPDATED && e.data["task"]["status"] == "completed" {
+                ended.get_or_insert(Instant::now());
+            }
+            if e.kind == kind::PROMPT_QUEUED && e.data["metadata"]["source"] == "task" {
+                told = Some(Instant::now());
+            }
+        }
+        Ok::<_, Err>((ended, told))
+    };
+    let (ended, told) = tokio::time::timeout(Duration::from_secs(10), wait).await??;
+    let lag = told.zip(ended).map(|(t, e)| t.duration_since(e));
+    assert!(lag.is_some_and(|l| l < Duration::from_secs(1)), "{lag:?}");
     k.shutdown().await;
     Ok(())
 }
