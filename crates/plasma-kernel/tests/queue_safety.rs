@@ -243,11 +243,37 @@ impl Hook for DenyFirst {
     }
 }
 
+#[derive(Debug)]
+struct ContextFirst;
+
+impl Hook for ContextFirst {
+    fn actor(&self) -> &str {
+        "context-first"
+    }
+    fn revision(&self) -> &str {
+        "1"
+    }
+    fn delivery(&self, method: &str) -> Option<Delivery> {
+        (method == "input.submitted").then_some(Delivery::Request)
+    }
+    fn call<'a>(&'a self, ev: &'a Lifecycle) -> BoxFuture<'a, Result<Outcome, String>> {
+        Box::pin(async move {
+            let value = serde_json::to_string(&ev.params()).unwrap();
+            Ok(if value.contains("forbidden-input") {
+                Outcome::Context(vec!["forbidden-context".into()])
+            } else {
+                Outcome::Noop
+            })
+        })
+    }
+}
+
 #[tokio::test]
 async fn denied_then_allowed_keeps_audit_without_provider_history() {
     let replay = Replay::new().await;
     let dir = TempDir::new().unwrap();
     let mut cfg = replay.config(&dir);
+    cfg.hooks.push(Arc::new(ContextFirst));
     cfg.hooks.push(Arc::new(DenyFirst));
     let k = Kernel::open(&dir.path().join("store"), cfg).unwrap();
     let sid = session(&k, &dir).await;
@@ -282,16 +308,20 @@ async fn denied_then_allowed_keeps_audit_without_provider_history() {
     assert!(receipt.get("actualDelivery").is_none());
     assert!(receipt.get("firstStepID").is_none());
     let messages = k.reader().await.unwrap().messages(&sid).unwrap().val;
-    assert!(
-        messages.iter().any(|m| m.data["denied"] == true
-            && m.parts.iter().any(|p| p.data["text"] == "forbidden-input"))
-    );
+    assert!(messages.iter().any(|m| {
+        m.data["denied"] == true
+            && m.parts.iter().any(|p| p.data["text"] == "forbidden-input")
+            && m.parts
+                .iter()
+                .any(|p| p.data["text"] == "forbidden-context")
+    }));
     k.prompt(&sid, "allowed", "allowed-input").await.unwrap();
     replay.received(1).await;
     let sent = replay.requests.lock().unwrap()[0].to_string();
     assert!(sent.contains("allowed-input"));
     assert!(!sent.contains("forbidden-input"));
     assert!(!sent.contains("forbidden-file"));
+    assert!(!sent.contains("forbidden-context"));
     replay.gate.add_permits(1);
     idle(&k, &sid).await;
     k.shutdown().await;
