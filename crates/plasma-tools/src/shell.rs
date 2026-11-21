@@ -9,7 +9,7 @@ use serde_json::json;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 use tokio::sync::mpsc;
-use tokio::time::{Instant, sleep_until};
+use tokio::time::{Instant, sleep, sleep_until};
 use tokio_util::sync::CancellationToken;
 
 use crate::permission::check;
@@ -20,6 +20,9 @@ pub(crate) const MAX_TIMEOUT: u64 = 600_000;
 const KEEP: usize = 30 * 1024;
 const LOG_CAP: usize = 5 * 1024 * 1024;
 const TAIL_LINES: usize = 40;
+/// How long output may stay silent after the shell exits before it is taken
+/// as complete: a daemon in its own session can hold the pipes open for good.
+const DRAIN: Duration = Duration::from_millis(200);
 
 #[derive(Deserialize)]
 pub(crate) struct ShellArgs {
@@ -216,6 +219,7 @@ async fn collect(
                 }
                 kill_group(group.0.take());
             }
+            () = sleep(DRAIN), if status.is_some() => break None,
             () = cancel.cancelled() => break Some(Error::Cancelled),
             () = async { match deadline {
                 Some(d) => sleep_until(d).await,
@@ -321,9 +325,12 @@ async fn pump(mut src: impl AsyncRead + Unpin, stream: Stream, tx: mpsc::Sender<
     let mut buf = vec![0; 8192];
     let mut pending = Vec::new();
     loop {
-        let n = match src.read(&mut buf).await {
-            Ok(0) | Err(_) => break,
-            Ok(n) => n,
+        let n = tokio::select! {
+            r = src.read(&mut buf) => match r {
+                Ok(0) | Err(_) => break,
+                Ok(n) => n,
+            },
+            () = tx.closed() => return,
         };
         pending.extend_from_slice(&buf[..n]);
         let valid = match std::str::from_utf8(&pending) {

@@ -1103,6 +1103,39 @@ async fn shell_streams_output_and_reports_exits_signals_and_timeouts() -> R {
     Ok(())
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn a_daemon_in_its_own_session_does_not_hold_the_shell_open() -> R {
+    let dir = tempfile::tempdir()?;
+    let c = ctx(dir.path(), allow_shell()?, answer(Reply::Deny(None)).0);
+    // The shell waits for the daemon to leave its process group, or the group
+    // kill at exit would take it too.
+    let command = r#"echo up; perl -MPOSIX -e 'POSIX::setsid(); open F, ">ready"; close F; sleep 8' & while [ ! -e ready ]; do sleep 0.05; done; exit 3"#;
+
+    let started = Instant::now();
+    let out = run("shell", json!({ "command": command }), &c).await?;
+    assert!(started.elapsed() < Duration::from_secs(4));
+    assert_eq!(out.exit, Some(3));
+    assert!(out.text.starts_with("up\n"), "{}", out.text);
+    assert!(out.text.ends_with("Exit code: 3"), "{}", out.text);
+
+    std::fs::remove_file(dir.path().join("ready"))?;
+    let started = Instant::now();
+    let log = dir.path().join("task.log");
+    let end = plasma_tools::shell_start_bg(
+        json!({ "command": command }),
+        &c,
+        &log,
+        CancellationToken::new(),
+    )
+    .await?
+    .await;
+    assert!(started.elapsed() < Duration::from_secs(4));
+    assert_eq!(end.exit, Some(3));
+    assert!(!end.timed_out && !end.cancelled);
+    Ok(())
+}
+
 #[tokio::test]
 async fn shell_cwd_outside_the_root_asks_even_when_shell_is_allowed() -> R {
     let base = tempfile::tempdir()?;
