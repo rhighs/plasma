@@ -492,6 +492,124 @@ fn a_project_install_counts_only_inside_its_project() -> Test {
 }
 
 #[test]
+fn a_project_path_is_compared_by_its_real_path() -> Test {
+    let t = Tree::new()?;
+    let path = sf(&t)?;
+    let project = t.root.join("proj");
+    std::fs::create_dir_all(project.join("sub"))?;
+    let link = t.root.join("link");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&project, &link)?;
+    installed(
+        &t,
+        &format!(
+            "{{\"version\":2,\"plugins\":{{\"sf@superflow\":[{{\"scope\":\"local\",\"projectPath\":{:?},\"installPath\":{path:?}}}]}}}}",
+            link.display().to_string()
+        ),
+    )?;
+    #[cfg(unix)]
+    assert!(t.index(&project.join("sub")).find("sf:plan").is_some());
+    Ok(())
+}
+
+#[test]
+fn a_plugin_claude_code_turned_off_is_left_out() -> Test {
+    let t = Tree::new()?;
+    let path = sf(&t)?;
+    installed(
+        &t,
+        &format!(
+            "{{\"version\":2,\"plugins\":{{\"sf@superflow\":[{{\"scope\":\"user\",\"installPath\":{path:?}}}]}}}}"
+        ),
+    )?;
+    assert!(t.index(&t.root).find("sf:plan").is_some());
+    for on in ["true", "\"x\""] {
+        t.file(
+            "home/.claude/settings.json",
+            &format!("{{\"enabledPlugins\":{{\"sf@superflow\":{on}}}}}"),
+        )?;
+        assert!(t.index(&t.root).find("sf:plan").is_some(), "{on}");
+    }
+    t.file(
+        "home/.claude/settings.json",
+        "{\"enabledPlugins\":{\"sf@superflow\":false}}",
+    )?;
+    let idx = t.index(&t.root);
+    assert!(idx.find("sf:plan").is_none());
+    assert!(idx.agents.is_empty());
+    t.file("home/.claude/settings.json", "not json")?;
+    assert!(t.index(&t.root).find("sf:plan").is_some());
+    Ok(())
+}
+
+#[test]
+fn only_small_regular_files_are_read_and_a_link_loop_ends() -> Test {
+    let t = Tree::new()?;
+    t.file(
+        "home/.claude/skills/ok/SKILL.md",
+        "---\ndescription: fine\n---\nX",
+    )?;
+    t.file(
+        "home/.claude/skills/big/SKILL.md",
+        &"x".repeat(1024 * 1024 + 1),
+    )?;
+    t.file("home/.claude/commands/a.md", "A.")?;
+    std::fs::create_dir_all(t.home.join(".claude/skills/pipe"))?;
+    #[cfg(unix)]
+    {
+        let fifo = |p: &Path| std::process::Command::new("mkfifo").arg(p).status();
+        assert!(fifo(&t.home.join(".claude/skills/pipe/SKILL.md"))?.success());
+        assert!(fifo(&t.home.join(".claude/commands/p.md"))?.success());
+        std::os::unix::fs::symlink("../commands", t.home.join(".claude/commands/loop"))?;
+        std::fs::create_dir_all(t.home.join(".claude/commands/sub"))?;
+        std::fs::write(t.home.join(".claude/commands/sub/s.md"), "S.")?;
+        std::os::unix::fs::symlink("..", t.home.join(".claude/commands/sub/back"))?;
+    }
+    let idx = t.index(&t.root);
+    #[cfg(unix)]
+    assert_eq!(names(&idx), ["review", "init", "ok", "a", "sub:s"]);
+    #[cfg(not(unix))]
+    assert_eq!(names(&idx), ["review", "init", "ok", "a"]);
+    let warned = |what: &str| idx.warnings.iter().any(|w| w.contains(what));
+    assert!(warned("big/SKILL.md: over 1 MiB"), "{:?}", idx.warnings);
+    #[cfg(unix)]
+    {
+        assert!(
+            warned("pipe/SKILL.md: not a regular file"),
+            "{:?}",
+            idx.warnings
+        );
+        assert!(
+            warned("commands/p.md: not a regular file"),
+            "{:?}",
+            idx.warnings
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_git_folder_is_noticed_by_existing_not_by_changing() -> Test {
+    let t = Tree::new()?;
+    t.file("repo/sub/keep", "")?;
+    let first = t.index(&t.root.join("repo/sub"));
+    assert!(first.fresh());
+    t.file("repo/.git/HEAD", "ref: refs/heads/main")?;
+    assert!(
+        !first.fresh(),
+        "a repository appearing moves the project root"
+    );
+    let second = t.index(&t.root.join("repo/sub"));
+    assert!(second.fresh());
+    t.file("repo/.git/index.lock", "busy")?;
+    t.file("repo/.git/HEAD", "ref: refs/heads/other")?;
+    assert!(second.fresh(), "git writing inside .git changes nothing");
+    std::fs::remove_dir_all(t.root.join("repo/.git"))?;
+    assert!(!second.fresh());
+    Ok(())
+}
+
+#[test]
 fn invalid_names_are_skipped_with_a_warning_and_the_directory_name_invokes_a_renamed_skill() -> Test
 {
     let t = Tree::new()?;
@@ -508,12 +626,16 @@ fn invalid_names_are_skipped_with_a_warning_and_the_directory_name_invokes_a_ren
         "---\nname: Two  Spaces\n---\nX",
     )?;
     t.file(
+        "home/.claude/skills/tagged/SKILL.md",
+        "---\nname: \"tag\u{e0041}\u{e007f}\"\n---\nX",
+    )?;
+    t.file(
         "home/.claude/skills/checks/SKILL.md",
         "---\nname: Check Release\ndescription: d\n---\nX",
     )?;
     let idx = t.index(&t.root);
     assert_eq!(names(&idx), ["review", "init", "Check Release"]);
-    assert_eq!(idx.warnings.len(), 3, "{:?}", idx.warnings);
+    assert_eq!(idx.warnings.len(), 4, "{:?}", idx.warnings);
     assert_eq!(
         idx.find("checks").map(|s| s.name.as_str()),
         Some("Check Release")
@@ -631,7 +753,53 @@ fn the_listing_keeps_every_name_and_drops_descriptions_from_the_end_over_budget(
         format!("{head}\n- a: alpha text when alpha\n- b\n- c")
     );
     let (none, _) = skills::spec(idx.for_model(), 0);
-    assert_eq!(none, format!("{head}\n- a\n- b\n- c"));
+    assert_eq!(none, format!("{head}\n…and 3 more"));
+    let (names, _) = skills::spec(idx.for_model(), head.len() + "\n- a\n- b\n- c".len());
+    assert_eq!(names, format!("{head}\n- a\n- b\n- c"));
+    Ok(())
+}
+
+#[test]
+fn names_count_against_the_listing_budget_and_the_rest_is_counted() -> Test {
+    let t = Tree::new()?;
+    for i in 0..10 {
+        t.file(
+            &format!("home/.claude/skills/n{i}/SKILL.md"),
+            "---\ndescription: d\n---\nX",
+        )?;
+    }
+    let idx = t.index(&t.root);
+    for budget in [130, 150, 400, 5_000] {
+        let (d, _) = skills::spec(idx.for_model(), budget);
+        assert!(d.len() <= budget, "{} chars over {budget}", d.len());
+        let shown = d.matches("\n- n").count();
+        match d.rsplit_once("\n…and ") {
+            Some((_, rest)) => {
+                let more: usize = rest.trim_end_matches(" more").parse()?;
+                assert_eq!(shown + more, 10, "{d}");
+            }
+            None => assert_eq!(shown, 10, "{d}"),
+        }
+    }
+    let (all, _) = skills::spec(idx.for_model(), 5_000);
+    assert!(!all.contains("more") && all.contains("\n- n9: d"));
+    Ok(())
+}
+
+#[test]
+fn hidden_characters_never_reach_the_listing() -> Test {
+    let t = Tree::new()?;
+    t.file(
+        "home/.claude/skills/a/SKILL.md",
+        "---\ndescription: \"red\u{1b}[31m \u{200b}text\u{202e}\u{e0041}\"\nwhen_to_use: \"then\\u0007 now\"\n---\nX",
+    )?;
+    let idx = t.index(&t.root);
+    let (d, _) = skills::spec(idx.for_model(), 5_000);
+    assert!(d.ends_with("\n- a: red[31m text then now"), "{d:?}");
+    let mut s = idx.find("a").ok_or("no a")?.clone();
+    s.description = "x\u{1b}[2Jy\u{0}z".into();
+    let (d, _) = skills::spec([&s].into_iter(), 5_000);
+    assert!(d.ends_with("\n- a: x[2Jyz then now"), "{d:?}");
     Ok(())
 }
 

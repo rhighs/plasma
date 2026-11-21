@@ -1,6 +1,7 @@
 //! Built-in skills and the skills, commands and plugins found on disk.
 
 use std::collections::HashSet;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -19,6 +20,13 @@ const DESC_CAP: usize = 1536;
 
 /// How deep `commands/` subdirectories are read.
 const DEPTH: usize = 4;
+
+/// The largest file a scan reads, and what one scan may list and read in all;
+/// past them it stops with a warning.
+const MAX_FILE: u64 = 1024 * 1024;
+const MAX_ENTRIES: usize = 20_000;
+const MAX_FILES: usize = 4_000;
+const MAX_BYTES: u64 = 16 * 1024 * 1024;
 
 pub const TOOL: &str = "skill";
 
@@ -66,6 +74,14 @@ pub type Stamp = Option<(SystemTime, u64)>;
 fn stamp(p: &Path) -> Stamp {
     let m = std::fs::metadata(p).ok()?;
     Some((m.modified().unwrap_or(UNIX_EPOCH), m.len()))
+}
+
+/// The stamp of something only its existence matters for, such as `.git`,
+/// whose modified time moves with every git command.
+const PRESENT: (SystemTime, u64) = (UNIX_EPOCH, u64::MAX);
+
+fn presence(p: &Path) -> Stamp {
+    p.exists().then_some(PRESENT)
 }
 
 /// One skill a scan found, before names are resolved.
@@ -131,7 +147,11 @@ impl Index {
 
     /// Whether nothing the scan read has changed since.
     pub fn fresh(&self) -> bool {
-        !self.stamps.is_empty() && self.stamps.iter().all(|(p, s)| stamp(p) == *s)
+        !self.stamps.is_empty()
+            && self.stamps.iter().all(|(p, s)| match s {
+                Some(PRESENT) => p.exists(),
+                _ => stamp(p) == *s,
+            })
     }
 }
 
@@ -231,7 +251,11 @@ pub fn scan(home: &Path, dir: &Path) -> Scan {
     }
     w.found.append(&mut w.bundles);
     w.plasma_plugins(&personal[0].join("plugins"));
-    w.installed(&personal[1].join("plugins/installed_plugins.json"), &dir);
+    w.installed(
+        &personal[1].join("plugins/installed_plugins.json"),
+        &personal[1].join("settings.json"),
+        &dir,
+    );
     Scan {
         found: w.found,
         warnings: w.warnings,
@@ -249,22 +273,67 @@ struct Walk {
     agents: Vec<(Option<usize>, Def)>,
     stamps: Vec<(PathBuf, Stamp)>,
     seen: HashSet<PathBuf>,
+    /// Command folders already listed, by real path, so a link loop ends.
+    listed: HashSet<PathBuf>,
+    entries: usize,
+    files: usize,
+    bytes: u64,
+    capped: bool,
 }
 
 impl Walk {
+    fn warn(&mut self, msg: String) {
+        self.warnings.push(msg);
+    }
+
+    fn cap(&mut self) {
+        if !std::mem::replace(&mut self.capped, true) {
+            self.warn("the skill scan stopped at its size limit; some skills were not read".into());
+        }
+    }
+
     fn list(&mut self, dir: &Path) -> Vec<PathBuf> {
         self.stamps.push((dir.to_owned(), stamp(dir)));
         let Ok(rd) = std::fs::read_dir(dir) else {
             return Vec::new();
         };
-        let mut paths: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+        let left = MAX_ENTRIES.saturating_sub(self.entries);
+        let mut paths: Vec<_> = rd.flatten().take(left + 1).map(|e| e.path()).collect();
+        if paths.len() > left {
+            paths.truncate(left);
+            self.cap();
+        }
+        self.entries += paths.len();
         paths.sort();
         paths
     }
 
+    /// A regular file of at most 1 MiB, read as text. Anything else (a pipe,
+    /// a device, a folder) is skipped without being opened.
     fn read(&mut self, file: &Path) -> Option<String> {
         self.stamps.push((file.to_owned(), stamp(file)));
-        std::fs::read_to_string(file).ok()
+        let m = std::fs::metadata(file).ok()?;
+        if !m.is_file() {
+            self.warn(format!("{}: not a regular file; skipped", file.display()));
+            return None;
+        }
+        if m.len() > MAX_FILE {
+            self.warn(format!("{}: over 1 MiB; skipped", file.display()));
+            return None;
+        }
+        if self.files >= MAX_FILES || self.bytes + m.len() > MAX_BYTES {
+            self.cap();
+            return None;
+        }
+        self.files += 1;
+        self.bytes += m.len();
+        let mut text = String::new();
+        std::fs::File::open(file)
+            .ok()?
+            .take(MAX_FILE)
+            .read_to_string(&mut text)
+            .ok()?;
+        Some(text)
     }
 
     /// The directories a session in `dir` reads project skills from, nearest
@@ -283,7 +352,7 @@ impl Walk {
             }
             out.push(d.to_owned());
             let dot = d.join(".git");
-            self.stamps.push((dot.clone(), stamp(&dot)));
+            self.stamps.push((dot.clone(), presence(&dot)));
             if dot.exists() {
                 git = true;
                 break;
@@ -357,7 +426,7 @@ impl Walk {
 
     fn command_files(&mut self, prefix: &str, dir: &Path, depth: usize) -> Vec<(String, Skill)> {
         let mut out = Vec::new();
-        if depth > DEPTH {
+        if depth > DEPTH || !dir.canonicalize().is_ok_and(|c| self.listed.insert(c)) {
             return out;
         }
         for p in self.list(dir) {
@@ -454,6 +523,11 @@ impl Walk {
                 d.tools = d
                     .tools
                     .map(|t| t.iter().map(|n| crate::agent::claude_tool(n)).collect());
+                d.deny = d
+                    .deny
+                    .iter()
+                    .map(|n| crate::agent::claude_tool(n))
+                    .collect();
                 self.agents.push((owner, d));
             }
         }
@@ -493,10 +567,21 @@ impl Walk {
 
     /// The plugins Claude Code installed, from its `installed_plugins.json`;
     /// a project or local install counts only inside its project.
-    fn installed(&mut self, file: &Path, dir: &Path) {
+    fn installed(&mut self, file: &Path, settings: &Path, dir: &Path) {
         let Some(text) = self.read(file) else {
             return;
         };
+        let off: HashSet<String> = self
+            .read(settings)
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .and_then(|v| v.get("enabledPlugins")?.as_object().cloned())
+            .map(|m| {
+                m.into_iter()
+                    .filter(|(_, v)| *v == Value::Bool(false))
+                    .map(|(k, _)| k)
+                    .collect()
+            })
+            .unwrap_or_default();
         let warn = |w: &mut Self, why: &str| w.warnings.push(format!("{}: {why}", file.display()));
         let Ok(v) = serde_json::from_str::<Value>(&text) else {
             warn(self, "not valid JSON; Claude Code plugins skipped");
@@ -507,13 +592,20 @@ impl Walk {
             return;
         };
         for (key, entry) in plugins {
+            if off.contains(key) {
+                continue;
+            }
             let entries = match entry {
                 Value::Array(a) => a.iter().collect(),
                 one => vec![one],
             };
             let path = entries.iter().find_map(|e| {
                 let local = e.get("projectPath").and_then(Value::as_str);
-                if local.is_some_and(|p| !dir.starts_with(p)) {
+                let inside = |p: &str| {
+                    let real = Path::new(p).canonicalize();
+                    dir.starts_with(real.as_deref().unwrap_or(Path::new(p)))
+                };
+                if local.is_some_and(|p| !inside(p)) {
                     return None;
                 }
                 e.get("installPath")?.as_str().map(PathBuf::from)
@@ -626,14 +718,18 @@ pub fn grants(allowed: &[String]) -> Vec<(&'static str, String)> {
 }
 
 fn collapse(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
+    skill::clean(s)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// The `skill` tool: its description is a short instruction and the listing
-/// of the skills the model may load, one line each. Descriptions (with
-/// `when_to_use`, capped at 1,536 characters) are kept in order while the
-/// listing stays within `budget` characters; later skills keep only their
-/// names.
+/// of the skills the model may load, one line each, all within `budget`
+/// characters. Names come first, in order; past the budget the rest is
+/// counted (`…and N more`). Descriptions (with `when_to_use`, capped at 1,536
+/// characters) are kept in order while the budget lasts; later skills keep
+/// only their names.
 pub fn spec<'a>(
     skills: impl Iterator<Item = &'a Skill>,
     budget: usize,
@@ -646,15 +742,22 @@ pub fn spec<'a>(
             (s.name.as_str(), text.chars().take(DESC_CAP).collect())
         })
         .collect();
-    let mut left = budget.saturating_sub(
-        d.len()
-            + items
-                .iter()
-                .map(|(n, _)| "\n- ".len() + n.len())
-                .sum::<usize>(),
-    );
+    let total = items.len();
+    let tail = |shown: usize| match total - shown {
+        0 => String::new(),
+        n => format!("\n…and {n} more"),
+    };
+    let cost = |name: &str| "\n- ".len() + name.len();
+    let mut shown = total;
+    let mut used = d.len() + items.iter().map(|(n, _)| cost(n)).sum::<usize>();
+    while shown > 0 && used + tail(shown).len() > budget {
+        shown -= 1;
+        used -= cost(items[shown].0);
+    }
+    let tail = tail(shown);
+    let mut left = budget.saturating_sub(used + tail.len());
     let mut full = true;
-    for (name, text) in &items {
+    for (name, text) in &items[..shown] {
         d.push_str("\n- ");
         d.push_str(name);
         let extra = ": ".len() + text.len();
@@ -666,6 +769,7 @@ pub fn spec<'a>(
             full = false;
         }
     }
+    d.push_str(&tail);
     let schema = serde_json::json!({
         "type": "object",
         "properties": {

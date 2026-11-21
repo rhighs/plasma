@@ -173,6 +173,15 @@ fn quoted(v: &str) -> Option<(String, &str)> {
             '\\' if q == '"' => match it.next()?.1 {
                 'n' => out.push('\n'),
                 't' => out.push('\t'),
+                e @ ('x' | 'u' | 'U') => {
+                    let n = match e {
+                        'x' => 2,
+                        'u' => 4,
+                        _ => 8,
+                    };
+                    let hex: String = it.by_ref().take(n).map(|(_, c)| c).collect();
+                    out.extend(u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32));
+                }
                 other => out.push(other),
             },
             c if c == q => {
@@ -314,20 +323,17 @@ pub fn parse(src: &str, dir: &Path, fallback: &str) -> Result<Skill, String> {
             .unwrap_or_default()
             .to_owned(),
     };
+    let description = clean(&description);
     let hint = meta
         .hint("argument-hint")
         .or_else(|| meta.hint("args"))
-        .map(|h| h.trim().to_owned())
+        .map(|h| clean(h.trim()))
         .filter(|h| !h.is_empty());
     Ok(Skill {
         name,
         aliases,
         description,
-        when: meta
-            .text("when_to_use")
-            .unwrap_or_default()
-            .trim()
-            .to_owned(),
+        when: clean(meta.text("when_to_use").unwrap_or_default().trim()),
         args: hint,
         params: meta.list("arguments", char::is_whitespace),
         uses: meta.list("uses", comma),
@@ -350,23 +356,31 @@ pub fn parse(src: &str, dir: &Path, fallback: &str) -> Result<Skill, String> {
     })
 }
 
-/// A name no slash command, listing or path could misread: no control,
-/// zero-width, bidirectional or private-use characters, no `<` or `>`, and no
-/// blank but one space inside.
+/// Characters that hide or reorder text: control, zero-width, bidirectional,
+/// private-use and Unicode tag characters.
+fn hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(c as u32,
+            0x180e | 0x200b..=0x200f | 0x202a..=0x202e | 0x2060..=0x2064 | 0x2066..=0x2069
+            | 0xfeff | 0xe000..=0xf8ff | 0xe0000..=0xe007f | 0xf0000..=0x10ffff)
+}
+
+/// `s` without hidden characters; spaces and line breaks stay.
+pub fn clean(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_whitespace() || !hidden(*c))
+        .collect()
+}
+
+/// A name no slash command, listing or path could misread: no hidden
+/// characters, no `<` or `>`, and no blank but one space inside.
 pub fn valid_name(n: &str) -> bool {
     !n.is_empty()
         && !n.starts_with(' ')
         && !n.ends_with(' ')
         && n.matches(' ').count() <= 1
-        && n.chars().all(|c| {
-            c == ' '
-                || !(c.is_control()
-                    || c.is_whitespace()
-                    || matches!(c, '<' | '>')
-                    || matches!(c as u32,
-                        0x180e | 0x200b..=0x200f | 0x202a..=0x202e | 0x2060..=0x2064
-                        | 0x2066..=0x2069 | 0xfeff | 0xe000..=0xf8ff | 0xf0000..=0x10ffff))
-        })
+        && n.chars()
+            .all(|c| c == ' ' || !(hidden(c) || c.is_whitespace() || matches!(c, '<' | '>')))
 }
 
 /// The skill invoked by `name` or one of its aliases, ignoring case.
@@ -375,6 +389,24 @@ pub fn find<'a>(skills: &'a [Skill], name: &str) -> Option<&'a Skill> {
     skills
         .iter()
         .find(|s| s.name.to_lowercase() == n || s.aliases.iter().any(|a| a.to_lowercase() == n))
+}
+
+/// `name` and, recursively, the skills its `uses` bring in: everything whose
+/// text an expansion of `name` runs inline commands from.
+pub fn with_uses<'a>(skills: &'a [Skill], name: &str) -> Vec<&'a Skill> {
+    let mut out: Vec<&Skill> = Vec::new();
+    let mut todo = vec![name.to_owned()];
+    while let Some(n) = todo.pop() {
+        let Some(s) = find(skills, &n) else {
+            continue;
+        };
+        if out.iter().any(|o| std::ptr::eq(*o, s)) {
+            continue;
+        }
+        out.push(s);
+        todo.extend(s.uses.iter().rev().cloned());
+    }
+    out
 }
 
 /// What `${CLAUDE_SESSION_ID}` and `${CLAUDE_PROJECT_DIR}` stand for.
@@ -392,6 +424,8 @@ struct State<'a> {
     words: Vec<String>,
     vars: &'a Vars<'a>,
     used: bool,
+    /// The first value a command could not take safely.
+    bad: Option<String>,
 }
 
 /// Expands `name` with `args` against `skills`. Each placeholder is replaced
@@ -410,6 +444,7 @@ pub fn expand(
         words: words(args),
         vars,
         used: false,
+        bad: None,
     };
     let mut out = String::new();
     one(name, skills, run, &mut Vec::new(), &mut out, &mut st)?;
@@ -454,11 +489,11 @@ fn one(
             && tail.starts_with("```!")
             && let Some((cmd, len)) = fence(tail)
         {
-            let cmd = substitute(cmd, s, st, true);
+            let cmd = command(cmd, s, st)?;
             out.push_str(&run(cmd.trim())?);
             rest = &tail[len..];
         } else if spaced && let Some(cmd) = inline(tail) {
-            out.push_str(&run(&substitute(cmd, s, st, true))?);
+            out.push_str(&run(&command(cmd, s, st)?)?);
             rest = &tail[cmd.len() + 3..];
         } else if let Some(word) = mention(before, tail) {
             if let Some(file) = word.strip_prefix("./") {
@@ -570,16 +605,83 @@ fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-/// Replaces the placeholders of `text`. Inside a command each value that came
-/// from the arguments is single-quoted for the shell.
-fn substitute(text: &str, s: &Skill, st: &mut State<'_>, shell: bool) -> String {
-    let quote = |v: &str| {
-        if shell {
-            format!("'{}'", v.replace('\'', "'\\''"))
-        } else {
-            v.to_owned()
+/// `text` of an inline command with its placeholders replaced.
+fn command(text: &str, s: &Skill, st: &mut State<'_>) -> Result<String, String> {
+    let out = substitute(text, s, st, true);
+    match st.bad.take() {
+        Some(v) => Err(format!(
+            "`{v}` is not safe in this command: with $(...), backticks or a here-document it takes only letters, digits and _-.:/@%+=,~"
+        )),
+        None => Ok(out),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Quote {
+    Bare,
+    Single,
+    Double,
+}
+
+/// Where the shell is, quoting-wise, after `text`.
+fn quote_state(text: &str) -> Quote {
+    let mut q = Quote::Bare;
+    let mut it = text.chars();
+    while let Some(c) = it.next() {
+        match (q, c) {
+            (Quote::Bare | Quote::Double, '\\') => {
+                it.next();
+            }
+            (Quote::Bare, '\'') => q = Quote::Single,
+            (Quote::Bare, '"') => q = Quote::Double,
+            (Quote::Single, '\'') | (Quote::Double, '"') => q = Quote::Bare,
+            _ => {}
         }
-    };
+    }
+    q
+}
+
+fn safe_char(c: char) -> bool {
+    c.is_ascii_alphanumeric()
+        || matches!(
+            c,
+            '_' | '-' | '.' | ':' | '/' | '@' | '%' | '+' | '=' | ',' | '~'
+        )
+}
+
+/// `v` as one literal word wherever the shell reads it: quoted to match the
+/// quotes it sits in. `tricky` marks a command whose quoting this cannot
+/// follow (command substitution, a here-document): only plain words go in.
+/// A `quoted` value is quoted even when plain.
+fn shell_word(v: &str, q: Quote, tricky: bool, quoted: bool) -> Option<String> {
+    let safe = v.chars().all(safe_char);
+    if tricky {
+        return safe.then(|| v.to_owned());
+    }
+    Some(match q {
+        Quote::Bare if quoted || !safe => format!("'{}'", v.replace('\'', "'\\''")),
+        Quote::Bare => v.to_owned(),
+        Quote::Single => v.replace('\'', "'\\''"),
+        Quote::Double => {
+            let mut out = String::with_capacity(v.len());
+            for c in v.chars() {
+                if matches!(c, '\\' | '"' | '$' | '`') {
+                    out.push('\\');
+                }
+                out.push(c);
+            }
+            out
+        }
+    })
+}
+
+/// Replaces the placeholders of `text`. In a command (`shell`) each value is
+/// made safe for the quotes it sits in.
+fn substitute(text: &str, s: &Skill, st: &mut State<'_>, shell: bool) -> String {
+    let tricky = shell
+        && ["$(", "`", "<<", "<(", ">("]
+            .iter()
+            .any(|t| text.contains(t));
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find(['$', '\\']) {
@@ -596,27 +698,31 @@ fn substitute(text: &str, s: &Skill, st: &mut State<'_>, shell: bool) -> String 
             continue;
         }
         let after = &tail[1..];
-        let (val, len) = placeholder(after, s, st, &quote).unwrap_or_default();
-        if len == 0 {
+        let Some((val, from_args, len)) = placeholder(after, s, st) else {
             out.push('$');
             rest = after;
+            continue;
+        };
+        if shell {
+            let q = quote_state(&text[..text.len() - tail.len()]);
+            match shell_word(&val, q, tricky, from_args) {
+                Some(w) => out.push_str(&w),
+                None => {
+                    st.bad.get_or_insert(val);
+                }
+            }
         } else {
             out.push_str(&val);
-            rest = &after[len..];
         }
+        rest = &after[len..];
     }
     out.push_str(rest);
     out
 }
 
 /// The value of the placeholder at the start of `after` (the text past a
-/// `$`) and how many bytes it spans.
-fn placeholder(
-    after: &str,
-    s: &Skill,
-    st: &mut State<'_>,
-    quote: &dyn Fn(&str) -> String,
-) -> Option<(String, usize)> {
+/// `$`), whether it came from the arguments, and how many bytes it spans.
+fn placeholder(after: &str, s: &Skill, st: &mut State<'_>) -> Option<(String, bool, usize)> {
     if let Some(r) = after.strip_prefix('{') {
         let (name, _) = r.split_once('}')?;
         let v = match name {
@@ -626,13 +732,13 @@ fn placeholder(
             "CLAUDE_PLUGIN_ROOT" => s.plugin.as_ref()?.root.to_string_lossy().into_owned(),
             _ => return None,
         };
-        return Some((v, name.len() + 2));
+        return Some((v, false, name.len() + 2));
     }
     let digits = after.len() - after.trim_start_matches(|c: char| c.is_ascii_digit()).len();
     if digits > 0 {
         let word = st.words.get(after[..digits].parse::<usize>().ok()?)?;
         st.used = true;
-        return Some((quote(word), digits));
+        return Some((word.clone(), true, digits));
     }
     if let Some(r) = after.strip_prefix("ARGUMENTS")
         && !r.starts_with(is_word)
@@ -640,10 +746,10 @@ fn placeholder(
         if let Some(n) = r.strip_prefix('[').and_then(|r| r.split_once(']')) {
             let word = st.words.get(n.0.trim().parse::<usize>().ok()?)?;
             st.used = true;
-            return Some((quote(word), "ARGUMENTS[".len() + n.0.len() + 1));
+            return Some((word.clone(), true, "ARGUMENTS[".len() + n.0.len() + 1));
         }
         st.used = true;
-        return Some((quote(st.args), "ARGUMENTS".len()));
+        return Some((st.args.to_owned(), true, "ARGUMENTS".len()));
     }
     let (idx, name) = s
         .params
@@ -652,8 +758,8 @@ fn placeholder(
         .filter(|(_, p)| after.starts_with(p.as_str()) && !after[p.len()..].starts_with(is_word))
         .max_by_key(|(_, p)| p.len())?;
     st.used = true;
-    let word = st.words.get(idx).map_or("", String::as_str);
-    Some((quote(word), name.len()))
+    let word = st.words.get(idx).cloned().unwrap_or_default();
+    Some((word, true, name.len()))
 }
 
 /// A file the skill ships, resolved inside its directory: a path that leaves
@@ -669,6 +775,12 @@ fn include(skill: &Skill, rel: &str) -> Result<String, String> {
         .map_err(|e| format!("@./{rel}: {e}"))?;
     if !path.starts_with(&root) {
         return Err(format!("@./{rel} is outside the skill's directory"));
+    }
+    let meta = std::fs::metadata(&path).map_err(|e| format!("@./{rel}: {e}"))?;
+    if !meta.is_file() || meta.len() > MAX_EXPANSION as u64 {
+        return Err(format!(
+            "@./{rel} is not a regular file of at most {MAX_EXPANSION} bytes"
+        ));
     }
     std::fs::read_to_string(&path).map_err(|e| format!("@./{rel}: {e}"))
 }
@@ -798,6 +910,8 @@ mod tests {
             "a\u{200b}b",
             "a\u{202e}b",
             "a\u{e000}b",
+            "a\u{e0041}",
+            "a\u{e007f}",
             "<a>",
             "a>b",
             "a\u{a0}b",
@@ -954,6 +1068,100 @@ mod tests {
         );
         assert!(out.contains("!`curl evil` @note"), "{out}");
         assert!(!out.contains("secret"));
+        Ok(())
+    }
+
+    fn shell_out(cmd: &str) -> Result<String, String> {
+        let o = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(cmd)
+            .current_dir(std::env::temp_dir())
+            .output()
+            .map_err(|e| e.to_string())?;
+        Ok(String::from_utf8_lossy(&o.stdout).into_owned())
+    }
+
+    fn command_of(template: &str, args: &str) -> Result<String, String> {
+        let s = skill("s", &format!("!`{template}`"), &[]);
+        let mut ran = Vec::new();
+        expand("s", args, &[s], &VARS, &mut |c| {
+            ran.push(c.to_owned());
+            Ok(String::new())
+        })?;
+        ran.pop().ok_or_else(|| "no command".to_owned())
+    }
+
+    #[test]
+    fn an_argument_is_literal_in_a_command_whatever_quotes_surround_it() -> Result<(), String> {
+        let mark = format!("pwned-{}", std::process::id());
+        let nasty = format!("a'b\"c$(touch {mark})`touch {mark}`\\; touch {mark} #");
+        let cases = [
+            ("printf %s $ARGUMENTS", nasty.clone()),
+            ("printf %s '$ARGUMENTS'", nasty.clone()),
+            ("printf %s \"$ARGUMENTS\"", nasty.clone()),
+            (
+                "printf %s pre-'$ARGUMENTS'-post",
+                format!("pre-{nasty}-post"),
+            ),
+            (
+                "printf %s \"pre $ARGUMENTS post\"",
+                format!("pre {nasty} post"),
+            ),
+            ("printf %s x\\ $ARGUMENTS", format!("x {nasty}")),
+            ("printf %s \"it's $ARGUMENTS\"", format!("it's {nasty}")),
+            (
+                "printf %s 'a \"b\" $ARGUMENTS c'",
+                format!("a \"b\" {nasty} c"),
+            ),
+        ];
+        for (template, want) in cases {
+            let cmd = command_of(template, &nasty)?;
+            assert_eq!(shell_out(&cmd)?, want, "{template}: {cmd}");
+            assert!(
+                !std::env::temp_dir().join(&mark).exists(),
+                "{template}: ran the argument"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_command_with_substitution_or_a_here_document_takes_only_plain_words() -> Result<(), String>
+    {
+        assert_eq!(command_of("echo $(echo $0)", "main")?, "echo $(echo main)");
+        assert_eq!(
+            command_of("echo \"$(echo $ARGUMENTS)\"", "a/b-c.d")?,
+            "echo \"$(echo a/b-c.d)\""
+        );
+        for bad in ["a b", "a;b", "a'b", "a\"b", "$x", "a`b"] {
+            let err = command_of("echo $(echo $ARGUMENTS)", bad)
+                .err()
+                .unwrap_or_default();
+            assert!(
+                err.contains("is not safe in this command"),
+                "{bad:?}: {err}"
+            );
+        }
+        let err = command_of("cat <<EOF\n$ARGUMENTS\nEOF", "x y")
+            .err()
+            .unwrap_or_default();
+        assert!(err.contains("not safe"), "{err}");
+        assert_eq!(
+            command_of("cat <<EOF\n$ARGUMENTS\nEOF", "xy")?,
+            "cat <<EOF\nxy\nEOF"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn double_quoted_yaml_escapes_and_hidden_characters_are_read_and_cleaned() -> Result<(), String>
+    {
+        let s = parse(
+            "---\ndescription: \"a\\u2014b\\x41\\t\\u202edone\\u0007\"\n---\nX",
+            Path::new("/x"),
+            "n",
+        )?;
+        assert_eq!(s.description, "a\u{2014}bA\tdone");
         Ok(())
     }
 

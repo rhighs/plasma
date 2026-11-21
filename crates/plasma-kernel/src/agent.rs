@@ -40,6 +40,8 @@ pub struct Def {
     pub description: String,
     /// Plasma tool names; `None` means every tool.
     pub tools: Option<Vec<String>>,
+    /// Tools taken away from `tools`, or from every tool when that is `None`.
+    pub deny: Vec<String>,
     /// `<cell>/<model>`; anything else inherits the parent's model.
     pub model: Option<String>,
     pub prompt: String,
@@ -56,9 +58,20 @@ pub fn builtins() -> Vec<Def> {
             "grep".into(),
             "shell".into(),
         ]),
+        deny: Vec::new(),
         model: None,
         prompt: OPTIMIZER.into(),
     }]
+}
+
+impl Def {
+    /// Whether the agent may use `tool`.
+    pub fn allows(&self, tool: &str) -> bool {
+        self.tools
+            .as_ref()
+            .is_none_or(|t| t.iter().any(|n| n == tool))
+            && !self.deny.iter().any(|n| n == tool)
+    }
 }
 
 const OPTIMIZER: &str = "You cut the tokens Plasma wastes, using its own session history.
@@ -96,24 +109,28 @@ pub fn defs(dir: &Path) -> Vec<Def> {
     out
 }
 
-/// Frontmatter keys are `name`, `description`, `tools` (comma list or YAML
-/// list) and `model`; the body is the agent's prompt.
+/// Frontmatter keys are `name`, `description`, `tools` and `disallowedTools`
+/// (comma list or YAML list) and `model`; the body is the agent's prompt.
 pub fn parse(src: &str) -> Option<Def> {
     let rest = src.strip_prefix("---")?;
     let (head, body) = rest.split_once("\n---")?;
     let mut name = None;
     let mut description = String::new();
     let mut tools: Option<Vec<String>> = None;
+    let mut deny: Vec<String> = Vec::new();
     let mut model = None;
-    let mut list = false;
+    let mut list = "";
     for line in head.lines() {
         if let Some(item) = line.trim().strip_prefix("- ")
-            && list
+            && !list.is_empty()
         {
-            tools.get_or_insert_with(Vec::new).extend(tool(item));
+            match list {
+                "tools" => tools.get_or_insert_with(Vec::new).extend(tool(item)),
+                _ => deny.extend(tool(item)),
+            }
             continue;
         }
-        list = false;
+        list = "";
         let Some((k, v)) = line.split_once(':') else {
             continue;
         };
@@ -122,7 +139,7 @@ pub fn parse(src: &str) -> Option<Def> {
             "name" => name = Some(v.to_owned()),
             "description" => v.clone_into(&mut description),
             "model" => model = v.contains('/').then(|| v.to_owned()),
-            "tools" if v.is_empty() => list = true,
+            "tools" if v.is_empty() => list = "tools",
             "tools" => {
                 tools = Some(
                     v.trim_matches(['[', ']'])
@@ -131,6 +148,14 @@ pub fn parse(src: &str) -> Option<Def> {
                         .collect(),
                 );
             }
+            "disallowedTools" | "disallowed-tools" if v.is_empty() => list = "deny",
+            "disallowedTools" | "disallowed-tools" => {
+                deny = v
+                    .trim_matches(['[', ']'])
+                    .split(',')
+                    .filter_map(tool)
+                    .collect();
+            }
             _ => {}
         }
     }
@@ -138,6 +163,7 @@ pub fn parse(src: &str) -> Option<Def> {
         name: name.filter(|n| !n.is_empty())?,
         description,
         tools,
+        deny,
         model,
         prompt: body.trim_start_matches(|c| c != '\n').trim().to_owned(),
     })
