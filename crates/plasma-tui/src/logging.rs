@@ -150,22 +150,14 @@ fn client_id() -> String {
     )
 }
 
-/// The longest connection error cause kept in one line.
-const MAX_CAUSE_CHARS: usize = 240;
-
-/// One connection change: `phase` is `subscribe` or `read`, and the cause is
-/// redacted before it is cut, so a cut never exposes part of a secret.
-pub fn connection_line(phase: &str, status: &str, attempt: u32, error: Option<&str>) -> String {
+/// One connection change: `phase` is `subscribe` or `read`, and `cause` is a
+/// fixed label from `plasma_protocol::sse::cause`, never error or body text.
+pub fn connection_line(phase: &str, status: &str, attempt: u32, cause: Option<&str>) -> String {
     let line = format!("connection {status} attempt={attempt} phase={phase}");
-    let Some(error) = error else {
-        return line;
-    };
-    let cause = redact(error);
-    let cause = match cause.char_indices().nth(MAX_CAUSE_CHARS) {
-        Some((end, _)) => format!("{}…", &cause[..end]),
-        None => cause,
-    };
-    format!("{line} cause={cause:?}")
+    match cause {
+        Some(cause) => format!("{line} cause={cause}"),
+        None => line,
+    }
 }
 
 /// `$XDG_DATA_HOME/plasma/log/tui.log`, else

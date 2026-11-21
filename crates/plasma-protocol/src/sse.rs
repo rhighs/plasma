@@ -285,9 +285,7 @@ impl EventClient {
         let mut dropped = Dropped::default();
         let outcome = {
             let Some(subscription) = self.subscription.as_mut() else {
-                return Err(Error::Retryable(
-                    "event stream is not connected".to_string(),
-                ));
+                return Err(Error::Retryable(NOT_CONNECTED.to_string()));
             };
             read_next(subscription, &mut dropped).await
         };
@@ -296,7 +294,7 @@ impl EventClient {
             Ok(Some(event)) => Ok(event),
             Ok(None) => {
                 self.subscription = None;
-                Err(Error::Retryable("event stream closed".to_string()))
+                Err(Error::Retryable(CLOSED.to_string()))
             }
             Err(error) => {
                 self.subscription = None;
@@ -325,7 +323,7 @@ impl EventClient {
         let response = request
             .send()
             .await
-            .map_err(|error| Error::Retryable(format!("event stream request failed: {error}")))?;
+            .map_err(|error| Error::Retryable(format!("{REQUEST_FAILED}: {error}")))?;
         let status = response.status().as_u16();
         if status != crate::client::EVENT_SUBSCRIBE.success {
             return Err(response_error(response).await);
@@ -360,9 +358,9 @@ impl EventClient {
         self.count(&dropped);
         let first = first?;
         let Some(first) = first else {
-            return Err(Error::Retryable(
-                "event stream closed before server.connected".to_string(),
-            ));
+            return Err(Error::Retryable(format!(
+                "{CLOSED} before server.connected"
+            )));
         };
         if first.event_type != "server.connected" {
             return Err(Error::Malformed(format!(
@@ -392,7 +390,7 @@ async fn read_next(
             .await
             .map_err(|_| {
                 Error::Retryable(format!(
-                    "event stream silent for {}s",
+                    "{SILENT} for {}s",
                     subscription.idle_timeout.as_secs()
                 ))
             })?;
@@ -400,8 +398,7 @@ async fn read_next(
             subscription.decoder.finish();
             return Ok(None);
         };
-        let chunk = chunk
-            .map_err(|error| Error::Retryable(format!("event stream read failed: {error}")))?;
+        let chunk = chunk.map_err(|error| Error::Retryable(format!("{READ_FAILED}: {error}")))?;
         for frame in subscription.decoder.push(&chunk) {
             match frame {
                 Frame::Data(data) => match serde_json::from_str::<Event>(&data) {
@@ -427,6 +424,42 @@ async fn read_next(
 }
 
 const CLIENT_RESET: &str = "client-reset:";
+
+const NOT_CONNECTED: &str = "event stream is not connected";
+const CLOSED: &str = "event stream closed";
+const REQUEST_FAILED: &str = "event stream request failed";
+const READ_FAILED: &str = "event stream read failed";
+const SILENT: &str = "event stream silent";
+
+/// A fixed, payload-free label for a stream failure, safe to log: it never
+/// carries a response body, URL or credential.
+pub fn cause(err: &Error) -> String {
+    match err {
+        Error::Unauthorized(_) => "http_401".to_string(),
+        Error::NotFound(_) => "http_404".to_string(),
+        Error::Conflict(_) => "http_409".to_string(),
+        Error::Rejected { status, .. } => format!("http_{status}"),
+        Error::Endpoint(_) => "endpoint".to_string(),
+        Error::Registration(_) => "registration".to_string(),
+        Error::Malformed(_) => "malformed".to_string(),
+        Error::Retryable(msg) => {
+            let kind = if msg.starts_with(SILENT) {
+                "timeout"
+            } else if msg.starts_with(CLOSED) {
+                "eof"
+            } else if msg.starts_with(REQUEST_FAILED) {
+                "connect"
+            } else if msg.starts_with(READ_FAILED) {
+                "read"
+            } else if msg.starts_with(NOT_CONNECTED) {
+                "not_connected"
+            } else {
+                "http_5xx"
+            };
+            kind.to_string()
+        }
+    }
+}
 
 /// A dropped frame may have carried an event, so the caller sees the same
 /// `stream.reset` the server sends when it loses events. Consecutive drops

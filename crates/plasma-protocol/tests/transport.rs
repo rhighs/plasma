@@ -373,3 +373,55 @@ async fn a_shell_command_outlives_the_request_deadline() -> Test {
     handle.await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn stream_failures_get_a_label_without_body_text() -> Test {
+    let secret = "Authorization: Basic c3ludGhldGljOnNlY3JldA==";
+    for (status, want) in [
+        ("401 Unauthorized", "http_401"),
+        ("403 Forbidden", "http_403"),
+        ("503 Service Unavailable", "http_5xx"),
+    ] {
+        let body = format!(r#"{{"message":"{secret}"}}"#);
+        let server = Server::start(vec![json_response(status, &body)]).await?;
+        let mut events = EventClient::new(EventSource::Endpoint(Endpoint::parse(&server.url)?))?;
+        let Err(error) = events.subscribe().await else {
+            return Err(format!("{status} subscribed").into());
+        };
+        let cause = plasma_protocol::sse::cause(&error);
+        assert_eq!(cause, want);
+        assert!(!cause.contains("Basic"));
+    }
+
+    let server = Server::start(vec![sse_response(&connected("evt_1"))]).await?;
+    let mut events = EventClient::new(EventSource::Endpoint(Endpoint::parse(&server.url)?))?;
+    events.subscribe().await?;
+    assert_eq!(events.next().await?.id, "evt_1");
+    let Err(error) = events.next().await else {
+        return Err("a closed stream yielded an event".into());
+    };
+    assert_eq!(plasma_protocol::sse::cause(&error), "eof");
+
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n{}",
+        connected("evt_1")
+    );
+    let (url, handle) = silent_server(head).await?;
+    let mut events = EventClient::new(EventSource::Endpoint(Endpoint::parse(&url)?))?
+        .with_idle_timeout(Duration::from_millis(100));
+    events.subscribe().await?;
+    events.next().await?;
+    let Err(error) = events.next().await else {
+        return Err("a silent stream yielded an event".into());
+    };
+    assert_eq!(plasma_protocol::sse::cause(&error), "timeout");
+    handle.abort();
+
+    let server = Server::start(vec![sse_response(&delta("evt_1", "early"))]).await?;
+    let mut events = EventClient::new(EventSource::Endpoint(Endpoint::parse(&server.url)?))?;
+    let Err(error) = events.subscribe().await else {
+        return Err("a stream without server.connected was accepted".into());
+    };
+    assert_eq!(plasma_protocol::sse::cause(&error), "malformed");
+    Ok(())
+}

@@ -235,41 +235,25 @@ fn connection_failures_keep_their_cause_and_client_without_secrets()
         "subscribe",
         "Reconnecting",
         2,
-        Some(&auth.to_string()),
+        Some(&plasma_protocol::sse::cause(&auth)),
     ));
+    let silent = plasma_protocol::Error::Retryable("event stream silent for 45s".into());
     second.event(&logging::connection_line(
         "read",
         "Reconnecting",
         1,
-        Some(&plasma_protocol::Error::Retryable("event stream silent for 45s".into()).to_string()),
-    ));
-    second.event(&logging::connection_line(
-        "read",
-        "Reconnecting",
-        3,
-        Some(&format!(
-            "retryable: event stream closed {}",
-            "x".repeat(4096)
-        )),
+        Some(&plasma_protocol::sse::cause(&silent)),
     ));
     first.event(&logging::connection_line("subscribe", "Connected", 0, None));
     let text = std::fs::read_to_string(&path)?;
     let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(lines.len(), 4);
+    assert_eq!(lines.len(), 3);
     assert!(lines[0].contains(first.client()));
-    assert!(lines[0].contains("connection Reconnecting attempt=2 phase=subscribe"));
-    assert!(lines[0].contains("unauthorized: Authorization: [redacted]"));
-    assert!(!text.contains("c3ludGhldGljOnNlY3JldA"));
+    assert!(lines[0].ends_with("connection Reconnecting attempt=2 phase=subscribe cause=http_401"));
+    assert!(!text.contains("Basic") && !text.contains("c3ludGhldGljOnNlY3JldA"));
     assert!(lines[1].contains(second.client()));
-    assert!(lines[1].contains("phase=read"));
-    assert!(lines[1].contains("event stream silent for 45s"));
-    assert!(lines[2].contains("event stream closed"));
-    assert!(
-        lines[2].len() < 512,
-        "a cause is bounded: {}",
-        lines[2].len()
-    );
-    assert!(lines[3].ends_with("connection Connected attempt=0 phase=subscribe"));
+    assert!(lines[1].ends_with("connection Reconnecting attempt=1 phase=read cause=timeout"));
+    assert!(lines[2].ends_with("connection Connected attempt=0 phase=subscribe"));
     let _ = std::fs::remove_dir_all(directory);
     Ok(())
 }

@@ -3221,13 +3221,13 @@ fn spawn_events(
                                         "event stream dropped frames: oversized={oversized} malformed={malformed}"
                                     ));
                                 }
-                                let error = error.to_string();
                                 log.event(&logging::connection_line(
                                     "read",
                                     "Reconnecting",
                                     attempt.saturating_add(1),
-                                    Some(&error),
+                                    Some(&plasma_protocol::sse::cause(&error)),
                                 ));
+                                let error = error.to_string();
                                 let _ = tx.send(Msg::Connection {
                                     status: ConnectionStatus::Reconnecting,
                                     attempt: attempt.saturating_add(1),
@@ -3239,13 +3239,13 @@ fn spawn_events(
                     }
                 }
                 Err(error) => {
-                    let error = error.to_string();
                     log.event(&logging::connection_line(
                         "subscribe",
                         "Reconnecting",
                         attempt.saturating_add(1),
-                        Some(&error),
+                        Some(&plasma_protocol::sse::cause(&error)),
                     ));
+                    let error = error.to_string();
                     let _ = tx.send(Msg::Connection {
                         status: ConnectionStatus::Reconnecting,
                         attempt: attempt.saturating_add(1),
