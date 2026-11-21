@@ -245,6 +245,7 @@ fn failed_answers_can_restore_requests_through_a_fresh_snapshot() -> Test {
     let effects = update(
         &mut state,
         Msg::ActionFailed {
+            session_id: None,
             message: "reply failed".into(),
         },
     );
@@ -288,6 +289,83 @@ fn failed_answers_can_restore_requests_through_a_fresh_snapshot() -> Test {
     assert_eq!(
         state.requests.form_head().map(|form| form.id.as_str()),
         Some("frm_1")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_failed_reply_to_a_child_restores_its_request_and_notes_the_child() -> Test {
+    use plasma_tui_core::transcript::MessageKind;
+
+    let mut state = ready();
+    update(
+        &mut state,
+        Msg::SessionLoaded(Box::new(common::session_info(
+            "ses_child",
+            Some("ses_1"),
+            "child",
+            1.0,
+            0.0,
+        )?)),
+    );
+    common::send_json(
+        &mut state,
+        "evt_child_perm",
+        "permission.asked",
+        2.0,
+        serde_json::json!({
+            "id": "per_child", "sessionID": "ses_child",
+            "action": "shell", "resources": ["ls"]
+        }),
+    )?;
+    let request = state.requests.permissions()[0].clone();
+    update(
+        &mut state,
+        Msg::ReplyPermission {
+            request_id: request.id.clone(),
+            decision: PermissionReply::Once,
+        },
+    );
+    assert!(state.requests.permissions().is_empty());
+
+    let effects = update(
+        &mut state,
+        Msg::ActionFailed {
+            session_id: Some("ses_child".into()),
+            message: "reply failed".into(),
+        },
+    );
+    let generation = state.requests.generation();
+    assert!(effects.contains(&Effect::FetchPermissions {
+        session_id: "ses_child".into(),
+        generation,
+    }));
+    assert!(effects.contains(&Effect::FetchForms {
+        session_id: "ses_child".into(),
+        generation,
+    }));
+    let noted = |session: &str| {
+        state.transcript.messages(session).iter().any(|message| {
+            matches!(&message.kind, MessageKind::Notice { text } if text == "failed: reply failed")
+        })
+    };
+    assert!(noted("ses_child"));
+    assert!(!noted("ses_1"));
+
+    update(
+        &mut state,
+        Msg::PermissionsLoaded {
+            session_id: "ses_child".into(),
+            generation,
+            requests: vec![request],
+        },
+    );
+    assert_eq!(
+        state
+            .requests
+            .permission_in(&state.request_scope())
+            .map(|request| request.id.as_str()),
+        Some("per_child")
     );
     Ok(())
 }

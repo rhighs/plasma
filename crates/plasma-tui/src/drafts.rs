@@ -1049,6 +1049,7 @@ mod tests {
         for msg in [
             Msg::ActionCompleted,
             Msg::ActionFailed {
+                session_id: None,
                 message: "test failure".into(),
             },
             Msg::PushOverlay {

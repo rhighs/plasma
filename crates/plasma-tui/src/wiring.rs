@@ -776,25 +776,28 @@ pub async fn execute(client: &Client, location: Option<&LocationQuery>, effect: 
             session_id,
             request_id,
             decision,
-        } => client
+        } => match client
             .reply_permission(&session_id, &request_id, decision, None)
             .await
-            .map_or_else(|error| failed(error.to_string()), |()| Msg::ActionCompleted),
+        {
+            Ok(()) => Msg::ActionCompleted,
+            Err(error) => failed_in(session_id, error.to_string()),
+        },
         Effect::ReplyForm {
             session_id,
             form_id,
             answer,
-        } => client
-            .reply_form(&session_id, &form_id, answer)
-            .await
-            .map_or_else(|error| failed(error.to_string()), |()| Msg::ActionCompleted),
+        } => match client.reply_form(&session_id, &form_id, answer).await {
+            Ok(()) => Msg::ActionCompleted,
+            Err(error) => failed_in(session_id, error.to_string()),
+        },
         Effect::CancelForm {
             session_id,
             form_id,
-        } => client
-            .cancel_form(&session_id, &form_id)
-            .await
-            .map_or_else(|error| failed(error.to_string()), |()| Msg::ActionCompleted),
+        } => match client.cancel_form(&session_id, &form_id).await {
+            Ok(()) => Msg::ActionCompleted,
+            Err(error) => failed_in(session_id, error.to_string()),
+        },
         // The runtime performs these before effects reach this edge.
         Effect::SetScreen { .. }
         | Effect::Quit
@@ -1416,7 +1419,17 @@ pub fn expand_dir(dir: &str, var: impl Fn(&str) -> Option<String>) -> Result<Str
 }
 
 fn failed(message: String) -> Msg {
-    Msg::ActionFailed { message }
+    Msg::ActionFailed {
+        session_id: None,
+        message,
+    }
+}
+
+fn failed_in(session_id: String, message: String) -> Msg {
+    Msg::ActionFailed {
+        session_id: Some(session_id),
+        message,
+    }
 }
 
 fn read_failed(error: plasma_protocol::Error) -> Msg {

@@ -258,6 +258,7 @@ fn failed_optimistic_goal_edit_allows_an_equal_time_reload() -> Test {
     update(
         &mut state,
         Msg::ActionFailed {
+            session_id: None,
             message: "PATCH failed".into(),
         },
     );

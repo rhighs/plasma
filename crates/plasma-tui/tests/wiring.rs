@@ -349,6 +349,37 @@ async fn unknown_session_receipt_lookup_is_an_http_failure() -> Test {
     Ok(())
 }
 
+#[tokio::test]
+async fn a_failed_reply_names_the_session_that_asked() -> Test {
+    for effect in [
+        Effect::ReplyPermission {
+            session_id: "ses_child".into(),
+            request_id: "per_1".into(),
+            decision: plasma_protocol::PermissionReply::Once,
+        },
+        Effect::ReplyForm {
+            session_id: "ses_child".into(),
+            form_id: "frm_1".into(),
+            answer: Default::default(),
+        },
+        Effect::CancelForm {
+            session_id: "ses_child".into(),
+            form_id: "frm_1".into(),
+        },
+    ] {
+        let (url, handle) =
+            serve_responses(vec![("400 Bad Request", json!({"message": "rejected"}))])?;
+        let client = Client::new(Endpoint::parse(&url)?)?;
+        let msg = execute(&client, None, effect).await;
+        assert!(
+            matches!(&msg, Msg::ActionFailed { session_id: Some(id), .. } if id == "ses_child"),
+            "{msg:?}"
+        );
+        recorded(handle)?;
+    }
+    Ok(())
+}
+
 #[test]
 fn mutations_are_ordered_and_reads_interrupts_and_local_effects_are_not() {
     use plasma_tui::wiring::is_ordered;

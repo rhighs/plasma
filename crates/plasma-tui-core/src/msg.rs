@@ -312,8 +312,10 @@ pub enum Msg {
     },
     /// An effect completed without changing state.
     ActionCompleted,
-    /// An effect failed; the reason is appended beside the transcript.
+    /// An effect failed; the reason is appended beside the transcript, of
+    /// `session_id` when the effect belonged to one other than the active.
     ActionFailed {
+        session_id: Option<String>,
         message: String,
     },
 

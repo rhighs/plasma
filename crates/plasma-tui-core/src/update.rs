@@ -853,8 +853,11 @@ fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             warn(state, &error);
             Vec::new()
         }
-        Msg::ActionFailed { message } => {
-            let Some(session_id) = state.active_session.clone() else {
+        Msg::ActionFailed {
+            session_id,
+            message,
+        } => {
+            let Some(session_id) = session_id.or_else(|| state.active_session.clone()) else {
                 return Vec::new();
             };
             let now = state.connection.now();
