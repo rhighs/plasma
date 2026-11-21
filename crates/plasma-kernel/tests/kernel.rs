@@ -5887,12 +5887,7 @@ async fn a_scheduled_start_that_fails_is_recorded_once_instead_of_retried_silent
     let e = env()?;
     let (url, _) = serve(vec![text("a")]).await?;
     let k = Kernel::open(&e.data, stem_cfg(&e, &url)?)?;
-    stem_file(
-        &e,
-        "badmodel",
-        "schedule: * * * * *\nmodel: nope/x\n",
-        300,
-    )?;
+    stem_file(&e, "badmodel", "schedule: * * * * *\nmodel: nope/x\n", 300)?;
     let now = now_ms();
     assert!(k.stem_tick(now).await.is_empty());
     assert!(k.stem_tick(now).await.is_empty());
