@@ -1543,13 +1543,14 @@ mod tests {
         };
         started.await.unwrap();
         call.abort();
-        assert!(call.await.unwrap_err().is_cancelled());
+        assert!(call.await.is_err_and(|e| e.is_cancelled()));
         assert_eq!(app.slots.available_permits(), 0);
         end.send(()).unwrap();
-        tokio::time::timeout(Duration::from_secs(10), app.slots.acquire())
+        let permit = tokio::time::timeout(Duration::from_secs(10), app.slots.acquire())
             .await
             .unwrap()
             .unwrap();
+        drop(permit);
         k.shutdown().await;
     }
 
