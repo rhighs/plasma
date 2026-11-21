@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use plasma_kernel::{Config, Kernel, NewSession, Signal, kind};
+use plasma_kernel::{Admission, Config, Kernel, NewSession, Signal, kind};
 use plasma_provider::{Auth, Cell, Model, Reasoning, Wire};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -194,12 +194,40 @@ async fn interrupted_summary_leaves_steering_for_the_next_turn() -> Test {
                 .to_string()
                 .contains("keep this queued")
         );
-        assert!(
+        let sent: usize = bodies
+            .iter()
+            .map(|b| {
+                b["messages"]
+                    .to_string()
+                    .matches("keep this queued")
+                    .count()
+            })
+            .sum();
+        assert_eq!(sent, 1, "the steering text reaches the provider once");
+        assert_eq!(
             bodies[2]["messages"]
                 .to_string()
-                .contains("keep this queued")
+                .matches("keep this queued")
+                .count(),
+            1
         );
     }
+    assert_eq!(
+        k.prompt_files(&sid, "steer", "keep this queued", vec![], true)
+            .await?,
+        Admission::Duplicate,
+        "a resend of the consumed steering is not admitted again"
+    );
+    assert!(!k.running(&sid));
+    assert_eq!(bodies.lock().unwrap().len(), 3);
+    let msgs = k.reader().await?.messages(&sid)?.val;
+    let stored = msgs
+        .iter()
+        .filter(|m| m.role == "user")
+        .flat_map(|m| &m.parts)
+        .filter(|p| p.data["text"] == "keep this queued")
+        .count();
+    assert_eq!(stored, 1, "the steering is stored once");
     k.shutdown().await;
     Ok(())
 }
