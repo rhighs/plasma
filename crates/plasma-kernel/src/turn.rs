@@ -144,7 +144,7 @@ impl From<&Error> for FailureCause {
             return Self {
                 r#type: "execution",
                 message: error.to_string(),
-                retryable: false,
+                retryable: matches!(error, Error::Unavailable(_)),
                 status: None,
             };
         };
@@ -690,7 +690,7 @@ impl Kernel {
     /// step and its compaction share as the cached prefix.
     pub(crate) fn prefix(&self, s0: &Session) -> Result<(String, Vec<Tool>)> {
         let defs = self.agent_defs(Path::new(&s0.directory));
-        let def = session_agent(&defs, s0)?;
+        let def = self.session_agent(&defs, s0)?;
         let allows = |n: &str| def.is_none_or(|d| d.allows(n));
         let unattended = self.in_stem_run(s0);
         let mut tools: Vec<Tool> = plasma_tools::all_with(&self.inner.cfg.web)
@@ -762,7 +762,7 @@ impl Kernel {
             system.push_str(&extra);
         }
         if let Some(d) = def {
-            tools.retain(|t| !d.deny.contains(&t.name));
+            tools.retain(|t| !d.denies(&t.name));
         }
         if self.cascade_child(&s0.id)? {
             tools.retain(|t| crate::cascade::allowed(&t.name));
@@ -1299,7 +1299,8 @@ impl Kernel {
                 .session(sid)
                 .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?;
             let defs = self.agent_defs(Path::new(&session.directory));
-            let def = session_agent(&defs, &session)
+            let def = self
+                .session_agent(&defs, &session)
                 .map_err(|e| plasma_tools::Error::Denied(e.to_string()))?;
             if def.is_some_and(|d| !d.allows(session_errors::NAME)) {
                 return Err(plasma_tools::Error::Denied(
@@ -1895,18 +1896,31 @@ impl Kernel {
     }
 }
 
-/// The definition a subagent session runs under. An agent type that is no
-/// longer defined is an error: running it would drop its tool limits.
-fn session_agent<'a>(defs: &'a [agent::Def], s: &Session) -> Result<Option<&'a agent::Def>> {
-    let Some(name) = s.parent_id.as_ref().and(s.agent.as_deref()) else {
-        return Ok(None);
-    };
-    match agent::find(defs, name) {
-        Some(d) => Ok(Some(d)),
-        None if name == crate::task::DEFAULT => Ok(None),
-        None => Err(Error::Agent(format!(
-            "agent type `{name}` is not defined, so its tool limits cannot apply; define it again or start a new session"
-        ))),
+impl Kernel {
+    /// The definition a subagent session runs under. An agent type that is no
+    /// longer defined is an error: running it would drop its tool limits. When
+    /// a plugin list could not be read the type may only be missing for now,
+    /// and the error is one to retry.
+    fn session_agent<'a>(
+        &self,
+        defs: &'a [agent::Def],
+        s: &Session,
+    ) -> Result<Option<&'a agent::Def>> {
+        let Some(name) = s.parent_id.as_ref().and(s.agent.as_deref()) else {
+            return Ok(None);
+        };
+        match agent::find(defs, name) {
+            Some(d) => Ok(Some(d)),
+            None if name == crate::task::DEFAULT => Ok(None),
+            None if self.index(Path::new(&s.directory)).incomplete => {
+                Err(Error::Unavailable(format!(
+                    "agent type `{name}` is unavailable: a plugin list could not be read just now; try again"
+                )))
+            }
+            None => Err(Error::Agent(format!(
+                "agent type `{name}` is not defined, so its tool limits cannot apply; define it again or start a new session"
+            ))),
+        }
     }
 }
 

@@ -25,6 +25,9 @@ const DEPTH: usize = 4;
 /// past them it stops with a warning.
 const MAX_FILE: u64 = 1024 * 1024;
 const MAX_ENTRIES: usize = 20_000;
+/// A folder listing longer than this is skipped whole: a cut of an unsorted
+/// listing would keep an arbitrary subset.
+const MAX_LISTED: usize = 5_000;
 const MAX_FILES: usize = 4_000;
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -115,6 +118,9 @@ pub struct Scan {
     pub warnings: Vec<String>,
     /// Plugin agents, each with the position of the skill whose folder holds it.
     pub agents: Vec<(Option<usize>, Def)>,
+    /// A source that may hold more skills and agents could not be read, so
+    /// something missing may only be missing for now.
+    pub incomplete: bool,
     /// Everything the scan read or probed; an index built from it is current
     /// while none of them changed. Empty means never cached.
     pub stamps: Vec<(PathBuf, Stamp)>,
@@ -131,6 +137,8 @@ pub struct Index {
     pub warnings: Vec<String>,
     /// The agent types plugins ship, named `<plugin>:<agent>`.
     pub agents: Vec<Def>,
+    /// See [`Scan::incomplete`].
+    pub incomplete: bool,
     stamps: Vec<(PathBuf, Stamp)>,
 }
 
@@ -173,6 +181,7 @@ pub fn build(dir: &Path, load: Load) -> Index {
 pub fn index(scan: Scan) -> Index {
     let mut idx = Index {
         warnings: scan.warnings,
+        incomplete: scan.incomplete,
         stamps: scan.stamps,
         ..Index::default()
     };
@@ -226,8 +235,11 @@ pub fn discover(dir: &Path) -> Scan {
 }
 
 /// Reads every skill root for a session in `dir`, with `home` as the home
-/// directory: personal skills (`.plasma` before `.claude`), project skills
-/// from `dir` up to the repository root, commands, then plugins.
+/// directory. What you own is read first, so the limits a scan shares cannot
+/// be spent by a repository on its own skills before yours: personal skills
+/// (`.plasma` before `.claude`), personal commands, plugins, then project
+/// skills and commands from `dir` up to the repository root. The result is
+/// ranked skills before commands before plugin parts, personal before project.
 pub fn scan(home: &Path, dir: &Path) -> Scan {
     let mut w = Walk::default();
     let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_owned());
@@ -236,39 +248,36 @@ pub fn scan(home: &Path, dir: &Path) -> Scan {
     for r in &personal {
         w.skills(&r.join("skills"), Origin::Global);
     }
-    for p in &projects {
-        for r in [".plasma", ".claude"] {
-            w.skills(&p.join(r).join("skills"), Origin::Project);
-        }
-    }
     for r in &personal {
         w.commands(&r.join("commands"), Origin::Global);
     }
-    for p in &projects {
-        for r in [".plasma", ".claude"] {
-            w.commands(&p.join(r).join("commands"), Origin::Project);
-        }
-    }
-    w.found.append(&mut w.bundles);
     w.plasma_plugins(&personal[0].join("plugins"));
     w.installed(
         &personal[1].join("plugins/installed_plugins.json"),
         &personal[1].join("settings.json"),
         &dir,
     );
-    Scan {
-        found: w.found,
-        warnings: w.warnings,
-        agents: w.agents,
-        stamps: w.stamps,
+    for p in &projects {
+        for r in [".plasma", ".claude"] {
+            w.skills(&p.join(r).join("skills"), Origin::Project);
+        }
     }
+    for p in &projects {
+        for r in [".plasma", ".claude"] {
+            w.commands(&p.join(r).join("commands"), Origin::Project);
+        }
+    }
+    w.ranked()
 }
 
 #[derive(Default)]
 struct Walk {
     found: Vec<Found>,
-    /// Components of plugin-shaped skill folders; they rank with plugins.
-    bundles: Vec<Found>,
+    /// Parallel to `found`: its rank (0 personal skills, 1 project skills, 2
+    /// personal and 3 project commands, 4 parts of plugin-shaped skill folders,
+    /// 5 Plasma plugins, 6 Claude Code plugins).
+    tiers: Vec<u8>,
+    incomplete: bool,
     warnings: Vec<String>,
     agents: Vec<(Option<usize>, Def)>,
     stamps: Vec<(PathBuf, Stamp)>,
@@ -282,6 +291,43 @@ struct Walk {
 }
 
 impl Walk {
+    fn push(&mut self, f: Found, tier: u8) -> usize {
+        self.found.push(f);
+        self.tiers.push(tier);
+        self.found.len() - 1
+    }
+
+    /// The scan with `found` in rank order (stable within a rank) and every
+    /// position that points into it moved along.
+    fn ranked(self) -> Scan {
+        let mut order: Vec<usize> = (0..self.found.len()).collect();
+        order.sort_by_key(|&i| (self.tiers[i], i));
+        let mut at = vec![0; order.len()];
+        for (new, &old) in order.iter().enumerate() {
+            at[old] = new;
+        }
+        let mut slots: Vec<Option<Found>> = self.found.into_iter().map(Some).collect();
+        let found = order
+            .iter()
+            .filter_map(|&i| slots[i].take())
+            .map(|mut f| {
+                f.owner = f.owner.map(|o| at[o]);
+                f
+            })
+            .collect();
+        Scan {
+            found,
+            warnings: self.warnings,
+            agents: self
+                .agents
+                .into_iter()
+                .map(|(o, d)| (o.map(|o| at[o]), d))
+                .collect(),
+            incomplete: self.incomplete,
+            stamps: self.stamps,
+        }
+    }
+
     fn warn(&mut self, msg: String) {
         self.warnings.push(msg);
     }
@@ -297,14 +343,25 @@ impl Walk {
         let Ok(rd) = std::fs::read_dir(dir) else {
             return Vec::new();
         };
+        let mut paths: Vec<_> = rd
+            .flatten()
+            .take(MAX_LISTED + 1)
+            .map(|e| e.path())
+            .collect();
+        if paths.len() > MAX_LISTED {
+            self.warn(format!(
+                "{}: over {MAX_LISTED} entries; skipped",
+                dir.display()
+            ));
+            return Vec::new();
+        }
+        paths.sort();
         let left = MAX_ENTRIES.saturating_sub(self.entries);
-        let mut paths: Vec<_> = rd.flatten().take(left + 1).map(|e| e.path()).collect();
         if paths.len() > left {
             paths.truncate(left);
             self.cap();
         }
         self.entries += paths.len();
-        paths.sort();
         paths
     }
 
@@ -385,7 +442,6 @@ impl Walk {
                 self.stamps.push((p.clone(), stamp(&p)));
                 shaped |= p.is_dir();
             }
-            let at = self.found.len();
             let plugin = shaped.then(|| plugin_name(&name)).flatten();
             if let Some(p) = &plugin {
                 s.plugin = Some(Plugin {
@@ -393,9 +449,10 @@ impl Walk {
                     root: d.clone(),
                 });
             }
-            self.found.push(Found::new(s, origin));
+            let tier = if origin == Origin::Global { 0 } else { 1 };
+            let at = self.push(Found::new(s, origin), tier);
             if let Some(p) = plugin {
-                self.components(&Plugin { name: p, root: d }, Some(at));
+                self.components(&Plugin { name: p, root: d }, Some(at), 4);
             }
         }
     }
@@ -419,8 +476,9 @@ impl Walk {
 
     /// `<dir>/**.md`: a command named for its path, `/` read as `:`.
     fn commands(&mut self, dir: &Path, origin: Origin) {
+        let tier = if origin == Origin::Global { 2 } else { 3 };
         for (_, s) in self.command_files("", dir, 0) {
-            self.found.push(Found::new(s, origin));
+            self.push(Found::new(s, origin), tier);
         }
     }
 
@@ -472,18 +530,14 @@ impl Walk {
 
     /// The skills, commands and root skill of a plugin; `owner` is the skill
     /// whose folder is the plugin, when it is one.
-    fn components(&mut self, plugin: &Plugin, owner: Option<usize>) {
+    fn components(&mut self, plugin: &Plugin, owner: Option<usize>, tier: u8) {
         let root = &plugin.root;
         let add = |w: &mut Self, mut s: Skill, bare: Vec<String>| {
             s.plugin = Some(plugin.clone());
             let mut f = Found::new(s, Origin::Plugin);
             f.bare = bare;
             f.owner = owner;
-            if owner.is_some() {
-                w.bundles.push(f);
-            } else {
-                w.found.push(f);
-            }
+            w.push(f, tier);
         };
         if owner.is_none()
             && let Some(src) = self.read(&root.join("SKILL.md"))
@@ -541,11 +595,11 @@ impl Walk {
                 .and_then(|n| n.to_str())
                 .unwrap_or_default()
                 .to_owned();
-            self.plugin(&d, &hint);
+            self.plugin(&d, &hint, 5);
         }
     }
 
-    fn plugin(&mut self, root: &Path, hint: &str) {
+    fn plugin(&mut self, root: &Path, hint: &str, tier: u8) {
         if !root.is_dir() || !root.canonicalize().is_ok_and(|c| self.seen.insert(c)) {
             return;
         }
@@ -562,13 +616,14 @@ impl Walk {
             name,
             root: root.to_owned(),
         };
-        self.components(&plugin, None);
+        self.components(&plugin, None, tier);
     }
 
     /// The plugins Claude Code installed, from its `installed_plugins.json`;
     /// a project or local install counts only inside its project.
     fn installed(&mut self, file: &Path, settings: &Path, dir: &Path) {
         let Some(text) = self.read(file) else {
+            self.incomplete |= file.exists();
             return;
         };
         let off: HashSet<String> = self
@@ -585,10 +640,12 @@ impl Walk {
         let warn = |w: &mut Self, why: &str| w.warnings.push(format!("{}: {why}", file.display()));
         let Ok(v) = serde_json::from_str::<Value>(&text) else {
             warn(self, "not valid JSON; Claude Code plugins skipped");
+            self.incomplete = true;
             return;
         };
         let Some(plugins) = v.get("plugins").and_then(Value::as_object) else {
             warn(self, "no `plugins` object; Claude Code plugins skipped");
+            self.incomplete = true;
             return;
         };
         for (key, entry) in plugins {
@@ -611,7 +668,7 @@ impl Walk {
                 e.get("installPath")?.as_str().map(PathBuf::from)
             });
             match path {
-                Some(p) => self.plugin(&p, key.split('@').next().unwrap_or(key)),
+                Some(p) => self.plugin(&p, key.split('@').next().unwrap_or(key), 6),
                 None => warn(self, &format!("`{key}` has no installPath; skipped")),
             }
         }

@@ -817,3 +817,108 @@ fn a_long_description_is_capped_at_1536_characters() -> Test {
     assert_eq!(line.chars().count(), "- a: ".len() + 1536);
     Ok(())
 }
+
+#[test]
+fn what_you_own_is_read_before_a_repository_can_use_up_the_scan_limits() -> Test {
+    let t = Tree::new()?;
+    t.file(
+        "home/.claude/skills/mine/SKILL.md",
+        "---\ndescription: mine\n---\nM",
+    )?;
+    t.file("home/.claude/commands/own.md", "O")?;
+    t.file("repo/.git/HEAD", "")?;
+    let cmds = t.root.join("repo/.claude/commands");
+    std::fs::create_dir_all(&cmds)?;
+    for i in 0..4_100 {
+        std::fs::write(cmds.join(format!("c{i:04}.md")), "C")?;
+    }
+    let idx = t.index(&t.root.join("repo"));
+    let n = names(&idx);
+    assert!(n.contains(&"mine") && n.contains(&"own"), "{n:?}");
+    let kept: Vec<&str> = n.iter().copied().filter(|n| n.starts_with('c')).collect();
+    assert_eq!(kept.len(), 3_998);
+    let first: Vec<String> = (0..kept.len()).map(|i| format!("c{i:04}")).collect();
+    assert_eq!(kept, first, "the cut keeps the first names, in order");
+    assert!(
+        idx.warnings.iter().any(|w| w.contains("size limit")),
+        "{:?}",
+        idx.warnings
+    );
+    Ok(())
+}
+
+#[test]
+fn a_folder_over_the_listing_limit_is_skipped_whole() -> Test {
+    let t = Tree::new()?;
+    t.file("home/.claude/commands/own.md", "O")?;
+    t.file("repo/.git/HEAD", "")?;
+    let cmds = t.root.join("repo/.claude/commands");
+    std::fs::create_dir_all(&cmds)?;
+    for i in 0..5_001 {
+        std::fs::write(cmds.join(format!("x{i}.md")), "X")?;
+    }
+    let idx = t.index(&t.root.join("repo"));
+    assert_eq!(names(&idx), ["review", "init", "own"]);
+    assert!(
+        idx.warnings.iter().any(|w| w.contains("over 5000 entries")),
+        "{:?}",
+        idx.warnings
+    );
+    Ok(())
+}
+
+#[test]
+fn an_unreadable_plugin_list_marks_the_index_incomplete() -> Test {
+    let t = Tree::new()?;
+    assert!(!t.index(&t.root).incomplete);
+    installed(&t, "{")?;
+    assert!(t.index(&t.root).incomplete);
+    installed(&t, "{\"plugins\":{}}")?;
+    assert!(!t.index(&t.root).incomplete);
+    Ok(())
+}
+
+#[test]
+fn a_scoped_or_prefix_disallowed_tool_takes_away_the_whole_tool_or_server() -> Test {
+    let t = Tree::new()?;
+    t.file(
+        "home/.claude/skills/kit/SKILL.md",
+        "---\ndescription: kit\n---\nK",
+    )?;
+    t.file(
+        "home/.claude/skills/kit/agents/a.md",
+        "---\nname: a\ndescription: A\ndisallowedTools: Bash(rm *, git push), Write(*.md), mcp__srv, mcp__Other__*, WebFetch\n---\nA.",
+    )?;
+    t.file(
+        "home/.claude/skills/kit/agents/b.md",
+        "---\nname: b\ndescription: B\ntools: Read, Bash\ndisallowedTools:\n  - Bash(rm *)\n  - mcp__srv__danger\n---\nB.",
+    )?;
+    let idx = t.index(&t.root);
+    let find = |n: &str| idx.agents.iter().find(|d| d.name == n).ok_or(n.to_owned());
+    let a = find("kit:a")?;
+    for gone in [
+        "shell",
+        "write",
+        "web_fetch",
+        "mcp__srv__x",
+        "mcp__srv__y",
+        "mcp__other__z",
+        "mcp__Other__z",
+    ] {
+        assert!(a.denies(gone) && !a.allows(gone), "{gone} in {:?}", a.deny);
+    }
+    for kept in [
+        "read",
+        "edit",
+        "mcp__srvx__x",
+        "mcp__srv2__x",
+        "mcp__third__x",
+    ] {
+        assert!(!a.denies(kept) && a.allows(kept), "{kept}");
+    }
+    let b = find("kit:b")?;
+    assert!(b.denies("shell") && b.denies("mcp__srv__danger"));
+    assert!(!b.denies("mcp__srv__ok"));
+    assert!(b.allows("read") && !b.allows("shell") && !b.allows("edit"));
+    Ok(())
+}

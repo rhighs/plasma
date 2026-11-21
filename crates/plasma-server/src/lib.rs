@@ -295,7 +295,7 @@ impl From<plasma_kernel::Error> for ApiErr {
             E::UnknownSession(_) | E::UnknownCommand(_) => 404,
             E::NoModel(_) | E::Invalid(_) | E::Agent(_) => 400,
             E::QueueFull(_) | E::Busy(_) => 409,
-            E::Stopped => 503,
+            E::Stopped | E::Unavailable(_) => 503,
             E::Store(_) | E::Provider(_) | E::Config(_) | E::ShellStart(_) => 500,
         };
         Self(status, e.to_string())

@@ -5928,11 +5928,11 @@ async fn a_plugin_agents_disallowed_tools_are_taken_away_and_a_missing_one_fails
     std::fs::create_dir_all(&agents)?;
     std::fs::write(
         agents.join("ro.md"),
-        "---\nname: ro\ndescription: Reads\ndisallowedTools: Bash, Write, Edit\n---\nLook only.",
+        "---\nname: ro\ndescription: Reads\ndisallowedTools: Bash(rm -rf *, git push), Write(*.md), Edit\n---\nLook only.",
     )?;
     std::fs::write(
         agents.join("pick.md"),
-        "---\nname: pick\ntools: Read, Bash\ndisallowedTools:\n  - bash\n---\nPick.",
+        "---\nname: pick\ntools: Read, Bash\ndisallowedTools:\n  - Bash(rm *)\n---\nPick.",
     )?;
     let (url, bodies) = serve(vec![text("a"), text("b")]).await?;
     let (k, _, mut rx) = open(&e, cfg(&e.data, &url)).await?;
@@ -5961,11 +5961,53 @@ async fn a_plugin_agents_disallowed_tools_are_taken_away_and_a_missing_one_fails
     assert_eq!(done.data["reason"], "failed");
     let err = done.data["error"].as_str().unwrap_or_default();
     assert!(err.contains("`kit:gone` is not defined"), "{err}");
+    assert_eq!(done.data["retryable"], false);
     assert_eq!(
         bodies_of(&bodies)?.len(),
         2,
         "no request goes out without its limits"
     );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_plugin_list_unreadable_just_now_makes_a_resumed_agent_retryable_not_failed_for_good()
+-> Test {
+    let e = env()?;
+    let plugin = e.work.join("home/.claude/plugins/cache/m/kit/1.0");
+    std::fs::create_dir_all(plugin.join("agents"))?;
+    std::fs::create_dir_all(plugin.join(".claude-plugin"))?;
+    std::fs::write(
+        plugin.join(".claude-plugin/plugin.json"),
+        "{\"name\":\"kit\"}",
+    )?;
+    std::fs::write(
+        plugin.join("agents/ro.md"),
+        "---\nname: ro\ndescription: Reads\ndisallowedTools: Bash(rm *)\n---\nLook only.",
+    )?;
+    let list = e.work.join("home/.claude/plugins/installed_plugins.json");
+    let good = format!(
+        "{{\"plugins\":{{\"kit@m\":[{{\"scope\":\"user\",\"installPath\":{plugin:?}}}]}}}}"
+    );
+    std::fs::write(&list, &good)?;
+    let (url, bodies) = serve(vec![text("ok")]).await?;
+    let (k, _, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    let ro = child_with(&k, &e, "kit:ro").await?;
+
+    std::fs::write(&list, "{")?;
+    k.prompt(&ro, "r1", "go").await?;
+    let done = until_in(&mut rx, &ro, kind::TURN_FINISHED).await?;
+    assert_eq!(done.data["reason"], "failed");
+    assert_eq!(done.data["retryable"], true);
+    let err = done.data["error"].as_str().unwrap_or_default();
+    assert!(err.contains("try again"), "{err}");
+    assert!(bodies_of(&bodies)?.is_empty());
+
+    std::fs::write(&list, &good)?;
+    turn(&k, &mut rx, &ro, "r2", "go").await?;
+    let b = bodies_of(&bodies)?;
+    assert!(!tool_names(&b[0]).contains(&"shell".to_owned()));
     k.shutdown().await;
     Ok(())
 }

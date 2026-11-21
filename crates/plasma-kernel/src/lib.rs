@@ -126,6 +126,9 @@ pub enum Error {
     Invalid(String),
     /// An unknown agent type or task.
     Agent(String),
+    /// Something that is missing may only be missing for now; trying again can
+    /// work.
+    Unavailable(String),
     /// No skill or command by this name.
     UnknownCommand(String),
     /// An explicit background shell did not detach.
@@ -142,7 +145,9 @@ impl fmt::Display for Error {
             Self::UnknownSession(id) => write!(f, "unknown session {id}"),
             Self::QueueFull(id) => write!(f, "prompt queue is full for session {id}"),
             Self::Busy(id) => write!(f, "session {id} is running a turn"),
-            Self::Config(msg) | Self::Invalid(msg) | Self::Agent(msg) => f.write_str(msg),
+            Self::Config(msg) | Self::Invalid(msg) | Self::Agent(msg) | Self::Unavailable(msg) => {
+                f.write_str(msg)
+            }
             Self::UnknownCommand(n) => write!(f, "no command or skill named {n}"),
             Self::ShellStart(e) => write!(f, "background shell: {e}"),
             Self::Stopped => f.write_str("kernel is shut down"),

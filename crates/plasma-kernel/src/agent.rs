@@ -69,8 +69,21 @@ impl Def {
     pub fn allows(&self, tool: &str) -> bool {
         self.tools
             .as_ref()
-            .is_none_or(|t| t.iter().any(|n| n == tool))
-            && !self.deny.iter().any(|n| n == tool)
+            .is_none_or(|t| t.iter().any(|n| n.eq_ignore_ascii_case(tool)))
+            && !self.denies(tool)
+    }
+
+    /// Whether `tool` is taken away: named in `deny`, or an MCP tool of a
+    /// server that `mcp__<server>` in `deny` names.
+    pub fn denies(&self, tool: &str) -> bool {
+        self.deny.iter().any(|d| {
+            d.eq_ignore_ascii_case(tool)
+                || (d.starts_with(plasma_mcp::PREFIX)
+                    && tool
+                        .get(..d.len())
+                        .is_some_and(|h| h.eq_ignore_ascii_case(d))
+                    && tool[d.len()..].starts_with("__"))
+        })
     }
 }
 
@@ -126,7 +139,7 @@ pub fn parse(src: &str) -> Option<Def> {
         {
             match list {
                 "tools" => tools.get_or_insert_with(Vec::new).extend(tool(item)),
-                _ => deny.extend(tool(item)),
+                _ => deny.extend(denied(item)),
             }
             continue;
         }
@@ -150,11 +163,7 @@ pub fn parse(src: &str) -> Option<Def> {
             }
             "disallowedTools" | "disallowed-tools" if v.is_empty() => list = "deny",
             "disallowedTools" | "disallowed-tools" => {
-                deny = v
-                    .trim_matches(['[', ']'])
-                    .split(',')
-                    .filter_map(tool)
-                    .collect();
+                deny = items(v).iter().filter_map(|i| denied(i)).collect();
             }
             _ => {}
         }
@@ -179,6 +188,37 @@ pub(crate) fn claude_tool(name: &str) -> String {
         other => other,
     }
     .to_owned()
+}
+
+/// The entries of a comma list; a comma inside parentheses stays in its entry.
+fn items(v: &str) -> Vec<String> {
+    let mut out = vec![String::new()];
+    let mut depth = 0u32;
+    for c in v.trim().trim_matches(['[', ']']).chars() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                out.push(String::new());
+                continue;
+            }
+            _ => {}
+        }
+        if let Some(last) = out.last_mut() {
+            last.push(c);
+        }
+    }
+    out
+}
+
+/// A `disallowedTools` entry takes a whole tool away: a scoped one such as
+/// `Bash(rm *)` names the tool, and `mcp__srv` or `mcp__srv__*` an MCP server.
+fn denied(item: &str) -> Option<String> {
+    let name = tool(item.split('(').next().unwrap_or(item))?;
+    if !name.starts_with(plasma_mcp::PREFIX) {
+        return Some(name);
+    }
+    Some(name.trim_end_matches('*').trim_end_matches('_').to_owned())
 }
 
 fn tool(s: &str) -> Option<String> {
