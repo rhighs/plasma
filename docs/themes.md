@@ -6,7 +6,7 @@ Two independent tiers adapt Console to the terminal: a **colour tier** and a **g
 
 ## Semantic roles
 
-Colour carries state only. The one identity hue is the user's own prompt, so it stays findable when scrolling back.
+Colour carries state, with one exception: your own prompt has its own hue so it stays findable when you scroll back.
 
 | Role (`TextRole`) | Truecolor | 16-colour | Used for |
 |---|---|---|---|
