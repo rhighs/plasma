@@ -112,7 +112,7 @@ Guidelines applied: `general/rust` (`GEN-RS-001`–`GEN-RS-020`),
 
 Kept: 86 of 94 operations.
 
-`plasma skill approve <folder>` approves a project skill locally, without an HTTP operation.
+`command.list` carries one entry per name a user can run, aliases included. `skill.list` entries add `args` (the argument hint), `plugin`, `userInvocable` and the `plugin` scope.
 
 `session.message.list` accepts `limit`, `order`, and `cursor`. Omit `cursor` on
 the first request. To continue, pass the opaque `cursor.next` value unchanged as

@@ -113,11 +113,11 @@ A turn runs steps until the model stops; one step is one model call (`crates/pla
 
 ## Skills (Rust)
 
-`plasma_kernel::skill` parses and expands `SKILL.md`. `skills` discovers [skill folders](settings.md#skills) under `~/.plasma/skills` and the repository's `.plasma/skills`. It indexes built-in skills first, then global skills, then project skills with matching local approval. An earlier command takes precedence over a project skill with the same name.
+`plasma_kernel::skill` parses and expands `SKILL.md`. `skills` scans the [skill roots](settings.md#skills) (personal, project, commands, plugins) and `build` turns the scan into an index: built-in skills, then each source in precedence order, a name an earlier skill owns skipping the later one, aliases and bare plugin names going only to names nothing else uses. A scan records every file and folder it read; `Kernel::skills` keeps the index per session directory and rebuilds it only when one of them changed. Plugin agents ride along in the index and join `Kernel::agent_defs`.
 
-- `session.command` resolves the skill at admission and queues it like a prompt (`prompt.queued` carries `command: {name, args}`, so a restart requeues it). It never steers a running turn. The kernel checks availability again before expanding a queued skill, so a bundle change while it waits still requires reapproval.
-- At turn start the typed `/name args` is the user message. The skill's `` !`cmd` `` lines, found in its raw text before substitution, run as `shell` calls under the session's rules, then the expansion is appended as a synthetic user message with `metadata.source = "skill"`. A failed command fails the turn before the model runs.
-- With `[skills] model = true` and at least one model-loadable skill, the `skill` tool joins the cached prefix; otherwise the prefix is byte-identical to a kernel without skills.
+- `session.command` resolves the skill (by name or alias, ignoring case, user-invocable only) at admission and queues it like a prompt (`prompt.queued` carries `command: {name, args}` with the canonical name, so a restart requeues it). It never steers a running turn. The kernel resolves the name again when the queued skill expands.
+- At turn start the typed `/name args` is the user message. The skill's inline commands, found in its raw text before substitution, run as `shell` calls under the session's rules in a context that never asks (a call that would ask is refused), then the expansion is appended as a synthetic user message with `metadata.source = "skill"`. A refused or failed command fails the turn before the model runs. `allowed-tools` adds allow rules that live in the session's run until its turn ends.
+- With `[skills] model = true` and at least one model-loadable skill, the `skill` tool joins the cached prefix; its description lists the skills within 1% of the model's context window. Otherwise the prefix is byte-identical to a kernel without skills. The tool runs the same expansion and the same non-prompting commands.
 
 ## Rust server and `plasma` (Rust)
 
