@@ -188,24 +188,34 @@ pub async fn serve(
         let app = Arc::clone(&app);
         let stop = stop.clone();
         tokio::spawn(async move {
-            let svc = hyper::service::service_fn(move |req| {
-                let app = Arc::clone(&app);
-                async move { Ok::<_, Infallible>(dispatch(app, req).await) }
+            let kill = CancellationToken::new();
+            let svc = hyper::service::service_fn({
+                let kill = kill.clone();
+                move |req| {
+                    let app = Arc::clone(&app);
+                    let kill = kill.clone();
+                    async move { Ok::<_, Infallible>(dispatch(app, req, kill).await) }
+                }
             });
             let conn = hyper::server::conn::http1::Builder::new()
                 .serve_connection(TokioIo::new(sock), svc);
             tokio::select! {
                 _ = conn => {}
                 () = stop.cancelled() => {}
+                () = kill.cancelled() => {}
             }
         });
     }
 }
 
-async fn dispatch(app: Arc<App>, req: Request<Incoming>) -> Response<Body> {
+async fn dispatch(
+    app: Arc<App>,
+    req: Request<Incoming>,
+    kill: CancellationToken,
+) -> Response<Body> {
     let started = std::time::Instant::now();
     let mut operation = None;
-    let response = dispatch_request(app, req, &mut operation).await;
+    let response = dispatch_request(app, req, &mut operation, kill).await;
     log::debug!(target: "plasma_server::diagnostics", "{}", json!({"event": "request.finish", "operation": operation, "status": response.status().as_u16(), "elapsed_ms": started.elapsed().as_millis()}));
     response
 }
@@ -214,6 +224,7 @@ async fn dispatch_request(
     app: Arc<App>,
     req: Request<Incoming>,
     operation: &mut Option<&'static str>,
+    kill: CancellationToken,
 ) -> Response<Body> {
     let given = req
         .headers()
@@ -241,8 +252,8 @@ async fn dispatch_request(
             .map(str::parse::<i64>);
         return match after {
             Some(Err(_)) => error(400, "after must be an integer cursor"),
-            Some(Ok(a)) => events(app, Some(a)).await,
-            None => events(app, None).await,
+            Some(Ok(a)) => events(app, Some(a), kill).await,
+            None => events(app, None, kill).await,
         };
     }
     let declared = req
@@ -989,7 +1000,7 @@ fn asc(q: &Query) -> Result<bool, ApiErr> {
 /// durable events at or below the newest cursor it already sent. Anything it
 /// cannot deliver (a lagging subscriber, a failed read) becomes `stream.reset`
 /// and the client refetches.
-async fn events(app: Arc<App>, after: Option<i64>) -> Response<Body> {
+async fn events(app: Arc<App>, after: Option<i64>, kill: CancellationToken) -> Response<Body> {
     let mut rx = app.k.subscribe();
     let last = match after {
         Some(a) => a,
@@ -999,6 +1010,7 @@ async fn events(app: Arc<App>, after: Option<i64>) -> Response<Body> {
         },
     };
     let (tx, out) = mpsc::channel::<Bytes>(256);
+    let sink = Sink { tx, kill };
     let guard = Subscriber::new(&app.opts.clients);
     tokio::spawn(async move {
         let mut st = Stream {
@@ -1006,10 +1018,10 @@ async fn events(app: Arc<App>, after: Option<i64>) -> Response<Body> {
             ..Stream::default()
         };
         let connected = events::envelope("connected", "server.connected", 0, json!({}), None);
-        if tx.send(line(None, &connected)).await.is_err() {
+        if !sink.send(line(None, &connected)).await {
             return;
         }
-        if after.is_some() && !st.catch_up(&app, &tx).await {
+        if after.is_some() && !st.catch_up(&app, &sink).await {
             return;
         }
         loop {
@@ -1017,7 +1029,7 @@ async fn events(app: Arc<App>, after: Option<i64>) -> Response<Body> {
             let sig = tokio::select! {
                 r = rx.recv() => r,
                 () = tokio::time::sleep(HEARTBEAT) => {
-                    if tx.send(Bytes::from_static(b": ping\n\n")).await.is_err() {
+                    if !sink.send(Bytes::from_static(b": ping\n\n")).await {
                         return;
                     }
                     continue;
@@ -1029,7 +1041,7 @@ async fn events(app: Arc<App>, after: Option<i64>) -> Response<Body> {
                     }
                 } => {
                     for o in st.tr.flush(std::time::Instant::now()) {
-                        if tx.send(line(o.seq, &o.json)).await.is_err() {
+                        if !sink.send(line(o.seq, &o.json)).await {
                             return;
                         }
                     }
@@ -1040,7 +1052,9 @@ async fn events(app: Arc<App>, after: Option<i64>) -> Response<Body> {
                 Ok(s) => s,
                 Err(broadcast::error::RecvError::Lagged(_)) => {
                     let head = st.last;
-                    if !st.catch_up(&app, &tx).await || !reset(&tx, head, st.last).await {
+                    if !st.catch_up(&app, &sink).await
+                        || !sink.send(reset_frame(head, st.last)).await
+                    {
                         return;
                     }
                     continue;
@@ -1056,7 +1070,7 @@ async fn events(app: Arc<App>, after: Option<i64>) -> Response<Body> {
                     match st.read(&app, move |st, r| st.durable(r, &e)).await {
                         Some(Some(frames)) => frames,
                         Some(None) => {
-                            let _ = reset(&tx, st.last, st.last).await;
+                            sink.send(reset_frame(st.last, st.last)).await;
                             return;
                         }
                         None => return,
@@ -1070,7 +1084,7 @@ async fn events(app: Arc<App>, after: Option<i64>) -> Response<Body> {
                     .collect(),
             };
             for b in frames {
-                if tx.send(b).await.is_err() {
+                if !sink.send(b).await {
                     return;
                 }
             }
@@ -1100,8 +1114,31 @@ fn reset_frame(floor: i64, head: i64) -> Bytes {
     line(None, &v)
 }
 
-async fn reset(tx: &mpsc::Sender<Bytes>, floor: i64, head: i64) -> bool {
-    tx.send(reset_frame(floor, head)).await.is_ok()
+/// How long an event stream waits on a client that has stopped reading
+/// before it closes the connection and frees what the stream holds.
+#[cfg(not(test))]
+const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+#[cfg(test)]
+const WRITE_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// The write side of one event stream.
+struct Sink {
+    tx: mpsc::Sender<Bytes>,
+    kill: CancellationToken,
+}
+
+impl Sink {
+    /// False when the stream should end: the client is gone, or it did not
+    /// read for [`WRITE_TIMEOUT`] and its connection is now closed.
+    async fn send(&self, b: Bytes) -> bool {
+        match tokio::time::timeout(WRITE_TIMEOUT, self.tx.send(b)).await {
+            Ok(sent) => sent.is_ok(),
+            Err(_) => {
+                self.kill.cancel();
+                false
+            }
+        }
+    }
 }
 
 /// What one event stream carries between reads: how events become frames,
@@ -1136,13 +1173,13 @@ impl Stream {
     /// Sends every durable event after `last`; a cursor the store no longer
     /// holds, or a failed read, becomes an explicit `stream.reset`. False when
     /// the stream should end.
-    async fn catch_up(&mut self, app: &App, tx: &mpsc::Sender<Bytes>) -> bool {
+    async fn catch_up(&mut self, app: &App, sink: &Sink) -> bool {
         loop {
             let Some((frames, more)) = self.read(app, |st, r| st.pull(r)).await else {
                 return false;
             };
             for b in frames {
-                if tx.send(b).await.is_err() {
+                if !sink.send(b).await {
                     return false;
                 }
             }
@@ -1596,6 +1633,95 @@ mod tests {
             .unwrap()
             .unwrap();
         drop(permit);
+        k.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_client_that_stops_reading_is_disconnected() {
+        use std::io::{Read, Write};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        let mut store = plasma_store::Store::open(&data).unwrap();
+        let ev = |id: String, kind: &str, data: serde_json::Value| plasma_store::NewEvent {
+            id,
+            aggregate_id: "s".into(),
+            kind: kind.into(),
+            version: 1,
+            data,
+        };
+        let mut evs = vec![
+            ev(
+                "created".into(),
+                plasma_store::kind::SESSION_CREATED,
+                serde_json::json!({"title": "t", "directory": "/tmp"}),
+            ),
+            ev(
+                "m".into(),
+                plasma_store::kind::MESSAGE_CREATED,
+                serde_json::json!({"id": "m", "role": "assistant"}),
+            ),
+        ];
+        for i in 0..300 {
+            evs.push(ev(
+                format!("p{i}"),
+                plasma_store::kind::MESSAGE_PART_UPDATED,
+                serde_json::json!({
+                    "message_id": "m", "id": format!("t{i}"), "kind": "text",
+                    "data": {"text": "x".repeat(128 * 1024)},
+                }),
+            ));
+        }
+        store.append(evs).unwrap();
+        drop(store);
+        let k = plasma_kernel::Kernel::open(
+            &data,
+            plasma_kernel::Config::new(Vec::new(), data.join("cred")),
+        )
+        .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stop = tokio_util::sync::CancellationToken::new();
+        let (clients, mut watching) = tokio::sync::watch::channel(0);
+        tokio::spawn(super::serve(
+            k.clone(),
+            listener,
+            Opts {
+                dir: String::new(),
+                password: "pw".into(),
+                version: String::new(),
+                model: None,
+                config: None,
+                cells: tmp.path().join("cells"),
+                oauth: plasma_provider::OAuth::default(),
+                clients,
+            },
+            stop.clone(),
+        ));
+        let mut sock = std::net::TcpStream::connect(addr).unwrap();
+        write!(
+            sock,
+            "GET /api/event?after=0 HTTP/1.1\r\nHost: x\r\nAuthorization: Basic cGxhc21hOnB3\r\n\r\n"
+        )
+        .unwrap();
+        let wait = Duration::from_secs(10);
+        tokio::time::timeout(wait, watching.wait_for(|n| *n == 1))
+            .await
+            .unwrap()
+            .unwrap();
+        let closed = tokio::time::timeout(wait, watching.wait_for(|n| *n == 0)).await;
+        assert!(closed.is_ok(), "the stalled stream was never closed");
+        sock.set_read_timeout(Some(wait)).unwrap();
+        let mut buf = vec![0; 1 << 16];
+        let ended = loop {
+            match sock.read(&mut buf) {
+                Ok(0) => break true,
+                Ok(_) => {}
+                Err(e) => break e.kind() == std::io::ErrorKind::ConnectionReset,
+            }
+        };
+        assert!(ended, "the connection stayed open");
+        stop.cancel();
         k.shutdown().await;
     }
 
