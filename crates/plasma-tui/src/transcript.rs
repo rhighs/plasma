@@ -93,14 +93,20 @@ impl SubagentBlock<'_> {
     }
 
     pub fn complete(&self) -> bool {
-        matches!(
-            self.task.status,
-            TaskStatus::Completed
-                | TaskStatus::Failed
-                | TaskStatus::Cancelled
-                | TaskStatus::TimedOut
-        )
+        finished(self.task.status)
     }
+
+    fn postdates(&self, call: &ToolCall) -> bool {
+        call.started
+            .is_some_and(|started| started <= self.spawned())
+    }
+}
+
+pub fn finished(status: TaskStatus) -> bool {
+    matches!(
+        status,
+        TaskStatus::Completed | TaskStatus::Failed | TaskStatus::Cancelled | TaskStatus::TimedOut
+    )
 }
 
 /// One child session row for the agents overlay.
@@ -250,7 +256,7 @@ pub fn revealed_reasoning(state: &AppState) -> Vec<BlockId> {
 }
 
 /// The tools that start or continue a subagent.
-const SPAWNING_TOOLS: &[&str] = &["agent", "subagent", "session_resume"];
+pub const SPAWNING_TOOLS: &[&str] = &["agent", "subagent", "session_resume"];
 
 /// One unit of the transcript in reading order.
 #[derive(Debug, Clone)]
@@ -305,7 +311,7 @@ pub fn sequence<'a>(blocks: &'a [Arc<Block>], subagents: &'a [SubagentBlock<'a>]
                         spawning(call)
                             && blocked_resumes(call).is_empty()
                             && children.iter().any(|child| match &child.task.call_id {
-                                Some(id) => id == &call.id,
+                                Some(id) => id == &call.id && child.postdates(call),
                                 None => call.name != "session_resume",
                             })
                     })
@@ -358,13 +364,9 @@ pub(crate) fn anchor(blocks: &[Arc<Block>], subagent: &SubagentBlock<'_>) -> Opt
         };
         run.calls.iter().any(|call| {
             if let Some(id) = &subagent.task.call_id {
-                return call.id == *id && spawning(call);
+                return call.id == *id && spawning(call) && subagent.postdates(call);
             }
-            call.name != "session_resume"
-                && spawning(call)
-                && call
-                    .started
-                    .is_some_and(|started| started <= subagent.spawned())
+            call.name != "session_resume" && spawning(call) && subagent.postdates(call)
         })
     })
 }

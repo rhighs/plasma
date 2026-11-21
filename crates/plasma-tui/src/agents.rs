@@ -9,10 +9,10 @@
 use crate::layout::{AGENT_ROWS, clip_line, compact, duration, measure};
 use crate::sanitise::sanitise;
 use crate::theme::{GlyphTier, TextRole, Theme};
-use crate::transcript::{elapsed_between, pending_tool_label};
+use crate::transcript::{SPAWNING_TOOLS, elapsed_between, finished, pending_tool_label};
 use plasma_protocol::{TaskInfo, TaskStatus, TokenUsage};
 use plasma_tui_core::footer::{count, input_tokens};
-use plasma_tui_core::{AppState, AssistantPart, MessageKind, ToolStatus};
+use plasma_tui_core::{AppState, AssistantPart, MessageKind, ToolPart, ToolStatus};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use std::collections::{HashMap, HashSet};
@@ -636,6 +636,29 @@ enum Phase {
     Thinking,
 }
 
+fn only_spawning_calls_are_running<'a>(
+    state: &AppState,
+    session_id: &str,
+    mut running: impl Iterator<Item = &'a ToolPart>,
+) -> bool {
+    running.all(|tool| {
+        if !SPAWNING_TOOLS.contains(&tool.name.as_str()) {
+            return false;
+        }
+        let since = tool.started.unwrap_or(tool.created);
+        let mut children = state
+            .workflow
+            .tasks()
+            .filter(|task| {
+                task.parent_id == session_id
+                    && task.call_id.as_deref() == Some(tool.id.as_str())
+                    && task.time.created >= since
+            })
+            .peekable();
+        children.peek().is_some() && children.all(|task| finished(task.status))
+    })
+}
+
 /// What the status row says. The transcript already shows a running tool, so
 /// the row only says that one is running, never which.
 fn turn_phase(state: &AppState, session_id: &str) -> Phase {
@@ -648,11 +671,20 @@ fn turn_phase(state: &AppState, session_id: &str) -> Phase {
         MessageKind::Assistant(assistant) => Some(&assistant.content),
         _ => None,
     });
-    let running = parts.clone().flatten().any(
-        |part| matches!(part, AssistantPart::Tool(tool) if tool.status == ToolStatus::Running),
-    );
-    if running {
-        return Phase::Working;
+    let mut running = parts
+        .clone()
+        .flatten()
+        .filter_map(|part| match part {
+            AssistantPart::Tool(tool) if tool.status == ToolStatus::Running => Some(tool),
+            _ => None,
+        })
+        .peekable();
+    if running.peek().is_some() {
+        return if only_spawning_calls_are_running(state, session_id, running) {
+            Phase::Thinking
+        } else {
+            Phase::Working
+        };
     }
     match parts.next_back().and_then(|content| content.last()) {
         Some(AssistantPart::Text(_)) => Phase::Writing,

@@ -1675,6 +1675,241 @@ fn the_working_line_names_the_phase_in_every_tier_and_never_the_tool() -> Test {
     Ok(())
 }
 
+fn spawn_part(id: &str) -> plasma_protocol::AssistantPart {
+    plasma_protocol::AssistantPart::Tool {
+        id: id.to_string(),
+        name: "agent".to_string(),
+        executed: None,
+        state: plasma_protocol::ToolState::Running {
+            input: json!({ "description": "explore the flaky test" }),
+            metadata: None,
+        },
+        time: plasma_protocol::MessageTime {
+            created: 1_200.0,
+            completed: None,
+        },
+    }
+}
+
+fn open_turn(parts: Vec<plasma_protocol::AssistantPart>) -> plasma_protocol::SessionMessage {
+    let mut message = fixture::assistant("msg_a", 1_000.0, 2_000.0, parts);
+    if let plasma_protocol::SessionMessage::Assistant(assistant) = &mut message {
+        assistant.time.completed = None;
+        assistant.time.streamed = None;
+        assistant.finish = None;
+    }
+    message
+}
+
+fn child_of(call: &str, id: &str, status: TaskStatus) -> plasma_protocol::TaskInfo {
+    let mut task = fixture::task(
+        id,
+        "ses_1",
+        &format!("ses_{id}"),
+        "explore the flaky test",
+        status,
+        1_300.0,
+        1_400.0,
+    );
+    task.call_id = Some(call.to_string());
+    task
+}
+
+fn phase_word(
+    parts: Vec<plasma_protocol::AssistantPart>,
+    tasks: Vec<plasma_protocol::TaskInfo>,
+) -> Result<&'static str, Box<dyn Error>> {
+    let mut state = fixture::ready();
+    fixture::load(&mut state, vec![open_turn(parts)]);
+    state.sessions.set_status("ses_1", SessionStatus::Running);
+    update(
+        &mut state,
+        Msg::TasksLoaded {
+            session_id: "ses_1".to_string(),
+            tasks,
+        },
+    );
+    let line = plasma_tui::agents::working(&state, 4_700.0, "ctrl+c", 100, theme())
+        .ok_or("a working line")?;
+    let text = line_text(&line);
+    ["thinking", "working"]
+        .into_iter()
+        .find(|word| text.contains(word))
+        .ok_or_else(|| format!("no phase in {text:?}").into())
+}
+
+#[test]
+fn settled_children_read_as_thinking_not_working() -> Test {
+    for status in [
+        TaskStatus::Completed,
+        TaskStatus::Failed,
+        TaskStatus::Cancelled,
+        TaskStatus::TimedOut,
+    ] {
+        let word = phase_word(
+            vec![spawn_part("t1")],
+            vec![
+                child_of("t1", "task_a", status),
+                child_of("t1", "task_b", TaskStatus::Completed),
+            ],
+        )?;
+        assert_eq!(word, "thinking", "{status:?}");
+    }
+    let both = vec![
+        child_of("t1", "task_a", TaskStatus::Completed),
+        child_of("t2", "task_b", TaskStatus::Completed),
+    ];
+    let spawns = || vec![spawn_part("t1"), spawn_part("t2")];
+    assert_eq!(phase_word(spawns(), both)?, "thinking");
+    for status in [
+        TaskStatus::Running,
+        TaskStatus::Waiting,
+        TaskStatus::Pending,
+    ] {
+        let word = phase_word(
+            spawns(),
+            vec![
+                child_of("t1", "task_a", TaskStatus::Completed),
+                child_of("t2", "task_b", status),
+            ],
+        )?;
+        assert_eq!(word, "working", "{status:?}");
+    }
+    let word = phase_word(
+        spawns(),
+        vec![child_of("t1", "task_a", TaskStatus::Completed)],
+    )?;
+    assert_eq!(word, "working");
+    let shell = tool_part(
+        "t3",
+        plasma_protocol::ToolState::Running {
+            input: json!({ "command": "cargo test --workspace" }),
+            metadata: None,
+        },
+    );
+    let word = phase_word(
+        vec![spawn_part("t1"), shell],
+        vec![child_of("t1", "task_a", TaskStatus::Completed)],
+    )?;
+    assert_eq!(word, "working");
+    Ok(())
+}
+
+#[test]
+fn earlier_children_do_not_settle_a_new_spawn() -> Test {
+    let earlier = vec![
+        child_of("t1", "task_a", TaskStatus::Completed),
+        child_of("t1", "task_b", TaskStatus::Failed),
+    ];
+    assert_eq!(
+        phase_word(vec![spawn_part("t2")], earlier.clone())?,
+        "working"
+    );
+
+    let mut own = earlier;
+    own.push(child_of("t2", "task_c", TaskStatus::Completed));
+    assert_eq!(phase_word(vec![spawn_part("t2")], own)?, "thinking");
+
+    let mut foreign = child_of("t2", "task_d", TaskStatus::Completed);
+    foreign.parent_id = "ses_other".to_string();
+    assert_eq!(
+        phase_word(vec![spawn_part("t2")], vec![foreign])?,
+        "working"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_reused_call_id_does_not_settle_a_new_spawn() -> Test {
+    let mut old = child_of("t1", "task_a", TaskStatus::Completed);
+    old.time.created = 125.0;
+    assert_eq!(
+        phase_word(vec![spawn_part("t1")], vec![old.clone()])?,
+        "working"
+    );
+
+    let own = child_of("t1", "task_b", TaskStatus::Completed);
+    assert_eq!(
+        phase_word(vec![spawn_part("t1")], vec![old, own])?,
+        "thinking"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_reused_call_id_anchors_a_task_to_the_call_it_followed() -> Test {
+    let call = |message: &str, at: f64| {
+        fixture::assistant(
+            message,
+            at,
+            at + 10.0,
+            vec![fixture::tool_completed(
+                "dup",
+                "agent",
+                json!({}),
+                "started",
+                at,
+                at + 10.0,
+            )],
+        )
+    };
+    let loaded = |messages| {
+        let mut state = fixture::ready();
+        fixture::load(&mut state, messages);
+        let mut task = fixture::task(
+            "child",
+            "ses_1",
+            "ses_child",
+            "explore",
+            TaskStatus::Running,
+            200.0,
+            200.0,
+        );
+        task.call_id = Some("dup".into());
+        update(
+            &mut state,
+            Msg::TasksLoaded {
+                session_id: "ses_1".into(),
+                tasks: vec![task],
+            },
+        );
+        state
+    };
+
+    let apart = loaded(vec![
+        call("msg_old", 100.0),
+        fixture::user("msg_u", "again", 300.0),
+        call("msg_new", 500.0),
+    ]);
+    let blocks = apart.blocks();
+    let children = transcript::subagents(&apart.workflow, apart.active_session());
+    let sequence = transcript::sequence(&blocks, &children);
+    assert!(
+        matches!(
+            sequence.as_slice(),
+            [
+                transcript::Item::Subagent(_),
+                transcript::Item::Block(_),
+                transcript::Item::Block(_)
+            ]
+        ),
+        "{sequence:?}"
+    );
+
+    let joined = loaded(vec![call("msg_old", 100.0), call("msg_new", 500.0)]);
+    let blocks = joined.blocks();
+    let children = transcript::subagents(&joined.workflow, joined.active_session());
+    let sequence = transcript::sequence(&blocks, &children);
+    assert!(
+        matches!(
+            sequence.as_slice(),
+            [transcript::Item::Spawner(_, ids), transcript::Item::Subagent(_)] if ids.len() == 1
+        ),
+        "{sequence:?}"
+    );
+    Ok(())
+}
+
 #[test]
 fn streaming_reasoning_renders_markdown_at_every_delta() {
     let mut renderer = Renderer::new(theme());
@@ -2169,6 +2404,58 @@ fn resumed_subagent_anchors_to_its_own_call_and_spins_purple() -> Test {
     let mark = &plan.tail.last().ok_or("missing resumed row")?.lines[0].spans[1];
     assert_eq!(mark.style, theme().style(TextRole::ResumedRunning));
 
+    Ok(())
+}
+
+#[test]
+fn an_agent_task_anchors_to_the_call_that_spawned_it() -> Test {
+    let call = |id: &str, at: f64| {
+        fixture::assistant(
+            &format!("msg_{id}"),
+            at,
+            at + 10.0,
+            vec![fixture::tool_completed(
+                id,
+                "agent",
+                json!({}),
+                "started",
+                at,
+                at + 10.0,
+            )],
+        )
+    };
+    let mut state = fixture::ready();
+    fixture::load(
+        &mut state,
+        vec![call("first", 100.0), call("second", 200.0)],
+    );
+    let mut task = fixture::task(
+        "child",
+        "ses_1",
+        "ses_child",
+        "explore",
+        TaskStatus::Running,
+        300.0,
+        300.0,
+    );
+    task.call_id = Some("first".into());
+    update(
+        &mut state,
+        Msg::TasksLoaded {
+            session_id: "ses_1".into(),
+            tasks: vec![task],
+        },
+    );
+    let blocks = state.blocks();
+    let children = transcript::subagents(&state.workflow, state.active_session());
+    let sequence = transcript::sequence(&blocks, &children);
+    assert!(
+        matches!(
+            sequence.as_slice(),
+            [transcript::Item::Spawner(_, ids), transcript::Item::Subagent(_)] if ids == &["first"]
+        ),
+        "{sequence:?}"
+    );
     Ok(())
 }
 
