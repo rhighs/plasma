@@ -327,13 +327,7 @@ impl Kernel {
                 }
                 r = &mut run => r,
                 () = tokio::time::sleep(FOREGROUND_GRACE) => {
-                    let detached = self.live_tasks().get_mut(&t.id).map(|l| {
-                        l.task.background = true;
-                        l.task.updated = now();
-                        l.task.clone()
-                    });
-                    if let Some(t) = detached {
-                        let saved = self.append(vec![snapshot(&t)]).await;
+                    if let Some((t, saved)) = self.detach(&t.id).await {
                         let text = t.background_note();
                         if saved.is_err() {
                             token.cancel();
@@ -356,9 +350,23 @@ impl Kernel {
         }
     }
 
+    /// Turns a running foreground task into a background one and records it,
+    /// unless it settled first.
+    async fn detach(&self, id: &str) -> Option<(Task, Result<()>)> {
+        let _snap = self.inner.snap.lock().await;
+        let t = self.live_tasks().get_mut(id).map(|l| {
+            l.task.background = true;
+            l.task.updated = now();
+            l.task.clone()
+        })?;
+        let saved = self.append(vec![snapshot(&t)]).await.map(drop);
+        Some((t, saved))
+    }
+
     /// Marks the task running in `child` as waiting on the operator, or back
     /// to running.
     pub(crate) async fn task_waiting(&self, child: &str, waiting: bool) {
+        let _snap = self.inner.snap.lock().await;
         let snapshots = self
             .live_tasks()
             .values_mut()
@@ -560,6 +568,7 @@ impl Kernel {
     /// Records `status` on the live task, keeping what the parent's call set
     /// on it meanwhile. Nothing is written when it already reads so.
     async fn mark(&self, task_id: &str, status: &str) -> Result<()> {
+        let _snap = self.inner.snap.lock().await;
         let snap = self
             .live_tasks()
             .get_mut(task_id)
@@ -776,6 +785,7 @@ impl Kernel {
 
     /// Appends the snapshot; a finished task leaves the running set.
     pub(crate) async fn save(&self, t: &Task) -> Result<()> {
+        let _snap = self.inner.snap.lock().await;
         {
             let mut live = self.live_tasks();
             if t.done() {
@@ -952,6 +962,54 @@ mod tests {
         let token = CancellationToken::new();
         token.cancel();
         assert!(k.slot("task", &token).await?.is_none());
+        k.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_detach_never_records_running_after_the_task_settled() -> Test {
+        let tmp = tempfile::tempdir()?;
+        let (k, sid) = open(&tmp.path().join("data")).await?;
+        for i in 0..300 {
+            let now = now();
+            let mut t = Task {
+                id: format!("task_{i}"),
+                parent_id: sid.clone(),
+                session_id: String::new(),
+                agent: DEFAULT.into(),
+                slug: None,
+                kind: agent_kind(),
+                title: "t".into(),
+                prompt: "p".into(),
+                model: None,
+                background: false,
+                status: "running".into(),
+                attempt: 1,
+                result: None,
+                error: None,
+                log: None,
+                call_id: None,
+                workflow: false,
+                created: now,
+                updated: now,
+                started: Some(now),
+                completed: None,
+            };
+            k.save(&t).await?;
+            k.track(&t, &CancellationToken::new());
+            t.status = "completed".into();
+            t.completed = Some(now);
+            let (a, b) = (k.clone(), k.clone());
+            let (id, done) = (t.id.clone(), t.clone());
+            let detach = tokio::spawn(async move { a.detach(&id).await.map(|(_, r)| r) });
+            let settle = tokio::spawn(async move { b.save(&done).await });
+            settle.await??;
+            if let Some(r) = detach.await? {
+                r?;
+            }
+            let stored = k.task(&t.id).await?.map(|t| t.status);
+            assert_eq!(stored.as_deref(), Some("completed"), "round {i}");
+        }
         k.shutdown().await;
         Ok(())
     }

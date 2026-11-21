@@ -323,6 +323,7 @@ struct Inner {
     /// children, so a full cap cannot deadlock. Waiters are served in order.
     slots: Arc<Semaphore>,
     resume: tokio::sync::Mutex<()>,
+    snap: tokio::sync::Mutex<()>,
     notes: Mutex<HashMap<String, notify::Notes>>,
     workflows: Mutex<HashMap<String, plasma_workflow::Control>>,
     stem_seen: Mutex<HashMap<String, stems::Seen>>,
@@ -529,6 +530,7 @@ impl Kernel {
                 stopping: AtomicBool::new(false),
                 tasks: Mutex::new(HashMap::new()),
                 resume: tokio::sync::Mutex::new(()),
+                snap: tokio::sync::Mutex::new(()),
                 notes: Mutex::new(HashMap::new()),
                 workflows: Mutex::new(HashMap::new()),
                 stem_seen: Mutex::new(HashMap::new()),
