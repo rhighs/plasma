@@ -282,6 +282,27 @@ async fn a_401_needs_a_login_and_the_saved_login_outlives_the_process_until_logo
 }
 
 #[tokio::test]
+async fn a_silent_connection_to_the_login_redirect_does_not_block_the_login() -> R {
+    let o = serve().await?;
+    let dir = tempfile::tempdir()?;
+    let s = start(&o, dir.path()).await?;
+    let url = s.login("remote").await?;
+    let redirect = url::Url::parse(&url)?
+        .query_pairs()
+        .find(|(k, _)| k == "redirect_uri")
+        .map(|(_, v)| v.into_owned())
+        .ok_or("no redirect_uri")?;
+    let port = url::Url::parse(&redirect)?.port().ok_or("no port")?;
+    let _silent = TcpStream::connect(("127.0.0.1", port)).await?;
+    tokio::time::timeout(Duration::from_secs(20), browse(&o, &url))
+        .await
+        .map_err(|_| "the redirect was not answered")??;
+    until("the server to connect", || s.status()[0].state == "ready").await?;
+    assert_eq!(echo(&s, "hi").await?, "echo:hi");
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_saved_login_is_not_sent_to_a_new_endpoint_with_the_same_name() -> R {
     for reload in [false, true] {
         let a = serve().await?;

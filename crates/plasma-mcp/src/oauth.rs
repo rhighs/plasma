@@ -16,6 +16,8 @@ use url::Url;
 const SKEW: u64 = 60;
 const STEP: Duration = Duration::from_secs(15);
 pub(crate) const LOGIN_WAIT: Duration = Duration::from_secs(300);
+/// A browser can open a connection to the redirect port and send nothing.
+const REQUEST_WAIT: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Saved {
@@ -490,7 +492,9 @@ impl Flow {
         loop {
             let (mut sock, _) = self.listener.accept().await.map_err(|e| e.to_string())?;
             let mut buf = vec![0u8; 8192];
-            let n = sock.read(&mut buf).await.map_err(|e| e.to_string())?;
+            let Ok(Ok(n)) = tokio::time::timeout(REQUEST_WAIT, sock.read(&mut buf)).await else {
+                continue;
+            };
             let head = String::from_utf8_lossy(&buf[..n]);
             let target = head.split_whitespace().nth(1).unwrap_or("/");
             let Ok(url) = Url::parse(&format!("http://127.0.0.1{target}")) else {
