@@ -4,6 +4,8 @@ use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use plasma_store::Reader;
 use serde_json::json;
+use tokio::runtime::{Handle, RuntimeFlavor};
+use tokio::task::block_in_place;
 
 use crate::Result;
 
@@ -85,7 +87,19 @@ impl Readers {
                 }
                 continue;
             }
-            s = self.free.wait(s).unwrap_or_else(PoisonError::into_inner);
+            s = self.park(s);
+        }
+    }
+
+    /// Waits for a reader to come back. Async code reads through the pool
+    /// too, so a wait on a multi-thread runtime hands the worker to another
+    /// thread instead of parking it. A current-thread runtime cannot, and the
+    /// readers it waits for are held by other threads.
+    fn park<'a>(&'a self, s: MutexGuard<'a, State>) -> MutexGuard<'a, State> {
+        let wait = |s| self.free.wait(s).unwrap_or_else(PoisonError::into_inner);
+        match Handle::try_current() {
+            Ok(h) if h.runtime_flavor() == RuntimeFlavor::MultiThread => block_in_place(|| wait(s)),
+            _ => wait(s),
         }
     }
 
@@ -198,6 +212,43 @@ mod tests {
         release.wait();
         assert_eq!(holder.join().unwrap(), waiter.join().unwrap());
         assert_eq!(readers.lock().open, 1);
+    }
+
+    #[test]
+    fn a_read_waiting_for_a_reader_does_not_park_a_runtime_worker() {
+        let (_dir, _store, readers) = pool(1);
+        let (done, finished) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async {
+                let (held_tx, held) = std::sync::mpsc::channel();
+                let (free, free_rx) = std::sync::mpsc::channel::<()>();
+                let r = Arc::clone(&readers);
+                let holder = tokio::task::spawn_blocking(move || {
+                    r.with(|r| {
+                        held_tx.send(()).unwrap();
+                        free_rx.recv().unwrap();
+                        Ok(r.head()?)
+                    })
+                });
+                held.recv().unwrap();
+                let r = Arc::clone(&readers);
+                let waiter = tokio::spawn(async move { r.with(|r| Ok(r.head()?)) });
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                free.send(()).unwrap();
+                holder.await.unwrap().unwrap();
+                waiter.await.unwrap().unwrap();
+            });
+            done.send(()).unwrap();
+        });
+        assert!(
+            finished.recv_timeout(Duration::from_secs(10)).is_ok(),
+            "a read waiting for a reader parked the only runtime worker"
+        );
     }
 
     #[test]
