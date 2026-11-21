@@ -321,6 +321,15 @@ async fn until(
     Ok(tokio::time::timeout(Duration::from_secs(10), wait).await??)
 }
 
+async fn eventually(limit: Duration, mut f: impl AsyncFnMut() -> bool) -> Test {
+    let wait = async {
+        while !f().await {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    Ok(tokio::time::timeout(limit, wait).await?)
+}
+
 async fn opened(rx: &mut broadcast::Receiver<Signal>) -> Result<Value, Box<dyn std::error::Error>> {
     match until(rx, kind::REQUEST_OPENED).await? {
         Signal::Durable(e) => Ok(e.data),
@@ -954,11 +963,11 @@ async fn a_resumed_task_after_a_restart_takes_no_slot() -> Test {
     seed_resumed(&k, &e, &parent, true).await?;
     drop(k);
 
-    let (url, _) = serve(vec![
-        hang(&[]),
-        agent_call(false),
-        text("sub answer"),
-        text("parent done"),
+    let (url, _) = serve_routes(vec![
+        route("carry on", hang(&[])),
+        route("delegate", agent_call(false)),
+        route("find the thing", text("sub answer")),
+        route("sub answer", text("parent done")),
     ])
     .await?;
     let mut c = cfg(&e.data, &url);
@@ -1034,10 +1043,8 @@ async fn a_restart_does_not_rerun_a_user_shell_or_a_compaction_as_a_model_turn()
         turn(&k, &mut rx, &sid, "r1", "hello").await?;
         if compact {
             k.compact(&sid).await?;
-            tokio::time::timeout(Duration::from_secs(10), async {
-                while bodies_of(&bodies).map_or(0, |b| b.len()) < 2 {
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                }
+            eventually(Duration::from_secs(10), async || {
+                bodies_of(&bodies).map_or(0, |b| b.len()) >= 2
             })
             .await?;
         } else {
@@ -1055,12 +1062,7 @@ async fn a_restart_does_not_rerun_a_user_shell_or_a_compaction_as_a_model_turn()
 
         let (url, bodies) = serve(vec![text("blank")]).await?;
         let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
-        tokio::time::timeout(Duration::from_secs(10), async {
-            while k.running(&sid) {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await?;
+        eventually(Duration::from_secs(10), async || !k.running(&sid)).await?;
         assert!(bodies_of(&bodies)?.is_empty(), "compact: {compact}");
         let evs = events(&k, &sid).await?;
         assert_eq!(of(&evs, kind::TURN_STARTED).len(), 2, "compact: {compact}");
@@ -3018,10 +3020,8 @@ async fn restart_resumes_detached_task_without_replaying_its_child_queue() -> Te
     assert!(done.background);
     assert_eq!(done.result.as_deref(), Some("carried on"));
     assert_eq!(k.tasks(&parent).await?.len(), 1);
-    tokio::time::timeout(Duration::from_secs(10), async {
-        while k.running(&root) || k.running(child) {
-            tokio::task::yield_now().await;
-        }
+    eventually(Duration::from_secs(10), async || {
+        !k.running(&root) && !k.running(child)
     })
     .await?;
 
@@ -4234,6 +4234,41 @@ async fn a_chat_tool_calls_extra_content_replays_across_steps_and_restart() -> T
 }
 
 #[tokio::test]
+async fn a_tool_call_keeps_its_extra_content_when_its_permission_restarts_it() -> Test {
+    let e = env()?;
+    let extra = json!({ "google": { "thought_signature": "c2lnLTE=" } });
+    let args = json!({"path": "b.txt", "content": "new"});
+    let mut first = tool("call_1", "write", args.clone());
+    first.chunks[0] = chunk(
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","extra_content":extra,"function":{"name":"write","arguments":args.to_string()}}]}}]}),
+    );
+    let (url, bodies) = serve(vec![first, text("written")]).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    k.prompt(&sid, "r1", "write it").await?;
+    let req = opened(&mut rx).await?;
+    assert!(k.reply(&request_id(&req)?, Reply::Allow));
+    until(&mut rx, kind::TURN_FINISHED).await?;
+    let b = bodies_of(&bodies)?;
+    let replayed: Vec<Value> = b[1]["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|m| m["tool_calls"].as_array().into_iter().flatten())
+        .map(|c| c["extra_content"].clone())
+        .collect();
+    assert_eq!(replayed, std::slice::from_ref(&extra));
+    let evs = events(&k, &sid).await?;
+    let running: Vec<&Value> = of(&evs, kind::MESSAGE_PART_UPDATED)
+        .iter()
+        .filter(|e| e.data["kind"] == "tool" && e.data["data"]["status"] == "running")
+        .map(|e| &e.data["data"]["extra"])
+        .collect();
+    assert!(!running.is_empty() && running.iter().all(|x| **x == extra));
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn cache_marks_and_the_system_prompt_stay_stable_across_a_four_step_turn() -> Test {
     let e = env()?;
     workspace(&e)?;
@@ -5311,12 +5346,7 @@ async fn cancelling_a_background_shell_kills_its_process_group() -> Test {
     assert_eq!(t.status, "running");
     assert!(k.cancel_task(&t.id));
     task_status(&k, &sid, "cancelled").await?;
-    let wait = async {
-        while alive(&pid) {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    };
-    tokio::time::timeout(Duration::from_secs(5), wait).await?;
+    eventually(Duration::from_secs(5), async || !alive(&pid)).await?;
     k.shutdown().await;
     Ok(())
 }
@@ -5396,10 +5426,7 @@ async fn a_flush_the_parent_s_model_rejects_keeps_the_notification() -> Test {
     std::fs::remove_file(cred.join("fake"))?;
     release.send(()).map_err(|()| "child disconnected")?;
     task_status(&k, &sid, "completed").await?;
-
-    // The flush cannot queue the note while the key is gone; it is kept and
-    // retried instead of dropped.
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    until(&mut rx, "error.occurred").await?;
     let synthetic = |evs: &[Event]| {
         evs.iter()
             .any(|e| e.kind == kind::PROMPT_QUEUED && e.data["synthetic"] == true)
@@ -5461,12 +5488,7 @@ async fn a_slow_model_shell_detaches_and_can_still_be_cancelled() -> Test {
     assert!(alive(pid));
     assert!(k.cancel_task(&t.id));
     task_status(&k, &sid, "cancelled").await?;
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while alive(pid) {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await?;
+    eventually(Duration::from_secs(5), async || !alive(pid)).await?;
     k.shutdown().await;
     Ok(())
 }
@@ -6453,7 +6475,6 @@ async fn a_restart_during_expansion_fails_the_skill_once_rejects_its_input_and_n
         .filter_map(|r| r.data["state"].as_str())
         .collect();
     assert_eq!(receipts.last(), Some(&"rejected"), "{receipts:?}");
-    tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(
         bodies_of(&bodies)?.is_empty(),
         "the model must not see the raw command"
@@ -6939,10 +6960,8 @@ async fn a_resume_batch_dispatches_without_a_child_subscriber() -> Test {
     let parent = session(&k, &e).await?;
     k.prompt(&busy, "running", "Keep doing the original work")
         .await?;
-    tokio::time::timeout(Duration::from_secs(10), async {
-        while bodies.lock().map_or(0, |b| b.len()) != 1 {
-            tokio::task::yield_now().await;
-        }
+    eventually(Duration::from_secs(10), async || {
+        bodies.lock().map_or(0, |b| b.len()) == 1
     })
     .await?;
     k.prompt(&parent, "parent", "Resume all three sessions")
@@ -7068,10 +7087,8 @@ async fn prompt_suggestion_replays_with_preferences_and_real_cross_session_promp
     let (k, earlier, mut rx) = open(&e, config).await?;
     turn(&k, &mut rx, &earlier, "first", "Run only the focused test.").await?;
     // Wait for the first suggestion request (which replays `null`).
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while bodies.lock().map_or(0, |b| b.len()) < 2 {
-            tokio::task::yield_now().await;
-        }
+    eventually(Duration::from_secs(5), async || {
+        bodies.lock().map_or(0, |b| b.len()) >= 2
     })
     .await?;
     let sid = session(&k, &e).await?;
@@ -7130,10 +7147,8 @@ async fn prompt_suggestion_emits_nothing_for_null_or_unusable_model_output() -> 
     let (k, sid, mut rx) = open(&e, config).await?;
     for (n, rid) in ["a", "b", "c", "d"].into_iter().enumerate() {
         turn(&k, &mut rx, &sid, rid, "Do the next thing.").await?;
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while bodies.lock().map_or(0, |b| b.len()) < 2 * (n + 1) {
-                tokio::task::yield_now().await;
-            }
+        eventually(Duration::from_secs(5), async || {
+            bodies.lock().map_or(0, |b| b.len()) >= 2 * (n + 1)
         })
         .await?;
         tokio::time::sleep(Duration::from_millis(300)).await;
@@ -8295,13 +8310,8 @@ async fn a_failed_worktree_agent_reports_the_worktree_it_kept() -> Test {
     Ok(())
 }
 
-async fn polled(mut f: impl AsyncFnMut() -> bool) -> Test {
-    let wait = async {
-        while !f().await {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    };
-    Ok(tokio::time::timeout(Duration::from_secs(10), wait).await?)
+async fn polled(f: impl AsyncFnMut() -> bool) -> Test {
+    eventually(Duration::from_secs(10), f).await
 }
 
 async fn reopen(e: &Env, url: &str) -> Result<Kernel, Box<dyn std::error::Error>> {
