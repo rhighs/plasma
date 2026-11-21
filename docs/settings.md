@@ -353,7 +353,7 @@ If the file or the table is missing, the client uses defaults. If it cannot be r
 | `session.thinking` | `show` (default) or `hide`: reasoning visibility the first time a session is shown. `ctrl+x t` overrides it per session. |
 | `terminal.title` | `true` sets the terminal title (`plasma` and `plasma · input needed`); terminal multiplexers such as tmux use it to rename panes and windows. Default `false`. |
 | `terminal.emoji` | `false` turns role emoji off. Default: on in the `blocks` glyph tier. `PLASMA_EMOJI` wins over it. See [themes](themes.md). |
-| `terminal.screen` | `inline` draws an inline viewport under the terminal's scrollback. Default `fullscreen`: the alternate screen, with a transcript that `pageup`, `pagedown` and the mouse wheel scroll, printed back to the main screen on quit. `plasma --inline` and `--fullscreen` override it for one launch, and `/mode`, `/inline` and `/fullscreen` switch while running. |
+| `terminal.screen` | `inline` draws an inline viewport under the terminal's scrollback. Default `fullscreen`: the alternate screen, with a transcript that `pageup`, `pagedown` and the mouse wheel scroll, printed back to the main screen on quit. `plasma --inline` and `--fullscreen` override it for one launch, and `/mode [inline|fullscreen]` switches while running. |
 | `terminal.kitty_keyboard` | `false` never requests the Kitty keyboard protocol. Default `true`: the client requests it only when the startup probe says the terminal supports it. |
 | `workflow.large_run.agents` | The projected agent count at which a workflow launch shows the large-run warning. Default `25`. |
 | `workflow.large_run.tokens` | The projected token count at which a workflow launch shows the large-run warning. Default `1500000`. |
