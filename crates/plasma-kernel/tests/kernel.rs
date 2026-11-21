@@ -2596,8 +2596,8 @@ async fn a_mentioned_agent_runs_the_prompt_with_its_definition() -> Test {
     assert!(!e.work.join("x.txt").exists());
     let t = &k.tasks(&sid).await?[0];
     assert_eq!(
-        (t.agent.as_str(), t.prompt.as_str(), t.status.as_str()),
-        ("explore", "@explore, find the thing", "completed")
+        (t.agent.as_deref(), t.prompt.as_str(), t.status.as_str()),
+        (Some("explore"), "@explore, find the thing", "completed")
     );
     let call = tool_data(&k, &sid).await?;
     assert_eq!(
@@ -3829,8 +3829,8 @@ async fn native_workflow_children_use_the_selected_model_and_effort() -> Test {
             Some(*stored)
         );
     }
-    assert_eq!(tasks[2].agent, "worker");
-    assert_eq!(tasks[3].agent, "worker");
+    assert_eq!(tasks[2].agent.as_deref(), Some("worker"));
+    assert_eq!(tasks[3].agent.as_deref(), Some("worker"));
     assert_eq!(
         k.reader()
             .await?

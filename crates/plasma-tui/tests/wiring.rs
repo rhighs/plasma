@@ -897,16 +897,12 @@ async fn an_oauth_attempt_polls_until_complete() -> Test {
 }
 
 #[tokio::test]
-async fn cd_and_save_agent_reach_the_move_location_and_agent_routes() -> Test {
+async fn cd_reaches_the_move_and_location_routes() -> Test {
     let (url, handle) = serve(vec![
         Value::Null,
         json!({
             "directory": "/work/other",
             "project": { "id": "prj_1", "directory": "/work", "canonical": "/work" }
-        }),
-        json!({
-            "location": { "directory": "/work/proj" },
-            "data": { "id": "reviewer", "name": "reviewer", "mode": "primary", "hidden": false, "permissions": [] }
         }),
     ])?;
     let client = Client::new(Endpoint::parse(&url)?)?;
@@ -920,21 +916,12 @@ async fn cd_and_save_agent_reach_the_move_location_and_agent_routes() -> Test {
         Effect::ChangeLocation {
             directory: "/work/other".to_string(),
         },
-        Effect::SaveAgent {
-            session_id: "ses_1".to_string(),
-            id: "reviewer".to_string(),
-            global: true,
-        },
     ] {
         msgs.push(execute(&client, Some(&location), effect).await);
     }
     assert!(matches!(&msgs[0], Msg::SessionPatched { .. }), "{msgs:?}");
     assert!(
         matches!(&msgs[1], Msg::LocationLoaded(info) if info.directory == "/work/other"),
-        "{msgs:?}"
-    );
-    assert!(
-        matches!(&msgs[2], Msg::AgentSaved { id } if id == "reviewer"),
         "{msgs:?}"
     );
     let requests = recorded(handle)?;
@@ -945,11 +932,6 @@ async fn cd_and_save_agent_reach_the_move_location_and_agent_routes() -> Test {
             && requests[1].line.contains("%2Fwork%2Fother"),
         "the new directory, not the current one: {}",
         requests[1].line
-    );
-    assert!(requests[2].line.starts_with("POST /api/agent?"));
-    assert_eq!(
-        requests[2].body,
-        json!({ "sessionID": "ses_1", "id": "reviewer", "scope": "global" })
     );
     Ok(())
 }

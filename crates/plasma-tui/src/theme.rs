@@ -6,7 +6,6 @@
 //! layout: it only changes how the same semantic role is painted.
 
 use ratatui::style::{Color, Modifier, Style};
-use unicode_width::UnicodeWidthStr;
 
 /// How much colour the terminal can render.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -4,7 +4,7 @@
 mod common;
 
 use common::{Test, load_messages, model, ready, session_info, submitted};
-use plasma_protocol::{AgentInfo, ModelRef, SessionInfo};
+use plasma_protocol::{ModelRef, SessionInfo};
 use plasma_tui_core::{
     AppState, BlockKind, COMMANDS, Effect, Msg, Overlay, RowKind, Unsupported, help_rows, update,
 };
