@@ -269,7 +269,7 @@ pub struct KeyContext {
     /// A form owns the request zone.
     pub form: bool,
     /// The request appeared moments ago or the operator is still typing: only
-    /// escape and ctrl+c reach it.
+    /// escape and ctrl+c reach it, and draft-editing keys still edit the draft.
     pub guard: bool,
     /// The active session has a turn in flight.
     pub running: bool,
@@ -427,7 +427,7 @@ impl KeyState {
         }
         // 2. A pending request owns the request zone; the draft is untouched.
         if context.guard && (context.permission || context.form) && !aborts(key) {
-            return None;
+            return held_key(key, map, context);
         }
         if context.permission {
             return permission_key(key);
@@ -480,6 +480,32 @@ fn popup_key(key: KeyEvent) -> Option<Action> {
         KeyCode::Delete => Some(Action::DeleteForward),
         KeyCode::Char('a') if key.modifiers == KeyModifiers::CONTROL => Some(Action::SelectAll),
         KeyCode::Char(value) if plain(key) => Some(Action::Insert(value)),
+        _ => None,
+    }
+}
+
+fn held_key(key: KeyEvent, map: &KeyMap, context: &KeyContext) -> Option<Action> {
+    match global_key(key, map, context)? {
+        Action::OpenHelp => match key.code {
+            KeyCode::Char(value) if plain(key) => Some(Action::Insert(value)),
+            _ => None,
+        },
+        action @ (Action::Insert(_)
+        | Action::Newline
+        | Action::ToggleShell
+        | Action::DeleteBackward
+        | Action::DeleteForward
+        | Action::Left
+        | Action::Right
+        | Action::Home
+        | Action::End
+        | Action::SelectLeft
+        | Action::SelectRight
+        | Action::SelectUp
+        | Action::SelectDown
+        | Action::SelectHome
+        | Action::SelectEnd
+        | Action::SelectAll) => Some(action),
         _ => None,
     }
 }

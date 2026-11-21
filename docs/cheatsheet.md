@@ -115,7 +115,7 @@ Only the fullscreen screen reports the mouse. Inline mode leaves the wheel, sele
 
 ## Requests in the composer box
 
-A pending permission or form takes the composer box's place until it is answered; the draft is kept. Keys typed within half a second of a request appearing do nothing but `esc` and `ctrl+c`, and each such key restarts the wait, so text typed ahead never answers it: pause, then answer.
+A pending permission or form takes the composer box's place until it is answered; the draft is kept. For half a second after a request appears, and while typing continues, the answer keys and `enter` are held: letters, digits and editing keys go to the draft, `esc` and `ctrl+c` still answer, and the rest does nothing, so text typed ahead never answers it. Pause, then answer.
 
 | Key | Permission request | Form |
 |---|---|---|

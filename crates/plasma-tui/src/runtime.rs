@@ -681,6 +681,7 @@ pub struct Runtime {
     keymap: KeyMap,
     keys: KeyState,
     guard: RequestGuard,
+    guard_held: bool,
     hover: Option<(u16, u16)>,
     /// The fullscreen mouse selection, and whether the next frame copies it.
     selection: Option<crate::select::Selection>,
@@ -878,6 +879,7 @@ impl Runtime {
             keymap,
             keys: KeyState::default(),
             guard: RequestGuard::default(),
+            guard_held: false,
             hover: None,
             selection: None,
             copy_selection: false,
@@ -1090,12 +1092,13 @@ impl Runtime {
                 self.dirty = true;
             }
             Input::Key(key) => {
-                let mut context = if self.history_view {
+                self.guard_held =
+                    key.kind == KeyEventKind::Press && self.guard.holds(Instant::now());
+                let context = if self.history_view {
                     KeyContext::idle()
                 } else {
                     self.context()
                 };
-                context.guard = key.kind == KeyEventKind::Press && self.guard.holds(Instant::now());
                 let action = self.keys.dispatch(key, &self.keymap, &context);
                 if self.last_width >= 20
                     && !self.history_view
@@ -1134,7 +1137,10 @@ impl Runtime {
     }
 
     fn context(&self) -> KeyContext {
-        self.view.key_context(&self.state, self.workflow_input())
+        KeyContext {
+            guard: self.guard_held,
+            ..self.view.key_context(&self.state, self.workflow_input())
+        }
     }
 
     fn watch_request(&mut self) {
@@ -1579,7 +1585,7 @@ impl Runtime {
 
     fn insert(&mut self, value: char) {
         let context = self.context();
-        if context.form {
+        if context.form && !context.guard {
             if let Some(form_id) = self.form_id() {
                 self.state.requests.insert_form(&form_id, value);
             }
@@ -1606,7 +1612,7 @@ impl Runtime {
 
     fn delete_backward(&mut self) {
         let context = self.context();
-        if context.form {
+        if context.form && !context.guard {
             if let Some(form_id) = self.form_id() {
                 self.state.requests.backspace_form(&form_id);
             }
