@@ -179,7 +179,10 @@ impl Server {
         let binary = std::env::var_os("PLASMA_HISTORY_TEST_BINARY")
             .map(PathBuf::from)
             .unwrap_or_else(|| {
-                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/plasma")
+                std::env::var_os("CARGO_TARGET_DIR")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"))
+                    .join("debug/plasma")
             });
         assert!(
             binary.is_file(),
