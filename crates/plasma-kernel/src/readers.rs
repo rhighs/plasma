@@ -60,7 +60,9 @@ impl Readers {
     }
 
     /// A reader that cannot be opened, for want of descriptors, is waited
-    /// for instead, since another read holds one that comes back.
+    /// for instead, since another read holds one that comes back. A new
+    /// reader reads once before it is used: SQLite opens the log files of a
+    /// connection on its first read, not when it opens.
     fn take(&self) -> Reader {
         let mut s = self.lock();
         let mut refused = false;
@@ -71,7 +73,7 @@ impl Readers {
             if s.open < self.cap && !refused {
                 s.open += 1;
                 drop(s);
-                let opened = Reader::open(&self.dir);
+                let opened = Reader::open(&self.dir).and_then(|r| r.head().map(|_| r));
                 s = self.lock();
                 match opened {
                     Ok(r) => return r,
