@@ -4,9 +4,6 @@ all-features = true
 [advisories]
 yanked = "deny"
 unmaintained = "workspace"
-ignore = [
-    { id = "RUSTSEC-2025-0141", reason = "bincode is unmaintained; reachable only through syntect's embedded syntax set" },
-]
 
 [licenses]
 confidence-threshold = 0.93
