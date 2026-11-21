@@ -2124,10 +2124,11 @@ impl Runtime {
             } else {
                 self.start_catalog();
             }
-            if self.state.active_session().is_none() && self.launch.continue_session {
+            let args = self.launch.clone();
+            self.launch.continue_session = false;
+            if args.continue_session && self.state.active_session().is_none() {
                 let client = Arc::clone(&self.client);
                 let tx = self.effect_tx.clone();
-                let args = self.launch.clone();
                 tokio::spawn(async move {
                     if let Ok(Some(session_id)) =
                         wiring::initial_session(&client, &args, None).await
