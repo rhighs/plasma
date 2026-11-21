@@ -37,6 +37,9 @@ nix = { version = "0.31", default-features = false, features = ["process", "reso
 [dev-dependencies]
 aclp = "0.1"
 
+[target.'cfg(unix)'.dev-dependencies]
+nix = { version = "0.31", default-features = false, features = ["term"] }
+
 [build-dependencies]
 plasma-version = { path = "../plasma-version", version = "=0.2.0" }
 

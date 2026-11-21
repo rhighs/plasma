@@ -401,6 +401,74 @@ fn existing_rotated_server_log_is_private_without_rotation() -> R {
     Ok(())
 }
 
+/// Runs the launcher with a pseudo-terminal as its stdout. What it writes
+/// there arrives on the receiver as it is written.
+#[cfg(unix)]
+fn on_terminal(env: &Env, name: &str, tui: &Path) -> R<(Proc, std::sync::mpsc::Receiver<Vec<u8>>)> {
+    let pty = nix::pty::openpty(None, None)?;
+    let mut cmd = env.cmd(
+        Path::new(env!("CARGO_BIN_EXE_plasma")),
+        &env.root.join("w"),
+        name,
+        &[],
+    )?;
+    cmd.env("PLASMA_TUI_BIN", tui)
+        .stdout(Stdio::from(pty.slave));
+    let launcher = Proc(cmd.spawn()?);
+    drop(cmd);
+    let mut master = std::fs::File::from(pty.master);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        while let Ok(n @ 1..) = master.read(&mut buf) {
+            if tx.send(buf[..n].to_vec()).is_err() {
+                break;
+            }
+        }
+    });
+    Ok((launcher, rx))
+}
+
+/// Everything written until `quiet` passes without more.
+#[cfg(unix)]
+fn written(rx: &std::sync::mpsc::Receiver<Vec<u8>>, quiet: Duration) -> String {
+    let mut out = Vec::new();
+    while let Ok(chunk) = rx.recv_timeout(quiet) {
+        out.extend(chunk);
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_killed_tui_cannot_leave_the_terminal_in_the_alt_screen_with_the_mouse_on() -> R {
+    use std::os::unix::fs::PermissionsExt;
+
+    let env = Env::new()?;
+    let tui = env.root.join("killable-tui");
+    std::fs::write(
+        &tui,
+        "#!/bin/sh\n[ \"$1\" = --version ] && { echo fake-tui; exit 0; }\necho $$ > \"$TUI_OUT\"\nexec sleep 60\n",
+    )?;
+    std::fs::set_permissions(&tui, std::fs::Permissions::from_mode(0o755))?;
+    let (mut launcher, seen) = on_terminal(&env, "killed", &tui)?;
+    let pid = env.root.join("killed.handshake");
+    until(|| std::fs::read_to_string(&pid).is_ok_and(|s| s.trim().parse::<u32>().is_ok()))?;
+    signal("-KILL", std::fs::read_to_string(&pid)?.trim().parse()?)?;
+    wait(&mut launcher)?;
+    let out = written(&seen, Duration::from_secs(1));
+    for reset in ["\x1b[?1049l", "\x1b[?1000l", "\x1b[?1003l", "\x1b[?25h"] {
+        assert!(out.contains(reset), "{out:?}");
+    }
+
+    env.quit("clean")?;
+    let (mut launcher, seen) = on_terminal(&env, "clean", &env.tui)?;
+    wait(&mut launcher)?;
+    let out = written(&seen, Duration::from_secs(1));
+    assert!(!out.contains("\x1b["), "{out:?}");
+    Ok(())
+}
+
 #[cfg(unix)]
 #[test]
 fn the_data_dir_database_and_task_logs_are_private() -> R {

@@ -943,10 +943,27 @@ async fn launch_tui(
             (child.wait().await, true)
         }
     };
+    if status.as_ref().is_ok_and(|s| s.code().is_none()) {
+        reset_terminal();
+    }
     let code = status
         .map_err(|e| e.to_string())
         .map(|s| s.code().and_then(|c| u8::try_from(c).ok()).unwrap_or(1));
     (code, signalled)
+}
+
+/// What the TUI turns on, off again, for a TUI that was killed before it could
+/// restore the terminal: mouse, focus, paste, keyboard protocol, cursor, alt screen.
+const TERMINAL_RESET: &str =
+    "\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?1004l\x1b[?2004l\x1b[<u\x1b[?25h\x1b[?1049l";
+
+fn reset_terminal() {
+    use std::io::{IsTerminal, Write};
+    let mut out = std::io::stdout();
+    if out.is_terminal() {
+        let _ = out.write_all(TERMINAL_RESET.as_bytes());
+        let _ = out.flush();
+    }
 }
 
 fn tui_bin() -> Result<PathBuf, String> {
