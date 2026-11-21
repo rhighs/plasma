@@ -66,6 +66,17 @@ impl Kernel {
     }
 }
 
+/// The receipt of a prompt whose turn failed before it was delivered.
+pub(crate) fn failed(sid: &str, rid: &str, turn_id: &str, message: &str) -> NewEvent {
+    ev(
+        sid,
+        plasma_store::input::UPDATED,
+        json!({"request_id":rid,"state":"rejected","turnID":turn_id,"reason":{
+            "type":"turnFailed", "message":message
+        }}),
+    )
+}
+
 pub(crate) fn rejected(sid: &str, rid: &str) -> NewEvent {
     ev(
         sid,

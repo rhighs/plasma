@@ -18,6 +18,7 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::notify::Note;
+use crate::turn::UNRECORDED;
 use crate::{Error, Job, Kernel, NewSession, Result, Signal, agent, ev, id, kind, now};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -613,6 +614,17 @@ impl Kernel {
                 {
                     return Ok(reason(&e));
                 }
+                Ok(Signal::Live {
+                    session_id,
+                    kind: UNRECORDED,
+                    data,
+                    ..
+                }) if session_id == child => {
+                    return Err(Error::Agent(format!(
+                        "the agent failed and the failure could not be recorded: {}",
+                        data["error"].as_str().unwrap_or("unknown error")
+                    )));
+                }
                 Err(broadcast::error::RecvError::Lagged(_)) => {
                     match self.turn_end(child, after).await {
                         Ok(Some(e)) => return Ok(reason(&e)),
@@ -731,7 +743,7 @@ impl Kernel {
 
     fn last_error(&self, sid: &str) -> Result<String> {
         Ok(self
-            .read(|r| Ok(r.aggregate_of(sid, &[kind::STEP_FAILED])?))?
+            .read(|r| Ok(r.aggregate_of(sid, &[kind::STEP_FAILED, kind::TURN_FINISHED])?))?
             .iter()
             .rev()
             .find_map(|e| e.data.get("error")?.as_str().map(str::to_owned))

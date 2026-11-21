@@ -83,7 +83,9 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
             .as_ref()
             .and_then(|s| s.metadata.as_ref()?.get("goal")?.as_str())
             == Some("continue");
-        let mut out = match k.turn(&sid, &turn_id, job, &cancel).await {
+        let rid = job.request_id.clone();
+        let mut recorded = Recorded::default();
+        let mut out = match k.turn(&sid, &turn_id, job, &cancel, &mut recorded).await {
             Ok(o) => o,
             Err(e) if background => {
                 ack = Err(e);
@@ -91,6 +93,10 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
             }
             Err(e) => {
                 k.error(&sid, &FailureCause::from(&e).message);
+                if !turn_id.is_empty() {
+                    k.end_failed(&sid, &turn_id, rid.as_deref(), &e, &recorded)
+                        .await;
+                }
                 Outcome {
                     reason: "failed",
                     ..Outcome::default()
@@ -116,6 +122,22 @@ pub(crate) async fn drive(k: Kernel, sid: String) {
         }
     }
 }
+
+/// What a turn has made durable, so a failure ends only what is still open.
+#[derive(Default)]
+pub(crate) struct Recorded {
+    started: bool,
+    finished: bool,
+}
+
+/// Live signal: a turn failed and its end could not be written, so a waiter
+/// stops waiting for a `turn.finished` that will not come.
+pub(crate) const UNRECORDED: &str = "turn.unrecorded";
+
+/// Tries, with doubled waits from [`END_WAIT`], to write the end of a failed
+/// turn before giving up.
+const END_TRIES: u32 = 6;
+const END_WAIT: Duration = Duration::from_millis(50);
 
 /// How a model turn ended, for the goal loop. `reason` is empty for turns
 /// that ran no model, such as a shell command.
@@ -195,6 +217,7 @@ impl Kernel {
         turn_id: &str,
         job: Job,
         cancel: &CancellationToken,
+        recorded: &mut Recorded,
     ) -> Result<Outcome> {
         self.stop_warm(sid);
         let read_only = self.cascade_child(sid)?;
@@ -228,6 +251,8 @@ impl Kernel {
                 json!({ "turn_id": turn_id, "reason": "denied", "message": r }),
             ));
             self.append(evs).await?;
+            recorded.started = true;
+            recorded.finished = true;
             return Ok(Outcome {
                 reason: "denied",
                 ..Outcome::default()
@@ -239,6 +264,7 @@ impl Kernel {
             json!({ "status": "running", "claim": { "epoch": self.inner.epoch, "turn_id": turn_id } }),
         ));
         self.append(evs).await?;
+        recorded.started = true;
         self.emit(
             sid,
             Lifecycle::RunStarted(RunStartedParams {
@@ -307,6 +333,7 @@ impl Kernel {
             ev(sid, kind::SESSION_UPDATED, json!({ "status": "idle" })),
         ])
         .await?;
+        recorded.finished = true;
         let outcome = match reason {
             "interrupted" => RunCompletion::Interrupted {
                 reason: "user".into(),
@@ -343,6 +370,87 @@ impl Kernel {
             self.start_warm(sid, w);
         }
         Ok(out)
+    }
+
+    /// Ends a turn that `turn` could not, so no waiter, task or session stays
+    /// open on it: the turn is recorded failed, and one that never started as
+    /// started and failed, with the receipt of the prompt that never got a
+    /// message. A store that stays unwritable is retried, then reported live
+    /// so waiters give up; a restart recovers from what the log holds.
+    async fn end_failed(
+        &self,
+        sid: &str,
+        turn_id: &str,
+        rid: Option<&str>,
+        e: &Error,
+        recorded: &Recorded,
+    ) {
+        if recorded.finished {
+            return;
+        }
+        if let Some(run) = self.runs().get_mut(sid) {
+            run.cancel = None;
+        }
+        let cause = FailureCause::from(e);
+        let mut evs = Vec::new();
+        if !recorded.started {
+            evs.push(ev(
+                sid,
+                kind::TURN_STARTED,
+                json!({ "turn_id": turn_id, "request_id": rid }),
+            ));
+            evs.extend(rid.map(|rid| crate::input::failed(sid, rid, turn_id, &cause.message)));
+        }
+        evs.push(ev(
+            sid,
+            kind::TURN_FINISHED,
+            json!({ "turn_id": turn_id, "reason": "failed", "error": cause.message, "retryable": cause.retryable, "cause": cause }),
+        ));
+        if recorded.started {
+            evs.push(ev(sid, kind::SESSION_UPDATED, json!({ "status": "idle" })));
+        }
+        if let Err(err) = self.append_ending(evs).await {
+            log::error!("could not record the end of turn {turn_id} of session {sid}: {err}");
+            self.live(
+                sid,
+                UNRECORDED,
+                json!({ "turn_id": turn_id, "error": cause.message }),
+            );
+            return;
+        }
+        if recorded.started {
+            self.emit(
+                sid,
+                Lifecycle::RunFinished(RunFinishedParams {
+                    session_id: sid.to_owned(),
+                    run_id: Some(turn_id.to_owned()),
+                    agent_id: None,
+                    outcome: RunCompletion::Failed {
+                        error: Some(Failure {
+                            message: cause.message,
+                            code: cause.status.map(|status| status.to_string()),
+                        }),
+                        output: None,
+                    },
+                }),
+            );
+        }
+    }
+
+    async fn append_ending(&self, evs: Vec<NewEvent>) -> Result<()> {
+        let mut wait = END_WAIT;
+        let mut tries = 1;
+        loop {
+            match self.append(evs.clone()).await {
+                Ok(_) => return Ok(()),
+                Err(Error::Stopped) => return Err(Error::Stopped),
+                Err(e) if tries >= END_TRIES => return Err(e),
+                Err(e) => log::warn!("retrying the end of a failed turn: {e}"),
+            }
+            tokio::time::sleep(wait).await;
+            wait *= 2;
+            tries += 1;
+        }
     }
 
     /// The events of the user message a prompt becomes, and the reason a
