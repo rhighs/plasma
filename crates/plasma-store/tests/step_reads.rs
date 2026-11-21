@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use plasma_store::{NewEvent, Store, input, kind};
 use serde_json::{Value, json};
 
@@ -163,17 +165,26 @@ fn steps_through_counts_the_assistant_messages_up_to_a_position() -> R {
     Ok(())
 }
 
-fn old_pending(
-    reader: &plasma_store::Reader,
-    turn: &str,
-) -> Result<Vec<String>, plasma_store::Error> {
+fn folded(reader: &plasma_store::Reader) -> Result<Vec<String>, plasma_store::Error> {
+    let mut seen = HashSet::new();
     Ok(reader
         .inputs_at("s", i64::MAX)?
         .val
         .into_iter()
-        .filter(|(_, input)| input["state"] == "delivered" && input["turnID"] == turn)
+        .filter(|(_, input)| input["state"] == "delivered" && input["turnID"].is_string())
         .map(|(rid, _)| rid)
+        .filter(|rid| seen.insert(rid.clone()))
         .collect())
+}
+
+fn agrees(reader: &plasma_store::Reader, want: &[&str]) -> R {
+    let mut got = reader.delivered("s")?;
+    got.sort();
+    let mut folded = folded(reader)?;
+    folded.sort();
+    assert_eq!(got, folded);
+    assert_eq!(got, want);
+    Ok(())
 }
 
 fn queued(rid: &str) -> NewEvent {
@@ -200,7 +211,7 @@ fn delivered(rid: &str, turn: &str) -> [NewEvent; 2] {
 }
 
 #[test]
-fn delivered_requests_are_the_ones_the_receipts_say_are_delivered_to_the_turn() -> R {
+fn delivered_requests_are_the_ones_the_receipts_say_are_delivered() -> R {
     let dir = tempfile::tempdir()?;
     let mut store = Store::open(dir.path())?;
     let mut evs = vec![session()];
@@ -234,18 +245,96 @@ fn delivered_requests_are_the_ones_the_receipts_say_are_delivered_to_the_turn() 
     ));
     store.append(evs)?;
     let reader = store.reader()?;
-    for turn in ["t1", "t2", "t3", "t4"] {
-        let want = old_pending(&reader, turn)?;
-        assert_eq!(reader.delivered("s", turn)?, want, "{turn}");
-    }
-    assert_eq!(reader.delivered("s", "t2")?, ["mine", "steer"]);
+    assert_eq!(reader.delivered("s")?, ["mine", "other", "steer"]);
+    agrees(&reader, &["mine", "other", "steer"])?;
 
     store.append(vec![event(
         "c-mine",
         input::UPDATED,
-        json!({"request_id":"mine","state":"consumed","firstStepID":"s2"}),
+        json!({"request_id":"mine","state":"consumed","firstStepID":"s2","turnID":"t4"}),
     )])?;
-    assert_eq!(reader.delivered("s", "t2")?, ["steer"]);
-    assert_eq!(reader.delivered("s", "t2")?, old_pending(&reader, "t2")?);
+    assert_eq!(reader.delivered("s")?, ["other", "steer"]);
+    agrees(&reader, &["other", "steer"])?;
+    assert_eq!(reader.delivered("elsewhere")?, Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
+fn delivered_follows_receipts_through_requeue_cancel_rejection_and_a_carried_rerun() -> R {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    let mut evs = vec![session()];
+    for rid in [
+        "requeued",
+        "requeued-again",
+        "cancelled",
+        "rejected",
+        "carried",
+    ] {
+        evs.push(queued(rid));
+        evs.extend(delivered(rid, "t1"));
+    }
+    evs.push(event(
+        "orphan-d",
+        input::UPDATED,
+        json!({"request_id":"orphan","state":"delivered","turnID":"t1"}),
+    ));
+    evs.push(event(
+        "x-cancelled",
+        "prompt.cancelled",
+        json!({"request_id":"cancelled"}),
+    ));
+    evs.push(event(
+        "r-rejected",
+        input::UPDATED,
+        json!({"request_id":"rejected","state":"rejected","reason":{"type":"turnEnded"}}),
+    ));
+    for rid in ["requeued", "requeued-again"] {
+        evs.push(event(
+            &format!("q2-{rid}"),
+            "prompt.queued",
+            json!({"request_id":rid,"text":"x","files":[]}),
+        ));
+    }
+    evs.extend(delivered("requeued-again", "t2").into_iter().map(|mut e| {
+        e.id = format!("again-{}", e.id);
+        e
+    }));
+    evs.extend([
+        event(
+            "turn-1-end",
+            "turn.finished",
+            json!({"turn_id":"t1","reason":"interrupted","by":"restart","retryable":true}),
+        ),
+        event("idle", kind::SESSION_UPDATED, json!({"status":"idle"})),
+        event(
+            "turn-2",
+            "turn.started",
+            json!({"turn_id":"t3","request_id":null}),
+        ),
+    ]);
+    store.append(evs)?;
+    let reader = store.reader()?;
+    assert_eq!(reader.input("s", "orphan")?.val, None);
+    agrees(&reader, &["carried", "requeued-again"])?;
+    assert_eq!(reader.delivered("s")?, ["carried", "requeued-again"]);
+
+    store.append(vec![event(
+        "c-carried",
+        input::UPDATED,
+        json!({"request_id":"carried","state":"consumed","firstStepID":"s3","turnID":"t3"}),
+    )])?;
+    agrees(&reader, &["requeued-again"])?;
+    let receipt = reader.input("s", "carried")?.val.ok_or("missing receipt")?;
+    assert_eq!(receipt["state"], "consumed");
+    assert_eq!(receipt["turnID"], "t3");
+    assert_eq!(receipt["firstStepID"], "s3");
+
+    store.append(vec![event(
+        "x-again",
+        "prompt.cancelled",
+        json!({"request_id":"requeued-again"}),
+    )])?;
+    agrees(&reader, &[])?;
     Ok(())
 }

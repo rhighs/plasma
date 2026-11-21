@@ -1992,6 +1992,7 @@ async fn a_background_agent_settles_once_despite_cleanup_and_summary_errors() ->
     assert_eq!(message, 1);
     let r = k.reader().await?;
     assert!(r.inputs_at(&t.session_id, i64::MAX).is_err());
+    assert!(r.delivered(&t.session_id).is_err());
     assert!(r.messages(&t.session_id).is_err());
     assert!(k.interrupt(&t.session_id));
     assert!(matches!(until(&mut rx, "error.occurred").await?,
@@ -5531,6 +5532,8 @@ async fn cascade_runs_one_read_only_workflow_only_after_approval() -> Test {
         .ok_or("missing question")?;
     assert_eq!(ask["type"], "question");
     assert_eq!(bodies_of(&bodies)?.len(), 1);
+    let receipt = k.input(&sid, "cascade").await?.ok_or("missing receipt")?;
+    assert_eq!(receipt["state"], "consumed");
     let before = events(&k, &sid).await?;
     assert!(of(&before, kind::WORKFLOW_LINKED).is_empty());
     assert!(

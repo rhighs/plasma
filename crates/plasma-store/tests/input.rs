@@ -163,3 +163,63 @@ fn legacy_message_only_receipts_do_not_invent_turns_or_steps() -> R {
     assert_eq!(store.reader()?.input("s", "unknown")?.val, None);
     Ok(())
 }
+
+#[test]
+fn rejected_input_projects_its_message_out_of_model_history() -> R {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(dir.path())?;
+    let other = |id: &str, kind: &str, data: Value| NewEvent {
+        aggregate_id: "other".into(),
+        ..event(id, kind, data)
+    };
+    let created = |id: &str, rid: &str| json!({"id":id,"role":"user","request_id":rid});
+    store.append(vec![
+        event(
+            "s",
+            kind::SESSION_CREATED,
+            json!({"title":"s","directory":"/tmp"}),
+        ),
+        other(
+            "o",
+            kind::SESSION_CREATED,
+            json!({"title":"o","directory":"/tmp"}),
+        ),
+        event("m1", kind::MESSAGE_CREATED, created("m1", "r")),
+        event("m2", kind::MESSAGE_CREATED, created("m2", "kept")),
+        other("m3", kind::MESSAGE_CREATED, created("m3", "r")),
+        event(
+            "u",
+            input::UPDATED,
+            json!({"request_id":"r","state":"rejected"}),
+        ),
+        event(
+            "again",
+            input::UPDATED,
+            json!({"request_id":"r","state":"rejected"}),
+        ),
+        event(
+            "noise",
+            input::UPDATED,
+            json!({"request_id":"kept","state":"consumed"}),
+        ),
+    ])?;
+    let denied = |store: &Store| -> Result<Vec<(String, bool)>, Box<dyn std::error::Error>> {
+        let reader = store.reader()?;
+        let mut out = Vec::new();
+        for sid in ["s", "other"] {
+            for m in reader.messages(sid)?.val {
+                out.push((m.id, m.data["denied"] == true));
+            }
+        }
+        Ok(out)
+    };
+    let expected = vec![
+        ("m1".to_owned(), true),
+        ("m2".to_owned(), false),
+        ("m3".to_owned(), false),
+    ];
+    assert_eq!(denied(&store)?, expected);
+    store.rebuild()?;
+    assert_eq!(denied(&store)?, expected);
+    Ok(())
+}

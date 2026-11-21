@@ -118,6 +118,17 @@ pub(crate) fn apply(tx: &Transaction<'_>, ev: &Event) -> Result<()> {
                 ev.created
             ])?;
         }
+        crate::input::UPDATED if ev.data["state"] == "rejected" => {
+            if let Some(rid) = ev.data["request_id"].as_str() {
+                tx.prepare_cached(
+                    "UPDATE messages SET data = json_set(data, '$.denied', json('true'))
+                     WHERE session_id = ?1 AND role = 'user'
+                       AND json_extract(data, '$.request_id') = ?2
+                       AND json_extract(data, '$.denied') IS NOT 1",
+                )?
+                .execute(params![sid, rid])?;
+            }
+        }
         kind::MESSAGE_PART_UPDATED => {
             let d = PartUpdated::deserialize(&ev.data)?;
             tx.prepare_cached(

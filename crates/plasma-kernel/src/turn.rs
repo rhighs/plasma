@@ -1659,6 +1659,7 @@ impl Kernel {
             tool_part(sid, &mid, &call, &input, "pending", None),
         ])
         .await?;
+        self.consume_inputs(sid, turn_id, &mid).await?;
         let spec = AgentSpec {
             agent: Some(agent.to_owned()),
             description: agent.to_owned(),

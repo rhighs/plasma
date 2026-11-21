@@ -154,8 +154,10 @@ impl Kernel {
             }
         };
         let def = plan.compile()?;
-        self.append(message(sid, Some(turn), None, &plan.preview()))
+        let preview = id("msg");
+        self.append(message_as(&preview, sid, Some(turn), None, &plan.preview()))
             .await?;
+        self.consume_inputs(sid, turn, &preview).await?;
         let reply = self
             .cascade_question(sid, turn, QUESTION, APPROVE, cancel)
             .await;
@@ -235,7 +237,16 @@ pub(crate) fn message(
     run: Option<&str>,
     text: &str,
 ) -> Vec<NewEvent> {
-    let mid = id("msg");
+    message_as(&id("msg"), sid, turn, run, text)
+}
+
+fn message_as(
+    mid: &str,
+    sid: &str,
+    turn: Option<&str>,
+    run: Option<&str>,
+    text: &str,
+) -> Vec<NewEvent> {
     vec![
         ev(
             sid,
@@ -247,7 +258,7 @@ pub(crate) fn message(
             kind::MESSAGE_CREATED,
             json!({"id": mid, "role": "assistant", "turn_id": turn, "workflow_id": run}),
         ),
-        part(sid, &mid, "text", "text", json!({"text": text})),
+        part(sid, mid, "text", "text", json!({"text": text})),
         ev(
             sid,
             kind::STEP_FINISHED,

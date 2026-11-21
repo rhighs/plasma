@@ -1764,20 +1764,6 @@ fn recover(store: &mut Store) -> Result<Vec<(String, Job)>> {
                     }),
                 ));
             }
-            let receipts: HashMap<String, Value> =
-                read.inputs_at(&s.id, i64::MAX)?.val.into_iter().collect();
-            for queued in evs.iter().filter(|e| e.kind == kind::PROMPT_QUEUED) {
-                if let Some(rid) = queued.data["request_id"].as_str()
-                    && let Some(receipt) = receipts.get(rid)
-                    && receipt["state"] == "delivered"
-                {
-                    out.push(ev(&s.id, plasma_store::input::UPDATED, json!({
-                    "request_id": rid, "state": "rejected", "reason": {
-                        "type": "restart", "message": "Server restarted before provider dispatch."
-                    }
-                })));
-                }
-            }
             out.push(ev(
             &s.id,
             kind::TURN_FINISHED,

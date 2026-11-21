@@ -26,37 +26,43 @@ impl Reader {
         })
     }
 
-    /// The requests delivered to `turn` and neither consumed nor rejected, in
-    /// delivery order. Only `input.updated` names a turn, so the prompts and
-    /// messages of the session are never read.
-    pub fn delivered(&self, sid: &str, turn: &str) -> Result<Vec<String>> {
+    /// The requests whose receipt says `delivered` with a turn, whichever turn
+    /// delivered them, in delivery order. A restart can leave one for the rerun
+    /// to consume. Only `input.updated` names a turn, so the prompts and
+    /// messages of the session are never decoded; each candidate is checked
+    /// against its latest `prompt.queued`, which opens a receipt and resets it.
+    pub fn delivered(&self, sid: &str) -> Result<Vec<String>> {
         let events = self.aggregate_of(sid, &[UPDATED, "prompt.cancelled"])?;
-        let mut order = Vec::new();
-        let mut seen = HashMap::<&str, (bool, Option<&str>)>::new();
+        let mut by_request = HashMap::<&str, Vec<&Event>>::new();
         for e in &events {
-            let Some(rid) = e.data["request_id"].as_str() else {
-                continue;
-            };
-            let cur = seen.entry(rid).or_default();
-            if e.kind != UPDATED {
-                cur.0 = false;
-                continue;
-            }
-            if let Some(s) = e.data.get("state") {
-                cur.0 = s == "delivered";
-            }
-            if let Some(t) = e.data.get("turnID").and_then(Value::as_str) {
-                if cur.1.is_none() {
-                    order.push(rid);
-                }
-                cur.1 = Some(t);
+            if let Some(rid) = e.data["request_id"].as_str() {
+                by_request.entry(rid).or_default().push(e);
             }
         }
-        Ok(order
-            .into_iter()
-            .filter(|rid| seen.get(rid) == Some(&(true, Some(turn))))
-            .map(str::to_owned)
-            .collect())
+        let mut found = Vec::new();
+        for (rid, evs) in by_request {
+            if delivered_after(&evs, 0).is_none() {
+                continue;
+            }
+            let Some(queued) = self.last_queued(sid, rid)? else {
+                continue;
+            };
+            if let Some(first) = delivered_after(&evs, queued) {
+                found.push((first, rid));
+            }
+        }
+        found.sort_unstable();
+        Ok(found.into_iter().map(|(_, rid)| rid.to_owned()).collect())
+    }
+
+    fn last_queued(&self, sid: &str, rid: &str) -> Result<Option<i64>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT max(aggregate_seq) FROM events INDEXED BY events_type
+             WHERE aggregate_id = ?1 AND type = 'prompt.queued'
+             AND CASE WHEN json_valid(data)
+                 THEN json_extract(data, '$.request_id') END = ?2",
+        )?;
+        Ok(stmt.query_row(rusqlite::params![sid, rid], |r| r.get(0))?)
     }
 
     pub fn inputs_at(&self, sid: &str, seq: i64) -> Result<Snapshot<Vec<(String, Value)>>> {
@@ -87,6 +93,26 @@ impl Reader {
                 .collect())
         })
     }
+}
+
+/// What `receipt` would say after `after`: the sequence of the update that
+/// first named a turn, when the last state is `delivered` and a turn was named.
+fn delivered_after(events: &[&Event], after: i64) -> Option<i64> {
+    let mut delivered = false;
+    let mut first = None;
+    for e in events.iter().filter(|e| e.aggregate_seq > after) {
+        if e.kind != UPDATED {
+            delivered = false;
+            continue;
+        }
+        if let Some(s) = e.data.get("state") {
+            delivered = s == "delivered";
+        }
+        if e.data.get("turnID").is_some_and(Value::is_string) {
+            first.get_or_insert(e.aggregate_seq);
+        }
+    }
+    first.filter(|_| delivered)
 }
 
 fn receipt<'a>(events: impl Iterator<Item = &'a Event>, sid: &str, rid: &str) -> Option<Value> {

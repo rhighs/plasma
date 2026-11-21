@@ -46,13 +46,12 @@ impl Kernel {
 
     async fn settle_inputs(&self, sid: &str, turn_id: &str, step_id: Option<&str>) -> Result<()> {
         let s = sid.to_owned();
-        let turn = turn_id.to_owned();
-        let pending = self.query(move |r| Ok(r.delivered(&s, &turn)?)).await?;
+        let pending = self.query(move |r| Ok(r.delivered(&s)?)).await?;
         let events = pending
             .into_iter()
             .map(|rid| {
                 let delta = if let Some(step) = step_id {
-                    json!({"request_id":rid,"state":"consumed","firstStepID":step})
+                    json!({"request_id":rid,"state":"consumed","firstStepID":step,"turnID":turn_id})
                 } else {
                     json!({"request_id":rid,"state":"rejected","reason":{
                         "type":"turnEnded", "message":"Turn ended before provider dispatch."

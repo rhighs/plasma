@@ -1,5 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -134,6 +136,16 @@ async fn idle(k: &Kernel, sid: &str) {
     })
     .await
     .unwrap();
+}
+
+fn sent(replay: &Replay, text: &str) -> Vec<usize> {
+    replay
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|r| r.to_string().matches(text).count())
+        .collect()
 }
 
 #[tokio::test]
@@ -881,13 +893,12 @@ async fn cancelled_and_unknown_receipts_do_not_claim_delivery() {
     k.shutdown().await;
 }
 
-#[tokio::test]
-async fn restart_settles_delivered_input_without_inventing_a_consumed_step() {
-    let replay = Replay::new().await;
-    let dir = TempDir::new().unwrap();
+const UNDISPATCHED: &str = "delivered before restart marker";
+
+async fn seed_undispatched(replay: &Replay, dir: &TempDir) -> (PathBuf, String) {
     let db = dir.path().join("store");
-    let k = Kernel::open(&db, replay.config(&dir)).unwrap();
-    let sid = session(&k, &dir).await;
+    let k = Kernel::open(&db, replay.config(dir)).unwrap();
+    let sid = session(&k, dir).await;
     k.shutdown().await;
     drop(k);
     let mut store = plasma_store::Store::open(&db).unwrap();
@@ -899,21 +910,38 @@ async fn restart_settles_delivered_input_without_inventing_a_consumed_step() {
         data,
     };
     store.append(vec![
-        new("queued", kind::PROMPT_QUEUED, json!({"request_id":"interrupted","text":"input","steer":false})),
+        new(&format!("prompt:{sid}:interrupted"), kind::PROMPT_QUEUED, json!({"request_id":"interrupted","text":UNDISPATCHED,"steer":false})),
         new("dequeued", "prompt.consumed", json!({"request_id":"interrupted"})),
         new("message", kind::MESSAGE_CREATED, json!({"id":"m","role":"user","request_id":"interrupted"})),
         new("delivery", plasma_store::input::UPDATED, json!({"request_id":"interrupted","state":"delivered","messageID":"m","turnID":"t","actualDelivery":"nextTurn"})),
+        new("text", kind::MESSAGE_PART_UPDATED, json!({"message_id":"m","id":"text","kind":"text","data":{"text":UNDISPATCHED}})),
         new("turn", kind::TURN_STARTED, json!({"turn_id":"t","request_id":"interrupted"})),
         new("claim", kind::SESSION_UPDATED, json!({"status":"running","claim":{"turn_id":"t"}})),
     ]).unwrap();
-    drop(store);
+    (db, sid)
+}
+
+#[tokio::test]
+async fn restart_before_dispatch_sends_the_delivered_input_once_through_the_rerun() {
+    let replay = Replay::new().await;
+    let dir = TempDir::new().unwrap();
+    let (db, sid) = seed_undispatched(&replay, &dir).await;
     let recovered = Kernel::open(&db, replay.config(&dir)).unwrap();
+    replay.received(1).await;
+    replay.gate.add_permits(2);
+    idle(&recovered, &sid).await;
     let receipt = recovered.input(&sid, "interrupted").await.unwrap().unwrap();
-    assert_eq!(receipt["state"], "rejected");
-    assert_eq!(receipt["reason"]["type"], "restart");
-    assert_eq!(receipt["turnID"], "t");
-    assert!(receipt.get("firstStepID").is_none());
-    assert!(replay.requests.lock().unwrap().is_empty());
+    assert_consumed(&recovered, &sid, &receipt, "nextTurn").await;
+    assert_ne!(receipt["turnID"], "t");
+    assert_eq!(sent(&replay, UNDISPATCHED), vec![1]);
+    assert_eq!(
+        recovered
+            .prompt(&sid, "interrupted", "again")
+            .await
+            .unwrap(),
+        Admission::Duplicate
+    );
+    assert_eq!(replay.requests.lock().unwrap().len(), 1);
     recovered.shutdown().await;
 }
 
@@ -1058,5 +1086,201 @@ async fn model_policy_denial_never_claims_provider_consumption() {
     assert!(receipt.get("turnID").is_some());
     assert!(receipt.get("firstStepID").is_none());
     assert!(replay.requests.lock().unwrap().is_empty());
+    k.shutdown().await;
+}
+
+#[derive(Debug, Default)]
+struct DenyFirstModel(AtomicUsize);
+
+impl Hook for DenyFirstModel {
+    fn actor(&self) -> &str {
+        "deny-first-model"
+    }
+
+    fn revision(&self) -> &str {
+        "1"
+    }
+
+    fn delivery(&self, method: &str) -> Option<Delivery> {
+        (method == "model.requested").then_some(Delivery::Request)
+    }
+
+    fn call<'a>(&'a self, _: &'a Lifecycle) -> BoxFuture<'a, Result<Outcome, String>> {
+        Box::pin(async move {
+            Ok(if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
+                Outcome::Deny("first dispatch denied".into())
+            } else {
+                Outcome::Noop
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn rerun_that_cannot_dispatch_rejects_the_carried_input_out_of_history() {
+    let replay = Replay::new().await;
+    let dir = TempDir::new().unwrap();
+    let (db, sid) = seed_undispatched(&replay, &dir).await;
+    let mut cfg = replay.config(&dir);
+    cfg.hooks.push(Arc::new(DenyFirstModel::default()));
+    let recovered = Kernel::open(&db, cfg).unwrap();
+    let rejected = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let receipt = recovered.input(&sid, "interrupted").await.unwrap().unwrap();
+            if receipt["state"] == "rejected" {
+                break receipt;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(rejected["reason"]["type"], "turnEnded");
+    assert!(rejected.get("firstStepID").is_none());
+    idle(&recovered, &sid).await;
+    assert!(replay.requests.lock().unwrap().is_empty());
+
+    recovered.prompt(&sid, "retry", UNDISPATCHED).await.unwrap();
+    replay.received(1).await;
+    replay.gate.add_permits(2);
+    idle(&recovered, &sid).await;
+    assert_eq!(sent(&replay, UNDISPATCHED), vec![1]);
+    let retry = recovered.input(&sid, "retry").await.unwrap().unwrap();
+    assert_consumed(&recovered, &sid, &retry, "nextTurn").await;
+    recovered.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_agent_mention_prompt_is_consumed_and_stays_in_history() {
+    let replay = Replay::new().await;
+    let dir = TempDir::new().unwrap();
+    let k = Kernel::open(&dir.path().join("store"), replay.config(&dir)).unwrap();
+    let sid = session(&k, &dir).await;
+    k.prompt(&sid, "mention", "@harness-optimizer look at things")
+        .await
+        .unwrap();
+    replay.received(1).await;
+    replay.gate.add_permits(2);
+    idle(&k, &sid).await;
+    let receipt = k.input(&sid, "mention").await.unwrap().unwrap();
+    assert_consumed(&k, &sid, &receipt, "nextTurn").await;
+    let messages = k.reader().await.unwrap().messages(&sid).unwrap().val;
+    assert!(messages.iter().any(|m| m.role == "user"
+        && m.data["request_id"] == "mention"
+        && m.data["denied"].is_null()));
+    k.shutdown().await;
+}
+
+#[derive(Debug, Default)]
+struct HoldSecondStep {
+    calls: AtomicUsize,
+    reached: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+}
+
+impl Hook for HoldSecondStep {
+    fn actor(&self) -> &str {
+        "hold-second-step"
+    }
+
+    fn revision(&self) -> &str {
+        "1"
+    }
+
+    fn delivery(&self, method: &str) -> Option<Delivery> {
+        (method == "model.requested").then_some(Delivery::Request)
+    }
+
+    fn deadline(&self) -> Option<Duration> {
+        Some(Duration::from_secs(60))
+    }
+
+    fn call<'a>(&'a self, _: &'a Lifecycle) -> BoxFuture<'a, Result<Outcome, String>> {
+        Box::pin(async move {
+            if self.calls.fetch_add(1, Ordering::SeqCst) == 1 {
+                self.reached.notify_one();
+                self.release.notified().await;
+            }
+            Ok(Outcome::Noop)
+        })
+    }
+}
+
+#[tokio::test]
+async fn interrupt_between_steer_and_dispatch_rejects_out_of_history_and_retry_sends_once() {
+    const TEXT: &str = "steered before interrupt marker";
+
+    let replay = Replay::new().await;
+    let dir = TempDir::new().unwrap();
+    let hook = Arc::new(HoldSecondStep::default());
+    let mut cfg = replay.config(&dir);
+    cfg.hooks.push(hook.clone());
+    let k = Kernel::open(&dir.path().join("store"), cfg).unwrap();
+    let sid = session(&k, &dir).await;
+    k.prompt(&sid, "start", "first").await.unwrap();
+    replay.received(1).await;
+    k.prompt(&sid, "steer", TEXT).await.unwrap();
+    replay.gate.add_permits(1);
+    tokio::time::timeout(Duration::from_secs(5), hook.reached.notified())
+        .await
+        .unwrap();
+    let steered = k.input(&sid, "steer").await.unwrap().unwrap();
+    assert_eq!(steered["state"], "delivered");
+    assert!(k.interrupt(&sid));
+    hook.release.notify_one();
+    idle(&k, &sid).await;
+
+    let rejected = k.input(&sid, "steer").await.unwrap().unwrap();
+    assert_eq!(rejected["state"], "rejected");
+    assert_eq!(rejected["reason"]["type"], "turnEnded");
+    assert!(rejected.get("firstStepID").is_none());
+    assert_eq!(sent(&replay, TEXT), vec![0]);
+
+    k.prompt(&sid, "retry", TEXT).await.unwrap();
+    replay.received(2).await;
+    replay.gate.add_permits(2);
+    idle(&k, &sid).await;
+    assert_eq!(sent(&replay, TEXT), vec![0, 1]);
+    let retry = k.input(&sid, "retry").await.unwrap().unwrap();
+    assert_consumed(&k, &sid, &retry, "nextTurn").await;
+    k.shutdown().await;
+}
+
+#[tokio::test]
+async fn denied_steer_batch_does_not_leave_its_accepted_sibling_in_history() {
+    const TEXT: &str = "accepted sibling marker";
+
+    let replay = Replay::new().await;
+    let dir = TempDir::new().unwrap();
+    let mut cfg = replay.config(&dir);
+    cfg.hooks.push(Arc::new(DenyFirst));
+    let k = Kernel::open(&dir.path().join("store"), cfg).unwrap();
+    let sid = session(&k, &dir).await;
+    k.prompt(&sid, "start", "first").await.unwrap();
+    replay.received(1).await;
+    k.prompt(&sid, "accepted", TEXT).await.unwrap();
+    k.prompt(&sid, "denied", "forbidden-input").await.unwrap();
+    replay.gate.add_permits(1);
+    idle(&k, &sid).await;
+
+    let accepted = k.input(&sid, "accepted").await.unwrap().unwrap();
+    assert_eq!(accepted["state"], "rejected");
+    assert_eq!(accepted["reason"]["type"], "turnEnded");
+    let denied = k.input(&sid, "denied").await.unwrap().unwrap();
+    assert_eq!(denied["state"], "rejected");
+    assert_eq!(denied["reason"]["type"], "policy");
+
+    k.prompt(&sid, "next", "later").await.unwrap();
+    replay.received(2).await;
+    replay.gate.add_permits(1);
+    idle(&k, &sid).await;
+    assert_eq!(sent(&replay, TEXT), vec![0, 0]);
+    assert_eq!(sent(&replay, "forbidden-input"), vec![0, 0]);
+
+    k.prompt(&sid, "retry", TEXT).await.unwrap();
+    replay.received(3).await;
+    replay.gate.add_permits(1);
+    idle(&k, &sid).await;
+    assert_eq!(sent(&replay, TEXT), vec![0, 0, 1]);
     k.shutdown().await;
 }
