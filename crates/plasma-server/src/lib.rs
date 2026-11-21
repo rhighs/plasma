@@ -943,12 +943,9 @@ impl App {
     async fn queued(&self, sid: &str, rid: &str) -> Result<(String, i64), ApiErr> {
         let (sid, rid) = (sid.to_owned(), rid.to_owned());
         self.blocking(move |r| {
-            r.aggregate(&sid)?
+            r.aggregate_of(&sid, &[plasma_kernel::kind::PROMPT_QUEUED])?
                 .into_iter()
-                .find(|e| {
-                    e.kind == plasma_kernel::kind::PROMPT_QUEUED
-                        && e.data.get("request_id").and_then(Value::as_str) == Some(rid.as_str())
-                })
+                .find(|e| e.data.get("request_id").and_then(Value::as_str) == Some(rid.as_str()))
                 .map(|e| {
                     let text = e.data.get("text").and_then(Value::as_str).unwrap_or("");
                     (text.to_owned(), e.created)

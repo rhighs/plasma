@@ -3526,6 +3526,38 @@ async fn input_receipts_match_http_durable_events_and_lost_ack_replay() -> Test 
     Ok(())
 }
 
+#[tokio::test]
+async fn a_duplicate_prompt_reads_only_queued_prompts() -> Test {
+    let h = Harness::start(vec![text(&["done"])]).await?;
+    let sid = h.session().await?;
+    let mut events = h.events().await?;
+    h.prompt(&sid, "dup", "first").await?;
+    until(&mut events, "session.execution.succeeded").await?;
+    let conn = rusqlite::Connection::open(h.tmp.path().join("data/kernel.db"))?;
+    conn.busy_timeout(WAIT)?;
+    let poisoned = conn.execute(
+        "UPDATE events SET data = '{' WHERE aggregate_id = ?1 AND type != 'prompt.queued'",
+        [&sid],
+    )?;
+    assert!(poisoned > 1);
+    let res = h
+        .client
+        .prompt(
+            &sid,
+            &PromptRequest {
+                text: "retry".into(),
+                files: Vec::new(),
+                id: Some("dup".into()),
+                delivery: None,
+            },
+        )
+        .await?;
+    assert_eq!(res.id, "dup");
+    assert_eq!(res.payload.text, "first");
+    h.shutdown().await;
+    Ok(())
+}
+
 #[derive(Debug)]
 struct DenyModel;
 

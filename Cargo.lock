@@ -2035,6 +2035,7 @@ dependencies = [
  "plasma-store",
  "plasma-workflow",
  "reqwest",
+ "rusqlite",
  "serde_json",
  "tempfile",
  "tokio",
