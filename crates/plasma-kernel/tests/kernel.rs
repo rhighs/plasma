@@ -5684,6 +5684,11 @@ async fn a_plugins_agents_become_namespaced_agent_types_with_claude_tool_names()
         Some(&["read".to_owned(), "shell".to_owned(), "grep".to_owned()][..])
     );
     assert_eq!(helper.prompt, "Help.");
+    k.set_skill_settings(plasma_kernel::skills::Settings {
+        enabled: false,
+        model: false,
+    });
+    assert!(k.agent_defs(&e.work).iter().any(|d| d.name == "kit:helper"));
     k.shutdown().await;
     Ok(())
 }

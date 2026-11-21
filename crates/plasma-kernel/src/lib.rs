@@ -848,6 +848,10 @@ impl Kernel {
         if !self.skill_settings().enabled {
             return Arc::default();
         }
+        self.index(dir)
+    }
+
+    fn index(&self, dir: &Path) -> Arc<skills::Index> {
         let cached = self
             .inner
             .skill_index
@@ -875,10 +879,11 @@ impl Kernel {
     }
 
     /// The agent types a session in `dir` offers: the built-in and `.plasma`
-    /// ones, then those of plugins.
+    /// ones, then those of plugins, which `[skills] enabled` does not hide: a
+    /// running agent keeps the tool limits of its definition.
     pub fn agent_defs(&self, dir: &Path) -> Vec<agent::Def> {
         let mut defs = agent::defs(dir);
-        for d in &self.skills(dir).agents {
+        for d in &self.index(dir).agents {
             defs.retain(|x| x.name != d.name);
             defs.push(d.clone());
         }
