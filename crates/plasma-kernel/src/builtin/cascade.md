@@ -12,7 +12,7 @@ A script starts with `export const meta = { name, description, phases: [{ title,
 
 | Call | What it does |
 |---|---|
-| `agent(prompt, opts?)` | Runs one subagent and returns its final text, or parsed JSON when `opts.schema` is set. Options: `label`, `phase`, `model` (`<cell>/<model>`, optional `#effort`), `effort`, `subagent_type`, `schema`, `isolation: "worktree"` (runs the agent in its own git worktree, once the runtime supports it). |
+| `agent(prompt, opts?)` | Runs one subagent and returns its final text, or parsed JSON when `opts.schema` is set. Options: `label`, `phase`, `model` (`<cell>/<model>`, optional `#effort`), `effort`, `subagent_type`, `schema`, `isolation: "worktree"` (runs the agent in its own git worktree so parallel writers do not collide; the result names the worktree path and branch when changes are kept). |
 | `parallel([() => agent(...), ...])` | Runs thunks together, at most 4 agents at once, results in order. Pass functions, not promises. A failed thunk gives `null`. |
 | `pipeline(items, stage1, stage2, ...)` | Streams each item through the stages with no barrier between stages; a stage gets `(previous, item, index)`, and `null` drops the item. |
 | `phase(title)` | Later `agent()` calls belong to that phase. |
