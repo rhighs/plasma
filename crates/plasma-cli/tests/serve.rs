@@ -1158,6 +1158,7 @@ fn stop_reaps_the_server_while_the_launcher_is_alive() -> R {
 
 #[cfg(unix)]
 fn collect(mut conn: TcpStream) -> R<(String, Value)> {
+    conn.set_nonblocking(false)?;
     conn.set_read_timeout(Some(Duration::from_secs(2)))?;
     let mut reader = BufReader::new(&mut conn);
     let mut line = String::new();
