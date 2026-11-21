@@ -18,6 +18,7 @@ pub mod mcpimport;
 mod notify;
 pub mod permission;
 pub mod prompt;
+mod readers;
 mod session_errors;
 mod session_inspect;
 mod session_resume;
@@ -286,7 +287,6 @@ impl fmt::Debug for Kernel {
 }
 
 const DISCOVERY: &str = "discovery";
-const IDLE_READERS: usize = 8;
 
 struct Inner {
     cfg: Config,
@@ -295,7 +295,7 @@ struct Inner {
     dir: PathBuf,
     http: reqwest::Client,
     tx: mpsc::Sender<Cmd>,
-    readers: Mutex<Vec<Reader>>,
+    readers: readers::Readers,
     model_selection: tokio::sync::Mutex<()>,
     bus: broadcast::Sender<Signal>,
     head: Arc<AtomicI64>,
@@ -487,7 +487,7 @@ impl Kernel {
                 cfg,
                 dir: dir.to_owned(),
                 tx,
-                readers: Mutex::new(vec![read]),
+                readers: readers::Readers::new(dir, read),
                 model_selection: tokio::sync::Mutex::new(()),
                 bus,
                 head,
@@ -1448,29 +1448,10 @@ impl Kernel {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Runs `f` on an idle pooled reader, opening one when none is idle, so
-    /// reads never queue behind one another.
+    /// Runs `f` on a pooled reader: an idle one at once, a new one while the
+    /// pool is under its cap, else the next one returned.
     fn read<T>(&self, f: impl FnOnce(&Reader) -> Result<T>) -> Result<T> {
-        let idle = self
-            .inner
-            .readers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .pop();
-        let r = match idle {
-            Some(r) => r,
-            None => Reader::open(&self.inner.dir)?,
-        };
-        let out = f(&r);
-        let mut idle = self
-            .inner
-            .readers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if idle.len() < IDLE_READERS {
-            idle.push(r);
-        }
-        out
+        self.inner.readers.with(f)
     }
 
     /// Configured rules plus the allow grants kept for the session, the
