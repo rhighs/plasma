@@ -1,7 +1,7 @@
 # FAQ and troubleshooting
 
 **`plasma-tui not found`.**
-`plasma` launches the client next to its own executable. Build both (`cargo build -p plasma-cli -p plasma-tui`), run `./install.sh`, or set `PLASMA_TUI_BIN`.
+`plasma` launches the client next to its own executable. Build both (`cargo build -p plasma-cli -p plasma-tui`), run `./install.sh`, or set `PLASMA_TUI_BIN`. A copy of `plasma` made elsewhere does not look further; when `install.sh` already put a `plasma-tui` in `~/.local/share/plasma/bin`, the error names it, so run the `plasma` beside it or set `PLASMA_TUI_BIN` to it.
 
 **A prompt fails with "no model selected" or "unknown provider".**
 The client opens the `/models` picker with your prompt kept, and sends it after you pick; the pick is remembered in `state.toml` for new sessions. With no connected provider it says so: `/connect chatgpt`, or `/connect <cell> <key>`. To set a default for every client, put `model = "<cell>/<model>"` in `~/.plasma/config.toml` (or a project's `.plasma/config.toml`) or set `PLASMA_MODEL`, and make sure the cell exists and has a credential. `plasma doctor` lists every cell and whether it has one.

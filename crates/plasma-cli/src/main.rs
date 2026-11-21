@@ -977,10 +977,24 @@ fn tui_bin() -> Result<PathBuf, String> {
     if p.is_file() {
         return Ok(p);
     }
-    Err(format!(
+    Err(missing_tui(
+        &exe,
+        std::env::var_os("HOME").map(PathBuf::from).as_deref(),
+    ))
+}
+
+/// `install.sh` puts the pair in `~/.local/share/plasma/bin`; a copy of
+/// `plasma` somewhere else is told where its TUI is.
+fn missing_tui(exe: &Path, home: Option<&Path>) -> String {
+    let mut msg = format!(
         "plasma-tui not found next to {}; install it with `cargo install plasma-tui`, build it with `cargo build -p plasma-tui`, or set PLASMA_TUI_BIN",
         exe.display()
-    ))
+    );
+    let installed = home.map(|h| h.join(".local/share/plasma/bin/plasma-tui"));
+    if let Some(p) = installed.filter(|p| p.is_file()) {
+        msg.push_str(&format!("; an installed one is at {}", p.display()));
+    }
+    msg
 }
 
 #[cfg(not(unix))]

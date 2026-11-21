@@ -1021,6 +1021,38 @@ fn a_launch_during_a_shutdown_ends_with_a_live_server() -> R {
     Ok(())
 }
 
+#[cfg(unix)]
+#[test]
+fn a_lone_copy_of_plasma_names_the_installed_tui_it_cannot_find() -> R {
+    let env = Env::new()?;
+    let lone = env.root.join("lone/plasma");
+    std::fs::create_dir_all(lone.parent().ok_or("no parent")?)?;
+    std::fs::copy(env!("CARGO_BIN_EXE_plasma"), &lone)?;
+    let home = env.root.join("home");
+    let installed = home.join(".local/share/plasma/bin/plasma-tui");
+    let run = |home: &Path| -> R<String> {
+        let out = Command::new(&lone)
+            .current_dir(&env.root)
+            .env_clear()
+            .env("HOME", home)
+            .output()?;
+        assert!(!out.status.success());
+        Ok(String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let err = run(&home)?;
+    assert!(err.contains("plasma-tui not found next to"), "{err}");
+    assert!(!err.contains("an installed one"), "{err}");
+    std::fs::create_dir_all(installed.parent().ok_or("no parent")?)?;
+    std::fs::write(&installed, "")?;
+    let err = run(&home)?;
+    assert!(
+        err.contains(&format!("an installed one is at {}", installed.display())),
+        "{err}"
+    );
+    assert!(!env.registration().exists(), "no server was started");
+    Ok(())
+}
+
 #[test]
 fn force_stop_refuses_a_pid_reused_after_the_registration() -> R {
     let env = Env::new()?;
