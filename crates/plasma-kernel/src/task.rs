@@ -55,7 +55,7 @@ pub struct Task {
 }
 
 /// The agent of a plain subagent, as of every top-level session.
-const DEFAULT: &str = "build";
+pub(crate) const DEFAULT: &str = "build";
 
 pub(crate) const FOREGROUND_GRACE: Duration = Duration::from_secs(2);
 

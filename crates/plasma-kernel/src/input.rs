@@ -75,3 +75,15 @@ pub(crate) fn rejected(sid: &str, rid: &str) -> NewEvent {
         }}),
     )
 }
+
+/// The input of a skill whose expansion a restart cut off: it was never sent
+/// to the model, and nothing runs it again.
+pub(crate) fn restarted(sid: &str, rid: &str) -> NewEvent {
+    ev(
+        sid,
+        plasma_store::input::UPDATED,
+        json!({"request_id":rid,"state":"rejected","reason":{
+            "type":"restart", "message":"Server restarted before provider dispatch."
+        }}),
+    )
+}

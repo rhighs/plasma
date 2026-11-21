@@ -5720,6 +5720,232 @@ async fn a_skills_model_and_effort_apply_to_its_turn_only() -> Test {
 }
 
 #[tokio::test]
+async fn a_restart_during_expansion_fails_the_skill_visibly_and_never_sends_the_raw_command() -> Test
+{
+    let e = env()?;
+    write_skills(&e, &[("slow", "Wait !`sleep 20`.")])?;
+    let (url, _) = serve(Vec::new()).await?;
+    let mut c = cfg(&e.data, &url);
+    c.rules.set_yolo(true);
+    let (k, sid, mut rx) = open(&e, c).await?;
+    k.command(&sid, "r1", "slow", "x").await?;
+    until(&mut rx, "skill.loading").await?;
+    k.shutdown().await;
+    drop(k);
+
+    let (url, bodies) = serve(Vec::new()).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let evs = events(&k, &sid).await?;
+    let failed = of(&evs, "skill.failed");
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0].data["name"], "slow");
+    assert_eq!(failed[0].data["reason"], "restart");
+    assert_eq!(
+        failed[0].data["turn_id"],
+        of(&evs, "skill.loading")[0].data["turn_id"]
+    );
+    let done = of(&evs, kind::TURN_FINISHED);
+    assert_eq!(done[0].data["reason"], "interrupted");
+    assert_eq!(done[0].data["by"], "restart");
+    let receipts: Vec<&str> = of(&evs, plasma_store::input::UPDATED)
+        .iter()
+        .filter_map(|r| r.data["state"].as_str())
+        .collect();
+    assert_eq!(receipts.last(), Some(&"rejected"), "{receipts:?}");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        bodies_of(&bodies)?.is_empty(),
+        "the model must not see the raw command"
+    );
+    let user: Vec<String> = texts(&k.reader().await?.messages(&sid)?.val)
+        .into_iter()
+        .map(|(_, t)| t)
+        .collect();
+    assert_eq!(user, ["/slow x"]);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stored_command_without_args_still_expands_as_a_command() -> Test {
+    let e = env()?;
+    write_skills(&e, &[("note", "Note.")])?;
+    let k = Kernel::open(&e.data, cfg(&e.data, "http://127.0.0.1:1/v1"))?;
+    let sid = session(&k, &e).await?;
+    k.shutdown().await;
+    drop(k);
+    let mut store = plasma_store::Store::open(&e.data)?;
+    store.append(vec![plasma_store::NewEvent {
+        id: "queued".into(),
+        aggregate_id: sid.clone(),
+        kind: kind::PROMPT_QUEUED.into(),
+        version: 1,
+        data: json!({ "request_id": "rq", "text": "/note", "command": { "name": "note" } }),
+    }])?;
+    drop(store);
+
+    let (url, bodies) = serve(vec![text("noted")]).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let wait = async {
+        loop {
+            let t = texts(&k.reader().await?.messages(&sid)?.val);
+            if t.last() == Some(&("assistant".into(), "noted".into())) {
+                return Ok::<_, Error>(t);
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    let t = tokio::time::timeout(Duration::from_secs(10), wait).await??;
+    let user: Vec<&str> = t
+        .iter()
+        .filter(|(r, _)| r == "user")
+        .map(|(_, x)| x.as_str())
+        .collect();
+    assert_eq!(user, ["/note", "Note."]);
+    assert_eq!(bodies_of(&bodies)?.len(), 1);
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_hook_can_deny_an_inline_command_and_sees_the_ones_that_run() -> Test {
+    let e = env()?;
+    write_skills(&e, &[("ship", "Out: !`echo hi`.")])?;
+    let (url, bodies) = serve(vec![text("done")]).await?;
+    let mut watch = Probe::new("*", Outcome::Noop);
+    watch.delivery = Delivery::Notification;
+    let seen = Arc::clone(&watch.seen);
+    let mut c = with_hook(cfg(&e.data, &url), watch);
+    c.rules.set_yolo(true);
+    let (k, sid, mut rx) = open(&e, c).await?;
+    k.command(&sid, "r1", "ship", "").await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    let waited = async {
+        while !seen
+            .lock()
+            .is_ok_and(|s| s.iter().any(|m| m == "tool.finished"))
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), waited).await?;
+    let methods = seen.lock().map_err(|_| "poisoned")?.clone();
+    let at = |m: &str| methods.iter().position(|x| x == m);
+    assert!(at("tool.started") < at("tool.finished"), "{methods:?}");
+    assert!(bodies_of(&bodies)?[0].to_string().contains("Out: hi."));
+    k.shutdown().await;
+    drop(k);
+
+    let e = env()?;
+    write_skills(&e, &[("ship", "Out: !`echo hi`.")])?;
+    let (url, bodies) = serve(Vec::new()).await?;
+    let deny = Probe::new(
+        "tool.requested",
+        Outcome::Deny("no shell for skills".into()),
+    );
+    let mut c = with_hook(cfg(&e.data, &url), deny);
+    c.rules.set_yolo(true);
+    let (k, sid, mut rx) = open(&e, c).await?;
+    let err = failed_turn(&k, &mut rx, &sid, "ship").await?;
+    assert!(
+        err.contains("Shell command failed for pattern !`echo hi`"),
+        "{err}"
+    );
+    assert!(err.contains("no shell for skills"), "{err}");
+    assert!(bodies_of(&bodies)?.is_empty());
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_commands_of_a_used_skill_run_under_its_allowed_tools() -> Test {
+    let e = env()?;
+    write_skills(
+        &e,
+        &[
+            ("outer", "---\nuses: [inner]\n---\nOuter."),
+            (
+                "inner",
+                "---\nallowed-tools: Bash(echo *)\n---\nInner !`echo used`.",
+            ),
+        ],
+    )?;
+    let (url, bodies) = serve(vec![text("ok")]).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    k.command(&sid, "r1", "outer", "").await?;
+    until_in(&mut rx, &sid, kind::TURN_FINISHED).await?;
+    assert!(bodies_of(&bodies)?[0].to_string().contains("Inner used."));
+    assert_eq!(requests(&events(&k, &sid).await?), 0);
+    k.shutdown().await;
+    Ok(())
+}
+
+async fn child_with(
+    k: &Kernel,
+    e: &Env,
+    agent: &str,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let parent = session(k, e).await?;
+    Ok(k.create(NewSession {
+        parent_id: Some(parent),
+        agent: Some(agent.into()),
+        directory: e.work.display().to_string(),
+        ..NewSession::default()
+    })
+    .await?)
+}
+
+#[tokio::test]
+async fn a_plugin_agents_disallowed_tools_are_taken_away_and_a_missing_one_fails_closed() -> Test {
+    let e = env()?;
+    write_skills(&e, &[("kit", "Kit.")])?;
+    let agents = e.work.join(".plasma/skills/kit/agents");
+    std::fs::create_dir_all(&agents)?;
+    std::fs::write(
+        agents.join("ro.md"),
+        "---\nname: ro\ndescription: Reads\ndisallowedTools: Bash, Write, Edit\n---\nLook only.",
+    )?;
+    std::fs::write(
+        agents.join("pick.md"),
+        "---\nname: pick\ntools: Read, Bash\ndisallowedTools:\n  - bash\n---\nPick.",
+    )?;
+    let (url, bodies) = serve(vec![text("a"), text("b")]).await?;
+    let (k, _, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    let ro = child_with(&k, &e, "kit:ro").await?;
+    turn(&k, &mut rx, &ro, "r1", "go").await?;
+    let pick = child_with(&k, &e, "kit:pick").await?;
+    turn(&k, &mut rx, &pick, "r2", "go").await?;
+    let b = bodies_of(&bodies)?;
+    let ro_tools = tool_names(&b[0]);
+    assert!(ro_tools.contains(&"read".to_owned()), "{ro_tools:?}");
+    for gone in ["shell", "write", "edit"] {
+        assert!(
+            !ro_tools.contains(&gone.to_owned()),
+            "{gone} in {ro_tools:?}"
+        );
+    }
+    let picked = tool_names(&b[1]);
+    assert!(
+        picked.contains(&"read".to_owned()) && !picked.contains(&"shell".to_owned()),
+        "{picked:?}"
+    );
+
+    let gone = child_with(&k, &e, "kit:gone").await?;
+    k.prompt(&gone, "r3", "go").await?;
+    let done = until_in(&mut rx, &gone, kind::TURN_FINISHED).await?;
+    assert_eq!(done.data["reason"], "failed");
+    let err = done.data["error"].as_str().unwrap_or_default();
+    assert!(err.contains("`kit:gone` is not defined"), "{err}");
+    assert_eq!(
+        bodies_of(&bodies)?.len(),
+        2,
+        "no request goes out without its limits"
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_failed_skill_substitution_stops_later_commands_and_the_model() -> Test {
     let e = env()?;
     write_skills(

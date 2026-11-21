@@ -444,13 +444,13 @@ impl Kernel {
         let s = self.session(sid)?;
         let status = |kind| ev(sid, kind, json!({"name": c.name, "turn_id": turn_id}));
         self.append(vec![status("skill.loading")]).await?;
+        self.warm_index(Path::new(&s.directory)).await;
         let idx = self.skills(Path::new(&s.directory));
         let run = async {
-            let skill = idx
-                .find(&c.name)
+            idx.find(&c.name)
                 .filter(|k| k.user)
                 .ok_or_else(|| format!("no skill named {}", c.name))?;
-            self.apply_for_turn(sid, skill);
+            self.apply_for_turn(sid, &skill::with_uses(&idx.skills, &c.name));
             let rules = self.rules(sid, &s.directory).map_err(|e| e.to_string())?;
             let vars = skill::Vars {
                 session: sid,
@@ -459,7 +459,7 @@ impl Kernel {
             let mut outs = Vec::new();
             for cmd in skills::commands(&c.name, &c.args, &idx.skills, &vars)? {
                 let ctx = self.quiet(Path::new(&s.directory), rules.clone(), cancel);
-                outs.push(skill_command(&ctx, &cmd).await?);
+                outs.push(self.skill_shell(sid, turn_id, &ctx, &cmd).await?);
             }
             skills::fill(&c.name, &c.args, &idx.skills, &vars, outs)
         };
@@ -538,17 +538,17 @@ impl Kernel {
 
     /// The `skill` tool: the named skill expanded; its inline commands run as
     /// shell calls under this call's permissions and never prompt.
-    async fn skill_tool(&self, sid: &str, input: &Value, ctx: &Ctx) -> ToolRes {
+    async fn skill_tool(&self, sid: &str, turn_id: &str, input: &Value, ctx: &Ctx) -> ToolRes {
         let name = input.get("name").and_then(Value::as_str).unwrap_or("");
         let args = input.get("arguments").and_then(Value::as_str).unwrap_or("");
         let fail = |e: String| plasma_tools::Error::Failed(e);
         let s = self.session(sid).map_err(|e| fail(e.to_string()))?;
+        self.warm_index(Path::new(&s.directory)).await;
         let idx = self.skills(Path::new(&s.directory));
-        let skill = idx
-            .find(name)
+        idx.find(name)
             .filter(|k| k.model && self.skill_settings().model)
             .ok_or_else(|| fail(format!("no skill named {name} for the model")))?;
-        self.apply_for_turn(sid, skill);
+        self.apply_for_turn(sid, &skill::with_uses(&idx.skills, name));
         let rules = self
             .rules(sid, &s.directory)
             .map_err(|e| fail(e.to_string()))?;
@@ -559,7 +559,11 @@ impl Kernel {
         let mut outs = Vec::new();
         for cmd in skills::commands(name, args, &idx.skills, &vars).map_err(fail)? {
             let quiet = self.quiet(&ctx.root, rules.clone(), &ctx.cancel);
-            outs.push(skill_command(&quiet, &cmd).await.map_err(fail)?);
+            outs.push(
+                self.skill_shell(sid, turn_id, &quiet, &cmd)
+                    .await
+                    .map_err(fail)?,
+            );
         }
         let text = skills::fill(name, args, &idx.skills, &vars, outs).map_err(fail)?;
         Ok(Output {
@@ -686,16 +690,12 @@ impl Kernel {
     /// step and its compaction share as the cached prefix.
     pub(crate) fn prefix(&self, s0: &Session) -> Result<(String, Vec<Tool>)> {
         let defs = self.agent_defs(Path::new(&s0.directory));
-        let def = s0
-            .parent_id
-            .as_ref()
-            .and(s0.agent.as_deref())
-            .and_then(|a| agent::find(&defs, a));
-        let allowed = def.and_then(|d| d.tools.as_ref());
+        let def = session_agent(&defs, s0)?;
+        let allows = |n: &str| def.is_none_or(|d| d.allows(n));
         let unattended = self.in_stem_run(s0);
         let mut tools: Vec<Tool> = plasma_tools::all_with(&self.inner.cfg.web)
             .into_iter()
-            .filter(|t| allowed.is_none_or(|a| a.iter().any(|n| n == t.name)))
+            .filter(|t| allows(t.name))
             .filter(|t| !(unattended && t.name == "question"))
             .map(|t| Tool {
                 name: t.name.to_owned(),
@@ -703,7 +703,7 @@ impl Kernel {
                 schema: t.schema,
             })
             .collect();
-        if allowed.is_none_or(|a| a.iter().any(|n| n == session_errors::NAME)) {
+        if allows(session_errors::NAME) {
             tools.push(session_errors::spec());
         }
         tools.extend(
@@ -711,7 +711,7 @@ impl Kernel {
                 .mcp
                 .tools()
                 .into_iter()
-                .filter(|t| allowed.is_none_or(|a| a.contains(&t.name)))
+                .filter(|t| allows(&t.name))
                 .map(|t| Tool {
                     name: t.name,
                     description: t.description,
@@ -726,18 +726,14 @@ impl Kernel {
                 schema,
             });
         }
-        if s0.parent_id.is_none()
-            && allowed.is_none_or(|a| a.iter().any(|n| n == session_resume::NAME))
-        {
+        if s0.parent_id.is_none() && allows(session_resume::NAME) {
             tools.push(session_resume::spec());
         }
-        if allowed.is_none_or(|a| a.iter().any(|n| n == session_inspect::NAME)) {
+        if allows(session_inspect::NAME) {
             tools.push(session_inspect::spec());
         }
         tools.extend(self.stem_tools(s0));
-        if self.skill_settings().model
-            && allowed.is_none_or(|a| a.iter().any(|n| n == skills::TOOL))
-        {
+        if self.skill_settings().model && allows(skills::TOOL) {
             let idx = self.skills(Path::new(&s0.directory));
             let mut listed = idx.for_model().peekable();
             if listed.peek().is_some() {
@@ -765,6 +761,9 @@ impl Kernel {
             system.push_str("\n\n");
             system.push_str(&extra);
         }
+        if let Some(d) = def {
+            tools.retain(|t| !d.deny.contains(&t.name));
+        }
         if self.cascade_child(&s0.id)? {
             tools.retain(|t| crate::cascade::allowed(&t.name));
         }
@@ -788,6 +787,7 @@ impl Kernel {
                 json!({ "server": server, "error": error }),
             );
         }
+        self.warm_index(Path::new(&s0.directory)).await;
         let (system, tools) = self.prefix(&s0)?;
         let shown =
             std::fs::canonicalize(&s0.directory).unwrap_or_else(|_| PathBuf::from(&s0.directory));
@@ -1236,14 +1236,7 @@ impl Kernel {
                 json!({ "message_id": mid, "part_id": part_id, "stream": stream, "delta": ch.data }),
             );
         };
-        let run = self.dispatch(
-            &sid,
-            &name,
-            &part_id,
-            input.clone(),
-            &ctx,
-            operator_background,
-        );
+        let run = self.dispatch(&owner, &ctx, operator_background);
         tokio::pin!(run);
         let res = loop {
             tokio::select! {
@@ -1261,15 +1254,12 @@ impl Kernel {
 
     /// MCP tools ask under the tool name `mcp` with the full tool name as the
     /// subject, so `pattern = "mcp__github__*"` covers one server.
-    async fn dispatch(
-        &self,
-        sid: &str,
-        name: &str,
-        part_id: &str,
-        input: Value,
-        ctx: &Ctx,
-        operator_background: bool,
-    ) -> ToolRes {
+    async fn dispatch(&self, owner: &Owner, ctx: &Ctx, operator_background: bool) -> ToolRes {
+        let (sid, turn_id) = (owner.sid.as_str(), owner.turn_id.as_str());
+        let name = owner.call.name.as_str();
+        let part_id = format!("tool:{}", owner.call.id.as_deref().unwrap_or_default());
+        let part_id = part_id.as_str();
+        let input = owner.call.arguments.clone();
         if !crate::cascade::allowed(name)
             && self
                 .cascade_child(sid)
@@ -1302,20 +1292,16 @@ impl Kernel {
             return self.stem_tool(sid, name, &input).await;
         }
         if name == skills::TOOL {
-            return self.skill_tool(sid, &input, ctx).await;
+            return self.skill_tool(sid, turn_id, &input, ctx).await;
         }
         if name == session_errors::NAME {
             let session = self
                 .session(sid)
                 .map_err(|e| plasma_tools::Error::Failed(e.to_string()))?;
             let defs = self.agent_defs(Path::new(&session.directory));
-            let allowed = session
-                .parent_id
-                .as_ref()
-                .and(session.agent.as_deref())
-                .and_then(|a| agent::find(&defs, a))
-                .and_then(|d| d.tools.as_ref());
-            if allowed.is_some_and(|a| !a.iter().any(|n| n == session_errors::NAME)) {
+            let def = session_agent(&defs, &session)
+                .map_err(|e| plasma_tools::Error::Denied(e.to_string()))?;
+            if def.is_some_and(|d| !d.allows(session_errors::NAME)) {
                 return Err(plasma_tools::Error::Denied(
                     "tool not available to this agent".into(),
                 ));
@@ -1853,16 +1839,85 @@ impl Kernel {
     }
 }
 
+impl Kernel {
+    /// One inline command of a skill, as a shell call: request hooks may deny
+    /// or change it, and notification hooks see it start and finish.
+    async fn skill_shell(
+        &self,
+        sid: &str,
+        turn_id: &str,
+        ctx: &Ctx,
+        cmd: &str,
+    ) -> std::result::Result<String, String> {
+        let call = Call {
+            id: id("call"),
+            name: "shell".to_owned(),
+            args: json!({ "command": cmd }).to_string(),
+        };
+        let mut input = json!({ "command": cmd });
+        let d = self
+            .guard(
+                sid,
+                Some(turn_id),
+                Lifecycle::ToolRequested(ToolRequestedParams {
+                    session_id: sid.to_owned(),
+                    run_id: Some(turn_id.to_owned()),
+                    agent_id: None,
+                    call: ProposedToolCall {
+                        id: Some(call.id.clone()),
+                        name: call.name.clone(),
+                        arguments: input.clone(),
+                    },
+                }),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        if let Some(a) = d.args {
+            input = a;
+        }
+        let res = match d.deny {
+            Some(r) => Err(plasma_tools::Error::Denied(r)),
+            None => {
+                self.emit(
+                    sid,
+                    Lifecycle::ToolStarted(ToolStartedParams {
+                        session_id: sid.to_owned(),
+                        run_id: Some(turn_id.to_owned()),
+                        agent_id: None,
+                        call: observed(&call, &input),
+                    }),
+                );
+                plasma_tools::run("shell", input.clone(), ctx).await
+            }
+        };
+        self.emit(sid, tool_finished(sid, turn_id, &call, &input, &res));
+        skill_output(cmd, res)
+    }
+}
+
+/// The definition a subagent session runs under. An agent type that is no
+/// longer defined is an error: running it would drop its tool limits.
+fn session_agent<'a>(defs: &'a [agent::Def], s: &Session) -> Result<Option<&'a agent::Def>> {
+    let Some(name) = s.parent_id.as_ref().and(s.agent.as_deref()) else {
+        return Ok(None);
+    };
+    match agent::find(defs, name) {
+        Some(d) => Ok(Some(d)),
+        None if name == crate::task::DEFAULT => Ok(None),
+        None => Err(Error::Agent(format!(
+            "agent type `{name}` is not defined, so its tool limits cannot apply; define it again or start a new session"
+        ))),
+    }
+}
+
 const NOT_ALLOWED: &str = "not allowed, and a skill's inline command never asks: allow it with a permission rule or the skill's allowed-tools";
 
-/// Runs one inline command of a skill as a shell call. It must exit 0, or 1
-/// for a command that uses 1 for "nothing found"; anything else, a refusal
-/// or a timeout fails the whole skill.
-async fn skill_command(ctx: &Ctx, cmd: &str) -> std::result::Result<String, String> {
+/// The output of an inline command of a skill. It must exit 0, or 1 for a
+/// command that uses 1 for "nothing found"; anything else, a refusal or a
+/// timeout fails the whole skill.
+fn skill_output(cmd: &str, res: ToolRes) -> std::result::Result<String, String> {
     let failed = |why: &str| format!("Shell command failed for pattern !`{cmd}`: {why}");
-    let o = plasma_tools::run("shell", json!({ "command": cmd }), ctx)
-        .await
-        .map_err(|e| failed(&e.to_string()))?;
+    let o = res.map_err(|e| failed(&e.to_string()))?;
     match o.exit {
         Some(0) => Ok(command_output(&o.text)),
         Some(1) if finds_nothing(cmd) => Ok(command_output(&o.text)),

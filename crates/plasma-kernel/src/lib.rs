@@ -805,6 +805,7 @@ impl Kernel {
         args: &str,
     ) -> Result<Admission> {
         let s = self.session(sid)?;
+        self.warm_index(Path::new(&s.directory)).await;
         let idx = self.skills(Path::new(&s.directory));
         let Some(skill) = idx.find(name).filter(|k| k.user) else {
             return Err(Error::UnknownCommand(name.to_owned()));
@@ -851,7 +852,7 @@ impl Kernel {
         self.index(dir)
     }
 
-    fn index(&self, dir: &Path) -> Arc<skills::Index> {
+    fn fresh_index(&self, dir: &Path) -> Option<Arc<skills::Index>> {
         let cached = self
             .inner
             .skill_index
@@ -859,7 +860,21 @@ impl Kernel {
             .unwrap_or_else(PoisonError::into_inner)
             .get(dir)
             .cloned();
-        if let Some(idx) = cached.filter(|i| i.fresh()) {
+        cached.filter(|i| i.fresh())
+    }
+
+    /// Builds the index off the async runtime when the cached one is stale,
+    /// so the synchronous reads that follow find it ready.
+    pub(crate) async fn warm_index(&self, dir: &Path) {
+        if self.fresh_index(dir).is_some() {
+            return;
+        }
+        let (k, d) = (self.clone(), dir.to_owned());
+        let _ = tokio::task::spawn_blocking(move || k.index(&d)).await;
+    }
+
+    fn index(&self, dir: &Path) -> Arc<skills::Index> {
+        if let Some(idx) = self.fresh_index(dir) {
             return idx;
         }
         let idx = Arc::new(skills::build(dir, self.inner.cfg.skill_load));
@@ -891,11 +906,16 @@ impl Kernel {
     }
 
     /// Applies what a loaded skill asks of the session's turn until it ends:
-    /// the calls its `allowed-tools` pre-approve, and its `model` and
-    /// `effort` when they name a model the kernel can run.
-    pub(crate) fn apply_for_turn(&self, sid: &str, skill: &skill::Skill) {
-        let rules: Vec<Rule> = skills::grants(&skill.allowed)
-            .into_iter()
+    /// the calls the `allowed-tools` of it and the skills it `uses`
+    /// pre-approve, and its `model` and `effort` when they name a model the
+    /// kernel can run.
+    pub(crate) fn apply_for_turn(&self, sid: &str, chain: &[&skill::Skill]) {
+        let Some(skill) = chain.first() else {
+            return;
+        };
+        let rules: Vec<Rule> = chain
+            .iter()
+            .flat_map(|s| skills::grants(&s.allowed))
             .filter_map(|(tool, pattern)| Rule::new(tool, &pattern, Action::Allow).ok())
             .collect();
         let current = || self.session(sid).ok().and_then(|s| s.model);
@@ -972,6 +992,7 @@ impl Kernel {
         let intent = if job.steer { "steer" } else { "queue" };
         if !is_cascade && job.synthetic.is_none() && job.command.is_none() && s.parent_id.is_none()
         {
+            self.warm_index(Path::new(&s.directory)).await;
             job.agent = agent::mentioned(&self.agent_defs(Path::new(&s.directory)), text)
                 .map(|d| d.name.clone());
             job.steer &= job.agent.is_none();
@@ -1792,8 +1813,9 @@ fn recover(store: &mut Store, resumed: &HashSet<String>) -> Result<Vec<(String, 
         evs.sort_by_key(|e| e.stream_seq);
     }
     for s in read.sessions()?.val {
-        let carried = carried_inputs(&read, &s, &with_inputs);
+        let mut carried = carried_inputs(&read, &s, &with_inputs);
         let mut started = false;
+        let mut skill_failed = false;
         let evs = if s.status == "running" {
             read.aggregate_of(
                 &s.id,
@@ -1804,6 +1826,10 @@ fn recover(store: &mut Store, resumed: &HashSet<String>) -> Result<Vec<(String, 
                     kind::STEP_FAILED,
                     kind::PROMPT_QUEUED,
                     kind::TURN_STARTED,
+                    "skill.loading",
+                    "skill.loaded",
+                    "skill.failed",
+                    "skill.canceled",
                 ],
             )?
         } else {
@@ -1820,6 +1846,30 @@ fn recover(store: &mut Store, resumed: &HashSet<String>) -> Result<Vec<(String, 
                 })
                 .unwrap_or(Value::Null);
             let mut out = Vec::new();
+            let expanding = evs
+                .iter()
+                .rev()
+                .find(|e| e.kind.starts_with("skill.") && e.data["turn_id"] == turn_id)
+                .filter(|e| e.kind == "skill.loading");
+            if let Some(open) = expanding {
+                out.push(ev(
+                    &s.id,
+                    "skill.failed",
+                    json!({
+                        "name": open.data.get("name"),
+                        "turn_id": turn_id,
+                        "reason": "restart",
+                    }),
+                ));
+                skill_failed = true;
+                let typed = evs
+                    .iter()
+                    .find(|e| e.kind == kind::TURN_STARTED && e.data["turn_id"] == turn_id)
+                    .and_then(|e| e.data["request_id"].as_str());
+                if let Some(at) = typed.and_then(|rid| carried.iter().position(|c| c == rid)) {
+                    out.push(input::restarted(&s.id, &carried.remove(at)));
+                }
+            }
             for m in read.messages(&s.id)?.val {
                 for p in m.parts.into_iter().filter(|p| {
                     p.kind == "tool"
@@ -1866,7 +1916,10 @@ fn recover(store: &mut Store, resumed: &HashSet<String>) -> Result<Vec<(String, 
                 .iter()
                 .any(|e| e.kind == kind::TURN_STARTED && e.data["turn_id"] == turn_id);
         }
-        if s.parent_id.is_none() && !resumed.contains(&s.id) && (started || !carried.is_empty()) {
+        if s.parent_id.is_none()
+            && !resumed.contains(&s.id)
+            && ((started && !skill_failed) || !carried.is_empty())
+        {
             queued.push((s.id.clone(), Job::default()));
         }
         if s.parent_id.is_some() {
@@ -1929,12 +1982,7 @@ fn recover(store: &mut Store, resumed: &HashSet<String>) -> Result<Vec<(String, 
                         .get("agent")
                         .and_then(Value::as_str)
                         .map(str::to_owned),
-                    command: e.data.get("command").and_then(|c| {
-                        Some(Invocation {
-                            name: c.get("name")?.as_str()?.to_owned(),
-                            args: c.get("args")?.as_str()?.to_owned(),
-                        })
-                    }),
+                    command: e.data.get("command").and_then(invocation),
                     synthetic: (e.data.get("synthetic") == Some(&json!(true))).then(|| Synthetic {
                         description: e
                             .data
@@ -1974,6 +2022,18 @@ fn carried_inputs(read: &Reader, s: &Session, with_inputs: &HashSet<String>) -> 
     carried().unwrap_or_else(|e| {
         log::warn!("could not read the inputs of session {}: {e}", s.id);
         Vec::new()
+    })
+}
+
+/// The `command` of a `prompt.queued` event; a missing `args` is empty.
+fn invocation(c: &Value) -> Option<Invocation> {
+    Some(Invocation {
+        name: c.get("name")?.as_str()?.to_owned(),
+        args: c
+            .get("args")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
     })
 }
 
