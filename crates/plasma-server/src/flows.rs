@@ -12,24 +12,9 @@ pub async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) 
     match op {
         "workflow.list" => runs(app.k.workflows(first).await?),
         "workflow.recent" => {
-            let mut all = match q.get("sessionID") {
-                Some(sid) => app.k.workflows(sid).await?,
-                None => {
-                    let ids: Vec<String> = app
-                        .blocking(|r| Ok(r.sessions()?.val))
-                        .await?
-                        .into_iter()
-                        .map(|s| s.id)
-                        .collect();
-                    let mut out = Vec::new();
-                    for sid in ids {
-                        out.extend(app.k.workflows(&sid).await?);
-                    }
-                    out
-                }
-            };
+            let limit = q.get("limit").and_then(|l| l.parse().ok()).unwrap_or(20);
+            let mut all = app.k.recent_workflows(q.get("sessionID"), limit).await?;
             all.sort_by(|a, b| b.run.time.created.total_cmp(&a.run.time.created));
-            all.truncate(q.get("limit").and_then(|l| l.parse().ok()).unwrap_or(20));
             runs(all)
         }
         "workflow.definition.list" => {

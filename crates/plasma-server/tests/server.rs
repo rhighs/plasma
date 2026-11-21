@@ -209,6 +209,14 @@ impl Harness {
         scripts: Vec<Script>,
         tune: impl FnOnce(&mut Config),
     ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::start_seeded(scripts, tune, |_, _| Ok(())).await
+    }
+
+    async fn start_seeded(
+        scripts: Vec<Script>,
+        tune: impl FnOnce(&mut Config),
+        seed: impl FnOnce(&std::path::Path, &std::path::Path) -> Test,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let bodies = Bodies::default();
         let cell = Cell {
             name: "fake".into(),
@@ -224,7 +232,15 @@ impl Harness {
             }],
             reasoning: Reasoning::default(),
         };
-        Self::boot(vec![cell], Some("fake/m"), Default::default(), bodies, tune).await
+        Self::boot_with_store(
+            vec![cell],
+            Some("fake/m"),
+            Default::default(),
+            bodies,
+            tune,
+            seed,
+        )
+        .await
     }
 
     async fn boot(
@@ -3554,6 +3570,153 @@ async fn a_duplicate_prompt_reads_only_queued_prompts() -> Test {
         .await?;
     assert_eq!(res.id, "dup");
     assert_eq!(res.payload.text, "first");
+    h.shutdown().await;
+    Ok(())
+}
+
+fn events_of(sid: &str, evs: Vec<(&str, &str, Value)>) -> Vec<plasma_store::NewEvent> {
+    evs.into_iter()
+        .map(|(id, kind, data)| plasma_store::NewEvent {
+            id: format!("{sid}:{id}"),
+            aggregate_id: sid.into(),
+            kind: kind.into(),
+            version: 1,
+            data,
+        })
+        .collect()
+}
+
+fn poison(h: &Harness, filter: &str) -> Test {
+    let conn = rusqlite::Connection::open(h.tmp.path().join("data/kernel.db"))?;
+    conn.busy_timeout(WAIT)?;
+    let n = conn.execute(&format!("UPDATE events SET data = '{{' WHERE {filter}"), [])?;
+    assert!(n > 0, "{filter} matched nothing");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_open_permission_list_reads_only_running_sessions() -> Test {
+    let h = Harness::start_seeded(
+        vec![tool(
+            "call_1",
+            "write",
+            json!({"path": "b.txt", "content": "x"}),
+        )],
+        |_| {},
+        |data, _| {
+            let mut store = plasma_store::Store::open(data)?;
+            for i in 0..30 {
+                let sid = format!("idle{i}");
+                store.append(events_of(
+                    &sid,
+                    vec![
+                        (
+                            "created",
+                            plasma_store::kind::SESSION_CREATED,
+                            json!({"title": "idle", "directory": "/tmp"}),
+                        ),
+                        (
+                            "opened",
+                            plasma_kernel::kind::REQUEST_OPENED,
+                            json!({"request_id": format!("q{i}"), "type": "permission", "tool": "write"}),
+                        ),
+                        (
+                            "finished",
+                            plasma_kernel::kind::TURN_FINISHED,
+                            json!({"turn_id": "t", "reason": "completed"}),
+                        ),
+                    ],
+                ))?;
+            }
+            Ok(())
+        },
+    )
+    .await?;
+    let mut ev = h.events().await?;
+    let sid = h.session().await?;
+    h.prompt(&sid, "p1", "write").await?;
+    until(&mut ev, "permission.asked").await?;
+    poison(&h, "type = 'request.opened' AND aggregate_id LIKE 'idle%'")?;
+    let (code, body) = status(&h, Method::GET, "api/permission/request", None).await?;
+    assert_eq!(code, 200, "{body}");
+    let rows = body["data"].as_array().ok_or("no data")?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["sessionID"], sid);
+    h.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn recent_workflows_read_only_the_newest_runs() -> Test {
+    let h = Harness::start_seeded(
+        Vec::new(),
+        |_| {},
+        |data, _| {
+            let mut store = plasma_store::Store::open(data)?;
+            for i in 0..30 {
+                let sid = format!("old{i}");
+                let mut evs = events_of(
+                    &sid,
+                    vec![
+                        (
+                            "created",
+                            plasma_store::kind::SESSION_CREATED,
+                            json!({"title": "old", "directory": "/tmp"}),
+                        ),
+                        (
+                            "linked",
+                            plasma_kernel::kind::WORKFLOW_LINKED,
+                            json!({"run_id": format!("wfr_old{i}")}),
+                        ),
+                    ],
+                );
+                evs.extend(events_of(
+                    &format!("wfr_old{i}"),
+                    vec![("other", "unrelated.event", json!({}))],
+                ));
+                store.append(evs)?;
+            }
+            Ok(())
+        },
+    )
+    .await?;
+    let sid = h.session().await?;
+    let script = "export const meta = { name: 'one', description: 'd', phases: [] }\nreturn 1";
+    let mut started = Vec::new();
+    for _ in 0..2 {
+        let run = h
+            .client
+            .start_workflow(
+                &sid,
+                &plasma_protocol::WorkflowStartRequest {
+                    workflow: "one".into(),
+                    input: None,
+                    args: None,
+                    script: Some(script.into()),
+                    path: None,
+                    digest: None,
+                },
+            )
+            .await?;
+        started.push(run.id);
+    }
+    started.sort();
+    poison(&h, "aggregate_id LIKE 'wfr_old%'")?;
+    for path in [
+        "api/workflow?limit=2".to_owned(),
+        format!("api/workflow?limit=2&sessionID={sid}"),
+    ] {
+        let (code, body) = status(&h, Method::GET, &path, None).await?;
+        assert_eq!(code, 200, "{body}");
+        let mut ids: Vec<_> = body["data"]
+            .as_array()
+            .ok_or("no data")?
+            .iter()
+            .map(|r| r["id"].as_str().unwrap_or_default().to_owned())
+            .collect();
+        ids.sort();
+        assert_eq!(ids, started);
+    }
     h.shutdown().await;
     Ok(())
 }

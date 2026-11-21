@@ -836,6 +836,15 @@ impl Reader {
         collect(stmt.query([kind])?)
     }
 
+    /// The newest `limit` events of `kind`, newest first.
+    pub fn latest_with(&self, kind: &str, limit: usize) -> Result<Vec<Event>> {
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "{EVENT_SELECT} WHERE type = ?1 ORDER BY stream_seq DESC LIMIT ?2"
+        ))?;
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        collect(stmt.query(params![kind, limit])?)
+    }
+
     /// Whether an event with this id exists.
     pub fn has(&self, id: &str) -> Result<bool> {
         match self

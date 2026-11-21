@@ -324,6 +324,28 @@ impl Kernel {
         .await
     }
 
+    /// The newest `limit` runs of one session, or of every session, newest
+    /// first. Only those runs are read from the store.
+    pub async fn recent_workflows(&self, sid: Option<&str>, limit: usize) -> Result<Vec<Detail>> {
+        let sid = sid.map(str::to_owned);
+        self.query(move |r| {
+            let mut linked = match &sid {
+                Some(sid) => r.aggregate_of(sid, &[kind::WORKFLOW_LINKED])?,
+                None => r.latest_with(kind::WORKFLOW_LINKED, limit)?,
+            };
+            linked.sort_by_key(|e| std::cmp::Reverse(e.stream_seq));
+            linked.truncate(limit);
+            let mut out = Vec::new();
+            for e in &linked {
+                if let Some(d) = e.data.get("run_id").and_then(Value::as_str) {
+                    out.extend(wf::fold(&r.aggregate(d)?));
+                }
+            }
+            Ok(out)
+        })
+        .await
+    }
+
     pub async fn workflow(&self, run_id: &str) -> Result<Option<Detail>> {
         let id = run_id.to_owned();
         self.query(move |r| Ok(wf::fold(&r.aggregate(&id)?))).await

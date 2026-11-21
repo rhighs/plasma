@@ -748,7 +748,12 @@ async fn handle(app: &App, op: &str, p: &[String], q: &Query, body: &Value) -> R
             let data = app
                 .blocking(|r| {
                     let mut data = Vec::new();
-                    for s in r.sessions()?.val {
+                    for s in r
+                        .sessions()?
+                        .val
+                        .into_iter()
+                        .filter(|s| s.status == "running")
+                    {
                         data.extend(requests(r, &s.id, "permission")?);
                     }
                     Ok(data)
