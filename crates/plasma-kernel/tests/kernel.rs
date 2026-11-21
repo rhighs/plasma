@@ -105,16 +105,23 @@ async fn serve(scripts: Vec<Script>) -> std::io::Result<(String, Arc<Mutex<Vec<V
     serve_gated(scripts, None).await
 }
 
+type Gate = (
+    fn(&Value) -> bool,
+    Script,
+    tokio::sync::oneshot::Receiver<()>,
+);
+
 async fn serve_gated(
     scripts: Vec<Script>,
-    mut gate: Option<(usize, tokio::sync::oneshot::Receiver<()>)>,
+    mut gate: Option<Gate>,
 ) -> std::io::Result<(String, Arc<Mutex<Vec<Value>>>)> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("http://{}/v1", listener.local_addr()?);
     let bodies = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&bodies);
+    let mut scripts = std::collections::VecDeque::from(scripts);
     tokio::spawn(async move {
-        for (i, s) in scripts.into_iter().enumerate() {
+        while !scripts.is_empty() || gate.is_some() {
             let Ok((mut sock, _)) = listener.accept().await else {
                 return;
             };
@@ -143,16 +150,28 @@ async fn serve_gated(
                     return;
                 }
             };
-            if let (Ok(v), Ok(mut b)) = (serde_json::from_slice(&body), seen.lock()) {
-                b.push(v);
+            let req = serde_json::from_slice::<Value>(&body).ok();
+            if let (Some(v), Ok(mut b)) = (&req, seen.lock()) {
+                b.push(v.clone());
             }
+            let held = gate
+                .as_ref()
+                .is_some_and(|(matches, _, _)| req.as_ref().is_some_and(matches));
+            let (s, release) = if held {
+                let Some((_, s, release)) = gate.take() else {
+                    return;
+                };
+                (s, Some(release))
+            } else {
+                let Some(s) = scripts.pop_front() else {
+                    return;
+                };
+                (s, None)
+            };
             if sock.write_all(s.head.as_bytes()).await.is_err() {
                 return;
             }
-            if gate.as_ref().is_some_and(|(at, _)| *at == i) {
-                let Some((_, release)) = gate.take() else {
-                    return;
-                };
+            if let Some(release) = release {
                 tokio::spawn(async move {
                     if release.await.is_ok() {
                         for c in s.chunks {
@@ -1621,6 +1640,10 @@ fn agent_call(background: bool) -> Script {
             "run_in_background": background,
         }),
     )
+}
+
+fn is_child_request(body: &Value) -> bool {
+    last_user(body).contains("find the thing")
 }
 
 #[tokio::test]
@@ -4329,13 +4352,8 @@ async fn a_slow_foreground_agent_detaches_without_restarting() -> Test {
     let e = env()?;
     let (release, gate) = tokio::sync::oneshot::channel();
     let (url, requests) = serve_gated(
-        vec![
-            agent_call(false),
-            text("child answer"),
-            text("parent done"),
-            text("noted"),
-        ],
-        Some((1, gate)),
+        vec![agent_call(false), text("parent done"), text("noted")],
+        Some((is_child_request, text("child answer"), gate)),
     )
     .await?;
     let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
@@ -4376,13 +4394,8 @@ async fn a_flush_the_parent_s_model_rejects_keeps_the_notification() -> Test {
     let e = env()?;
     let (release, gate) = tokio::sync::oneshot::channel();
     let (url, bodies) = serve_gated(
-        vec![
-            agent_call(true),
-            text("go on"),
-            text("child answer"),
-            text("noted"),
-        ],
-        Some((2, gate)),
+        vec![agent_call(true), text("go on"), text("noted")],
+        Some((is_child_request, text("child answer"), gate)),
     )
     .await?;
     let mut c = cfg(&e.data, &url);

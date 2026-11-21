@@ -327,6 +327,10 @@ impl Harness {
         Ok(())
     }
 
+    fn requests(&self) -> usize {
+        self.bodies.lock().map_or(0, |b| b.len())
+    }
+
     fn last_body(&self) -> String {
         self.bodies
             .lock()
@@ -1578,8 +1582,10 @@ async fn workflow_skip_resolves_a_running_agent_to_null_over_http() -> Test {
     })
     .await
     .map_err(|_| "the agent never started")??;
-    // Let the hanging stream open before skipping it.
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    eventually("the agent reaches the provider", || async {
+        Ok(h.requests() >= 1)
+    })
+    .await?;
 
     let skipped = h.client.skip_workflow_step(&run.id, &step.id).await?;
     assert_eq!(skipped.skipped, Some(true));
@@ -1632,6 +1638,10 @@ async fn workflow_restart_replaces_one_running_agent_over_http() -> Test {
     })
     .await
     .map_err(|_| "running agents never reported their tasks")??;
+    eventually("both agents reach the provider", || async {
+        Ok(h.requests() >= 2)
+    })
+    .await?;
     let by_title = |t: &str| {
         running
             .steps
