@@ -2616,14 +2616,20 @@ fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
     let Some(session_id) = state.active_session.clone() else {
         // A fresh workspace has no session yet. Create one and admit the first
         // prompt into it; a shell command still needs the session's context,
-        // so it waits for the next submit. The draft is
+        // so it keeps its draft and says so. The draft is
         // taken now, so a repeated Enter or text typed during the create can
         // neither create a second session nor resubmit the prompt.
         if state.creating.is_some() {
             return Vec::new();
         }
         let draft = state.composer.expand(state.composer.draft().trim());
-        if draft.is_empty() || state.composer.mode() == Mode::Shell {
+        if draft.is_empty() {
+            return Vec::new();
+        }
+        if state.composer.mode() == Mode::Shell {
+            state.set_notice(Notice::info(
+                "shell commands run in a session; send a prompt first".to_string(),
+            ));
             return Vec::new();
         }
         state.composer.clear_draft();

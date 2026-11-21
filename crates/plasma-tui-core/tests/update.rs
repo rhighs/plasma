@@ -922,8 +922,14 @@ fn a_first_submit_creates_nothing_for_empty_shell_or_slash_drafts() -> Test {
     assert!(!creates(submitted(&mut state, "/models")));
     assert!(!creates(submitted(&mut state, "  /help")));
     state.composer.set_mode(plasma_tui_core::Mode::Shell);
+    assert!(state.notice.is_none());
     assert!(submitted(&mut state, "ls -la").is_empty());
     assert_eq!(state.active_session(), None);
+    assert_eq!(state.composer.draft(), "ls -la");
+    assert_eq!(
+        state.notice.as_ref().map(|notice| notice.text.as_str()),
+        Some("shell commands run in a session; send a prompt first")
+    );
     Ok(())
 }
 
