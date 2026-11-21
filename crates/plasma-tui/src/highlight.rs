@@ -5,7 +5,7 @@
 //! A committed block is drawn once when it is committed and never highlighted
 //! again. Streaming (unclosed) fences are never highlighted.
 
-use crate::layout::clip_line;
+use crate::layout::{clip_line, expand_tabs};
 use crate::sanitise::sanitise;
 use crate::theme::Theme;
 use plasma_tui_core::BlockId;
@@ -146,10 +146,11 @@ fn highlight_with(
     let mut highlighter = HighlightLines::new(syntax, palette);
     let plain_text = palette.settings.foreground;
     let mut lines = Vec::new();
+    let code = expand_tabs(&sanitise(code));
     for raw in code.split('\n') {
         let with_newline = format!("{raw}\n");
         let Ok(regions) = highlighter.highlight_line(with_newline.as_str(), syntaxes) else {
-            return plain(code, width, theme);
+            return plain(&code, width, theme);
         };
         let mut spans = Vec::new();
         for (style, text) in regions {
@@ -209,7 +210,7 @@ fn plain(code: &str, width: u16, theme: Theme) -> Vec<Line<'static>> {
         .map(|line| {
             clip_line(
                 Line::from(Span::styled(
-                    sanitise(line),
+                    expand_tabs(&sanitise(line)),
                     theme.style(crate::theme::TextRole::Code),
                 )),
                 width,

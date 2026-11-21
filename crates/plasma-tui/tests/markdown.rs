@@ -83,3 +83,28 @@ fn strong_prose_has_its_own_style_without_recoloring_code() -> Result<(), Box<dy
     }
     Ok(())
 }
+
+#[test]
+fn tab_indented_code_keeps_its_indentation() {
+    let text = "```go\nfunc main() {\n\tif ok {\n\t\treturn\n\t}\n}\n```\n\n```\n\tplain\n```";
+    for color in [
+        ColorTier::TrueColor,
+        ColorTier::Ansi256,
+        ColorTier::Ansi16,
+        ColorTier::Mono,
+    ] {
+        let theme = Theme::new(color, GlyphTier::Blocks, true);
+        let block = BlockId::new("tabs", 0);
+        let lines = Markdown::new().render(&block, text, true, 80, theme, true);
+        let rows: Vec<String> = lines
+            .iter()
+            .map(|line| line.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect();
+        assert!(rows.iter().all(|row| !row.contains('\t')), "{rows:?}");
+        let col = |code: &str| rows.iter().find_map(|row| row.find(code));
+        let base = col("func main() {").unwrap_or_default();
+        assert_eq!(col("if ok {"), Some(base + 4), "{rows:?}");
+        assert_eq!(col("return"), Some(base + 8), "{rows:?}");
+        assert_eq!(col("plain"), Some(base + 4), "{rows:?}");
+    }
+}
