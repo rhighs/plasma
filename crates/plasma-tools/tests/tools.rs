@@ -1047,6 +1047,46 @@ async fn grep_keeps_file_and_result_limits() -> R {
     Ok(())
 }
 
+/// The walk blocks on `z/.gitignore`, a pipe nobody writes to. A search that
+/// collects every candidate before it reads one never returns; one that
+/// streams them stops at the result cap, before the walk gets there.
+#[cfg(unix)]
+#[tokio::test]
+async fn grep_stops_walking_once_the_result_cap_is_reached() -> R {
+    let dir = tempfile::tempdir()?;
+    std::fs::write(dir.path().join("a.txt"), "marker\n".repeat(150))?;
+    std::fs::create_dir(dir.path().join("z"))?;
+    let pipe = dir.path().join("z/.gitignore");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&pipe)
+            .status()?
+            .success()
+    );
+    let c = ctx(dir.path(), Rules::default(), answer(Reply::Deny(None)).0);
+    let res = tokio::time::timeout(
+        Duration::from_secs(5),
+        run("grep", json!({ "pattern": "marker" }), &c),
+    )
+    .await;
+    // Opening the pipe for writing lets a blocked walk finish.
+    drop(
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&pipe)?,
+    );
+    let output = res.map_err(|_| "grep did not stop at the cap")??;
+    assert!(
+        output.text.starts_with("a.txt\n1:marker\n"),
+        "{}",
+        output.text
+    );
+    assert!(output.text.contains("\n100:marker\n(stopped at 100;"));
+    assert_eq!(output.metadata["truncated"], true);
+    Ok(())
+}
+
 #[tokio::test]
 async fn shell_streams_output_and_reports_exits_signals_and_timeouts() -> R {
     let dir = tempfile::tempdir()?;

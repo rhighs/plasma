@@ -75,11 +75,11 @@ pub(crate) async fn grep(args: GrepArgs, ctx: &Ctx) -> Result<Output, Error> {
     let (cancel, rules) = (ctx.cancel.clone(), ctx.rules.clone());
     let outside = t.outside;
     let (dir, subject) = (t.path, t.subject);
-    let candidates = blocking(move || {
-        let mut candidates = Vec::new();
+    let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+    let walker = tokio::task::spawn_blocking(move || {
         for entry in walk(&dir) {
-            if cancel.is_cancelled() {
-                return Err(Error::Cancelled);
+            if tx.is_closed() || cancel.is_cancelled() {
+                return;
             }
             let Ok(entry) = entry else { continue };
             if !entry.file_type().is_some_and(|f| f.is_file()) {
@@ -98,16 +98,16 @@ pub(crate) async fn grep(args: GrepArgs, ctx: &Ctx) -> Result<Output, Error> {
             if entry.metadata().is_ok_and(|m| m.len() > MAX_FILE) {
                 continue;
             }
-            candidates.push((entry.into_path(), shown));
+            if tx.blocking_send((entry.into_path(), shown)).is_err() {
+                return;
+            }
         }
-        Ok(candidates)
-    })
-    .await?;
+    });
     let mut lines = Vec::new();
     let mut hits = 0;
     let mut clipped = false;
     let mut capped = false;
-    'files: for (path, shown) in candidates {
+    'files: while let Some((path, shown)) = rx.recv().await {
         if ctx.cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
@@ -160,6 +160,12 @@ pub(crate) async fn grep(args: GrepArgs, ctx: &Ctx) -> Result<Output, Error> {
             lines.push(format!("{}:{line}", idx + 1));
         }
     }
+    if ctx.cancel.is_cancelled() {
+        return Err(Error::Cancelled);
+    }
+    if !capped {
+        walker.await.map_err(|err| Error::Failed(err.to_string()))?;
+    }
     let mut output = listing(lines, capped, "no matches");
     if clipped {
         output
@@ -182,6 +188,7 @@ fn walk(dir: &Path) -> ignore::Walk {
     ignore::WalkBuilder::new(dir)
         .require_git(false)
         .hidden(false)
+        .sort_by_file_name(|a, b| a.cmp(b))
         .filter_entry(|e| e.file_name() != ".git")
         .build()
 }
