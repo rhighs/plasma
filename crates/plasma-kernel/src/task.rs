@@ -2,6 +2,7 @@
 //! a full `task.updated` snapshot on the parent's log, so replay and a
 //! reconnecting client never need earlier events to render a task.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::Path;
 use std::sync::PoisonError;
@@ -795,51 +796,67 @@ pub(crate) fn recover(store: &mut plasma_store::Store) -> Result<Vec<Task>> {
     if !evs.is_empty() {
         store.append(evs)?;
     }
-    for t in &resume {
-        answer_pending_call(store, t)?;
-    }
+    answer_pending_calls(store, &resume)?;
     Ok(resume)
 }
 
-/// Completes the parent's `agent` tool part a restart left running with the
-/// resumed task, so the retried parent turn reads an answer instead of an
-/// interruption and does not start the subagent again.
-fn answer_pending_call(store: &mut plasma_store::Store, t: &Task) -> Result<()> {
+/// Completes the parent's `agent` tool parts a restart left running with the
+/// resumed tasks, so the retried parent turn reads an answer instead of an
+/// interruption and does not start the subagents again. A task answers the
+/// call that spawned it; one recorded without a call (before tasks carried
+/// it) answers a pending call with its prompt.
+fn answer_pending_calls(store: &mut plasma_store::Store, resume: &[Task]) -> Result<()> {
+    let mut by_parent: BTreeMap<&str, Vec<&Task>> = BTreeMap::new();
+    for t in resume {
+        by_parent.entry(&t.parent_id).or_default().push(t);
+    }
     let read = store.reader()?;
-    let msgs = read.messages(&t.parent_id)?.val;
-    let mut pending: Option<(&String, &plasma_store::Part)> = None;
-    for m in &msgs {
-        for p in &m.parts {
-            if p.kind == "tool"
-                && p.data["name"] == "agent"
-                && matches!(p.data["status"].as_str(), Some("pending" | "running"))
-                && p.data["input"]["prompt"] == t.prompt.as_str()
-            {
-                pending = Some((&m.id, p));
-            }
+    let mut evs = Vec::new();
+    for (parent, tasks) in by_parent {
+        let msgs = read.messages(parent)?.val;
+        let mut pending: Vec<(&str, &plasma_store::Part)> = msgs
+            .iter()
+            .flat_map(|m| m.parts.iter().map(|p| (m.id.as_str(), p)))
+            .filter(|(_, p)| {
+                p.kind == "tool"
+                    && p.data["name"] == "agent"
+                    && matches!(p.data["status"].as_str(), Some("pending" | "running"))
+            })
+            .collect();
+        for t in tasks {
+            let at = pending.iter().rposition(|(_, p)| match &t.call_id {
+                Some(c) => call_of(p) == c,
+                None => p.data["input"]["prompt"] == t.prompt.as_str(),
+            });
+            let Some((mid, p)) = at.map(|i| pending.remove(i)) else {
+                continue;
+            };
+            evs.push(ev(
+                parent,
+                kind::MESSAGE_PART_UPDATED,
+                json!({
+                    "message_id": mid,
+                    "id": p.id,
+                    "kind": "tool",
+                    "data": {
+                        "call_id": call_of(p),
+                        "name": "agent",
+                        "input": p.data["input"],
+                        "status": "completed",
+                        "output": t.background_note(),
+                    },
+                }),
+            ));
         }
     }
-    let Some((mid, p)) = pending else {
-        return Ok(());
-    };
-    let call_id = p.data["call_id"]
-        .as_str()
-        .unwrap_or_else(|| p.id.strip_prefix("tool:").unwrap_or(&p.id));
-    store.append(vec![ev(
-        &t.parent_id,
-        kind::MESSAGE_PART_UPDATED,
-        json!({
-            "message_id": mid,
-            "id": p.id,
-            "kind": "tool",
-            "data": {
-                "call_id": call_id,
-                "name": "agent",
-                "input": p.data["input"],
-                "status": "completed",
-                "output": t.background_note(),
-            },
-        }),
-    )])?;
+    if !evs.is_empty() {
+        store.append(evs)?;
+    }
     Ok(())
+}
+
+fn call_of(p: &plasma_store::Part) -> &str {
+    p.data["call_id"]
+        .as_str()
+        .unwrap_or_else(|| p.id.strip_prefix("tool:").unwrap_or(&p.id))
 }

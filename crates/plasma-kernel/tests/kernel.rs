@@ -2745,6 +2745,102 @@ async fn a_restart_answers_the_parent_s_foreground_agent_call_with_the_resumed_t
 }
 
 #[tokio::test]
+async fn a_restart_answers_each_agent_call_with_its_own_task_despite_identical_prompts() -> Test {
+    let e = env()?;
+    let args = json!({"description": "look around", "prompt": "find the thing", "run_in_background": false});
+    let (url, bodies) = serve(vec![
+        calls(&[
+            ("call_a", "agent", args.clone()),
+            ("call_b", "agent", args.clone()),
+            ("call_c", "agent", args),
+        ]),
+        hang(&[]),
+        hang(&[]),
+        hang(&[]),
+    ])
+    .await?;
+    let (k, sid, _rx) = open(&e, cfg(&e.data, &url)).await?;
+    k.prompt(&sid, "r1", "delegate").await?;
+    bodies_len(&bodies, 4).await?;
+    let before = k.tasks(&sid).await?;
+    assert_eq!(before.len(), 3);
+    k.shutdown().await;
+    drop(k);
+
+    let (url, _) = serve((0..8).map(|_| text("carried on")).collect()).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let msgs = k.reader().await?.messages(&sid)?.val;
+    let parts: Vec<&Value> = msgs
+        .iter()
+        .flat_map(|m| &m.parts)
+        .filter(|p| p.kind == "tool" && p.data["name"] == "agent")
+        .map(|p| &p.data)
+        .collect();
+    assert_eq!(parts.len(), 3);
+    for t in &before {
+        let call_id = t.call_id.as_deref().ok_or("task without a call id")?;
+        let call = parts
+            .iter()
+            .find(|c| c["call_id"] == call_id)
+            .ok_or("the parent lost a call")?;
+        assert_eq!(call["status"], "completed");
+        assert!(
+            call["output"]
+                .as_str()
+                .is_some_and(|o| o.contains(t.id.as_str())),
+            "{call_id} was answered with another child's task: {call}"
+        );
+    }
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_restart_answers_the_call_with_the_prompt_for_a_task_without_a_call_id() -> Test {
+    let e = env()?;
+    let (url, _) = serve(vec![agent_call(false), hang(&[])]).await?;
+    let (k, sid, mut rx) = open(&e, cfg(&e.data, &url)).await?;
+    k.prompt(&sid, "r1", "delegate").await?;
+    let mut t = task_status(&k, &sid, "running").await?;
+    until_in(&mut rx, &t.session_id, kind::STEP_STARTED).await?;
+    k.shutdown().await;
+    drop(k);
+
+    t.call_id = None;
+    let mut store = plasma_store::Store::open(&e.data)?;
+    store.append(vec![plasma_store::NewEvent {
+        id: "legacy-task".into(),
+        aggregate_id: sid.clone(),
+        kind: kind::TASK_UPDATED.into(),
+        version: 1,
+        data: json!({ "task": t }),
+    }])?;
+    drop(store);
+
+    let (url, _) = serve((0..4).map(|_| text("carried on")).collect()).await?;
+    let k = Kernel::open(&e.data, cfg(&e.data, &url))?;
+    let call = k
+        .reader()
+        .await?
+        .messages(&sid)?
+        .val
+        .iter()
+        .flat_map(|m| &m.parts)
+        .find(|p| p.kind == "tool" && p.data["name"] == "agent")
+        .map(|p| p.data.clone())
+        .ok_or("the parent kept no agent tool call")?;
+    assert_eq!(call["status"], "completed");
+    assert!(
+        call["output"]
+            .as_str()
+            .is_some_and(|o| o.contains(t.id.as_str())),
+        "{call}"
+    );
+    k.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_step_that_fails_mid_stream_records_the_usage_seen_so_far() -> Test {
     let e = env()?;
     let (url, _) = serve(vec![anthropic(
