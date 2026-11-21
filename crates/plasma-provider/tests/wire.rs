@@ -938,6 +938,47 @@ async fn the_latest_steps_reasoning_goes_back_to_a_chat_model() -> Test {
 }
 
 #[tokio::test]
+async fn deepseek_thinking_with_tools_gets_every_assistant_steps_reasoning_back() -> Test {
+    let mut messages = vec![said("do it")];
+    messages.extend(step("plan one", None, "c0"));
+    messages.extend(step("plan two", None, "c1"));
+    messages.push(said("and again"));
+    messages.extend(step("plan three", None, "c2"));
+    let mut req = ModelRequest {
+        messages,
+        tools: vec![Tool {
+            name: "read".into(),
+            description: "read".into(),
+            schema: json!({ "type": "object" }),
+        }],
+        ..request()
+    };
+    let carried = |raw: String| -> Result<Vec<Value>, Box<dyn std::error::Error>> {
+        let body: Value = serde_json::from_str(raw.split("\r\n\r\n").nth(1).ok_or("no body")?)?;
+        Ok(body["messages"]
+            .as_array()
+            .ok_or("no messages")?
+            .iter()
+            .filter_map(|m| m.get("reasoning_content").cloned())
+            .collect())
+    };
+    let chunks = || fixture("openai_chat.sse");
+    let (_, raw) = replay_styled(Wire::OpenaiChat, Style::Deepseek, chunks()?, &req).await?;
+    assert_eq!(
+        carried(raw)?,
+        [json!("plan one"), json!("plan two"), json!("plan three")]
+    );
+
+    let (_, raw) = replay_styled(Wire::OpenaiChat, Style::Default, chunks()?, &req).await?;
+    assert_eq!(carried(raw)?, [json!("plan three")]);
+
+    req.tools.clear();
+    let (_, raw) = replay_styled(Wire::OpenaiChat, Style::Deepseek, chunks()?, &req).await?;
+    assert_eq!(carried(raw)?, [json!("plan three")]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn responses_request_summaries_without_overriding_default_effort() -> Test {
     for model in ["gpt-5", "gpt-5.5", "o3"] {
         let req = ModelRequest {
