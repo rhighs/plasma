@@ -48,3 +48,27 @@ fn aggregate_of_probes_the_type_index() -> R {
     );
     Ok(())
 }
+
+/// `Reader::recent_tools` runs on every full read of a long session. Its plan
+/// must walk the newest messages through the `(session, ord)` index and find
+/// the compaction boundary in the event log's type index, never scanning the
+/// session's messages or parts.
+#[test]
+fn recent_tools_probes_indexes_instead_of_scanning() -> R {
+    let dir = tempfile::tempdir()?;
+    let store = Store::open(dir.path())?;
+    drop(store);
+    let conn = rusqlite::Connection::open(dir.path().join("kernel.db"))?;
+    let mut stmt = conn.prepare(&format!(
+        "EXPLAIN QUERY PLAN {}",
+        plasma_store::RECENT_TOOLS_SQL
+    ))?;
+    let plan: Vec<String> = stmt
+        .query_map(rusqlite::params!["s", 12], |r| r.get(3))?
+        .collect::<rusqlite::Result<_>>()?;
+    let plan = plan.join(" ; ");
+    assert!(plan.contains("messages_session"), "{plan}");
+    assert!(plan.contains("events_type"), "{plan}");
+    assert!(!plan.contains("SCAN"), "{plan}");
+    Ok(())
+}

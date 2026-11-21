@@ -61,6 +61,18 @@ pub const AGGREGATE_OF_SQL: &str = "SELECT stream_seq, id, aggregate_id, aggrega
        AND type IN (SELECT value FROM json_each(?2)) \
      ORDER BY aggregate_seq";
 
+/// The statement behind `Reader::recent_tools`, exported for
+/// `tests/read_plan.rs`: it must stop at the newest `?2` tool parts, not read
+/// the whole session. A compaction message is stored at the stream position of
+/// its event, so the boundary is an index probe on the event log.
+pub const RECENT_TOOLS_SQL: &str = "SELECT m.ord, p.data FROM messages m \
+     JOIN message_parts p ON p.message_id = m.id \
+     WHERE m.session_id = ?1 AND p.kind = 'tool' \
+       AND m.ord > coalesce((SELECT stream_seq FROM events INDEXED BY events_type \
+                             WHERE type = 'session.compacted' AND aggregate_id = ?1 \
+                             ORDER BY stream_seq DESC LIMIT 1), -1) \
+     ORDER BY m.ord DESC, p.ord DESC LIMIT ?2";
+
 #[derive(Debug)]
 pub enum Error {
     Locked(PathBuf),
@@ -382,13 +394,20 @@ impl Reader {
     }
 
     pub fn messages(&self, session_id: &str) -> Result<Snapshot<Vec<Message>>> {
+        self.messages_after(session_id, -1)
+    }
+
+    /// The messages created past stream position `after` (a snapshot's `at`),
+    /// with their parts.
+    pub fn messages_after(&self, session_id: &str, after: i64) -> Result<Snapshot<Vec<Message>>> {
         self.snapshot(|tx| {
             let mut msgs = Vec::new();
             let mut idx = HashMap::new();
             let mut stmt = tx.prepare_cached(
-                "SELECT id, role, data, created FROM messages WHERE session_id = ?1 ORDER BY ord",
+                "SELECT id, role, data, created FROM messages
+                 WHERE session_id = ?1 AND ord > ?2 ORDER BY ord",
             )?;
-            let mut rows = stmt.query([session_id])?;
+            let mut rows = stmt.query(params![session_id, after])?;
             while let Some(row) = rows.next()? {
                 let id: String = row.get(0)?;
                 idx.insert(id.clone(), msgs.len());
@@ -404,9 +423,9 @@ impl Reader {
             let mut stmt = tx.prepare_cached(
                 "SELECT p.message_id, p.id, p.kind, p.data FROM message_parts p
                  JOIN messages m ON m.id = p.message_id
-                 WHERE m.session_id = ?1 ORDER BY p.ord",
+                 WHERE m.session_id = ?1 AND m.ord > ?2 ORDER BY p.ord",
             )?;
-            let mut rows = stmt.query([session_id])?;
+            let mut rows = stmt.query(params![session_id, after])?;
             while let Some(row) = rows.next()? {
                 let mid: String = row.get(0)?;
                 if let Some(m) = idx.get(&mid).and_then(|&i| msgs.get_mut(i)) {
@@ -649,6 +668,36 @@ impl Reader {
             }
         }
         Ok(out)
+    }
+
+    /// The newest `limit` tool parts since the session's latest compaction,
+    /// oldest first, each with the stream position of its message. The newest
+    /// messages are walked through the `(session, ord)` index, so the cost
+    /// follows `limit`, not the session.
+    pub fn recent_tools(&self, session: &str, limit: usize) -> Result<Vec<(i64, Value)>> {
+        let mut stmt = self.conn.prepare_cached(RECENT_TOOLS_SQL)?;
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let mut rows = stmt.query(params![session, limit])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push((
+                row.get(0)?,
+                serde_json::from_str(&row.get::<_, String>(1)?)?,
+            ));
+        }
+        out.reverse();
+        Ok(out)
+    }
+
+    /// The assistant messages of the session up to and including the one at
+    /// stream position `ord`: the model calls it had made by then.
+    pub fn steps_through(&self, session: &str, ord: i64) -> Result<usize> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT count(*) FROM messages
+             WHERE session_id = ?1 AND ord <= ?2 AND role = 'assistant'",
+        )?;
+        let n: i64 = stmt.query_row(params![session, ord], |r| r.get(0))?;
+        Ok(usize::try_from(n).unwrap_or(usize::MAX))
     }
 
     /// The newest assistant message's first text part, read from the

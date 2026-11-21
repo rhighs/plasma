@@ -26,6 +26,39 @@ impl Reader {
         })
     }
 
+    /// The requests delivered to `turn` and neither consumed nor rejected, in
+    /// delivery order. Only `input.updated` names a turn, so the prompts and
+    /// messages of the session are never read.
+    pub fn delivered(&self, sid: &str, turn: &str) -> Result<Vec<String>> {
+        let events = self.aggregate_of(sid, &[UPDATED, "prompt.cancelled"])?;
+        let mut order = Vec::new();
+        let mut seen = HashMap::<&str, (bool, Option<&str>)>::new();
+        for e in &events {
+            let Some(rid) = e.data["request_id"].as_str() else {
+                continue;
+            };
+            let cur = seen.entry(rid).or_default();
+            if e.kind != UPDATED {
+                cur.0 = false;
+                continue;
+            }
+            if let Some(s) = e.data.get("state") {
+                cur.0 = s == "delivered";
+            }
+            if let Some(t) = e.data.get("turnID").and_then(Value::as_str) {
+                if cur.1.is_none() {
+                    order.push(rid);
+                }
+                cur.1 = Some(t);
+            }
+        }
+        Ok(order
+            .into_iter()
+            .filter(|rid| seen.get(rid) == Some(&(true, Some(turn))))
+            .map(str::to_owned)
+            .collect())
+    }
+
     pub fn inputs_at(&self, sid: &str, seq: i64) -> Result<Snapshot<Vec<(String, Value)>>> {
         self.snapshot(|tx| {
             let mut stmt = tx.prepare_cached(&format!(
