@@ -2,6 +2,7 @@
 //! execution path with deterministic permissions. No kernel, store or PTY; MCP
 //! tools live in `plasma-mcp` and only borrow `permit`.
 
+mod chain;
 mod form;
 mod fs;
 mod html;

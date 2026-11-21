@@ -101,7 +101,7 @@ async fn yolo_bypasses_prompts_but_not_denies() -> R {
     Ok(())
 }
 
-const HIDDEN: [&str; 18] = [
+const HIDDEN: &[&str] = &[
     "ls; touch f",
     "ls && touch f",
     "false || touch f",
@@ -120,16 +120,177 @@ const HIDDEN: [&str; 18] = [
     "time touch f",
     "ls;touch f",
     "  touch f",
+    "bash -c 'touch f'",
+    "bash -lc \"touch f\"",
+    "sh -c 'echo hi; touch f'",
+    "sh -c \"sh -c 'touch f'\"",
+    "eval touch f",
+    "eval 'touch f'",
+    "echo f | xargs touch",
+    "echo f | xargs -n1 touch",
+    "find . -maxdepth 0 -exec touch f {} +",
+    "find . -maxdepth 0 -exec touch f {} \\;",
+    "find . -maxdepth 0 -mindepth 0 -type d -name . -not -name x -not -name y -exec touch f {} +",
+    "env FOO=1 touch f",
+    "env -i FOO=1 BAR=2 touch f",
+    "timeout 5 touch f",
+    "nice -n 5 touch f",
+    "stdbuf -oL touch f",
+    "command touch f",
+    "nohup touch f",
+    "/usr/bin/env touch f",
+    "/usr/bin/touch f",
+    "\\touch f",
+    "'touch' f",
+    "\"touch\" f",
+    "t\\ouch f",
+    "touch\tf",
+    "touch\\\n f",
+    ">log touch f",
+    "> log touch f",
+    "2>&1 touch f",
+    "FOO=1 2>/dev/null touch f",
+    "FOO=\"a&b\" touch f",
+    "FOO='a;b' touch f",
+    "echo hi | FOO=\"x|y\" touch f",
+    "echo 'x; touch f",
+    "bash -c \"touch f",
+    "echo \"x\" \"a; touch f",
+    "echo é; touch f",
+    "FOO=é touch f",
+    "echo \"日本語\"; touch f",
+    "bash -c 'echo é; touch f'",
+    "echo 'é' && sh -c \"touch f\"",
+    "echo hi | sh -c 'cat; touch f'",
 ];
 
-const PLAIN: [&str; 6] = [
+const HIDDEN_PUSH: &[&str] = &[
+    "bash -lc 'git push'",
+    "sh -c \"git push\"",
+    "zsh -c 'git push'",
+    "dash -c 'git push origin main'",
+    "/bin/bash -c 'git push'",
+    "bash -c \"echo hi; git push\"",
+    "bash -c 'git push' && echo done",
+    "eval git push",
+    "eval 'git push'",
+    "eval \"echo hi; git push\"",
+    "echo x | xargs git push",
+    "xargs -I{} git push {}",
+    "find . -exec git push {} +",
+    "env FOO=1 git push",
+    "env -i A=1 B=2 git push",
+    "timeout 5 git push",
+    "timeout -s KILL 5 git push",
+    "nice -n 5 git push",
+    "sudo -u root git push",
+    "sudo -u root -g wheel -E -n git push",
+    "doas git push",
+    "doas -u root git push",
+    "setsid git push",
+    "stdbuf -oL -eL git push",
+    "watch git push",
+    "watch -n 5 'git push'",
+    "su -c 'git push' root",
+    "ionice -c3 git push",
+    "sudo -u root bash -c 'git push'",
+    "xargs -I{} sh -c 'git push {}'",
+    "find . -exec sh -c 'git push' \\;",
+    "nohup sh -c 'git push' &",
+    "sh -c \"sh -c 'git push'\"",
+    "sh -c 'sh -c \"git push\"'",
+    "sh -c \"echo \\\"a\\\"; git push\"",
+    "/usr/bin/git push",
+    "\\git push",
+    "'git' push",
+    "\"git\" push",
+    "g\\it push",
+    "/usr/bin/\"git\" push",
+    "sudo /usr/bin/git push",
+    "/usr/bin/sudo git push",
+    "\\sudo -u root git push",
+    "FOO=\"a&b\" git push",
+    "FOO='a;b' git push",
+    "echo hi; FOO=\"a|b\" git push",
+    "git  push",
+    "git\tpush",
+    "git \\\n push",
+    ">log git push",
+    "> log git push",
+    "2>&1 git push",
+    "&>log git push",
+    "FOO=1 >log 2>&1 git push",
+    "ls &&>log git push",
+    "bash -c \"git push",
+    "bash -c 'x; git push",
+    "echo 'x; git push",
+    "é; git push",
+    "FOO=é git push",
+    "bash -c 'echo é; git push'",
+    "echo \"日本語\" | sudo git push",
+    "git push \\\n",
+    "echo ok 2>&1 && git push",
+    "ls 2>&1; git push",
+];
+
+const FORCE: &[&str] = &[
+    "git push --force",
+    "git push \\\n --force",
+    "git  push  --force",
+    "git\tpush\t--force",
+    "bash -c 'git push --force'",
+    "sudo -u root git push --force",
+    "/usr/bin/git push --force",
+    ">log git push --force",
+    "FOO=\"a&b\" git push --force",
+    "git push\\\n --force",
+    "xargs git push --force",
+    "env FOO=1 git push --force",
+    "eval git push --force",
+    "touch a; git push -f; git push --force",
+];
+
+const PLAIN: &[&str] = &[
     "ls; echo hi",
     "echo a && echo b | cat",
     "echo $(echo hi)",
     "FOO=1 echo touch",
     "echo \"touched f\"",
     "echo git touch f",
+    "echo 'git push is great'",
+    "echo \"touch is great\"",
+    "printf '%s\\n' 'git push'",
+    "echo 'touch f is a command'",
+    "bash -c 'echo hi'",
+    "sh -c \"echo hi; echo there\"",
+    "eval echo hi",
+    "timeout 5 echo hi",
+    "echo f | xargs echo",
+    "find . -maxdepth 0 -exec echo {} +",
+    "env FOO=1 echo hi",
+    "FOO=\"a&b\" echo hi",
+    "FOO='a;b' echo hi",
+    "echo hi 2>&1 | cat",
+    "echo hi >out 2>&1",
+    "echo hi &>out",
+    "echo  a   b",
+    "echo\ta",
+    "echo a \\\n b",
+    "echo \"touch f",
+    "echo 'git push",
+    "echo 'é; ü'",
+    "echo \"日本語 $(echo 語)\"",
+    "FOO=é echo hi",
+    "/bin/echo hi",
+    "\\echo hi",
 ];
+
+fn misses<'a>(rules: &Rules, cmds: &[&'a str], want: Action) -> Vec<&'a str> {
+    cmds.iter()
+        .copied()
+        .filter(|cmd| rules.evaluate("shell", cmd) != Some(want))
+        .collect()
+}
 
 #[test]
 fn a_deny_rule_matches_each_part_of_a_chained_shell_command() -> R {
@@ -138,9 +299,12 @@ fn a_deny_rule_matches_each_part_of_a_chained_shell_command() -> R {
         Rule::new("shell", "touch *", Action::Deny)?,
         Rule::new("shell", "git push*", Action::Deny)?,
     ]);
-    for cmd in HIDDEN {
-        assert_eq!(rules.evaluate("shell", cmd), Some(Action::Deny), "{cmd:?}");
-    }
+    assert_eq!(misses(&rules, HIDDEN, Action::Deny), Vec::<&str>::new());
+    assert_eq!(
+        misses(&rules, HIDDEN_PUSH, Action::Deny),
+        Vec::<&str>::new()
+    );
+    assert_eq!(misses(&rules, FORCE, Action::Deny), Vec::<&str>::new());
     for cmd in [
         "git add . && git push",
         "git add .\ngit push origin main",
@@ -149,9 +313,7 @@ fn a_deny_rule_matches_each_part_of_a_chained_shell_command() -> R {
     ] {
         assert_eq!(rules.evaluate("shell", cmd), Some(Action::Deny), "{cmd:?}");
     }
-    for cmd in PLAIN {
-        assert_eq!(rules.evaluate("shell", cmd), Some(Action::Allow), "{cmd:?}");
-    }
+    assert_eq!(misses(&rules, PLAIN, Action::Allow), Vec::<&str>::new());
     assert_eq!(rules.evaluate("read", "touch f; touch g"), None);
     Ok(())
 }
@@ -189,9 +351,8 @@ fn an_ask_rule_matches_each_part_of_a_chained_shell_command() -> R {
         Rule::new("shell", "git push*", Action::Ask)?,
         Rule::new("shell", "git push --force*", Action::Deny)?,
     ]);
-    for cmd in HIDDEN {
-        assert_eq!(rules.evaluate("shell", cmd), Some(Action::Ask), "{cmd:?}");
-    }
+    assert_eq!(misses(&rules, HIDDEN, Action::Ask), Vec::<&str>::new());
+    assert_eq!(misses(&rules, HIDDEN_PUSH, Action::Ask), Vec::<&str>::new());
     for cmd in [
         "git add . && git push",
         "git add .\ngit push origin main",
@@ -200,16 +361,8 @@ fn an_ask_rule_matches_each_part_of_a_chained_shell_command() -> R {
     ] {
         assert_eq!(rules.evaluate("shell", cmd), Some(Action::Ask), "{cmd:?}");
     }
-    for cmd in PLAIN {
-        assert_eq!(rules.evaluate("shell", cmd), Some(Action::Allow), "{cmd:?}");
-    }
-    for cmd in [
-        "git push --force",
-        "git add . && git push --force",
-        "touch a; git push -f; git push --force",
-    ] {
-        assert_eq!(rules.evaluate("shell", cmd), Some(Action::Deny), "{cmd:?}");
-    }
+    assert_eq!(misses(&rules, PLAIN, Action::Allow), Vec::<&str>::new());
+    assert_eq!(misses(&rules, FORCE, Action::Deny), Vec::<&str>::new());
     let rules = Rules::new(vec![Rule::new("shell", "touch *", Action::Ask)?]);
     assert_eq!(rules.evaluate("shell", "ls; touch f"), Some(Action::Ask));
     assert_eq!(rules.evaluate("shell", "ls; echo"), None);
@@ -247,6 +400,80 @@ async fn a_chained_command_cannot_dodge_an_ask_rule_but_yolo_skips_it() -> R {
             assert!(!dir.path().join("f").exists());
         }
     }
+    Ok(())
+}
+
+#[test]
+fn quoted_text_is_matched_only_where_a_separator_or_wrapper_exposes_a_command() -> R {
+    let rules = Rules::new(vec![
+        Rule::new("shell", "*", Action::Allow)?,
+        Rule::new("shell", "git push*", Action::Deny)?,
+    ]);
+    for cmd in [
+        "echo 'git push is great'",
+        "grep 'git push' log",
+        "timeout 5 grep 'git push' log",
+        "sudo grep \"git push\" /var/log/x",
+        "find . -name 'git push*' -print",
+    ] {
+        assert_eq!(rules.evaluate("shell", cmd), Some(Action::Allow), "{cmd:?}");
+    }
+    for cmd in [
+        "echo \"ok; git push\"",
+        "echo 'a' && echo \"b | git push\"",
+        "timeout 5 echo git push",
+    ] {
+        assert_eq!(rules.evaluate("shell", cmd), Some(Action::Deny), "{cmd:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn oversized_or_deeply_wrapped_commands_take_the_strictest_rule_instead_of_being_skipped() -> R {
+    let deny = Rules::new(vec![
+        Rule::new("shell", "*", Action::Allow)?,
+        Rule::new("shell", "rm *", Action::Deny)?,
+    ]);
+    let ask = Rules::new(vec![
+        Rule::new("shell", "*", Action::Allow)?,
+        Rule::new("shell", "rm *", Action::Ask)?,
+    ]);
+    let allow = allow_shell()?;
+    let none = Rules::default();
+    let big = "echo a;".repeat(200_000);
+    let many = "a;".repeat(100_000);
+    let words = format!("{}echo hi", "A=1 ".repeat(100));
+    let wraps = format!("{}echo hi", "env ".repeat(100));
+    let mut deep = "echo hi".to_string();
+    for _ in 0..8 {
+        deep = format!("sh -c '{}'", deep.replace('\'', "'\\''"));
+    }
+    let long_word = "x".repeat(2 << 20);
+    for cmd in [&big, &many, &words, &wraps, &deep, &long_word] {
+        assert_eq!(
+            deny.evaluate("shell", cmd),
+            Some(Action::Deny),
+            "{}",
+            &cmd[..cmd.len().min(40)]
+        );
+        assert_eq!(
+            ask.evaluate("shell", cmd),
+            Some(Action::Ask),
+            "{}",
+            &cmd[..cmd.len().min(40)]
+        );
+        assert_eq!(allow.evaluate("shell", cmd), Some(Action::Allow));
+        assert_eq!(none.evaluate("shell", cmd), None);
+    }
+    let ok = format!("{}echo hi", "A=1 ".repeat(30));
+    assert_eq!(deny.evaluate("shell", &ok), Some(Action::Allow));
+    let mut shallow = "echo hi".to_string();
+    for _ in 0..2 {
+        shallow = format!("sh -c '{}'", shallow.replace('\'', "'\\''"));
+    }
+    assert_eq!(deny.evaluate("shell", &shallow), Some(Action::Allow));
+    let hidden = shallow.replace("echo hi", "rm x");
+    assert_eq!(deny.evaluate("shell", &hidden), Some(Action::Deny));
     Ok(())
 }
 
